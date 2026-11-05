@@ -132,7 +132,7 @@ async fn a_room_pack_and_its_edits_reach_the_picker() {
     let meteor_user = register(&homeserver, &format!("packs-meteor-{run}")).await;
     let owner_user = register(&homeserver, &format!("packs-owner-{run}")).await;
     let owner = member(&homeserver, &owner_user).await;
-    login_meteor(&homeserver, &meteor_user, "PACKS").await;
+    let _app = login_meteor(&homeserver, &meteor_user, "PACKS").await;
 
     let room = shared_room(&owner, &meteor_user).await;
     let room_id = room.room_id().to_owned();
@@ -166,7 +166,7 @@ async fn a_pack_enabled_everywhere_is_offered_in_other_rooms() {
     let meteor_user = register(&homeserver, &format!("global-meteor-{run}")).await;
     let owner_user = register(&homeserver, &format!("global-owner-{run}")).await;
     let owner = member(&homeserver, &owner_user).await;
-    login_meteor(&homeserver, &meteor_user, "GLOBAL").await;
+    let _app = login_meteor(&homeserver, &meteor_user, "GLOBAL").await;
 
     let pack_room = shared_room(&owner, &meteor_user).await;
     let other_room = shared_room(&owner, &meteor_user).await;
@@ -204,7 +204,7 @@ async fn a_redacted_pack_leaves_the_picker() {
     let meteor_user = register(&homeserver, &format!("redact-meteor-{run}")).await;
     let owner_user = register(&homeserver, &format!("redact-owner-{run}")).await;
     let owner = member(&homeserver, &owner_user).await;
-    login_meteor(&homeserver, &meteor_user, "REDACT").await;
+    let _app = login_meteor(&homeserver, &meteor_user, "REDACT").await;
 
     let room = shared_room(&owner, &meteor_user).await;
     let room_id = room.room_id().to_owned();

@@ -1667,7 +1667,10 @@ mod tests {
     use crate::client::session::lifecycle::{
         current_session, replace_session_for_tests, run_in_session,
     };
-    use crate::client::testing::homeserver::{RECORDED_ROOM_ID, recorded_client};
+    use crate::client::testing::{
+        homeserver::{RECORDED_ROOM_ID, recorded_client},
+        scratch_dir,
+    };
 
     fn test_image() -> ImageAttachment {
         ImageAttachment {
@@ -1831,11 +1834,8 @@ mod tests {
     }
     #[tokio::test]
     async fn a_file_that_grows_after_its_size_check_is_refused() {
-        let path = std::env::temp_dir().join(format!(
-            "meteor-attachment-growth-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+        let dir = scratch_dir("attachment-growth");
+        let path = dir.join("a.ogg");
         std::fs::write(&path, b"voice")
             .unwrap_or_else(|error| unreachable!("writing the attachment failed: {error}"));
         let (file, size) = open_attachment_file(&path, "a.ogg")
@@ -1844,7 +1844,6 @@ mod tests {
             .unwrap_or_else(|error| unreachable!("growing the attachment failed: {error}"));
 
         let read = read_attachment_file(file, size, "a.ogg").await;
-        let _ = std::fs::remove_file(&path);
 
         assert!(matches!(read, Err(error) if error.code == ErrorCode::Invalid));
     }
@@ -1852,11 +1851,8 @@ mod tests {
     #[tokio::test]
     async fn attachments_are_read_from_their_file() {
         let (client, _) = recorded_client("ATTACHMENT_FILE").await;
-        let path = std::env::temp_dir().join(format!(
-            "meteor-attachment-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+        let dir = scratch_dir("attachment");
+        let path = dir.join("a.ogg");
         std::fs::write(&path, b"voice")
             .unwrap_or_else(|error| unreachable!("writing the attachment failed: {error}"));
 
@@ -1919,11 +1915,8 @@ mod tests {
     #[tokio::test]
     async fn a_file_is_checked_against_the_upload_limit_and_its_picked_size() {
         let (client, _) = recorded_client("FILE_CHECKS").await;
-        let path = std::env::temp_dir().join(format!(
-            "meteor-attachment-limit-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+        let dir = scratch_dir("attachment-limit");
+        let path = dir.join("a.ogg");
         std::fs::write(&path, vec![0; OVER_UPLOAD_LIMIT])
             .unwrap_or_else(|error| unreachable!("writing the attachment failed: {error}"));
 
@@ -1935,7 +1928,6 @@ mod tests {
         let changed = AttachmentBytes::File(path.clone())
             .load(&client, "small.bin", Some(4))
             .await;
-        let _ = std::fs::remove_file(&path);
 
         assert_eq!(
             too_large.err().map(|error| error.code),
@@ -2003,11 +1995,8 @@ mod tests {
 
     #[tokio::test]
     async fn attachments_from_a_replaced_session_are_not_sent() {
-        let path = std::env::temp_dir().join(format!(
-            "meteor-stale-attachment-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+        let dir = scratch_dir("stale-attachment");
+        let path = dir.join("a.ogg");
         std::fs::write(&path, b"voice")
             .unwrap_or_else(|error| unreachable!("writing the attachment failed: {error:?}"));
         let source_path = || path.to_string_lossy().into_owned();
@@ -2066,8 +2055,6 @@ mod tests {
             ),
         )
         .await;
-        std::fs::remove_file(&path)
-            .unwrap_or_else(|error| unreachable!("removing the attachment failed: {error:?}"));
 
         assert_session_ended(audio, "audio");
         assert_session_ended(image, "image");

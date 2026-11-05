@@ -741,7 +741,10 @@ mod tests {
         lifecycle::MAIN_SESSION_TESTS,
         registry,
     };
-    use crate::client::testing::homeserver::{OWN_USER_ID, direct_chat_client};
+    use crate::client::testing::{
+        homeserver::{OWN_USER_ID, direct_chat_client},
+        scratch_dir,
+    };
     use crate::dto::{MessagePreviewData, PushNotificationStatus};
     use matrix_sdk::{
         ruma::{event_id, room_id},
@@ -771,8 +774,7 @@ mod tests {
     #[tokio::test]
     async fn the_running_client_only_reads_pushes_of_its_own_account() {
         let _serial = MAIN_SESSION_TESTS.lock().await;
-        let app = std::env::temp_dir().join(format!("meteor-push-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&app);
+        let app = scratch_dir("push");
         let running = signed_in_account(&app, "running");
         let other = signed_in_account(&app, "other");
         let client = direct_chat_client(DIRECT_ROOM_ID, BOB, vec![], vec![], None).await;
@@ -787,7 +789,6 @@ mod tests {
             "$event:localhost",
         );
         registry::replace(None, None);
-        let _ = std::fs::remove_dir_all(&app);
 
         assert!(for_running.is_some());
         assert!(for_other.is_none());

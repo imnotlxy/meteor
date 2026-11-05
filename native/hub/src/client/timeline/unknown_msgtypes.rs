@@ -70,6 +70,7 @@ pub(in crate::client) fn hidden_in_settings_file(data_dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{hidden_in_settings_file, hides_msgtype};
+    use crate::client::testing::scratch_dir;
     use matrix_sdk::ruma::events::room::message::MessageType;
     use serde_json::json;
 
@@ -91,11 +92,8 @@ mod tests {
 
     #[test]
     fn the_settings_file_is_read_leniently() -> Result<(), Box<dyn std::error::Error>> {
-        let dir =
-            std::env::temp_dir().join(format!("meteor-unknown-msgtypes-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = scratch_dir("unknown-msgtypes");
         let file = dir.join("settings.json");
-        let _ = std::fs::remove_file(&file);
         assert!(!hidden_in_settings_file(&dir));
 
         std::fs::write(&file, b"not json")?;
@@ -108,9 +106,7 @@ mod tests {
             &file,
             serde_json::to_vec(&json!({ "themeMode": "dark", "hideUnknownEvents": true }))?,
         )?;
-        let hidden = hidden_in_settings_file(&dir);
-        std::fs::remove_dir_all(&dir)?;
-        assert!(hidden);
+        assert!(hidden_in_settings_file(&dir));
         Ok(())
     }
 }

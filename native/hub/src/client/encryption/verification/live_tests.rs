@@ -19,6 +19,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use crate::client::testing::{ScratchDir, scratch_dir};
 use futures_util::StreamExt;
 use matrix_sdk::{
     Client,
@@ -381,8 +382,15 @@ async fn follow_sas(sas: SasVerification) {
 }
 
 /// Logs Meteor in through the hub like the login page does, as `device_id`.
-pub(in crate::client) async fn login_meteor(homeserver: &str, user_id: &UserId, device_id: &str) {
-    let dir = std::env::temp_dir().join(format!("meteor-sas-{}", nonce()));
+///
+/// The app data directory lives as long as the returned guard.
+#[must_use]
+pub(in crate::client) async fn login_meteor(
+    homeserver: &str,
+    user_id: &UserId,
+    device_id: &str,
+) -> ScratchDir {
+    let dir = scratch_dir("sas");
     configure_app_data_dir(dir.to_string_lossy().into_owned()).await;
     let response = login_as_device(
         homeserver.to_owned(),
@@ -399,6 +407,7 @@ pub(in crate::client) async fn login_meteor(homeserver: &str, user_id: &UserId, 
         .encryption()
         .wait_for_e2ee_initialization_tasks()
         .await;
+    dir
 }
 
 pub(in crate::client) async fn meteor_client() -> Arc<Client> {
@@ -484,18 +493,18 @@ async fn self_verification_setup(
     peer_device: &str,
     meteor_device: &str,
     behaviour: PeerBehaviour,
-) -> (OwnedUserId, Peer) {
+) -> (OwnedUserId, Peer, ScratchDir) {
     let homeserver = homeserver();
     let user_id = register(&homeserver, &format!("sas-{}", nonce())).await;
     let peer = Peer::login(&homeserver, &user_id, peer_device, behaviour).await;
-    login_meteor(&homeserver, &user_id, meteor_device).await;
+    let app = login_meteor(&homeserver, &user_id, meteor_device).await;
     wait_for_device_on_meteor(&user_id, peer_device).await;
     peer.wait_for_device(&user_id, meteor_device).await;
-    (user_id, peer)
+    (user_id, peer, app)
 }
 
 async fn meteor_requests_self_verification(peer_device: &str) {
-    let (user_id, peer) = self_verification_setup(peer_device, "MMMMMETEOR", ELEMENT_X).await;
+    let (user_id, peer, _app) = self_verification_setup(peer_device, "MMMMMETEOR", ELEMENT_X).await;
     let flow_id = match start_sas_verification(peer_device.to_owned()).await {
         Ok(flow_id) => flow_id,
         Err(error) => panic!("starting failed: {}", error.message),
@@ -521,7 +530,7 @@ async fn meteor_requests_self_verification_and_own_start_wins() {
 }
 
 async fn peer_requests_self_verification(peer_device: &str) {
-    let (user_id, peer) = self_verification_setup(peer_device, "MMMMMETEOR", ELEMENT_X).await;
+    let (user_id, peer, _app) = self_verification_setup(peer_device, "MMMMMETEOR", ELEMENT_X).await;
     let flow_id = peer.verify_device("MMMMMETEOR").await;
     let flow = wait_for_meteor_flow(&flow_id, VerificationFlowStateData::Requested).await;
     assert!(!flow.we_started);
@@ -551,7 +560,7 @@ async fn meteor_requests_user_verification(meteor_name: &str, peer_name: &str) {
     let meteor_user = register(&homeserver, &format!("{meteor_name}-{nonce}")).await;
     let peer_user = register(&homeserver, &format!("{peer_name}-{nonce}")).await;
     let peer = Peer::login(&homeserver, &peer_user, "PEERDEVICE", ELEMENT_X).await;
-    login_meteor(&homeserver, &meteor_user, "METEORDEVICE").await;
+    let _app = login_meteor(&homeserver, &meteor_user, "METEORDEVICE").await;
     let client = meteor_client().await;
     let room = match client.create_dm(&peer_user).await {
         Ok(room) => room,
@@ -628,7 +637,7 @@ async fn cancelling_a_request_tells_the_peer() {
         accepts_requests: false,
         ..ELEMENT_X
     };
-    let (user_id, peer) = self_verification_setup("AAAAPEER", "MMMMMETEOR", silent).await;
+    let (user_id, peer, _app) = self_verification_setup("AAAAPEER", "MMMMMETEOR", silent).await;
     let flow_id = match start_sas_verification("AAAAPEER".to_owned()).await {
         Ok(flow_id) => flow_id,
         Err(error) => panic!("starting failed: {}", error.message),
@@ -654,7 +663,7 @@ async fn accepted_request_waits_until_the_user_starts() {
         starts_sas: false,
         ..ELEMENT_X
     };
-    let (user_id, peer) = self_verification_setup("AAAAPEER", "MMMMMETEOR", hesitant).await;
+    let (user_id, peer, _app) = self_verification_setup("AAAAPEER", "MMMMMETEOR", hesitant).await;
     let flow_id = peer.verify_device("MMMMMETEOR").await;
     wait_for_meteor_flow(&flow_id, VerificationFlowStateData::Requested).await;
     if let Err(error) = accept_sas_verification(user_id.to_string(), flow_id.clone()).await {
@@ -684,7 +693,7 @@ async fn concurrent_requests_keep_their_own_slots() {
     };
     let first = Peer::login(&homeserver, &user_id, "AAAAFIRST", silent.clone()).await;
     let second = Peer::login(&homeserver, &user_id, "AAAASECOND", silent).await;
-    login_meteor(&homeserver, &user_id, "MMMMMETEOR").await;
+    let _app = login_meteor(&homeserver, &user_id, "MMMMMETEOR").await;
     wait_for_device_on_meteor(&user_id, "AAAAFIRST").await;
     wait_for_device_on_meteor(&user_id, "AAAASECOND").await;
     first.wait_for_device(&user_id, "MMMMMETEOR").await;

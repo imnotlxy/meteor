@@ -2174,7 +2174,10 @@ mod tests {
             notification_settings_installed_for_tests, start_notification_settings,
         },
         session::tasks::SessionTasks,
-        testing::homeserver::{ROOM_ID, read_request, routed_client},
+        testing::{
+            homeserver::{ROOM_ID, read_request, routed_client},
+            scratch_dir,
+        },
     };
     use crate::error::{ErrorCode, HubError};
     use matrix_sdk::{
@@ -2184,7 +2187,7 @@ mod tests {
     };
     use serde_json::{Value, json};
     use std::{
-        path::{Path, PathBuf},
+        path::Path,
         sync::{
             Arc,
             atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -2195,12 +2198,6 @@ mod tests {
 
     /// Nothing listens on port 1, so any request fails with "connection refused".
     const UNREACHABLE_HOMESERVER: &str = "http://127.0.0.1:1";
-
-    fn scratch_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("meteor-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
-    }
 
     fn leave_store_files(dir: &std::path::Path, store: &str) {
         let database = dir.join(store).join("matrix-sdk-crypto.sqlite3");
@@ -2226,7 +2223,6 @@ mod tests {
             dir.join(DATA_DIR).exists(),
             dir.join(DOOMED_DATA_DIR).exists(),
         );
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(left, (false, false));
     }
 
@@ -2244,7 +2240,6 @@ mod tests {
             dir.join(DATA_DIR).exists(),
             dir.join(DOOMED_DATA_DIR).exists(),
         );
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(left, (true, false));
     }
 
@@ -2253,8 +2248,7 @@ mod tests {
     #[tokio::test]
     async fn a_conflicting_migration_blocks_restore_cleanup_and_login() {
         let _serial = MAIN_SESSION_TESTS.lock().await;
-        let dir = std::env::temp_dir().join(format!("meteor-conflict-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = scratch_dir("conflict");
         let foreign_store = dir.join("accounts").join("migrated").join(DATA_DIR);
         let created = std::fs::create_dir_all(&foreign_store)
             .and_then(|()| std::fs::create_dir_all(dir.join(DATA_DIR)))
@@ -2274,7 +2268,6 @@ mod tests {
         assert!(foreign_store.is_dir());
         assert!(dir.join(SESSION_FILE).is_file());
         assert!(dir.join(DATA_DIR).is_dir());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -2306,9 +2299,9 @@ mod tests {
         let older = registry::current();
         replace_client_for_tests(None).await;
         let running = start_running_sync(&registry::current()).await;
-        let dir = std::env::temp_dir().join(format!("meteor-teardown-{}", std::process::id()));
+        let dir = scratch_dir("teardown");
 
-        registry::run_in(older, teardown_local_session_at(dir)).await;
+        registry::run_in(older, teardown_local_session_at(dir.to_path_buf())).await;
 
         assert!(running.is_ended());
     }
@@ -2326,9 +2319,11 @@ mod tests {
 
             if installs_next {
                 let (next, _) = routed_client(ROOM_ID, |_| None).await;
-                install_client(&Arc::new(next), AccountDir::at(scratch_dir("next-account"))).await;
+                let dir = scratch_dir("next-account");
+                install_client(&Arc::new(next), AccountDir::at(dir.to_path_buf())).await;
             } else {
-                teardown_local_session_at(scratch_dir("per-account-state")).await;
+                let dir = scratch_dir("per-account-state");
+                teardown_local_session_at(dir.to_path_buf()).await;
             }
 
             assert!(
@@ -2402,7 +2397,6 @@ mod tests {
             },
         };
         let restored = client.restore_session(session).await;
-        let _ = std::fs::remove_dir_all(&dir);
         if let Err(error) = restored {
             panic!("restoring the session went online: {error:?}");
         }
@@ -2422,7 +2416,6 @@ mod tests {
             .homeserver_url(UNREACHABLE_HOMESERVER)
             .build()
             .await;
-        let _ = std::fs::remove_dir_all(&dir);
         let validity = match built {
             Ok(client) => {
                 let session = MatrixSession {
@@ -2494,7 +2487,7 @@ mod tests {
         let remote_logout_attempted = Arc::new(AtomicBool::new(false));
         let attempted = remote_logout_attempted.clone();
         sign_out_at(
-            dir.clone(),
+            dir.to_path_buf(),
             Some(client),
             move |_client| async move {
                 attempted.store(true, Ordering::SeqCst);
@@ -2506,7 +2499,6 @@ mod tests {
 
         let session_file_left = dir.join(SESSION_FILE).exists();
         let store_left = store.exists() || dir.join(DOOMED_DATA_DIR).exists();
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(remote_logout_attempted.load(Ordering::SeqCst));
         assert!(registry::current().client().is_none());
         assert!(current_session() > signed_in_session);
@@ -2535,7 +2527,7 @@ mod tests {
         let remote_logout_started = Arc::new(Notify::new());
         let homeserver_answers = Arc::new(Notify::new());
         let first = {
-            let dir = dir.clone();
+            let dir = dir.to_path_buf();
             let session = Some(leaving.clone());
             let started = remote_logout_started.clone();
             let answers = homeserver_answers.clone();
@@ -2555,7 +2547,7 @@ mod tests {
         };
         remote_logout_started.notified().await;
         let second = tokio::spawn(sign_out_at(
-            dir.clone(),
+            dir.to_path_buf(),
             Some(leaving),
             |_client| async { Ok(()) },
             record_repeated_logout,
@@ -2565,7 +2557,7 @@ mod tests {
         let next_dir = scratch_dir("repeated-sign-out-next");
         let next = signed_in_client(&next_dir, "arriving").await;
         let login = {
-            let dir = dir.clone();
+            let dir = dir.to_path_buf();
             let next = next.clone();
             tokio::spawn(async move {
                 // What `login` does once its client is signed in.
@@ -2586,8 +2578,6 @@ mod tests {
         let installed = ended.client().cloned();
         let session_file_left = dir.join(SESSION_FILE).exists();
         let store_left = dir.join(DATA_DIR).exists();
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&next_dir);
         assert!(installed.is_some_and(|installed| Arc::ptr_eq(&installed, &next)));
         assert!(session_file_left);
         assert!(store_left);
@@ -2785,7 +2775,6 @@ mod tests {
         logout().await;
         let wrong_password =
             login(homeserver, "tpl1".to_owned(), "wrong password".to_owned()).await;
-        let _ = std::fs::remove_dir_all(&dir);
 
         if let Some(error) = response.error {
             panic!("login failed: {}", error.message);
@@ -2860,7 +2849,6 @@ mod tests {
         let after_first_logout = (running_user(), listed().await);
         logout().await;
         let after_last_logout = (running_user(), listed().await);
-        let _ = std::fs::remove_dir_all(&dir);
 
         for response in [&first, &second] {
             if let Some(error) = &response.error {
@@ -2905,8 +2893,8 @@ mod tests {
         };
         let dir = scratch_dir("persistence-installed-twice");
 
-        let first = install_session_persistence_at(&client, dir.clone(), "test").await;
-        let second = install_session_persistence_at(&client, dir, "test").await;
+        let first = install_session_persistence_at(&client, dir.to_path_buf(), "test").await;
+        let second = install_session_persistence_at(&client, dir.to_path_buf(), "test").await;
 
         assert_eq!(first, Ok(()));
         assert!(second.is_err(), "the second install must not be ignored");

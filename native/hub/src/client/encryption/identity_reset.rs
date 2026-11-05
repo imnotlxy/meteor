@@ -918,13 +918,20 @@ mod tests {
     }
 
     async fn unreachable_server_error() -> matrix_sdk::reqwest::Error {
-        let closed_port = match std::net::TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
-        {
-            Ok(address) => address.port(),
+        // Bound but not listening: connecting is refused, and unlike a port
+        // that was only free a moment ago, no parallel test's server can
+        // take it over.
+        let reserved = tokio::net::TcpSocket::new_v4()
+            .and_then(|socket| {
+                socket.bind(([127, 0, 0, 1], 0).into())?;
+                Ok(socket)
+            })
+            .and_then(|socket| Ok((socket.local_addr()?, socket)));
+        let (address, _socket) = match reserved {
+            Ok(reserved) => reserved,
             Err(error) => panic!("no free port: {error:?}"),
         };
-        match matrix_sdk::reqwest::get(format!("http://127.0.0.1:{closed_port}")).await {
+        match matrix_sdk::reqwest::get(format!("http://{address}")).await {
             Err(error) => error,
             Ok(response) => panic!("a closed port answered: {response:?}"),
         }

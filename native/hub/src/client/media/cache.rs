@@ -579,6 +579,7 @@ fn evict(folder: &Path, budget: u64, leases: &Mutex<Leases>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::testing::scratch_dir;
     use matrix_sdk::ruma::events::room::EncryptedFile;
     use serde_json::json;
 
@@ -665,16 +666,6 @@ mod tests {
         );
     }
 
-    fn scratch_folder(name: &str) -> PathBuf {
-        let folder =
-            std::env::temp_dir().join(format!("meteor-media-cache-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        if let Err(error) = std::fs::create_dir_all(&folder) {
-            panic!("creating {folder:?} failed: {error:?}");
-        }
-        folder
-    }
-
     fn write_used_at(path: &Path, size: usize, used: SystemTime) {
         if let Err(error) = std::fs::write(path, vec![0u8; size]) {
             panic!("writing {path:?} failed: {error:?}");
@@ -686,7 +677,7 @@ mod tests {
 
     #[test]
     fn eviction_removes_the_least_recently_used_first() {
-        let folder = scratch_folder("evict");
+        let folder = scratch_dir("evict");
         let now = SystemTime::now();
         for (index, name) in ["old", "middle", "new"].into_iter().enumerate() {
             let used = now - Duration::from_secs(100 - index as u64 * 10);
@@ -706,7 +697,6 @@ mod tests {
             exists(&format!("x{PARTIAL_MARKER}0")),
             "partial files are not counted"
         );
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     fn lease(leases: &Mutex<Leases>, path: &Path, port: Option<u32>) -> u64 {
@@ -730,7 +720,7 @@ mod tests {
 
     #[test]
     fn a_leased_copy_outlasts_eviction_until_it_is_released() {
-        let folder = scratch_folder("evict-leased");
+        let folder = scratch_dir("evict-leased");
         let now = SystemTime::now();
         write_used_at(&folder.join("playing"), 10, now - Duration::from_secs(3600));
         write_used_at(&folder.join("fetched"), 10, now);
@@ -748,12 +738,11 @@ mod tests {
         evict(&folder, 10, &leases);
         assert!(!folder.join("playing").exists());
         assert!(folder.join("fetched").exists());
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
     fn a_new_isolate_voids_the_leases_of_the_one_before() {
-        let folder = scratch_folder("evict-isolate");
+        let folder = scratch_dir("evict-isolate");
         let now = SystemTime::now();
         write_used_at(&folder.join("before"), 10, now - Duration::from_secs(60));
         write_used_at(&folder.join("now"), 10, now);
@@ -778,12 +767,11 @@ mod tests {
             late.is_err(),
             "a command of the old isolate finishing late takes no lease"
         );
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
     fn an_ended_session_voids_its_leases() {
-        let folder = scratch_folder("evict-session");
+        let folder = scratch_dir("evict-session");
         write_used_at(&folder.join("ended"), 10, SystemTime::now());
         let leases = Mutex::new(Leases::default());
         with_leases(&leases, |leases| {
@@ -799,19 +787,18 @@ mod tests {
         });
         evict(&folder, 0, &leases);
         assert!(!folder.join("ended").exists());
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[cfg(unix)]
     #[test]
     fn the_cache_is_private_to_the_user() {
         use std::os::unix::fs::PermissionsExt;
-        let root = scratch_folder("private");
+        let root = scratch_dir("private");
         let folder = root.join("device");
         if let Err(error) = std::fs::create_dir(&folder) {
             panic!("creating {folder:?} failed: {error:?}");
         }
-        for path in [&root, &folder] {
+        for path in [root.as_ref(), folder.as_path()] {
             let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755));
         }
         if let Err(error) = create_private_folder(&folder) {
@@ -837,6 +824,5 @@ mod tests {
         }
         assert!(download::create_private_file(&link).is_err());
         assert!(!target.exists(), "the write followed a planted link");
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

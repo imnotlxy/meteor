@@ -272,15 +272,9 @@ mod tests {
         AccountDir, DATA_DIR, LAYOUT_LOCK_FILE, SESSION_FILE, SESSION_LOCK_FILE, account_dirs,
         hold_layout, main_account_dir, media_cache_dir,
     };
+    use crate::client::testing::scratch_dir;
     use std::fs::{File, TryLockError};
-    use std::path::{Path, PathBuf};
-
-    fn scratch(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("meteor-migrate-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
-    }
+    use std::path::Path;
 
     fn write(path: &Path, contents: &str) {
         let written = path
@@ -335,58 +329,53 @@ mod tests {
 
     #[test]
     fn the_old_layout_moves_into_an_account_directory() {
-        let app = scratch("moves");
+        let app = scratch_dir("moves");
         old_layout(&app);
         assert!(migrate(&app).is_ok());
         assert_migrated(&app);
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn the_old_session_lock_does_not_outlive_the_migration() {
-        let app = scratch("session-lock");
+        let app = scratch_dir("session-lock");
         old_layout(&app);
         write(&app.join(SESSION_LOCK_FILE), "");
         assert!(migrate(&app).is_ok());
         assert_migrated(&app);
         assert!(!app.join(SESSION_LOCK_FILE).exists());
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn an_old_session_lock_is_removed_after_the_account_it_guarded_is_gone() {
-        let app = scratch("lone-session-lock");
+        let app = scratch_dir("lone-session-lock");
         write(&app.join(SESSION_LOCK_FILE), "");
         assert!(migrate(&app).is_ok());
         assert!(!app.join(SESSION_LOCK_FILE).exists());
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn a_conflicting_migration_leaves_the_old_session_lock_in_place() {
-        let app = scratch("conflict-session-lock");
+        let app = scratch_dir("conflict-session-lock");
         old_layout(&app);
         write(&app.join(SESSION_LOCK_FILE), "");
         let account = AccountDir::at(app.join("accounts").join(MIGRATED_ACCOUNT_ID));
         write(&account.session_file(), "foreign");
         assert!(matches!(migrate(&app), Err(MigrationError::Conflict)));
         assert!(app.join(SESSION_LOCK_FILE).exists());
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn migrating_again_changes_nothing() {
-        let app = scratch("again");
+        let app = scratch_dir("again");
         old_layout(&app);
         assert!(migrate(&app).is_ok());
         assert!(migrate(&app).is_ok());
         assert_migrated(&app);
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn an_interrupted_migration_finishes_on_the_next_start() {
-        let app = scratch("interrupted");
+        let app = scratch_dir("interrupted");
         old_layout(&app);
         let account = app.join("accounts").join(MIGRATED_ACCOUNT_ID);
         // Stopped after the media cache and store moved, before the session.
@@ -403,12 +392,11 @@ mod tests {
 
         assert!(migrate(&app).is_ok());
         assert_migrated(&app);
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn a_new_layout_is_left_alone() {
-        let app = scratch("new");
+        let app = scratch_dir("new");
         let account = AccountDir::at(app.join("accounts").join("0123"));
         write(&account.session_file(), "session");
         write(&media_cache_dir(&app).join("file"), "media");
@@ -420,12 +408,11 @@ mod tests {
             read(&media_cache_dir(&app).join("file")).as_deref(),
             Some("media")
         );
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn a_stale_store_without_a_session_still_moves_to_be_cleaned_up_there() {
-        let app = scratch("orphan");
+        let app = scratch_dir("orphan");
         write(
             &app.join(DATA_DIR).join("matrix-sdk-state.sqlite3"),
             "state",
@@ -435,12 +422,11 @@ mod tests {
         assert!(account.store().exists());
         assert!(!account.has_session());
         assert!(!app.join(RECORD_FILE).exists());
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn a_failed_move_stays_recorded_and_finishes_on_the_next_attempt() {
-        let app = scratch("failed");
+        let app = scratch_dir("failed");
         old_layout(&app);
         let account = app.join("accounts").join(MIGRATED_ACCOUNT_ID);
         write(&account, "a file where the directory goes");
@@ -452,7 +438,6 @@ mod tests {
         assert!(std::fs::remove_file(&account).is_ok());
         assert!(migrate(&app).is_ok());
         assert_migrated(&app);
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     fn assert_nothing_moved(app: &Path, target_file: &Path, contents: &str) {
@@ -466,48 +451,44 @@ mod tests {
 
     #[test]
     fn a_foreign_store_at_the_target_keeps_the_session_from_moving() {
-        let app = scratch("foreign-store");
+        let app = scratch_dir("foreign-store");
         old_layout(&app);
         let account = AccountDir::at(app.join("accounts").join(MIGRATED_ACCOUNT_ID));
         let foreign = account.store().join("matrix-sdk-state.sqlite3");
         write(&foreign, "foreign");
         assert_nothing_moved(&app, &foreign, "foreign");
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn a_foreign_session_at_the_target_keeps_the_store_from_moving() {
-        let app = scratch("foreign-session");
+        let app = scratch_dir("foreign-session");
         old_layout(&app);
         let account = AccountDir::at(app.join("accounts").join(MIGRATED_ACCOUNT_ID));
         write(&account.session_file(), "foreign");
         assert_nothing_moved(&app, &account.session_file(), "foreign");
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn another_signed_in_account_keeps_the_old_one_from_moving() {
-        let app = scratch("other-account");
+        let app = scratch_dir("other-account");
         old_layout(&app);
         let other = AccountDir::at(app.join("accounts").join("0123"));
         write(&other.session_file(), "other");
         assert_nothing_moved(&app, &other.session_file(), "other");
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn a_recorded_part_that_is_in_neither_place_is_a_conflict() {
-        let app = scratch("lost");
+        let app = scratch_dir("lost");
         write(&app.join(RECORD_FILE), r#"{"store":true,"session":true}"#);
         write(&app.join(SESSION_FILE), "session");
         assert!(matches!(migrate(&app), Err(MigrationError::Conflict)));
         assert_eq!(read(&app.join(SESSION_FILE)).as_deref(), Some("session"));
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn a_holder_of_the_layout_excludes_a_migration_but_not_another_holder() {
-        let app = scratch("lock");
+        let app = scratch_dir("lock");
         let held = hold_layout(&app);
         assert!(held.is_ok(), "{held:?}");
         assert!(hold_layout(&app).is_ok());
@@ -517,22 +498,21 @@ mod tests {
             lock.map(|lock| lock.try_lock()),
             Ok(Err(TryLockError::WouldBlock))
         ));
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn a_migration_waits_for_the_holder_of_the_layout_and_the_holder_finds_the_new_place() {
-        let app = scratch("wait");
+        let app = scratch_dir("wait");
         old_layout(&app);
         let held = hold_layout(&app);
         assert!(held.is_ok(), "{held:?}");
         assert_eq!(
             account_for_push(&app, None),
-            Some(AccountDir::at(app.clone()))
+            Some(AccountDir::at(app.to_path_buf()))
         );
 
         let migrating = std::thread::spawn({
-            let app = app.clone();
+            let app = app.to_path_buf();
             move || migrate(&app).is_ok()
         });
         // Nothing moves until the holder lets go, however long that takes.
@@ -547,14 +527,12 @@ mod tests {
             account_for_push(&app, Some(MIGRATED_ACCOUNT_ID)),
             Some(moved)
         );
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn a_push_naming_an_account_never_opens_the_old_layout() {
-        let app = scratch("named");
+        let app = scratch_dir("named");
         old_layout(&app);
         assert_eq!(account_for_push(&app, Some("0123")), None);
-        let _ = std::fs::remove_dir_all(&app);
     }
 }

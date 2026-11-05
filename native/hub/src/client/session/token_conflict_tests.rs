@@ -21,6 +21,7 @@ use crate::client::session::{
     layout::{self, AccountDir},
     legacy_layout, registry,
 };
+use crate::client::testing::{ScratchDir, scratch_dir};
 use matrix_sdk::{
     Client, SessionMeta, SessionTokens,
     authentication::{matrix::MatrixSession, oauth::UserSession},
@@ -44,12 +45,6 @@ use tokio::{
     sync::oneshot,
     time::Instant,
 };
-
-fn scratch_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("meteor-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
-}
 
 fn tokens(access: &str, refresh: &str) -> SessionTokens {
     SessionTokens {
@@ -134,7 +129,6 @@ async fn a_write_keeps_the_tokens_it_replaces_until_other_tokens_replace_them() 
     let after_repeating = stored_tokens(&dir);
     let adopted = adopt_other_stored_tokens_at(&dir, &tokens("stale", "stale-refresh"));
     let after_adopting = stored_tokens(&dir);
-    let _ = std::fs::remove_dir_all(&dir);
 
     assert!(first.is_ok() && repeated.is_ok(), "{first:?} {repeated:?}");
     let stale_over_fresh = (
@@ -177,7 +171,6 @@ fn rejected_tokens_fall_back_to_the_ones_they_replaced_once() {
     let adopted = adopt_other_stored_tokens_at(&dir, &stale);
     let after_adopting = stored_tokens(&dir);
     let adopted_again = adopt_other_stored_tokens_at(&dir, &fresh);
-    let _ = std::fs::remove_dir_all(&dir);
 
     assert_eq!(adopted, TokenAdoption::Adopted);
     assert_eq!(after_adopting, (Some(fresh), None));
@@ -203,7 +196,6 @@ fn tokens_another_process_stored_are_tried_as_they_are() {
     let adopted = adopt_other_stored_tokens_at(&dir, &ours);
     let after = stored_tokens(&dir);
     let without_session = adopt_other_stored_tokens_at(&nothing_dir, &ours);
-    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&nothing_dir);
 
     assert_eq!(adopted, TokenAdoption::Adopted);
@@ -218,7 +210,6 @@ fn a_session_file_that_cannot_be_read_is_a_storage_failure() {
     assert!(created.is_ok(), "{created:?}");
 
     let adopted = adopt_other_stored_tokens_at(&dir, &tokens("A2", "R2"));
-    let _ = std::fs::remove_dir_all(&dir);
 
     assert_eq!(adopted, TokenAdoption::StorageFailed);
 }
@@ -232,7 +223,6 @@ fn a_session_file_that_can_never_be_parsed_has_no_other_tokens() {
     assert!(written.is_ok(), "{written:?}");
 
     let adopted = adopt_other_stored_tokens_at(&dir, &tokens("A2", "R2"));
-    let _ = std::fs::remove_dir_all(&dir);
 
     assert_eq!(adopted, TokenAdoption::NoOtherTokens);
 }
@@ -255,7 +245,6 @@ fn the_session_file_lock_excludes_other_holders_until_it_is_dropped() {
     let while_held = other.try_lock();
     drop(lock);
     let after_dropping = other.try_lock();
-    let _ = std::fs::remove_dir_all(&dir);
 
     assert!(matches!(while_held, Err(TryLockError::WouldBlock)));
     assert!(after_dropping.is_ok(), "{after_dropping:?}");
@@ -267,7 +256,7 @@ fn concurrent_writers_do_not_share_a_temporary_file() {
     let barrier = Arc::new(Barrier::new(8));
     let writers: Vec<_> = (0..8)
         .map(|writer| {
-            let (dir, barrier) = (dir.clone(), barrier.clone());
+            let (dir, barrier) = (dir.to_path_buf(), barrier.clone());
             std::thread::spawn(move || {
                 barrier.wait();
                 (0..50).all(|round| {
@@ -286,7 +275,6 @@ fn concurrent_writers_do_not_share_a_temporary_file() {
         .into_iter()
         .all(|writer| writer.join().unwrap_or(false));
     let left_behind = std::fs::read_dir(&dir).map(|entries| entries.count());
-    let _ = std::fs::remove_dir_all(&dir);
 
     assert!(all_written);
     assert_eq!(left_behind.ok(), Some(1));
@@ -304,7 +292,7 @@ fn concurrent_fallbacks_consume_the_replaced_tokens_once() {
     let barrier = Arc::new(Barrier::new(8));
     let adopters: Vec<_> = (0..8)
         .map(|_| {
-            let (dir, stale, barrier) = (dir.clone(), stale.clone(), barrier.clone());
+            let (dir, stale, barrier) = (dir.to_path_buf(), stale.clone(), barrier.clone());
             std::thread::spawn(move || {
                 barrier.wait();
                 adopt_other_stored_tokens_at(&dir, &stale)
@@ -317,7 +305,6 @@ fn concurrent_fallbacks_consume_the_replaced_tokens_once() {
         .map(|adopter| adopter.join().ok())
         .collect();
     let after = stored_tokens(&dir);
-    let _ = std::fs::remove_dir_all(&dir);
 
     assert!(
         adoptions
@@ -760,7 +747,7 @@ fn create_store(dir: &Path) {
 }
 
 /// A session whose access token expired, with `R1` as its refresh token.
-async fn expired_session(name: &str) -> (Arc<Mutex<AuthServer>>, PathBuf) {
+async fn expired_session(name: &str) -> (Arc<Mutex<AuthServer>>, ScratchDir) {
     let server = Arc::new(Mutex::new(AuthServer::with_expired_access_token(
         "A1", "R1",
     )));
@@ -808,10 +795,9 @@ async fn revoked_tokens_stored_after_several_refreshes_keep_the_newest_as_fallba
     race_main_app_against_push(&server, &dir, 3).await;
     let after_resuming = stored_tokens(&dir);
     let newest = live_tokens(&server);
-    let (pushed, clients) = finished(push_arriving(dir.clone(), "push", 0, None)).await;
+    let (pushed, clients) = finished(push_arriving(dir.to_path_buf(), "push", 0, None)).await;
     let after_next_push = stored_tokens(&dir);
     let session_file_left = dir.join(SESSION_FILE).exists();
-    let _ = std::fs::remove_dir_all(&dir);
 
     assert!(refreshes_issued(&server) >= 5);
     assert_eq!(after_resuming, (Some(issued(1)), Some(newest.clone())));
@@ -829,14 +815,14 @@ async fn revoked_tokens_stored_after_several_refreshes_keep_the_newest_as_fallba
 async fn refresh_responses_landing_in_order(name: &str, main_app_first: bool) {
     let (server, dir) = expired_session(name).await;
     let (main_app_refreshed, resume_main_app) = hold_refresh(&server, "R1");
-    let main_app = main_app_refreshing(dir.clone());
+    let main_app = main_app_refreshing(dir.to_path_buf());
     signalled(main_app_refreshed).await;
-    let (pushed, _) = finished(push_arriving(dir.clone(), "push", 0, None)).await;
+    let (pushed, _) = finished(push_arriving(dir.to_path_buf(), "push", 0, None)).await;
     assert_eq!(pushed, Ok(()));
 
     let refresh_token = live_tokens(&server).refresh_token.unwrap_or_default();
     let (push_refreshed, resume_push) = hold_refresh(&server, &refresh_token);
-    let push = push_arriving(dir.clone(), "push", 1, None);
+    let push = push_arriving(dir.to_path_buf(), "push", 1, None);
     signalled(push_refreshed).await;
     if main_app_first {
         let _ = resume_main_app.send(());
@@ -853,8 +839,7 @@ async fn refresh_responses_landing_in_order(name: &str, main_app_first: bool) {
     }
     let after_both = stored_tokens(&dir);
     let live = live_tokens(&server);
-    let (pushed, _) = finished(push_arriving(dir.clone(), "push", 0, None)).await;
-    let _ = std::fs::remove_dir_all(&dir);
+    let (pushed, _) = finished(push_arriving(dir.to_path_buf(), "push", 0, None)).await;
 
     let expected = if main_app_first {
         (Some(live.clone()), Some(issued(1)))
@@ -888,7 +873,7 @@ async fn a_save_reads_the_tokens_it_replaces_under_the_session_file_lock() {
 
     let (server, dir) = expired_session("save-under-lock").await;
     let (main_app_refreshed, resume_main_app) = hold_refresh(&server, "R1");
-    let main_app = main_app_refreshing(dir.clone());
+    let main_app = main_app_refreshing(dir.to_path_buf());
     signalled(main_app_refreshed).await;
 
     let session_file = dir.join(SESSION_FILE);
@@ -921,7 +906,6 @@ async fn a_save_reads_the_tokens_it_replaces_under_the_session_file_lock() {
     .await;
     finished(main_app).await;
     let after = stored_tokens(&dir);
-    let _ = std::fs::remove_dir_all(&dir);
 
     assert_eq!(probe.ok().flatten(), Some(true));
     assert_eq!(after, (Some(issued(1)), Some(tokens("A1", "R1"))));
@@ -934,12 +918,11 @@ async fn pushes_rejected_at_once_share_the_fallback() {
     let fallback = live_tokens(&server);
 
     let started = Arc::new(Barrier::new(2));
-    let first = push_arriving(dir.clone(), "push-1", 0, Some(started.clone()));
-    let second = push_arriving(dir.clone(), "push-2", 0, Some(started));
+    let first = push_arriving(dir.to_path_buf(), "push-1", 0, Some(started.clone()));
+    let second = push_arriving(dir.to_path_buf(), "push-2", 0, Some(started));
     let (first, _) = finished(first).await;
     let (second, _) = finished(second).await;
     let after = stored_tokens(&dir);
-    let _ = std::fs::remove_dir_all(&dir);
 
     assert_eq!(first, Ok(()));
     assert_eq!(second, Ok(()));
@@ -963,11 +946,11 @@ async fn a_push_leaves_a_revoked_session_to_the_main_app() {
     );
     create_store(&dir);
 
-    let (first, first_clients) = finished(push_arriving(dir.clone(), "push", 0, None)).await;
-    let (second, second_clients) = finished(push_arriving(dir.clone(), "push", 0, None)).await;
+    let (first, first_clients) = finished(push_arriving(dir.to_path_buf(), "push", 0, None)).await;
+    let (second, second_clients) =
+        finished(push_arriving(dir.to_path_buf(), "push", 0, None)).await;
     let after = stored_tokens(&dir);
     let store_left = dir.join("data").is_dir();
-    let _ = std::fs::remove_dir_all(&dir);
 
     assert!(first.is_err() && second.is_err(), "{first:?} {second:?}");
     assert_eq!((first_clients, second_clients), (2, 1));
@@ -1015,8 +998,7 @@ async fn the_main_app_goes_on_with_the_tokens_its_stale_save_replaced() {
     run_stored_session(&dir).await;
     let current = current_session_tokens().await;
     let session_file_left = dir.join(SESSION_FILE).exists();
-    teardown_local_session_at(dir.clone()).await;
-    let _ = std::fs::remove_dir_all(&dir);
+    teardown_local_session_at(dir.to_path_buf()).await;
 
     assert!(refreshes_issued(&server) >= 3);
     assert_eq!(current, Some(live_tokens(&server)));
@@ -1030,13 +1012,12 @@ async fn the_main_app_adopts_tokens_a_push_recovered() {
     let _serial = MAIN_SESSION_TESTS.lock().await;
     let (server, dir) = expired_session("push-recovered").await;
     race_main_app_against_push(&server, &dir, 0).await;
-    let (pushed, _) = finished(push_arriving(dir.clone(), "push", 1, None)).await;
+    let (pushed, _) = finished(push_arriving(dir.to_path_buf(), "push", 1, None)).await;
     assert_eq!(pushed, Ok(()));
 
     run_stored_session(&dir).await;
     let current = current_session_tokens().await;
-    teardown_local_session_at(dir.clone()).await;
-    let _ = std::fs::remove_dir_all(&dir);
+    teardown_local_session_at(dir.to_path_buf()).await;
 
     assert!(refreshes_issued(&server) >= 3);
     assert_eq!(current, Some(live_tokens(&server)));
@@ -1061,8 +1042,7 @@ async fn a_revoked_session_still_ends_after_trying_the_replaced_tokens() {
     run_stored_session(&dir).await;
     let still_running = registry::current().client().is_some();
     let session_file_left = dir.join(SESSION_FILE).exists();
-    teardown_local_session_at(dir.clone()).await;
-    let _ = std::fs::remove_dir_all(&dir);
+    teardown_local_session_at(dir.to_path_buf()).await;
 
     assert!(!still_running);
     assert!(!session_file_left);
@@ -1090,20 +1070,19 @@ async fn a_failed_fallback_write_leaves_the_session_on_disk() {
     assert!(read_only.is_ok(), "{read_only:?}");
     {
         let _switch = SESSION_SWITCH.lock().await;
-        let restored = restore_stored_session_at(dir.clone()).await;
+        let restored = restore_stored_session_at(dir.to_path_buf()).await;
         assert!(restored.is_ok(), "{restored:?}");
     }
     let Some(client) = registry::current().client().cloned() else {
         panic!("the session did not start");
     };
 
-    end_rejected_session_at(dir.clone(), client).await;
+    end_rejected_session_at(dir.to_path_buf(), client).await;
     let still_running = registry::current().client().is_some();
     let after = stored_tokens(&dir);
     let store_left = dir.join("data").is_dir();
     let writable = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755));
-    teardown_local_session_at(dir.clone()).await;
-    let _ = std::fs::remove_dir_all(&dir);
+    teardown_local_session_at(dir.to_path_buf()).await;
 
     assert!(writable.is_ok(), "{writable:?}");
     assert!(still_running);
@@ -1134,7 +1113,6 @@ fn a_migrated_session_keeps_the_tokens_it_replaced() {
     let after_adopting = stored_tokens(account.path());
     let old_lock_left = app.join(SESSION_LOCK_FILE).exists();
     let old_session_left = app.join(SESSION_FILE).exists();
-    let _ = std::fs::remove_dir_all(&app);
 
     assert!(migrated.is_ok(), "{migrated:?}");
     assert_eq!(after_migrating, (Some(stale), Some(fresh.clone())));
@@ -1155,7 +1133,6 @@ fn each_account_has_a_session_lock_of_its_own() {
         .write(true)
         .open(first.join(SESSION_LOCK_FILE))
         .map(|lock| lock.try_lock());
-    let _ = std::fs::remove_dir_all(&app);
 
     assert!(held.is_ok(), "{held:?}");
     assert!(matches!(other_account, Ok(Ok(()))), "{other_account:?}");
@@ -1185,7 +1162,6 @@ fn rejected_tokens_adopt_nothing_from_another_accounts_directory() {
 
     let adopted = adopt_other_stored_tokens_at(&second, &ours);
     let after = stored_tokens(&first);
-    let _ = std::fs::remove_dir_all(&app);
 
     assert_eq!(adopted, TokenAdoption::NoOtherTokens);
     assert_eq!(after, (Some(theirs), Some(overwritten)));
@@ -1229,7 +1205,6 @@ async fn a_new_login_gets_a_new_directory_without_the_old_sessions_tokens() {
     assert!(restored.is_ok(), "{restored:?}");
     let persisted = persist_client_session_at(new.path(), &client);
     let after_login = stored_tokens(new.path());
-    let _ = std::fs::remove_dir_all(&app);
 
     assert!(!old_left);
     assert_ne!(new, AccountDir::at(old));
@@ -1257,7 +1232,6 @@ async fn removing_an_account_waits_for_a_process_holding_the_layout() {
     drop(held);
     let removed = removal.await;
     let account_left = account.exists();
-    let _ = std::fs::remove_dir_all(&app);
 
     assert!(session_kept);
     assert!(removed.is_ok(), "{removed:?}");
@@ -1295,7 +1269,6 @@ async fn a_push_recovers_in_the_account_it_resolved_to_under_the_layout() {
     let (pushed, clients) = finished(push_arriving(resolved.clone(), "push", 0, None)).await;
     let after = stored_tokens(&resolved);
     let others_after = stored_tokens(&other);
-    let _ = std::fs::remove_dir_all(&app);
 
     assert_eq!(pushed, Ok(()));
     assert_eq!(clients, 2);
@@ -1303,20 +1276,30 @@ async fn a_push_recovers_in_the_account_it_resolved_to_under_the_layout() {
     assert_eq!(others_after, others_tokens);
 }
 
-#[tokio::test]
-async fn a_standalone_client_gives_up_at_the_deadline() {
-    let (_server, dir) = expired_session("standalone-deadline").await;
+#[test]
+fn a_standalone_client_gives_up_at_the_deadline() {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => panic!("building the runtime failed: {error:?}"),
+    };
+    let (_server, dir) = runtime.block_on(expired_session("standalone-deadline"));
 
-    let finished_work = with_standalone_client(
+    let finished_work = runtime.block_on(with_standalone_client(
         &dir,
         "push",
         room_id!("!room:localhost"),
         Instant::now(),
         |_| std::future::pending::<Result<(), String>>(),
-    )
-    .await;
-    let _ = std::fs::remove_dir_all(&dir);
+    ));
 
+    // Opening the store is abandoned at the deadline, but its blocking file
+    // work runs on and would recreate a directory removed before it ends.
+    // Only the runtime's shutdown waits for that work.
+    drop(runtime);
+    drop(dir);
     assert!(finished_work.is_err());
 }
 
@@ -1346,7 +1329,6 @@ async fn a_revoked_session_ends_by_removing_only_its_own_account_directory() {
     let ending_left = ending.exists();
     let others_after = stored_tokens(&other);
     teardown_local_session_at(other.clone()).await;
-    let _ = std::fs::remove_dir_all(&app);
 
     assert_eq!(
         running,

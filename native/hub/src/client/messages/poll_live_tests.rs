@@ -119,7 +119,7 @@ async fn a_multiple_choice_poll_is_edited_until_the_first_vote() {
     let creator = register(&homeserver, &format!("pollster-{run}")).await;
     let voter = register(&homeserver, &format!("voter-{run}")).await;
     let peer = peer(&homeserver, &voter).await;
-    login_meteor(&homeserver, &creator, "POLLS").await;
+    let _app = login_meteor(&homeserver, &creator, "POLLS").await;
     let meteor = meteor_client().await;
 
     let mut request = CreateRoomRequest::new();

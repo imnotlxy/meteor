@@ -9,7 +9,11 @@ use crate::client::{
     },
     messages::actions::{send_test_image, send_test_voice},
     session::lifecycle::{MAIN_SESSION_TESTS, current_session, replace_session_for_tests},
-    testing::homeserver::{Requests, Route, refreshing_client, routed_client},
+    testing::{
+        ScratchDir,
+        homeserver::{Requests, Route, refreshing_client, routed_client},
+        scratch_dir,
+    },
 };
 use crate::dto::{TransferData, TransferFailure, TransferPhase};
 use crate::error::ErrorCode;
@@ -150,35 +154,6 @@ async fn counted_media_client(
         panic!("restoring the session failed: {error:?}");
     }
     (client, media_requests)
-}
-
-/// A directory under the system temporary directory, removed on drop.
-struct ScratchDir(PathBuf);
-
-impl ScratchDir {
-    fn join(&self, path: &str) -> PathBuf {
-        self.0.join(path)
-    }
-}
-
-impl Drop for ScratchDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn scratch_dir(name: &str) -> ScratchDir {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "meteor-transfer-{name}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    if let Err(error) = std::fs::create_dir_all(&dir) {
-        panic!("creating {dir:?} failed: {error:?}");
-    }
-    ScratchDir(dir)
 }
 
 fn test_content(len: usize) -> Vec<u8> {
@@ -1019,7 +994,8 @@ async fn a_copy_handed_out_stays_cached_until_its_lease_is_released() {
     )
     .await;
     let client = Arc::new(client);
-    let root = scratch_dir("cache-leased").join("cache");
+    let dir = scratch_dir("cache-leased");
+    let root = dir.join("cache");
     let fetch = async |name: &str| -> CachedFile {
         let request = CacheRequest {
             budget: content.len() as u64,

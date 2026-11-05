@@ -13,6 +13,7 @@ use crate::client::session::{
     layout::{self, AccountDir},
     registry::{self, PendingOAuthLogin},
 };
+use crate::client::testing::scratch_dir;
 use crate::ffi::events::{self, posted_events_for_tests};
 use matrix_sdk::{
     SessionMeta, SessionTokens,
@@ -20,7 +21,7 @@ use matrix_sdk::{
     ruma::{OwnedUserId, owned_device_id},
 };
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -31,12 +32,6 @@ use tokio_util::sync::CancellationToken;
 /// Nothing listens on port 1: accounts start from their stores and stay
 /// offline.
 const UNREACHABLE_HOMESERVER: &str = "http://127.0.0.1:1/";
-
-fn scratch_app(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("meteor-accounts-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
-}
 
 /// An account of `app` named after its directory.
 fn signed_in(app: &Path, name: &str) -> AccountDir {
@@ -106,7 +101,7 @@ async fn stop_everything(app: &Path) {
 #[tokio::test]
 async fn a_switch_that_cannot_record_the_account_leaves_the_running_one_alone() {
     let _serial = MAIN_SESSION_TESTS.lock().await;
-    let app = scratch_app("marker-fails");
+    let app = scratch_dir("marker-fails");
     let first = signed_in(&app, "first");
     signed_in(&app, "second");
     run(&first).await;
@@ -124,7 +119,7 @@ async fn a_switch_that_cannot_record_the_account_leaves_the_running_one_alone() 
 #[tokio::test]
 async fn logging_out_ends_the_account_that_runs_whatever_the_marker_says() {
     let _serial = MAIN_SESSION_TESTS.lock().await;
-    let app = scratch_app("stale-marker");
+    let app = scratch_dir("stale-marker");
     let first = signed_in(&app, "first");
     let second = signed_in(&app, "second");
     let marked = layout::set_active_account(&app, &first);
@@ -145,7 +140,7 @@ async fn logging_out_ends_the_account_that_runs_whatever_the_marker_says() {
 #[tokio::test]
 async fn a_switch_to_an_account_that_cannot_start_goes_back_to_the_one_it_left() {
     let _serial = MAIN_SESSION_TESTS.lock().await;
-    let app = scratch_app("switch-fails");
+    let app = scratch_dir("switch-fails");
     let first = signed_in(&app, "first");
     let second = signed_in(&app, "second");
     break_store(&second);
@@ -166,7 +161,7 @@ async fn a_switch_to_an_account_that_cannot_start_goes_back_to_the_one_it_left()
 #[tokio::test]
 async fn a_sign_out_goes_on_with_any_account_that_can_start() {
     let _serial = MAIN_SESSION_TESTS.lock().await;
-    let app = scratch_app("next-fails");
+    let app = scratch_dir("next-fails");
     let leaving = signed_in(&app, "a-leaving");
     let broken = signed_in(&app, "b-broken");
     signed_in(&app, "c-working");
@@ -185,7 +180,7 @@ async fn a_sign_out_goes_on_with_any_account_that_can_start() {
 #[tokio::test]
 async fn a_sign_out_with_no_account_that_can_start_keeps_them_for_the_login_page() {
     let _serial = MAIN_SESSION_TESTS.lock().await;
-    let app = scratch_app("nothing-starts");
+    let app = scratch_dir("nothing-starts");
     let leaving = signed_in(&app, "a-leaving");
     let broken = signed_in(&app, "b-broken");
     break_store(&broken);
@@ -220,7 +215,7 @@ async fn nothing_of_the_account_that_ran_follows_the_announcement_of_its_end() {
     }
 
     let _serial = MAIN_SESSION_TESTS.lock().await;
-    let app = scratch_app("late-events");
+    let app = scratch_dir("late-events");
     let first = signed_in(&app, "first");
     let second = signed_in(&app, "second");
     run(&first).await;
@@ -253,7 +248,7 @@ async fn nothing_of_the_account_that_ran_follows_the_announcement_of_its_end() {
 #[tokio::test]
 async fn adding_an_account_announces_the_end_of_the_running_one_once_it_is_over() {
     let _serial = MAIN_SESSION_TESTS.lock().await;
-    let app = scratch_app("replaced-by-login");
+    let app = scratch_dir("replaced-by-login");
     let first = signed_in(&app, "first");
     let second = signed_in(&app, "second");
     run(&first).await;
@@ -326,13 +321,12 @@ fn redirect() -> url::Url {
 #[tokio::test]
 async fn discarding_a_pending_login_stops_its_redirect_listener() {
     let _serial = MAIN_SESSION_TESTS.lock().await;
-    let app = scratch_app("oauth-discard");
+    let app = scratch_dir("oauth-discard");
     let (_, account, listener) = pending_login(&app, "login").await;
 
     discard_pending_login().await;
 
     let dir_left = account.path().exists();
-    let _ = std::fs::remove_dir_all(&app);
     assert!(listener.is_cancelled());
     assert!(!dir_left);
 }
@@ -340,7 +334,7 @@ async fn discarding_a_pending_login_stops_its_redirect_listener() {
 #[tokio::test]
 async fn a_redirect_of_a_replaced_login_leaves_the_login_that_replaced_it_alone() {
     let _serial = MAIN_SESSION_TESTS.lock().await;
-    let app = scratch_app("oauth-replaced");
+    let app = scratch_dir("oauth-replaced");
     let (replaced, _, _) = pending_login(&app, "replaced").await;
     discard_pending_login().await;
     let (current, account, listener) = pending_login(&app, "current").await;
@@ -352,7 +346,6 @@ async fn a_redirect_of_a_replaced_login_leaves_the_login_that_replaced_it_alone(
     let dir_kept = account.path().exists();
     let listening = !listener.is_cancelled();
     discard_pending_login().await;
-    let _ = std::fs::remove_dir_all(&app);
     assert_eq!(still_pending, Some(current));
     assert!(dir_kept);
     assert!(listening);
@@ -363,7 +356,7 @@ async fn a_redirect_of_a_replaced_login_leaves_the_login_that_replaced_it_alone(
 #[tokio::test]
 async fn an_account_stored_before_several_accounts_starts_and_is_recorded_as_the_active_one() {
     let _serial = MAIN_SESSION_TESTS.lock().await;
-    let app = scratch_app("single-account-layout");
+    let app = scratch_dir("single-account-layout");
     let account = signed_in(&app, "0123456789abcdef");
     let store_file = account.store().join("kept");
     let created =
@@ -373,7 +366,7 @@ async fn an_account_stored_before_several_accounts_starts_and_is_recorded_as_the
     for start in ["first", "second"] {
         {
             let _switch = SESSION_SWITCH.lock().await;
-            start_main_account_in(app.clone()).await;
+            start_main_account_in(app.to_path_buf()).await;
         }
         let running = running_account();
         let marker = active_account_marker(&app);
@@ -388,7 +381,6 @@ async fn an_account_stored_before_several_accounts_starts_and_is_recorded_as_the
 
     let store_kept = store_file.exists();
     let accounts = layout::signed_in_account_dirs(&app);
-    let _ = std::fs::remove_dir_all(&app);
     assert!(store_kept);
     assert_eq!(accounts.len(), 1);
 }

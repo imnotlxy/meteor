@@ -45,6 +45,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 
 [dev-dependencies]
 async-trait = "0.1.92"
+tempfile = "3.27.0"
 tokio = { version = "1.53.1", features = ["test-util"] }
 
 # Uncomment below to target the web.

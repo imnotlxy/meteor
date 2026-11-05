@@ -318,13 +318,8 @@ mod tests {
         AccountCard, AccountDir, SESSION_FILE, SESSION_LOCK_FILE, account_dirs, account_for_push,
         main_account_dir, remove_if_empty, set_active_account, signed_in_account_dirs,
     };
-    use std::path::{Path, PathBuf};
-
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("meteor-layout-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
-    }
+    use crate::client::testing::scratch_dir;
+    use std::path::Path;
 
     fn signed_in(dir: &Path) {
         let created = std::fs::create_dir_all(dir)
@@ -334,7 +329,7 @@ mod tests {
 
     #[test]
     fn the_main_account_is_the_signed_in_one_or_a_new_one() {
-        let app = scratch("main");
+        let app = scratch_dir("main");
         let fresh = main_account_dir(&app);
         assert_eq!(fresh.path().parent(), Some(app.join("accounts").as_path()));
         assert!(account_dirs(&app).is_empty());
@@ -345,12 +340,11 @@ mod tests {
         signed_in(&account);
 
         assert_eq!(main_account_dir(&app), AccountDir::at(account));
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn a_push_finds_the_named_account_or_the_only_signed_in_one() {
-        let app = scratch("push");
+        let app = scratch_dir("push");
         assert_eq!(account_for_push(&app, None), None);
 
         let first = app.join("accounts").join("a");
@@ -368,20 +362,19 @@ mod tests {
             account_for_push(&app, Some("b")),
             Some(AccountDir::at(second))
         );
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn only_a_directory_within_the_layout_knows_its_app_directory() {
-        let app = scratch("app-dir");
+        let app = scratch_dir("app-dir");
         let account = AccountDir::at(app.join("accounts").join("a"));
-        assert_eq!(account.app_dir(), Some(app.as_path()));
+        assert_eq!(account.app_dir(), Some(&*app));
         assert_eq!(AccountDir::at(app.join("bare")).app_dir(), None);
     }
 
     #[test]
     fn an_account_directory_goes_with_its_session_lock_but_not_with_its_session() {
-        let app = scratch("remove");
+        let app = scratch_dir("remove");
         let signed_out = app.join("accounts").join("a");
         let signed_in_dir = app.join("accounts").join("b");
         signed_in(&signed_in_dir);
@@ -395,7 +388,6 @@ mod tests {
 
         assert!(!signed_out.exists());
         assert!(signed_in_dir.join(SESSION_LOCK_FILE).exists());
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     fn added_at(dir: &Path, added_at: u64) {
@@ -409,7 +401,7 @@ mod tests {
 
     #[test]
     fn the_main_account_is_the_active_one_while_it_is_signed_in() {
-        let app = scratch("active");
+        let app = scratch_dir("active");
         let first = app.join("accounts").join("b-first");
         let second = app.join("accounts").join("a-second");
         signed_in(&first);
@@ -424,12 +416,11 @@ mod tests {
 
         assert!(std::fs::remove_file(second.join(SESSION_FILE)).is_ok());
         assert_eq!(main_account_dir(&app), AccountDir::at(first));
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn signed_in_accounts_come_in_the_order_they_were_added() {
-        let app = scratch("order");
+        let app = scratch_dir("order");
         let older = app.join("accounts").join("z-older");
         let newer = app.join("accounts").join("a-newer");
         let unfinished = app.join("accounts").join("m-unfinished");
@@ -444,14 +435,12 @@ mod tests {
             .map(|(dir, _)| dir)
             .collect();
         assert_eq!(order, [AccountDir::at(older), AccountDir::at(newer)]);
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
     fn a_push_never_finds_a_directory_without_a_session() {
-        let app = scratch("push-signed-out");
+        let app = scratch_dir("push-signed-out");
         assert!(std::fs::create_dir_all(app.join("accounts").join("a")).is_ok());
         assert_eq!(account_for_push(&app, Some("a")), None);
-        let _ = std::fs::remove_dir_all(&app);
     }
 }

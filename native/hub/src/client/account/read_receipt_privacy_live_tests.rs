@@ -117,7 +117,7 @@ async fn a_private_receipt_reaches_only_own_devices() {
     let reader = register(&homeserver, &format!("reader-{run}")).await;
     let writer = register(&homeserver, &format!("writer-{run}")).await;
     let (peer, seen) = peer(&homeserver, &writer, reader.clone()).await;
-    login_meteor(&homeserver, &reader, "RECEIPTS").await;
+    let _app = login_meteor(&homeserver, &reader, "RECEIPTS").await;
     let meteor = meteor_client().await;
 
     let mut request = CreateRoomRequest::new();
