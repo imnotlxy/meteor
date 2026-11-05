@@ -1879,6 +1879,18 @@ class AppLocalizationsZh extends AppLocalizations {
       'Could not save background playback setting';
 
   @override
+  String get settingsAllowAppleSpeechServers =>
+      'Use Apple servers for transcription';
+
+  @override
+  String get settingsAllowAppleSpeechServersDescription =>
+      'Voice messages, including those from encrypted rooms, are sent to Apple\'s servers to be transcribed. When off, they are only transcribed on this device.';
+
+  @override
+  String get settingsAllowAppleSpeechServersSaveFailed =>
+      'Could not save this setting';
+
+  @override
   String get settingsVoicePlaybackSpeed => 'Playback speed';
 
   @override
@@ -3738,6 +3750,25 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get transcriptionUnsupported =>
       'Speech recognition is not supported on this device.';
+
+  @override
+  String get transcriptionOnDeviceUnsupported =>
+      'This device doesn\'t have an on-device model for this language yet. You can allow Apple servers in settings.';
+
+  @override
+  String get transcriptionDictationDisabled =>
+      'Transcribing on this device needs Dictation, which is off in system settings. You can turn it on there, or allow Apple servers in settings.';
+
+  @override
+  String get transcriptionLanguageUnsupported =>
+      'Speech recognition doesn\'t support this language.';
+
+  @override
+  String get transcriptionMayBeIncomplete =>
+      'This transcript may be incomplete.';
+
+  @override
+  String get transcriptionOpenSettings => 'Open settings';
 
   @override
   String get galleryImageStillLoading => 'Image is still loading';
@@ -7536,6 +7567,16 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get settingsKeepVoicePlayingSaveFailed => '无法保存后台播放设置';
 
   @override
+  String get settingsAllowAppleSpeechServers => '使用 Apple 服务器转文字';
+
+  @override
+  String get settingsAllowAppleSpeechServersDescription =>
+      '语音消息（包括加密房间的语音）会发送到 Apple 的服务器进行转写。关闭时只在本机转写。';
+
+  @override
+  String get settingsAllowAppleSpeechServersSaveFailed => '无法保存此设置';
+
+  @override
   String get settingsVoicePlaybackSpeed => '播放速度';
 
   @override
@@ -9323,6 +9364,23 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get transcriptionUnsupported => '此设备不支持语音识别。';
+
+  @override
+  String get transcriptionOnDeviceUnsupported =>
+      '此设备暂无这种语言的本机模型。可以在设置中允许使用 Apple 服务器。';
+
+  @override
+  String get transcriptionDictationDisabled =>
+      '在本机转写需要听写功能，但系统设置中已关闭听写。可以在系统设置中打开，或在设置中允许使用 Apple 服务器。';
+
+  @override
+  String get transcriptionLanguageUnsupported => '语音识别不支持这种语言。';
+
+  @override
+  String get transcriptionMayBeIncomplete => '转写结果可能不完整。';
+
+  @override
+  String get transcriptionOpenSettings => '打开设置';
 
   @override
   String get galleryImageStillLoading => '图片仍在加载中';

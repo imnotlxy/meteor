@@ -607,6 +607,7 @@ class _PageMessageRowActions implements _MessageRowActions {
         await _MessageAudioTranscriptionRepository.instance.transcribe(
           roomId: _page.widget.roomId,
           message: message,
+          settings: AppSettingsScope.maybeRead(_page.context),
         );
       case MessageMenuAction.addToMyStickers:
         await _page._addStickerToUserPack(message);

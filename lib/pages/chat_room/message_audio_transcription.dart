@@ -13,7 +13,14 @@ enum _AudioTranscriptionNotice {
   audioTimeout,
   permissionDenied,
   speechUnavailable,
+  onDeviceUnsupported,
+  dictationDisabled,
+  languageUnsupported,
   unsupported;
+
+  /// Allowing Apple's servers in settings gets past this one.
+  bool get offersSettings =>
+      this == onDeviceUnsupported || this == dictationDisabled;
 
   String message(AppLocalizations l10n) => switch (this) {
     preparing => l10n.transcriptionPreparing,
@@ -24,6 +31,9 @@ enum _AudioTranscriptionNotice {
     audioTimeout => l10n.transcriptionAudioTimeout,
     permissionDenied => l10n.transcriptionPermissionDenied,
     speechUnavailable => l10n.transcriptionSpeechUnavailable,
+    onDeviceUnsupported => l10n.transcriptionOnDeviceUnsupported,
+    dictationDisabled => l10n.transcriptionDictationDisabled,
+    languageUnsupported => l10n.transcriptionLanguageUnsupported,
     unsupported => l10n.transcriptionUnsupported,
   };
 }
@@ -36,11 +46,14 @@ class _AudioTranscriptionSnapshot {
   /// The platform's own error message, preferred over a generic [notice].
   final String? errorDetail;
 
+  final bool mayBeIncomplete;
+
   const _AudioTranscriptionSnapshot._({
     required this.status,
     this.text,
     this.notice,
     this.errorDetail,
+    this.mayBeIncomplete = false,
   });
 
   static const idle = _AudioTranscriptionSnapshot._(
@@ -50,8 +63,14 @@ class _AudioTranscriptionSnapshot {
   const _AudioTranscriptionSnapshot.loading(_AudioTranscriptionNotice notice)
     : this._(status: _AudioTranscriptionStatus.loading, notice: notice);
 
-  const _AudioTranscriptionSnapshot.success(String text)
-    : this._(status: _AudioTranscriptionStatus.success, text: text);
+  const _AudioTranscriptionSnapshot.success(
+    String text, {
+    bool mayBeIncomplete = false,
+  }) : this._(
+         status: _AudioTranscriptionStatus.success,
+         text: text,
+         mayBeIncomplete: mayBeIncomplete,
+       );
 
   const _AudioTranscriptionSnapshot.error(
     _AudioTranscriptionNotice notice, {
@@ -64,6 +83,10 @@ class _AudioTranscriptionSnapshot {
 
   String? message(AppLocalizations l10n) =>
       errorDetail ?? notice?.message(l10n);
+
+  bool get offersSettings =>
+      status == _AudioTranscriptionStatus.error &&
+      (notice?.offersSettings ?? false);
 }
 
 /// The voice message could not be read for transcribing.
@@ -106,9 +129,12 @@ class _MessageAudioTranscriptionRepository {
   KeyedSubscription watch(String key, VoidCallback listener) =>
       _listeners.watch(key, listener);
 
+  /// Without [settings], the audio stays on the device and the system
+  /// language is recognized.
   Future<void> transcribe({
     required String roomId,
     required ChatMessage message,
+    AppSettingsController? settings,
   }) async {
     if (!isSupported || _activeRequests.contains(_keyFor(roomId, message))) {
       return;
@@ -152,12 +178,13 @@ class _MessageAudioTranscriptionRepository {
         ),
       );
 
-      final text = await MeteorSpeech.transcribe(
+      final transcript = await MeteorSpeech.transcribe(
         bytes,
         mimeType: message.audioMimeType,
-        localeIdentifier: 'zh-CN',
+        localeIdentifier: _recognitionLocale(settings).toLanguageTag(),
+        allowServer: settings?.allowAppleSpeechServers ?? false,
       );
-      final normalizedText = text.trim();
+      final normalizedText = transcript.text.trim();
       if (normalizedText.isEmpty) {
         updateIfCurrent(
           const _AudioTranscriptionSnapshot.error(
@@ -165,7 +192,12 @@ class _MessageAudioTranscriptionRepository {
           ),
         );
       } else {
-        updateIfCurrent(_AudioTranscriptionSnapshot.success(normalizedText));
+        updateIfCurrent(
+          _AudioTranscriptionSnapshot.success(
+            normalizedText,
+            mayBeIncomplete: transcript.mayBeIncomplete,
+          ),
+        );
       }
     } on SpeechTranscriptionException catch (error) {
       updateIfCurrent(_errorSnapshotFor(error));
@@ -183,6 +215,12 @@ class _MessageAudioTranscriptionRepository {
       }
     }
   }
+
+  /// The raw system language rather than the resolved UI locale: speech in a
+  /// language the app is not translated into is still recognizable.
+  Locale _recognitionLocale(AppSettingsController? settings) =>
+      settings?.language.locale ??
+      WidgetsBinding.instance.platformDispatcher.locale;
 
   String _keyFor(String roomId, ChatMessage message) {
     final audioSource = message.audioSource;
@@ -267,6 +305,18 @@ class _MessageAudioTranscriptionRepository {
         const _AudioTranscriptionSnapshot.error(
           _AudioTranscriptionNotice.speechUnavailable,
         ),
+      SpeechTranscriptionError.onDeviceUnsupported =>
+        const _AudioTranscriptionSnapshot.error(
+          _AudioTranscriptionNotice.onDeviceUnsupported,
+        ),
+      SpeechTranscriptionError.dictationDisabled =>
+        const _AudioTranscriptionSnapshot.error(
+          _AudioTranscriptionNotice.dictationDisabled,
+        ),
+      SpeechTranscriptionError.languageUnsupported =>
+        const _AudioTranscriptionSnapshot.error(
+          _AudioTranscriptionNotice.languageUnsupported,
+        ),
       SpeechTranscriptionError.unsupportedPlatform =>
         const _AudioTranscriptionSnapshot.error(
           _AudioTranscriptionNotice.unsupported,
@@ -283,3 +333,18 @@ class _MessageAudioTranscriptionRepository {
     _listeners.notify(key);
   }
 }
+
+@visibleForTesting
+Future<void> transcribeAudioForTesting({
+  required String roomId,
+  required ChatMessage message,
+  AppSettingsController? settings,
+}) => _MessageAudioTranscriptionRepository.instance.transcribe(
+  roomId: roomId,
+  message: message,
+  settings: settings,
+);
+
+@visibleForTesting
+void clearAudioTranscriptionsForTesting() =>
+    _MessageAudioTranscriptionRepository.instance.clear();

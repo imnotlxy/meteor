@@ -25,6 +25,7 @@ import 'package:meteor/widgets/account_switcher.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/settings_group.dart';
+import 'package:meteor_speech/meteor_speech.dart';
 
 /// Saves a change made on a settings page. The change already shows, so a
 /// failed write is only reported.
@@ -656,6 +657,7 @@ class _GeneralSettingsPage extends StatelessWidget {
                   (l10n) => l10n.settingsKeepVoicePlayingSaveFailed,
                 ),
               ),
+              if (MeteorSpeech.isSupported) const _AppleSpeechServersSetting(),
               _VoicePlaybackSpeedSetting(
                 selected: settings.voicePlaybackSpeed,
                 onSelected: (speed) => _saveSetting(
@@ -782,6 +784,45 @@ class _SendMessageShortcutSetting extends StatelessWidget {
 
 /// Picks how fast voice and audio messages play; the player bar steps
 /// through the same speeds.
+class _AppleSpeechServersSetting extends StatelessWidget {
+  const _AppleSpeechServersSetting();
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = AppSettingsScope.of(context);
+    final l10n = context.l10n;
+    return SwitchListTile(
+      secondary: const Icon(Icons.cloud_outlined),
+      title: Text(l10n.settingsAllowAppleSpeechServers),
+      subtitle: Text(l10n.settingsAllowAppleSpeechServersDescription),
+      value: settings.allowAppleSpeechServers,
+      onChanged: (value) => _saveSetting(
+        context,
+        () => settings.setAllowAppleSpeechServers(value),
+        (l10n) => l10n.settingsAllowAppleSpeechServersSaveFailed,
+      ),
+    );
+  }
+}
+
+/// Just the transcription setting, for where a failed transcription points
+/// the user at it: in the general settings it sits far down a long page.
+class SpeechRecognitionSettingsPage extends StatelessWidget {
+  const SpeechRecognitionSettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(context.l10n.settingsVoiceMessages)),
+      body: const SettingsListView(
+        children: [
+          SettingsGroup(children: [_AppleSpeechServersSetting()]),
+        ],
+      ),
+    );
+  }
+}
+
 class _VoicePlaybackSpeedSetting extends StatelessWidget {
   const _VoicePlaybackSpeedSetting({
     required this.selected,

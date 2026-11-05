@@ -587,6 +587,7 @@ void main() {
       'hideUnknownEvents': true,
       'playVoiceMessagesInSequence': false,
       'keepVoicePlayingOutsideRoom': false,
+      'allowAppleSpeechServers': true,
       'voicePlaybackSpeed': VoicePlaybackSpeed.fast,
       'emojiSkinTone': EmojiSkinTone.dark,
       'shareOnlineStatus': false,

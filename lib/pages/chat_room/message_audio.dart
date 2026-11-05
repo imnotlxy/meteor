@@ -254,13 +254,15 @@ class _AudioTranscriptionContentState
                       color: subtleForeground,
                     ),
                   const SizedBox(width: 6),
-                  Text(
-                    isError
-                        ? context.l10n.transcriptionUnavailable
-                        : context.l10n.transcriptionTitle,
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: subtleForeground,
-                      fontWeight: FontWeight.w700,
+                  Flexible(
+                    child: Text(
+                      isError
+                          ? context.l10n.transcriptionUnavailable
+                          : context.l10n.transcriptionTitle,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: subtleForeground,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ],
@@ -271,6 +273,29 @@ class _AudioTranscriptionContentState
                 style: Theme.of(context).textTheme.bodyMedium
                     ?.copyWith(color: foreground, height: 1.35),
               ),
+              if (_snapshot.mayBeIncomplete) ...[
+                const SizedBox(height: 4),
+                Text(
+                  context.l10n.transcriptionMayBeIncomplete,
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: subtleForeground, height: 1.35),
+                ),
+              ],
+              if (_snapshot.offersSettings)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    foregroundColor: foreground,
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const SpeechRecognitionSettingsPage(),
+                    ),
+                  ),
+                  child: Text(context.l10n.transcriptionOpenSettings),
+                ),
             ],
           ),
         ),

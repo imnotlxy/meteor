@@ -60,6 +60,7 @@ import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_banner.dart';
 import 'package:meteor/pages/forward_message_page.dart';
 import 'package:meteor/pages/room_details_page.dart';
+import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/pages/thread_list_page.dart';
 import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/pages/video_player_page.dart';

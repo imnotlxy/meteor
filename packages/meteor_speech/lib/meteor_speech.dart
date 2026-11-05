@@ -11,6 +11,15 @@ enum SpeechTranscriptionError {
 
   /// No recognizer for the language, or it cannot be used right now.
   speechUnavailable,
+
+  /// The recognizer cannot handle the language without Apple's servers.
+  onDeviceUnsupported,
+
+  /// On-device recognition is switched off along with system Dictation.
+  dictationDisabled,
+
+  /// The system has no recognizer for the language at all.
+  languageUnsupported,
   unsupportedPlatform,
 
   /// Anything else; [SpeechTranscriptionException.message] says what.
@@ -29,6 +38,18 @@ class SpeechTranscriptionException implements Exception {
   String toString() => 'SpeechTranscriptionException(${error.name}, $message)';
 }
 
+/// What the recognizer heard in a recording.
+class SpeechTranscript {
+  /// Empty when nothing was recognized.
+  final String text;
+
+  /// Recognition stopped early, or the recording was long enough for Apple's
+  /// servers to have stopped listening before its end.
+  final bool mayBeIncomplete;
+
+  const SpeechTranscript(this.text, {this.mayBeIncomplete = false});
+}
+
 class MeteorSpeech {
   MeteorSpeech._();
 
@@ -41,20 +62,30 @@ class MeteorSpeech {
       (defaultTargetPlatform == TargetPlatform.iOS ||
           defaultTargetPlatform == TargetPlatform.macOS);
 
-  /// The text spoken in [audio], empty when nothing was recognized. Throws
+  /// Recognizes what is spoken in [audio], in the language of the BCP 47
+  /// [localeIdentifier], or the system's when omitted. The audio stays on the
+  /// device unless [allowServer] is set. Throws
   /// [SpeechTranscriptionException] when the recognizer fails.
-  static Future<String> transcribe(
+  static Future<SpeechTranscript> transcribe(
     Uint8List audio, {
     String? mimeType,
     String? localeIdentifier,
+    bool allowServer = false,
   }) async {
     try {
-      return await _channel.invokeMethod<String>('transcribeAudio', {
-            'audioBytes': audio,
-            'mimeType': mimeType,
-            'localeIdentifier': localeIdentifier,
-          }) ??
-          '';
+      final result = await _channel.invokeMapMethod<String, Object?>(
+        'transcribeAudio',
+        {
+          'audioBytes': audio,
+          'mimeType': mimeType,
+          'localeIdentifier': localeIdentifier,
+          'allowServer': allowServer,
+        },
+      );
+      return SpeechTranscript(
+        result?['text'] as String? ?? '',
+        mayBeIncomplete: result?['mayBeIncomplete'] as bool? ?? false,
+      );
     } on PlatformException catch (error) {
       throw SpeechTranscriptionException(_errorOf(error.code), error.message);
     }
@@ -63,6 +94,9 @@ class MeteorSpeech {
   static SpeechTranscriptionError _errorOf(String code) => switch (code) {
     'permission_denied' => SpeechTranscriptionError.permissionDenied,
     'speech_unavailable' => SpeechTranscriptionError.speechUnavailable,
+    'on_device_unsupported' => SpeechTranscriptionError.onDeviceUnsupported,
+    'dictation_disabled' => SpeechTranscriptionError.dictationDisabled,
+    'language_unsupported' => SpeechTranscriptionError.languageUnsupported,
     'unsupported_platform' => SpeechTranscriptionError.unsupportedPlatform,
     _ => SpeechTranscriptionError.failed,
   };

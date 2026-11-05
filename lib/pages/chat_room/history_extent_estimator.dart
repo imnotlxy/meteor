@@ -12,6 +12,8 @@ class _HistoryExtentEstimator {
   static const double _audioTranscriptionLabelGap = 9;
   static const double _audioTranscriptionLabelExtent = 16;
   static const double _audioTranscriptionBodyGap = 6;
+  static const double _audioTranscriptionSettingsExtent = 32;
+  static const double _audioTranscriptionNoteGap = 4;
   static const double _audioTranscriptionMinWidth = 224;
   static const double _audioTranscriptionMaxWidth = 320;
   static const double _senderBottomPadding = 4;
@@ -242,7 +244,18 @@ class _HistoryExtentEstimator {
       _bodyStyle.copyWith(height: 1.35),
       maxWidth: transcriptMaxWidth,
     );
-    return chromeExtent + textHeight;
+    final settingsHeight = snapshot.offersSettings
+        ? _audioTranscriptionSettingsExtent
+        : 0.0;
+    final noteHeight = snapshot.mayBeIncomplete
+        ? _audioTranscriptionNoteGap +
+              _estimateTextHeight(
+                _l10n.transcriptionMayBeIncomplete,
+                _bodyStyle.copyWith(height: 1.35),
+                maxWidth: transcriptMaxWidth,
+              )
+        : 0.0;
+    return chromeExtent + textHeight + settingsHeight + noteHeight;
   }
 
   double systemMessageExtent(ChatMessage message) {

@@ -1879,6 +1879,18 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not save background playback setting';
 
   @override
+  String get settingsAllowAppleSpeechServers =>
+      'Use Apple servers for transcription';
+
+  @override
+  String get settingsAllowAppleSpeechServersDescription =>
+      'Voice messages, including those from encrypted rooms, are sent to Apple\'s servers to be transcribed. When off, they are only transcribed on this device.';
+
+  @override
+  String get settingsAllowAppleSpeechServersSaveFailed =>
+      'Could not save this setting';
+
+  @override
   String get settingsVoicePlaybackSpeed => 'Playback speed';
 
   @override
@@ -3738,6 +3750,25 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get transcriptionUnsupported =>
       'Speech recognition is not supported on this device.';
+
+  @override
+  String get transcriptionOnDeviceUnsupported =>
+      'This device doesn\'t have an on-device model for this language yet. You can allow Apple servers in settings.';
+
+  @override
+  String get transcriptionDictationDisabled =>
+      'Transcribing on this device needs Dictation, which is off in system settings. You can turn it on there, or allow Apple servers in settings.';
+
+  @override
+  String get transcriptionLanguageUnsupported =>
+      'Speech recognition doesn\'t support this language.';
+
+  @override
+  String get transcriptionMayBeIncomplete =>
+      'This transcript may be incomplete.';
+
+  @override
+  String get transcriptionOpenSettings => 'Open settings';
 
   @override
   String get galleryImageStillLoading => 'Image is still loading';

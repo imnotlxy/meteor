@@ -282,6 +282,10 @@ class AppSettingsController extends ChangeNotifier {
     'keepVoicePlayingOutsideRoom',
     defaultValue: true,
   );
+  static final _allowAppleSpeechServers = AppSetting<bool>.flag(
+    'allowAppleSpeechServers',
+    defaultValue: false,
+  );
   static final _voicePlaybackSpeed = AppSetting<VoicePlaybackSpeed>.choice(
     'voicePlaybackSpeed',
     defaultValue: VoicePlaybackSpeed.normal,
@@ -347,6 +351,7 @@ class AppSettingsController extends ChangeNotifier {
     _hideUnknownEvents,
     _playVoiceMessagesInSequence,
     _keepVoicePlayingOutsideRoom,
+    _allowAppleSpeechServers,
     _voicePlaybackSpeed,
     _emojiSkinTone,
     _shareOnlineStatus,
@@ -435,6 +440,10 @@ class AppSettingsController extends ChangeNotifier {
   /// Whether a voice message keeps playing after its chat is closed, with a
   /// player bar on top to control it.
   bool get keepVoicePlayingOutsideRoom => _get(_keepVoicePlayingOutsideRoom);
+
+  /// Whether voice messages may leave this device to be transcribed, which
+  /// otherwise happens on it alone.
+  bool get allowAppleSpeechServers => _get(_allowAppleSpeechServers);
   VoicePlaybackSpeed get voicePlaybackSpeed => _get(_voicePlaybackSpeed);
   EmojiSkinTone get emojiSkinTone => _get(_emojiSkinTone);
   bool get shareOnlineStatus => _get(_shareOnlineStatus);
@@ -599,6 +608,9 @@ class AppSettingsController extends ChangeNotifier {
 
   Future<void> setKeepVoicePlayingOutsideRoom(bool keepPlaying) =>
       _set(_keepVoicePlayingOutsideRoom, keepPlaying);
+
+  Future<void> setAllowAppleSpeechServers(bool allow) =>
+      _set(_allowAppleSpeechServers, allow);
 
   Future<void> setVoicePlaybackSpeed(VoicePlaybackSpeed speed) =>
       _set(_voicePlaybackSpeed, speed);
