@@ -304,9 +304,7 @@ void main() {
   });
 
   group('without a session bus', () {
-    Future<void> expectNotificationsOff(
-      LinuxNotifications notifications,
-    ) async {
+    Future<void> expectNothingToHappen(LinuxNotifications notifications) async {
       await notifications.start(onOpened: openedRooms.add);
       await notifications.show(
         roomId: _roomA,
@@ -320,30 +318,30 @@ void main() {
       await pumpEventQueue();
     }
 
-    test('stays off when nothing listens on the socket', () async {
+    test('drops notifications when nothing listens on the socket', () async {
       final missing = DBusAddress.unix(path: '${socketDir.path}/missing');
 
-      await expectNotificationsOff(
+      await expectNothingToHappen(
         LinuxNotifications(connect: () => DBusClient(missing)),
       );
     });
 
-    test('stays off with an address the client cannot use', () async {
-      await expectNotificationsOff(
+    test('drops notifications with an address the client cannot use', () async {
+      await expectNothingToHappen(
         LinuxNotifications(
           connect: () => DBusClient(DBusAddress('unixexec:path=/bin/false')),
         ),
       );
     });
 
-    test('stays off with a malformed address', () async {
-      await expectNotificationsOff(
+    test('drops notifications with a malformed address', () async {
+      await expectNothingToHappen(
         LinuxNotifications(connect: () => DBusClient(DBusAddress('no-colon'))),
       );
     });
   });
 
-  test('stops quietly when the session bus goes away', () async {
+  test('drops notifications quietly while the session bus is away', () async {
     final server = await startServer();
     await notifications.start(onOpened: openedRooms.add);
     await show(_roomA);

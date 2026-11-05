@@ -91,7 +91,8 @@ class NotificationService {
     try {
       final linux = _linux;
       if (linux != null) {
-        await linux.start(onOpened: _openRoom);
+        // A bus that never answers must not hold up the launch.
+        unawaited(linux.start(onOpened: _openRoom));
       } else {
         await _initializePlugin();
       }

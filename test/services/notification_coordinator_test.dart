@@ -796,10 +796,13 @@ void main() {
     final address = await bus.listenAddress(DBusAddress.unix(dir: socketDir));
     final server = await FakeNotificationServer.start(DBusClient(address));
     final client = DBusClient(address);
+    final linux = LinuxNotifications(connect: () => client);
+    // In the app, the launch's connection is up long before any message.
+    await linux.start(onOpened: (_) {});
     final service = NotificationService.forTesting(
       plugin: _TapReportingPlugin(),
       avatars: NotificationAvatarLoader.instance,
-      linux: LinuxNotifications(connect: () => client),
+      linux: linux,
     );
     final running = NotificationCoordinator(
       settings: settings,

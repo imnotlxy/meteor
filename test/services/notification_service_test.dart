@@ -252,6 +252,8 @@ void main() {
         avatars: avatars,
         linux: linux,
       );
+      // In the app, the launch's connection is up long before any message.
+      await linux.start(onOpened: (_) {});
       await service.init();
       return service;
     }
@@ -295,6 +297,40 @@ void main() {
       await showFrom(service);
 
       expect(server.received.last.actions, ['default', '打开']);
+    });
+
+    test('a message right after the launch is not lost', () async {
+      final service = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: _KnownAvatars(),
+        linux: linux,
+      );
+      await service.init();
+
+      final arrived = server.arrivals.first;
+      await showFrom(service);
+
+      expect((await arrived).body, 'hello');
+    });
+
+    test('a bus that never answers does not hold up the launch', () async {
+      final socket = await ServerSocket.bind(
+        InternetAddress(
+          '${socketDir.path}/silent',
+          type: InternetAddressType.unix,
+        ),
+        0,
+      );
+      addTearDown(socket.close);
+      final accepted = socket.first;
+      final silent = DBusAddress.unix(path: '${socketDir.path}/silent');
+
+      await NotificationService.forTesting(
+        plugin: plugin,
+        avatars: _KnownAvatars(),
+        linux: LinuxNotifications(connect: () => DBusClient(silent)),
+      ).init();
+      await accepted;
     });
 
     test('a click reaches the tap stream', () async {
