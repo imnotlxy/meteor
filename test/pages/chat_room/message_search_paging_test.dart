@@ -44,6 +44,8 @@ Future<int Function()> _pumpSearchWithFailingNextPage(
                 anchorMessageId,
                 required limit,
                 required searchBackwardsLimit,
+                bool useServerSearch = false,
+                String? serverNextBatch,
               }) async {
                 if (anchorMessageId == null) {
                   return MessageSearchPage(
@@ -115,6 +117,8 @@ void main() {
                   anchorMessageId,
                   required limit,
                   required searchBackwardsLimit,
+                  bool useServerSearch = false,
+                  String? serverNextBatch,
                 }) async {
                   if (anchorMessageId == null) {
                     return MessageSearchPage(

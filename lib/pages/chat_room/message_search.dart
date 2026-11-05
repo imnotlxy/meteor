@@ -27,6 +27,8 @@ typedef MessageSearchLoader = Future<MessageSearchPage> Function({
   String? anchorMessageId,
   required int limit,
   required int searchBackwardsLimit,
+  required bool useServerSearch,
+  String? serverNextBatch,
 });
 
 /// Provides full-screen message search for a single Matrix room, by keyword
@@ -77,6 +79,15 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     5000,
   ];
 
+  /// What a homeserver without a working `/search` answers with: unknown or
+  /// refused endpoints, and a search backend that is off or broken.
+  static const Set<HubErrorCode> _serverSearchUnavailableCodes = {
+    HubErrorCode.unsupported,
+    HubErrorCode.notFound,
+    HubErrorCode.invalid,
+    HubErrorCode.server,
+  };
+
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   late final HighlightedItemRevealer _highlightReveal = HighlightedItemRevealer(
@@ -92,6 +103,27 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   bool _isSearching = false;
   bool _isLoadingMore = false;
   bool _reachedStart = true;
+
+  /// Whether the homeserver ran the latest search, whose pages then continue
+  /// from [_serverNextBatch] and whose scope is all history. Kept while the
+  /// next search runs, so the filter bar does not flicker.
+  bool _searchedOnServer = false;
+
+  /// Set for as long as the server has more to search, even after a page
+  /// that failed or that the filters left empty.
+  String? _serverNextBatch;
+
+  /// Not every server ends a search by handing back no cursor: continuwuity
+  /// stops at an offset of 500 and keeps repeating its last cursor. A cursor
+  /// seen before can only lead to results seen before, so it ends the search.
+  final Set<String> _usedServerCursors = {};
+
+  /// Overrides the server search setting while this page is open.
+  bool _searchesOnDevice = false;
+
+  /// Whether the latest failure means the server cannot run this search, so
+  /// that retrying is not the only way forward.
+  bool _serverSearchUnavailable = false;
 
   /// Scrolling near the end asks for the next page on every tick, so a
   /// failed page would otherwise be requested again right away.
@@ -145,10 +177,13 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     final hasCriteria = _hasCriteria;
     setState(() {
       _error = null;
+      _serverSearchUnavailable = false;
       _results = const [];
       _isSearching = hasCriteria;
       _isLoadingMore = false;
       _reachedStart = !hasCriteria;
+      _serverNextBatch = null;
+      _usedServerCursors.clear();
       _activeRequestId = null;
     });
     if (!hasCriteria) {
@@ -201,25 +236,36 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     _restartSearch(debounce: false);
   }
 
+  void _searchOnDevice() {
+    _searchesOnDevice = true;
+    _restartSearch(debounce: false);
+  }
+
   void _setFilter(MessageSearchFilter filter) {
     _filter = filter;
     _restartSearch(debounce: false);
   }
 
-  void _retry() {
+  /// Retries what failed, or goes on with a search that has not ended.
+  void _searchFurther() {
     if (!_hasCriteria) {
       return;
     }
 
     setState(() {
       _error = null;
-      if (_results.isEmpty) {
-        _isSearching = true;
-      } else {
-        _isLoadingMore = true;
-      }
+      _serverSearchUnavailable = false;
+      _showProgress();
     });
-    _sendSearch(anchorMessageId: _results.isEmpty ? null : _results.last.id);
+    _sendNextPage();
+  }
+
+  void _showProgress() {
+    if (_results.isEmpty) {
+      _isSearching = true;
+    } else {
+      _isLoadingMore = true;
+    }
   }
 
   void _loadMoreIfNearBottom() {
@@ -240,18 +286,41 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
 
     setState(() {
       _error = null;
+      _serverSearchUnavailable = false;
       _isLoadingMore = true;
     });
-    _sendSearch(anchorMessageId: _results.isEmpty ? null : _results.last.id);
+    _sendNextPage();
   }
 
-  Future<void> _sendSearch({required String? anchorMessageId}) async {
+  /// Without results or a server cursor, the first page is what is still
+  /// missing.
+  void _sendNextPage() {
+    final serverNextBatch = _serverNextBatch;
+    if (serverNextBatch != null) {
+      _sendSearch(anchorMessageId: null, serverNextBatch: serverNextBatch);
+    } else if (_results.isEmpty) {
+      _sendSearch(anchorMessageId: null);
+    } else {
+      _sendSearch(anchorMessageId: _results.last.id);
+    }
+  }
+
+  Future<void> _sendSearch({
+    required String? anchorMessageId,
+    String? serverNextBatch,
+  }) async {
     if (!_hasCriteria) {
       return;
     }
+    final useServerSearch =
+        !_searchesOnDevice &&
+        AppSettingsScope.of(context).useServerMessageSearch;
 
     final requestId = _nextRequestId++;
     _activeRequestId = requestId;
+    if (serverNextBatch != null) {
+      _usedServerCursors.add(serverNextBatch);
+    }
     MessageSearchPage? page;
     HubException? error;
     try {
@@ -262,6 +331,8 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
         anchorMessageId: anchorMessageId,
         limit: _pageSize,
         searchBackwardsLimit: _searchBackwardsLimit,
+        useServerSearch: useServerSearch,
+        serverNextBatch: serverNextBatch,
       );
     } on HubException catch (exception) {
       error = exception;
@@ -271,6 +342,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
       return;
     }
 
+    var looksFurther = false;
     setState(() {
       _activeRequestId = null;
       _isSearching = false;
@@ -278,6 +350,9 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
 
       if (page == null) {
         _loadMoreBackoff.recordFailure();
+        _serverSearchUnavailable =
+            useServerSearch &&
+            _serverSearchUnavailableCodes.contains(error?.code);
         _error = error == null
             ? context.l10n.messageSearchFailed
             : hubErrorMessage(
@@ -290,19 +365,49 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
 
       _loadMoreBackoff.reset();
       _error = null;
-      _reachedStart = page.reachedStart;
-      if (anchorMessageId == null) {
+      _serverSearchUnavailable = false;
+      _searchedOnServer = page.searchedOnServer;
+      _serverNextBatch = _usedServerCursors.contains(page.serverNextBatch)
+          ? null
+          : page.serverNextBatch;
+      _reachedStart = page.searchedOnServer
+          ? _serverNextBatch == null
+          : page.reachedStart;
+      final continuesServerSearch =
+          serverNextBatch != null && page.searchedOnServer;
+      // A room that turned encrypted answers a server cursor with the first
+      // page of a local search, which replaces the server's results.
+      if (anchorMessageId == null && !continuesServerSearch) {
         _results = page.messages;
         _highlightedIndex = null;
+        if (serverNextBatch != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              _highlightReveal.resetToTop();
+            }
+          });
+        }
         return;
       }
 
       final existingIds = _results.map((message) => message.id).toSet();
-      _results = [
-        ..._results,
-        ...page.messages.where((message) => !existingIds.contains(message.id)),
-      ];
+      final newResults = page.messages.where(
+        (message) => !existingIds.contains(message.id),
+      );
+      // Only for a search the user asked to continue: the first page of each
+      // query the user types must not set off a walk through all history.
+      looksFurther =
+          continuesServerSearch &&
+          newResults.isEmpty &&
+          _serverNextBatch != null;
+      _results = [..._results, ...newResults];
+      if (looksFurther) {
+        _showProgress();
+      }
     });
+    if (looksFurther) {
+      _sendNextPage();
+    }
   }
 
   void _moveHighlight(int delta) {
@@ -427,6 +532,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
             filter: _filter,
             searchBackwardsLimit: _searchBackwardsLimit,
             searchBackwardsLimitOptions: _searchBackwardsLimitOptions,
+            showsSearchBackwardsLimit: !_searchedOnServer,
             onSearchBackwardsLimitSelected: _setSearchBackwardsLimit,
             onFilterChanged: _setFilter,
             loadMembers: widget.loadMembers,
@@ -441,13 +547,17 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
               isSearching: _isSearching,
               isLoadingMore: _isLoadingMore,
               reachedStart: _reachedStart,
+              searchedOnServer: _searchedOnServer,
+              hasMoreOnServer: _serverNextBatch != null,
+              serverSearchUnavailable: _serverSearchUnavailable,
+              onSearchOnDevice: _searchOnDevice,
               chatFontScale: chatFontScale,
               scrollController: _scrollController,
               highlightedIndex: _highlightedIndex,
               highlightedResultKey: _highlightReveal.itemKey,
               preparingResultId: _preparingResultId,
               unavailableResultIds: _unavailableResultIds,
-              onRetry: _retry,
+              onSearchFurther: _searchFurther,
               onOpenResult: (message) => unawaited(_openResult(message)),
             ),
           ),
@@ -501,13 +611,17 @@ class _SearchBody extends StatelessWidget {
   final bool isSearching;
   final bool isLoadingMore;
   final bool reachedStart;
+  final bool searchedOnServer;
+  final bool hasMoreOnServer;
+  final bool serverSearchUnavailable;
+  final VoidCallback onSearchOnDevice;
   final double chatFontScale;
   final ScrollController scrollController;
   final int? highlightedIndex;
   final Key highlightedResultKey;
   final String? preparingResultId;
   final Set<String> unavailableResultIds;
-  final VoidCallback onRetry;
+  final VoidCallback onSearchFurther;
   final ValueChanged<ChatMessage> onOpenResult;
 
   const _SearchBody({
@@ -519,13 +633,17 @@ class _SearchBody extends StatelessWidget {
     required this.isSearching,
     required this.isLoadingMore,
     required this.reachedStart,
+    required this.searchedOnServer,
+    required this.hasMoreOnServer,
+    required this.serverSearchUnavailable,
+    required this.onSearchOnDevice,
     required this.chatFontScale,
     required this.scrollController,
     required this.highlightedIndex,
     required this.highlightedResultKey,
     required this.preparingResultId,
     required this.unavailableResultIds,
-    required this.onRetry,
+    required this.onSearchFurther,
     required this.onOpenResult,
   });
 
@@ -539,12 +657,23 @@ class _SearchBody extends StatelessWidget {
       return const Center(child: CircularProgressIndicator());
     }
 
+    final onSearchInstead = serverSearchUnavailable ? onSearchOnDevice : null;
     if (error != null && results.isEmpty) {
-      return _SearchErrorState(error: error!, onRetry: onRetry);
+      return _SearchErrorState(
+        error: error!,
+        onRetry: onSearchFurther,
+        onSearchOnDevice: onSearchInstead,
+      );
+    }
+
+    if (results.isEmpty && hasMoreOnServer) {
+      return _SearchUnfinishedState(onContinue: onSearchFurther);
     }
 
     if (results.isEmpty) {
-      return const _NoSearchResultsState();
+      return _NoSearchResultsState(
+        onSearchOnDevice: searchedOnServer ? onSearchOnDevice : null,
+      );
     }
 
     return ListView.separated(
@@ -559,7 +688,9 @@ class _SearchBody extends StatelessWidget {
             error: error,
             isLoadingMore: isLoadingMore,
             reachedStart: reachedStart,
-            onRetry: onRetry,
+            hasMoreOnServer: hasMoreOnServer,
+            onSearchFurther: onSearchFurther,
+            onSearchOnDevice: onSearchInstead,
           );
         }
 
@@ -613,18 +744,80 @@ class _InitialSearchState extends StatelessWidget {
   }
 }
 
+/// After a server search, also offers the local one: some homeservers
+/// cannot find words in CJK text, which then only the local search finds.
 class _NoSearchResultsState extends StatelessWidget {
-  const _NoSearchResultsState();
+  final VoidCallback? onSearchOnDevice;
+
+  const _NoSearchResultsState({required this.onSearchOnDevice});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final style = Theme.of(context).textTheme.bodyMedium
+        ?.copyWith(color: colorScheme.onSurfaceVariant);
+    final onSearchOnDevice = this.onSearchOnDevice;
+    if (onSearchOnDevice == null) {
+      return Center(
+        child: Text(context.l10n.messageSearchNoResults, style: style),
+      );
+    }
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              context.l10n.messageSearchServerNoResultsHint,
+              textAlign: TextAlign.center,
+              style: style,
+            ),
+            const SizedBox(height: 12),
+            TextButton.icon(
+              icon: const Icon(Icons.manage_search_outlined),
+              label: Text(context.l10n.messageSearchOnDevice),
+              onPressed: onSearchOnDevice,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The filters the server cannot apply dropped every result so far, but the
+/// search has not reached the end of the room's history.
+class _SearchUnfinishedState extends StatelessWidget {
+  final VoidCallback onContinue;
+
+  const _SearchUnfinishedState({required this.onContinue});
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
     return Center(
-      child: Text(
-        context.l10n.messageSearchNoResults,
-        style: Theme.of(context).textTheme.bodyMedium
-            ?.copyWith(color: colorScheme.onSurfaceVariant),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              context.l10n.messageSearchNothingYet,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 12),
+            TextButton.icon(
+              icon: const Icon(Icons.manage_search_outlined),
+              label: Text(context.l10n.messageSearchContinue),
+              onPressed: onContinue,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -633,8 +826,13 @@ class _NoSearchResultsState extends StatelessWidget {
 class _SearchErrorState extends StatelessWidget {
   final String error;
   final VoidCallback onRetry;
+  final VoidCallback? onSearchOnDevice;
 
-  const _SearchErrorState({required this.error, required this.onRetry});
+  const _SearchErrorState({
+    required this.error,
+    required this.onRetry,
+    required this.onSearchOnDevice,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -660,6 +858,12 @@ class _SearchErrorState extends StatelessWidget {
               label: Text(context.l10n.retry),
               onPressed: onRetry,
             ),
+            if (onSearchOnDevice case final onSearchOnDevice?)
+              TextButton.icon(
+                icon: const Icon(Icons.manage_search_outlined),
+                label: Text(context.l10n.messageSearchOnDevice),
+                onPressed: onSearchOnDevice,
+              ),
           ],
         ),
       ),
@@ -671,13 +875,17 @@ class _SearchFooter extends StatelessWidget {
   final String? error;
   final bool isLoadingMore;
   final bool reachedStart;
-  final VoidCallback onRetry;
+  final bool hasMoreOnServer;
+  final VoidCallback onSearchFurther;
+  final VoidCallback? onSearchOnDevice;
 
   const _SearchFooter({
     required this.error,
     required this.isLoadingMore,
     required this.reachedStart,
-    required this.onRetry,
+    required this.hasMoreOnServer,
+    required this.onSearchFurther,
+    required this.onSearchOnDevice,
   });
 
   @override
@@ -698,21 +906,48 @@ class _SearchFooter extends StatelessWidget {
       final colorScheme = Theme.of(context).colorScheme;
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            Icon(Icons.error_outline, size: 18, color: colorScheme.error),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                error!,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: colorScheme.error),
-              ),
+            Row(
+              children: [
+                Icon(Icons.error_outline, size: 18, color: colorScheme.error),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    error!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colorScheme.error),
+                  ),
+                ),
+                TextButton(
+                  onPressed: onSearchFurther,
+                  child: Text(context.l10n.retry),
+                ),
+              ],
             ),
-            TextButton(onPressed: onRetry, child: Text(context.l10n.retry)),
+            if (onSearchOnDevice case final onSearchOnDevice?)
+              TextButton(
+                onPressed: onSearchOnDevice,
+                child: Text(context.l10n.messageSearchOnDevice),
+              ),
           ],
+        ),
+      );
+    }
+
+    // Scrolling loads more, but not in a list too short to scroll, nor once
+    // a page the filters emptied left the list as it was.
+    if (hasMoreOnServer) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Center(
+          child: TextButton(
+            onPressed: onSearchFurther,
+            child: Text(context.l10n.messageSearchContinue),
+          ),
         ),
       );
     }

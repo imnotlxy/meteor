@@ -8,10 +8,10 @@
 use super::runtime::CommandOutput;
 use crate::client;
 use crate::dto::{
-    ChatMessageData, ComposerDraftData, ComposerDraftSlotData, FavouriteOrderData,
-    HistoryVisibilityData, ImagePackImageData, JoinRuleData, MessageSearchFilterData,
-    NewRoomAccessData, PowerLevelActionData, RoomMediaItemData, RoomMediaPageDirection,
-    RoomNotificationModeData, SpaceJoinActionData,
+    ComposerDraftData, ComposerDraftSlotData, FavouriteOrderData, HistoryVisibilityData,
+    ImagePackImageData, JoinRuleData, MessageSearchFilterData, NewRoomAccessData,
+    PowerLevelActionData, RoomMediaItemData, RoomMediaPageDirection, RoomNotificationModeData,
+    SpaceJoinActionData,
 };
 use crate::error::{ErrorCode, HubError};
 use futures_util::future::BoxFuture;
@@ -442,19 +442,19 @@ pub(super) fn dispatch<'a>(
         }),
         "message_search" => Box::pin(async move {
             let a: MessageSearchArgs = parse(args)?;
-            let (messages, reached_start) = client::search_room_messages(
-                &a.room_id,
-                &a.query,
-                &a.filter,
-                a.anchor_message_id.as_deref(),
-                a.limit,
-                a.search_backwards_limit,
+            CommandOutput::json(
+                &client::search_room_messages(client::MessageSearchRequest {
+                    room_id: &a.room_id,
+                    query: &a.query,
+                    filter: &a.filter,
+                    anchor_message_id: a.anchor_message_id.as_deref(),
+                    limit: a.limit,
+                    search_backwards_limit: a.search_backwards_limit,
+                    use_server_search: a.use_server_search,
+                    server_next_batch: a.server_next_batch.as_deref(),
+                })
+                .await?,
             )
-            .await?;
-            CommandOutput::json(&MessageSearchPage {
-                messages,
-                reached_start,
-            })
         }),
         "message_search_cancel" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
@@ -1764,13 +1764,12 @@ struct MessageSearchArgs {
     anchor_message_id: Option<String>,
     limit: u32,
     search_backwards_limit: u32,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct MessageSearchPage {
-    messages: Vec<ChatMessageData>,
-    reached_start: bool,
+    /// Searches unencrypted rooms on the homeserver; see
+    /// `client::search_room_messages`.
+    #[serde(default)]
+    use_server_search: bool,
+    /// Continues a server search; set, it takes the place of the anchor.
+    server_next_batch: Option<String>,
 }
 
 #[derive(Deserialize)]

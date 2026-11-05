@@ -109,6 +109,8 @@ void main() {
                   anchorMessageId,
                   required limit,
                   required searchBackwardsLimit,
+                  bool useServerSearch = false,
+                  String? serverNextBatch,
                 }) async => MessageSearchPage(
                   messages: anchorMessageId == null ? results : const [],
                   reachedStart: true,

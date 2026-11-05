@@ -31,6 +31,8 @@ Future<MessageSearchPage> _searchFullPage({
   String? anchorMessageId,
   required int limit,
   required int searchBackwardsLimit,
+  bool useServerSearch = false,
+  String? serverNextBatch,
 }) async {
   return MessageSearchPage(
     messages: anchorMessageId == null

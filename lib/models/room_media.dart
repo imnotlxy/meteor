@@ -189,12 +189,26 @@ class MessageSearchPage {
   final List<ChatMessage> messages;
   final bool reachedStart;
 
-  const MessageSearchPage({required this.messages, required this.reachedStart});
+  /// Whether the homeserver ran the search rather than the client looking
+  /// through the history it loaded.
+  final bool searchedOnServer;
+
+  /// Continues a server search where this page ended.
+  final String? serverNextBatch;
+
+  const MessageSearchPage({
+    required this.messages,
+    required this.reachedStart,
+    this.searchedOnServer = false,
+    this.serverNextBatch,
+  });
 
   factory MessageSearchPage.fromJson(JsonMap json) {
     return MessageSearchPage(
       messages: json.list('messages', ChatMessage.fromJson),
       reachedStart: json.boolean('reachedStart'),
+      searchedOnServer: json.boolean('searchedOnServer'),
+      serverNextBatch: json.stringOrNull('serverNextBatch'),
     );
   }
 }

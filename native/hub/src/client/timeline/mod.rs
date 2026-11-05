@@ -22,6 +22,7 @@ mod reply_details_tests;
 mod rerun;
 mod retention;
 pub(super) mod room_events;
+pub(super) mod server_search;
 mod shown;
 pub mod snapshot;
 pub(super) mod threads;

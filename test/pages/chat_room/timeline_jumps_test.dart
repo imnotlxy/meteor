@@ -458,6 +458,7 @@ void main() {
       native.responses['message_search'] = {
         'messages': [hit],
         'reachedStart': true,
+        'searchedOnServer': false,
       };
       await tester.tap(find.byTooltip(l10n.messageSearchTitle));
       await tester.pumpAndSettle();

@@ -100,6 +100,19 @@ pub enum ChatTextKind {
     Emote,
 }
 
+/// One page of a room message search.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageSearchPage {
+    pub messages: Vec<ChatMessageData>,
+    pub reached_start: bool,
+    /// Continues a search the homeserver ran; `None` once it has ended.
+    pub server_next_batch: Option<String>,
+    /// Whether the homeserver ran the search, whose pages then continue from
+    /// `server_next_batch` rather than from an anchor message.
+    pub searched_on_server: bool,
+}
+
 /// Narrows message search; empty lists and absent bounds match everything.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

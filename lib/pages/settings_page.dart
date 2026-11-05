@@ -587,6 +587,17 @@ class _GeneralSettingsPage extends StatelessWidget {
                 ),
               ),
               SwitchListTile(
+                secondary: const Icon(Icons.manage_search_outlined),
+                title: Text(l10n.settingsUseServerMessageSearch),
+                subtitle: Text(l10n.settingsUseServerMessageSearchDescription),
+                value: settings.useServerMessageSearch,
+                onChanged: (value) => _saveSetting(
+                  context,
+                  () => settings.setUseServerMessageSearch(value),
+                  (l10n) => l10n.settingsUseServerMessageSearchSaveFailed,
+                ),
+              ),
+              SwitchListTile(
                 secondary: const Icon(Icons.gif_box_outlined),
                 title: Text(l10n.settingsAutoplayAnimations),
                 subtitle: Text(l10n.settingsAutoplayAnimationsDescription),

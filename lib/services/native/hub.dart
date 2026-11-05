@@ -732,6 +732,10 @@ abstract final class Hub {
 
   /// Searches the room's recent history for messages matching [query] and
   /// [filter]; an empty query lists every message the filter lets through.
+  ///
+  /// With [useServerSearch], a query in an unencrypted room is searched on
+  /// the homeserver instead, across all of its history; its pages continue
+  /// from [serverNextBatch] rather than [anchorMessageId].
   static Future<MessageSearchPage> searchMessages({
     required String roomId,
     required String query,
@@ -739,6 +743,8 @@ abstract final class Hub {
     String? anchorMessageId,
     required int limit,
     required int searchBackwardsLimit,
+    bool useServerSearch = false,
+    String? serverNextBatch,
   }) => _decode('message_search', {
     'roomId': roomId,
     'query': query,
@@ -746,6 +752,8 @@ abstract final class Hub {
     'anchorMessageId': anchorMessageId,
     'limit': limit,
     'searchBackwardsLimit': searchBackwardsLimit,
+    'useServerSearch': useServerSearch,
+    'serverNextBatch': serverNextBatch,
   }, MessageSearchPage.fromJson);
 
   /// Stops the room's in-flight search from backfilling further history.

@@ -17,6 +17,9 @@ class MessageSearchFilterBar extends StatelessWidget {
   final MessageSearchFilter filter;
   final int searchBackwardsLimit;
   final List<int> searchBackwardsLimitOptions;
+
+  /// Off for a search the homeserver ran, which covers all history.
+  final bool showsSearchBackwardsLimit;
   final ValueChanged<int> onSearchBackwardsLimitSelected;
   final ValueChanged<MessageSearchFilter> onFilterChanged;
   final RoomMembersLoader loadMembers;
@@ -27,6 +30,7 @@ class MessageSearchFilterBar extends StatelessWidget {
     required this.filter,
     required this.searchBackwardsLimit,
     required this.searchBackwardsLimitOptions,
+    this.showsSearchBackwardsLimit = true,
     required this.onSearchBackwardsLimitSelected,
     required this.onFilterChanged,
     required this.loadMembers,
@@ -52,11 +56,12 @@ class MessageSearchFilterBar extends StatelessWidget {
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  _LookBackMenu(
-                    selectedLimit: searchBackwardsLimit,
-                    options: searchBackwardsLimitOptions,
-                    onSelected: onSearchBackwardsLimitSelected,
-                  ),
+                  if (showsSearchBackwardsLimit)
+                    _LookBackMenu(
+                      selectedLimit: searchBackwardsLimit,
+                      options: searchBackwardsLimitOptions,
+                      onSelected: onSearchBackwardsLimitSelected,
+                    ),
                   _FilterChipButton(
                     icon: Icons.person_outline,
                     label: filter.senders.isEmpty

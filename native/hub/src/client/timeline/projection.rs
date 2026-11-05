@@ -30,14 +30,18 @@ use matrix_sdk::{
     ruma::{
         OwnedUserId, UserId,
         events::{
-            MessageLikeEventType, StateEventType,
+            AnySyncMessageLikeEvent, AnySyncTimelineEvent, MessageLikeEventType, StateEventType,
+            SyncMessageLikeEvent,
             poll::start::PollKind,
             room::{
                 MediaSource,
-                message::{FormattedBody, MessageType, sanitize::remove_plain_reply_fallback},
+                message::{
+                    FormattedBody, MessageType, Relation, sanitize::remove_plain_reply_fallback,
+                },
             },
             sticker::StickerEventContent,
         },
+        serde::Raw,
     },
 };
 use matrix_sdk_ui::timeline::{
@@ -148,7 +152,11 @@ pub(in crate::client) fn timeline_item_to_chat_message(
             if !timeline_message_is_visible(message) {
                 return None;
             }
-            message_body_and_media_previews(message, content.in_reply_to().is_some())
+            message_body_and_media_previews(
+                message.msgtype(),
+                message.is_edited(),
+                content.in_reply_to().is_some(),
+            )
         } else if let Some(sticker) = content.as_sticker() {
             let sticker = sticker.content();
             (
@@ -716,7 +724,8 @@ fn media_spoiler_for_event(
 }
 
 fn message_body_and_media_previews(
-    message: &Message,
+    msgtype: &MessageType,
+    is_edited: bool,
     is_reply: bool,
 ) -> (
     String,
@@ -726,17 +735,17 @@ fn message_body_and_media_previews(
     Option<MessageFilePreviewData>,
     bool,
 ) {
-    match message.msgtype() {
+    match msgtype {
         MessageType::Image(image) => {
             let body = image.caption().unwrap_or("").to_owned();
             let formatted_body = image.formatted_caption().and_then(html_formatted_body);
             (
                 body,
                 formatted_body,
-                image_preview_data(message.msgtype()),
+                image_preview_data(msgtype),
                 None,
                 None,
-                message.is_edited(),
+                is_edited,
             )
         }
         MessageType::Audio(audio) => {
@@ -748,7 +757,7 @@ fn message_body_and_media_previews(
                 None,
                 audio_preview_data(audio),
                 None,
-                message.is_edited(),
+                is_edited,
             )
         }
         MessageType::File(file) => (
@@ -757,15 +766,15 @@ fn message_body_and_media_previews(
             None,
             None,
             file_preview_data(file),
-            message.is_edited(),
+            is_edited,
         ),
         MessageType::Video(video) => (
             video.caption().unwrap_or("").to_owned(),
             video.formatted_caption().and_then(html_formatted_body),
             None,
             None,
-            video_file_preview_data(message.msgtype()),
-            message.is_edited(),
+            video_file_preview_data(msgtype),
+            is_edited,
         ),
         MessageType::Text(text) => (
             text.body.clone(),
@@ -773,7 +782,7 @@ fn message_body_and_media_previews(
             None,
             None,
             None,
-            message.is_edited(),
+            is_edited,
         ),
         MessageType::Notice(notice) => (
             notice.body.clone(),
@@ -781,7 +790,7 @@ fn message_body_and_media_previews(
             None,
             None,
             None,
-            message.is_edited(),
+            is_edited,
         ),
         MessageType::Emote(emote) => (
             emote.body.clone(),
@@ -789,15 +798,15 @@ fn message_body_and_media_previews(
             None,
             None,
             None,
-            message.is_edited(),
+            is_edited,
         ),
         // The SDK strips reply fallbacks from text, notice and emote bodies
         // only, so a reply of a custom msgtype still carries its own.
         other => (
             if is_reply {
-                remove_plain_reply_fallback(message.body()).to_owned()
+                remove_plain_reply_fallback(msgtype.body()).to_owned()
             } else {
-                message.body().to_owned()
+                msgtype.body().to_owned()
             },
             custom_formatted_body(other)
                 .as_ref()
@@ -805,9 +814,154 @@ fn message_body_and_media_previews(
             None,
             None,
             None,
-            message.is_edited(),
+            is_edited,
         ),
     }
+}
+
+/// A message the homeserver's `/search` found, as the search page lists it.
+/// It is not part of any timeline, so it carries no reactions, receipts or
+/// permissions; opening it loads it into a focused timeline. `None` for
+/// anything but an original `m.room.message`, and for edits, whose original
+/// is what the timeline shows.
+pub(in crate::client) fn search_result_to_chat_message(
+    raw: &Raw<AnySyncTimelineEvent>,
+    sender_name: String,
+    sender_avatar_url: Option<String>,
+    own_user_id: &UserId,
+) -> Option<ChatMessageData> {
+    let AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
+        SyncMessageLikeEvent::Original(event),
+    )) = raw.deserialize().ok()?
+    else {
+        return None;
+    };
+    let is_reply = match &event.content.relates_to {
+        Some(Relation::Replacement(_)) => return None,
+        Some(Relation::Reply { .. }) => true,
+        _ => false,
+    };
+    let msgtype = &event.content.msgtype;
+    if matches!(msgtype, MessageType::VerificationRequest(_)) {
+        return None;
+    }
+    let (body, formatted_body, image_preview, audio_preview, file_preview, _) =
+        message_body_and_media_previews(msgtype, false, false);
+    // Unlike the timeline, raw events still carry their reply fallback.
+    let body = if is_reply {
+        remove_plain_reply_fallback(&body).to_owned()
+    } else {
+        body
+    };
+    let body = spoiler_safe_body(&body, formatted_body.as_deref());
+    let media = visual_media(msgtype);
+    let media_spoiler = media
+        .as_ref()
+        .and_then(|_| media_spoiler_from_event_json(raw.json().get()));
+    let blurhash = media
+        .as_ref()
+        .and_then(|media| media_blurhash([raw], media.info_blurhash));
+    let animation_hints = media.as_ref().map(|_| media_animation_hints([raw]));
+    let is_image = media
+        .as_ref()
+        .is_some_and(|media| media.kind == RoomMediaKind::Image);
+    let video = media.as_ref().and_then(|media| {
+        video_data(
+            media,
+            blurhash.clone(),
+            animation_hints.is_some_and(|hints| hints.loops),
+        )
+    });
+    let image_blurhash = blurhash.clone().filter(|_| is_image);
+    let preview = room_preview_from_msgtype(
+        msgtype,
+        false,
+        &MediaPreviewHints {
+            is_spoiler: media_spoiler.is_some(),
+            blurhash,
+        },
+    );
+    let event_id = event.event_id.to_string();
+    let sender_id = event.sender.to_string();
+
+    Some(ChatMessageData {
+        id: event_id.clone(),
+        event_id: Some(event_id),
+        is_system: false,
+        is_me: event.sender == own_user_id,
+        sender_id,
+        sender_name,
+        sender_avatar_url,
+        body,
+        room_event: None,
+        is_unable_to_decrypt: false,
+        redaction: None,
+        // Search results show plain text only.
+        formatted_body: None,
+        text_kind: chat_text_kind(msgtype),
+        image_source: image_preview.as_ref().map(|image| image.source.clone()),
+        image_thumbnail_source: image_preview
+            .as_ref()
+            .and_then(|image| image.thumbnail_source.clone()),
+        image_blurhash,
+        image_width: image_preview.as_ref().and_then(|image| image.width),
+        image_height: image_preview.as_ref().and_then(|image| image.height),
+        image_file_name: image_preview
+            .as_ref()
+            .and_then(|image| image.file_name.clone()),
+        image_mime_type: image_preview
+            .as_ref()
+            .and_then(|image| image.mime_type.clone()),
+        image_size: image_preview.and_then(|image| image.size),
+        image_is_animated: animation_hints
+            .filter(|_| is_image)
+            .and_then(|hints| hints.is_animated),
+        is_sticker: false,
+        is_spoiler: media_spoiler.is_some(),
+        spoiler_reason: media_spoiler.and_then(|spoiler| spoiler.reason),
+        audio_source: audio_preview.as_ref().map(|audio| audio.source.clone()),
+        audio_mime_type: audio_preview
+            .as_ref()
+            .and_then(|audio| audio.mime_type.clone()),
+        audio_duration_millis: audio_preview
+            .as_ref()
+            .and_then(|audio| audio.duration_millis),
+        audio_size: audio_preview.as_ref().and_then(|audio| audio.size),
+        audio_file_name: audio_preview.as_ref().map(|audio| audio.file_name.clone()),
+        audio_waveform: audio_preview
+            .as_ref()
+            .map(|audio| audio.waveform.clone())
+            .unwrap_or_default(),
+        is_voice_message: audio_preview
+            .as_ref()
+            .is_some_and(|audio| audio.is_voice_message),
+        file_source: file_preview.as_ref().map(|file| file.source.clone()),
+        file_name: file_preview.as_ref().map(|file| file.name.clone()),
+        file_mime_type: file_preview
+            .as_ref()
+            .and_then(|file| file.mime_type.clone()),
+        file_size: file_preview.as_ref().and_then(|file| file.size),
+        video,
+        poll: None,
+        timestamp_millis: event.origin_server_ts.get().into(),
+        can_delete: false,
+        can_edit: false,
+        can_forward: false,
+        is_pinned: false,
+        can_pin: false,
+        is_edited: false,
+        latest_edit_event_id: None,
+        reactions: Vec::new(),
+        read_receipts: Vec::new(),
+        reply_to_event_id: None,
+        reply_details: None,
+        thread_summary: None,
+        send_state: None,
+        transaction_id: None,
+        preview,
+        is_highlighted: false,
+        content_kind: message_content_kind(msgtype),
+    })
 }
 
 fn chat_text_kind(msgtype: &MessageType) -> ChatTextKind {
@@ -947,6 +1101,77 @@ mod tests {
     use std::sync::Arc;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn search_result(content: serde_json::Value) -> Option<crate::dto::ChatMessageData> {
+        let raw = matrix_sdk::ruma::serde::Raw::from_json(
+            serde_json::value::to_raw_value(&json!({
+                "type": "m.room.message",
+                "event_id": "$found",
+                "sender": "@bob:localhost",
+                "origin_server_ts": 1_700_000_000_000_u64,
+                "room_id": "!room:localhost",
+                "content": content,
+            }))
+            .ok()?,
+        );
+        super::search_result_to_chat_message(
+            &raw,
+            "Bob".to_owned(),
+            None,
+            matrix_sdk::ruma::user_id!("@alice:localhost"),
+        )
+    }
+
+    #[test]
+    fn search_result_projects_a_text_message() {
+        let Some(message) = search_result(json!({ "msgtype": "m.text", "body": "你好 world" }))
+        else {
+            panic!("a text message is a result");
+        };
+        assert_eq!(message.id, "$found");
+        assert_eq!(message.event_id.as_deref(), Some("$found"));
+        assert_eq!(message.body, "你好 world");
+        assert_eq!(message.sender_name, "Bob");
+        assert_eq!(message.timestamp_millis, 1_700_000_000_000);
+        assert_eq!(message.content_kind, Some(MessageContentKind::Text));
+        assert!(!message.is_me);
+    }
+
+    #[test]
+    fn search_result_drops_the_reply_fallback() {
+        let Some(message) = search_result(json!({
+            "msgtype": "m.text",
+            "body": "> <@carol:localhost> quoted\n\nanswer",
+            "m.relates_to": { "m.in_reply_to": { "event_id": "$quoted" } },
+        })) else {
+            panic!("a reply is a result");
+        };
+        assert_eq!(message.body, "answer");
+    }
+
+    #[test]
+    fn search_result_skips_edits() {
+        let edit = search_result(json!({
+            "msgtype": "m.text",
+            "body": "* fixed",
+            "m.new_content": { "msgtype": "m.text", "body": "fixed" },
+            "m.relates_to": { "rel_type": "m.replace", "event_id": "$original" },
+        }));
+        assert!(edit.is_none());
+    }
+
+    #[test]
+    fn search_result_keeps_media_kind_and_file_name() {
+        let Some(message) = search_result(json!({
+            "msgtype": "m.file",
+            "body": "report.pdf",
+            "url": "mxc://localhost/report",
+        })) else {
+            panic!("a file is a result");
+        };
+        assert_eq!(message.content_kind, Some(MessageContentKind::File));
+        assert_eq!(message.file_name.as_deref(), Some("report.pdf"));
+    }
 
     #[test]
     fn reaction_senders_put_the_own_user_first_then_order_by_time() -> TestResult {

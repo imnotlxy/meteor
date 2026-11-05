@@ -19,6 +19,7 @@ const _roomId = '!room:localhost';
 Map<String, Object?> _searchResults(List<String> eventIds) => {
   'messages': [for (final eventId in eventIds) _searchHit(eventId)],
   'reachedStart': true,
+  'searchedOnServer': false,
 };
 
 Map<String, Object?> _searchHit(String eventId) => {

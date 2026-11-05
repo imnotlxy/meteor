@@ -70,6 +70,8 @@ class _Harness {
     String? anchorMessageId,
     required int limit,
     required int searchBackwardsLimit,
+    bool useServerSearch = false,
+    String? serverNextBatch,
   }) {
     final request = _SearchRequest(query, filter, anchorMessageId);
     requests.add(request);

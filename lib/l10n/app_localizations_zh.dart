@@ -1244,6 +1244,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageSearchNoResults => 'No messages found';
 
   @override
+  String get messageSearchServerNoResultsHint =>
+      'The server found no messages. Some servers cannot search Chinese, Japanese or Korean text.';
+
+  @override
+  String get messageSearchOnDevice => 'Search on this device';
+
+  @override
+  String get messageSearchContinue => 'Continue searching';
+
+  @override
+  String get messageSearchNothingYet =>
+      'Nothing found yet. The server has older messages left to search.';
+
+  @override
   String get messageSearchFilterSender => 'Sender';
 
   @override
@@ -1786,6 +1800,17 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get settingsAnimateMessageDeletionSaveFailed =>
       'Could not save deletion animation setting';
+
+  @override
+  String get settingsUseServerMessageSearch => 'Search messages on the server';
+
+  @override
+  String get settingsUseServerMessageSearchDescription =>
+      'Search all history of unencrypted rooms on the homeserver. Some servers cannot search Chinese, Japanese or Korean text; turn this off to search the history loaded on this device instead';
+
+  @override
+  String get settingsUseServerMessageSearchSaveFailed =>
+      'Could not save message search setting';
 
   @override
   String get settingsAutoplayAnimations => 'Autoplay animations';
@@ -6902,6 +6927,18 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get messageSearchNoResults => '未找到消息';
 
   @override
+  String get messageSearchServerNoResultsHint => '服务器未找到消息。部分服务器无法搜索中文、日文或韩文。';
+
+  @override
+  String get messageSearchOnDevice => '改为在本设备上搜索';
+
+  @override
+  String get messageSearchContinue => '继续搜索';
+
+  @override
+  String get messageSearchNothingYet => '暂时没有找到消息。服务器上还有更早的消息没有搜索。';
+
+  @override
   String get messageSearchFilterSender => '发送者';
 
   @override
@@ -7415,6 +7452,16 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsAnimateMessageDeletionSaveFailed => '无法保存删除消息动画设置';
+
+  @override
+  String get settingsUseServerMessageSearch => '在服务器上搜索消息';
+
+  @override
+  String get settingsUseServerMessageSearchDescription =>
+      '在服务器上搜索未加密房间的全部历史记录。部分服务器无法搜索中文、日文或韩文；关闭后改为搜索本设备已加载的历史记录';
+
+  @override
+  String get settingsUseServerMessageSearchSaveFailed => '无法保存消息搜索设置';
 
   @override
   String get settingsAutoplayAnimations => '自动播放动图';

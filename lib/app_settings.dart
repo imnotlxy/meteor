@@ -266,6 +266,10 @@ class AppSettingsController extends ChangeNotifier {
     'autoplayAnimations',
     defaultValue: true,
   );
+  static final _useServerMessageSearch = AppSetting<bool>.flag(
+    'useServerMessageSearch',
+    defaultValue: true,
+  );
   static final _hideUnknownEvents = AppSetting<bool>.flag(
     'hideUnknownEvents',
     defaultValue: false,
@@ -339,6 +343,7 @@ class AppSettingsController extends ChangeNotifier {
     _showDeletedMessages,
     _animateMessageDeletion,
     _autoplayAnimations,
+    _useServerMessageSearch,
     _hideUnknownEvents,
     _playVoiceMessagesInSequence,
     _keepVoicePlayingOutsideRoom,
@@ -412,6 +417,11 @@ class AppSettingsController extends ChangeNotifier {
   /// the timeline on their own, rather than wait on their first frame for a
   /// tap. The system's reduce-motion setting holds them still either way.
   bool get autoplayAnimations => _get(_autoplayAnimations);
+
+  /// Whether message search in unencrypted rooms asks the homeserver, which
+  /// covers all history, instead of looking through the history loaded on
+  /// this device. Some servers cannot find words in CJK text.
+  bool get useServerMessageSearch => _get(_useServerMessageSearch);
 
   /// Whether messages of a type Meteor does not know are left out, as the
   /// Matrix SDK would, rather than shown by their text. Rust reads the saved
@@ -577,6 +587,9 @@ class AppSettingsController extends ChangeNotifier {
 
   Future<void> setAutoplayAnimations(bool autoplayAnimations) =>
       _set(_autoplayAnimations, autoplayAnimations);
+
+  Future<void> setUseServerMessageSearch(bool useServerMessageSearch) =>
+      _set(_useServerMessageSearch, useServerMessageSearch);
 
   Future<void> setHideUnknownEvents(bool hideUnknownEvents) =>
       _set(_hideUnknownEvents, hideUnknownEvents);

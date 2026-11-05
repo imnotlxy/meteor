@@ -583,6 +583,7 @@ void main() {
       'showDeletedMessages': false,
       'animateMessageDeletion': false,
       'autoplayAnimations': false,
+      'useServerMessageSearch': false,
       'hideUnknownEvents': true,
       'playVoiceMessagesInSequence': false,
       'keepVoicePlayingOutsideRoom': false,

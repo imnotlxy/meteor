@@ -971,15 +971,17 @@ async fn an_anchor_in_the_carried_history_is_found() {
     else {
         panic!("{anchor} is not shown");
     };
+    let registration = crate::client::timeline::queries::MessageSearchRegistration::begin(ROOM);
     let search = tokio::time::timeout(
         PATIENCE,
-        crate::client::timeline::queries::search_room_messages(
+        crate::client::timeline::queries::search_room_timeline(
             ROOM,
             "History",
             &crate::dto::MessageSearchFilterData::default(),
             Some(&anchor_id),
             1,
             100,
+            &registration,
         ),
     )
     .await;

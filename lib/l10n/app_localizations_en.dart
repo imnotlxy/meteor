@@ -1244,6 +1244,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageSearchNoResults => 'No messages found';
 
   @override
+  String get messageSearchServerNoResultsHint =>
+      'The server found no messages. Some servers cannot search Chinese, Japanese or Korean text.';
+
+  @override
+  String get messageSearchOnDevice => 'Search on this device';
+
+  @override
+  String get messageSearchContinue => 'Continue searching';
+
+  @override
+  String get messageSearchNothingYet =>
+      'Nothing found yet. The server has older messages left to search.';
+
+  @override
   String get messageSearchFilterSender => 'Sender';
 
   @override
@@ -1786,6 +1800,17 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsAnimateMessageDeletionSaveFailed =>
       'Could not save deletion animation setting';
+
+  @override
+  String get settingsUseServerMessageSearch => 'Search messages on the server';
+
+  @override
+  String get settingsUseServerMessageSearchDescription =>
+      'Search all history of unencrypted rooms on the homeserver. Some servers cannot search Chinese, Japanese or Korean text; turn this off to search the history loaded on this device instead';
+
+  @override
+  String get settingsUseServerMessageSearchSaveFailed =>
+      'Could not save message search setting';
 
   @override
   String get settingsAutoplayAnimations => 'Autoplay animations';

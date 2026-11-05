@@ -104,8 +104,9 @@ pub use session::push::{
 pub(crate) use session::registry::{Session, while_current};
 pub use session::sync::{current_sync_state, retry_sync_now};
 pub use timeline::date_jumps::{jump_to_date_supported, room_event_at};
-pub use timeline::queries::{cancel_message_search, load_room_media_page, search_room_messages};
+pub use timeline::queries::{cancel_message_search, load_room_media_page};
 pub use timeline::read_markers::{mark_room_read_up_to, unloaded_oldest_unread_event};
+pub use timeline::server_search::{MessageSearchRequest, search_room_messages};
 pub use timeline::threads::{room_threads, thread_latest_reply};
 pub use timeline::unknown_msgtypes::set_hide_unknown_events;
 pub use timeline::unread_mentions::room_unread_mentions;

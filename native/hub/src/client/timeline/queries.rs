@@ -27,13 +27,16 @@ pub struct RoomMediaPage {
     pub reached_boundary: bool,
 }
 
-pub async fn search_room_messages(
+/// Searches the room's timeline, backfilling it as far as
+/// `search_backwards_limit` allows, for as long as `registration` stands.
+pub(super) async fn search_room_timeline(
     room_id: &str,
     query: &str,
     filter: &MessageSearchFilterData,
     anchor_message_id: Option<&str>,
     limit: u32,
     search_backwards_limit: u32,
+    registration: &MessageSearchRegistration<'_>,
 ) -> HubResult<(Vec<ChatMessageData>, bool)> {
     let Some(criteria) = MessageSearchCriteria::new(query, filter) else {
         return Ok((Vec::new(), true));
@@ -50,7 +53,7 @@ pub async fn search_room_messages(
         window,
     };
     run_registered_search(
-        room_id,
+        registration,
         ensure_timeline(TimelineTarget::room(room_id)),
         |room_timeline, cancel| async move {
             search_with_backfill(
@@ -66,18 +69,17 @@ pub async fn search_room_messages(
     .await
 }
 
-/// Registers the search before waiting for `prepare` (e.g. the timeline
+/// Takes a search registered before waiting for `prepare` (e.g. the timeline
 /// being created), so closing the search page during that wait cancels it
 /// too.
 async fn run_registered_search<T, Fut>(
-    room_id: &str,
+    registration: &MessageSearchRegistration<'_>,
     prepare: impl Future<Output = HubResult<T>>,
     search: impl FnOnce(T, CancellationToken) -> Fut,
 ) -> HubResult<(Vec<ChatMessageData>, bool)>
 where
     Fut: Future<Output = HubResult<(Vec<ChatMessageData>, bool)>>,
 {
-    let registration = MessageSearchRegistration::begin(room_id);
     let prepared = prepare.await?;
     if registration.cancel.is_cancelled() {
         return Ok((Vec::new(), false));
@@ -104,16 +106,16 @@ fn lock_message_searches() -> SessionGuard<HashMap<String, (u64, CancellationTok
     MESSAGE_SEARCHES.current().lock_arc()
 }
 
-struct MessageSearchRegistration<'a> {
+pub(super) struct MessageSearchRegistration<'a> {
     room_id: &'a str,
     id: u64,
-    cancel: CancellationToken,
+    pub(super) cancel: CancellationToken,
     /// Of the session the search started in, whichever is current on drop.
     searches: Arc<MessageSearches>,
 }
 
 impl<'a> MessageSearchRegistration<'a> {
-    fn begin(room_id: &'a str) -> Self {
+    pub(super) fn begin(room_id: &'a str) -> Self {
         let id = NEXT_MESSAGE_SEARCH_ID.fetch_add(1, Ordering::Relaxed);
         let cancel = CancellationToken::new();
         let searches = MESSAGE_SEARCHES.current();
@@ -241,7 +243,7 @@ fn anchor_index(
 /// The query and filters of one search, all of which a result must match.
 /// Without a query any message the kinds cover matches, so a search can list
 /// e.g. every image someone sent.
-struct MessageSearchCriteria {
+pub(super) struct MessageSearchCriteria {
     query: Option<MessageSearchQuery>,
     sender_ids: HashSet<String>,
     from_millis: Option<i64>,
@@ -251,7 +253,7 @@ struct MessageSearchCriteria {
 
 impl MessageSearchCriteria {
     /// `None` when there is nothing to search for.
-    fn new(query: &str, filter: &MessageSearchFilterData) -> Option<Self> {
+    pub(super) fn new(query: &str, filter: &MessageSearchFilterData) -> Option<Self> {
         let criteria = Self {
             query: MessageSearchQuery::new(query),
             sender_ids: filter.sender_ids.iter().cloned().collect(),
@@ -267,17 +269,7 @@ impl MessageSearchCriteria {
     }
 
     fn matches(&self, message: &ChatMessageData) -> bool {
-        if message.is_system
-            || (!self.sender_ids.is_empty() && !self.sender_ids.contains(&message.sender_id))
-            || self.precedes_date_range(message)
-            || self
-                .until_millis
-                .is_some_and(|until| message.timestamp_millis >= until)
-            || (!self.kinds.is_empty()
-                && !message
-                    .content_kind
-                    .is_some_and(|kind| self.kinds.contains(&kind)))
-        {
+        if !self.matches_filters(message) {
             return false;
         }
         match &self.query {
@@ -292,9 +284,28 @@ impl MessageSearchCriteria {
         }
     }
 
+    /// Everything but the query, for results the server already matched the
+    /// query against.
+    pub(super) fn matches_filters(&self, message: &ChatMessageData) -> bool {
+        !(message.is_system
+            || (!self.sender_ids.is_empty() && !self.sender_ids.contains(&message.sender_id))
+            || self.precedes_date_range(message)
+            || self
+                .until_millis
+                .is_some_and(|until| message.timestamp_millis >= until)
+            || (!self.kinds.is_empty()
+                && !message
+                    .content_kind
+                    .is_some_and(|kind| self.kinds.contains(&kind))))
+    }
+
+    pub(super) fn sender_ids(&self) -> &HashSet<String> {
+        &self.sender_ids
+    }
+
     /// Whether `message` is older than the date range. The timeline is in
     /// time order, so everything before it is too.
-    fn precedes_date_range(&self, message: &ChatMessageData) -> bool {
+    pub(super) fn precedes_date_range(&self, message: &ChatMessageData) -> bool {
         self.from_millis
             .is_some_and(|from| message.timestamp_millis < from)
     }
@@ -799,8 +810,9 @@ mod search_backfill_tests {
                 let search = tokio::task::spawn_local({
                     let searched = searched.clone();
                     async move {
+                        let registration = MessageSearchRegistration::begin(room_id);
                         run_registered_search(
-                            room_id,
+                            &registration,
                             async {
                                 let _ = creating.await;
                                 Ok(())

@@ -2019,6 +2019,30 @@ abstract class AppLocalizations {
   /// **'No messages found'**
   String get messageSearchNoResults;
 
+  /// No description provided for @messageSearchServerNoResultsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'The server found no messages. Some servers cannot search Chinese, Japanese or Korean text.'**
+  String get messageSearchServerNoResultsHint;
+
+  /// No description provided for @messageSearchOnDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Search on this device'**
+  String get messageSearchOnDevice;
+
+  /// No description provided for @messageSearchContinue.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue searching'**
+  String get messageSearchContinue;
+
+  /// No description provided for @messageSearchNothingYet.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing found yet. The server has older messages left to search.'**
+  String get messageSearchNothingYet;
+
   /// No description provided for @messageSearchFilterSender.
   ///
   /// In en, this message translates to:
@@ -2882,6 +2906,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not save deletion animation setting'**
   String get settingsAnimateMessageDeletionSaveFailed;
+
+  /// No description provided for @settingsUseServerMessageSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search messages on the server'**
+  String get settingsUseServerMessageSearch;
+
+  /// No description provided for @settingsUseServerMessageSearchDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Search all history of unencrypted rooms on the homeserver. Some servers cannot search Chinese, Japanese or Korean text; turn this off to search the history loaded on this device instead'**
+  String get settingsUseServerMessageSearchDescription;
+
+  /// No description provided for @settingsUseServerMessageSearchSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save message search setting'**
+  String get settingsUseServerMessageSearchSaveFailed;
 
   /// No description provided for @settingsAutoplayAnimations.
   ///
