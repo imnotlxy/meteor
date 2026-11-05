@@ -9,6 +9,10 @@
 [profile.default]
 slow-timeout = { period = "10s", terminate-after = 3, grace-period = "0s" }
 
+# Scripts read results by test name from target/nextest/default/junit.xml.
+[profile.default.junit]
+path = "junit.xml"
+
 # The ignored live verification tests run against a real homeserver whose
 # long polls can sleep through an event for 30s (see STEP_LIMIT there).
 [[profile.default.overrides]]
