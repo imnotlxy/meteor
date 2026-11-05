@@ -55,7 +55,7 @@ pub(in crate::client) async fn resume_all_send_queues(client: &Client) {
 }
 
 /// Doubles from [`RESUME_BASE_DELAY`] with each consecutive failure in a room.
-fn resume_delay(previous_failures: u32) -> Duration {
+pub(in crate::client) fn resume_delay(previous_failures: u32) -> Duration {
     RESUME_BASE_DELAY
         .saturating_mul(1u32.checked_shl(previous_failures).unwrap_or(u32::MAX))
         .min(RESUME_MAX_DELAY)

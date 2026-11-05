@@ -12,6 +12,7 @@ use matrix_sdk::{
 };
 use matrix_sdk_base::event_cache::store::DynEventCacheStore;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     sync::{
         Arc, Mutex,
@@ -209,6 +210,13 @@ impl Requests {
             .filter(|line| !line.contains("/versions") && !line.contains("/sync"))
             .cloned()
             .collect()
+    }
+
+    /// Whether a request line contains `fragment`.
+    pub(in crate::client) fn has(&self, fragment: &str) -> bool {
+        self.beyond_sync()
+            .iter()
+            .any(|line| line.contains(fragment))
     }
 
     /// The JSON body of the latest request whose line contains `fragment`.
@@ -1023,6 +1031,18 @@ async fn read_request_with_token(stream: &mut TcpStream, buffer: &mut Vec<u8>) -
         .unwrap_or(0);
     let access_token =
         header("authorization").and_then(|value| value.strip_prefix("Bearer ").map(str::to_owned));
+    let line = headers.lines().next()?.to_owned();
+    if line.contains("/media/v3/upload")
+        && let Some(sink) = current_upload_sink()
+    {
+        buffer.drain(..header_end);
+        sink.drain(stream, buffer, content_length).await?;
+        return Some(Request {
+            line,
+            access_token,
+            body: Vec::new(),
+        });
+    }
     while buffer.len() < header_end + content_length {
         let read = stream.read(&mut chunk).await.ok()?;
         if read == 0 {
@@ -1033,8 +1053,121 @@ async fn read_request_with_token(stream: &mut TcpStream, buffer: &mut Vec<u8>) -
     let body = buffer[header_end..header_end + content_length].to_vec();
     buffer.drain(..header_end + content_length);
     Some(Request {
-        line: headers.lines().next()?.to_owned(),
+        line,
         access_token,
         body,
     })
+}
+
+/// Takes the bodies of media uploads as they arrive instead of buffering
+/// them, for tests of files too large to keep or of uploads held halfway.
+/// Process-wide, which nextest makes per test.
+#[derive(Default)]
+pub(in crate::client) struct UploadSink {
+    received: AtomicU64,
+    hash: Mutex<Sha256>,
+    /// Stops reading once this many bytes arrived, until [`Self::resume`].
+    hold_at: AtomicU64,
+    resume: tokio::sync::Notify,
+    copy: Mutex<Option<std::fs::File>>,
+}
+
+static UPLOAD_SINK: Mutex<Option<Arc<UploadSink>>> = Mutex::new(None);
+
+fn current_upload_sink() -> Option<Arc<UploadSink>> {
+    UPLOAD_SINK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+impl UploadSink {
+    pub(in crate::client) fn install() -> Arc<Self> {
+        let sink = Arc::new(Self {
+            hold_at: AtomicU64::new(u64::MAX),
+            ..Self::default()
+        });
+        *UPLOAD_SINK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sink.clone());
+        sink
+    }
+
+    pub(in crate::client) fn hold_at(&self, bytes: u64) {
+        self.hold_at.store(bytes, Ordering::SeqCst);
+    }
+
+    pub(in crate::client) fn resume(&self) {
+        self.hold_at.store(u64::MAX, Ordering::SeqCst);
+        self.resume.notify_waiters();
+    }
+
+    pub(in crate::client) fn copy_to(&self, file: std::fs::File) {
+        *self
+            .copy
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(file);
+    }
+
+    pub(in crate::client) fn received(&self) -> u64 {
+        self.received.load(Ordering::SeqCst)
+    }
+
+    pub(in crate::client) fn sha256(&self) -> Vec<u8> {
+        self.hash
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+            .finalize()
+            .to_vec()
+    }
+
+    fn take(&self, bytes: &[u8]) {
+        self.received
+            .fetch_add(bytes.len() as u64, Ordering::SeqCst);
+        self.hash
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .update(bytes);
+        if let Some(copy) = self
+            .copy
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_mut()
+            && let Err(error) = std::io::Write::write_all(copy, bytes)
+        {
+            panic!("copying the upload failed: {error:?}");
+        }
+    }
+
+    async fn drain(
+        &self,
+        stream: &mut TcpStream,
+        buffer: &mut Vec<u8>,
+        length: usize,
+    ) -> Option<()> {
+        let mut left = length;
+        let buffered = left.min(buffer.len());
+        self.take(&buffer[..buffered]);
+        buffer.drain(..buffered);
+        left -= buffered;
+        let mut chunk = vec![0u8; 64 * 1024];
+        while left > 0 {
+            while self.received() >= self.hold_at.load(Ordering::SeqCst) {
+                let resumed = self.resume.notified();
+                if self.hold_at.load(Ordering::SeqCst) == u64::MAX {
+                    break;
+                }
+                resumed.await;
+            }
+            let wanted = left.min(chunk.len());
+            let read = stream.read(&mut chunk[..wanted]).await.ok()?;
+            if read == 0 {
+                return None;
+            }
+            self.take(&chunk[..read]);
+            left -= read;
+        }
+        Some(())
+    }
 }

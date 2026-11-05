@@ -3463,6 +3463,7 @@
   "transferFailureDecryption": "The file is damaged or could not be decrypted",
   "transferFailureSaveDenied": "The chosen location cannot be written to",
   "transferFailureStorageFull": "Not enough storage space",
+  "transferFailureFileChanged": "The file changed or is gone",
   "transferFailureUnknown": "Something went wrong",
   "transferCancel": "Cancel",
   "transferRetry": "Retry",

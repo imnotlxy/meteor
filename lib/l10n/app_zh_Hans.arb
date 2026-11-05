@@ -1286,6 +1286,7 @@
   "transferFailureDecryption": "文件已损坏或无法解密",
   "transferFailureSaveDenied": "无法写入所选位置",
   "transferFailureStorageFull": "存储空间不足",
+  "transferFailureFileChanged": "文件已改动或不存在",
   "transferFailureUnknown": "出了点问题",
   "transferCancel": "取消",
   "transferRetry": "重试",

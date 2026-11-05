@@ -2,7 +2,11 @@
 
 use crate::client::rooms::lookup::{joined_room, known_room};
 use crate::client::{
-    media::transfers::{QueuedUpload, UploadUpdates, track_upload},
+    media::streamed_upload::{STREAMING_THRESHOLD, start_streamed_upload},
+    media::transfers::{
+        QueuedUpload, UploadUpdates, cancel_transfer, retry_transfer, streamed_upload_id,
+        track_upload,
+    },
     media::{
         blurhash::compute_image_blurhash,
         outgoing_image::{
@@ -25,12 +29,13 @@ use crate::client::{
     timeline::{TimelineTarget, ensure_timeline},
 };
 use crate::dto::{ForwardMessagesResultData, ForwardTargetResultData, PollEditOutcome};
-use crate::error::{ErrorCode, HubError, HubResult};
+use crate::error::{ErrorCode, HubError, HubResult, is_transient};
 use matrix_sdk::{
     Client, Room,
     attachment::{
         AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo, Thumbnail,
     },
+    config::RequestConfig,
     room::{
         edit::EditedContent,
         reply::{EnforceThread, Reply},
@@ -49,6 +54,7 @@ use matrix_sdk::{
                     UnstablePollStartContentBlock,
                 },
             },
+            room::MediaSource,
             room::message::{
                 AddMentions, FormattedBody, MessageType, ReplyWithinThread,
                 RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
@@ -467,6 +473,33 @@ pub(in crate::client) struct UploadRecipe {
 }
 
 impl UploadRecipe {
+    pub(in crate::client) fn file_name(&self) -> &str {
+        &self.file_name
+    }
+
+    pub(in crate::client) fn mime_type(&self) -> &mime::Mime {
+        &self.mime_type
+    }
+
+    pub(in crate::client) fn caption(&self) -> Option<&str> {
+        self.caption.as_deref()
+    }
+
+    pub(in crate::client) fn thread_root(&self) -> Option<&EventId> {
+        self.thread_root.as_deref()
+    }
+
+    pub(in crate::client) fn in_reply_to(&self) -> Option<&EventId> {
+        self.in_reply_to.as_deref()
+    }
+
+    pub(in crate::client) fn video_info(&self) -> Option<&BaseVideoInfo> {
+        match &self.info {
+            AttachmentKind::Video(info, _) => Some(info),
+            _ => None,
+        }
+    }
+
     /// What keeping this recipe keeps in memory, if anything worth counting.
     pub(in crate::client) fn memory_size(&self) -> Option<u64> {
         match &self.source {
@@ -671,12 +704,80 @@ pub(in crate::client) async fn send_test_voice(
     send_tracked_attachment(room, recipe, bytes, "Failed to send voice message").await
 }
 
+/// Sends the file at `path` the way the app sends a large file, returning
+/// the id of its upload transfer.
+#[cfg(test)]
+pub(in crate::client) async fn send_test_large_file(
+    room: &Room,
+    path: PathBuf,
+    size: u64,
+) -> HubResult<String> {
+    let info = AttachmentKind::File(BaseFileInfo {
+        size: UInt::new(size),
+    });
+    send_test_large_attachment(room, path, size, info).await
+}
+
+/// Streams the file at `path` as a video with a still frame.
+#[cfg(test)]
+pub(in crate::client) async fn send_test_large_video(
+    room: &Room,
+    path: PathBuf,
+    size: u64,
+) -> HubResult<String> {
+    let thumbnail = AttachmentThumbnail {
+        data: Arc::new(vec![1, 2, 3]),
+        content_type: mime::IMAGE_JPEG,
+        width: 4,
+        height: 3,
+    };
+    let info = AttachmentKind::Video(
+        BaseVideoInfo {
+            size: UInt::new(size),
+            ..BaseVideoInfo::default()
+        },
+        Some(thumbnail),
+    );
+    send_test_large_attachment(room, path, size, info).await
+}
+
+#[cfg(test)]
+async fn send_test_large_attachment(
+    room: &Room,
+    path: PathBuf,
+    size: u64,
+    info: AttachmentKind,
+) -> HubResult<String> {
+    let recipe = UploadRecipe {
+        file_name: "large.bin".to_owned(),
+        mime_type: mime::APPLICATION_OCTET_STREAM,
+        info,
+        caption: None,
+        thread_root: None,
+        in_reply_to: None,
+        latest_event_id: None,
+        source: RetrySource::File {
+            path: path.clone(),
+            size,
+        },
+    };
+    start_streamed_upload(room, recipe, &path, size).await
+}
+
 /// Sends a cancelled attachment again as a new message.
 pub(in crate::client) async fn requeue_upload(
     room: &Room,
     recipe: UploadRecipe,
 ) -> HubResult<Option<String>> {
     let bytes = match &recipe.source {
+        RetrySource::File { path, size } if *size >= STREAMING_THRESHOLD => {
+            let (path, size) = (path.clone(), *size);
+            let (_, found_size) = open_attachment_file(&path, &recipe.file_name)?;
+            ensure_sendable(&room.client(), found_size, Some(size)).await?;
+            return start_streamed_upload(room, recipe, &path, size)
+                .await
+                .map(Some);
+        }
         RetrySource::File { path, size } => {
             AttachmentBytes::File(path.clone())
                 .load(&room.client(), &recipe.file_name, Some(*size))
@@ -685,6 +786,183 @@ pub(in crate::client) async fn requeue_upload(
         RetrySource::Memory(bytes) => bytes.as_ref().clone(),
     };
     send_tracked_attachment(room, recipe, bytes, "Failed to send the attachment again").await
+}
+
+/// An attachment that is sent from its file on disk.
+struct AttachmentFile {
+    file_name: String,
+    mime_type: mime::Mime,
+    path: PathBuf,
+    size: u64,
+    info: AttachmentKind,
+    caption: Option<String>,
+}
+
+/// Queues a small file like any attachment. A large one is streamed from disk
+/// instead, see [`start_streamed_upload`].
+async fn send_attachment_file(
+    target: TimelineTarget<'_>,
+    client: &Client,
+    attachment: AttachmentFile,
+    relations: AttachmentRelations,
+    failure_context: &str,
+) -> HubResult<()> {
+    let AttachmentFile {
+        file_name,
+        mime_type,
+        path,
+        size,
+        info,
+        caption,
+    } = attachment;
+    let retry_source = RetrySource::File {
+        path: path.clone(),
+        size,
+    };
+    if size < STREAMING_THRESHOLD {
+        let bytes = AttachmentBytes::File(path)
+            .load(client, &file_name, Some(size))
+            .await?;
+        return queue_attachment(
+            target,
+            QueuedAttachment {
+                file_name,
+                mime_type,
+                bytes,
+                info,
+                caption,
+                retry_source: Some(retry_source),
+            },
+            relations,
+            failure_context,
+        )
+        .await;
+    }
+    let (_, found_size) = open_attachment_file(&path, &file_name)?;
+    ensure_sendable(client, found_size, Some(size)).await?;
+    let room_timeline = ensure_timeline(target).await?;
+    let timeline = &room_timeline.timeline;
+    let AttachmentRelations {
+        thread_root,
+        in_reply_to,
+    } = relations;
+    let latest_event_id = match (&thread_root, &in_reply_to) {
+        (Some(_), None) => timeline.latest_event_id().await,
+        _ => None,
+    };
+    let recipe = UploadRecipe {
+        file_name,
+        mime_type,
+        info,
+        caption,
+        thread_root,
+        in_reply_to,
+        latest_event_id,
+        source: retry_source,
+    };
+    start_streamed_upload(timeline.room(), recipe, &path, size)
+        .await
+        .map(|_| ())
+}
+
+/// What the SDK allows any small upload: this one shares the uplink with
+/// other large files.
+const STREAMED_THUMBNAIL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// Uploads the still frame of a streamed video, if it has one. Tries as
+/// briefly as the send queue does before it reports a failure, since left to
+/// itself the SDK keeps quiet about a failing server for a quarter of an hour.
+pub(in crate::client) async fn upload_streamed_thumbnail(
+    client: &Client,
+    is_encrypted: bool,
+    recipe: &UploadRecipe,
+) -> Result<Option<UploadedThumbnail>, MediaUploadError> {
+    let AttachmentKind::Video(_, Some(thumbnail)) = &recipe.info else {
+        return Ok(None);
+    };
+    let image = EncodedImage {
+        bytes: thumbnail.data.as_ref().clone(),
+        mime_type: thumbnail.content_type.clone(),
+        width: thumbnail.width,
+        height: thumbnail.height,
+    };
+    let request_config = RequestConfig::short_retry().timeout(STREAMED_THUMBNAIL_TIMEOUT);
+    UploadedThumbnail::upload(client, is_encrypted, image, Some(request_config))
+        .await
+        .map(Some)
+}
+
+/// The message of a streamed attachment, as the send queue would have built
+/// it: its `make_media_event` is private to the SDK.
+pub(in crate::client) fn streamed_message_content(
+    recipe: &UploadRecipe,
+    media: MediaSource,
+    thumbnail: Option<UploadedThumbnail>,
+) -> HubResult<Raw<AnyMessageLikeEventContent>> {
+    let mut info = serde_json::Map::new();
+    info.insert("mimetype".into(), recipe.mime_type.essence_str().into());
+    let msgtype = match &recipe.info {
+        AttachmentKind::Video(video, _) => {
+            if let Some(size) = video.size {
+                info.insert("size".into(), u64::from(size).into());
+            }
+            if let Some(width) = video.width {
+                info.insert("w".into(), u64::from(width).into());
+            }
+            if let Some(height) = video.height {
+                info.insert("h".into(), u64::from(height).into());
+            }
+            if let Some(duration) = video.duration {
+                info.insert("duration".into(), (duration.as_millis() as u64).into());
+            }
+            if let Some(blurhash) = &video.blurhash {
+                info.insert("xyz.amorgan.blurhash".into(), blurhash.clone().into());
+            }
+            "m.video"
+        }
+        AttachmentKind::File(file) => {
+            if let Some(size) = file.size {
+                info.insert("size".into(), u64::from(size).into());
+            }
+            "m.file"
+        }
+        AttachmentKind::Image(..) | AttachmentKind::Voice(_) => {
+            return Err(HubError::invalid("Only videos and files are streamed"));
+        }
+    };
+    if let Some(thumbnail) = thumbnail {
+        info.insert(thumbnail.key.into(), thumbnail.value);
+        info.insert("thumbnail_info".into(), thumbnail.info);
+    }
+    let mut content = serde_json::json!({
+        "msgtype": msgtype,
+        "body": recipe.caption.as_deref().unwrap_or(&recipe.file_name),
+        "filename": recipe.file_name,
+        "info": info,
+        "m.mentions": {},
+    });
+    match media {
+        MediaSource::Plain(uri) => content["url"] = uri.to_string().into(),
+        MediaSource::Encrypted(file) => {
+            content["file"] = serde_json::to_value(&file)
+                .map_err(|error| HubError::sdk("Failed to describe the upload", &error))?;
+        }
+    }
+    let in_reply_to = recipe.in_reply_to.as_ref().map(|id| id.as_str());
+    let relates_to = match &recipe.thread_root {
+        Some(root) => Some(thread_relation(
+            root.as_str(),
+            in_reply_to,
+            recipe.latest_event_id.as_ref().map(|id| id.as_str()),
+        )),
+        None => in_reply_to.map(reply_relation),
+    };
+    if let Some(relates_to) = relates_to {
+        content["m.relates_to"] = relates_to;
+    }
+    serde_json::value::to_raw_value(&content)
+        .map(Raw::from_json)
+        .map_err(|error| HubError::sdk("Failed to build the message", &error))
 }
 
 /// What `Timeline::send_attachment` infers from the timeline focus: a reply
@@ -769,10 +1047,13 @@ pub async fn send_room_spoiler_image(
         .map_err(|error| HubError::sdk("Could not read the room encryption state", &error))?
         .is_encrypted();
     let size = bytes.len();
-    let (media_value, media_uri) = upload_media(&client, is_encrypted, &mime_type, bytes).await?;
+    let (media_value, media_uri) =
+        upload_media(&client, is_encrypted, &mime_type, bytes, None).await?;
     let media_key = if is_encrypted { "file" } else { "url" };
     let thumbnail = match thumbnail {
-        Some(thumbnail) => Some(UploadedThumbnail::upload(&client, is_encrypted, thumbnail).await?),
+        Some(thumbnail) => {
+            Some(UploadedThumbnail::upload(&client, is_encrypted, thumbnail, None).await?)
+        }
         None => None,
     };
 
@@ -833,35 +1114,63 @@ pub async fn send_room_spoiler_image(
 
 /// Uploads media the send queue does not handle, encrypting it in an encrypted
 /// room. Returns what the event refers to it by, and its URI.
+/// A small upload that failed, and whether sending it again can help.
+pub(in crate::client) struct MediaUploadError {
+    pub(in crate::client) error: HubError,
+    pub(in crate::client) is_transient: bool,
+}
+
+impl MediaUploadError {
+    fn of_request(error: &matrix_sdk::Error) -> Self {
+        Self {
+            error: HubError::sdk("Upload failed", error),
+            is_transient: is_transient(error),
+        }
+    }
+}
+
+impl From<MediaUploadError> for HubError {
+    fn from(failure: MediaUploadError) -> Self {
+        failure.error
+    }
+}
+
 async fn upload_media(
     client: &Client,
     is_encrypted: bool,
     mime_type: &mime::Mime,
     bytes: Vec<u8>,
-) -> HubResult<(serde_json::Value, String)> {
+    request_config: Option<RequestConfig>,
+) -> Result<(serde_json::Value, String), MediaUploadError> {
     if is_encrypted {
         let mut reader = std::io::Cursor::new(bytes);
-        let file = client
-            .upload_encrypted_file(&mut reader)
+        let upload = client.upload_encrypted_file(&mut reader);
+        let upload = match request_config {
+            Some(request_config) => upload.with_request_config(request_config),
+            None => upload,
+        };
+        let file = upload
             .await
-            .map_err(|error| HubError::sdk("Upload failed", &error))?;
+            .map_err(|error| MediaUploadError::of_request(&error))?;
         let uri = file.url.to_string();
-        let value = serde_json::to_value(&file)
-            .map_err(|error| HubError::sdk("Failed to describe the upload", &error))?;
+        let value = serde_json::to_value(&file).map_err(|error| MediaUploadError {
+            error: HubError::sdk("Failed to describe the upload", &error),
+            is_transient: false,
+        })?;
         Ok((value, uri))
     } else {
         let response = client
             .media()
-            .upload(mime_type, bytes, None)
+            .upload(mime_type, bytes, request_config)
             .await
-            .map_err(|error| HubError::sdk("Upload failed", &error))?;
+            .map_err(|error| MediaUploadError::of_request(&error))?;
         let uri = response.content_uri.to_string();
         Ok((serde_json::Value::String(uri.clone()), uri))
     }
 }
 
 /// The `info` fields of a thumbnail uploaded for a raw event.
-struct UploadedThumbnail {
+pub(in crate::client) struct UploadedThumbnail {
     key: &'static str,
     value: serde_json::Value,
     info: serde_json::Value,
@@ -872,7 +1181,8 @@ impl UploadedThumbnail {
         client: &Client,
         is_encrypted: bool,
         thumbnail: EncodedImage,
-    ) -> HubResult<Self> {
+        request_config: Option<RequestConfig>,
+    ) -> Result<Self, MediaUploadError> {
         let EncodedImage {
             bytes,
             mime_type,
@@ -885,7 +1195,8 @@ impl UploadedThumbnail {
             "w": width,
             "h": height,
         });
-        let (value, _) = upload_media(client, is_encrypted, &mime_type, bytes).await?;
+        let (value, _) =
+            upload_media(client, is_encrypted, &mime_type, bytes, request_config).await?;
         let key = if is_encrypted {
             "thumbnail_file"
         } else {
@@ -969,24 +1280,18 @@ pub async fn send_room_file(
 ) -> HubResult<()> {
     let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
     let client = current_client().await?;
-    let source_path = PathBuf::from(source_path);
-    let bytes = AttachmentBytes::File(source_path.clone())
-        .load(&client, &file_name, Some(expected_file_size))
-        .await?;
-    queue_attachment(
+    send_attachment_file(
         target,
-        QueuedAttachment {
+        &client,
+        AttachmentFile {
             file_name,
             mime_type: mime_type.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM),
-            bytes,
+            path: PathBuf::from(source_path),
+            size: expected_file_size,
             info: AttachmentKind::File(BaseFileInfo {
                 size: UInt::new(expected_file_size),
             }),
             caption,
-            retry_source: Some(RetrySource::File {
-                path: source_path,
-                size: expected_file_size,
-            }),
         },
         relations,
         "Failed to send file",
@@ -1023,10 +1328,6 @@ pub async fn send_room_video(
 ) -> HubResult<()> {
     let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
     let client = current_client().await?;
-    let source_path = PathBuf::from(&video.source_path);
-    let bytes = AttachmentBytes::File(source_path.clone())
-        .load(&client, &video.file_name, Some(video.file_size))
-        .await?;
     let (thumbnail, blurhash) = match video.thumbnail {
         Some(file) => match tokio::fs::read(&file.path).await {
             Ok(data) if !data.is_empty() => {
@@ -1050,21 +1351,19 @@ pub async fn send_room_video(
         size: UInt::new(video.file_size),
         blurhash,
     };
-    queue_attachment(
+    send_attachment_file(
         target,
-        QueuedAttachment {
+        &client,
+        AttachmentFile {
             file_name: video.file_name,
             mime_type: video
                 .mime_type
                 .parse()
                 .unwrap_or(mime::APPLICATION_OCTET_STREAM),
-            bytes,
+            path: PathBuf::from(video.source_path),
+            size: video.file_size,
             info: AttachmentKind::Video(info, thumbnail),
             caption: video.caption,
-            retry_source: Some(RetrySource::File {
-                path: source_path,
-                size: video.file_size,
-            }),
         },
         relations,
         "Failed to send video",
@@ -1343,6 +1642,9 @@ pub async fn delete_room_message(target: TimelineTarget<'_>, event_id: &str) -> 
 /// pause the room's send queue, unrecoverable ones wedge the single request;
 /// both are cleared here so a retry is meaningful in either case.
 pub async fn retry_room_message(target: TimelineTarget<'_>, transaction_id: &str) -> HubResult<()> {
+    if let Some(id) = streamed_upload_id(<&TransactionId>::from(transaction_id)) {
+        return retry_transfer(&id).await;
+    }
     let room_timeline = ensure_timeline(target).await?;
     let timeline = &room_timeline.timeline;
     let item = local_echo_by_transaction_id(timeline, transaction_id)
@@ -1364,6 +1666,9 @@ pub async fn discard_unsent_room_message(
     target: TimelineTarget<'_>,
     transaction_id: &str,
 ) -> HubResult<()> {
+    if let Some(id) = streamed_upload_id(<&TransactionId>::from(transaction_id)) {
+        return cancel_transfer(&id).await.map(|_| ());
+    }
     let room_timeline = ensure_timeline(target).await?;
     let item_id = TimelineEventItemId::TransactionId(transaction_id.into());
     let timeline = &room_timeline.timeline;
@@ -2873,6 +3178,62 @@ mod tests {
             panic!("expected a caption edit");
         };
         assert_eq!(caption.as_deref(), Some("Q3 numbers"));
+    }
+
+    #[test]
+    fn a_streamed_video_says_what_the_send_queue_would_have_said() -> HubResult<()> {
+        let recipe = UploadRecipe {
+            file_name: "clip.mp4".to_owned(),
+            mime_type: "video/mp4"
+                .parse()
+                .unwrap_or(mime::APPLICATION_OCTET_STREAM),
+            info: AttachmentKind::Video(
+                BaseVideoInfo {
+                    duration: Some(Duration::from_millis(1500)),
+                    width: UInt::new(640),
+                    height: UInt::new(360),
+                    size: UInt::new(1000),
+                    blurhash: Some("LKO2".to_owned()),
+                },
+                None,
+            ),
+            caption: Some("Look".to_owned()),
+            thread_root: Some(matrix_sdk::ruma::owned_event_id!("$root")),
+            in_reply_to: None,
+            latest_event_id: Some(matrix_sdk::ruma::owned_event_id!("$latest")),
+            source: RetrySource::Memory(Arc::new(Vec::new())),
+        };
+        let uri = matrix_sdk::ruma::owned_mxc_uri!("mxc://localhost/clip");
+        let raw = streamed_message_content(&recipe, MediaSource::Plain(uri), None)?;
+        let content: serde_json::Value = match raw.deserialize_as() {
+            Ok(content) => content,
+            Err(error) => panic!("the content is no JSON: {error:?}"),
+        };
+        assert_eq!(
+            content,
+            serde_json::json!({
+                "msgtype": "m.video",
+                "body": "Look",
+                "filename": "clip.mp4",
+                "url": "mxc://localhost/clip",
+                "info": {
+                    "mimetype": "video/mp4",
+                    "size": 1000,
+                    "w": 640,
+                    "h": 360,
+                    "duration": 1500,
+                    "xyz.amorgan.blurhash": "LKO2",
+                },
+                "m.mentions": {},
+                "m.relates_to": {
+                    "rel_type": "m.thread",
+                    "event_id": "$root",
+                    "is_falling_back": true,
+                    "m.in_reply_to": { "event_id": "$latest" },
+                },
+            })
+        );
+        Ok(())
     }
 
     #[test]

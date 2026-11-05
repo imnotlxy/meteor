@@ -137,5 +137,6 @@ enum TransferFailure {
   decryption,
   saveDenied,
   storageFull,
+  fileChanged,
   unknown,
 }

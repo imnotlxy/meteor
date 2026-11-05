@@ -81,9 +81,19 @@ pub(in crate::client) fn clear(ended: &Session) {
     SNAPSHOTS.of(ended).write().clear();
 }
 
+#[cfg(test)]
+impl TimelineSnapshot {
+    pub(in crate::client) fn has_message(&self, message_id: &str) -> bool {
+        self.items.iter().any(|item| item.message_id == message_id)
+    }
+}
+
 /// Mutable working copy owned by a room's timeline task.
 pub(in crate::client) struct SnapshotItems {
     items: Vec<Arc<SnapshotItem>>,
+    /// Shown after `items`, which timeline diffs and the read marker address
+    /// without knowing of these.
+    pending: Vec<Arc<SnapshotItem>>,
     read_marker_index: Option<usize>,
 }
 
@@ -91,6 +101,7 @@ impl SnapshotItems {
     pub(in crate::client) fn from_messages(messages: &[ChatMessageData]) -> Self {
         Self {
             items: messages.iter().map(encode_item).collect(),
+            pending: Vec::new(),
             read_marker_index: None,
         }
     }
@@ -102,6 +113,7 @@ impl SnapshotItems {
             items: current(timeline_key)
                 .map(|snapshot| snapshot.items.clone())
                 .unwrap_or_default(),
+            pending: Vec::new(),
             read_marker_index: None,
         };
         items.reset(messages);
@@ -141,6 +153,21 @@ impl SnapshotItems {
         moved
     }
 
+    /// Replaces the uploads shown below the timeline's messages. Returns
+    /// whether that changed anything, which only takes publishing to show.
+    pub(in crate::client) fn set_pending(&mut self, messages: &[ChatMessageData]) -> bool {
+        let pending: Vec<_> = messages.iter().map(encode_item).collect();
+        let is_same = pending.len() == self.pending.len()
+            && pending
+                .iter()
+                .zip(&self.pending)
+                .all(|(new, old)| new.encoded == old.encoded);
+        if !is_same {
+            self.pending = pending;
+        }
+        !is_same
+    }
+
     /// Stores the current items as the timeline's snapshot and notifies Dart,
     /// first that the timeline was `replaced` if so, unless it is `closed`.
     /// That is checked under the lock [`remove`] takes, and Dart is notified
@@ -154,7 +181,7 @@ impl SnapshotItems {
     ) {
         let snapshot = Arc::new(TimelineSnapshot {
             revision: next_revision(),
-            items: self.items.clone(),
+            items: self.items.iter().chain(&self.pending).cloned().collect(),
             read_marker_index: self.read_marker_index,
         });
         let revision = snapshot.revision;

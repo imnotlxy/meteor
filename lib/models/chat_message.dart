@@ -489,7 +489,8 @@ class ChatMessage {
 
   bool get hasAudio => audioSource != null;
 
-  bool get hasFile => fileSource != null;
+  /// A file still uploading past the send queue has a name but no source yet.
+  bool get hasFile => fileSource != null || fileName != null;
 
   bool get hasPoll => poll != null;
 

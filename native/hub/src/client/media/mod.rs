@@ -8,6 +8,7 @@ pub(super) mod image_metadata;
 pub(super) mod images;
 pub(super) mod outgoing_image;
 pub(super) mod room_history;
+pub(super) mod streamed_upload;
 #[cfg(test)]
 pub(super) mod transfer_tests;
 pub(super) mod transfers;

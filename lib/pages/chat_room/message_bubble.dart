@@ -236,7 +236,7 @@ class _MessageBubble extends StatelessWidget {
             linkColor: linkColor,
             bodyTrailingInset: bodyTrailingInset,
           )
-        : message.video != null && message.fileSource != null
+        : message.video != null
         ? _VideoMessageContent(
             roomId: roomId,
             message: message,

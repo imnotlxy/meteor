@@ -4914,6 +4914,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get transferFailureStorageFull => 'Not enough storage space';
 
   @override
+  String get transferFailureFileChanged => 'The file changed or is gone';
+
+  @override
   String get transferFailureUnknown => 'Something went wrong';
 
   @override
@@ -10436,6 +10439,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get transferFailureStorageFull => '存储空间不足';
+
+  @override
+  String get transferFailureFileChanged => '文件已改动或不存在';
 
   @override
   String get transferFailureUnknown => '出了点问题';

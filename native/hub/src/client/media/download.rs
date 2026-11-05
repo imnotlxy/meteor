@@ -338,22 +338,33 @@ async fn send_download_request(client: &Client, url: &str) -> Result<Response, D
     if response.status() != StatusCode::UNAUTHORIZED {
         return Ok(response);
     }
-    if !rejects_token_as_unknown(response).await? {
-        return Err(signed_out().into());
-    }
-    // Another request may have refreshed the token since this one was sent;
-    // refreshing again would only replace a token that works.
-    if client.access_token() == sent_token {
-        client
-            .refresh_access_token()
-            .await
-            .map_err(|error| refresh_failure(&error))?;
-    }
+    refresh_rejected_token(client, response, sent_token.as_deref()).await?;
     let response = send_with_token(client, url, client.access_token().as_deref()).await?;
     if response.status() == StatusCode::UNAUTHORIZED {
         return Err(signed_out().into());
     }
     Ok(response)
+}
+
+/// Answers a `401` to a request sent with `sent_token`: afterwards the client
+/// holds a token worth sending the request with again, or this says why not.
+pub(super) async fn refresh_rejected_token(
+    client: &Client,
+    response: Response,
+    sent_token: Option<&str>,
+) -> Result<(), TransferError> {
+    if !rejects_token_as_unknown(response).await? {
+        return Err(signed_out());
+    }
+    // Another request may have refreshed the token since this one was sent;
+    // refreshing again would only replace a token that works.
+    if client.access_token().as_deref() == sent_token {
+        client
+            .refresh_access_token()
+            .await
+            .map_err(|error| refresh_failure(&error))?;
+    }
+    Ok(())
 }
 
 async fn send_with_token(
@@ -375,7 +386,7 @@ async fn send_with_token(
 /// Matrix error on a `401`, such as a missing token, means there is no
 /// session to refresh. A body that cannot be read or is no Matrix error says
 /// nothing about the session, so it fails the download as it is.
-async fn rejects_token_as_unknown(mut response: Response) -> Result<bool, DownloadError> {
+async fn rejects_token_as_unknown(mut response: Response) -> Result<bool, TransferError> {
     #[derive(Deserialize)]
     struct ErrorBody {
         #[serde(flatten)]
@@ -384,15 +395,15 @@ async fn rejects_token_as_unknown(mut response: Response) -> Result<bool, Downlo
     let mut body = Vec::new();
     while let Some(chunk) = tokio::time::timeout(IDLE_TIMEOUT, response.chunk())
         .await
-        .map_err(|error| TransferError::from_error("Download stalled", &error))?
-        .map_err(|error| TransferError::from_error("Download failed", &error))?
+        .map_err(|error| TransferError::from_error("Transfer stalled", &error))?
+        .map_err(|error| TransferError::from_error("Transfer failed", &error))?
     {
         body.extend_from_slice(&chunk);
     }
     let body = serde_json::from_slice::<ErrorBody>(&body).map_err(|_| {
         TransferError::new(
             TransferFailure::Server,
-            "Download failed: the server answered 401 without a Matrix error",
+            "Transfer failed: the server answered 401 without a Matrix error",
         )
     })?;
     Ok(matches!(body.kind, ApiErrorKind::UnknownToken(_)))
@@ -405,10 +416,10 @@ fn refresh_failure(error: &RefreshTokenError) -> TransferError {
     }
 }
 
-fn signed_out() -> TransferError {
+pub(super) fn signed_out() -> TransferError {
     TransferError::new(
         TransferFailure::SignedOut,
-        "Download failed: the server no longer accepts this session",
+        "Transfer failed: the server no longer accepts this session",
     )
 }
 
@@ -434,7 +445,7 @@ async fn download_url(client: &Client, uri: &OwnedMxcUri) -> Result<String, Down
     Ok(format!("{base}/{path}"))
 }
 
-fn status_failure(status: StatusCode) -> TransferFailure {
+pub(super) fn status_failure(status: StatusCode) -> TransferFailure {
     match status {
         StatusCode::NOT_FOUND => TransferFailure::NotFound,
         StatusCode::FORBIDDEN => TransferFailure::Forbidden,

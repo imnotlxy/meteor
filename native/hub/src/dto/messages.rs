@@ -450,12 +450,30 @@ pub struct FocusedTimelineData {
 pub fn test_chat_message(event_id: &str, body: &str) -> ChatMessageData {
     ChatMessageData {
         id: format!("id-{event_id}"),
-        event_id: Some(event_id.to_owned()),
+        ..plain_chat_message(
+            Some(event_id.to_owned()),
+            "@alice:localhost".to_owned(),
+            "Alice".to_owned(),
+            body.to_owned(),
+        )
+    }
+}
+
+/// A text message with nothing else to it, to build other messages from.
+pub fn plain_chat_message(
+    event_id: Option<String>,
+    sender_id: String,
+    sender_name: String,
+    body: String,
+) -> ChatMessageData {
+    ChatMessageData {
+        id: String::new(),
+        event_id,
         is_system: false,
-        sender_id: "@alice:localhost".to_owned(),
-        sender_name: "Alice".to_owned(),
+        sender_id,
+        sender_name,
         sender_avatar_url: None,
-        body: body.to_owned(),
+        body,
         room_event: None,
         is_unable_to_decrypt: false,
         redaction: None,

@@ -314,6 +314,40 @@ void main() {
       expect(find.text('0:12'), findsOneWidget);
     });
 
+    testWidgets('a video still uploading offers nothing to play or save', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          videoMessageContentForTesting(
+            roomId: _roomId,
+            message: ChatMessage(
+              id: 'pending-upload-1',
+              senderId: '@me:localhost',
+              senderName: 'Me',
+              body: '',
+              fileName: 'clip.mp4',
+              fileMimeType: 'video/mp4',
+              fileSize: 64 << 20,
+              sendState: ChatMessageSendState.sending,
+              transactionId: '1',
+              video: const ChatMessageVideo(
+                duration: Duration(seconds: 12),
+                width: 1280,
+                height: 720,
+              ),
+              timestamp: DateTime(2026),
+            ),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.byTooltip('Download clip.mp4'), findsNothing);
+      expect(find.bySemanticsLabel('Play video clip.mp4'), findsNothing);
+      expect(find.text('0:12'), findsOneWidget);
+    });
+
     testWidgets('a voice message can always be saved', (tester) async {
       await tester.pumpWidget(
         _app(

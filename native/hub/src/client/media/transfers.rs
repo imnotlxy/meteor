@@ -12,11 +12,16 @@ use crate::client::session::registry::Session;
 use crate::client::session::registry::{SessionGuard, SessionLocal};
 use crate::client::{
     media::download::{self, DownloadRequest},
+    media::streamed_upload::{
+        StreamedJob, remove_pending_echo, run_streamed_upload, set_pending_echo_state,
+    },
     messages::actions::{UploadRecipe, requeue_upload},
     messages::send_queue::resume_room_send_queue,
     session::lifecycle::{check_issuing_session, current_session},
 };
-use crate::dto::{TransferData, TransferDirection, TransferFailure, TransferPhase};
+use crate::dto::{
+    ChatMessageSendState, TransferData, TransferDirection, TransferFailure, TransferPhase,
+};
 use crate::error::{ErrorCode, HubError, HubResult, categorize};
 use crate::ffi::events;
 use matrix_sdk::{
@@ -92,7 +97,7 @@ impl From<TransferFailure> for ErrorCode {
             TransferFailure::TooLarge => Self::TooLarge,
             TransferFailure::Server | TransferFailure::Decryption => Self::Server,
             TransferFailure::Unsupported => Self::Unsupported,
-            TransferFailure::Invalid => Self::Invalid,
+            TransferFailure::Invalid | TransferFailure::FileChanged => Self::Invalid,
             TransferFailure::StorageFull | TransferFailure::Unknown => Self::Unknown,
         }
     }
@@ -317,6 +322,14 @@ struct UploadControl {
     watcher: Option<AbortHandle>,
 }
 
+/// An upload past the send queue, which this registry alone can stop.
+struct StreamedControl {
+    job: Arc<StreamedJob>,
+    task: Option<AbortHandle>,
+    /// Its message is going into the send queue, which is not taken back.
+    handed_over: bool,
+}
+
 struct DownloadControl {
     /// Of the session the download belongs to, which outlives it.
     client: Arc<Client>,
@@ -326,6 +339,7 @@ struct DownloadControl {
 
 enum Control {
     Upload(Box<UploadControl>),
+    Streamed(StreamedControl),
     Download(DownloadControl),
 }
 
@@ -365,6 +379,12 @@ impl Entry {
                 None,
                 phase == TransferPhase::Failed
                     || (phase == TransferPhase::Cancelled && upload.recipe.is_some()),
+            ),
+            Control::Streamed(streamed) => (
+                TransferDirection::Upload,
+                Some(streamed.job.transaction_id.to_string()),
+                None,
+                matches!(phase, TransferPhase::Failed | TransferPhase::Cancelled),
             ),
             Control::Download(download) => (
                 TransferDirection::Download,
@@ -409,6 +429,11 @@ impl Entry {
             Control::Upload(upload) => {
                 if let Some(watcher) = &upload.watcher {
                     watcher.abort();
+                }
+            }
+            Control::Streamed(streamed) => {
+                if let Some(task) = &streamed.task {
+                    task.abort();
                 }
             }
             Control::Download(download) => {
@@ -511,6 +536,9 @@ impl Registry {
     fn remove(&mut self, id: &str) -> Option<Entry> {
         let entry = self.entries.remove(id)?;
         entry.stop_tasks();
+        if let Control::Streamed(streamed) = &entry.control {
+            remove_pending_echo(&streamed.job.transaction_id);
+        }
         events::transfer_removed(&registry::running(), id);
         Some(entry)
     }
@@ -712,6 +740,86 @@ pub(in crate::client) fn track_upload(
         upload.watcher = Some(watcher.abort_handle());
     }
     Ok(id)
+}
+
+/// Starts following and running an upload past the send queue.
+pub(in crate::client) fn track_streamed_upload(job: Arc<StreamedJob>) -> HubResult<String> {
+    let id = upload_id(&job.transaction_id);
+    let mut registry = transfer_registry();
+    registry.insert(
+        id.clone(),
+        job.room.room_id().to_owned(),
+        job.recipe.file_name().to_owned(),
+        TransferMachine::new(TransferPhase::Preparing, Some(job.size())),
+        Control::Streamed(StreamedControl {
+            job: job.clone(),
+            task: None,
+            handed_over: false,
+        }),
+    )?;
+    start_streamed_attempt(&mut registry, &id, job, 0);
+    Ok(id)
+}
+
+fn start_streamed_attempt(registry: &mut Registry, id: &str, job: Arc<StreamedJob>, attempt: u32) {
+    let task =
+        crate::client::session::registry::spawn(run_streamed_upload(id.to_owned(), attempt, job));
+    if let Some(Entry {
+        control: Control::Streamed(streamed),
+        ..
+    }) = registry.entries.get_mut(id)
+    {
+        streamed.task = Some(task.abort_handle());
+    }
+}
+
+/// Marks the upload as handing its message to the send queue, unless attempt
+/// `attempt` was cancelled or replaced first.
+pub(in crate::client) fn claim_streamed_upload(id: &str, attempt: u32) -> bool {
+    let mut registry = transfer_registry();
+    let Some(entry) = registry.entries.get_mut(id) else {
+        return false;
+    };
+    let Control::Streamed(streamed) = &mut entry.control else {
+        return false;
+    };
+    let total = entry.machine.total;
+    let step = Step::Progress {
+        phase: TransferPhase::Sending,
+        transferred: total.unwrap_or_default(),
+        total,
+    };
+    if entry.machine.apply(Some(attempt), step) == Outcome::Ignored {
+        return false;
+    }
+    streamed.handed_over = true;
+    entry.throttle.sent(Instant::now());
+    entry.emit(id);
+    true
+}
+
+/// The send queue refused the message, so the upload can be stopped again.
+pub(in crate::client) fn release_streamed_upload(id: &str) {
+    if let Some(Entry {
+        control: Control::Streamed(streamed),
+        ..
+    }) = transfer_registry().entries.get_mut(id)
+    {
+        streamed.handed_over = false;
+    }
+}
+
+/// The transfer behind a pending echo, if `transaction_id` names one.
+pub(in crate::client) fn streamed_upload_id(transaction_id: &TransactionId) -> Option<String> {
+    let id = upload_id(&transaction_id.to_owned());
+    matches!(
+        transfer_registry().entries.get(&id),
+        Some(Entry {
+            control: Control::Streamed(_),
+            ..
+        })
+    )
+    .then_some(id)
 }
 
 /// The SDK reports nothing while it encrypts a file, which it does in one go
@@ -921,6 +1029,20 @@ pub async fn cancel_transfer(id: &str) -> HubResult<bool> {
                 entry.emit(id);
                 return Ok(true);
             }
+            Control::Streamed(streamed) => {
+                if streamed.handed_over {
+                    return Ok(false);
+                }
+                if let Some(task) = &streamed.task {
+                    task.abort();
+                }
+                let transaction_id = streamed.job.transaction_id.clone();
+                entry.machine.apply(None, Step::Cancel);
+                entry.throttle.sent(Instant::now());
+                entry.emit(id);
+                remove_pending_echo(&transaction_id);
+                return Ok(true);
+            }
             // Held back until it is clear the message was not sent, so the
             // cancelled upload cannot be retried before that.
             Control::Upload(upload) => (
@@ -1033,6 +1155,7 @@ pub async fn retry_transfer(id: &str) -> HubResult<()> {
     enum Retry {
         Unwedge(SendHandle, Room),
         Requeue(Room, Box<UploadRecipe>),
+        Restreamed,
         Download,
     }
     let retry = {
@@ -1059,6 +1182,18 @@ pub async fn retry_transfer(id: &str) -> HubResult<()> {
                 }
             }
             Control::Upload(_) => return Ok(()),
+            Control::Streamed(streamed) if phase == TransferPhase::Cancelled => Retry::Requeue(
+                streamed.job.room.clone(),
+                Box::new(streamed.job.recipe.clone()),
+            ),
+            Control::Streamed(streamed) if phase == TransferPhase::Failed => {
+                // It may be waiting out a backoff.
+                if let Some(task) = &streamed.task {
+                    task.abort();
+                }
+                Retry::Restreamed
+            }
+            Control::Streamed(_) => return Ok(()),
             Control::Download(_) => Retry::Download,
         }
     };
@@ -1096,6 +1231,28 @@ pub async fn retry_transfer(id: &str) -> HubResult<()> {
                     Err(error)
                 }
             }
+        }
+        Retry::Restreamed => {
+            let mut registry = transfer_registry();
+            let Some(entry) = registry.entries.get_mut(id) else {
+                return Err(HubError::not_found("The transfer is gone"));
+            };
+            let Control::Streamed(streamed) = &entry.control else {
+                return Ok(());
+            };
+            let job = streamed.job.clone();
+            let Some(attempt) = entry
+                .machine
+                .restart(TransferPhase::Preparing, Some(job.size()))
+            else {
+                return Ok(());
+            };
+            entry.machine.apply(Some(attempt), job.resumed_step());
+            entry.throttle.sent(Instant::now());
+            entry.emit(id);
+            set_pending_echo_state(&job.transaction_id, ChatMessageSendState::Sending);
+            start_streamed_attempt(&mut registry, id, job, attempt);
+            Ok(())
         }
         Retry::Download => {
             let mut registry = transfer_registry();

@@ -12,7 +12,8 @@ pub enum TransferDirection {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TransferPhase {
-    /// Waiting in the send queue, or about to start downloading.
+    /// Waiting in the send queue or behind other large uploads, or about to
+    /// start downloading.
     Preparing,
     /// Encrypting the whole file before its upload; reports no progress.
     Encrypting,
@@ -59,6 +60,8 @@ pub enum TransferFailure {
     /// The chosen location refused the file, e.g. a revoked portal grant.
     SaveDenied,
     StorageFull,
+    /// The file to upload changed or disappeared after it was picked.
+    FileChanged,
     Unknown,
 }
 

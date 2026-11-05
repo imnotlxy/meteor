@@ -188,6 +188,9 @@ class _VideoMessageContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final video = message.video!;
     final fileName = safeFileName(message.fileName);
+    // A large video still uploading has nothing to play or save until the
+    // server has it, and its caption says how far it got.
+    final source = message.fileSource;
     const borderRadius = BorderRadius.all(Radius.circular(12));
     final scrims = ScrimColors.of(context);
     final overlayForeground = scrims.onScrim;
@@ -229,24 +232,25 @@ class _VideoMessageContent extends StatelessWidget {
                     )
                   else
                     still,
-                  Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
-                      onTap: () => _open(context),
-                      child: Semantics(
-                        button: true,
-                        label: context.l10n.messageVideoPlay(fileName),
-                        child: loopsInline && autoplays
-                            ? const SizedBox.expand()
-                            : Center(
-                                child: _PlayBadge(
-                                  foreground: overlayForeground,
-                                  background: overlayBackground,
+                  if (source != null)
+                    Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        onTap: () => _open(context),
+                        child: Semantics(
+                          button: true,
+                          label: context.l10n.messageVideoPlay(fileName),
+                          child: loopsInline && autoplays
+                              ? const SizedBox.expand()
+                              : Center(
+                                  child: _PlayBadge(
+                                    foreground: overlayForeground,
+                                    background: overlayBackground,
+                                  ),
                                 ),
-                              ),
+                        ),
                       ),
                     ),
-                  ),
                   if (video.duration case final duration?)
                     PositionedDirectional(
                       start: 8,
@@ -259,24 +263,25 @@ class _VideoMessageContent extends StatelessWidget {
                         ),
                       ),
                     ),
-                  PositionedDirectional(
-                    top: 4,
-                    end: 4,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: overlayBackground,
-                        shape: BoxShape.circle,
-                      ),
-                      child: _MediaDownloadButton(
-                        roomId: roomId,
-                        source: message.fileSource!,
-                        fileName: message.fileName,
-                        mimeType: message.fileMimeType,
-                        size: message.fileSize,
-                        color: overlayForeground,
+                  if (source != null)
+                    PositionedDirectional(
+                      top: 4,
+                      end: 4,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: overlayBackground,
+                          shape: BoxShape.circle,
+                        ),
+                        child: _MediaDownloadButton(
+                          roomId: roomId,
+                          source: source,
+                          fileName: message.fileName,
+                          mimeType: message.fileMimeType,
+                          size: message.fileSize,
+                          color: overlayForeground,
+                        ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),

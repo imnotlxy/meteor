@@ -4914,6 +4914,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get transferFailureStorageFull => 'Not enough storage space';
 
   @override
+  String get transferFailureFileChanged => 'The file changed or is gone';
+
+  @override
   String get transferFailureUnknown => 'Something went wrong';
 
   @override

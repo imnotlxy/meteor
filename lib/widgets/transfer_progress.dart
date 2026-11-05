@@ -37,6 +37,7 @@ String transferFailureLabel(AppLocalizations l10n, TransferFailure? failure) =>
       TransferFailure.decryption => l10n.transferFailureDecryption,
       TransferFailure.saveDenied => l10n.transferFailureSaveDenied,
       TransferFailure.storageFull => l10n.transferFailureStorageFull,
+      TransferFailure.fileChanged => l10n.transferFailureFileChanged,
       TransferFailure.unknown || null => l10n.transferFailureUnknown,
     };
 

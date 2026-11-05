@@ -30,6 +30,7 @@ allow_federation = false
 allow_registration = true
 registration_token = "$registrationToken"
 allow_encryption = true
+max_request_size = 1073741824
 allow_announcements_check = false
 force_disable_first_run_mode = true
 new_user_displayname_suffix = ""

@@ -14,6 +14,7 @@ use super::{
 use crate::client::rooms::lookup::known_room;
 use crate::client::session::registry::spawn;
 use crate::client::{
+    media::streamed_upload::{pending_messages, subscribe_to_pending_echoes},
     messages::pinned::{self, pinned_event_id_set},
     messages::poll_outcomes::{PollWatch, resolve_poll_outcomes},
     messages::reaction_shortcodes::{
@@ -307,6 +308,16 @@ pub(super) async fn track_timeline(
     read_marker
         .update(&mut snapshot_items, &items, initial_prefix_len)
         .await;
+    // Only live timelines end where a new message goes.
+    let shows_pending_echoes = target.focused_event_id.is_none();
+    let mut pending_echoes = subscribe_to_pending_echoes();
+    if shows_pending_echoes {
+        snapshot_items.set_pending(&pending_messages(
+            &pending_echoes.borrow_and_update(),
+            room.room_id(),
+            target.thread_root_event_id,
+        ));
+    }
     snapshot_items.publish(&key, &closed, replaces);
     let messages = Arc::new(RwLock::new(initial_shown));
     let unable_to_decrypt_session_ids = Arc::new(RwLock::new(
@@ -347,6 +358,17 @@ pub(super) async fn track_timeline(
                     // Dart keeps the history shown so far until the rebuilt
                     // timeline replaces it, instead of the cleared cache.
                     break;
+                }
+                Ok(()) = pending_echoes.changed(), if shows_pending_echoes => {
+                    let pending = pending_messages(
+                        &pending_echoes.borrow_and_update(),
+                        stream_room.room_id(),
+                        stream_thread_root_event_id.as_deref(),
+                    );
+                    if snapshot_items.set_pending(&pending) {
+                        snapshot_items.publish(&stream_key, &stream_closed, false);
+                    }
+                    continue;
                 }
                 Some(moved) = fully_read_moves.next() => {
                     read_marker.anchor.move_to(match moved {

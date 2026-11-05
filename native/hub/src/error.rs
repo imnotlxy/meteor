@@ -178,6 +178,16 @@ pub fn categorize(error: &(dyn StdError + 'static)) -> ErrorCode {
     find_in_chain(error, own_category).unwrap_or(ErrorCode::Unknown)
 }
 
+/// Whether sending the same request again can help, which is what the send
+/// queue asks of an attachment's upload: its own answer is private to the SDK.
+pub fn is_transient(error: &(dyn StdError + 'static)) -> bool {
+    find_in_chain(error, unreadable_answer).is_none()
+        && matches!(
+            categorize(error),
+            ErrorCode::Network | ErrorCode::Timeout | ErrorCode::RateLimited | ErrorCode::Server
+        )
+}
+
 /// Like [`categorize`], for a request to an address that may not be a Matrix
 /// homeserver at all: what would be a rejected request on a homeserver then
 /// means that something else answers there.
@@ -597,6 +607,27 @@ mod tests {
             let error = sdk_error(status, kind);
             assert_eq!(categorize(&error), expected, "{error}");
         }
+    }
+
+    #[test]
+    fn only_what_a_second_try_can_fix_is_transient() {
+        let is_transient_status = |status, kind| super::is_transient(&sdk_error(status, kind));
+        assert!(is_transient_status(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorKind::Unknown
+        ));
+        assert!(is_transient_status(
+            StatusCode::TOO_MANY_REQUESTS,
+            ErrorKind::LimitExceeded(LimitExceededErrorData::new())
+        ));
+        assert!(!is_transient_status(
+            StatusCode::FORBIDDEN,
+            ErrorKind::Forbidden
+        ));
+        assert!(!is_transient_status(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            ErrorKind::TooLarge
+        ));
     }
 
     #[test]

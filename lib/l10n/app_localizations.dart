@@ -7863,6 +7863,12 @@ abstract class AppLocalizations {
   /// **'Not enough storage space'**
   String get transferFailureStorageFull;
 
+  /// No description provided for @transferFailureFileChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'The file changed or is gone'**
+  String get transferFailureFileChanged;
+
   /// No description provided for @transferFailureUnknown.
   ///
   /// In en, this message translates to:
