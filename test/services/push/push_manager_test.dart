@@ -60,10 +60,14 @@ class _RegisteredProvider extends _LaunchedFromPushProvider {
 class _SlowLaunchProvider extends _LaunchedFromPushProvider {
   _SlowLaunchProvider() : super(null);
 
+  final Completer<void> launchRoomIdRequested = Completer<void>();
   final Completer<String?> launchRoomId = Completer<String?>();
 
   @override
-  Future<String?> takeLaunchRoomId() => launchRoomId.future;
+  Future<String?> takeLaunchRoomId() {
+    launchRoomIdRequested.complete();
+    return launchRoomId.future;
+  }
 }
 
 /// Finishes [start] only once [started] completes, like FCM waiting on the
@@ -71,12 +75,14 @@ class _SlowLaunchProvider extends _LaunchedFromPushProvider {
 class _SlowStartProvider extends _RegisteredProvider {
   _SlowStartProvider(super.endpoint);
 
+  final Completer<void> startCalled = Completer<void>();
   final Completer<void> started = Completer<void>();
   final List<String> calls = [];
 
   @override
   Future<void> start() async {
     calls.add('start');
+    startCalled.complete();
     await started.future;
     calls.add('started');
   }
@@ -222,7 +228,7 @@ void main() {
       addTearDown(manager.dispose);
 
       unawaited(manager.start());
-      await pumpEventQueue();
+      await provider.launchRoomIdRequested.future;
       setAuthenticated(manager, false);
       setAuthenticated(manager, true);
       provider.launchRoomId.complete('!launch:localhost');
@@ -249,7 +255,7 @@ void main() {
 
     unawaited(manager.start());
     manager.setAuthenticated(true);
-    await pumpEventQueue();
+    await provider.startCalled.future;
     expect(provider.calls, ['start']);
 
     manager.dispose();

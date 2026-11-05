@@ -1293,7 +1293,7 @@ async fn concurrent_downloads_rejected_together_refresh_the_token_once() {
     let (client, requests) = expiring_token_client("media", refreshed).await;
     let dir = scratch_dir("token-refresh-concurrent");
     let paths: Vec<_> = (0..3)
-        .map(|index| dir.join(&format!("download-{index}")))
+        .map(|index| dir.join(format!("download-{index}")))
         .collect();
 
     let fetched =
