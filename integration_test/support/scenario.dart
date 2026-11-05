@@ -13,8 +13,8 @@ class Scenario {
   final TestHomeserver homeserver;
   MeteorApp? _app;
 
-  /// [settings] are what the app finds in its settings file on starting.
-  /// Without [signedInAs] it starts on the login page.
+  /// Without [signedInAs] the app starts on the sign-in page. [settings] are
+  /// what the app finds in its settings file on starting.
   Future<MeteorApp> launchApp({
     Actor? signedInAs,
     Map<String, Object?> settings = const {},

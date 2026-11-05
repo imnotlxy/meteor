@@ -438,6 +438,35 @@ void main() {
     });
   });
 
+  test(
+    'unsaved changes last from a failed write to the next one that works',
+    () async {
+      final location = File('${dataDir.path}/not_a_directory');
+      await location.writeAsString('');
+      final settings = AppSettingsController(dataDir: location.path);
+      await settings.load();
+      expect(settings.hasUnsavedChanges, isFalse);
+
+      await expectLater(
+        settings.setThemeMode(ThemeMode.dark),
+        throwsA(isA<FileSystemException>()),
+      );
+      await pumpEventQueue();
+      expect(settings.hasUnsavedChanges, isTrue);
+
+      await location.delete();
+      await Directory(location.path).create();
+      await settings.saveAgain();
+      await pumpEventQueue();
+
+      expect(settings.hasUnsavedChanges, isFalse);
+      final saved = jsonDecode(
+        await File('${location.path}/settings.json').readAsString(),
+      );
+      expect(saved['themeMode'], 'dark');
+    },
+  );
+
   test('my emoji are persisted in order and restored', () async {
     final settings = AppSettingsController(dataDir: dataDir.path);
     await settings.load();

@@ -798,6 +798,9 @@ String describeLoginError(
     HubErrorCode.unsupported => l10n.loginSlidingSyncUnsupported,
     HubErrorCode.accountExists => l10n.errorAccountExists,
     HubErrorCode.refreshTokensRequired => l10n.errorRefreshTokensRequired,
+    HubErrorCode.invalidServerAddress => l10n.errorInvalidServerAddress,
+    HubErrorCode.serverNotFound => l10n.errorServerNotFound,
+    HubErrorCode.notMatrixServer => l10n.errorNotMatrixServer,
     _ => hubErrorCodeMessage(l10n, action, code),
   };
 }

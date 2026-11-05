@@ -25,30 +25,31 @@ import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/widgets/account_switcher.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor_speech/meteor_speech.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-/// Saves a change made on a settings page. The change already shows, so a
-/// failed write is only reported.
-Future<void> _saveSetting(
-  BuildContext context,
-  Future<void> Function() save,
-  String Function(AppLocalizations l10n) failureMessage,
-) async {
+/// Saves a change made on a settings page. The page shows the change whether
+/// or not the write worked; [_UnsavedSettingsNotice] tells when it did not.
+Future<void> _saveSetting(Future<void> Function() save) async {
   try {
     await save();
-  } catch (error) {
-    if (!context.mounted) {
-      return;
-    }
-    showErrorSnackBar(context, failureMessage(context.l10n), details: '$error');
+  } on Object {
+    return;
   }
 }
+
+Future<bool> _openInBrowser(Uri url) =>
+    launchUrl(url, mode: LaunchMode.externalApplication);
 
 /// A full-screen settings page that displays user account information
 /// and various application settings.
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key});
+  const SettingsPage({super.key, this.openInBrowser = _openInBrowser});
+
+  /// Opens a URL outside the app, telling whether a browser took it.
+  final Future<bool> Function(Uri url) openInBrowser;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -58,14 +59,57 @@ class _SettingsPageState extends State<SettingsPage> {
   AccountProfile? _accountInfo;
   bool _hasLoadedAccountInfo = false;
   bool _isLoggingOut = false;
+  late final Future<AccountManagement> _accountManagement =
+      _loadAccountManagement();
+  AccountManagement? _loadedAccountManagement;
 
   @override
   void initState() {
     super.initState();
+    unawaited(_accountManagement);
     final cachedProfile = AccountInfoStore.instance.profile;
     _accountInfo = cachedProfile;
     _hasLoadedAccountInfo = cachedProfile != null;
     unawaited(_loadAccountInfo());
+  }
+
+  /// An account that cannot be asked is taken for one with a password: the
+  /// server still turns down what it does not manage itself.
+  Future<AccountManagement> _loadAccountManagement() async {
+    AccountManagement management;
+    try {
+      management = await Hub.accountManagement();
+    } on HubException {
+      management = const AccountManagement(isExternal: false);
+    }
+    if (mounted) {
+      setState(() => _loadedAccountManagement = management);
+    }
+    return management;
+  }
+
+  /// Waits for the answer, so that a tap right after the page opened cannot
+  /// reach the password forms of an account that has none.
+  Future<void> _openAccount() async {
+    final navigator = Navigator.of(context);
+    final management = await _accountManagement;
+    if (!mounted) return;
+    if (!management.isExternal) {
+      unawaited(
+        navigator.push(MaterialPageRoute(builder: (_) => const AccountPage())),
+      );
+      return;
+    }
+    final url = management.url;
+    if (url == null) return;
+    final launched = await widget.openInBrowser(Uri.parse(url));
+    if (!launched && mounted) {
+      showErrorSnackBar(
+        context,
+        context.l10n.devicesOpenAccountManagementFailed,
+        kind: ErrorVisibility.essential,
+      );
+    }
   }
 
   Future<void> _loadAccountInfo() async {
@@ -101,6 +145,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(context.l10n.settingsTitle)),
+      bottomNavigationBar: const _UnsavedSettingsNotice(),
       body: SettingsListView(
         children: [
           _AccountHeader(
@@ -120,6 +165,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
   List<Widget> _buildSettingsGroups(BuildContext context) {
     final l10n = context.l10n;
+    final management = _loadedAccountManagement;
+    final isExternal = management?.isExternal ?? false;
     return [
       SettingsGroup(
         title: l10n.settingsAccountGroup,
@@ -129,14 +176,17 @@ class _SettingsPageState extends State<SettingsPage> {
             title: l10n.settingsProfile,
             onTap: () => _openProfileSettings(context),
           ),
-          _SettingsTile(
-            icon: Icons.manage_accounts_outlined,
-            title: l10n.settingsAccount,
-            onTap: () {
-              Navigator.of(context)
-                  .push(MaterialPageRoute(builder: (_) => const AccountPage()));
-            },
-          ),
+          if (!isExternal || management?.url != null)
+            _SettingsTile(
+              icon: Icons.manage_accounts_outlined,
+              title: isExternal
+                  ? l10n.settingsManageAccount
+                  : l10n.settingsAccount,
+              trailingIcon: isExternal
+                  ? Icons.open_in_new
+                  : Icons.chevron_right,
+              onTap: () => unawaited(_openAccount()),
+            ),
           _SettingsTile(
             icon: Icons.switch_account_outlined,
             title: l10n.accountsSwitch,
@@ -288,6 +338,40 @@ class _SettingsPageState extends State<SettingsPage> {
 }
 
 /// Lets users control local notification preferences.
+/// Stays below the settings for as long as what they show is only in memory,
+/// which is until a write of the settings works.
+class _UnsavedSettingsNotice extends StatelessWidget {
+  const _UnsavedSettingsNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = AppSettingsScope.of(context);
+    if (!settings.hasUnsavedChanges) {
+      return const SizedBox.shrink();
+    }
+    final l10n = context.l10n;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                liveRegion: true,
+                child: InlineError(l10n.settingsChangesNotSaved),
+              ),
+            ),
+            TextButton(
+              onPressed: () => _saveSetting(settings.saveAgain),
+              child: Text(l10n.retry),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _NotificationSettingsPage extends StatelessWidget {
   const _NotificationSettingsPage();
 
@@ -298,6 +382,7 @@ class _NotificationSettingsPage extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.settingsNotifications)),
+      bottomNavigationBar: const _UnsavedSettingsNotice(),
       body: SettingsListView(
         children: [
           SettingsGroup(
@@ -307,20 +392,14 @@ class _NotificationSettingsPage extends StatelessWidget {
                 title: Text(l10n.settingsEnableNotifications),
                 subtitle: Text(l10n.settingsEnableNotificationsDescription),
                 value: settings.notificationsEnabled,
-                onChanged: (value) => _saveSetting(
-                  context,
-                  () => settings.setNotificationsEnabled(value),
-                  (l10n) => l10n.settingsNotificationSaveFailed,
-                ),
+                onChanged: (value) =>
+                    _saveSetting(() => settings.setNotificationsEnabled(value)),
               ),
               _PushProviderSection(
                 selected: settings.pushProviderKind,
                 enabled: settings.notificationsEnabled,
-                onSelected: (kind) => _saveSetting(
-                  context,
-                  () => settings.setPushProviderKind(kind),
-                  (l10n) => l10n.settingsPushSaveFailed,
-                ),
+                onSelected: (kind) =>
+                    _saveSetting(() => settings.setPushProviderKind(kind)),
               ),
             ],
           ),
@@ -334,9 +413,7 @@ class _NotificationSettingsPage extends StatelessWidget {
                 value: settings.notifyWhenAppInForeground,
                 onChanged: settings.notificationsEnabled
                     ? (value) => _saveSetting(
-                        context,
                         () => settings.setNotifyWhenAppInForeground(value),
-                        (l10n) => l10n.settingsNotificationSaveFailed,
                       )
                     : null,
               ),
@@ -347,9 +424,7 @@ class _NotificationSettingsPage extends StatelessWidget {
                 value: settings.notifyMentionsOnly,
                 onChanged: settings.notificationsEnabled
                     ? (value) => _saveSetting(
-                        context,
                         () => settings.setNotifyMentionsOnly(value),
-                        (l10n) => l10n.settingsNotificationSaveFailed,
                       )
                     : null,
               ),
@@ -450,6 +525,7 @@ class _GeneralSettingsPage extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.settingsGeneral)),
+      bottomNavigationBar: const _UnsavedSettingsNotice(),
       body: SettingsListView(
         children: [
           SettingsGroup(
@@ -477,9 +553,7 @@ class _GeneralSettingsPage extends StatelessWidget {
                   ],
                   selected: {settings.themeMode},
                   onSelectionChanged: (selection) => _saveSetting(
-                    context,
                     () => settings.setThemeMode(selection.single),
-                    (l10n) => l10n.settingsThemeSaveFailed,
                   ),
                 ),
               ),
@@ -488,11 +562,8 @@ class _GeneralSettingsPage extends StatelessWidget {
                 title: Text(l10n.settingsPureBackground),
                 subtitle: Text(l10n.settingsPureBackgroundDescription),
                 value: settings.usePureBackground,
-                onChanged: (value) => _saveSetting(
-                  context,
-                  () => settings.setUsePureBackground(value),
-                  (l10n) => l10n.settingsBackgroundSaveFailed,
-                ),
+                onChanged: (value) =>
+                    _saveSetting(() => settings.setUsePureBackground(value)),
               ),
             ],
           ),
@@ -508,9 +579,7 @@ class _GeneralSettingsPage extends StatelessWidget {
                   ),
                   value: settings.followSystemAccentColor,
                   onChanged: (value) => _saveSetting(
-                    context,
                     () => settings.setFollowSystemAccentColor(value),
-                    (l10n) => l10n.settingsFollowSystemAccentColorSaveFailed,
                   ),
                 ),
               _AccentColorPalette(
@@ -518,21 +587,15 @@ class _GeneralSettingsPage extends StatelessWidget {
                 isEnabled:
                     !settings.followSystemAccentColor ||
                     settings.systemAccentColor == null,
-                onSelected: (accentColor) => _saveSetting(
-                  context,
-                  () => settings.setAccentColor(accentColor),
-                  (l10n) => l10n.settingsAccentColorSaveFailed,
-                ),
+                onSelected: (accentColor) =>
+                    _saveSetting(() => settings.setAccentColor(accentColor)),
               ),
             ],
           ),
           _LanguageSettingsGroup(
             selected: settings.language,
-            onSelected: (language) => _saveSetting(
-              context,
-              () => settings.setLanguage(language),
-              (l10n) => l10n.settingsLanguageSaveFailed,
-            ),
+            onSelected: (language) =>
+                _saveSetting(() => settings.setLanguage(language)),
           ),
           const _WindowSettingsGroup(),
           SettingsGroup(
@@ -540,11 +603,8 @@ class _GeneralSettingsPage extends StatelessWidget {
             children: [
               _ChatFontScaleCard(
                 value: settings.chatFontScale,
-                onChanged: (value) => _saveSetting(
-                  context,
-                  () => settings.setChatFontScale(value),
-                  (l10n) => l10n.settingsFontSizeSaveFailed,
-                ),
+                onChanged: (value) =>
+                    _saveSetting(() => settings.setChatFontScale(value)),
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.code_rounded),
@@ -552,18 +612,14 @@ class _GeneralSettingsPage extends StatelessWidget {
                 subtitle: Text(l10n.settingsTreatMessagesAsMarkdownDescription),
                 value: settings.treatMessagesAsMarkdown,
                 onChanged: (value) => _saveSetting(
-                  context,
                   () => settings.setTreatMessagesAsMarkdown(value),
-                  (l10n) => l10n.settingsMarkdownSaveFailed,
                 ),
               ),
               if (isDesktopPlatform(Theme.of(context).platform))
                 _SendMessageShortcutSetting(
                   selected: settings.sendMessageShortcut,
                   onSelected: (shortcut) => _saveSetting(
-                    context,
                     () => settings.setSendMessageShortcut(shortcut),
-                    (l10n) => l10n.settingsSendMessageShortcutSaveFailed,
                   ),
                 ),
               SwitchListTile(
@@ -571,11 +627,8 @@ class _GeneralSettingsPage extends StatelessWidget {
                 title: Text(l10n.settingsShowDeletedMessages),
                 subtitle: Text(l10n.settingsShowDeletedMessagesDescription),
                 value: settings.showDeletedMessages,
-                onChanged: (value) => _saveSetting(
-                  context,
-                  () => settings.setShowDeletedMessages(value),
-                  (l10n) => l10n.settingsShowDeletedMessagesSaveFailed,
-                ),
+                onChanged: (value) =>
+                    _saveSetting(() => settings.setShowDeletedMessages(value)),
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.blur_on_outlined),
@@ -583,9 +636,7 @@ class _GeneralSettingsPage extends StatelessWidget {
                 subtitle: Text(l10n.settingsAnimateMessageDeletionDescription),
                 value: settings.animateMessageDeletion,
                 onChanged: (value) => _saveSetting(
-                  context,
                   () => settings.setAnimateMessageDeletion(value),
-                  (l10n) => l10n.settingsAnimateMessageDeletionSaveFailed,
                 ),
               ),
               SwitchListTile(
@@ -594,9 +645,7 @@ class _GeneralSettingsPage extends StatelessWidget {
                 subtitle: Text(l10n.settingsUseServerMessageSearchDescription),
                 value: settings.useServerMessageSearch,
                 onChanged: (value) => _saveSetting(
-                  context,
                   () => settings.setUseServerMessageSearch(value),
-                  (l10n) => l10n.settingsUseServerMessageSearchSaveFailed,
                 ),
               ),
               SwitchListTile(
@@ -604,30 +653,21 @@ class _GeneralSettingsPage extends StatelessWidget {
                 title: Text(l10n.settingsAutoplayAnimations),
                 subtitle: Text(l10n.settingsAutoplayAnimationsDescription),
                 value: settings.autoplayAnimations,
-                onChanged: (value) => _saveSetting(
-                  context,
-                  () => settings.setAutoplayAnimations(value),
-                  (l10n) => l10n.settingsAutoplayAnimationsSaveFailed,
-                ),
+                onChanged: (value) =>
+                    _saveSetting(() => settings.setAutoplayAnimations(value)),
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.extension_off_outlined),
                 title: Text(l10n.settingsHideUnknownEvents),
                 subtitle: Text(l10n.settingsHideUnknownEventsDescription),
                 value: settings.hideUnknownEvents,
-                onChanged: (value) => _saveSetting(
-                  context,
-                  () => settings.setHideUnknownEvents(value),
-                  (l10n) => l10n.settingsHideUnknownEventsSaveFailed,
-                ),
+                onChanged: (value) =>
+                    _saveSetting(() => settings.setHideUnknownEvents(value)),
               ),
               _EmojiSkinToneSetting(
                 selected: settings.emojiSkinTone,
-                onSelected: (tone) => _saveSetting(
-                  context,
-                  () => settings.setEmojiSkinTone(tone),
-                  (l10n) => l10n.settingsEmojiSkinToneSaveFailed,
-                ),
+                onSelected: (tone) =>
+                    _saveSetting(() => settings.setEmojiSkinTone(tone)),
               ),
             ],
           ),
@@ -642,9 +682,7 @@ class _GeneralSettingsPage extends StatelessWidget {
                 ),
                 value: settings.playVoiceMessagesInSequence,
                 onChanged: (value) => _saveSetting(
-                  context,
                   () => settings.setPlayVoiceMessagesInSequence(value),
-                  (l10n) => l10n.settingsPlayVoiceMessagesInSequenceSaveFailed,
                 ),
               ),
               SwitchListTile(
@@ -653,19 +691,14 @@ class _GeneralSettingsPage extends StatelessWidget {
                 subtitle: Text(l10n.settingsKeepVoicePlayingDescription),
                 value: settings.keepVoicePlayingOutsideRoom,
                 onChanged: (value) => _saveSetting(
-                  context,
                   () => settings.setKeepVoicePlayingOutsideRoom(value),
-                  (l10n) => l10n.settingsKeepVoicePlayingSaveFailed,
                 ),
               ),
               if (MeteorSpeech.isSupported) const _AppleSpeechServersSetting(),
               _VoicePlaybackSpeedSetting(
                 selected: settings.voicePlaybackSpeed,
-                onSelected: (speed) => _saveSetting(
-                  context,
-                  () => settings.setVoicePlaybackSpeed(speed),
-                  (l10n) => l10n.settingsVoicePlaybackSpeedSaveFailed,
-                ),
+                onSelected: (speed) =>
+                    _saveSetting(() => settings.setVoicePlaybackSpeed(speed)),
               ),
             ],
           ),
@@ -677,22 +710,16 @@ class _GeneralSettingsPage extends StatelessWidget {
                 title: Text(l10n.settingsShareOnlineStatus),
                 subtitle: Text(l10n.settingsShareOnlineStatusDescription),
                 value: settings.shareOnlineStatus,
-                onChanged: (value) => _saveSetting(
-                  context,
-                  () => settings.setShareOnlineStatus(value),
-                  (l10n) => l10n.settingsOnlineStatusSaveFailed,
-                ),
+                onChanged: (value) =>
+                    _saveSetting(() => settings.setShareOnlineStatus(value)),
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.done_all),
                 title: Text(l10n.settingsSendReadReceipts),
                 subtitle: Text(l10n.settingsSendReadReceiptsDescription),
                 value: settings.sendReadReceipts,
-                onChanged: (value) => _saveSetting(
-                  context,
-                  () => settings.setSendReadReceipts(value),
-                  (l10n) => l10n.settingsReadReceiptsSaveFailed,
-                ),
+                onChanged: (value) =>
+                    _saveSetting(() => settings.setSendReadReceipts(value)),
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.keyboard_outlined),
@@ -700,9 +727,7 @@ class _GeneralSettingsPage extends StatelessWidget {
                 subtitle: Text(l10n.settingsSendTypingNotificationsDescription),
                 value: settings.sendTypingNotifications,
                 onChanged: (value) => _saveSetting(
-                  context,
                   () => settings.setSendTypingNotifications(value),
-                  (l10n) => l10n.settingsTypingNotificationsSaveFailed,
                 ),
               ),
             ],
@@ -716,9 +741,7 @@ class _GeneralSettingsPage extends StatelessWidget {
                 subtitle: Text(l10n.settingsShowMoreErrorMessagesDescription),
                 value: settings.showMoreErrorMessages,
                 onChanged: (value) => _saveSetting(
-                  context,
                   () => settings.setShowMoreErrorMessages(value),
-                  (l10n) => l10n.settingsErrorMessagesSaveFailed,
                 ),
               ),
             ],
@@ -783,8 +806,8 @@ class _SendMessageShortcutSetting extends StatelessWidget {
   }
 }
 
-/// Picks how fast voice and audio messages play; the player bar steps
-/// through the same speeds.
+/// Lets voice messages be transcribed on Apple's servers rather than only on
+/// this device.
 class _AppleSpeechServersSetting extends StatelessWidget {
   const _AppleSpeechServersSetting();
 
@@ -797,11 +820,8 @@ class _AppleSpeechServersSetting extends StatelessWidget {
       title: Text(l10n.settingsAllowAppleSpeechServers),
       subtitle: Text(l10n.settingsAllowAppleSpeechServersDescription),
       value: settings.allowAppleSpeechServers,
-      onChanged: (value) => _saveSetting(
-        context,
-        () => settings.setAllowAppleSpeechServers(value),
-        (l10n) => l10n.settingsAllowAppleSpeechServersSaveFailed,
-      ),
+      onChanged: (value) =>
+          _saveSetting(() => settings.setAllowAppleSpeechServers(value)),
     );
   }
 }
@@ -824,6 +844,8 @@ class SpeechRecognitionSettingsPage extends StatelessWidget {
   }
 }
 
+/// Picks how fast voice and audio messages play; the player bar steps
+/// through the same speeds.
 class _VoicePlaybackSpeedSetting extends StatelessWidget {
   const _VoicePlaybackSpeedSetting({
     required this.selected,
@@ -985,9 +1007,7 @@ class _WindowSettingsGroup extends StatelessWidget {
               ),
               value: state.useSystemTitleBar,
               onChanged: (value) => _saveSetting(
-                context,
                 () => LinuxWindowFrame.setUseSystemTitleBar(value),
-                (l10n) => l10n.settingsTitleBarSaveFailed,
               ),
             ),
           ],
@@ -1446,12 +1466,14 @@ class _AccountHeader extends StatelessWidget {
 class _SettingsTile extends StatelessWidget {
   final IconData icon;
   final String title;
+  final IconData trailingIcon;
   final VoidCallback onTap;
 
   const _SettingsTile({
     required this.icon,
     required this.title,
     required this.onTap,
+    this.trailingIcon = Icons.chevron_right,
   });
 
   @override
@@ -1459,7 +1481,7 @@ class _SettingsTile extends StatelessWidget {
     return ListTile(
       leading: Icon(icon),
       title: Text(title),
-      trailing: const Icon(Icons.chevron_right),
+      trailing: Icon(trailingIcon),
       onTap: onTap,
     );
   }

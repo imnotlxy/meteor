@@ -95,17 +95,38 @@ class Actor {
     {'avatar_url': avatarUrl},
   );
 
-  /// Creates an unencrypted private room and returns its id.
+  /// Creates an unencrypted private room and returns its id. [aliasLocalPart]
+  /// also gives it the address made of that and the name of the server.
   Future<String> createRoom(
     String name, {
     List<Actor> invite = const [],
+    String? aliasLocalPart,
   }) async {
     final room = await _request('POST', '$_clientApi/createRoom', {
       'name': name,
       'preset': 'private_chat',
       'invite': [for (final actor in invite) actor.userId],
+      'room_alias_name': ?aliasLocalPart,
     });
     return room['room_id'] as String;
+  }
+
+  /// The id of the room [alias], such as `#lobby:localhost`, points at.
+  Future<String> roomOfAlias(String alias) async {
+    final room = await _request(
+      'GET',
+      '$_clientApi/directory/room/${Uri.encodeComponent(alias)}',
+    );
+    return room['room_id'] as String;
+  }
+
+  /// The name of a room this actor is in.
+  Future<String> roomName(String roomId) async {
+    final name = await _request(
+      'GET',
+      '${_roomPath(roomId)}/state/m.room.name',
+    );
+    return name['name'] as String;
   }
 
   Future<void> join(String roomId) =>

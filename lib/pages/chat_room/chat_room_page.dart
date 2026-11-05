@@ -110,6 +110,7 @@ import 'package:meteor/widgets/blurhash_placeholder.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
+import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/inline_looping_video.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/report_message_dialog.dart';
@@ -1335,6 +1336,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   isPreparingAttachments: _isPreparingAttachments,
                   attachmentFailure: _attachmentFailure,
                   onDismissAttachmentFailure: _dismissAttachmentFailure,
+                  sendFailure: _sendFailure,
                   isRecordingVoice: _isRecordingVoice,
                   pendingVoiceRecording: _pendingVoiceRecording,
                   replyingToMessage: _replyingToMessage,

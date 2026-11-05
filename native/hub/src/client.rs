@@ -20,8 +20,8 @@ pub use account::devices::{delete_device, list_devices, rename_device};
 pub use account::emoji_preferences::{recent_emoji, record_recent_emoji};
 pub use account::presence::{set_own_presence, user_presence, user_presences};
 pub use account::profile::{
-    AvatarChange, cached_account_info, change_password, current_account_info, deactivate_account,
-    ignored_users, set_user_ignored, update_account_profile,
+    AvatarChange, account_management, cached_account_info, change_password, current_account_info,
+    deactivate_account, ignored_users, set_user_ignored, update_account_profile,
 };
 pub use account::read_receipt_privacy::set_send_read_receipts;
 pub use encryption::identity_reset::{
@@ -132,18 +132,9 @@ pub(crate) fn describe_error(error: &dyn std::error::Error) -> String {
     description
 }
 
-/// The innermost cause of an error, short enough for a one-line status.
-fn root_cause(error: &dyn std::error::Error) -> String {
-    let mut cause = error;
-    while let Some(source) = cause.source() {
-        cause = source;
-    }
-    cause.to_string()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{describe_error, root_cause};
+    use super::describe_error;
     use std::{error::Error, fmt};
 
     #[derive(Debug)]
@@ -189,15 +180,5 @@ mod tests {
             describe_error(&error),
             "error sending request: client error (Connect): Connection refused (os error 111)"
         );
-    }
-
-    #[test]
-    fn root_cause_returns_innermost_error() {
-        let error = chain(
-            "error sending request",
-            &["Connection refused (os error 111)"],
-        );
-        assert_eq!(root_cause(&error), "Connection refused (os error 111)");
-        assert_eq!(root_cause(&chain("timed out", &[])), "timed out");
     }
 }

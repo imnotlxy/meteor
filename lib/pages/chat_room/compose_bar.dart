@@ -7,6 +7,7 @@ class _ComposeBar extends StatelessWidget {
   final bool isPreparingAttachments;
   final _AttachmentFailure? attachmentFailure;
   final VoidCallback onDismissAttachmentFailure;
+  final String? sendFailure;
   final bool isRecordingVoice;
   final _PendingVoiceRecording? pendingVoiceRecording;
   final ChatMessage? replyingToMessage;
@@ -45,6 +46,7 @@ class _ComposeBar extends StatelessWidget {
     required this.isPreparingAttachments,
     required this.attachmentFailure,
     required this.onDismissAttachmentFailure,
+    required this.sendFailure,
     required this.isRecordingVoice,
     required this.pendingVoiceRecording,
     required this.replyingToMessage,
@@ -127,6 +129,10 @@ class _ComposeBar extends StatelessWidget {
                   failure: failure,
                   onDismiss: onDismissAttachmentFailure,
                 ),
+                const SizedBox(height: 8),
+              ],
+              if (sendFailure case final failure?) ...[
+                Semantics(liveRegion: true, child: InlineError(failure)),
                 const SizedBox(height: 8),
               ],
               if (onResumePendingEdit case final onResume?

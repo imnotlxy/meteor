@@ -22,18 +22,20 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
   void _returnToLive();
   void _handleTwoPaneTransition();
 
-  /// Runs a fire-and-forget hub command. Its failure is only reported when
-  /// the user asked for more error messages: sends show a failed local echo,
-  /// and votes, edits, or ended polls visibly stay as they were.
+  /// Runs a fire-and-forget hub command. By default its failure is only
+  /// reported when the user asked for more error messages, as votes and ended
+  /// polls visibly stay as they were. What fails to be queued leaves no local
+  /// echo though, so such a command passes [ErrorVisibility.essential].
   Future<void> _runRoomCommand(
     Future<void> Function() command,
-    String failureMessage,
-  ) async {
+    String failureMessage, {
+    ErrorVisibility kind = ErrorVisibility.visible,
+  }) async {
     try {
       await command();
     } on HubException catch (error) {
       if (!mounted) return;
-      showHubErrorSnackBar(context, failureMessage, error);
+      showHubErrorSnackBar(context, failureMessage, error, kind: kind);
     }
   }
 
@@ -151,25 +153,23 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
     );
   }
 
+  /// The dialog itself sends the poll, so what was filled in survives a
+  /// failure.
   Future<void> _showCreatePollDialog() async {
-    final poll = await showCreatePollDialog(context);
-    if (!mounted || poll == null) {
-      return;
-    }
-    _returnToLive();
-    unawaited(
-      _runRoomCommand(
-        () => Hub.sendPoll(
-          roomId: widget.roomId,
-          threadRootEventId: widget.threadRootEventId,
-          question: poll.question,
-          answers: poll.answers,
-          hideResultsUntilClosed: poll.hideResultsUntilClosed,
-          maxSelections: poll.maxSelections,
-        ),
-        context.l10n.chatRoomCreatePollFailed,
+    final poll = await showCreatePollDialog(
+      context,
+      onSend: (poll) => Hub.sendPoll(
+        roomId: widget.roomId,
+        threadRootEventId: widget.threadRootEventId,
+        question: poll.question,
+        answers: poll.answers,
+        hideResultsUntilClosed: poll.hideResultsUntilClosed,
+        maxSelections: poll.maxSelections,
       ),
     );
+    if (mounted && poll != null) {
+      _returnToLive();
+    }
   }
 
   /// The dialog itself sends the edit, so it can stay open and say so when

@@ -1497,6 +1497,9 @@ abstract final class Hub {
     return json == null ? null : AccountProfile.fromJson(json);
   }
 
+  static Future<AccountManagement> accountManagement() =>
+      _decode('account_management', const {}, AccountManagement.fromJson);
+
   /// The profile from the local store only; `null` before the first
   /// successful [accountInfo] fetch of this session.
   static Future<AccountProfile?> cachedAccountInfo() async {
@@ -2026,6 +2029,11 @@ enum HubErrorCode {
   refreshTokensRequired,
   folderExists,
   metadataNotRemovable,
+  addressInUse,
+  invalidServerAddress,
+  serverNotFound,
+  notMatrixServer,
+  syncKeepsFailing,
   unknown;
 
   static HubErrorCode fromWire(String? name) => HubErrorCode.values.firstWhere(

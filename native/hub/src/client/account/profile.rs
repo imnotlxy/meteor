@@ -5,7 +5,7 @@ use crate::client::{
     rooms::creation::avatar_mime,
     session::lifecycle::{current_client, discard_invalidated_session, record_account_card},
 };
-use crate::dto::AccountInfoData;
+use crate::dto::{AccountInfoData, AccountManagementData};
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::{
     AuthSession, Client,
@@ -125,6 +125,35 @@ pub async fn change_password(current_password: String, new_password: String) -> 
         account.change_password(&new_password, auth)
     })
     .await
+}
+
+pub async fn account_management() -> HubResult<AccountManagementData> {
+    let client = current_client().await?;
+    Ok(account_management_of(&client).await)
+}
+
+async fn account_management_of(client: &Client) -> AccountManagementData {
+    if !matches!(client.session(), Some(AuthSession::OAuth(_))) {
+        return AccountManagementData {
+            is_external: false,
+            url: None,
+        };
+    }
+    let metadata = client.oauth().cached_server_metadata().await.ok();
+    AccountManagementData {
+        is_external: true,
+        url: metadata
+            .and_then(|metadata| metadata.account_management_uri)
+            .and_then(browsable_url),
+    }
+}
+
+/// The server chooses this URL, and over plain HTTP nothing has checked it, so
+/// only what a browser shows as a web page may reach the desktop's URL opener.
+fn browsable_url(url: url::Url) -> Option<String> {
+    let is_web_page = matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some_and(|host| !host.is_empty());
+    is_web_page.then(|| url.to_string())
 }
 
 /// Permanently deactivates the account, then tears the local session down the
@@ -275,4 +304,179 @@ async fn cached_avatar_url(client: &Client) -> Option<String> {
         .await
         .ok()?
         .map(|url| url.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{account_management_of, browsable_url};
+    use crate::client::testing::homeserver::plain_http_server;
+    use crate::dto::AccountManagementData;
+    use matrix_sdk::{
+        AuthSession, Client, SessionMeta, SessionTokens,
+        authentication::{
+            matrix::MatrixSession,
+            oauth::{ClientId, OAuthSession, UserSession},
+        },
+        ruma::{owned_device_id, owned_user_id},
+    };
+    use serde_json::json;
+
+    fn session_meta() -> SessionMeta {
+        SessionMeta {
+            user_id: owned_user_id!("@me:localhost"),
+            device_id: owned_device_id!("DEVICE"),
+        }
+    }
+
+    fn tokens() -> SessionTokens {
+        SessionTokens {
+            access_token: "token".to_owned(),
+            refresh_token: None,
+        }
+    }
+
+    async fn signed_in(base: &str, session: AuthSession) -> Client {
+        let client = match Client::builder().homeserver_url(base).build().await {
+            Ok(client) => client,
+            Err(error) => panic!("building the client failed: {error:?}"),
+        };
+        if let Err(error) = client.restore_session(session).await {
+            panic!("restoring the session failed: {error:?}");
+        }
+        client
+    }
+
+    fn oauth_session() -> AuthSession {
+        AuthSession::OAuth(Box::new(OAuthSession {
+            client_id: ClientId::new("meteor".to_owned()),
+            user: UserSession {
+                meta: session_meta(),
+                tokens: tokens(),
+            },
+        }))
+    }
+
+    /// A homeserver delegating to an authorization server at `base` that
+    /// names `account_page`, if any: a path there, or a URL of its own.
+    async fn delegating_server(account_page: Option<&'static str>) -> String {
+        let base = std::sync::Arc::new(std::sync::OnceLock::<String>::new());
+        let server_base = base.clone();
+        let address = plain_http_server(move |request| {
+            let base = server_base.get().cloned().unwrap_or_default();
+            if request.contains("/versions") {
+                return ("200 OK", json!({ "versions": ["v1.15"] }).to_string());
+            }
+            if !request.contains("auth_metadata") {
+                return ("404 Not Found", "{}".to_owned());
+            }
+            let mut metadata = json!({
+                "issuer": format!("{base}/"),
+                "authorization_endpoint": format!("{base}/authorize"),
+                "token_endpoint": format!("{base}/oauth2/token"),
+                "revocation_endpoint": format!("{base}/oauth2/revoke"),
+                "registration_endpoint": format!("{base}/oauth2/registration"),
+                "response_types_supported": ["code"],
+                "response_modes_supported": ["query", "fragment"],
+                "grant_types_supported": ["authorization_code", "refresh_token"],
+                "code_challenge_methods_supported": ["S256"],
+            });
+            if let Some(page) = account_page {
+                metadata["account_management_uri"] = if page.starts_with('/') {
+                    json!(format!("{base}{page}"))
+                } else {
+                    json!(page)
+                };
+            }
+            ("200 OK", metadata.to_string())
+        })
+        .await;
+        if base.set(address.clone()).is_err() {
+            panic!("the base was set already");
+        }
+        address
+    }
+
+    #[tokio::test]
+    async fn a_password_account_manages_itself_in_the_app() {
+        let base = delegating_server(Some("/account")).await;
+        let session = AuthSession::Matrix(MatrixSession {
+            meta: session_meta(),
+            tokens: tokens(),
+        });
+        let client = signed_in(&base, session).await;
+
+        assert_eq!(
+            account_management_of(&client).await,
+            AccountManagementData {
+                is_external: false,
+                url: None,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn an_oauth_account_is_managed_on_the_page_its_server_names() {
+        let base = delegating_server(Some("/account")).await;
+        let client = signed_in(&base, oauth_session()).await;
+
+        assert_eq!(
+            account_management_of(&client).await,
+            AccountManagementData {
+                is_external: true,
+                url: Some(format!("{base}/account")),
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn an_oauth_account_without_a_page_has_nowhere_to_go() {
+        let base = delegating_server(None).await;
+        let client = signed_in(&base, oauth_session()).await;
+
+        assert_eq!(
+            account_management_of(&client).await,
+            AccountManagementData {
+                is_external: true,
+                url: None,
+            }
+        );
+    }
+
+    #[test]
+    fn only_web_pages_are_offered_to_the_browser() {
+        for page in ["https://auth.example.org/account", "http://localhost:8080/"] {
+            let url = url::Url::parse(page).ok();
+            assert_eq!(url.and_then(browsable_url).as_deref(), Some(page));
+        }
+        for refused in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "file://host/etc/passwd",
+            "ms-settings:privacy",
+            "meteor://account",
+            "mailto:someone@example.org",
+            "data:text/html,hello",
+        ] {
+            let url = url::Url::parse(refused).ok();
+            assert!(
+                url.is_some(),
+                "{refused} should parse for this to mean much"
+            );
+            assert_eq!(url.and_then(browsable_url), None, "{refused}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_that_is_no_web_page_counts_as_no_page() {
+        let server = delegating_server(Some("javascript:alert(1)")).await;
+        let client = signed_in(&server, oauth_session()).await;
+
+        assert_eq!(
+            account_management_of(&client).await,
+            AccountManagementData {
+                is_external: true,
+                url: None,
+            }
+        );
+    }
 }

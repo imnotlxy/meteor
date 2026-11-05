@@ -5,6 +5,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/new_chat/new_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/widgets/inline_error.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/test_settings.dart';
@@ -160,5 +161,83 @@ void main() {
     expect(native.createCalls, 1);
     expect(find.byType(SnackBar), findsNothing);
     expect(find.textContaining('Could not create room'), findsOneWidget);
+  });
+
+  group('a taken room address', () {
+    Future<_FakeNative> pumpPage(WidgetTester tester) async {
+      final native = _FakeNative()
+        ..responses['cached_account_info'] = {
+          'matrixId': '@me:example.org',
+          'displayName': 'Me',
+        };
+      MeteorNative.instanceForTesting = native;
+      final settings = createTestSettings();
+      addTearDown(settings.dispose);
+      await tester.pumpWidget(
+        AppSettingsScope(
+          controller: settings,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const NewRoomPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return native;
+    }
+
+    Finder addressField() => find.byType(TextField).at(1);
+
+    TextField shownAddressField(WidgetTester tester) =>
+        tester.widget<TextField>(addressField());
+
+    Future<void> create(WidgetTester tester) async {
+      await tester.ensureVisible(find.text('Create Room'));
+      await tester.tap(find.text('Create Room'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('is reported on the address field until it changes', (
+      tester,
+    ) async {
+      final native = await pumpPage(tester);
+      native.createErrorCode = 'addressInUse';
+
+      await tester.enterText(find.byType(TextField).first, 'Photos');
+      await tester.enterText(addressField(), 'photos');
+      await create(tester);
+
+      expect(
+        shownAddressField(tester).decoration?.errorText,
+        'This address is already taken',
+      );
+      expect(find.byType(InlineError), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+
+      await tester.enterText(addressField(), 'photos-2');
+      await tester.pump();
+
+      expect(shownAddressField(tester).decoration?.errorText, isNull);
+    });
+
+    testWidgets('frames the address with what it will be', (tester) async {
+      await pumpPage(tester);
+
+      final decoration = shownAddressField(tester).decoration;
+      expect(decoration?.prefixText, '#');
+      expect(decoration?.suffixText, ':example.org');
+    });
+
+    testWidgets('leaves other failures below the form', (tester) async {
+      final native = await pumpPage(tester);
+      native.createErrorCode = 'forbidden';
+
+      await tester.enterText(find.byType(TextField).first, 'Photos');
+      await create(tester);
+
+      expect(shownAddressField(tester).decoration?.errorText, isNull);
+      expect(find.byType(InlineError), findsOneWidget);
+    });
   });
 }

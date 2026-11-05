@@ -23,6 +23,7 @@ ChatPoll _ownPoll({bool hasVotes = false, bool isClosed = false}) => ChatPoll(
 
 void main() {
   late PollDraft? result;
+  HubException? sendFailure;
 
   Future<void> openDialog(WidgetTester tester) async {
     result = null;
@@ -33,7 +34,14 @@ void main() {
         supportedLocales: AppLocalizations.supportedLocales,
         home: Builder(
           builder: (context) => TextButton(
-            onPressed: () async => result = await showCreatePollDialog(context),
+            onPressed: () async => result = await showCreatePollDialog(
+              context,
+              onSend: (_) async {
+                if (sendFailure case final failure?) {
+                  throw failure;
+                }
+              },
+            ),
             child: const Text('open'),
           ),
         ),
@@ -252,6 +260,32 @@ void main() {
 
     expect(find.byType(CreatePollDialog), findsNothing);
     expect(result, isNull);
+  });
+
+  testWidgets('a poll that could not be sent keeps the dialog and what was '
+      'filled in, and says so', (tester) async {
+    sendFailure = const HubException(
+      'connection reset',
+      code: HubErrorCode.network,
+    );
+    addTearDown(() => sendFailure = null);
+    await openDialog(tester);
+    await fillIn(tester);
+
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CreatePollDialog), findsOneWidget);
+    expect(find.text('Noodles'), findsOneWidget);
+    expect(find.textContaining('Failed to create poll'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+
+    sendFailure = null;
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CreatePollDialog), findsNothing);
+    expect(result?.question, 'Lunch?');
   });
 
   testWidgets('removing an answer keeps the others', (tester) async {

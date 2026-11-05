@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -121,8 +123,9 @@ class _SyncIndicatorLabel extends StatelessWidget {
   }
 }
 
-/// Explains what the header indicator means, with the underlying error kept
-/// low-key and a live countdown to the next automatic attempt when known.
+/// Explains what the header indicator means, with the reason sync fails kept
+/// low-key, its raw text only for those who asked for more error messages,
+/// and a live countdown to the next automatic attempt when known.
 /// Closes itself once sync is healthy again.
 class _SyncDetailsDialog extends StatefulWidget {
   const _SyncDetailsDialog();
@@ -180,10 +183,14 @@ class _SyncDetailsDialogState extends State<_SyncDetailsDialog> {
     final status = _syncIndicator.value;
     final indicator = SyncIndicator.of(status);
     final l10n = context.l10n;
+    final errorCode = status.errorCode;
+    final reason = errorCode == null
+        ? null
+        : describeSyncError(l10n, errorCode);
     final (title, summary) = switch (indicator) {
       SyncIndicator.notSyncing => (
         l10n.syncNotSyncing,
-        status.errorDetails ?? status.error ?? l10n.syncNotSyncingSummary,
+        reason ?? l10n.syncNotSyncingSummary,
       ),
       SyncIndicator.updating => (
         l10n.syncUpdatingDetailsTitle,
@@ -194,9 +201,10 @@ class _SyncDetailsDialogState extends State<_SyncDetailsDialog> {
         l10n.syncConnectingSummary,
       ),
     };
-    final details = indicator == SyncIndicator.notSyncing
-        ? null
-        : status.errorDetails ?? status.error;
+    final shownReason = indicator == SyncIndicator.notSyncing ? null : reason;
+    final showMore =
+        AppSettingsScope.maybeRead(context)?.showMoreErrorMessages ?? false;
+    final details = showMore ? status.errorDetails : null;
     final retryLabel = _retryLabel(status, l10n);
     final mutedStyle = textTheme.bodySmall?.copyWith(
       color: colorScheme.onSurfaceVariant,
@@ -209,9 +217,9 @@ class _SyncDetailsDialogState extends State<_SyncDetailsDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SelectableText(summary, style: textTheme.bodyMedium),
-          if (details != null) ...[
+          for (final line in [?shownReason, ?details]) ...[
             const SizedBox(height: 12),
-            SelectableText(details, style: mutedStyle),
+            SelectableText(line, style: mutedStyle),
           ],
           if (retryLabel != null) ...[
             const SizedBox(height: 16),

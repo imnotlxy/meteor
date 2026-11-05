@@ -47,8 +47,9 @@ const MAX_RETRY_COPIES_BYTES: u64 = 256 << 20;
 /// Every code a transfer can fail with keeps its own failure, so the code
 /// comes back unchanged through [`ErrorCode::from`]. A rejected password has
 /// no place in a transfer and only ever means the server refused it, and
-/// neither has a login of an account already signed in or of a server that
-/// insists on refresh tokens, a folder name or an image refused before it
+/// neither have a login of an account already signed in or of a server that
+/// insists on refresh tokens, a folder name, a room address, what is learned
+/// about a server before signing in to it, or an image refused before it
 /// became a transfer.
 impl From<ErrorCode> for TransferFailure {
     fn from(code: ErrorCode) -> Self {
@@ -66,8 +67,12 @@ impl From<ErrorCode> for TransferFailure {
             | ErrorCode::AccountExists
             | ErrorCode::RefreshTokensRequired
             | ErrorCode::FolderExists
-            | ErrorCode::MetadataNotRemovable => Self::Invalid,
-            ErrorCode::Unknown => Self::Unknown,
+            | ErrorCode::MetadataNotRemovable
+            | ErrorCode::AddressInUse
+            | ErrorCode::InvalidServerAddress
+            | ErrorCode::ServerNotFound
+            | ErrorCode::NotMatrixServer => Self::Invalid,
+            ErrorCode::SyncKeepsFailing | ErrorCode::Unknown => Self::Unknown,
         }
     }
 }
@@ -1160,7 +1165,12 @@ mod tests {
                 ErrorCode::AccountExists
                 | ErrorCode::RefreshTokensRequired
                 | ErrorCode::FolderExists
-                | ErrorCode::MetadataNotRemovable => ErrorCode::Invalid,
+                | ErrorCode::MetadataNotRemovable
+                | ErrorCode::AddressInUse
+                | ErrorCode::InvalidServerAddress
+                | ErrorCode::ServerNotFound
+                | ErrorCode::NotMatrixServer => ErrorCode::Invalid,
+                ErrorCode::SyncKeepsFailing => ErrorCode::Unknown,
                 code => code,
             };
             assert_eq!(kept, expected, "{code:?}");

@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/services/avatar_image_picker.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -26,6 +29,11 @@ class _NewSpacePageState extends State<NewSpacePage> {
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _topicController = TextEditingController();
   final TextEditingController _aliasController = TextEditingController();
+  final _aliasFocusNode = FocusNode();
+
+  /// Set by a submission whose address is taken, until the address changes.
+  bool _isAliasTaken = false;
+  String? _serverName = AccountInfoStore.instance.profile?.serverName;
   final ImagePicker _avatarPicker = ImagePicker();
   PickedAvatar? _avatar;
   bool _isPublic = false;
@@ -33,10 +41,26 @@ class _NewSpacePageState extends State<NewSpacePage> {
   bool _isCreating = false;
 
   @override
+  void initState() {
+    super.initState();
+    if (_serverName == null) {
+      unawaited(_loadServerName());
+    }
+  }
+
+  Future<void> _loadServerName() async {
+    final profile = await AccountInfoStore.instance.loadCached();
+    if (mounted && profile != null) {
+      setState(() => _serverName = profile.serverName);
+    }
+  }
+
+  @override
   void dispose() {
     _nameController.dispose();
     _topicController.dispose();
     _aliasController.dispose();
+    _aliasFocusNode.dispose();
     super.dispose();
   }
 
@@ -92,7 +116,15 @@ class _NewSpacePageState extends State<NewSpacePage> {
       );
     } on HubException catch (error) {
       if (!mounted) return;
-      setState(() => _isCreating = false);
+      final isAliasTaken = error.code == HubErrorCode.addressInUse;
+      setState(() {
+        _isCreating = false;
+        _isAliasTaken = isAliasTaken;
+      });
+      if (isAliasTaken) {
+        _aliasFocusNode.requestFocus();
+        return;
+      }
       showHubErrorSnackBar(
         context,
         l10n.newSpaceCreateFailed,
@@ -197,10 +229,16 @@ class _NewSpacePageState extends State<NewSpacePage> {
               const SizedBox(height: 12),
               TextField(
                 controller: _aliasController,
+                focusNode: _aliasFocusNode,
+                onChanged: (_) {
+                  if (_isAliasTaken) setState(() => _isAliasTaken = false);
+                },
                 decoration: InputDecoration(
                   labelText: l10n.newSpaceAddress,
                   hintText: l10n.newSpaceAddressHint,
                   prefixText: '#',
+                  suffixText: _serverName == null ? null : ':$_serverName',
+                  errorText: _isAliasTaken ? l10n.errorAddressInUse : null,
                 ),
               ),
             ],

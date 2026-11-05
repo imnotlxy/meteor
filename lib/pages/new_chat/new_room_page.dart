@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/l10n/hub_errors.dart';
+import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/created_room.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/room_security.dart';
@@ -40,7 +41,27 @@ class _NewRoomPageState extends State<NewRoomPage> {
 
   /// Set by a submission without a name, until the name is typed.
   bool _isNameMissing = false;
+  final _aliasFocusNode = FocusNode();
+
+  /// Set by a submission whose address is taken, until the address changes.
+  bool _isAliasTaken = false;
   HubException? _createError;
+  String? _serverName = AccountInfoStore.instance.profile?.serverName;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_serverName == null) {
+      unawaited(_loadServerName());
+    }
+  }
+
+  Future<void> _loadServerName() async {
+    final profile = await AccountInfoStore.instance.loadCached();
+    if (mounted && profile != null) {
+      setState(() => _serverName = profile.serverName);
+    }
+  }
 
   @override
   void dispose() {
@@ -48,6 +69,7 @@ class _NewRoomPageState extends State<NewRoomPage> {
     _search.dispose();
     _nameController.dispose();
     _nameFocusNode.dispose();
+    _aliasFocusNode.dispose();
     _aliasController.dispose();
     _topicController.dispose();
     _inviteSearchController.dispose();
@@ -121,10 +143,15 @@ class _NewRoomPageState extends State<NewRoomPage> {
       );
     } on HubException catch (error) {
       if (!mounted) return;
+      final isAliasTaken = error.code == HubErrorCode.addressInUse;
       setState(() {
         _isCreating = false;
-        _createError = error;
+        _isAliasTaken = isAliasTaken;
+        _createError = isAliasTaken ? null : error;
       });
+      if (isAliasTaken) {
+        _aliasFocusNode.requestFocus();
+      }
       return;
     }
     if (!mounted) return;
@@ -190,10 +217,17 @@ class _NewRoomPageState extends State<NewRoomPage> {
             const SizedBox(height: 12),
             TextField(
               controller: _aliasController,
+              focusNode: _aliasFocusNode,
               textInputAction: TextInputAction.next,
+              onChanged: (_) {
+                if (_isAliasTaken) setState(() => _isAliasTaken = false);
+              },
               decoration: InputDecoration(
                 labelText: l10n.newRoomAddress,
                 hintText: l10n.newRoomAddressHint,
+                prefixText: '#',
+                suffixText: _serverName == null ? null : ':$_serverName',
+                errorText: _isAliasTaken ? l10n.errorAddressInUse : null,
               ),
             ),
             const SizedBox(height: 12),

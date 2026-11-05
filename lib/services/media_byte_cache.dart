@@ -304,6 +304,11 @@ class MediaByteCache {
     HubErrorCode.refreshTokensRequired ||
     HubErrorCode.folderExists ||
     HubErrorCode.metadataNotRemovable ||
+    HubErrorCode.addressInUse ||
+    HubErrorCode.invalidServerAddress ||
+    HubErrorCode.serverNotFound ||
+    HubErrorCode.notMatrixServer ||
+    HubErrorCode.syncKeepsFailing ||
     HubErrorCode.sessionEnded ||
     HubErrorCode.notFound ||
     HubErrorCode.tooLarge ||

@@ -3,7 +3,7 @@
 //! shows when the user opted into "Show more error messages".
 
 use matrix_sdk::{
-    ClientBuildError, HttpError, RefreshTokenError,
+    ClientBuildError, HttpError, RefreshTokenError, RumaApiError,
     authentication::oauth::{
         OAuthError,
         error::{
@@ -75,12 +75,22 @@ pub enum ErrorCode {
     /// An image cannot be sent without its metadata, such as the place it was
     /// taken at, unless the user chooses to send the original.
     MetadataNotRemovable,
+    /// The room address a request asked for belongs to another room.
+    AddressInUse,
+    /// What the user entered cannot be a server name or homeserver URL.
+    InvalidServerAddress,
+    /// The name of the server does not resolve.
+    ServerNotFound,
+    /// A server answered at the address, but not as a Matrix homeserver.
+    NotMatrixServer,
+    /// The homeserver answers, yet its sync requests keep failing.
+    SyncKeepsFailing,
     Unknown,
 }
 
 impl ErrorCode {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 16] = [
+    pub(crate) const ALL: [Self; 21] = [
         Self::Network,
         Self::Timeout,
         Self::RateLimited,
@@ -96,6 +106,11 @@ impl ErrorCode {
         Self::RefreshTokensRequired,
         Self::FolderExists,
         Self::MetadataNotRemovable,
+        Self::AddressInUse,
+        Self::InvalidServerAddress,
+        Self::ServerNotFound,
+        Self::NotMatrixServer,
+        Self::SyncKeepsFailing,
         Self::Unknown,
     ];
 
@@ -140,6 +155,15 @@ impl HubError {
             format!("{context}: {}", crate::client::describe_error(error)),
         )
     }
+
+    /// Like [`HubError::sdk`], for a request that checks whether an address
+    /// is a Matrix homeserver; see [`categorize_server_address`].
+    pub fn server_address<E: StdError + 'static>(context: &str, error: &E) -> Self {
+        Self::new(
+            categorize_server_address(error),
+            format!("{context}: {}", crate::client::describe_error(error)),
+        )
+    }
 }
 
 impl fmt::Display for HubError {
@@ -152,6 +176,29 @@ impl fmt::Display for HubError {
 /// behind it to known types. Anything unrecognized is `Unknown`.
 pub fn categorize(error: &(dyn StdError + 'static)) -> ErrorCode {
     find_in_chain(error, own_category).unwrap_or(ErrorCode::Unknown)
+}
+
+/// Like [`categorize`], for a request to an address that may not be a Matrix
+/// homeserver at all: what would be a rejected request on a homeserver then
+/// means that something else answers there.
+pub fn categorize_server_address(error: &(dyn StdError + 'static)) -> ErrorCode {
+    if find_in_chain(error, unreadable_answer).is_some() {
+        return ErrorCode::NotMatrixServer;
+    }
+    match categorize(error) {
+        ErrorCode::NotFound
+        | ErrorCode::Invalid
+        | ErrorCode::Forbidden
+        | ErrorCode::Unsupported => ErrorCode::NotMatrixServer,
+        code => code,
+    }
+}
+
+fn unreadable_answer(error: &(dyn StdError + 'static)) -> Option<()> {
+    match error.downcast_ref::<FromHttpResponseError<RumaApiError>>() {
+        Some(FromHttpResponseError::Deserialization(_)) => Some(()),
+        _ => None,
+    }
 }
 
 /// Calls `visit` on `error` and then on each error behind it, outermost
@@ -427,6 +474,7 @@ fn categorize_kind(kind: &ErrorKind) -> Option<ErrorCode> {
         ErrorKind::NotFound => Some(ErrorCode::NotFound),
         ErrorKind::TooLarge => Some(ErrorCode::TooLarge),
         ErrorKind::Unrecognized => Some(ErrorCode::Unsupported),
+        ErrorKind::RoomInUse => Some(ErrorCode::AddressInUse),
         _ => None,
     }
 }
@@ -504,6 +552,11 @@ mod tests {
     #[test]
     fn categorizes_matrix_error_kinds() {
         let cases = [
+            (
+                StatusCode::BAD_REQUEST,
+                ErrorKind::RoomInUse,
+                ErrorCode::AddressInUse,
+            ),
             (
                 StatusCode::TOO_MANY_REQUESTS,
                 ErrorKind::LimitExceeded(LimitExceededErrorData::new()),
@@ -779,6 +832,11 @@ mod tests {
                 "refreshTokensRequired",
                 "folderExists",
                 "metadataNotRemovable",
+                "addressInUse",
+                "invalidServerAddress",
+                "serverNotFound",
+                "notMatrixServer",
+                "syncKeepsFailing",
                 "unknown",
             ]
         );

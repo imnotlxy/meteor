@@ -21,6 +21,7 @@ class _FakeNative extends MeteorNative {
 
   final StreamController<NativeEvent> _events = StreamController.broadcast();
   final savedModes = <String>[];
+  NativeCommandResult? nicknameResult;
 
   /// Every room profile command, as its arguments with its name as
   /// `command`.
@@ -88,6 +89,9 @@ class _FakeNative extends MeteorNative {
         name == 'remove_room_avatar') {
       profileCommands.add({'command': name, ...args});
       if (profileResults.isNotEmpty) return profileResults.removeAt(0);
+    }
+    if (name == 'set_my_room_nickname' && nicknameResult != null) {
+      return nicknameResult!;
     }
     if (name == 'upgrade_room') {
       upgradeCommands.add(args);
@@ -293,6 +297,40 @@ void main() {
     expect(native.savedModes, ['allMessages']);
     expect(find.byType(RoomNotificationModeDialog), findsNothing);
     expect(find.text('All messages'), findsOneWidget);
+  });
+
+  testWidgets('a nickname that cannot be saved says so on its field, which '
+      'keeps the input', (tester) async {
+    final native = _FakeNative()..nicknameResult = _forbidden;
+    MeteorNative.instanceForTesting = native;
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+    final field = find.descendant(
+      of: find.ancestor(
+        of: find.text('My nickname in this room'),
+        matching: find.byType(Column),
+      ),
+      matching: find.byType(TextField),
+    );
+
+    await tester.enterText(field, 'Captain');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Not allowed'), findsOneWidget);
+    expect(find.text('Captain'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+
+    native.nicknameResult = null;
+    await tester.tap(field);
+    await tester.pump();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Not allowed'), findsNothing);
   });
 
   testWidgets('names the room by its address rather than its ID', (

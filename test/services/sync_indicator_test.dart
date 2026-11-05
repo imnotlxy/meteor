@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/sync_state.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/sync_indicator.dart';
 
 const _idle = SyncStatus(state: SyncState.idle);
@@ -81,10 +82,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1200));
 
     debouncer.add(
-      const SyncStatus(state: SyncState.connecting, error: 'Timed out'),
+      const SyncStatus(
+        state: SyncState.connecting,
+        errorCode: HubErrorCode.timeout,
+      ),
     );
 
-    expect(debouncer.value.error, 'Timed out');
+    expect(debouncer.value.errorCode, HubErrorCode.timeout);
     await tester.pump(const Duration(seconds: 1));
   });
 
@@ -92,7 +96,7 @@ void main() {
     debouncer.add(
       const SyncStatus(
         state: SyncState.connecting,
-        error: 'No sliding sync',
+        errorCode: HubErrorCode.unsupported,
         persistent: true,
       ),
     );

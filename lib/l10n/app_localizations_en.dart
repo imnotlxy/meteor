@@ -49,6 +49,25 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorInvalid => 'The request was not accepted';
 
   @override
+  String get errorAddressInUse => 'This address is already taken';
+
+  @override
+  String get errorInvalidServerAddress =>
+      'This doesn\'t look like a server address. Enter a name like example.org or a URL like https://matrix.example.org';
+
+  @override
+  String get errorServerNotFound =>
+      'Could not find this server. Check the address and your network connection';
+
+  @override
+  String get errorNotMatrixServer =>
+      'There is a server at this address, but it isn\'t a Matrix homeserver';
+
+  @override
+  String get errorSyncKeepsFailing =>
+      'The homeserver can be reached, but syncing with it keeps failing';
+
+  @override
   String get errorIncorrectPassword => 'Incorrect password';
 
   @override
@@ -92,9 +111,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsLanguageFollowSystem => 'Follow system';
-
-  @override
-  String get settingsLanguageSaveFailed => 'Could not save language setting';
 
   @override
   String get yesterday => 'Yesterday';
@@ -1612,7 +1628,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsProfile => 'Profile';
 
   @override
+  String get settingsChangesNotSaved => 'Changes not saved yet';
+
+  @override
   String get settingsAccount => 'Account';
+
+  @override
+  String get settingsManageAccount => 'Manage account';
 
   @override
   String get settingsDevices => 'Devices';
@@ -1678,13 +1700,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get settingsNotificationSaveFailed =>
-      'Could not save notification setting';
-
-  @override
-  String get settingsPushSaveFailed => 'Could not save push setting';
-
-  @override
   String get settingsEnableNotifications => 'Enable notifications';
 
   @override
@@ -1724,34 +1739,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Push delivery is not available in this build of Meteor.';
 
   @override
-  String get settingsThemeSaveFailed => 'Could not save theme setting';
-
-  @override
-  String get settingsAccentColorSaveFailed => 'Could not save accent color';
-
-  @override
-  String get settingsBackgroundSaveFailed =>
-      'Could not save background setting';
-
-  @override
-  String get settingsOnlineStatusSaveFailed =>
-      'Could not save online status setting';
-
-  @override
-  String get settingsReadReceiptsSaveFailed =>
-      'Could not save read receipt setting';
-
-  @override
-  String get settingsTypingNotificationsSaveFailed =>
-      'Could not save typing notification setting';
-
-  @override
-  String get settingsFontSizeSaveFailed => 'Could not save font size setting';
-
-  @override
-  String get settingsMarkdownSaveFailed => 'Could not save Markdown setting';
-
-  @override
   String get settingsTheme => 'Theme';
 
   @override
@@ -1781,10 +1768,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Use the accent color from your wallpaper or system settings';
 
   @override
-  String get settingsFollowSystemAccentColorSaveFailed =>
-      'Could not save system color setting';
-
-  @override
   String get settingsChat => 'Chat';
 
   @override
@@ -1802,19 +1785,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Leave a note in the chat where a message was deleted';
 
   @override
-  String get settingsShowDeletedMessagesSaveFailed =>
-      'Could not save deleted messages setting';
-
-  @override
   String get settingsAnimateMessageDeletion => 'Animate deleted messages';
 
   @override
   String get settingsAnimateMessageDeletionDescription =>
       'Deleted messages crumble away instead of vanishing at once';
-
-  @override
-  String get settingsAnimateMessageDeletionSaveFailed =>
-      'Could not save deletion animation setting';
 
   @override
   String get settingsUseServerMessageSearch => 'Search messages on the server';
@@ -1824,19 +1799,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Search all history of unencrypted rooms on the homeserver. Some servers cannot search Chinese, Japanese or Korean text; turn this off to search the history loaded on this device instead';
 
   @override
-  String get settingsUseServerMessageSearchSaveFailed =>
-      'Could not save message search setting';
-
-  @override
   String get settingsAutoplayAnimations => 'Autoplay animations';
 
   @override
   String get settingsAutoplayAnimationsDescription =>
       'GIFs, animated images and short videos loop muted in the timeline';
-
-  @override
-  String get settingsAutoplayAnimationsSaveFailed =>
-      'Could not save animation autoplay setting';
 
   @override
   String get messageAnimationPlay => 'Play animation';
@@ -1847,10 +1814,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsHideUnknownEventsDescription =>
       'Leave out messages of types Meteor does not know instead of showing their text';
-
-  @override
-  String get settingsHideUnknownEventsSaveFailed =>
-      'Could not save unknown events setting';
 
   @override
   String get settingsVoiceMessages => 'Voice messages';
@@ -1864,19 +1827,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'When one ends, play the next voice message in the chat you have not heard yet';
 
   @override
-  String get settingsPlayVoiceMessagesInSequenceSaveFailed =>
-      'Could not save voice message sequence setting';
-
-  @override
   String get settingsKeepVoicePlaying => 'Keep playing after leaving the chat';
 
   @override
   String get settingsKeepVoicePlayingDescription =>
       'A player bar on top pauses, closes or leads back to the message';
-
-  @override
-  String get settingsKeepVoicePlayingSaveFailed =>
-      'Could not save background playback setting';
 
   @override
   String get settingsAllowAppleSpeechServers =>
@@ -1887,19 +1842,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Voice messages, including those from encrypted rooms, are sent to Apple\'s servers to be transcribed. When off, they are only transcribed on this device.';
 
   @override
-  String get settingsAllowAppleSpeechServersSaveFailed =>
-      'Could not save this setting';
-
-  @override
   String get settingsVoicePlaybackSpeed => 'Playback speed';
 
   @override
   String get settingsVoicePlaybackSpeedDescription =>
       'For voice and audio messages';
-
-  @override
-  String get settingsVoicePlaybackSpeedSaveFailed =>
-      'Could not save playback speed';
 
   @override
   String get voicePlayerPlay => 'Play';
@@ -1949,13 +1896,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsShowMoreErrorMessagesDescription =>
       'Also report background failures, with technical details';
-
-  @override
-  String get settingsErrorMessagesSaveFailed =>
-      'Could not save error message setting';
-
-  @override
-  String get settingsTitleBarSaveFailed => 'Could not save title bar setting';
 
   @override
   String get settingsWindow => 'Window';
@@ -4785,10 +4725,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Long-press or right-click an emoji in the picker for other tones';
 
   @override
-  String get settingsEmojiSkinToneSaveFailed =>
-      'Could not save skin tone setting';
-
-  @override
   String get recentEmojiTab => 'Recently used';
 
   @override
@@ -4798,10 +4734,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String settingsSendMessageShortcutOption(String send, String newLine) {
     return '$send to send, $newLine for a new line';
   }
-
-  @override
-  String get settingsSendMessageShortcutSaveFailed =>
-      'Could not save send shortcut setting';
 
   @override
   String get emojiSkinToneNone => 'Default (yellow)';

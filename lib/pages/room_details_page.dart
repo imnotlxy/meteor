@@ -52,6 +52,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
   HubException? _error;
   bool _isLoading = true;
   bool _isSavingNickname = false;
+  HubException? _nicknameSaveError;
   // Sync can start a reload while another is still running; only the latest
   // may show its result, or an older read could replace a newer one.
   int _latestDetailsRequest = 0;
@@ -110,7 +111,10 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
   }
 
   Future<void> _saveNickname(String? nickname) async {
-    setState(() => _isSavingNickname = true);
+    setState(() {
+      _isSavingNickname = true;
+      _nicknameSaveError = null;
+    });
     HubException? error;
     try {
       await Hub.setMyRoomNickname(widget.roomId, nickname);
@@ -118,13 +122,11 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
       error = exception;
     }
     if (!mounted) return;
-    setState(() => _isSavingNickname = false);
+    setState(() {
+      _isSavingNickname = false;
+      _nicknameSaveError = error;
+    });
     if (error != null) {
-      showHubErrorSnackBar(
-        context,
-        context.l10n.roomDetailsNicknameSaveFailed,
-        error,
-      );
       return;
     }
     await _requestDetails();
@@ -295,6 +297,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
           _MyNicknameField(
             details: details,
             isSaving: _isSavingNickname,
+            saveError: _nicknameSaveError,
             onSave: (nickname) => unawaited(_saveNickname(nickname)),
           ),
           _NavigationTile(
@@ -557,11 +560,13 @@ class _SectionTitle extends StatelessWidget {
 class _MyNicknameField extends StatefulWidget {
   final RoomDetails details;
   final bool isSaving;
+  final HubException? saveError;
   final ValueChanged<String?> onSave;
 
   const _MyNicknameField({
     required this.details,
     required this.isSaving,
+    required this.saveError,
     required this.onSave,
   });
 
@@ -617,6 +622,7 @@ class _MyNicknameFieldState extends State<_MyNicknameField> {
     final colorScheme = Theme.of(context).colorScheme;
     final fallbackName = widget.details.myGlobalDisplayName;
     final l10n = context.l10n;
+    final saveError = widget.saveError;
 
     return _SettingsCard(
       child: Padding(
@@ -645,6 +651,14 @@ class _MyNicknameFieldState extends State<_MyNicknameField> {
                 isDense: true,
                 hintText: fallbackName ?? l10n.roomDetailsNicknameHint,
                 suffixIcon: _buildSuffix(),
+                errorText: saveError == null
+                    ? null
+                    : hubErrorMessage(
+                        l10n,
+                        l10n.roomDetailsNicknameSaveFailed,
+                        saveError,
+                      ),
+                errorMaxLines: 3,
               ),
             ),
             const SizedBox(height: 8),

@@ -15,11 +15,21 @@ typedef PollDraft = ({
   int maxSelections,
 });
 
-/// Asks for a poll question and its answers. Returns null when cancelled.
-Future<PollDraft?> showCreatePollDialog(BuildContext context) {
+/// Asks for a poll question and its answers. [onSend] sends the poll; the
+/// dialog stays open with what was filled in, saying why, when it threw a
+/// [HubException]. Returns the sent draft, or null when cancelled.
+Future<PollDraft?> showCreatePollDialog(
+  BuildContext context, {
+  required Future<void> Function(PollDraft draft) onSend,
+}) {
   return showDialog<PollDraft>(
     context: context,
-    builder: (context) => const CreatePollDialog(),
+    builder: (context) => CreatePollDialog(
+      onSave: (draft) async {
+        await onSend(draft);
+        return PollEditOutcome.sent;
+      },
+    ),
   );
 }
 
@@ -49,9 +59,14 @@ class CreatePollDialog extends StatefulWidget {
   /// The poll being edited; null when creating one.
   final ChatPoll? editing;
   final ValueListenable<ChatPoll?>? livePoll;
-  final Future<PollEditOutcome> Function(PollDraft draft)? onSave;
+  final Future<PollEditOutcome> Function(PollDraft draft) onSave;
 
-  const CreatePollDialog({super.key, this.editing, this.livePoll, this.onSave});
+  const CreatePollDialog({
+    required this.onSave,
+    super.key,
+    this.editing,
+    this.livePoll,
+  });
 
   @override
   State<CreatePollDialog> createState() => _CreatePollDialogState();
@@ -138,11 +153,6 @@ class _CreatePollDialogState extends State<CreatePollDialog> {
       hideResultsUntilClosed: _hideResultsUntilClosed,
       maxSelections: _maxSelections.clamp(1, answers.length),
     );
-    final onSave = widget.onSave;
-    if (onSave == null) {
-      Navigator.of(context).pop(draft);
-      return;
-    }
     final l10n = context.l10n;
     setState(() {
       _isSaving = true;
@@ -150,14 +160,16 @@ class _CreatePollDialogState extends State<CreatePollDialog> {
     });
     final PollEditOutcome outcome;
     try {
-      outcome = await onSave(draft);
+      outcome = await widget.onSave(draft);
     } on HubException catch (error) {
       if (mounted) {
         setState(() {
           _isSaving = false;
           _saveError = hubErrorMessage(
             l10n,
-            l10n.chatRoomEditPollFailed,
+            widget.editing == null
+                ? l10n.chatRoomCreatePollFailed
+                : l10n.chatRoomEditPollFailed,
             error,
           );
         });

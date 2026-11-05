@@ -177,6 +177,36 @@ abstract class AppLocalizations {
   /// **'The request was not accepted'**
   String get errorInvalid;
 
+  /// No description provided for @errorAddressInUse.
+  ///
+  /// In en, this message translates to:
+  /// **'This address is already taken'**
+  String get errorAddressInUse;
+
+  /// No description provided for @errorInvalidServerAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'This doesn\'t look like a server address. Enter a name like example.org or a URL like https://matrix.example.org'**
+  String get errorInvalidServerAddress;
+
+  /// No description provided for @errorServerNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not find this server. Check the address and your network connection'**
+  String get errorServerNotFound;
+
+  /// No description provided for @errorNotMatrixServer.
+  ///
+  /// In en, this message translates to:
+  /// **'There is a server at this address, but it isn\'t a Matrix homeserver'**
+  String get errorNotMatrixServer;
+
+  /// No description provided for @errorSyncKeepsFailing.
+  ///
+  /// In en, this message translates to:
+  /// **'The homeserver can be reached, but syncing with it keeps failing'**
+  String get errorSyncKeepsFailing;
+
   /// No description provided for @errorIncorrectPassword.
   ///
   /// In en, this message translates to:
@@ -260,12 +290,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Follow system'**
   String get settingsLanguageFollowSystem;
-
-  /// No description provided for @settingsLanguageSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save language setting'**
-  String get settingsLanguageSaveFailed;
 
   /// No description provided for @yesterday.
   ///
@@ -2565,11 +2589,23 @@ abstract class AppLocalizations {
   /// **'Profile'**
   String get settingsProfile;
 
+  /// No description provided for @settingsChangesNotSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Changes not saved yet'**
+  String get settingsChangesNotSaved;
+
   /// No description provided for @settingsAccount.
   ///
   /// In en, this message translates to:
   /// **'Account'**
   String get settingsAccount;
+
+  /// No description provided for @settingsManageAccount.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage account'**
+  String get settingsManageAccount;
 
   /// No description provided for @settingsDevices.
   ///
@@ -2691,18 +2727,6 @@ abstract class AppLocalizations {
   /// **'Sign out of {userId}? Its local chat history will be cleared, and Meteor switches to {nextUserId}.'**
   String settingsLogoutConfirmationSwitch(String userId, String nextUserId);
 
-  /// No description provided for @settingsNotificationSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save notification setting'**
-  String get settingsNotificationSaveFailed;
-
-  /// No description provided for @settingsPushSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save push setting'**
-  String get settingsPushSaveFailed;
-
   /// No description provided for @settingsEnableNotifications.
   ///
   /// In en, this message translates to:
@@ -2769,54 +2793,6 @@ abstract class AppLocalizations {
   /// **'Push delivery is not available in this build of Meteor.'**
   String get settingsPushUnavailable;
 
-  /// No description provided for @settingsThemeSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save theme setting'**
-  String get settingsThemeSaveFailed;
-
-  /// No description provided for @settingsAccentColorSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save accent color'**
-  String get settingsAccentColorSaveFailed;
-
-  /// No description provided for @settingsBackgroundSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save background setting'**
-  String get settingsBackgroundSaveFailed;
-
-  /// No description provided for @settingsOnlineStatusSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save online status setting'**
-  String get settingsOnlineStatusSaveFailed;
-
-  /// No description provided for @settingsReadReceiptsSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save read receipt setting'**
-  String get settingsReadReceiptsSaveFailed;
-
-  /// No description provided for @settingsTypingNotificationsSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save typing notification setting'**
-  String get settingsTypingNotificationsSaveFailed;
-
-  /// No description provided for @settingsFontSizeSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save font size setting'**
-  String get settingsFontSizeSaveFailed;
-
-  /// No description provided for @settingsMarkdownSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save Markdown setting'**
-  String get settingsMarkdownSaveFailed;
-
   /// No description provided for @settingsTheme.
   ///
   /// In en, this message translates to:
@@ -2871,12 +2847,6 @@ abstract class AppLocalizations {
   /// **'Use the accent color from your wallpaper or system settings'**
   String get settingsFollowSystemAccentColorDescription;
 
-  /// No description provided for @settingsFollowSystemAccentColorSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save system color setting'**
-  String get settingsFollowSystemAccentColorSaveFailed;
-
   /// No description provided for @settingsChat.
   ///
   /// In en, this message translates to:
@@ -2907,12 +2877,6 @@ abstract class AppLocalizations {
   /// **'Leave a note in the chat where a message was deleted'**
   String get settingsShowDeletedMessagesDescription;
 
-  /// No description provided for @settingsShowDeletedMessagesSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save deleted messages setting'**
-  String get settingsShowDeletedMessagesSaveFailed;
-
   /// No description provided for @settingsAnimateMessageDeletion.
   ///
   /// In en, this message translates to:
@@ -2924,12 +2888,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Deleted messages crumble away instead of vanishing at once'**
   String get settingsAnimateMessageDeletionDescription;
-
-  /// No description provided for @settingsAnimateMessageDeletionSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save deletion animation setting'**
-  String get settingsAnimateMessageDeletionSaveFailed;
 
   /// No description provided for @settingsUseServerMessageSearch.
   ///
@@ -2943,12 +2901,6 @@ abstract class AppLocalizations {
   /// **'Search all history of unencrypted rooms on the homeserver. Some servers cannot search Chinese, Japanese or Korean text; turn this off to search the history loaded on this device instead'**
   String get settingsUseServerMessageSearchDescription;
 
-  /// No description provided for @settingsUseServerMessageSearchSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save message search setting'**
-  String get settingsUseServerMessageSearchSaveFailed;
-
   /// No description provided for @settingsAutoplayAnimations.
   ///
   /// In en, this message translates to:
@@ -2960,12 +2912,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'GIFs, animated images and short videos loop muted in the timeline'**
   String get settingsAutoplayAnimationsDescription;
-
-  /// No description provided for @settingsAutoplayAnimationsSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save animation autoplay setting'**
-  String get settingsAutoplayAnimationsSaveFailed;
 
   /// No description provided for @messageAnimationPlay.
   ///
@@ -2985,12 +2931,6 @@ abstract class AppLocalizations {
   /// **'Leave out messages of types Meteor does not know instead of showing their text'**
   String get settingsHideUnknownEventsDescription;
 
-  /// No description provided for @settingsHideUnknownEventsSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save unknown events setting'**
-  String get settingsHideUnknownEventsSaveFailed;
-
   /// No description provided for @settingsVoiceMessages.
   ///
   /// In en, this message translates to:
@@ -3009,12 +2949,6 @@ abstract class AppLocalizations {
   /// **'When one ends, play the next voice message in the chat you have not heard yet'**
   String get settingsPlayVoiceMessagesInSequenceDescription;
 
-  /// No description provided for @settingsPlayVoiceMessagesInSequenceSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save voice message sequence setting'**
-  String get settingsPlayVoiceMessagesInSequenceSaveFailed;
-
   /// No description provided for @settingsKeepVoicePlaying.
   ///
   /// In en, this message translates to:
@@ -3026,12 +2960,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'A player bar on top pauses, closes or leads back to the message'**
   String get settingsKeepVoicePlayingDescription;
-
-  /// No description provided for @settingsKeepVoicePlayingSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save background playback setting'**
-  String get settingsKeepVoicePlayingSaveFailed;
 
   /// No description provided for @settingsAllowAppleSpeechServers.
   ///
@@ -3045,12 +2973,6 @@ abstract class AppLocalizations {
   /// **'Voice messages, including those from encrypted rooms, are sent to Apple\'s servers to be transcribed. When off, they are only transcribed on this device.'**
   String get settingsAllowAppleSpeechServersDescription;
 
-  /// No description provided for @settingsAllowAppleSpeechServersSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save this setting'**
-  String get settingsAllowAppleSpeechServersSaveFailed;
-
   /// No description provided for @settingsVoicePlaybackSpeed.
   ///
   /// In en, this message translates to:
@@ -3062,12 +2984,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'For voice and audio messages'**
   String get settingsVoicePlaybackSpeedDescription;
-
-  /// No description provided for @settingsVoicePlaybackSpeedSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save playback speed'**
-  String get settingsVoicePlaybackSpeedSaveFailed;
 
   /// No description provided for @voicePlayerPlay.
   ///
@@ -3158,18 +3074,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Also report background failures, with technical details'**
   String get settingsShowMoreErrorMessagesDescription;
-
-  /// No description provided for @settingsErrorMessagesSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save error message setting'**
-  String get settingsErrorMessagesSaveFailed;
-
-  /// No description provided for @settingsTitleBarSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save title bar setting'**
-  String get settingsTitleBarSaveFailed;
 
   /// No description provided for @settingsWindow.
   ///
@@ -7629,12 +7533,6 @@ abstract class AppLocalizations {
   /// **'Long-press or right-click an emoji in the picker for other tones'**
   String get settingsEmojiSkinToneDescription;
 
-  /// No description provided for @settingsEmojiSkinToneSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save skin tone setting'**
-  String get settingsEmojiSkinToneSaveFailed;
-
   /// Picker tab of the account's recently used emoji; short.
   ///
   /// In en, this message translates to:
@@ -7652,12 +7550,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{send} to send, {newLine} for a new line'**
   String settingsSendMessageShortcutOption(String send, String newLine);
-
-  /// No description provided for @settingsSendMessageShortcutSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save send shortcut setting'**
-  String get settingsSendMessageShortcutSaveFailed;
 
   /// No description provided for @emojiSkinToneNone.
   ///

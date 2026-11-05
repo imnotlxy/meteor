@@ -286,8 +286,42 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(_composerText(tester), 'first\nsecond');
+    expect(find.textContaining('Failed to send message'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
     await tester.pump(const Duration(seconds: 1));
     expect(native.draftIn('message')?['plainText'], 'first\nsecond');
+  });
+
+  testWidgets('a message that could not be queued says so at the composer '
+      'until its text changes or it is sent again', (tester) async {
+    final native = _FakeNative();
+    await _openRoom(tester, native);
+    final failure = find.textContaining('Failed to send message');
+
+    Future<void> failToSend() async {
+      await _submit(tester);
+      native.sendCalls.last.complete();
+      await tester.pumpAndSettle();
+    }
+
+    await tester.enterText(_composer, 'first');
+    await tester.pump();
+    await failToSend();
+    await tester.pump(const Duration(minutes: 1));
+    expect(failure, findsOneWidget);
+
+    await tester.enterText(_composer, 'first, corrected');
+    await tester.pump();
+    expect(failure, findsNothing);
+
+    await failToSend();
+    expect(failure, findsOneWidget);
+
+    await _submit(tester);
+    expect(failure, findsNothing);
+    native.sendCalls.last.complete();
+    await tester.pumpAndSettle();
+    expect(failure, findsOneWidget);
   });
 
   testWidgets('/me sends the rest as an emote, also as a reply', (

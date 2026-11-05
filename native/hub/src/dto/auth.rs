@@ -1,4 +1,4 @@
-use crate::error::HubError;
+use crate::error::{ErrorCode, HubError};
 use serde::Serialize;
 
 pub struct LoginResponse {
@@ -20,8 +20,8 @@ pub enum SyncState {
     Idle,
 }
 
-/// Sync state reported to Dart. While `Connecting`, `error` is a short cause
-/// for the header (if known), `error_details` the full error chain, and
+/// Sync state reported to Dart. While `Connecting`, `error_code` is why sync
+/// fails (if known), `error_details` the full error chain, and
 /// `retry_at_millis` the Unix time of the next attempt when one is scheduled;
 /// it is absent while the server is polled continuously in offline mode.
 /// `persistent` marks errors that automatic retries cannot fix (e.g. a server
@@ -31,7 +31,9 @@ pub enum SyncState {
 #[serde(rename_all = "camelCase")]
 pub struct SyncStatusData {
     pub state: SyncState,
-    pub error: Option<String>,
+    /// Why sync fails, for the app to put into words.
+    pub error_code: Option<ErrorCode>,
+    /// The raw English error, for those who asked for more error messages.
     pub error_details: Option<String>,
     pub retry_at_millis: Option<u64>,
     pub persistent: bool,
@@ -41,7 +43,7 @@ impl SyncStatusData {
     pub const fn without_error(state: SyncState) -> Self {
         Self {
             state,
-            error: None,
+            error_code: None,
             error_details: None,
             retry_at_millis: None,
             persistent: false,

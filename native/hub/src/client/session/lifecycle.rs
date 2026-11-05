@@ -43,7 +43,8 @@ use crate::dto::{
 use crate::error::{ErrorCode, HubError, HubResult};
 use crate::ffi::events;
 use matrix_sdk::{
-    Client, ClientBuilder, SessionChange, SessionMeta, SessionTokens, ThreadingSupport,
+    Client, ClientBuildError, ClientBuilder, SessionChange, SessionMeta, SessionTokens,
+    ThreadingSupport,
     authentication::{
         AuthSession,
         matrix::MatrixSession,
@@ -52,6 +53,7 @@ use matrix_sdk::{
             registration::{ApplicationType, ClientMetadata, Localized, OAuthGrantType},
         },
     },
+    config::RequestConfig,
     cross_process_lock::CrossProcessLockConfig,
     encryption::{BackupDownloadStrategy, EncryptionSettings},
     ruma::{
@@ -1034,6 +1036,83 @@ fn issuing_account_dir() -> Option<AccountDir> {
     registry::running().account_dir().cloned()
 }
 
+/// Why no homeserver was found at what the user entered. Whatever went wrong
+/// first, the SDK ends by asking `/versions` and drops that answer, which is
+/// the one that tells about a homeserver, so the address is asked again.
+async fn discovery_error(input: &str, error: &ClientBuildError) -> HubError {
+    const CONTEXT: &str = "Failed to discover server";
+    let failure = match error {
+        ClientBuildError::InvalidServerName
+        | ClientBuildError::AutoDiscovery(_)
+        | ClientBuildError::Http(_) => {
+            let Some(url) = probed_homeserver_url(input, error) else {
+                return HubError::new(
+                    ErrorCode::InvalidServerAddress,
+                    format!("{CONTEXT}: {error}"),
+                );
+            };
+            versions_failure(&url, CONTEXT)
+                .await
+                .unwrap_or_else(|| HubError::new(ErrorCode::Unknown, format!("{CONTEXT}: {error}")))
+        }
+        _ => HubError::server_address(CONTEXT, error),
+    };
+    if failure.code == ErrorCode::Network && !host_resolves(input).await {
+        return HubError::new(ErrorCode::ServerNotFound, failure.message);
+    }
+    failure
+}
+
+/// The URL the SDK asked `/versions` at. Only a valid server name gets as far
+/// as an error other than [`ClientBuildError::InvalidServerName`], and without
+/// a scheme the SDK takes such a name to be on HTTPS.
+pub(super) fn probed_homeserver_url(input: &str, error: &ClientBuildError) -> Option<url::Url> {
+    homeserver_url_in(input).or_else(|| {
+        if matches!(error, ClientBuildError::InvalidServerName) {
+            return None;
+        }
+        url::Url::parse(&format!("https://{}", input.trim())).ok()
+    })
+}
+
+fn homeserver_url_in(input: &str) -> Option<url::Url> {
+    url::Url::parse(input.trim())
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+}
+
+async fn versions_failure(url: &url::Url, context: &str) -> Option<HubError> {
+    let client = Client::builder()
+        .homeserver_url(url.as_str())
+        .build()
+        .await
+        .map_err(|error| HubError::server_address(context, &error));
+    let client = match client {
+        Ok(client) => client,
+        Err(error) => return Some(error),
+    };
+    client
+        .fetch_server_versions(Some(RequestConfig::new().disable_retry()))
+        .await
+        .err()
+        .map(|error| HubError::server_address(context, &error))
+}
+
+/// Connection errors do not tell a name that does not resolve from a server
+/// that does not answer, so the name is looked up on its own.
+async fn host_resolves(input: &str) -> bool {
+    let url = homeserver_url_in(input)
+        .or_else(|| url::Url::parse(&format!("https://{}", input.trim())).ok());
+    let Some(url) = url else {
+        return true;
+    };
+    let (Some(url::Host::Domain(domain)), Some(port)) = (url.host(), url.port_or_known_default())
+    else {
+        return true;
+    };
+    tokio::net::lookup_host((domain, port)).await.is_ok()
+}
+
 pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesResponse {
     let client = match Client::builder()
         .server_name_or_homeserver_url(&server_name_or_url)
@@ -1049,7 +1128,7 @@ pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesRes
                 supports_sso: false,
                 sso_oauth_aware_preferred: false,
                 sso_identity_providers: vec![],
-                error: Some(HubError::sdk("Failed to discover server", &e)),
+                error: Some(discovery_error(&server_name_or_url, &e).await),
             };
         }
     };

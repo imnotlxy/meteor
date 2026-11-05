@@ -96,4 +96,28 @@ void main() {
       );
     });
   });
+
+  test('the login form names what is wrong with a server address', () {
+    for (final (code, wording) in [
+      (HubErrorCode.invalidServerAddress, english.errorInvalidServerAddress),
+      (HubErrorCode.serverNotFound, english.errorServerNotFound),
+      (HubErrorCode.notMatrixServer, english.errorNotMatrixServer),
+    ]) {
+      expect(
+        describeLoginError(english, english.loginServerUnreachable, code),
+        wording,
+      );
+    }
+  });
+
+  test('sync names what it lacks, unlike a generic unsupported feature', () {
+    expect(
+      describeSyncError(chinese, HubErrorCode.unsupported),
+      chinese.loginSlidingSyncUnsupported,
+    );
+    expect(
+      describeSyncError(chinese, HubErrorCode.network),
+      chinese.errorNetwork,
+    );
+  });
 }

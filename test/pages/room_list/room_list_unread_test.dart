@@ -587,6 +587,63 @@ void main() {
     );
   });
 
+  testWidgets('a notification of an invite stays with the list, where it is '
+      'answered, as nothing can be sent from it', (tester) async {
+    await pumpPage(tester);
+    native.emitSummary({..._room('Invite'), 'isInvited': true});
+    await tester.pumpAndSettle();
+
+    pendingOpenRoomId.value = '!invite:localhost';
+    await tester.pumpAndSettle();
+
+    expect(shownRoomId(tester), isNull);
+    expect(listedRoom('Invite'), findsOneWidget);
+  });
+
+  testWidgets('a notification ahead of its room waits to learn it is a chat', (
+    tester,
+  ) async {
+    await pumpPage(tester);
+
+    pendingOpenRoomId.value = '!late:localhost';
+    await tester.pumpAndSettle();
+    expect(shownRoomId(tester), isNull);
+
+    native.emitSummary(_room('Late'));
+    await tester.pumpAndSettle();
+    expect(shownRoomId(tester), '!late:localhost');
+    expect(pendingOpenRoomId.value, isNull);
+  });
+
+  testWidgets('a notification ahead of its room never opens an invite', (
+    tester,
+  ) async {
+    await pumpPage(tester);
+
+    pendingOpenRoomId.value = '!late:localhost';
+    await tester.pumpAndSettle();
+    native.emitSummary({..._room('Late'), 'isInvited': true});
+    await tester.pumpAndSettle();
+
+    expect(shownRoomId(tester), isNull);
+    expect(listedRoom('Late'), findsOneWidget);
+    expect(pendingOpenRoomId.value, isNull);
+  });
+
+  testWidgets('a room opened meanwhile outranks a notification still waiting '
+      'for its room', (tester) async {
+    await pumpPage(tester);
+
+    pendingOpenRoomId.value = '!late:localhost';
+    await tester.pumpAndSettle();
+    await tester.tap(listedRoom('General'));
+    await tester.pumpAndSettle();
+    native.emitSummary(_room('Late'));
+    await tester.pumpAndSettle();
+
+    expect(shownRoomId(tester), '!general:localhost');
+  });
+
   testWidgets('a notification closes pages stacked on the open chat '
       '(single-pane)', (tester) async {
     await pumpPage(tester);

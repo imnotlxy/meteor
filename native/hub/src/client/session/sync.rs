@@ -19,7 +19,6 @@ use crate::client::{
     rooms::list::request_room_list_refresh,
     rooms::members::forget_changed_members,
     rooms::profile::emit_room_details_changes,
-    root_cause,
     session::lifecycle::{check_issuing_session, current_session, issuing_session},
     session::tasks::SessionTasks,
     timeline::read_receipt_retries::{
@@ -27,7 +26,7 @@ use crate::client::{
     },
 };
 use crate::dto::{SyncState, SyncStatusData};
-use crate::error::{ErrorCode, HubError, HubResult};
+use crate::error::{ErrorCode, HubError, HubResult, categorize};
 use crate::ffi::events;
 use eyeball::Subscriber;
 use matrix_sdk::{
@@ -112,7 +111,6 @@ const OFFLINE_PROBE_INTERVAL: Duration = Duration::from_secs(5);
 
 pub(in crate::client) const SLIDING_SYNC_UNSUPPORTED: &str = "This homeserver does not support sliding sync \
      (MSC4186), which Meteor requires. Ask the server admin to enable it or use another server.";
-const SYNC_KEEPS_FAILING: &str = "Sync keeps failing";
 const SYNC_KEEPS_FAILING_DETAILS: &str =
     "The homeserver is reachable, but its sync requests keep failing.";
 /// Entering offline mode this often without the room list catching up in
@@ -191,7 +189,7 @@ pub(in crate::client) async fn ensure_sliding_sync_supported(client: &Client) ->
     let versions = client
         .supported_versions()
         .await
-        .map_err(|error| HubError::sdk("Failed to query server versions", &error))?;
+        .map_err(|error| HubError::server_address("Failed to query server versions", &error))?;
     if supports_sliding_sync(&versions) {
         Ok(())
     } else {
@@ -423,7 +421,7 @@ async fn wait_until_sliding_sync_supported(client: &Client) {
         }
         set_sync_status(SyncStatusData {
             state: SyncState::Connecting,
-            error: Some(SLIDING_SYNC_UNSUPPORTED.to_owned()),
+            error_code: Some(ErrorCode::Unsupported),
             error_details: Some(SLIDING_SYNC_UNSUPPORTED.to_owned()),
             retry_at_millis: None,
             persistent: true,
@@ -451,8 +449,8 @@ fn restart_delay(attempt: u32) -> Duration {
         .min(RESTART_MAX_DELAY)
 }
 
-/// A short summary and the full description of why sync fails.
-type Cause = (String, String);
+/// The category and the full description of why sync fails.
+type Cause = (ErrorCode, String);
 
 /// Where offline probes send the cause they found, by probe generation.
 type ProbeResults = mpsc::UnboundedSender<(u64, Option<Cause>)>;
@@ -464,7 +462,7 @@ fn offline_cause(probed: Option<&Cause>, offline_entries: u32) -> Option<Cause> 
     probed.cloned().or_else(|| {
         (offline_entries >= REPEATED_OFFLINE_ENTRIES).then(|| {
             (
-                SYNC_KEEPS_FAILING.to_owned(),
+                ErrorCode::SyncKeepsFailing,
                 SYNC_KEEPS_FAILING_DETAILS.to_owned(),
             )
         })
@@ -488,12 +486,7 @@ fn spawn_offline_probe(
             .fetch_server_versions(Some(config))
             .await
             .err()
-            .map(|error| {
-                let summary = error
-                    .as_client_api_error()
-                    .map_or_else(|| root_cause(&error), ToString::to_string);
-                (summary, describe_error(&error))
-            });
+            .map(|error| (categorize(&error), describe_error(&error)));
         let _ = results.send((generation, cause));
     });
 }
@@ -645,12 +638,12 @@ impl SupervisorState {
                     .probe
                     .as_ref()
                     .and_then(|probe| probe.cause.as_ref());
-                let (error, error_details) =
+                let (error_code, error_details) =
                     offline_cause(probed, failures.offline_entries).unzip();
                 Report {
                     status: Some(SyncStatusData {
                         state: SyncState::Connecting,
-                        error,
+                        error_code,
                         error_details,
                         retry_at_millis: None,
                         persistent: false,
@@ -684,16 +677,16 @@ impl SupervisorState {
             failures,
             at: now + delay,
         };
-        let (error, error_details) = match &self.observed {
+        let (error_code, error_details) = match &self.observed {
             ServiceState::Error(error) => (
-                Some(root_cause(error.as_ref())),
+                Some(categorize(error.as_ref())),
                 Some(describe_error(error.as_ref())),
             ),
             _ => (None, None),
         };
         Some(SyncStatusData {
             state: SyncState::Connecting,
-            error,
+            error_code,
             error_details,
             retry_at_millis: Some(unix_millis_after(delay)),
             persistent: false,
@@ -855,11 +848,10 @@ fn on_recovered(client: &Arc<Client>, tasks: &SessionTasks) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Cause, DrivenService, MAX_OPENED_ROOMS, RESTART_MAX_DELAY, SYNC_KEEPS_FAILING,
-        SYNC_RETRY_NOW, SubscribedRooms, SupervisorState, drive_until_ended, entered_offline,
-        offline_cause, restart_delay, retry_sync_now, running_sync_service_for_tests,
-        start_running_sync, start_sync_service, steady_sync_state, stop_running_sync,
-        supports_sliding_sync,
+        Cause, DrivenService, ErrorCode, MAX_OPENED_ROOMS, RESTART_MAX_DELAY, SYNC_RETRY_NOW,
+        SubscribedRooms, SupervisorState, drive_until_ended, entered_offline, offline_cause,
+        restart_delay, retry_sync_now, running_sync_service_for_tests, start_running_sync,
+        start_sync_service, steady_sync_state, stop_running_sync, supports_sliding_sync,
     };
     use crate::{
         client::{
@@ -991,12 +983,12 @@ mod tests {
 
     #[test]
     fn offline_cause_prefers_the_probe_and_explains_repeated_failures() {
-        let probed = ("Connection refused".to_owned(), "details".to_owned());
+        let probed = (ErrorCode::Network, "details".to_owned());
         assert_eq!(offline_cause(Some(&probed), 3), Some(probed.clone()));
         assert_eq!(offline_cause(None, 1), None);
         assert_eq!(
-            offline_cause(None, 2).map(|(summary, _)| summary),
-            Some(SYNC_KEEPS_FAILING.to_owned())
+            offline_cause(None, 2).map(|(code, _)| code),
+            Some(ErrorCode::SyncKeepsFailing)
         );
     }
 
@@ -1010,16 +1002,19 @@ mod tests {
     }
 
     fn unreachable_cause() -> Cause {
-        ("Connection refused".to_owned(), "details".to_owned())
+        (ErrorCode::Network, "details".to_owned())
     }
 
-    fn shown_error(supervisor: &mut SupervisorState, room_list: &RoomListState) -> Option<String> {
+    fn shown_error(
+        supervisor: &mut SupervisorState,
+        room_list: &RoomListState,
+    ) -> Option<ErrorCode> {
         match supervisor.report(room_list, Instant::now()).status {
             Some(SyncStatusData {
                 state: SyncState::Connecting,
-                error,
+                error_code,
                 ..
-            }) => error,
+            }) => error_code,
             other => panic!("expected Connecting, got {other:?}"),
         }
     }
@@ -1083,7 +1078,7 @@ mod tests {
         for supervisor in [&mut seen, &mut merged] {
             assert_eq!(
                 shown_error(supervisor, &RoomListState::Recovering),
-                Some(SYNC_KEEPS_FAILING.to_owned())
+                Some(ErrorCode::SyncKeepsFailing)
             );
         }
     }

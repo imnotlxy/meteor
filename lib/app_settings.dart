@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -383,8 +384,17 @@ class AppSettingsController extends ChangeNotifier {
   Color? _systemAccentColor;
   bool _hasLoaded = false;
   bool _isDisposed = false;
+  bool _hasUnsavedChanges = false;
   Future<void> _lastSave = Future.value();
   Future<void>? _queuedSave;
+
+  /// Whether the last write of the settings failed, which leaves the values
+  /// here only in memory. Every write holds all settings, so the next one that
+  /// works ends this.
+  bool get hasUnsavedChanges => _hasUnsavedChanges;
+
+  /// Writes the settings again after a failed write.
+  Future<void> saveAgain() => _queuedSave ??= _save();
 
   ThemeMode get themeMode => _get(_themeMode);
   AppLanguage get language => _get(_language);
@@ -680,7 +690,20 @@ class AppSettingsController extends ChangeNotifier {
       return writeFileAtomically(_settingsFile, _encode());
     });
     _lastSave = save;
+    unawaited(
+      save.then(
+        (_) => _setHasUnsavedChanges(false),
+        onError: (_) => _setHasUnsavedChanges(true),
+      ),
+    );
     return save;
+  }
+
+  void _setHasUnsavedChanges(bool value) {
+    if (_hasUnsavedChanges != value) {
+      _hasUnsavedChanges = value;
+      _notifySettingsChanged();
+    }
   }
 
   String _encode() {

@@ -1,18 +1,19 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/sync_state.dart';
+import 'package:meteor/services/native/hub.dart';
 
 void main() {
   test('decodes a failed sync with its cause and next attempt', () {
     final status = SyncStatus.fromJson({
       'state': 'connecting',
-      'error': 'Connection refused (os error 111)',
+      'errorCode': 'network',
       'errorDetails':
           'error sending request: Connection refused (os error 111)',
       'retryAtMillis': 1767225600000,
     });
 
     expect(status.state, SyncState.connecting);
-    expect(status.error, 'Connection refused (os error 111)');
+    expect(status.errorCode, HubErrorCode.network);
     expect(
       status.errorDetails,
       'error sending request: Connection refused (os error 111)',
@@ -24,12 +25,13 @@ void main() {
   test('decodes an error that retrying cannot fix', () {
     final status = SyncStatus.fromJson({
       'state': 'connecting',
-      'error': 'No sliding sync',
+      'errorCode': 'unsupported',
       'errorDetails': 'No sliding sync',
       'retryAtMillis': null,
       'persistent': true,
     });
 
+    expect(status.errorCode, HubErrorCode.unsupported);
     expect(status.persistent, isTrue);
     expect(status.retryAt, isNull);
   });
@@ -37,7 +39,7 @@ void main() {
   test('decodes a healthy sync without error fields', () {
     final status = SyncStatus.fromJson({
       'state': 'idle',
-      'error': null,
+      'errorCode': null,
       'errorDetails': null,
       'retryAtMillis': null,
       'persistent': false,

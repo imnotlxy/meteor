@@ -957,6 +957,9 @@ pub(super) fn dispatch<'a>(
         "cached_account_info" => {
             Box::pin(async move { CommandOutput::json(&client::cached_account_info().await) })
         }
+        "account_management" => {
+            Box::pin(async move { CommandOutput::json(&client::account_management().await?) })
+        }
         "sync_state" => Box::pin(async move { CommandOutput::json(&client::current_sync_state()) }),
         "retry_sync_now" => Box::pin(async move {
             client::retry_sync_now();

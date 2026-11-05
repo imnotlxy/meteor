@@ -4,6 +4,8 @@ pub(super) mod layout;
 pub(super) mod legacy_layout;
 mod legacy_password_refresh;
 pub(super) mod lifecycle;
+#[cfg(test)]
+mod probe_tests;
 pub(super) mod push;
 pub(super) mod registry;
 #[cfg(test)]

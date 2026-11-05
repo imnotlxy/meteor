@@ -112,6 +112,7 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
               ? context.l10n.messagePinFailed
               : context.l10n.messageUnpinFailed,
           error,
+          kind: ErrorVisibility.essential,
         );
       }
     }

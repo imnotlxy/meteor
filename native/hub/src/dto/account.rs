@@ -8,6 +8,16 @@ pub struct AccountInfoData {
     pub avatar_url: Option<String>,
 }
 
+/// Where the account's password and lifetime are managed. An account signed
+/// in through OAuth 2.0 manages them at its authorization server, on the page
+/// at `url` if the server names one, so the app has no form for them.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountManagementData {
+    pub is_external: bool,
+    pub url: Option<String>,
+}
+
 /// One signed-in account, as the account switcher shows it. Everything but
 /// the ids is what the account recorded while it last ran.
 #[derive(Serialize)]

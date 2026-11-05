@@ -652,6 +652,28 @@ async fn start(server: Server<'_>) -> Client {
 /// A synced client that is invited to `room_id` with `invite_state` and has
 /// joined only the empty [`ROOM_ID`].
 pub(in crate::client) async fn invited_client(room_id: &str, invite_state: Vec<Value>) -> Client {
+    invited_client_with_account_data(room_id, invite_state, Vec::new()).await
+}
+
+/// Like [`invited_client`], with `m.direct` listing the room as a direct chat
+/// with `other_user_id`.
+pub(in crate::client) async fn invited_direct_chat_client(
+    room_id: &str,
+    other_user_id: &str,
+    invite_state: Vec<Value>,
+) -> Client {
+    let direct = json!({
+        "type": "m.direct",
+        "content": { other_user_id: [room_id] },
+    });
+    invited_client_with_account_data(room_id, invite_state, vec![direct]).await
+}
+
+async fn invited_client_with_account_data(
+    room_id: &str,
+    invite_state: Vec<Value>,
+    account_data: Vec<Value>,
+) -> Client {
     let room_id = room_id.to_owned();
     start_with_sync(
         Server {
@@ -667,7 +689,7 @@ pub(in crate::client) async fn invited_client(room_id: &str, invite_state: Vec<V
             routes: None,
             event_cache_store: None,
             room_account_data: Vec::new(),
-            account_data: Vec::new(),
+            account_data,
         },
         move |sync| {
             sync["rooms"]["invite"][room_id] =
@@ -675,6 +697,42 @@ pub(in crate::client) async fn invited_client(room_id: &str, invite_state: Vec<V
         },
     )
     .await
+}
+
+/// Serves plain HTTP on a local port and returns its address, answering each
+/// request with the status line and body `answer` gives for its request line.
+/// For addresses that are not a homeserver the client is signed in to.
+pub(in crate::client) async fn plain_http_server(
+    answer: impl Fn(&str) -> (&'static str, String) + Send + Sync + 'static,
+) -> String {
+    let listener = match TcpListener::bind("127.0.0.1:0").await {
+        Ok(listener) => listener,
+        Err(error) => panic!("binding the server failed: {error}"),
+    };
+    let address = match listener.local_addr() {
+        Ok(address) => address,
+        Err(error) => panic!("the server has no address: {error}"),
+    };
+    let answer = Arc::new(answer);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let answer = answer.clone();
+            tokio::spawn(async move {
+                let mut buffer = vec![0; 8192];
+                let Ok(read) = stream.read(&mut buffer).await else {
+                    return;
+                };
+                let request = String::from_utf8_lossy(&buffer[..read]);
+                let (status, body) = answer(request.lines().next().unwrap_or_default());
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    format!("http://{address}")
 }
 
 /// Like [`start`], with every sync response changed by `customize`.

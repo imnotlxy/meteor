@@ -14,6 +14,9 @@ class AccountProfile {
     this.avatarUrl,
   });
 
+  /// The server part of [matrixId], which new room addresses end in.
+  String get serverName => matrixId.substring(matrixId.indexOf(':') + 1);
+
   factory AccountProfile.fromJson(JsonMap json) {
     return AccountProfile(
       matrixId: json.string('matrixId'),
@@ -21,6 +24,21 @@ class AccountProfile {
       avatarUrl: json.stringOrNull('avatarUrl'),
     );
   }
+}
+
+/// Where the account's password and lifetime are managed. [isExternal]
+/// accounts have no forms for them in the app, only the page at [url], if
+/// their authorization server names one.
+class AccountManagement {
+  final bool isExternal;
+  final String? url;
+
+  const AccountManagement({required this.isExternal, this.url});
+
+  factory AccountManagement.fromJson(JsonMap json) => AccountManagement(
+    isExternal: json.boolean('isExternal'),
+    url: json.stringOrNull('url'),
+  );
 }
 
 /// What saving the profile does to the account avatar.

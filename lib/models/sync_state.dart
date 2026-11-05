@@ -1,4 +1,5 @@
 import 'package:meteor/models/json.dart';
+import 'package:meteor/services/native/hub.dart';
 
 /// Coarse state of the Rust sliding sync service, mirrored from `SyncState` in
 /// `native/hub/src/dto/auth.rs`.
@@ -26,17 +27,18 @@ enum SyncState {
 class SyncStatus {
   final SyncState state;
 
-  /// Short cause, suitable for a single line.
-  final String? error;
+  /// Why sync fails, for `describeSyncError` to put into words.
+  final HubErrorCode? errorCode;
 
-  /// Full error chain for a details view.
+  /// The raw English error chain, only for those who asked for more error
+  /// messages.
   final String? errorDetails;
   final DateTime? retryAt;
   final bool persistent;
 
   const SyncStatus({
     required this.state,
-    this.error,
+    this.errorCode,
     this.errorDetails,
     this.retryAt,
     this.persistent = false,
@@ -46,9 +48,10 @@ class SyncStatus {
 
   factory SyncStatus.fromJson(JsonMap json) {
     final retryAtMillis = json.integerOrNull('retryAtMillis');
+    final errorCode = json.stringOrNull('errorCode');
     return SyncStatus(
       state: SyncState.fromJson(json['state']),
-      error: json.stringOrNull('error'),
+      errorCode: errorCode == null ? null : HubErrorCode.fromWire(errorCode),
       errorDetails: json.stringOrNull('errorDetails'),
       retryAt: retryAtMillis == null
           ? null
@@ -61,12 +64,12 @@ class SyncStatus {
   bool operator ==(Object other) =>
       other is SyncStatus &&
       other.state == state &&
-      other.error == error &&
+      other.errorCode == errorCode &&
       other.errorDetails == errorDetails &&
       other.retryAt == retryAt &&
       other.persistent == persistent;
 
   @override
   int get hashCode =>
-      Object.hash(state, error, errorDetails, retryAt, persistent);
+      Object.hash(state, errorCode, errorDetails, retryAt, persistent);
 }

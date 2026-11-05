@@ -27,9 +27,21 @@ String describeHubErrorCode(AppLocalizations l10n, HubErrorCode code) {
     HubErrorCode.refreshTokensRequired => l10n.errorRefreshTokensRequired,
     HubErrorCode.folderExists => l10n.roomFolderNameTaken,
     HubErrorCode.metadataNotRemovable => l10n.attachmentMetadataNotRemovable,
+    HubErrorCode.addressInUse => l10n.errorAddressInUse,
+    HubErrorCode.invalidServerAddress => l10n.errorInvalidServerAddress,
+    HubErrorCode.serverNotFound => l10n.errorServerNotFound,
+    HubErrorCode.notMatrixServer => l10n.errorNotMatrixServer,
+    HubErrorCode.syncKeepsFailing => l10n.errorSyncKeepsFailing,
     HubErrorCode.unknown => l10n.errorUnknown,
   };
 }
+
+/// Why sync fails, for the sync details. A homeserver only lacks what sync
+/// needs in one way, which the generic wording would not tell.
+String describeSyncError(AppLocalizations l10n, HubErrorCode code) =>
+    code == HubErrorCode.unsupported
+    ? l10n.loginSlidingSyncUnsupported
+    : describeHubErrorCode(l10n, code);
 
 /// [action] (e.g. "Could not pin message") followed by the reason when the
 /// category adds information; an unknown category adds nothing but noise.

@@ -232,6 +232,10 @@ class _RoomListPageState extends State<RoomListPage>
         _notificationCoordinator?.setActiveRoom(null);
       }
     });
+    _handlePendingOpenRoomAfterFrame();
+  }
+
+  void _handlePendingOpenRoomAfterFrame() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _handlePendingOpenRoom();
@@ -995,6 +999,9 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   void _openRoom(RoomSummary room, {required bool isTwoPane}) {
+    // Whatever was still waiting for its room must not pull the user away
+    // from the one chosen now.
+    widget.pendingOpenRoomIdListenable?.value = null;
     _recentRoomIds
       ..remove(room.id)
       ..insert(0, room.id);
@@ -1243,16 +1250,24 @@ class _RoomListPageState extends State<RoomListPage>
       return;
     }
 
+    // A push can arrive before sync tells about the room. Until then it is
+    // unknown whether this is a chat or an invite, so the request stays, and
+    // the next update of the list answers it.
+    final room =
+        _findRoom(roomId) ??
+        _serverRooms.where((room) => room.id == roomId).firstOrNull;
+    if (room == null) {
+      return;
+    }
+
     widget.pendingOpenRoomIdListenable?.value = null;
 
-    RoomSummary? room;
-    for (final candidate in _rooms) {
-      if (candidate.id == roomId) {
-        room = candidate;
-        break;
-      }
+    if (room.isInvited) {
+      // An invite has no chat to show and nothing could be sent from it: it
+      // is accepted or declined in the list.
+      _popToRoomList();
+      return;
     }
-    room ??= RoomSummary(id: roomId, name: roomId);
 
     final isTwoPane = MediaQuery.widthOf(context) >= kTwoPaneBreakpoint;
     if (_selectedRoomId == roomId) {
@@ -1482,6 +1497,9 @@ class _RoomListPageState extends State<RoomListPage>
       _rooms = _applyRoomOverrides(_serverRooms);
       _filteredRooms = _filterRooms(_searchQuery);
     });
+    if (widget.pendingOpenRoomIdListenable?.value == updatedRoom.id) {
+      _handlePendingOpenRoomAfterFrame();
+    }
   }
 
   /// Spaces are reached through the Spaces destination, so they never show up

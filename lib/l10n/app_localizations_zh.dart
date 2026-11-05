@@ -49,6 +49,25 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorInvalid => 'The request was not accepted';
 
   @override
+  String get errorAddressInUse => 'This address is already taken';
+
+  @override
+  String get errorInvalidServerAddress =>
+      'This doesn\'t look like a server address. Enter a name like example.org or a URL like https://matrix.example.org';
+
+  @override
+  String get errorServerNotFound =>
+      'Could not find this server. Check the address and your network connection';
+
+  @override
+  String get errorNotMatrixServer =>
+      'There is a server at this address, but it isn\'t a Matrix homeserver';
+
+  @override
+  String get errorSyncKeepsFailing =>
+      'The homeserver can be reached, but syncing with it keeps failing';
+
+  @override
   String get errorIncorrectPassword => 'Incorrect password';
 
   @override
@@ -92,9 +111,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsLanguageFollowSystem => 'Follow system';
-
-  @override
-  String get settingsLanguageSaveFailed => 'Could not save language setting';
 
   @override
   String get yesterday => 'Yesterday';
@@ -1612,7 +1628,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsProfile => 'Profile';
 
   @override
+  String get settingsChangesNotSaved => 'Changes not saved yet';
+
+  @override
   String get settingsAccount => 'Account';
+
+  @override
+  String get settingsManageAccount => 'Manage account';
 
   @override
   String get settingsDevices => 'Devices';
@@ -1678,13 +1700,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get settingsNotificationSaveFailed =>
-      'Could not save notification setting';
-
-  @override
-  String get settingsPushSaveFailed => 'Could not save push setting';
-
-  @override
   String get settingsEnableNotifications => 'Enable notifications';
 
   @override
@@ -1724,34 +1739,6 @@ class AppLocalizationsZh extends AppLocalizations {
       'Push delivery is not available in this build of Meteor.';
 
   @override
-  String get settingsThemeSaveFailed => 'Could not save theme setting';
-
-  @override
-  String get settingsAccentColorSaveFailed => 'Could not save accent color';
-
-  @override
-  String get settingsBackgroundSaveFailed =>
-      'Could not save background setting';
-
-  @override
-  String get settingsOnlineStatusSaveFailed =>
-      'Could not save online status setting';
-
-  @override
-  String get settingsReadReceiptsSaveFailed =>
-      'Could not save read receipt setting';
-
-  @override
-  String get settingsTypingNotificationsSaveFailed =>
-      'Could not save typing notification setting';
-
-  @override
-  String get settingsFontSizeSaveFailed => 'Could not save font size setting';
-
-  @override
-  String get settingsMarkdownSaveFailed => 'Could not save Markdown setting';
-
-  @override
   String get settingsTheme => 'Theme';
 
   @override
@@ -1781,10 +1768,6 @@ class AppLocalizationsZh extends AppLocalizations {
       'Use the accent color from your wallpaper or system settings';
 
   @override
-  String get settingsFollowSystemAccentColorSaveFailed =>
-      'Could not save system color setting';
-
-  @override
   String get settingsChat => 'Chat';
 
   @override
@@ -1802,19 +1785,11 @@ class AppLocalizationsZh extends AppLocalizations {
       'Leave a note in the chat where a message was deleted';
 
   @override
-  String get settingsShowDeletedMessagesSaveFailed =>
-      'Could not save deleted messages setting';
-
-  @override
   String get settingsAnimateMessageDeletion => 'Animate deleted messages';
 
   @override
   String get settingsAnimateMessageDeletionDescription =>
       'Deleted messages crumble away instead of vanishing at once';
-
-  @override
-  String get settingsAnimateMessageDeletionSaveFailed =>
-      'Could not save deletion animation setting';
 
   @override
   String get settingsUseServerMessageSearch => 'Search messages on the server';
@@ -1824,19 +1799,11 @@ class AppLocalizationsZh extends AppLocalizations {
       'Search all history of unencrypted rooms on the homeserver. Some servers cannot search Chinese, Japanese or Korean text; turn this off to search the history loaded on this device instead';
 
   @override
-  String get settingsUseServerMessageSearchSaveFailed =>
-      'Could not save message search setting';
-
-  @override
   String get settingsAutoplayAnimations => 'Autoplay animations';
 
   @override
   String get settingsAutoplayAnimationsDescription =>
       'GIFs, animated images and short videos loop muted in the timeline';
-
-  @override
-  String get settingsAutoplayAnimationsSaveFailed =>
-      'Could not save animation autoplay setting';
 
   @override
   String get messageAnimationPlay => 'Play animation';
@@ -1847,10 +1814,6 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get settingsHideUnknownEventsDescription =>
       'Leave out messages of types Meteor does not know instead of showing their text';
-
-  @override
-  String get settingsHideUnknownEventsSaveFailed =>
-      'Could not save unknown events setting';
 
   @override
   String get settingsVoiceMessages => 'Voice messages';
@@ -1864,19 +1827,11 @@ class AppLocalizationsZh extends AppLocalizations {
       'When one ends, play the next voice message in the chat you have not heard yet';
 
   @override
-  String get settingsPlayVoiceMessagesInSequenceSaveFailed =>
-      'Could not save voice message sequence setting';
-
-  @override
   String get settingsKeepVoicePlaying => 'Keep playing after leaving the chat';
 
   @override
   String get settingsKeepVoicePlayingDescription =>
       'A player bar on top pauses, closes or leads back to the message';
-
-  @override
-  String get settingsKeepVoicePlayingSaveFailed =>
-      'Could not save background playback setting';
 
   @override
   String get settingsAllowAppleSpeechServers =>
@@ -1887,19 +1842,11 @@ class AppLocalizationsZh extends AppLocalizations {
       'Voice messages, including those from encrypted rooms, are sent to Apple\'s servers to be transcribed. When off, they are only transcribed on this device.';
 
   @override
-  String get settingsAllowAppleSpeechServersSaveFailed =>
-      'Could not save this setting';
-
-  @override
   String get settingsVoicePlaybackSpeed => 'Playback speed';
 
   @override
   String get settingsVoicePlaybackSpeedDescription =>
       'For voice and audio messages';
-
-  @override
-  String get settingsVoicePlaybackSpeedSaveFailed =>
-      'Could not save playback speed';
 
   @override
   String get voicePlayerPlay => 'Play';
@@ -1949,13 +1896,6 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get settingsShowMoreErrorMessagesDescription =>
       'Also report background failures, with technical details';
-
-  @override
-  String get settingsErrorMessagesSaveFailed =>
-      'Could not save error message setting';
-
-  @override
-  String get settingsTitleBarSaveFailed => 'Could not save title bar setting';
 
   @override
   String get settingsWindow => 'Window';
@@ -4785,10 +4725,6 @@ class AppLocalizationsZh extends AppLocalizations {
       'Long-press or right-click an emoji in the picker for other tones';
 
   @override
-  String get settingsEmojiSkinToneSaveFailed =>
-      'Could not save skin tone setting';
-
-  @override
   String get recentEmojiTab => 'Recently used';
 
   @override
@@ -4798,10 +4734,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String settingsSendMessageShortcutOption(String send, String newLine) {
     return '$send to send, $newLine for a new line';
   }
-
-  @override
-  String get settingsSendMessageShortcutSaveFailed =>
-      'Could not save send shortcut setting';
 
   @override
   String get emojiSkinToneNone => 'Default (yellow)';
@@ -5837,6 +5769,22 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get errorInvalid => '请求无效';
 
   @override
+  String get errorAddressInUse => '该地址已被使用';
+
+  @override
+  String get errorInvalidServerAddress =>
+      '这看起来不是服务器地址。请输入 example.org 这样的名称，或 https://matrix.example.org 这样的 URL';
+
+  @override
+  String get errorServerNotFound => '找不到此服务器。请检查地址和网络连接';
+
+  @override
+  String get errorNotMatrixServer => '此地址上有服务器，但它不是 Matrix 主服务器';
+
+  @override
+  String get errorSyncKeepsFailing => '可以连接到主服务器，但同步一直失败';
+
+  @override
   String get errorIncorrectPassword => '密码不正确';
 
   @override
@@ -5879,9 +5827,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsLanguageFollowSystem => '跟随系统';
-
-  @override
-  String get settingsLanguageSaveFailed => '无法保存语言设置';
 
   @override
   String get yesterday => '昨天';
@@ -7336,7 +7281,13 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get settingsProfile => '个人资料';
 
   @override
+  String get settingsChangesNotSaved => '更改尚未保存';
+
+  @override
   String get settingsAccount => '账号';
+
+  @override
+  String get settingsManageAccount => '管理账号';
 
   @override
   String get settingsDevices => '设备';
@@ -7401,12 +7352,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   }
 
   @override
-  String get settingsNotificationSaveFailed => '无法保存通知设置';
-
-  @override
-  String get settingsPushSaveFailed => '无法保存推送设置';
-
-  @override
   String get settingsEnableNotifications => '启用通知';
 
   @override
@@ -7441,30 +7386,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get settingsPushUnavailable => '此版本的 Meteor 暂不支持推送。';
 
   @override
-  String get settingsThemeSaveFailed => '无法保存主题设置';
-
-  @override
-  String get settingsAccentColorSaveFailed => '无法保存强调色';
-
-  @override
-  String get settingsBackgroundSaveFailed => '无法保存背景设置';
-
-  @override
-  String get settingsOnlineStatusSaveFailed => '无法保存在线状态设置';
-
-  @override
-  String get settingsReadReceiptsSaveFailed => '无法保存已读回执设置';
-
-  @override
-  String get settingsTypingNotificationsSaveFailed => '无法保存“正在输入”提示设置';
-
-  @override
-  String get settingsFontSizeSaveFailed => '无法保存字体大小设置';
-
-  @override
-  String get settingsMarkdownSaveFailed => '无法保存 Markdown 设置';
-
-  @override
   String get settingsTheme => '主题';
 
   @override
@@ -7492,9 +7413,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get settingsFollowSystemAccentColorDescription => '使用壁纸或系统设置中的强调色';
 
   @override
-  String get settingsFollowSystemAccentColorSaveFailed => '无法保存系统配色设置';
-
-  @override
   String get settingsChat => '聊天';
 
   @override
@@ -7511,17 +7429,11 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get settingsShowDeletedMessagesDescription => '在聊天中被删除的消息处留下提示';
 
   @override
-  String get settingsShowDeletedMessagesSaveFailed => '无法保存已删除消息设置';
-
-  @override
   String get settingsAnimateMessageDeletion => '删除消息动画';
 
   @override
   String get settingsAnimateMessageDeletionDescription =>
       '被删除的消息碎成粒子飘散，而不是立即消失';
-
-  @override
-  String get settingsAnimateMessageDeletionSaveFailed => '无法保存删除消息动画设置';
 
   @override
   String get settingsUseServerMessageSearch => '在服务器上搜索消息';
@@ -7531,16 +7443,10 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
       '在服务器上搜索未加密房间的全部历史记录。部分服务器无法搜索中文、日文或韩文；关闭后改为搜索本设备已加载的历史记录';
 
   @override
-  String get settingsUseServerMessageSearchSaveFailed => '无法保存消息搜索设置';
-
-  @override
   String get settingsAutoplayAnimations => '自动播放动图';
 
   @override
   String get settingsAutoplayAnimationsDescription => 'GIF、动画图片和短视频在时间线里静音循环播放';
-
-  @override
-  String get settingsAutoplayAnimationsSaveFailed => '无法保存自动播放动图设置';
 
   @override
   String get messageAnimationPlay => '播放动图';
@@ -7553,9 +7459,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
       '不显示 Meteor 不认识的消息类型，而不是显示其文字';
 
   @override
-  String get settingsHideUnknownEventsSaveFailed => '无法保存未知事件设置';
-
-  @override
   String get settingsVoiceMessages => '语音消息';
 
   @override
@@ -7566,16 +7469,10 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
       '一条播完后，自动播放同一聊天中下一条未听过的语音';
 
   @override
-  String get settingsPlayVoiceMessagesInSequenceSaveFailed => '无法保存连续播放语音设置';
-
-  @override
   String get settingsKeepVoicePlaying => '离开聊天后继续播放';
 
   @override
   String get settingsKeepVoicePlayingDescription => '在顶部显示播放条，可暂停、关闭或回到原消息';
-
-  @override
-  String get settingsKeepVoicePlayingSaveFailed => '无法保存后台播放设置';
 
   @override
   String get settingsAllowAppleSpeechServers => '使用 Apple 服务器转文字';
@@ -7585,16 +7482,10 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
       '语音消息（包括加密房间的语音）会发送到 Apple 的服务器进行转写。关闭时只在本机转写。';
 
   @override
-  String get settingsAllowAppleSpeechServersSaveFailed => '无法保存此设置';
-
-  @override
   String get settingsVoicePlaybackSpeed => '播放速度';
 
   @override
   String get settingsVoicePlaybackSpeedDescription => '适用于语音和音频消息';
-
-  @override
-  String get settingsVoicePlaybackSpeedSaveFailed => '无法保存播放速度';
 
   @override
   String get voicePlayerPlay => '播放';
@@ -7641,12 +7532,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsShowMoreErrorMessagesDescription => '同时提示后台操作失败，并附带技术细节';
-
-  @override
-  String get settingsErrorMessagesSaveFailed => '无法保存错误信息设置';
-
-  @override
-  String get settingsTitleBarSaveFailed => '无法保存标题栏设置';
 
   @override
   String get settingsWindow => '窗口';
@@ -10373,9 +10258,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get settingsEmojiSkinToneDescription => '在选择器中长按或右键单击 emoji 可选择其他肤色';
 
   @override
-  String get settingsEmojiSkinToneSaveFailed => '无法保存肤色设置';
-
-  @override
   String get recentEmojiTab => '最近使用';
 
   @override
@@ -10385,9 +10267,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String settingsSendMessageShortcutOption(String send, String newLine) {
     return '$send 发送，$newLine 换行';
   }
-
-  @override
-  String get settingsSendMessageShortcutSaveFailed => '无法保存发送快捷键设置';
 
   @override
   String get emojiSkinToneNone => '默认（黄色）';

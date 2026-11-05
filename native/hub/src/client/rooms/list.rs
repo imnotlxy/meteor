@@ -537,13 +537,17 @@ pub async fn create_direct_chat(user_id: String) -> HubResult<String> {
 }
 
 /// The direct chat with `user_id` that was active most recently among those
-/// they are still in or invited to. `m.direct` keeps listing a chat they
-/// left, where nobody would read the message any more.
+/// we are in and they are still in or invited to. `m.direct` keeps listing a
+/// chat they left, where nobody would read the message any more, and one we
+/// have only been invited back to, where nothing can be sent yet.
 ///
 /// Recent activity is judged like in the room list: by the latest event,
 /// then by the server's recency stamp for rooms without one.
 async fn live_direct_chat(client: &Client, user_id: &UserId) -> HubResult<Option<Room>> {
-    let mut candidates: Vec<Room> = client.get_dm_rooms(user_id).collect();
+    let mut candidates: Vec<Room> = client
+        .get_dm_rooms(user_id)
+        .filter(|room| room.state() == RoomState::Joined)
+        .collect();
     candidates.sort_by_key(|room| {
         let latest_event_millis: Option<u64> = room
             .latest_event_timestamp()
@@ -802,7 +806,9 @@ mod tests {
     use crate::client::session::lifecycle::{
         current_session, replace_session_for_tests, run_in_session,
     };
-    use crate::client::testing::homeserver::{direct_chat_client, direct_chats_client};
+    use crate::client::testing::homeserver::{
+        direct_chat_client, direct_chats_client, invited_direct_chat_client,
+    };
     use matrix_sdk::ruma::{room_id, user_id};
     use matrix_sdk_base::{RoomInfoNotableUpdateReasons, RoomRecencyStamp};
 
@@ -868,6 +874,31 @@ mod tests {
             chosen_direct_chat(&client).await.as_deref(),
             Some("!invited:localhost")
         );
+    }
+
+    /// Nothing can be sent from a room we are only invited to, so opening it
+    /// as the direct chat would swallow the first message.
+    #[tokio::test]
+    async fn a_direct_chat_we_are_only_invited_back_to_is_not_reused() {
+        let member = |user: &str, membership: &str| {
+            serde_json::json!({
+                "type": "m.room.member",
+                "state_key": user,
+                "sender": "@bob:localhost",
+                "content": { "membership": membership },
+            })
+        };
+        let client = invited_direct_chat_client(
+            "!invited:localhost",
+            "@bob:localhost",
+            vec![
+                member("@bob:localhost", "join"),
+                member("@example:localhost", "invite"),
+            ],
+        )
+        .await;
+
+        assert_eq!(chosen_direct_chat(&client).await, None);
     }
 
     #[tokio::test]

@@ -44,7 +44,7 @@ class MeteorApp {
     if (signedInAs != null) {
       await _seedSession(homeserver, signedInAs);
     }
-    await _writeSettings(settings);
+    await _seedSettings(settings);
     // The integration binding leaves text input to the real keyboard.
     tester.testTextInput.register();
     final semantics = tester.ensureSemantics();
@@ -72,12 +72,13 @@ class MeteorApp {
     await File('$dataDir/active_account').writeAsString(_seededAccountId);
   }
 
-  static Future<void> _writeSettings(Map<String, Object?> settings) async {
-    if (settings.isNotEmpty) {
-      final dataDir = await AppDataDirectory.resolve();
-      await Directory(dataDir).create(recursive: true);
-      await File('$dataDir/settings.json').writeAsString(jsonEncode(settings));
+  static Future<void> _seedSettings(Map<String, Object?> settings) async {
+    if (settings.isEmpty) {
+      return;
     }
+    final dataDir = await AppDataDirectory.resolve();
+    await Directory(dataDir).create(recursive: true);
+    await File('$dataDir/settings.json').writeAsString(jsonEncode(settings));
   }
 
   /// The widget [finder] matches.

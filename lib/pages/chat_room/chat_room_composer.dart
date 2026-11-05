@@ -14,6 +14,9 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   /// back in.
   final UndoHistoryController _composerUndoController = UndoHistoryController();
 
+  /// Why the content the composer got back could not be queued.
+  String? _sendFailure;
+
   @override
   ChatMessage? _replyingToMessage;
   @override
@@ -88,8 +91,9 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   Future<void> _requestRoomMembers();
   Future<void> _runRoomCommand(
     Future<void> Function() command,
-    String failureMessage,
-  );
+    String failureMessage, {
+    ErrorVisibility kind,
+  });
 
   bool _cancelReplyOrEdit() {
     if (_editingMessage != null) {
@@ -107,6 +111,9 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     final previousText = _previousComposerText;
     final text = _textController.text;
     _previousComposerText = text;
+    if (!_isShowingDraft && text != previousText) {
+      _clearSendFailure();
+    }
     if (_lastShortcodeConversion?.afterText != text) {
       _lastShortcodeConversion = null;
     }
@@ -360,23 +367,34 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
 
   /// Sends what the composer shows and clears it. The draft controller keeps
   /// the content until the message is queued, and takes it back when that
-  /// fails, whether or not this page is still open.
+  /// fails, whether or not this page is still open. Such a failure leaves no
+  /// local echo, and text that merely comes back does not say why, so the
+  /// reason stays next to the composer until the text changes or the next
+  /// send. What fails after being queued shows on its own bubble instead.
   Future<void> _sendComposerContent(
     Future<void> Function() command,
     String failureMessage,
   ) async {
     _reportComposerChange();
     _typingNotices.stop();
+    _clearSendFailure();
     final send = _drafts.controller.beginSend();
     try {
       await command();
     } on HubException catch (error) {
       send.failed();
       if (!mounted) return;
-      showHubErrorSnackBar(context, failureMessage, error);
+      final message = hubErrorMessage(context.l10n, failureMessage, error);
+      setState(() => _sendFailure = message);
       return;
     }
     send.succeeded();
+  }
+
+  void _clearSendFailure() {
+    if (_sendFailure != null) {
+      setState(() => _sendFailure = null);
+    }
   }
 
   void _setMentionQuery(({int start, String query})? query) =>
@@ -962,6 +980,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   }
 
   void _cancelEdit() {
+    _clearSendFailure();
     _drafts.controller.closeEdit();
     _inputFocusNode.requestFocus();
   }
@@ -1029,6 +1048,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
           replyToEventId: replyToEventId,
         ),
         context.l10n.chatRoomSendStickerFailed,
+        kind: ErrorVisibility.essential,
       ),
     );
     _endReplyAfterSending(replyToEventId);

@@ -45,6 +45,7 @@ void main() {
   setUp(() {
     native = FakeNative(logsOut: true);
     native.responses['user_presences'] = <Object>[];
+    native.responses['account_management'] = {'isExternal': false};
     MeteorNative.instanceForTesting = native;
     calls = [];
     controller = SignOutController(
