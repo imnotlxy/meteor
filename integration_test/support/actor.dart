@@ -113,11 +113,60 @@ class Actor {
     {'algorithm': 'm.megolm.v1.aes-sha2'},
   );
 
-  /// Returns once [body] is in the room, woken by the server's long poll
-  /// rather than by asking again and again.
-  Future<void> waitForText(String roomId, String body) async {
+  /// Publishes [content] as this user's account data of the given [type].
+  Future<void> setAccountData(String type, Map<String, Object?> content) =>
+      _request(
+        'PUT',
+        '$_clientApi/user/${Uri.encodeComponent(userId)}/account_data/'
+            '${Uri.encodeComponent(type)}',
+        content,
+      );
+
+  /// Uploads a file and returns its `mxc://` URL.
+  Future<String> uploadMedia(
+    List<int> bytes, {
+    required String contentType,
+  }) async {
+    final request = await _http.postUrl(
+      _homeserver.resolve('/_matrix/media/v3/upload'),
+    );
+    request.headers
+      ..set(actorHeader, localpart)
+      ..set(HttpHeaders.authorizationHeader, 'Bearer ${_login.accessToken}')
+      ..set(HttpHeaders.contentTypeHeader, contentType);
+    request.add(bytes);
+    final uploaded = await _decodedResponse(
+      await request.close(),
+      'POST',
+      request.uri.path,
+    );
+    return uploaded['content_uri'] as String;
+  }
+
+  /// Returns once [body] is in the room.
+  Future<void> waitForText(String roomId, String body) =>
+      waitForEvent(roomId, (event) => _contentOf(event)['body'] == body);
+
+  /// The first event of the room, newest first, that [matches] accepts, as
+  /// the homeserver stores it. Woken by the server's long poll rather than by
+  /// asking again and again.
+  Future<Map<String, Object?>> waitForEvent(
+    String roomId,
+    bool Function(Map<String, Object?> event) matches,
+  ) async {
     var since = (await _sync(null, timeoutMilliseconds: 0))['next_batch'];
-    while (!await _roomHasText(roomId, body)) {
+    while (true) {
+      final page = await _request(
+        'GET',
+        '${_roomPath(roomId)}/messages?dir=b&limit=100',
+      );
+      final events = (page['chunk'] as List<Object?>)
+          .cast<Map<String, Object?>>();
+      for (final event in events) {
+        if (matches(event)) {
+          return event;
+        }
+      }
       since = (await _sync(
         since as String,
         timeoutMilliseconds: _longPollMilliseconds,
@@ -125,15 +174,8 @@ class Actor {
     }
   }
 
-  Future<bool> _roomHasText(String roomId, String body) async {
-    final page = await _request(
-      'GET',
-      '${_roomPath(roomId)}/messages?dir=b&limit=100',
-    );
-    return (page['chunk'] as List<Object?>).cast<Map<String, Object?>>().any(
-      (event) => (event['content'] as Map<String, Object?>)['body'] == body,
-    );
-  }
+  static Map<String, Object?> _contentOf(Map<String, Object?> event) =>
+      event['content'] as Map<String, Object?>;
 
   Future<Map<String, Object?>> _sync(
     String? since, {
@@ -174,7 +216,14 @@ class Actor {
       request.headers.contentType = ContentType.json;
       request.write(jsonEncode(body));
     }
-    final response = await request.close();
+    return _decodedResponse(await request.close(), method, pathAndQuery);
+  }
+
+  Future<Map<String, Object?>> _decodedResponse(
+    HttpClientResponse response,
+    String method,
+    String pathAndQuery,
+  ) async {
     final text = await response.transform(utf8.decoder).join();
     if (response.statusCode != HttpStatus.ok) {
       throw ActorRequestFailed(method, pathAndQuery, response.statusCode, text);

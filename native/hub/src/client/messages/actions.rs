@@ -4,6 +4,7 @@ use crate::client::rooms::lookup::{joined_room, known_room};
 use crate::client::{
     media::blurhash::compute_image_blurhash,
     media::transfers::{QueuedUpload, UploadUpdates, track_upload},
+    messages::html::plain_text_html,
     messages::reaction_shortcodes::{
         SHORTCODE_FIELD, is_image_reaction_key, remember_sent_shortcode, wire_shortcode,
     },
@@ -112,23 +113,13 @@ fn build_message_content(text: OutgoingText) -> RoomMessageEventContent {
         mentions,
         is_emote,
     } = text;
-    let mut content = match (formatted_body, is_emote) {
+    let content = match (formatted_body, is_emote) {
         (Some(html), false) => RoomMessageEventContent::text_html(body, html),
         (None, false) => RoomMessageEventContent::text_plain(body),
         (Some(html), true) => RoomMessageEventContent::emote_html(body, html),
         (None, true) => RoomMessageEventContent::emote_plain(body),
     };
-    if !mentions.is_empty() {
-        let user_ids = mentions
-            .iter()
-            .filter_map(|id| matrix_sdk::ruma::UserId::parse(id.as_str()).ok())
-            .collect::<Vec<_>>();
-        if !user_ids.is_empty() {
-            content =
-                content.add_mentions(matrix_sdk::ruma::events::Mentions::with_user_ids(user_ids));
-        }
-    }
-    content
+    content.add_mentions(mentions_from_user_ids(&mentions))
 }
 
 /// Where an outgoing attachment's bytes come from. Media that already sits in
@@ -457,7 +448,7 @@ async fn send_tracked_attachment(
             recipe.in_reply_to.clone(),
             recipe.latest_event_id.clone(),
         ),
-        ..Default::default()
+        mentions: Some(Mentions::new()),
     };
     let handle = room
         .send_queue()
@@ -1037,22 +1028,24 @@ fn edited_content_for_message_type(
     }
 
     let mentions = mentions_from_user_ids(mentions);
-    let content = match (msgtype, formatted_body) {
-        (MessageType::Text(_), Some(html)) => {
-            RoomMessageEventContentWithoutRelation::text_html(body, html)
-        }
-        (MessageType::Text(_), None) => RoomMessageEventContentWithoutRelation::text_plain(body),
-        (MessageType::Emote(_), Some(html)) => {
-            RoomMessageEventContentWithoutRelation::emote_html(body, html)
-        }
-        (MessageType::Emote(_), None) => RoomMessageEventContentWithoutRelation::emote_plain(body),
-        (MessageType::Notice(_), Some(html)) => {
-            RoomMessageEventContentWithoutRelation::notice_html(body, html)
-        }
-        (MessageType::Notice(_), None) => {
-            RoomMessageEventContentWithoutRelation::notice_plain(body)
-        }
-        (_, formatted_body) => {
+    // Without HTML of its own, a plain edit's `* ` fallback gets an empty
+    // `formatted_body`, and that `* ` is all some clients and pushes show.
+    let html_or_escaped_body =
+        |formatted_body: Option<String>| formatted_body.unwrap_or_else(|| plain_text_html(body));
+    let content = match msgtype {
+        MessageType::Text(_) => RoomMessageEventContentWithoutRelation::text_html(
+            body,
+            html_or_escaped_body(formatted_body),
+        ),
+        MessageType::Emote(_) => RoomMessageEventContentWithoutRelation::emote_html(
+            body,
+            html_or_escaped_body(formatted_body),
+        ),
+        MessageType::Notice(_) => RoomMessageEventContentWithoutRelation::notice_html(
+            body,
+            html_or_escaped_body(formatted_body),
+        ),
+        _ => {
             let caption = (!body.is_empty()).then(|| body.to_owned());
             let formatted_caption = caption
                 .as_ref()
@@ -1061,7 +1054,7 @@ fn edited_content_for_message_type(
             return Ok(EditedContent::MediaCaption {
                 caption,
                 formatted_caption,
-                mentions,
+                mentions: Some(mentions),
             });
         }
     };
@@ -1069,18 +1062,17 @@ fn edited_content_for_message_type(
     if body.is_empty() {
         return Err(HubError::invalid("Edited message cannot be empty"));
     }
-    Ok(EditedContent::RoomMessage(match mentions {
-        Some(mentions) => content.add_mentions(mentions),
-        None => content,
-    }))
+    Ok(EditedContent::RoomMessage(content.add_mentions(mentions)))
 }
 
-fn mentions_from_user_ids(user_ids: &[String]) -> Option<Mentions> {
-    let user_ids = user_ids
-        .iter()
-        .filter_map(|id| matrix_sdk::ruma::UserId::parse(id.as_str()).ok())
-        .collect::<Vec<_>>();
-    (!user_ids.is_empty()).then(|| Mentions::with_user_ids(user_ids))
+/// Empty rather than absent without mentions: receivers fall back to matching
+/// display names in the body when an event has no `m.mentions` at all.
+fn mentions_from_user_ids(user_ids: &[String]) -> Mentions {
+    Mentions::with_user_ids(
+        user_ids
+            .iter()
+            .filter_map(|id| matrix_sdk::ruma::UserId::parse(id.as_str()).ok()),
+    )
 }
 
 fn positive_uint(value: u32) -> Option<UInt> {
@@ -1563,7 +1555,8 @@ fn forwardable_content(content: &TimelineItemContent) -> Option<AnyMessageLikeEv
 }
 
 fn forwarded_message_content(msgtype: &MessageType) -> Option<RoomMessageEventContent> {
-    message_type_is_forwardable(msgtype).then(|| RoomMessageEventContent::new(msgtype.clone()))
+    message_type_is_forwardable(msgtype)
+        .then(|| RoomMessageEventContent::new(msgtype.clone()).add_mentions(Mentions::new()))
 }
 
 fn message_type_is_forwardable(msgtype: &MessageType) -> bool {
@@ -1668,7 +1661,7 @@ mod tests {
         current_session, replace_session_for_tests, run_in_session,
     };
     use crate::client::testing::{
-        homeserver::{RECORDED_ROOM_ID, recorded_client},
+        homeserver::{RECORDED_ROOM_ID, ROOM_ID, Route, recorded_client, routed_client},
         scratch_dir,
     };
 
@@ -2225,6 +2218,230 @@ mod tests {
         ))
     }
 
+    fn says_nobody_is_mentioned(mentions: Option<Mentions>) -> bool {
+        mentions.is_some_and(|mentions| mentions.user_ids.is_empty() && !mentions.room)
+    }
+
+    /// The event a text edit puts on the wire, as raw JSON.
+    fn sent_edit(
+        msgtype: &MessageType,
+        formatted_body: Option<String>,
+        mentions: &[String],
+    ) -> serde_json::Value {
+        let Ok(EditedContent::RoomMessage(content)) =
+            edited_content_for_message_type(msgtype, "1 < 2\nnew", formatted_body, mentions)
+        else {
+            panic!("expected a room message edit");
+        };
+        let original = matrix_sdk::ruma::owned_event_id!("$original");
+        let event = content.make_replacement(
+            matrix_sdk::ruma::events::room::message::ReplacementMetadata::new(original, None),
+        );
+        serde_json::to_value(event).unwrap_or_else(|error| panic!("serializing failed: {error}"))
+    }
+
+    #[test]
+    fn plain_text_edits_carry_their_escaped_body_as_html() {
+        let edits = [
+            ("m.text", MessageType::text_plain("old")),
+            ("m.notice", MessageType::notice_plain("old")),
+            ("m.emote", MessageType::emote_plain("old")),
+        ];
+        for (msgtype_name, msgtype) in edits {
+            let event = sent_edit(&msgtype, None, &[]);
+
+            assert_eq!(event["msgtype"], msgtype_name);
+            assert_eq!(event["body"], "* 1 < 2\nnew");
+            assert_eq!(event["format"], "org.matrix.custom.html");
+            assert_eq!(event["formatted_body"], "* 1 &lt; 2<br/>new");
+            let new_content = &event["m.new_content"];
+            assert_eq!(new_content["body"], "1 < 2\nnew");
+            assert_eq!(new_content["formatted_body"], "1 &lt; 2<br/>new");
+        }
+    }
+
+    #[test]
+    fn formatted_edits_keep_their_html() {
+        let msgtype = MessageType::text_plain("old");
+
+        let event = sent_edit(&msgtype, Some("<b>new</b>".to_owned()), &[]);
+
+        assert_eq!(event["formatted_body"], "* <b>new</b>");
+        assert_eq!(event["m.new_content"]["formatted_body"], "<b>new</b>");
+    }
+
+    #[test]
+    fn edits_without_mentions_say_so_on_both_levels() {
+        let event = sent_edit(&MessageType::text_plain("old"), None, &[]);
+
+        assert_eq!(event["m.mentions"], serde_json::json!({}));
+        assert_eq!(event["m.new_content"]["m.mentions"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn edits_keep_their_mentions() {
+        let event = sent_edit(
+            &MessageType::text_plain("old"),
+            None,
+            &["@bob:localhost".to_owned()],
+        );
+
+        let bob = serde_json::json!({ "user_ids": ["@bob:localhost"] });
+        assert_eq!(event["m.mentions"], bob);
+        assert_eq!(event["m.new_content"]["m.mentions"], bob);
+    }
+
+    /// The edit the SDK builds of an original mentioning `original_mentions`.
+    async fn edit_of_message_mentioning(
+        original_mentions: &[&str],
+        new_mentions: &[&str],
+    ) -> serde_json::Value {
+        let original = serde_json::json!({
+            "type": "m.room.message",
+            "sender": crate::client::testing::homeserver::OWN_USER_ID,
+            "event_id": "$original",
+            "origin_server_ts": 1,
+            "content": {
+                "msgtype": "m.text",
+                "body": "old",
+                "m.mentions": { "user_ids": original_mentions },
+            },
+        });
+        let (client, _) = routed_client(ROOM_ID, move |line| {
+            line.contains("/event/")
+                .then(|| Route::ok(original.clone()))
+        })
+        .await;
+        let Some(room) = matrix_sdk::ruma::RoomId::parse(ROOM_ID)
+            .ok()
+            .and_then(|room_id| client.get_room(&room_id))
+        else {
+            panic!("the room is not known");
+        };
+        let new_mentions: Vec<String> = new_mentions.iter().map(|id| (*id).to_owned()).collect();
+        let msgtype = MessageType::text_plain("old");
+        let Ok(content) = edited_content_for_message_type(&msgtype, "new", None, &new_mentions)
+        else {
+            panic!("expected a room message edit");
+        };
+        let event_id = matrix_sdk::ruma::owned_event_id!("$original");
+        match room.make_edit_event(&event_id, content).await {
+            Ok(event) => serde_json::to_value(event)
+                .unwrap_or_else(|error| panic!("serializing failed: {error}")),
+            Err(error) => panic!("building the edit failed: {error}"),
+        }
+    }
+
+    const ALICE: &str = "@alice:localhost";
+    const BOB: &str = "@bob:localhost";
+
+    #[tokio::test]
+    async fn an_edit_notifies_only_who_it_newly_mentions() {
+        let event = edit_of_message_mentioning(&[ALICE], &[ALICE, BOB]).await;
+
+        assert_eq!(
+            event["m.mentions"],
+            serde_json::json!({ "user_ids": [BOB] })
+        );
+        assert_eq!(
+            event["m.new_content"]["m.mentions"],
+            serde_json::json!({ "user_ids": [ALICE, BOB] })
+        );
+    }
+
+    #[tokio::test]
+    async fn an_edit_of_the_text_alone_notifies_nobody_again() {
+        let event = edit_of_message_mentioning(&[ALICE], &[ALICE]).await;
+
+        assert_eq!(event["m.mentions"], serde_json::json!({}));
+        assert_eq!(
+            event["m.new_content"]["m.mentions"],
+            serde_json::json!({ "user_ids": [ALICE] })
+        );
+    }
+
+    #[test]
+    fn caption_edits_without_mentions_say_so() {
+        let Ok(EditedContent::MediaCaption { mentions, .. }) =
+            edited_content_for_message_type(&file_message(), "caption", None, &[])
+        else {
+            panic!("expected a caption edit");
+        };
+        assert!(says_nobody_is_mentioned(mentions));
+    }
+
+    #[test]
+    fn messages_without_mentions_say_so() {
+        for is_emote in [false, true] {
+            let content = build_message_content(OutgoingText {
+                is_emote,
+                ..OutgoingText::plain("hi")
+            });
+
+            let event = serde_json::to_value(content)
+                .unwrap_or_else(|error| panic!("serializing failed: {error}"));
+            assert_eq!(event["m.mentions"], serde_json::json!({}));
+        }
+    }
+
+    #[test]
+    fn unparsable_mentions_leave_the_mentions_empty() {
+        let content = build_message_content(OutgoingText {
+            mentions: vec!["not a user id".to_owned()],
+            ..OutgoingText::plain("hi")
+        });
+
+        assert!(says_nobody_is_mentioned(content.mentions));
+    }
+
+    #[tokio::test]
+    async fn attachments_without_mentions_say_so() {
+        use matrix_sdk::send_queue::RoomSendQueueUpdate;
+
+        let (client, requests) = routed_client(ROOM_ID, |line| {
+            line.contains("/send/m.room.message/")
+                .then(|| Route::ok(serde_json::json!({ "event_id": "$sent" })))
+        })
+        .await;
+        let Some(room) = matrix_sdk::ruma::RoomId::parse(ROOM_ID)
+            .ok()
+            .and_then(|room_id| client.get_room(&room_id))
+        else {
+            panic!("the room is not known");
+        };
+        let (_, mut updates) = match room.send_queue().subscribe().await {
+            Ok(subscription) => subscription,
+            Err(error) => panic!("subscribing failed: {error}"),
+        };
+        let recipe = UploadRecipe {
+            file_name: "a.txt".to_owned(),
+            mime_type: mime::TEXT_PLAIN,
+            info: AttachmentKind::File(BaseFileInfo { size: None }),
+            caption: None,
+            thread_root: None,
+            in_reply_to: None,
+            latest_event_id: None,
+            source: RetrySource::Memory(Arc::new(b"a".to_vec())),
+        };
+
+        if let Err(error) = send_tracked_attachment(&room, recipe, b"a".to_vec(), "sending").await {
+            panic!("queueing failed: {}", error.message);
+        }
+        loop {
+            match updates.recv().await {
+                Ok(RoomSendQueueUpdate::SentEvent { .. }) => break,
+                Ok(_) => {}
+                Err(error) => panic!("the send queue stopped: {error}"),
+            }
+        }
+
+        let Some(event) = requests.json_body("/send/m.room.message/") else {
+            panic!("no message was sent");
+        };
+        assert_eq!(event["msgtype"], "m.file");
+        assert_eq!(event["m.mentions"], serde_json::json!({}));
+    }
+
     #[test]
     fn notice_edit_keeps_notice_msgtype() {
         let msgtype = MessageType::Notice(NoticeMessageEventContent::plain("old"));
@@ -2275,7 +2492,7 @@ mod tests {
         let Some(forwarded) = forwarded_message_content(&original.msgtype) else {
             panic!("expected text to be forwardable");
         };
-        assert!(forwarded.mentions.is_none());
+        assert!(says_nobody_is_mentioned(forwarded.mentions));
         assert!(forwarded.relates_to.is_none());
         assert!(matches!(
             forwarded.msgtype,

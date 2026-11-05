@@ -313,6 +313,19 @@ void main() {
       expect(styles['link']!.decorationColor, onPrimary);
     });
 
+    testWidgets('shows nothing of a body whose HTML came out empty', (
+      tester,
+    ) async {
+      final styles = await pumpSpanStyles(
+        tester,
+        text: 'alert(1)',
+        formattedText: '',
+        styleFor: (theme) => theme.textTheme.bodyMedium!,
+      );
+
+      expect(styles.keys.join(), isNot(contains('alert')));
+    });
+
     testWidgets('puts an emoji split by formatting on the emoji font', (
       tester,
     ) async {

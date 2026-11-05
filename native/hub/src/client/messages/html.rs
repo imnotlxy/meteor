@@ -53,6 +53,23 @@ fn displayed_raw_formatted_body(
     }
 }
 
+/// [body] as HTML that shows the same text.
+pub(in crate::client) fn plain_text_html(body: &str) -> String {
+    body.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\n', "<br/>")
+}
+
+/// Whether [html], as it will be shown, is only [plain_text_html] of [body],
+/// possibly serialized again by the sanitizer. Edits carry such HTML for other
+/// clients.
+/// Shown as HTML here, it would lose what the plain path keeps: repeated
+/// spaces and links detected in the text.
+pub(in crate::client) fn is_plain_text_html(html: &str, body: &str) -> bool {
+    html.replace("<br>", "<br/>").replace("&nbsp;", "\u{a0}") == plain_text_html(body)
+}
+
 fn raw_formatted_body(event_json: &str, is_edit: bool) -> Option<String> {
     let json: serde_json::Value = serde_json::from_str(event_json).ok()?;
     let mut content = json.get("content")?;
@@ -108,6 +125,32 @@ mod tests {
 
     fn sdk_sanitized(raw: &str, reply_fallback: RemoveReplyFallback) -> String {
         sanitize_html(raw, SDK_SANITIZER_MODE, reply_fallback)
+    }
+
+    #[test]
+    fn plain_text_is_escaped_for_html() {
+        assert_eq!(
+            plain_text_html("a < b && c > d\n\"e\""),
+            "a &lt; b &amp;&amp; c &gt; d<br/>\"e\""
+        );
+    }
+
+    #[test]
+    fn plain_text_html_is_recognized_after_sanitizing() {
+        let body = "1 < 2 & 3\nhttps://example.org  it's\u{a0}\"x\"";
+        let html = plain_text_html(body);
+
+        assert!(is_plain_text_html(&html, body));
+        assert!(is_plain_text_html(
+            &sdk_sanitized(&html, RemoveReplyFallback::No),
+            body
+        ));
+    }
+
+    #[test]
+    fn html_with_formatting_is_more_than_plain_text() {
+        assert!(!is_plain_text_html("<b>bold</b>", "bold"));
+        assert!(!is_plain_text_html("&lt;b&gt;", "<b>x"));
     }
 
     #[test]

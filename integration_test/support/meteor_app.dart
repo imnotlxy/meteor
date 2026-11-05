@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart' show SizedBox;
 import 'package:flutter_test/flutter_test.dart';
@@ -81,9 +82,18 @@ class MeteorApp {
     }
   }
 
+  /// Taps [finder] once it can be hit, which something still sliding in from
+  /// off the screen cannot.
   Future<void> tap(Finder finder) async {
-    await waitFor(finder);
+    await waitFor(finder.hitTestable());
     await _tester.tap(finder);
+    await _tester.pump();
+  }
+
+  /// Right-clicks [finder], which opens a message's menu on desktop.
+  Future<void> secondaryTap(Finder finder) async {
+    await waitFor(finder);
+    await _tester.tap(finder, buttons: kSecondaryButton);
     await _tester.pump();
   }
 

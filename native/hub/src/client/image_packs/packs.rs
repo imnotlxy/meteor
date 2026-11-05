@@ -21,6 +21,7 @@ use matrix_sdk::{
     Client, Room,
     config::RequestConfig,
     deserialized_responses::RawAnySyncOrStrippedState,
+    media::{MediaFormat, MediaRequestParameters},
     ruma::{
         EventId, OwnedEventId, OwnedMxcUri, OwnedRoomId, RoomId, UInt,
         api::client::sync::sync_events::v5 as sliding_sync,
@@ -28,7 +29,7 @@ use matrix_sdk::{
             AnyGlobalAccountDataEvent, AnyMessageLikeEventContent, AnySyncTimelineEvent,
             StateEventType,
             relation::{InReplyTo, Reply, Thread},
-            room::{ImageInfo, message::Relation},
+            room::{ImageInfo, MediaSource, message::Relation},
             sticker::{StickerEventContent, StickerEventContentWithoutRelation},
         },
         serde::Raw,
@@ -182,7 +183,8 @@ pub async fn send_sticker(
         .transpose()?;
     let room_timeline = ensure_timeline(target).await?;
 
-    let mut content = StickerEventContent::new(image_body(&image), image_info(&image), url);
+    let info = sticker_info(&room_timeline.timeline.room().client(), &image, &url).await;
+    let mut content = StickerEventContent::new(image_body(&image), info, url);
     content.relates_to = sticker_relation(thread_root_event_id, reply_to_event_id);
 
     room_timeline
@@ -246,6 +248,7 @@ async fn upload_image_to_user_pack_with(
         .as_deref()
         .and_then(|mime_type| mime_type.parse().ok())
         .unwrap_or(mime::IMAGE_PNG);
+    image.mime_type = Some(mime_type.to_string());
     image.size = Some(bytes.len() as u64);
     let response = client
         .media()
@@ -650,6 +653,35 @@ fn image_info(image: &ImagePackImageData) -> ImageInfo {
     info
 }
 
+/// Packs need not describe their images, but clients may rely on a sticker's
+/// `mimetype`. Sending never waits for the network to find it out: only an
+/// original that is already here can tell, and a sticker whose type stays
+/// unknown is still worth sending.
+async fn sticker_info(client: &Client, image: &ImagePackImageData, url: &OwnedMxcUri) -> ImageInfo {
+    let mut info = image_info(image);
+    if info.mimetype.is_none() {
+        info.mimetype = cached_image_mime_type(client, url).await;
+    }
+    info
+}
+
+async fn cached_image_mime_type(client: &Client, url: &OwnedMxcUri) -> Option<String> {
+    let request = MediaRequestParameters {
+        source: MediaSource::Plain(url.clone()),
+        format: MediaFormat::File,
+    };
+    let bytes = client
+        .media_store()
+        .lock()
+        .await
+        .ok()?
+        .get_media_content(&request)
+        .await
+        .ok()??;
+    let format = image::guess_format(&bytes).ok()?;
+    Some(format.to_mime_type().to_owned())
+}
+
 fn enabled_room_packs(emote_rooms: &Value) -> Vec<(String, String)> {
     let Some(rooms) = emote_rooms.get("rooms").and_then(Value::as_object) else {
         return Vec::new();
@@ -798,6 +830,8 @@ mod live_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::testing::homeserver::{ROOM_ID, Requests, Route, routed_client};
+    use matrix_sdk_base::media::store::IgnoreMediaRetentionPolicy;
 
     fn origin() -> PackOrigin {
         PackOrigin {
@@ -1330,6 +1364,129 @@ mod tests {
                 (ImagePackSource::Global, "dogs", true),
             ]
         );
+    }
+
+    const STICKER_URL: &str = "mxc://localhost/wave";
+
+    /// The event [`sticker_info`] leads to, as raw JSON.
+    async fn sticker_event(client: &Client, image: &ImagePackImageData) -> Value {
+        let url = OwnedMxcUri::from(image.url.clone());
+        let info = sticker_info(client, image, &url).await;
+        let content = StickerEventContent::new(image_body(image), info, url);
+        serde_json::to_value(content).unwrap_or_else(|error| panic!("serializing failed: {error}"))
+    }
+
+    /// A homeserver that has the sticker's file but would hang on serving it.
+    async fn client_hanging_on_sticker() -> (Client, Requests) {
+        routed_client(ROOM_ID, |line| {
+            line.contains("/media/download/").then(|| Route {
+                status: "200 OK",
+                body: "GIF89a".to_owned(),
+                delay: Duration::from_secs(3600),
+            })
+        })
+        .await
+    }
+
+    async fn cache_sticker_file(client: &Client, file: &[u8]) {
+        let request = MediaRequestParameters {
+            source: MediaSource::Plain(OwnedMxcUri::from(STICKER_URL)),
+            format: MediaFormat::File,
+        };
+        let stored = match client.media_store().lock().await {
+            Ok(store) => {
+                store
+                    .add_media_content(&request, file.to_vec(), IgnoreMediaRetentionPolicy::No)
+                    .await
+            }
+            Err(error) => panic!("locking the media store failed: {error}"),
+        };
+        if let Err(error) = stored {
+            panic!("caching the sticker failed: {error}");
+        }
+    }
+
+    fn assert_not_downloaded(requests: &Requests) {
+        assert!(
+            !requests
+                .beyond_sync()
+                .iter()
+                .any(|line| line.contains("/media/download/")),
+            "sending the sticker asked the homeserver for its file"
+        );
+    }
+
+    fn undescribed_sticker() -> ImagePackImageData {
+        ImagePackImageData {
+            mime_type: None,
+            ..image("wave", STICKER_URL)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sticker_takes_its_mimetype_from_the_pack() {
+        let (client, requests) = client_hanging_on_sticker().await;
+        cache_sticker_file(&client, b"GIF89a").await;
+
+        let event = sticker_event(&client, &image("wave", STICKER_URL)).await;
+
+        assert_eq!(event["info"]["mimetype"], "image/png");
+        assert_not_downloaded(&requests);
+    }
+
+    #[tokio::test]
+    async fn an_undescribed_sticker_gets_the_mimetype_of_its_cached_file() {
+        let (client, requests) = client_hanging_on_sticker().await;
+        cache_sticker_file(&client, b"GIF89a").await;
+
+        let event = sticker_event(&client, &undescribed_sticker()).await;
+
+        assert_eq!(event["info"]["mimetype"], "image/gif");
+        assert_not_downloaded(&requests);
+    }
+
+    #[tokio::test]
+    async fn an_undescribed_sticker_that_is_not_cached_goes_out_at_once_without_a_mimetype() {
+        let (client, requests) = client_hanging_on_sticker().await;
+
+        let event = sticker_event(&client, &undescribed_sticker()).await;
+
+        assert_eq!(event["url"], STICKER_URL);
+        assert!(event["info"].get("mimetype").is_none());
+        assert_not_downloaded(&requests);
+    }
+
+    #[tokio::test]
+    async fn a_sticker_of_an_unknown_type_is_still_sent() {
+        let (client, _) = client_hanging_on_sticker().await;
+        cache_sticker_file(&client, b"not an image").await;
+
+        let event = sticker_event(&client, &undescribed_sticker()).await;
+
+        assert_eq!(event["url"], STICKER_URL);
+        assert!(event["info"].get("mimetype").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_uploaded_image_without_a_type_is_saved_as_what_it_was_uploaded_as() {
+        let (client, requests) = routed_client(ROOM_ID, |line| {
+            line.contains(USER_EMOTES).then(|| Route::ok(json!({})))
+        })
+        .await;
+        let untyped = ImagePackImageData {
+            mime_type: None,
+            ..image("wave", "")
+        };
+
+        let uploaded = upload_image_to_user_pack_with(&client, untyped, vec![1], None).await;
+
+        if let Err(error) = uploaded {
+            panic!("uploading failed: {}", error.message);
+        }
+        let Some(pack) = requests.json_body(USER_EMOTES) else {
+            panic!("the pack was not saved");
+        };
+        assert_eq!(pack["images"]["wave"]["info"]["mimetype"], "image/png");
     }
 
     #[tokio::test]

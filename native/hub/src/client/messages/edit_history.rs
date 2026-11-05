@@ -2,7 +2,7 @@
 //! edit of it, read from the homeserver's relations API and decrypted where
 //! needed.
 
-use super::html::sanitized_message_html;
+use super::html::{is_plain_text_html, sanitized_message_html};
 use crate::client::rooms::lookup::known_room;
 use crate::client::session::lifecycle::current_client;
 use crate::client::timeline::projection::html_formatted_body;
@@ -263,7 +263,8 @@ fn version(
         body: body.to_owned(),
         formatted_body: formatted
             .and_then(html_formatted_body)
-            .map(|html| sanitized_message_html(&html, reply_fallback)),
+            .map(|html| sanitized_message_html(&html, reply_fallback))
+            .filter(|html| !is_plain_text_html(html, body)),
         is_unable_to_decrypt: false,
         is_current: false,
     }

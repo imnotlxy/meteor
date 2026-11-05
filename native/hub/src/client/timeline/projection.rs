@@ -8,7 +8,7 @@ use crate::client::{
         MediaPreviewHints, VisualMedia, custom_formatted_body, duration_millis_u32,
         media_source_json, room_preview_from_msgtype, sticker_preview, visual_media,
     },
-    messages::html::displayed_formatted_body,
+    messages::html::{displayed_formatted_body, is_plain_text_html},
     messages::poll_outcomes::{ResolvedPoll, resolve_poll},
     messages::reaction_shortcodes::reaction_group_shortcode,
     messages::redactions::chat_redaction,
@@ -188,7 +188,11 @@ pub(in crate::client) fn timeline_item_to_chat_message(
             (String::new(), None, None, None, None, false)
         };
 
-    let formatted_body = formatted_body.map(|html| displayed_formatted_body(event, html));
+    // Judged on the HTML as shown: the SDK's sanitizing alone leaves the source
+    // of a `<script>`, which would pass for plain text.
+    let formatted_body = formatted_body
+        .map(|html| displayed_formatted_body(event, html))
+        .filter(|html| !(is_edited && is_plain_text_html(html, &body)));
     let body = spoiler_safe_body(&body, formatted_body.as_deref());
     let media_spoiler = content
         .as_message()

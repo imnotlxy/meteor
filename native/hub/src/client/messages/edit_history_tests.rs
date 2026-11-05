@@ -2,6 +2,7 @@ use super::edit_history::{edit_history, history_of};
 use crate::client::testing::homeserver::{
     OWN_USER_ID, ROOM_ID, Requests, Route, routed_client_with_room,
 };
+use crate::client::timeline::track_live_timeline_for_test;
 use crate::dto::{MessageEditHistoryData, MessageVersionData};
 use crate::error::HubResult;
 use matrix_sdk::{
@@ -63,6 +64,15 @@ fn encrypted_edit(event_id: &str, sender: &str, timestamp: u64) -> Value {
 /// A homeserver that serves [original] on `/event` and the relation `pages`
 /// on `/relations`, each page but the last pointing at the next by index.
 async fn room_with(original: Value, pages: Vec<Vec<Value>>) -> (Room, Requests) {
+    room_showing(original, Vec::new(), pages).await
+}
+
+/// [room_with], with `timeline` already synced into the room.
+async fn room_showing(
+    original: Value,
+    timeline: Vec<Value>,
+    pages: Vec<Vec<Value>>,
+) -> (Room, Requests) {
     let routes = move |line: &str| {
         if line.starts_with("GET") && line.contains("/event/") {
             return Some(Route::ok(original.clone()));
@@ -83,7 +93,7 @@ async fn room_with(original: Value, pages: Vec<Vec<Value>>) -> (Room, Requests) 
         Some(Route::ok(body))
     };
     let (client, requests) =
-        routed_client_with_room(Vec::new(), Vec::new(), Vec::new(), routes).await;
+        routed_client_with_room(timeline, Vec::new(), Vec::new(), routes).await;
     match RoomId::parse(ROOM_ID)
         .ok()
         .and_then(|room_id| client.get_room(&room_id))
@@ -449,5 +459,65 @@ fn plaintext_edits_of_an_encrypted_original_are_ignored() -> HubResult<()> {
 
     assert_eq!(bodies(&history), ["mine", "first"]);
     assert_eq!(current_ids(&history), ["$encrypted"]);
+    Ok(())
+}
+
+fn edit_with_html(event_id: &str, body: &str, html: &str, timestamp: u64) -> Value {
+    let mut event = edit(event_id, OWN_USER_ID, body, timestamp);
+    event["content"]["m.new_content"]["format"] = json!("org.matrix.custom.html");
+    event["content"]["m.new_content"]["formatted_body"] = json!(html);
+    event
+}
+
+/// What the timeline shows for the edited [ORIGINAL_ID], next to the newest
+/// version in its edit history, for an edit with the given body and HTML.
+async fn shown_html(body: &str, html: &str) -> HubResult<(Option<String>, Option<String>)> {
+    let original = original(json!({ "msgtype": "m.text", "body": "old" }));
+    let edit = edit_with_html("$edit", body, html, 2_000);
+    let events = vec![original.clone(), edit.clone()];
+    let (room, _) = room_showing(original, events, vec![vec![edit]]).await;
+
+    let room_timeline = track_live_timeline_for_test(&room).await;
+    room_timeline.flush_projection().await;
+    let messages = room_timeline.messages.read().await;
+    let Some(message) = messages
+        .iter()
+        .find(|message| message.event_id.as_deref() == Some(ORIGINAL_ID))
+    else {
+        panic!("the message should be projected");
+    };
+    assert!(message.is_edited);
+
+    let history = history(&room).await?;
+    Ok((
+        message.formatted_body.clone(),
+        history.versions[0].formatted_body.clone(),
+    ))
+}
+
+#[tokio::test]
+async fn a_plain_edit_reads_as_plain_text_in_the_timeline_and_the_history() -> HubResult<()> {
+    let (timeline, history) = shown_html("a  < b", "a  &lt; b").await?;
+
+    assert_eq!(timeline, None);
+    assert_eq!(history, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_formatted_edit_keeps_its_html_in_the_timeline_and_the_history() -> HubResult<()> {
+    let (timeline, history) = shown_html("bold", "<b>bold</b>").await?;
+
+    assert_eq!(timeline.as_deref(), Some("<b>bold</b>"));
+    assert_eq!(history.as_deref(), Some("<b>bold</b>"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_source_of_a_script_does_not_pass_for_a_plain_edit() -> HubResult<()> {
+    let (timeline, history) = shown_html("alert(1)", "<script>alert(1)</script>").await?;
+
+    assert_eq!(timeline.as_deref(), Some(""));
+    assert_eq!(history.as_deref(), Some(""));
     Ok(())
 }

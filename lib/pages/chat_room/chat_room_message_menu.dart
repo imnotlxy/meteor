@@ -73,6 +73,8 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
           body: message.body.trim().isEmpty ? null : message.body.trim(),
           width: message.imageWidth,
           height: message.imageHeight,
+          mimeType: message.imageMimeType,
+          size: message.imageSize,
           isEmoticon: false,
         ),
         roomId: roomId,
