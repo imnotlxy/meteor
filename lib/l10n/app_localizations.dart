@@ -4005,6 +4005,54 @@ abstract class AppLocalizations {
   /// **'Backup enabled'**
   String get encryptionBackupEnabled;
 
+  /// No description provided for @encryptionBackupMissingKey.
+  ///
+  /// In en, this message translates to:
+  /// **'This device doesn\'t have the backup key yet'**
+  String get encryptionBackupMissingKey;
+
+  /// No description provided for @encryptionBackupMissingKeyDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Your account already has a key backup. A verified device that is online shares the key automatically, or you can enter your recovery key below.'**
+  String get encryptionBackupMissingKeyDescription;
+
+  /// No description provided for @encryptionBackupMissingKeyUnverifiedDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Your account already has a key backup. Verify this device with another device, or enter your recovery key below.'**
+  String get encryptionBackupMissingKeyUnverifiedDescription;
+
+  /// No description provided for @encryptionBackupStateUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t check your key backup. Refresh to try again.'**
+  String get encryptionBackupStateUnknown;
+
+  /// No description provided for @encryptionRestoreBackup.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore'**
+  String get encryptionRestoreBackup;
+
+  /// No description provided for @encryptionRestoreBackupWithRecoveryKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore with recovery key'**
+  String get encryptionRestoreBackupWithRecoveryKey;
+
+  /// No description provided for @encryptionRestoreBackupWithRecoveryKeyDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the recovery key of your backup. If it\'s lost, you can start over under Danger zone.'**
+  String get encryptionRestoreBackupWithRecoveryKeyDescription;
+
+  /// No description provided for @encryptionRestoreSecretsWithRecoveryKeyDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'This device is missing some of your account\'s encryption keys. Enter your recovery key to restore them.'**
+  String get encryptionRestoreSecretsWithRecoveryKeyDescription;
+
   /// No description provided for @encryptionDeviceVerified.
   ///
   /// In en, this message translates to:

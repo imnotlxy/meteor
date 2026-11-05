@@ -9,6 +9,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/recovery_key_dialog_content.dart';
 
 /// Shows the encryption status, manages key backup and lets the user verify
@@ -40,6 +41,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
   bool _isRecovering = false;
   bool _isEnablingBackup = false;
   bool _isResettingBackup = false;
+  String Function(AppLocalizations)? _recoveryError;
   String? _lastStatusError;
   DateTime? _lastStatusErrorAt;
 
@@ -78,6 +80,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
     final status = _status;
     final needsVerification =
         status?.ownDeviceStatus != OwnDeviceVerificationStatus.verified;
+    final recoveryKeyUse = status == null ? null : _recoveryKeyUse(status);
 
     return Scaffold(
       appBar: AppBar(
@@ -98,17 +101,21 @@ class _EncryptionPageState extends State<EncryptionPage> {
                 _StatusSection(status: status),
                 const Divider(),
                 _BackupSection(
+                  keyBackupState: status.keyBackupState,
                   recoveryState: status.recoveryState,
+                  needsVerification: needsVerification,
                   isEnabling: _isEnablingBackup,
                   isResetting: _isResettingBackup,
                   onEnable: _showEnableBackupDialog,
                   onReset: _showResetBackupDialog,
                 ),
-                if (needsVerification) ...[
+                if (recoveryKeyUse != null) ...[
                   const Divider(),
                   _RecoveryKeySection(
                     controller: _recoveryKeyController,
+                    use: recoveryKeyUse,
                     isLoading: _isRecovering,
+                    error: _recoveryError?.call(context.l10n),
                     onSubmit: _recoverWithKey,
                   ),
                 ],
@@ -128,6 +135,19 @@ class _EncryptionPageState extends State<EncryptionPage> {
               ],
             ),
     );
+  }
+
+  _RecoveryKeyUse? _recoveryKeyUse(VerificationStatus status) {
+    if (status.ownDeviceStatus != OwnDeviceVerificationStatus.verified) {
+      return _RecoveryKeyUse.verifyDevice;
+    }
+    if (status.keyBackupState == KeyBackupState.missingKey) {
+      return _RecoveryKeyUse.restoreBackup;
+    }
+    if (status.recoveryState == RecoveryState.incomplete) {
+      return _RecoveryKeyUse.restoreSecrets;
+    }
+    return null;
   }
 
   Future<void> _refresh() async {
@@ -163,16 +183,15 @@ class _EncryptionPageState extends State<EncryptionPage> {
   Future<void> _recoverWithKey() async {
     final recoveryKey = _recoveryKeyController.text.trim();
     if (recoveryKey.isEmpty) {
-      showErrorSnackBar(
-        context,
-        context.l10n.encryptionEnterRecoveryKey,
-        kind: ErrorVisibility.essential,
-      );
+      setState(() {
+        _recoveryError = (l10n) => l10n.encryptionEnterRecoveryKey;
+      });
       return;
     }
 
     setState(() {
       _isRecovering = true;
+      _recoveryError = null;
     });
     HubException? error;
     try {
@@ -183,24 +202,21 @@ class _EncryptionPageState extends State<EncryptionPage> {
     if (!mounted) return;
     setState(() {
       _isRecovering = false;
+      _recoveryError = switch (error) {
+        null => null,
+        HubException(code: HubErrorCode.invalid) => (
+          l10n,
+        ) => l10n.encryptionRecoveryKeyRejected,
+        final failure => (l10n) => hubErrorMessage(
+          l10n,
+          l10n.encryptionRecoveryFailed,
+          failure,
+        ),
+      };
     });
     if (error == null) {
       _recoveryKeyController.clear();
       _showSnackBar(context.l10n.encryptionRecoveryKeyAccepted);
-    } else if (error.code == HubErrorCode.invalid) {
-      showErrorSnackBar(
-        context,
-        context.l10n.encryptionRecoveryKeyRejected,
-        details: error.details,
-        kind: ErrorVisibility.essential,
-      );
-    } else {
-      showHubErrorSnackBar(
-        context,
-        context.l10n.encryptionRecoveryFailed,
-        error,
-        kind: ErrorVisibility.essential,
-      );
     }
     _refresh();
   }
@@ -403,26 +419,36 @@ class _EncryptionPageState extends State<EncryptionPage> {
   }
 }
 
+/// Whether the backup works says nothing about the recovery state: that one
+/// covers secret storage and every secret in it, of which the backup key is
+/// just one.
 class _BackupSection extends StatelessWidget {
+  final KeyBackupState keyBackupState;
   final RecoveryState recoveryState;
+  final bool needsVerification;
   final bool isEnabling;
   final bool isResetting;
   final VoidCallback onEnable;
   final VoidCallback onReset;
 
   const _BackupSection({
+    required this.keyBackupState,
     required this.recoveryState,
+    required this.needsVerification,
     required this.isEnabling,
     required this.isResetting,
     required this.onEnable,
     required this.onReset,
   });
 
+  /// A new recovery key only protects the secrets this device holds, so with
+  /// some missing it would leave them out of secret storage.
+  bool get _canResetKey =>
+      recoveryState == RecoveryState.enabled ||
+      recoveryState == RecoveryState.disabled;
+
   @override
   Widget build(BuildContext context) {
-    final backupEnabled = recoveryState == RecoveryState.enabled;
-    final isBusy = isEnabling || isResetting;
-    final colorScheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
 
     return Padding(
@@ -435,48 +461,146 @@ class _BackupSection extends StatelessWidget {
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 8),
-          Text(
-            backupEnabled
-                ? l10n.encryptionBackupEnabledDescription
-                : l10n.encryptionBackupDisabledDescription,
-          ),
-          const SizedBox(height: 12),
-          if (backupEnabled) ...[
-            Row(
-              children: [
-                Icon(Icons.check_circle, color: colorScheme.primary),
-                const SizedBox(width: 8),
-                Text(l10n.encryptionBackupEnabled),
-              ],
+          switch (keyBackupState) {
+            KeyBackupState.missingKey => _BackupMissingKey(
+              needsVerification: needsVerification,
             ),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: isBusy ? null : onReset,
-              style: FilledButton.styleFrom(
-                foregroundColor: colorScheme.onError,
-                backgroundColor: colorScheme.error,
-              ),
-              child: isResetting
-                  ? const SizedBox(
-                      height: 18,
-                      width: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Text(l10n.encryptionResetBackup),
+            KeyBackupState.unknown => InlineError(
+              l10n.encryptionBackupStateUnknown,
             ),
-          ] else
-            FilledButton(
-              onPressed: isBusy ? null : onEnable,
-              child: isEnabling
-                  ? const SizedBox(
-                      height: 18,
-                      width: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Text(l10n.encryptionEnableBackup),
+            KeyBackupState.active => _BackupEnabled(
+              canReset: _canResetKey,
+              isResetting: isResetting,
+              onReset: onReset,
             ),
+            KeyBackupState.notSetUp => _BackupNotSetUp(
+              isEnabling: isEnabling,
+              isBusy: isEnabling || isResetting,
+              onEnable: onEnable,
+            ),
+          },
         ],
       ),
+    );
+  }
+}
+
+/// The server holds a backup, so this device must get its key instead of
+/// creating another backup, which the server would refuse.
+class _BackupMissingKey extends StatelessWidget {
+  final bool needsVerification;
+
+  const _BackupMissingKey({required this.needsVerification});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          needsVerification
+              ? l10n.encryptionBackupMissingKeyUnverifiedDescription
+              : l10n.encryptionBackupMissingKeyDescription,
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Icon(
+              Icons.key_off_outlined,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Text(l10n.encryptionBackupMissingKey)),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _BackupEnabled extends StatelessWidget {
+  final bool canReset;
+  final bool isResetting;
+  final VoidCallback onReset;
+
+  const _BackupEnabled({
+    required this.canReset,
+    required this.isResetting,
+    required this.onReset,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(l10n.encryptionBackupEnabledDescription),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Icon(Icons.check_circle, color: colorScheme.primary),
+            const SizedBox(width: 8),
+            Text(l10n.encryptionBackupEnabled),
+          ],
+        ),
+        if (canReset) ...[
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: isResetting ? null : onReset,
+            style: FilledButton.styleFrom(
+              foregroundColor: colorScheme.onError,
+              backgroundColor: colorScheme.error,
+            ),
+            child: isResetting
+                ? const SizedBox(
+                    height: 18,
+                    width: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(l10n.encryptionResetBackup),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _BackupNotSetUp extends StatelessWidget {
+  final bool isEnabling;
+  final bool isBusy;
+  final VoidCallback onEnable;
+
+  const _BackupNotSetUp({
+    required this.isEnabling,
+    required this.isBusy,
+    required this.onEnable,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(l10n.encryptionBackupDisabledDescription),
+        const SizedBox(height: 12),
+        FilledButton(
+          onPressed: isBusy ? null : onEnable,
+          child: isEnabling
+              ? const SizedBox(
+                  height: 18,
+                  width: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Text(l10n.encryptionEnableBackup),
+        ),
+      ],
     );
   }
 }
@@ -521,31 +645,48 @@ class _StatusSection extends StatelessWidget {
   }
 }
 
+/// What entering the recovery key would do for this device.
+enum _RecoveryKeyUse { verifyDevice, restoreBackup, restoreSecrets }
+
 class _RecoveryKeySection extends StatelessWidget {
   final TextEditingController controller;
+  final _RecoveryKeyUse use;
   final bool isLoading;
+  final String? error;
   final VoidCallback onSubmit;
 
   const _RecoveryKeySection({
     required this.controller,
+    required this.use,
     required this.isLoading,
+    required this.error,
     required this.onSubmit,
   });
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final failure = error;
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            l10n.encryptionVerifyWithRecoveryKey,
+            use == _RecoveryKeyUse.verifyDevice
+                ? l10n.encryptionVerifyWithRecoveryKey
+                : l10n.encryptionRestoreBackupWithRecoveryKey,
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 8),
-          Text(l10n.encryptionVerifyWithRecoveryKeyDescription),
+          Text(switch (use) {
+            _RecoveryKeyUse.verifyDevice =>
+              l10n.encryptionVerifyWithRecoveryKeyDescription,
+            _RecoveryKeyUse.restoreBackup =>
+              l10n.encryptionRestoreBackupWithRecoveryKeyDescription,
+            _RecoveryKeyUse.restoreSecrets =>
+              l10n.encryptionRestoreSecretsWithRecoveryKeyDescription,
+          }),
           const SizedBox(height: 12),
           TextField(
             controller: controller,
@@ -554,6 +695,10 @@ class _RecoveryKeySection extends StatelessWidget {
             obscureText: true,
             maxLines: 1,
           ),
+          if (failure != null) ...[
+            const SizedBox(height: 12),
+            Semantics(liveRegion: true, child: InlineError(failure)),
+          ],
           const SizedBox(height: 12),
           FilledButton(
             onPressed: isLoading ? null : onSubmit,
@@ -563,7 +708,11 @@ class _RecoveryKeySection extends StatelessWidget {
                     width: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : Text(l10n.encryptionVerify),
+                : Text(
+                    use == _RecoveryKeyUse.verifyDevice
+                        ? l10n.encryptionVerify
+                        : l10n.encryptionRestoreBackup,
+                  ),
           ),
         ],
       ),

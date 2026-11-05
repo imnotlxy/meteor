@@ -686,7 +686,7 @@ impl VerificationEvent {
     }
 }
 
-async fn send_wake_up(client: &Client) -> Result<(), matrix_sdk::Error> {
+pub(super) async fn send_wake_up(client: &Client) -> Result<(), matrix_sdk::Error> {
     let (Some(user_id), Some(device_id)) = (client.user_id(), client.device_id()) else {
         return Ok(());
     };

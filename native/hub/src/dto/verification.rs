@@ -6,6 +6,7 @@ use serde::Serialize;
 pub struct VerificationStatusResponse {
     pub own_device_status: OwnDeviceVerificationStatusData,
     pub recovery_state: RecoveryStateData,
+    pub key_backup_state: KeyBackupStateData,
     pub devices: Vec<VerificationDeviceData>,
     pub flows: Vec<VerificationFlowData>,
     pub error: Option<String>,
@@ -26,6 +27,20 @@ pub enum RecoveryStateData {
     Enabled,
     Disabled,
     Incomplete,
+}
+
+/// Mirrored by `KeyBackupState` in `lib/models/verification.dart`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyBackupStateData {
+    /// The server could not be asked whether a backup exists.
+    Unknown,
+    /// This device holds the backup key and uploads to the backup.
+    Active,
+    /// The server holds a backup that this device has no key for.
+    MissingKey,
+    /// The server holds no backup.
+    NotSetUp,
 }
 
 #[derive(Serialize)]

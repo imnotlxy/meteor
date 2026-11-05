@@ -1057,7 +1057,7 @@ pub(super) fn dispatch<'a>(
 
         "verification_status" => {
             Box::pin(
-                async move { CommandOutput::json(&client::current_verification_status().await) },
+                async move { CommandOutput::json(&client::refreshed_verification_status().await) },
             )
         }
         "user_verification_status" => Box::pin(async move {

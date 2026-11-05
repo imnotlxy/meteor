@@ -111,6 +111,7 @@ void main() {
     final status = VerificationStatus.fromJson({
       'ownDeviceStatus': 'verified',
       'recoveryState': 'enabled',
+      'keyBackupState': 'active',
       'devices': <Object?>[],
       'flows': [
         {

@@ -5,7 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/pages/encryption_page.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/widgets/inline_error.dart';
 
 import '../support/fake_native.dart';
 
@@ -16,6 +18,7 @@ class _FakeNative extends FakeNative {
           'verification_status': {
             'ownDeviceStatus': 'verified',
             'recoveryState': 'disabled',
+            'keyBackupState': 'notSetUp',
             'devices': <Object>[],
             'flows': <Object>[],
           },
@@ -54,6 +57,167 @@ void main() {
     MeteorNative.instanceForTesting = native;
   });
   tearDown(() => MeteorNative.instanceForTesting = null);
+
+  Future<void> showPage(WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        locale: Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: EncryptionPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  void reportStatus({
+    required String keyBackupState,
+    String recoveryState = 'incomplete',
+    String ownDeviceStatus = 'verified',
+  }) {
+    native.responses['verification_status'] = {
+      'ownDeviceStatus': ownDeviceStatus,
+      'recoveryState': recoveryState,
+      'keyBackupState': keyBackupState,
+      'devices': <Object>[],
+      'flows': <Object>[],
+    };
+  }
+
+  testWidgets('a backup on the server is restored, never created again', (
+    tester,
+  ) async {
+    reportStatus(keyBackupState: 'missingKey');
+    await showPage(tester);
+
+    expect(find.text("This device doesn't have the backup key yet"), findsOne);
+    expect(find.text('Restore with recovery key'), findsOneWidget);
+    expect(find.text('Enable backup'), findsNothing);
+    expect(find.text('Reset backup'), findsNothing);
+  });
+
+  testWidgets('an unverified device is told to verify for the backup key', (
+    tester,
+  ) async {
+    reportStatus(keyBackupState: 'missingKey', ownDeviceStatus: 'unverified');
+    await showPage(tester);
+
+    expect(find.text('Verify with recovery key'), findsOneWidget);
+    expect(find.text('Restore with recovery key'), findsNothing);
+    expect(find.text('Enable backup'), findsNothing);
+  });
+
+  testWidgets('an unknown backup offers nothing that could replace it', (
+    tester,
+  ) async {
+    reportStatus(keyBackupState: 'unknown');
+    await showPage(tester);
+
+    expect(find.byType(InlineError), findsOneWidget);
+    expect(find.text('Enable backup'), findsNothing);
+    expect(find.text('Reset backup'), findsNothing);
+  });
+
+  testWidgets('an active backup with a recovery key can be reset', (
+    tester,
+  ) async {
+    reportStatus(keyBackupState: 'active', recoveryState: 'enabled');
+    await showPage(tester);
+
+    expect(find.text('Backup enabled'), findsOneWidget);
+    expect(find.text('Reset backup'), findsOneWidget);
+    expect(find.text('Restore with recovery key'), findsNothing);
+  });
+
+  const missingSecrets =
+      "This device is missing some of your account's encryption keys. "
+      'Enter your recovery key to restore them.';
+
+  testWidgets('an active backup without secret storage stays active', (
+    tester,
+  ) async {
+    reportStatus(keyBackupState: 'active', recoveryState: 'disabled');
+    await showPage(tester);
+
+    expect(find.text('Backup enabled'), findsOneWidget);
+    expect(find.text('Reset backup'), findsOneWidget);
+    expect(find.text('Enable backup'), findsNothing);
+    expect(find.text('Restore with recovery key'), findsNothing);
+  });
+
+  testWidgets('missing secrets are not blamed on an active backup', (
+    tester,
+  ) async {
+    reportStatus(keyBackupState: 'active', recoveryState: 'incomplete');
+    await showPage(tester);
+
+    expect(find.text('Backup enabled'), findsOneWidget);
+    expect(
+      find.text("This device doesn't have the backup key yet"),
+      findsNothing,
+    );
+    expect(find.text(missingSecrets), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Restore'), findsOneWidget);
+    expect(find.text('Reset backup'), findsNothing);
+    expect(find.text('Enable backup'), findsNothing);
+  });
+
+  testWidgets('an active backup does not wait for the recovery state', (
+    tester,
+  ) async {
+    reportStatus(keyBackupState: 'active', recoveryState: 'unknown');
+    await showPage(tester);
+
+    expect(find.text('Backup enabled'), findsOneWidget);
+    expect(find.text('Reset backup'), findsNothing);
+    expect(find.text('Enable backup'), findsNothing);
+    expect(find.text('Restore with recovery key'), findsNothing);
+  });
+
+  testWidgets('missing secrets can be restored without any backup', (
+    tester,
+  ) async {
+    reportStatus(keyBackupState: 'notSetUp', recoveryState: 'incomplete');
+    await showPage(tester);
+
+    expect(find.text('Enable backup'), findsWidgets);
+    expect(find.text(missingSecrets), findsOneWidget);
+  });
+
+  testWidgets('a rejected recovery key is explained next to its field', (
+    tester,
+  ) async {
+    reportStatus(keyBackupState: 'missingKey');
+    native.responses['recover_with_key'] = (_) =>
+        throw const HubException('rejected', code: HubErrorCode.invalid);
+    await showPage(tester);
+
+    await tester.enterText(find.byType(TextField), 'wrong key');
+    await tester.tap(find.widgetWithText(FilledButton, 'Restore'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: find.byType(InlineError),
+        matching: find.text('Recovery key was not accepted'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('an empty recovery key is explained next to its field', (
+    tester,
+  ) async {
+    reportStatus(keyBackupState: 'missingKey');
+    await showPage(tester);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Restore'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(InlineError), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+  });
 
   testWidgets('the new recovery key stays up until the user says it is saved', (
     tester,

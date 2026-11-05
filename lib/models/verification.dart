@@ -5,6 +5,7 @@ import 'package:meteor/models/json.dart';
 class VerificationStatus {
   final OwnDeviceVerificationStatus ownDeviceStatus;
   final RecoveryState recoveryState;
+  final KeyBackupState keyBackupState;
   final List<VerificationDevice> devices;
   final List<VerificationFlow> flows;
   final String? error;
@@ -12,6 +13,7 @@ class VerificationStatus {
   const VerificationStatus({
     required this.ownDeviceStatus,
     required this.recoveryState,
+    required this.keyBackupState,
     required this.devices,
     this.flows = const [],
     this.error,
@@ -27,6 +29,10 @@ class VerificationStatus {
         RecoveryState.values,
         json.string('recoveryState'),
       ),
+      keyBackupState: enumFromJson(
+        KeyBackupState.values,
+        json.string('keyBackupState'),
+      ),
       devices: json.list('devices', VerificationDevice.fromJson),
       flows: json.list('flows', VerificationFlow.fromJson),
       error: json.stringOrNull('error'),
@@ -37,6 +43,11 @@ class VerificationStatus {
 enum OwnDeviceVerificationStatus { unknown, verified, unverified }
 
 enum RecoveryState { unknown, enabled, disabled, incomplete }
+
+/// Whether this device can use the account's key backup. [missingKey] means
+/// the server holds a backup this device has no key for, so creating one
+/// would fail; [unknown] means the server could not be asked.
+enum KeyBackupState { unknown, active, missingKey, notSetUp }
 
 class VerificationDevice {
   final String deviceId;

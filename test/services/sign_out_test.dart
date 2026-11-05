@@ -137,6 +137,7 @@ void main() {
       native.responses['verification_status'] = {
         'ownDeviceStatus': 'verified',
         'recoveryState': 'enabled',
+        'keyBackupState': 'active',
         'devices': <Object>[],
         'flows': <Object>[],
       };

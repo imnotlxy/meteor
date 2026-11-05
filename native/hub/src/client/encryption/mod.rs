@@ -4,5 +4,6 @@ pub(super) mod identity_reset;
 pub(super) mod identity_warnings;
 #[cfg(test)]
 pub(super) mod identity_warnings_tests;
+pub(super) mod key_backup;
 pub(super) mod verification;
 pub(super) mod verification_sync;

@@ -7,6 +7,7 @@ use crate::client::{
         clear_presence_state, spawn_own_presence_heartbeat, spawn_presence_batch_worker,
     },
     encryption::identity_warnings::spawn_identity_changes_listener,
+    encryption::key_backup::spawn_key_backup_listener,
     encryption::verification::{
         clear_verification_state, register_verification_handlers, spawn_recovery_state_listener,
     },
@@ -2275,6 +2276,7 @@ async fn run_session(
     spawn_send_queue_resumer(client.clone(), session, left_elsewhere.clone(), tasks);
     // Subscribed before the first sync request so a token revoked while the
     // app was closed cannot be reported before anyone listens.
+    spawn_key_backup_listener(client.clone(), tasks);
     spawn_session_invalidation_listener(client.clone(), dir, tasks);
     start_sync_service(client.clone(), left_elsewhere, tasks).await?;
 
@@ -2382,6 +2384,15 @@ pub fn current_session() -> u64 {
 #[cfg(test)]
 pub(in crate::client) fn replace_session_for_tests() {
     registry::renumber_for_tests();
+}
+
+/// Ends the running session as quitting the app does, leaving its stores on
+/// disk for [`try_restore_session`].
+#[cfg(test)]
+pub(in crate::client) async fn stop_session_for_tests() {
+    let _switch = SESSION_SWITCH.lock().await;
+    leave_running_account(&registry::current()).await;
+    clear_per_account_state(None, None).await;
 }
 
 /// Tests that install a main session share the registry's current session.

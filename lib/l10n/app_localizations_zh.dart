@@ -2451,6 +2451,37 @@ class AppLocalizationsZh extends AppLocalizations {
   String get encryptionBackupEnabled => 'Backup enabled';
 
   @override
+  String get encryptionBackupMissingKey =>
+      'This device doesn\'t have the backup key yet';
+
+  @override
+  String get encryptionBackupMissingKeyDescription =>
+      'Your account already has a key backup. A verified device that is online shares the key automatically, or you can enter your recovery key below.';
+
+  @override
+  String get encryptionBackupMissingKeyUnverifiedDescription =>
+      'Your account already has a key backup. Verify this device with another device, or enter your recovery key below.';
+
+  @override
+  String get encryptionBackupStateUnknown =>
+      'Couldn\'t check your key backup. Refresh to try again.';
+
+  @override
+  String get encryptionRestoreBackup => 'Restore';
+
+  @override
+  String get encryptionRestoreBackupWithRecoveryKey =>
+      'Restore with recovery key';
+
+  @override
+  String get encryptionRestoreBackupWithRecoveryKeyDescription =>
+      'Enter the recovery key of your backup. If it\'s lost, you can start over under Danger zone.';
+
+  @override
+  String get encryptionRestoreSecretsWithRecoveryKeyDescription =>
+      'This device is missing some of your account\'s encryption keys. Enter your recovery key to restore them.';
+
+  @override
   String get encryptionDeviceVerified => 'This device is verified';
 
   @override
@@ -8111,6 +8142,34 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get encryptionBackupEnabled => '密钥备份已启用';
+
+  @override
+  String get encryptionBackupMissingKey => '此设备还没有备份密钥';
+
+  @override
+  String get encryptionBackupMissingKeyDescription =>
+      '你的账号已有密钥备份。在线的已验证设备会自动共享密钥，你也可以在下方输入恢复密钥。';
+
+  @override
+  String get encryptionBackupMissingKeyUnverifiedDescription =>
+      '你的账号已有密钥备份。请用其他设备验证此设备，或在下方输入恢复密钥。';
+
+  @override
+  String get encryptionBackupStateUnknown => '无法检查密钥备份。请刷新重试。';
+
+  @override
+  String get encryptionRestoreBackup => '恢复';
+
+  @override
+  String get encryptionRestoreBackupWithRecoveryKey => '使用恢复密钥恢复';
+
+  @override
+  String get encryptionRestoreBackupWithRecoveryKeyDescription =>
+      '输入备份的恢复密钥。如果已经丢失，可以在“危险操作”中重新开始。';
+
+  @override
+  String get encryptionRestoreSecretsWithRecoveryKeyDescription =>
+      '此设备缺少账号的部分加密密钥。请输入恢复密钥来补全。';
 
   @override
   String get encryptionDeviceVerified => '此设备已验证';

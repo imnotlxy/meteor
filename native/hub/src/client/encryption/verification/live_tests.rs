@@ -114,18 +114,18 @@ pub(in crate::client) async fn register(homeserver: &str, username: &str) -> Own
 }
 
 #[derive(Clone)]
-struct PeerBehaviour {
+pub(super) struct PeerBehaviour {
     accepts_requests: bool,
     starts_sas: bool,
 }
 
-const ELEMENT_X: PeerBehaviour = PeerBehaviour {
+pub(super) const ELEMENT_X: PeerBehaviour = PeerBehaviour {
     accepts_requests: true,
     starts_sas: true,
 };
 
 #[derive(Clone, Debug, PartialEq)]
-enum PeerOutcome {
+pub(super) enum PeerOutcome {
     Done,
     Cancelled(CancelCode),
 }
@@ -138,14 +138,15 @@ struct PeerLog {
     outcomes: Vec<(String, PeerOutcome)>,
 }
 
-struct Peer {
-    client: Client,
+pub(super) struct Peer {
+    pub(super) client: Client,
     log: Arc<watch::Sender<PeerLog>>,
     behaviour: PeerBehaviour,
+    sync: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 impl Peer {
-    async fn login(
+    pub(super) async fn login(
         homeserver: &str,
         user_id: &UserId,
         device_id: &str,
@@ -179,14 +180,35 @@ impl Peer {
 
         let log = Arc::new(watch::Sender::new(PeerLog::default()));
         Self::handle_requests(&client, &log, behaviour.clone());
-        let sync_client = client.clone();
-        tokio::spawn(async move {
-            let _ = sync_client.sync(SyncSettings::default()).await;
-        });
-        Peer {
+        let peer = Peer {
             client,
             log,
             behaviour,
+            sync: std::sync::Mutex::new(None),
+        };
+        peer.start_syncing();
+        peer
+    }
+
+    fn sync_slot(&self) -> std::sync::MutexGuard<'_, Option<tokio::task::AbortHandle>> {
+        match self.sync.lock() {
+            Ok(slot) => slot,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    pub(super) fn start_syncing(&self) {
+        let client = self.client.clone();
+        let task = tokio::spawn(async move {
+            let _ = client.sync(SyncSettings::default()).await;
+        });
+        *self.sync_slot() = Some(task.abort_handle());
+    }
+
+    /// As when the device goes offline: what is sent to it waits on the server.
+    pub(super) fn stop_syncing(&self) {
+        if let Some(sync) = self.sync_slot().take() {
+            sync.abort();
         }
     }
 
@@ -247,7 +269,7 @@ impl Peer {
     }
 
     /// The SDK ignores requests from devices it has not downloaded yet.
-    async fn wait_for_device(
+    pub(super) async fn wait_for_device(
         &self,
         user_id: &UserId,
         device_id: &str,
@@ -418,7 +440,7 @@ pub(in crate::client) async fn meteor_client() -> Arc<Client> {
     }
 }
 
-async fn wait_for_device_on_meteor(user_id: &UserId, device_id: &str) {
+pub(super) async fn wait_for_device_on_meteor(user_id: &UserId, device_id: &str) {
     let client = meteor_client().await;
     within("the peer's device on Meteor", async {
         loop {
@@ -477,7 +499,7 @@ async fn wait_for_meteor_flow(
 }
 
 /// Compares the emoji, confirms them, and checks both sides finish.
-async fn meteor_completes(peer: &Peer, user_id: &UserId, flow_id: &str) {
+pub(super) async fn meteor_completes(peer: &Peer, user_id: &UserId, flow_id: &str) {
     let flow = wait_for_meteor_flow(flow_id, VerificationFlowStateData::ReadyToCompare).await;
     assert_eq!(flow.emojis.len(), 7);
     if let Err(error) = confirm_sas_verification(user_id.to_string(), flow_id.to_owned()).await {
@@ -490,7 +512,7 @@ async fn meteor_completes(peer: &Peer, user_id: &UserId, flow_id: &str) {
 }
 
 /// One account, a peer device and a Meteor device, both knowing each other.
-async fn self_verification_setup(
+pub(super) async fn self_verification_setup(
     peer_device: &str,
     meteor_device: &str,
     behaviour: PeerBehaviour,

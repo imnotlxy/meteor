@@ -20,6 +20,7 @@ use matrix_sdk::{
     ruma::UserId,
 };
 
+use crate::client::encryption::key_backup::{key_backup_state, refresh_key_backup};
 use crate::client::{
     encryption::identity_warnings::stored_identity_status,
     rooms::list::push_room_list_update_for_client,
@@ -27,8 +28,9 @@ use crate::client::{
     timeline::{retry_active_timeline_decryption, spawn_active_timeline_decryption_retry},
 };
 use crate::dto::{
-    OwnDeviceVerificationStatusData, RecoveryStateData, UserVerificationStatusData,
-    UserVerificationStatusResponse, VerificationDeviceData, VerificationStatusResponse,
+    KeyBackupStateData, OwnDeviceVerificationStatusData, RecoveryStateData,
+    UserVerificationStatusData, UserVerificationStatusResponse, VerificationDeviceData,
+    VerificationStatusResponse,
 };
 use crate::error::{HubError, HubResult};
 pub use sas::{
@@ -48,7 +50,7 @@ pub(in crate::client) fn register_verification_handlers(client: &Client) {
     register_sas_request_handlers(client);
 }
 
-async fn emit_verification_status() {
+pub(super) async fn emit_verification_status() {
     crate::ffi::events::verification_status(
         &registry::running(),
         &current_verification_status().await,
@@ -81,11 +83,21 @@ pub async fn current_verification_status() -> VerificationStatusResponse {
         Err(error) => VerificationStatusResponse {
             own_device_status: OwnDeviceVerificationStatusData::Unknown,
             recovery_state: RecoveryStateData::Unknown,
+            key_backup_state: KeyBackupStateData::Unknown,
             devices: Vec::new(),
             flows: Vec::new(),
             error: Some(error.message),
         },
     }
+}
+
+/// For the user looking at the status: another device may have created or
+/// deleted the backup without this one noticing.
+pub async fn refreshed_verification_status() -> VerificationStatusResponse {
+    if let Ok(client) = current_client().await {
+        refresh_key_backup(&client).await;
+    }
+    current_verification_status().await
 }
 
 pub async fn user_verification_status(user_id: String) -> UserVerificationStatusResponse {
@@ -178,6 +190,7 @@ async fn build_verification_status() -> HubResult<VerificationStatusResponse> {
     Ok(VerificationStatusResponse {
         own_device_status,
         recovery_state,
+        key_backup_state: key_backup_state(&client).await,
         devices,
         flows: current_sas_flows(),
         error: None,
@@ -282,6 +295,8 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod backup_live_tests;
 #[cfg(test)]
 mod glare_tests;
 #[cfg(test)]

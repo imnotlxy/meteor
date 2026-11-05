@@ -213,6 +213,24 @@ class Actor {
     },
   );
 
+  /// Creates the account's key backup, as another device of this user would,
+  /// and returns its version.
+  Future<String> createKeyBackup() async {
+    final backup = await _request('POST', '$_clientApi/room_keys/version', {
+      'algorithm': 'm.megolm_backup.v1.curve25519-aes-sha2',
+      'auth_data': {
+        'public_key': 'hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo',
+      },
+    });
+    return backup['version'] as String;
+  }
+
+  /// The version of the account's current key backup.
+  Future<String> keyBackupVersion() async {
+    final backup = await _request('GET', '$_clientApi/room_keys/version');
+    return backup['version'] as String;
+  }
+
   /// Publishes [content] as this user's account data of the given [type].
   Future<void> setAccountData(String type, Map<String, Object?> content) =>
       _request(

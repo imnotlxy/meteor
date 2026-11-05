@@ -31,9 +31,9 @@ pub use encryption::identity_reset::{
 pub use encryption::identity_warnings::{acknowledge_identity_change, room_identity_warnings};
 pub use encryption::verification::{
     accept_sas_verification, cancel_sas_verification, confirm_sas_verification,
-    current_verification_status, dismiss_sas_verification, enable_backup,
-    mismatch_sas_verification, recover_with_key, reset_backup, start_sas_comparison,
-    start_sas_verification, start_user_verification, user_verification_status,
+    dismiss_sas_verification, enable_backup, mismatch_sas_verification, recover_with_key,
+    refreshed_verification_status, reset_backup, start_sas_comparison, start_sas_verification,
+    start_user_verification, user_verification_status,
 };
 pub use image_packs::packs::{
     add_image_to_user_pack, image_packs, remove_image_from_user_pack, send_sticker,
