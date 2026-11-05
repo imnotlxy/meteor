@@ -22,13 +22,18 @@ class _FakePlugin implements FlutterLocalNotificationsPlugin {
   /// Holds `show` back while set, like a `Notify` D-Bus call in flight.
   Completer<void>? showGate;
 
+  DidReceiveNotificationResponseCallback? onResponse;
+
   @override
   Future<bool?> initialize({
     required InitializationSettings settings,
     DidReceiveNotificationResponseCallback? onDidReceiveNotificationResponse,
     DidReceiveBackgroundNotificationResponseCallback?
     onDidReceiveBackgroundNotificationResponse,
-  }) async => true;
+  }) async {
+    onResponse = onDidReceiveNotificationResponse;
+    return true;
+  }
 
   @override
   Future<void> show({
@@ -135,6 +140,30 @@ void main() {
     avatars = _SlowAvatars();
     service = NotificationService.forTesting(plugin: plugin, avatars: avatars);
     await service.init();
+  });
+
+  test('a click opens the room and raises the window', () async {
+    var raised = 0;
+    final clickable = NotificationService.forTesting(
+      plugin: plugin,
+      avatars: avatars,
+      raiseWindow: () async => raised++,
+    );
+    await clickable.init();
+    final opened = <String>[];
+    final subscription = clickable.onNotificationTapped.listen(opened.add);
+    addTearDown(subscription.cancel);
+
+    plugin.onResponse!(
+      const NotificationResponse(
+        notificationResponseType: NotificationResponseType.selectedNotification,
+        payload: '!a:localhost',
+      ),
+    );
+    await pumpEventQueue();
+
+    expect(opened, ['!a:localhost']);
+    expect(raised, 1);
   });
 
   Future<void> show(String roomId, String body) {

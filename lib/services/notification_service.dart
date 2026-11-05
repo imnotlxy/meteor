@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
@@ -20,20 +21,29 @@ class NotificationService {
     FlutterLocalNotificationsPlugin? plugin,
     NotificationAvatarLoader? avatars,
     this._linux,
+    Future<void> Function()? raiseWindow,
   }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
-       _avatars = avatars ?? NotificationAvatarLoader.instance;
+       _avatars = avatars ?? NotificationAvatarLoader.instance,
+       _raiseWindow = raiseWindow ?? _raiseWindowsWindow;
 
   @visibleForTesting
   NotificationService.forTesting({
     required FlutterLocalNotificationsPlugin plugin,
     required NotificationAvatarLoader avatars,
     LinuxNotifications? linux,
-  }) : this._(plugin: plugin, avatars: avatars, linux: linux);
+    Future<void> Function()? raiseWindow,
+  }) : this._(
+         plugin: plugin,
+         avatars: avatars,
+         linux: linux,
+         raiseWindow: raiseWindow,
+       );
 
   static final NotificationService instance = NotificationService._(
     linux: !kIsWeb && Platform.isLinux ? LinuxNotifications() : null,
   );
 
+  static const _windowChannel = MethodChannel('cc.lxy.meteor/window');
   static const _androidChannelId = 'messages';
   static const _windowsAppUserModelId = 'cc.lxy.meteor';
   // Stable GUID used by Windows toast activation callbacks.
@@ -50,6 +60,7 @@ class NotificationService {
 
   /// Set on Linux, where it stands in for [_plugin].
   final LinuxNotifications? _linux;
+  final Future<void> Function() _raiseWindow;
   late final StreamController<String> _tappedRoomIds =
       StreamController<String>.broadcast(onListen: _deliverUnclaimedTap);
 
@@ -401,6 +412,15 @@ class NotificationService {
     final roomId = response.payload;
     if (roomId != null && roomId.isNotEmpty) {
       _openRoom(roomId);
+      unawaited(_raiseWindow());
+    }
+  }
+
+  /// Windows only hands a toast click to the app, which stays minimized or
+  /// behind other windows unless it comes forward itself.
+  static Future<void> _raiseWindowsWindow() async {
+    if (!kIsWeb && Platform.isWindows) {
+      await _windowChannel.invokeMethod<void>('raise');
     }
   }
 

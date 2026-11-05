@@ -1,5 +1,7 @@
 #include "flutter_window.h"
 
+#include <flutter/standard_method_codec.h>
+
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -31,6 +33,21 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   system_links_.Attach(flutter_controller_->engine()->messenger());
   taskbar_badge_.Attach(flutter_controller_->engine()->messenger(), GetHandle());
+  window_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "cc.lxy.meteor/window",
+          &flutter::StandardMethodCodec::GetInstance());
+  window_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        if (call.method_name() != "raise") {
+          result->NotImplemented();
+          return;
+        }
+        Raise();
+        result->Success();
+      });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -50,6 +67,7 @@ void FlutterWindow::OnDestroy() {
   single_instance_.Retract();
   system_links_.Detach();
   taskbar_badge_.Detach();
+  window_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -94,6 +112,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 void FlutterWindow::OnRelaunch(
     const std::vector<std::string>& arguments) {
   system_links_.ReceiveArguments(arguments);
+  Raise();
+}
+
+void FlutterWindow::Raise() {
   HWND window = GetHandle();
   // Before its first frame the window is still hidden; it shows itself then.
   if (!::IsWindowVisible(window)) {

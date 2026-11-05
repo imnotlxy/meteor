@@ -2,7 +2,9 @@
 #define RUNNER_FLUTTER_WINDOW_H_
 
 #include <flutter/dart_project.h>
+#include <flutter/encodable_value.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
 
 #include <memory>
 #include <string>
@@ -36,6 +38,9 @@ class FlutterWindow : public Win32Window {
   // name.
   void OnRelaunch(const std::vector<std::string>& arguments);
 
+  // Brings the window to the front, restoring it if minimized.
+  void Raise();
+
   // The project to run.
   flutter::DartProject project_;
 
@@ -44,6 +49,10 @@ class FlutterWindow : public Win32Window {
   SystemLinks system_links_;
 
   TaskbarBadge taskbar_badge_;
+
+  // Lets Dart raise the window, as a notification click needs.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      window_channel_;
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;

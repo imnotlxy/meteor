@@ -56,6 +56,7 @@ Future<void> main() async {
     ..._web(),
     ..._linux(),
     _windows(),
+    ..._windowsPackage(),
   ];
   await Future.wait(renders);
   stdout.writeln('Generated ${renders.length} icon targets.');
@@ -159,6 +160,31 @@ Future<void> _windows() async {
     for (final size in sizes) _renderBytes(_rounded(size), 'windows-$size'),
   ]);
   await _writeBytes('windows/runner/resources/app_icon.ico', _ico(pngs, sizes));
+}
+
+/// The tile, Start menu and taskbar images of the MSIX package, named so that
+/// the package resource index can pick one by scale or target size.
+Iterable<Future<void>> _windowsPackage() sync* {
+  const dir = 'windows/packaging/Assets';
+  const logos = {
+    'Square44x44Logo': 44,
+    'Square150x150Logo': 150,
+    'StoreLogo': 50,
+  };
+  for (final MapEntry(key: name, value: size) in logos.entries) {
+    for (final scale in [100, 200, 400]) {
+      yield _render(
+        _rounded(size * scale ~/ 100),
+        '$dir/$name.scale-$scale.png',
+      );
+    }
+  }
+  for (final size in [16, 24, 32, 48, 256]) {
+    yield _render(
+      _rounded(size),
+      '$dir/Square44x44Logo.targetsize-${size}_altform-unplated.png',
+    );
+  }
 }
 
 /// Layers drawn into a [size] px square showing [crop] of the shared canvas.

@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Template for `just msix`, which fills in the placeholders. -->
+<Package
+    xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+    xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+    xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+    xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+    xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+    IgnorableNamespaces="uap rescap com desktop">
+  <Identity
+      Name="cc.lxy.meteor"
+      Publisher="{{publisher}}"
+      Version="{{version}}"
+      ProcessorArchitecture="{{architecture}}"/>
+  <Properties>
+    <DisplayName>Meteor</DisplayName>
+    <PublisherDisplayName>LIU Xinyu and DING Yicui</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <!-- Before 1903, Windows copies every AppData write to a private location,
+         so the app would drift away from existing data and lose it on uninstall. -->
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.18362.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us"/>
+    <Resource Language="zh-hans"/>
+  </Resources>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust"/>
+  </Capabilities>
+  <Applications>
+    <Application Id="Meteor" Executable="meteor.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+          DisplayName="Meteor"
+          Description="Matrix chat client"
+          BackgroundColor="transparent"
+          Square150x150Logo="Assets\Square150x150Logo.png"
+          Square44x44Logo="Assets\Square44x44Logo.png"/>
+      <Extensions>
+        <uap:Extension Category="windows.protocol">
+          <uap:Protocol Name="matrix">
+            <uap:DisplayName>Matrix link</uap:DisplayName>
+          </uap:Protocol>
+        </uap:Extension>
+        <desktop:Extension Category="windows.toastNotificationActivation">
+          <desktop:ToastNotificationActivation ToastActivatorCLSID="a7f3c2e1-9b4d-4e8a-b2c6-1d5f8a9e0b3c"/>
+        </desktop:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer Executable="meteor.exe" Arguments="-ToastActivated" DisplayName="Meteor notifications">
+              <com:Class Id="a7f3c2e1-9b4d-4e8a-b2c6-1d5f8a9e0b3c" DisplayName="Meteor notifications"/>
+            </com:ExeServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

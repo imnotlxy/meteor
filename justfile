@@ -34,6 +34,10 @@ flatpak-sources:
 flatpak-sources-check:
     tool/flatpak_sources.py --check
 
+# On Windows, build the signed MSIX; a test certificate needs importing once, as the output says
+msix:
+    dart run tool/msix.dart
+
 # Regenerate localizations and fail if any message lacks a translation
 l10n:
     @mkdir -p .dart_tool

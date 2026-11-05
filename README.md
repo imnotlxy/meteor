@@ -81,7 +81,7 @@ Meteor opens `matrix:` links (`matrix:r/room:example.org`, `matrix:u/user:exampl
 - **Linux**: the desktop file declares `x-scheme-handler/matrix` and passes the link as `%u`. A launch while Meteor is running forwards it over D-Bus (see "Single instance"). matrix.to is not registered: `https` links belong to the browser.
 - **Android**: `MainActivity` handles `matrix:` links, at launch and through `onNewIntent`. matrix.to is declared as an unverified link, since matrix.to can't list Meteor in its `assetlinks.json`; it opens in the browser unless the user adds it under Meteor's "Open by default" settings.
 - **iOS and macOS**: `Info.plist` registers the `matrix` URL scheme. Universal links for matrix.to would need the domain's cooperation.
-- **Windows**: the plain executable registers nothing; `matrix:` is for the MSIX package to declare as a protocol in its manifest, and the activation hands the link to Meteor on the command line. A launch while Meteor is running forwards it (see "Single instance").
+- **Windows**: the plain executable registers nothing; the MSIX package declares `matrix:` in its manifest, and the activation hands the link to Meteor on the command line. A launch while Meteor is running forwards it (see "Single instance").
 
 ## Push notifications and Firebase
 
@@ -157,6 +157,10 @@ void main() {
 - `Actor` (`support/actor.dart`) is anyone but the app: it seeds rooms and history over the client-server API and plays the other side. Add a method when a scenario needs a new action.
 - `MeteorApp` (`support/meteor_app.dart`) drives the app by text, tooltip, Key or semantics label. `waitFor` and `waitUntil` pump frames until the condition holds. Never add sleeps, and do not use `pumpAndSettle`, which never returns while a progress indicator spins. The limit in `MeteorApp.scenarioLimit` only guards against hangs.
 - `homeserver.requests` is the log of the proxy in front of the server. To assert that a request did not happen, first wait for something in the app that proves the moment for it has passed.
+
+## Building the MSIX
+
+MSIX is the only supported way to install Meteor on Windows, version 1903 or later. On Windows, `just msix` builds a signed package for the host's architecture into `build/windows`; without `METEOR_MSIX_PFX` and `METEOR_MSIX_PFX_PASSWORD` naming a real certificate it signs with a generated test certificate, which a test machine trusts after `Import-Certificate -FilePath meteor-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople` in an administrator PowerShell (the command prints the certificate's path). Signing needs network access: the signature gets an RFC 3161 timestamp from `http://timestamp.digicert.com`, or the server `METEOR_MSIX_TIMESTAMP_URL` names, and the build fails without one. The package version is `major.minor.patch.0`, as the Microsoft Store requires, so a new package only upgrades an installed one after a `patch` bump.
 
 ## Building the Flatpak
 
