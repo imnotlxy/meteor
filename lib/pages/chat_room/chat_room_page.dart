@@ -146,6 +146,7 @@ part 'message_audio_repository.dart';
 part 'message_file.dart';
 part 'attachment_send_sheet.dart';
 part 'message_audio_transcription.dart';
+part 'voice_playback_bar.dart';
 part 'message_text.dart';
 part 'message_document.dart';
 part 'message_markup.dart';
@@ -172,6 +173,7 @@ part 'chat_room_message_keys.dart';
 /// Forgets the media, previews and per-room state the chat room keeps across
 /// visits, so none of it outlives the account it was loaded for.
 void clearChatRoomCaches() {
+  _MessageAudioPlaybackController.instance.forgetSession();
   _MessageAudioRepository.instance.clear();
   _MessageAudioTranscriptionRepository.instance.clear();
   _SpoilerReveals.instance.clear();
@@ -517,6 +519,16 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     this,
   );
 
+  /// Captured once, as tests replace the controller between pages.
+  final _MessageAudioPlaybackController _voicePlayback =
+      _MessageAudioPlaybackController.instance;
+  late final _VoiceQueueSource _voiceQueue = _VoiceQueueSource(
+    roomId: widget.roomId,
+    threadRootEventId: widget.threadRootEventId,
+    readRoomName: () => _roomName,
+    readMessages: () => _timelineMessages,
+  );
+
   int _roomMembersRevision = 0;
   int _readReceiptsMessageRevision = -1;
   int _readReceiptsMembersRevision = -1;
@@ -542,6 +554,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   @override
   void initState() {
     super.initState();
+    _voicePlayback.attachQueue(_voiceQueue);
     _textController.addListener(_onTextChanged);
     EmojiPreferences.instance.recentEmoji.addListener(_refreshEmojiSuggestions);
     _scrollController.addListener(_onScroll);
@@ -675,7 +688,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   void dispose() {
     _memberProfiles.release();
     _timelineChanges.dispose();
-    _MessageAudioPlaybackController.instance.stopForRoom(widget.roomId);
+    _voicePlayback.detachQueue(_voiceQueue);
     _detachDrafts();
     _detachTimeline();
     _discardDissolves();
@@ -1152,6 +1165,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                         isLeaveRoomPending: widget.isLeaveRoomPending,
                       ),
               ),
+              if (!_isThread) VoicePlaybackBar(hiddenInRoomId: widget.roomId),
               if (_keyDownload case final keyDownload?)
                 KeyDownloadBanner(
                   result: keyDownload,

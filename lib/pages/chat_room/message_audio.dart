@@ -10,6 +10,25 @@ Widget audioMessageContentForTesting({
   bodyStyle: const TextStyle(),
 );
 
+/// Offers [messages] to play on from, as an open chat page of [roomId] does;
+/// the returned callback closes that page.
+@visibleForTesting
+VoidCallback offerVoiceQueueForTesting({
+  required String roomId,
+  required String roomName,
+  required List<ChatMessage> messages,
+}) {
+  final source = _VoiceQueueSource(
+    roomId: roomId,
+    threadRootEventId: null,
+    readRoomName: () => roomName,
+    readMessages: () => messages,
+  );
+  final playback = _MessageAudioPlaybackController.instance
+    ..attachQueue(source);
+  return () => playback.detachQueue(source);
+}
+
 /// Forgets every voice message's file and starts over with a new player, so
 /// each test starts from nothing; [resolveProblem] stands in for asking
 /// GStreamer. Call it outside a test's fake clock, e.g. in `setUp`.
@@ -323,9 +342,6 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
     if (_isUnavailable) {
       _playback.markLoadFailed(key);
     }
-    if (_path != null && _playback.shouldAutoplay(key)) {
-      unawaited(_playCachedFile(key));
-    }
   }
 
   void _handleAudioChanged() {
@@ -344,31 +360,22 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
 
     final key = _repository.buildKey(widget.roomId, audioSource);
     if (_repository.cachedPathFor(key) != null) {
-      await _playCachedFile(key);
+      // Asks for the copy again even right after it was fetched, as only
+      // that leases it to the player.
+      await _playback.playMessage(
+        roomId: widget.roomId,
+        message: widget.message,
+      );
       return;
     }
 
-    _playback.requestPlaybackWhenReady(key);
+    _playback.requestPlaybackWhenReady(
+      key,
+      roomId: widget.roomId,
+      message: widget.message,
+    );
     _repository.request(roomId: widget.roomId, message: widget.message);
     setState(_syncAudioRequest);
-  }
-
-  /// Asks for the copy again even right after it was fetched, as only that
-  /// leases it to the player.
-  Future<void> _playCachedFile(String key) {
-    final path = _repository.cachedPathFor(key);
-    if (path == null) {
-      return Future.value();
-    }
-    final roomId = widget.roomId;
-    final message = widget.message;
-    return _playback.playFile(
-      key: key,
-      path: path,
-      fallbackDuration: message.audioDuration,
-      leaseFile: () => _repository.lease(roomId: roomId, message: message),
-      onFailed: () => _repository.forget(key),
-    );
   }
 
   @override

@@ -5,6 +5,8 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/pages/chat_room/chat_room_page.dart'
+    show bindVoicePlaybackSettings;
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/notification_coordinator.dart'
@@ -153,6 +155,7 @@ class _MainAppState extends State<MainApp> {
       discardPushRegistration: _pushManager.discardRegistrationAfterLogout,
     )..start();
     _ownPresenceReporter = OwnPresenceReporter(settings: _settings)..start();
+    bindVoicePlaybackSettings(_settings);
     PresenceStore.instance.start();
     TypingStore.instance.start();
     EmojiPreferences.instance.start();
@@ -234,6 +237,7 @@ class _MainAppState extends State<MainApp> {
     _settings.removeListener(_handleAppearanceSettingsChanged);
     _settings.removeListener(_handleHideUnknownEventsChanged);
     _settings.removeListener(_handleSendReadReceiptsChanged);
+    bindVoicePlaybackSettings(null);
     _settings.dispose();
     super.dispose();
   }

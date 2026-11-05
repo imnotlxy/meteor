@@ -180,6 +180,77 @@ class _MessageAudioRepository {
   }
 }
 
+/// The message a voice playback belongs to, and where it was played, as the
+/// player bar shows it outside its chat.
+class _VoiceTrack {
+  final String key;
+  final String roomId;
+  final String? threadRootEventId;
+  final String roomName;
+  final ChatMessage message;
+
+  const _VoiceTrack({
+    required this.key,
+    required this.roomId,
+    required this.threadRootEventId,
+    required this.roomName,
+    required this.message,
+  });
+}
+
+/// The messages a voice message played among, which the next unheard one is
+/// picked from.
+abstract interface class _VoiceQueue {
+  String get roomId;
+  String? get threadRootEventId;
+  String get roomName;
+
+  /// Oldest first, as the timeline holds them.
+  List<ChatMessage> get messages;
+}
+
+/// A chat page's loaded timeline, offered for as long as the page is open.
+class _VoiceQueueSource implements _VoiceQueue {
+  @override
+  final String roomId;
+  @override
+  final String? threadRootEventId;
+  final String Function() _readRoomName;
+  final List<ChatMessage> Function() _readMessages;
+
+  _VoiceQueueSource({
+    required this.roomId,
+    required this.threadRootEventId,
+    required this._readRoomName,
+    required this._readMessages,
+  });
+
+  @override
+  String get roomName => _readRoomName();
+
+  @override
+  List<ChatMessage> get messages => _readMessages();
+}
+
+/// What a closed chat page held when it closed, so playback can go on to
+/// the next voice message without it.
+class _DetachedVoiceQueue implements _VoiceQueue {
+  @override
+  final String roomId;
+  @override
+  final String? threadRootEventId;
+  @override
+  final String roomName;
+  @override
+  final List<ChatMessage> messages;
+
+  _DetachedVoiceQueue.of(_VoiceQueue queue)
+    : roomId = queue.roomId,
+      threadRootEventId = queue.threadRootEventId,
+      roomName = queue.roomName,
+      messages = List.unmodifiable(queue.messages);
+}
+
 class _AudioPlaybackSnapshot {
   final String? activeKey;
   final bool playing;
@@ -193,6 +264,12 @@ class _AudioPlaybackSnapshot {
   /// Why the active file could not be played, when the player can tell.
   final PlaybackProblem? problem;
 
+  /// The message playing, unless it is a recording not sent yet.
+  final _VoiceTrack? track;
+
+  /// Set once the active file played to its end with nothing to follow it.
+  final bool ended;
+
   const _AudioPlaybackSnapshot({
     required this.activeKey,
     required this.playing,
@@ -203,6 +280,8 @@ class _AudioPlaybackSnapshot {
     required this.duration,
     required this.error,
     this.problem,
+    this.track,
+    this.ended = false,
   });
 
   static const idle = _AudioPlaybackSnapshot(
@@ -227,6 +306,10 @@ class _MessageAudioPlaybackController {
   static _MessageAudioPlaybackController instance =
       _MessageAudioPlaybackController._();
 
+  /// The user's playback preferences; unset in tests, which get the
+  /// defaults.
+  static AppSettingsController? settings;
+
   final AudioPlayer _player = AudioPlayer();
 
   /// Replaceable so widget tests need no real player to explain a failure.
@@ -236,6 +319,10 @@ class _MessageAudioPlaybackController {
 
   String? _activeKey;
   String? _pendingRequestedKey;
+
+  /// Plays the requested message once its file arrives, even if the bubble
+  /// that asked for it is gone by then.
+  KeyedSubscription? _pendingFileSubscription;
 
   /// Keeps the cache from evicting the file the player has.
   MediaFileLease? _lease;
@@ -248,6 +335,18 @@ class _MessageAudioPlaybackController {
   PlaybackProblem? _problem;
   int _requestRevision = 0;
 
+  /// The request whose end was handled, as the player reports completion
+  /// more than once.
+  int? _completedRevision;
+  bool _ended = false;
+  _VoiceTrack? _track;
+  _VoiceQueue? _queue;
+  final List<_VoiceQueueSource> _queueSources = [];
+
+  /// Voice messages started in this session. Matrix keeps no listened
+  /// state, so playing in sequence only skips the ones heard here.
+  final Set<String> _listenedKeys = {};
+
   _MessageAudioPlaybackController._() {
     _player.playerStateStream.listen((playerState) {
       _playing = playerState.playing;
@@ -255,8 +354,7 @@ class _MessageAudioPlaybackController {
       if (playerState.processingState == ProcessingState.completed) {
         _playing = false;
         _position = Duration.zero;
-        unawaited(_player.pause());
-        unawaited(_player.seek(Duration.zero));
+        _handleCompleted();
       }
       _publish();
     });
@@ -274,7 +372,74 @@ class _MessageAudioPlaybackController {
     });
   }
 
-  void requestPlaybackWhenReady(String key) {
+  static bool get _playsInSequence =>
+      settings?.playVoiceMessagesInSequence ?? true;
+
+  static bool get _keepsPlayingOutsideRoom =>
+      settings?.keepVoicePlayingOutsideRoom ?? true;
+
+  static double get _speed => settings?.voicePlaybackSpeed.rate ?? 1;
+
+  bool isListened(String key) => _listenedKeys.contains(key);
+
+  /// Offers [source]'s messages to play on from while its page is open.
+  void attachQueue(_VoiceQueueSource source) {
+    _queueSources.add(source);
+    final queue = _queue;
+    if (queue is _DetachedVoiceQueue &&
+        queue.roomId == source.roomId &&
+        queue.threadRootEventId == source.threadRootEventId) {
+      _queue = source;
+    }
+  }
+
+  /// Called as [source]'s page closes: what plays from it goes on with the
+  /// messages it holds now, or stops if the user does not want that.
+  void detachQueue(_VoiceQueueSource source) {
+    _queueSources.remove(source);
+    final track = _track;
+    final isOwnPlayback =
+        identical(_queue, source) ||
+        (_queue == null && track != null && track.roomId == source.roomId);
+    if (!isOwnPlayback) {
+      return;
+    }
+    if (!_keepsPlayingOutsideRoom) {
+      // Pages detach while being unmounted, when the player bars elsewhere
+      // may not rebuild yet.
+      final revision = _requestRevision;
+      scheduleMicrotask(() {
+        if (_requestRevision == revision) {
+          stop();
+        }
+      });
+      return;
+    }
+    if (identical(_queue, source)) {
+      _queue = _DetachedVoiceQueue.of(source);
+    }
+  }
+
+  /// Follows a change of the user's playback preferences.
+  void applySettings() {
+    _applySpeed();
+    if (!_keepsPlayingOutsideRoom && _queue is _DetachedVoiceQueue) {
+      stop();
+    }
+  }
+
+  void _applySpeed() {
+    final speed = _speed;
+    if (_player.speed != speed) {
+      unawaited(_player.setSpeed(speed));
+    }
+  }
+
+  void requestPlaybackWhenReady(
+    String key, {
+    String? roomId,
+    ChatMessage? message,
+  }) {
     _requestRevision++;
     _pendingRequestedKey = key;
     _activeKey = key;
@@ -285,8 +450,41 @@ class _MessageAudioPlaybackController {
     _duration = null;
     _error = null;
     _problem = null;
+    _ended = false;
+    _setTrack(key, roomId, message);
     _stopPlayer();
+    _pendingFileSubscription?.cancel();
+    _pendingFileSubscription = roomId == null || message == null
+        ? null
+        : _MessageAudioRepository.instance.watch(
+            key,
+            () => _handlePendingFileChanged(key, roomId, message),
+          );
     _publish();
+  }
+
+  void _handlePendingFileChanged(
+    String key,
+    String roomId,
+    ChatMessage message,
+  ) {
+    final repository = _MessageAudioRepository.instance;
+    if (_pendingRequestedKey != key || _activeKey != key) {
+      _cancelPendingFile();
+      return;
+    }
+    if (repository.cachedPathFor(key) != null) {
+      _cancelPendingFile();
+      unawaited(playMessage(roomId: roomId, message: message));
+    } else if (repository.isUnavailable(key)) {
+      _cancelPendingFile();
+      markLoadFailed(key);
+    }
+  }
+
+  void _cancelPendingFile() {
+    _pendingFileSubscription?.cancel();
+    _pendingFileSubscription = null;
   }
 
   /// Releases the file's lease once the player let go of it.
@@ -296,19 +494,83 @@ class _MessageAudioPlaybackController {
     unawaited(_player.stop().whenComplete(() => lease?.release()));
   }
 
-  bool shouldAutoplay(String key) {
-    return _pendingRequestedKey == key && _activeKey == key;
+  void _setTrack(String key, String? roomId, ChatMessage? message) {
+    if (roomId == null || message == null) {
+      _track = null;
+      _queue = null;
+      return;
+    }
+    final queue = _queueFor(roomId, message);
+    _queue = queue;
+    _track = _VoiceTrack(
+      key: key,
+      roomId: roomId,
+      threadRootEventId: queue?.threadRootEventId,
+      roomName: queue?.roomName ?? roomId,
+      message: message,
+    );
+  }
+
+  /// The open page that shows [message], or the one that played the message
+  /// before it when playing on after that page closed.
+  _VoiceQueue? _queueFor(String roomId, ChatMessage message) {
+    for (final source in _queueSources.reversed) {
+      if (source.roomId == roomId && _indexIn(source.messages, message) >= 0) {
+        return source;
+      }
+    }
+    final queue = _queue;
+    if (queue != null &&
+        queue.roomId == roomId &&
+        _indexIn(queue.messages, message) >= 0) {
+      return queue;
+    }
+    return null;
+  }
+
+  static int _indexIn(List<ChatMessage> messages, ChatMessage message) {
+    final eventId = message.eventId;
+    return messages.lastIndexWhere(
+      (candidate) =>
+          candidate.id == message.id ||
+          (eventId != null && candidate.eventId == eventId),
+    );
+  }
+
+  /// Plays a voice or audio message, fetching its file first if needed.
+  Future<void> playMessage({
+    required String roomId,
+    required ChatMessage message,
+  }) {
+    final audioSource = message.audioSource;
+    if (audioSource == null) {
+      return Future.value();
+    }
+    final repository = _MessageAudioRepository.instance;
+    final key = repository.buildKey(roomId, audioSource);
+    return playFile(
+      key: key,
+      path: repository.cachedPathFor(key),
+      fallbackDuration: message.audioDuration,
+      leaseFile: () => repository.lease(roomId: roomId, message: message),
+      onFailed: () => repository.forget(key),
+      roomId: roomId,
+      message: message,
+    );
   }
 
   /// Plays [path], or the copy [leaseFile] leases instead when given, which
   /// is released once the player let go of it; null from it means the file
-  /// is no longer available.
+  /// is no longer available. [roomId] and [message] tell which message it
+  /// is, for playing on to the next one and for the player bar.
   Future<void> playFile({
     required String key,
-    required String path,
+    required String? path,
     required Duration? fallbackDuration,
     Future<MediaFileLease?> Function()? leaseFile,
     VoidCallback? onFailed,
+    String? roomId,
+    ChatMessage? message,
   }) async {
     if (_activeKey == key &&
         _pendingRequestedKey == null &&
@@ -318,6 +580,7 @@ class _MessageAudioPlaybackController {
     }
 
     final requestRevision = ++_requestRevision;
+    _cancelPendingFile();
     _pendingRequestedKey = null;
     _activeKey = key;
     _playing = false;
@@ -327,10 +590,13 @@ class _MessageAudioPlaybackController {
     _duration = fallbackDuration;
     _error = null;
     _problem = null;
+    _ended = false;
+    _setTrack(key, roomId, message);
     _publish();
 
     final previous = _lease;
     _lease = null;
+    String? playable = path;
     try {
       await _player.stop();
       previous?.release();
@@ -338,10 +604,7 @@ class _MessageAudioPlaybackController {
         return;
       }
 
-      final String playable;
-      if (leaseFile == null) {
-        playable = path;
-      } else {
+      if (leaseFile != null) {
         final lease = await leaseFile();
         if (requestRevision != _requestRevision || _activeKey != key) {
           lease?.release();
@@ -355,6 +618,10 @@ class _MessageAudioPlaybackController {
         _lease = lease;
         playable = lease.path;
       }
+      if (playable == null) {
+        markLoadFailed(key);
+        return;
+      }
 
       await _player.setFilePath(playable, preload: true);
       if (requestRevision != _requestRevision || _activeKey != key) {
@@ -362,6 +629,11 @@ class _MessageAudioPlaybackController {
       }
 
       _duration = _player.duration ?? fallbackDuration;
+      if (_track != null) {
+        _listenedKeys.add(key);
+        _preloadNext();
+      }
+      _applySpeed();
       await _player.play();
     } catch (_) {
       if (requestRevision != _requestRevision || _activeKey != key) {
@@ -373,9 +645,70 @@ class _MessageAudioPlaybackController {
       _playing = false;
       _processingState = ProcessingState.idle;
       _error = 'Failed to play audio';
-      _problem = resolveProblem(path);
+      _problem = playable == null ? null : resolveProblem(playable);
       _publish();
     }
+  }
+
+  /// The voice message after the playing one in its chat that the user has
+  /// not listened to yet, if the user wants voice messages played in a row.
+  ChatMessage? _nextUnlistened() {
+    final track = _track;
+    final queue = _queue;
+    if (!_playsInSequence ||
+        track == null ||
+        queue == null ||
+        !track.message.isVoiceMessage) {
+      return null;
+    }
+    final messages = queue.messages;
+    final index = _indexIn(messages, track.message);
+    if (index < 0) {
+      return null;
+    }
+    final repository = _MessageAudioRepository.instance;
+    for (final message in messages.skip(index + 1)) {
+      final audioSource = message.audioSource;
+      if (audioSource == null ||
+          !message.isVoiceMessage ||
+          message.isMe ||
+          message.isDeleted) {
+        continue;
+      }
+      if (!isListened(repository.buildKey(track.roomId, audioSource))) {
+        return message;
+      }
+    }
+    return null;
+  }
+
+  /// Fetches the next voice message while this one plays, so it starts
+  /// without a pause.
+  void _preloadNext() {
+    final track = _track;
+    final next = _nextUnlistened();
+    if (track != null && next != null) {
+      _MessageAudioRepository.instance.preload(
+        roomId: track.roomId,
+        message: next,
+      );
+    }
+  }
+
+  void _handleCompleted() {
+    if (_completedRevision == _requestRevision) {
+      return;
+    }
+    _completedRevision = _requestRevision;
+    final track = _track;
+    final next = _nextUnlistened();
+    if (track != null && next != null) {
+      unawaited(playMessage(roomId: track.roomId, message: next));
+      return;
+    }
+    _ended = true;
+    unawaited(_player.pause());
+    unawaited(_player.seek(Duration.zero));
   }
 
   Future<void> _toggleCurrentPlayback() async {
@@ -384,12 +717,23 @@ class _MessageAudioPlaybackController {
       return;
     }
 
+    _ended = false;
+    _completedRevision = null;
     if (_processingState == ProcessingState.completed) {
       _position = Duration.zero;
       _publish();
       await _player.seek(Duration.zero);
     }
+    _applySpeed();
     await _player.play();
+  }
+
+  /// Pauses or resumes what is playing, e.g. from the player bar.
+  Future<void> togglePlayback() async {
+    if (_activeKey == null || _pendingRequestedKey != null) {
+      return;
+    }
+    await _toggleCurrentPlayback();
   }
 
   void seek(String key, Duration position) {
@@ -404,6 +748,7 @@ class _MessageAudioPlaybackController {
       return;
     }
     _requestRevision++;
+    _cancelPendingFile();
     _pendingRequestedKey = null;
     _playing = false;
     _processingState = ProcessingState.idle;
@@ -412,16 +757,9 @@ class _MessageAudioPlaybackController {
     _publish();
   }
 
-  void stopForRoom(String roomId) {
-    final key = _activeKey;
-    if (key == null || !key.startsWith('$roomId|')) {
-      return;
-    }
-    stop();
-  }
-
   void stop() {
     _requestRevision++;
+    _cancelPendingFile();
     _activeKey = null;
     _pendingRequestedKey = null;
     _playing = false;
@@ -431,8 +769,18 @@ class _MessageAudioPlaybackController {
     _duration = null;
     _error = null;
     _problem = null;
+    _ended = false;
+    _track = null;
+    _queue = null;
     _stopPlayer();
     _publish();
+  }
+
+  /// Stops playing and forgets what was listened to, as the account that
+  /// played it signs out or is switched away from.
+  void forgetSession() {
+    stop();
+    _listenedKeys.clear();
   }
 
   void _publish() {
@@ -446,6 +794,8 @@ class _MessageAudioPlaybackController {
       duration: _duration,
       error: _error,
       problem: _error == null ? null : _problem,
+      track: _track,
+      ended: _ended,
     );
   }
 }

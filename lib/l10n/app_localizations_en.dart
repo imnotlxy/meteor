@@ -1813,6 +1813,58 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not save unknown events setting';
 
   @override
+  String get settingsVoiceMessages => 'Voice messages';
+
+  @override
+  String get settingsPlayVoiceMessagesInSequence =>
+      'Play voice messages in a row';
+
+  @override
+  String get settingsPlayVoiceMessagesInSequenceDescription =>
+      'When one ends, play the next voice message in the chat you have not heard yet';
+
+  @override
+  String get settingsPlayVoiceMessagesInSequenceSaveFailed =>
+      'Could not save voice message sequence setting';
+
+  @override
+  String get settingsKeepVoicePlaying => 'Keep playing after leaving the chat';
+
+  @override
+  String get settingsKeepVoicePlayingDescription =>
+      'A player bar on top pauses, closes or leads back to the message';
+
+  @override
+  String get settingsKeepVoicePlayingSaveFailed =>
+      'Could not save background playback setting';
+
+  @override
+  String get settingsVoicePlaybackSpeed => 'Playback speed';
+
+  @override
+  String get settingsVoicePlaybackSpeedDescription =>
+      'For voice and audio messages';
+
+  @override
+  String get settingsVoicePlaybackSpeedSaveFailed =>
+      'Could not save playback speed';
+
+  @override
+  String get voicePlayerPlay => 'Play';
+
+  @override
+  String get voicePlayerPause => 'Pause';
+
+  @override
+  String get voicePlayerClose => 'Close player';
+
+  @override
+  String get voicePlayerSpeed => 'Change playback speed';
+
+  @override
+  String get voicePlayerShowMessage => 'Show message';
+
+  @override
   String get settingsPrivacy => 'Privacy';
 
   @override

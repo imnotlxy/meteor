@@ -35,6 +35,23 @@ ChatMessage _voice(String id) => ChatMessage(
   timestamp: DateTime(2026),
 );
 
+/// A voice message someone else sent, unless [isMe].
+ChatMessage _receivedVoice(String id, {bool isMe = false}) => ChatMessage(
+  id: id,
+  eventId: '\$$id',
+  senderId: isMe ? '@me:localhost' : '@alice:localhost',
+  senderName: isMe ? 'Me' : 'Alice',
+  body: '',
+  audioSource: 'mxc://localhost/$id',
+  audioMimeType: 'audio/ogg',
+  audioDurationMillis: 4000,
+  audioSize: 12000,
+  audioFileName: '$id.ogg',
+  isVoiceMessage: true,
+  isMe: isMe,
+  timestamp: DateTime(2026),
+);
+
 /// Serves every voice message's file from a path named after its source,
 /// as Rust's media cache would.
 class _MediaCacheNative extends MeteorNative {
@@ -487,6 +504,95 @@ void main() {
 
       await stopPlayback(tester);
       expect(native.held, isEmpty);
+    });
+
+    testWidgets('a finished voice message goes on to the next one in the '
+        'chat that was not heard yet', (tester) async {
+      final messages = [
+        _receivedVoice('a'),
+        _receivedVoice('b', isMe: true),
+        _receivedVoice('c'),
+        _receivedVoice('d'),
+      ];
+      final closeChat = offerVoiceQueueForTesting(
+        roomId: _roomId,
+        roomName: 'Garden',
+        messages: messages,
+      );
+      addTearDown(closeChat);
+      await tester.pumpWidget(
+        _app(
+          Column(
+            children: [
+              for (final message in messages)
+                audioMessageContentForTesting(
+                  roomId: _roomId,
+                  message: message,
+                ),
+            ],
+          ),
+        ),
+      );
+
+      // Heard before, so playing in sequence passes it by.
+      await tester.tap(find.byIcon(Icons.play_arrow_rounded).at(3));
+      await settle(tester);
+      expect(Uri.parse(activePlayer().loadedUri!).path, '/cache/d.ogg');
+
+      await tester.tap(find.byIcon(Icons.play_arrow_rounded).first);
+      await settle(tester);
+      expect(Uri.parse(activePlayer().loadedUri!).path, '/cache/a.ogg');
+
+      activePlayer().finish();
+      await settle(tester);
+      expect(Uri.parse(activePlayer().loadedUri!).path, '/cache/c.ogg');
+      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+
+      activePlayer().finish();
+      await settle(tester);
+      expect(Uri.parse(activePlayer().loadedUri!).path, '/cache/c.ogg');
+      expect(find.byIcon(Icons.pause_rounded), findsNothing);
+      await stopPlayback(tester);
+    });
+
+    testWidgets('a voice message plays on after its chat closes, under a bar '
+        'that controls it', (tester) async {
+      final message = _receivedVoice('a');
+      final closeChat = offerVoiceQueueForTesting(
+        roomId: _roomId,
+        roomName: 'Garden',
+        messages: [message],
+      );
+      await tester.pumpWidget(
+        _app(
+          Column(
+            children: [
+              const VoicePlaybackBar(hiddenInRoomId: _roomId),
+              audioMessageContentForTesting(roomId: _roomId, message: message),
+            ],
+          ),
+        ),
+      );
+      await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+      await settle(tester);
+      expect(find.text('Alice'), findsNothing);
+
+      closeChat();
+      await tester.pumpWidget(_app(const VoicePlaybackBar()));
+      await settle(tester);
+      expect(find.text('Alice'), findsOneWidget);
+      expect(find.textContaining('Garden'), findsOneWidget);
+      expect(native.held.values, ['/cache/a.ogg']);
+
+      await tester.tap(find.byTooltip('Pause'));
+      await settle(tester);
+      expect(find.byTooltip('Play'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Close player'));
+      await settle(tester);
+      expect(find.text('Alice'), findsNothing);
+      expect(native.held, isEmpty);
+      await stopPlayback(tester);
     });
 
     testWidgets('a voice message without its decoder explains what to '

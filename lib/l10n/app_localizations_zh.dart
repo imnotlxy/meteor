@@ -1813,6 +1813,58 @@ class AppLocalizationsZh extends AppLocalizations {
       'Could not save unknown events setting';
 
   @override
+  String get settingsVoiceMessages => 'Voice messages';
+
+  @override
+  String get settingsPlayVoiceMessagesInSequence =>
+      'Play voice messages in a row';
+
+  @override
+  String get settingsPlayVoiceMessagesInSequenceDescription =>
+      'When one ends, play the next voice message in the chat you have not heard yet';
+
+  @override
+  String get settingsPlayVoiceMessagesInSequenceSaveFailed =>
+      'Could not save voice message sequence setting';
+
+  @override
+  String get settingsKeepVoicePlaying => 'Keep playing after leaving the chat';
+
+  @override
+  String get settingsKeepVoicePlayingDescription =>
+      'A player bar on top pauses, closes or leads back to the message';
+
+  @override
+  String get settingsKeepVoicePlayingSaveFailed =>
+      'Could not save background playback setting';
+
+  @override
+  String get settingsVoicePlaybackSpeed => 'Playback speed';
+
+  @override
+  String get settingsVoicePlaybackSpeedDescription =>
+      'For voice and audio messages';
+
+  @override
+  String get settingsVoicePlaybackSpeedSaveFailed =>
+      'Could not save playback speed';
+
+  @override
+  String get voicePlayerPlay => 'Play';
+
+  @override
+  String get voicePlayerPause => 'Pause';
+
+  @override
+  String get voicePlayerClose => 'Close player';
+
+  @override
+  String get voicePlayerSpeed => 'Change playback speed';
+
+  @override
+  String get voicePlayerShowMessage => 'Show message';
+
+  @override
   String get settingsPrivacy => 'Privacy';
 
   @override
@@ -7385,6 +7437,52 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsHideUnknownEventsSaveFailed => '无法保存未知事件设置';
+
+  @override
+  String get settingsVoiceMessages => '语音消息';
+
+  @override
+  String get settingsPlayVoiceMessagesInSequence => '连续播放语音消息';
+
+  @override
+  String get settingsPlayVoiceMessagesInSequenceDescription =>
+      '一条播完后，自动播放同一聊天中下一条未听过的语音';
+
+  @override
+  String get settingsPlayVoiceMessagesInSequenceSaveFailed => '无法保存连续播放语音设置';
+
+  @override
+  String get settingsKeepVoicePlaying => '离开聊天后继续播放';
+
+  @override
+  String get settingsKeepVoicePlayingDescription => '在顶部显示播放条，可暂停、关闭或回到原消息';
+
+  @override
+  String get settingsKeepVoicePlayingSaveFailed => '无法保存后台播放设置';
+
+  @override
+  String get settingsVoicePlaybackSpeed => '播放速度';
+
+  @override
+  String get settingsVoicePlaybackSpeedDescription => '适用于语音和音频消息';
+
+  @override
+  String get settingsVoicePlaybackSpeedSaveFailed => '无法保存播放速度';
+
+  @override
+  String get voicePlayerPlay => '播放';
+
+  @override
+  String get voicePlayerPause => '暂停';
+
+  @override
+  String get voicePlayerClose => '关闭播放器';
+
+  @override
+  String get voicePlayerSpeed => '切换播放速度';
+
+  @override
+  String get voicePlayerShowMessage => '查看消息';
 
   @override
   String get settingsPrivacy => '隐私';

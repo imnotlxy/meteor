@@ -128,6 +128,10 @@ void main() {
           find.byType(Scrollable).first,
           const Offset(0, -200),
         );
+        // Dragging stops once any of the tile shows, which may leave the
+        // middle a tap lands on below the screen.
+        await tester.ensureVisible(tile);
+        await tester.pump();
         expect(tester.widget<SwitchListTile>(tile).value, isTrue);
 
         await tester.tap(tile);

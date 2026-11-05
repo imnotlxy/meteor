@@ -501,17 +501,11 @@ class _RoomListPageState extends State<RoomListPage>
               ],
             )
           : null,
-      body: IndexedStack(
-        index: _section.index,
+      body: Column(
         children: [
-          Column(
-            children: [
-              RoomSearchBar(controller: _searchController),
-              _buildFilterBar(),
-              Expanded(child: _buildRoomListBody(isTwoPane: false)),
-            ],
-          ),
-          SafeArea(bottom: false, child: _buildSpacesPane(isTwoPane: false)),
+          // The spaces section has no app bar to sit under.
+          if (isChats) const VoicePlaybackBar(),
+          Expanded(child: _buildSinglePaneSections()),
         ],
       ),
       floatingActionButton: isChats
@@ -544,6 +538,22 @@ class _RoomListPageState extends State<RoomListPage>
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildSinglePaneSections() {
+    return IndexedStack(
+      index: _section.index,
+      children: [
+        Column(
+          children: [
+            RoomSearchBar(controller: _searchController),
+            _buildFilterBar(),
+            Expanded(child: _buildRoomListBody(isTwoPane: false)),
+          ],
+        ),
+        SafeArea(bottom: false, child: _buildSpacesPane(isTwoPane: false)),
+      ],
     );
   }
 
@@ -613,6 +623,8 @@ class _RoomListPageState extends State<RoomListPage>
                         // inset detail pane.
                         const SizedBox(height: 8),
                         _RoomListHeader(onOpenSettings: _openSettings),
+                        if (_selectedRoom == null)
+                          const VoicePlaybackBar(inset: true),
                         RoomSearchBar(controller: _searchController),
                         _buildFilterBar(),
                         Expanded(child: _buildRoomListBody(isTwoPane: true)),

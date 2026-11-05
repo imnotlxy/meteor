@@ -117,6 +117,25 @@ enum AppLanguage {
   final Locale? locale;
 }
 
+/// How fast voice and audio messages play.
+enum VoicePlaybackSpeed {
+  normal('1', 1.0),
+  fast('1.5', 1.5),
+  faster('2', 2.0);
+
+  const VoicePlaybackSpeed(this.id, this.rate);
+
+  /// The value persisted in the settings file.
+  final String id;
+  final double rate;
+
+  /// Shown as is in every language, e.g. "1.5×".
+  String get label => '$id×';
+
+  /// The speed a tap on the speed button switches to.
+  VoicePlaybackSpeed get next => values[(index + 1) % values.length];
+}
+
 /// How one setting is stored in the settings file.
 ///
 /// Each entry decodes on its own: a missing or malformed value falls back to
@@ -251,6 +270,20 @@ class AppSettingsController extends ChangeNotifier {
     'hideUnknownEvents',
     defaultValue: false,
   );
+  static final _playVoiceMessagesInSequence = AppSetting<bool>.flag(
+    'playVoiceMessagesInSequence',
+    defaultValue: true,
+  );
+  static final _keepVoicePlayingOutsideRoom = AppSetting<bool>.flag(
+    'keepVoicePlayingOutsideRoom',
+    defaultValue: true,
+  );
+  static final _voicePlaybackSpeed = AppSetting<VoicePlaybackSpeed>.choice(
+    'voicePlaybackSpeed',
+    defaultValue: VoicePlaybackSpeed.normal,
+    values: VoicePlaybackSpeed.values,
+    idOf: (speed) => speed.id,
+  );
   static final _emojiSkinTone = AppSetting<EmojiSkinTone>.choice(
     'emojiSkinTone',
     defaultValue: EmojiSkinTone.none,
@@ -307,6 +340,9 @@ class AppSettingsController extends ChangeNotifier {
     _animateMessageDeletion,
     _autoplayAnimations,
     _hideUnknownEvents,
+    _playVoiceMessagesInSequence,
+    _keepVoicePlayingOutsideRoom,
+    _voicePlaybackSpeed,
     _emojiSkinTone,
     _shareOnlineStatus,
     _sendReadReceipts,
@@ -381,6 +417,15 @@ class AppSettingsController extends ChangeNotifier {
   /// Matrix SDK would, rather than shown by their text. Rust reads the saved
   /// value too, for notifications resolved without the app running.
   bool get hideUnknownEvents => _get(_hideUnknownEvents);
+
+  /// Whether a voice message that ends goes on to the next one in the same
+  /// chat that the user has not listened to yet.
+  bool get playVoiceMessagesInSequence => _get(_playVoiceMessagesInSequence);
+
+  /// Whether a voice message keeps playing after its chat is closed, with a
+  /// player bar on top to control it.
+  bool get keepVoicePlayingOutsideRoom => _get(_keepVoicePlayingOutsideRoom);
+  VoicePlaybackSpeed get voicePlaybackSpeed => _get(_voicePlaybackSpeed);
   EmojiSkinTone get emojiSkinTone => _get(_emojiSkinTone);
   bool get shareOnlineStatus => _get(_shareOnlineStatus);
 
@@ -535,6 +580,15 @@ class AppSettingsController extends ChangeNotifier {
 
   Future<void> setHideUnknownEvents(bool hideUnknownEvents) =>
       _set(_hideUnknownEvents, hideUnknownEvents);
+
+  Future<void> setPlayVoiceMessagesInSequence(bool playInSequence) =>
+      _set(_playVoiceMessagesInSequence, playInSequence);
+
+  Future<void> setKeepVoicePlayingOutsideRoom(bool keepPlaying) =>
+      _set(_keepVoicePlayingOutsideRoom, keepPlaying);
+
+  Future<void> setVoicePlaybackSpeed(VoicePlaybackSpeed speed) =>
+      _set(_voicePlaybackSpeed, speed);
 
   Future<void> setEmojiSkinTone(EmojiSkinTone emojiSkinTone) =>
       _set(_emojiSkinTone, emojiSkinTone);

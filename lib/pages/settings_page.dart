@@ -619,6 +619,43 @@ class _GeneralSettingsPage extends StatelessWidget {
             ],
           ),
           SettingsGroup(
+            title: l10n.settingsVoiceMessages,
+            children: [
+              SwitchListTile(
+                secondary: const Icon(Icons.playlist_play_rounded),
+                title: Text(l10n.settingsPlayVoiceMessagesInSequence),
+                subtitle: Text(
+                  l10n.settingsPlayVoiceMessagesInSequenceDescription,
+                ),
+                value: settings.playVoiceMessagesInSequence,
+                onChanged: (value) => _saveSetting(
+                  context,
+                  () => settings.setPlayVoiceMessagesInSequence(value),
+                  (l10n) => l10n.settingsPlayVoiceMessagesInSequenceSaveFailed,
+                ),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.headphones_outlined),
+                title: Text(l10n.settingsKeepVoicePlaying),
+                subtitle: Text(l10n.settingsKeepVoicePlayingDescription),
+                value: settings.keepVoicePlayingOutsideRoom,
+                onChanged: (value) => _saveSetting(
+                  context,
+                  () => settings.setKeepVoicePlayingOutsideRoom(value),
+                  (l10n) => l10n.settingsKeepVoicePlayingSaveFailed,
+                ),
+              ),
+              _VoicePlaybackSpeedSetting(
+                selected: settings.voicePlaybackSpeed,
+                onSelected: (speed) => _saveSetting(
+                  context,
+                  () => settings.setVoicePlaybackSpeed(speed),
+                  (l10n) => l10n.settingsVoicePlaybackSpeedSaveFailed,
+                ),
+              ),
+            ],
+          ),
+          SettingsGroup(
             title: l10n.settingsPrivacy,
             children: [
               SwitchListTile(
@@ -725,6 +762,44 @@ class _SendMessageShortcutSetting extends StatelessWidget {
                   ),
                 ),
             ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Picks how fast voice and audio messages play; the player bar steps
+/// through the same speeds.
+class _VoicePlaybackSpeedSetting extends StatelessWidget {
+  const _VoicePlaybackSpeedSetting({
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final VoicePlaybackSpeed selected;
+  final ValueChanged<VoicePlaybackSpeed> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          leading: const Icon(Icons.speed_rounded),
+          title: Text(context.l10n.settingsVoicePlaybackSpeed),
+          subtitle: Text(context.l10n.settingsVoicePlaybackSpeedDescription),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: SegmentedButton<VoicePlaybackSpeed>(
+            showSelectedIcon: false,
+            segments: [
+              for (final speed in VoicePlaybackSpeed.values)
+                ButtonSegment(value: speed, label: Text(speed.label)),
+            ],
+            selected: {selected},
+            onSelectionChanged: (selection) => onSelected(selection.single),
           ),
         ),
       ],

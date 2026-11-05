@@ -2925,6 +2925,96 @@ abstract class AppLocalizations {
   /// **'Could not save unknown events setting'**
   String get settingsHideUnknownEventsSaveFailed;
 
+  /// No description provided for @settingsVoiceMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice messages'**
+  String get settingsVoiceMessages;
+
+  /// No description provided for @settingsPlayVoiceMessagesInSequence.
+  ///
+  /// In en, this message translates to:
+  /// **'Play voice messages in a row'**
+  String get settingsPlayVoiceMessagesInSequence;
+
+  /// No description provided for @settingsPlayVoiceMessagesInSequenceDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'When one ends, play the next voice message in the chat you have not heard yet'**
+  String get settingsPlayVoiceMessagesInSequenceDescription;
+
+  /// No description provided for @settingsPlayVoiceMessagesInSequenceSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save voice message sequence setting'**
+  String get settingsPlayVoiceMessagesInSequenceSaveFailed;
+
+  /// No description provided for @settingsKeepVoicePlaying.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep playing after leaving the chat'**
+  String get settingsKeepVoicePlaying;
+
+  /// No description provided for @settingsKeepVoicePlayingDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'A player bar on top pauses, closes or leads back to the message'**
+  String get settingsKeepVoicePlayingDescription;
+
+  /// No description provided for @settingsKeepVoicePlayingSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save background playback setting'**
+  String get settingsKeepVoicePlayingSaveFailed;
+
+  /// No description provided for @settingsVoicePlaybackSpeed.
+  ///
+  /// In en, this message translates to:
+  /// **'Playback speed'**
+  String get settingsVoicePlaybackSpeed;
+
+  /// No description provided for @settingsVoicePlaybackSpeedDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'For voice and audio messages'**
+  String get settingsVoicePlaybackSpeedDescription;
+
+  /// No description provided for @settingsVoicePlaybackSpeedSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save playback speed'**
+  String get settingsVoicePlaybackSpeedSaveFailed;
+
+  /// No description provided for @voicePlayerPlay.
+  ///
+  /// In en, this message translates to:
+  /// **'Play'**
+  String get voicePlayerPlay;
+
+  /// No description provided for @voicePlayerPause.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause'**
+  String get voicePlayerPause;
+
+  /// No description provided for @voicePlayerClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Close player'**
+  String get voicePlayerClose;
+
+  /// No description provided for @voicePlayerSpeed.
+  ///
+  /// In en, this message translates to:
+  /// **'Change playback speed'**
+  String get voicePlayerSpeed;
+
+  /// No description provided for @voicePlayerShowMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Show message'**
+  String get voicePlayerShowMessage;
+
   /// No description provided for @settingsPrivacy.
   ///
   /// In en, this message translates to:
