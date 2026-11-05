@@ -18,4 +18,7 @@ pub mod ffi;
 mod pipeline_tests;
 mod player;
 mod probe;
+#[cfg(test)]
+#[path = "../../../../native/hub/src/client/testing/scratch.rs"]
+mod scratch;
 mod texture;

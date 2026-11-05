@@ -7,6 +7,7 @@ use crate::failure::Failure;
 use crate::ffi::{meteor_gst_cancel_probe, meteor_gst_init, meteor_gst_probe_video};
 use crate::player::{self, Kind, Player};
 use crate::probe::{Cancel, VideoProbe, probe};
+use crate::scratch::{ScratchDir, scratch_dir};
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use serde_json::Value;
@@ -22,7 +23,7 @@ static SERIAL: Mutex<()> = Mutex::new(());
 const WAIT: Duration = Duration::from_secs(20);
 
 struct Fixture {
-    dir: PathBuf,
+    dir: ScratchDir,
     events: Receiver<String>,
     _serial: MutexGuard<'static, ()>,
 }
@@ -35,11 +36,7 @@ impl Fixture {
         if let Err(error) = gst::init() {
             panic!("GStreamer did not initialize: {error}");
         }
-        let dir = std::env::temp_dir().join(format!("meteor-gst-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        if let Err(error) = std::fs::create_dir_all(&dir) {
-            panic!("creating {dir:?} failed: {error}");
-        }
+        let dir = scratch_dir(&format!("gst-{name}"));
         let (sender, events) = mpsc::channel();
         TEST_SINK
             .lock()
@@ -104,7 +101,6 @@ impl Drop for Fixture {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
