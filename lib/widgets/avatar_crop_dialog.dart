@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/avatar_crop.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
+import 'package:meteor/theme/app_theme.dart';
 
 const double _maxZoom = 6;
 
@@ -312,7 +313,7 @@ class _CropViewportState extends State<_CropViewport> {
                     imageRect: widget.geometry.imageRect(cropRect),
                     cropRect: cropRect,
                     background: colorScheme.surfaceContainerHighest,
-                    scrim: colorScheme.scrim.withValues(alpha: 0.6),
+                    scrim: ScrimColors.of(context).strong,
                     outline: colorScheme.primary,
                   ),
                 ),

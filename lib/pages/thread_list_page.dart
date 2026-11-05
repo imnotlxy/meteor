@@ -252,7 +252,7 @@ class _ThreadListTile extends StatelessWidget {
                           context.l10n,
                         ),
                         style: theme.textTheme.labelSmall?.copyWith(
-                          color: colorScheme.outline,
+                          color: colorScheme.onSurfaceVariant,
                         ),
                       ),
                     ],

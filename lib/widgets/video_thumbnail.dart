@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/blurhash_placeholder.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 
@@ -82,15 +83,13 @@ class VideoBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final foreground = colorScheme.brightness == Brightness.dark
-        ? colorScheme.onSurface
-        : colorScheme.surface;
+    final scrims = ScrimColors.of(context);
+    final foreground = scrims.onScrim;
     final duration = this.duration;
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: colorScheme.scrim.withValues(alpha: 0.6),
+        color: scrims.strong,
         borderRadius: BorderRadius.circular(8),
       ),
       child: Padding(

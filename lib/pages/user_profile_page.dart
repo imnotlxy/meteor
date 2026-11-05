@@ -13,6 +13,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/request_generation.dart';
+import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/user_presence.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
@@ -677,8 +678,8 @@ class _VerifiedUserMark extends StatelessWidget {
         ? Padding(
             padding: const EdgeInsets.all(8),
             child: Icon(
-              verified ? Icons.verified_rounded : Icons.gpp_maybe_rounded,
-              color: Colors.green,
+              Icons.verified_rounded,
+              color: TrustColors.of(context).verified,
             ),
           )
         : const SizedBox.shrink();

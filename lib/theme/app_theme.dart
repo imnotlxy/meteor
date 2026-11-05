@@ -83,9 +83,135 @@ class PresenceColors extends ThemeExtension<PresenceColors> {
   }
 }
 
+/// Marks identities and devices the user has verified. Green is the
+/// conventional "trusted" signal, which no [ColorScheme] role carries, and
+/// `primary` would change meaning with the accent color.
+@immutable
+class TrustColors extends ThemeExtension<TrustColors> {
+  const TrustColors({required this.verified});
+
+  static const light = TrustColors(verified: Color(0xFF2E7D32));
+  static const dark = TrustColors(verified: Color(0xFF7BD88F));
+
+  final Color verified;
+
+  static TrustColors of(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.extension<TrustColors>() ??
+        switch (theme.brightness) {
+          Brightness.light => light,
+          Brightness.dark => dark,
+        };
+  }
+
+  @override
+  TrustColors copyWith({Color? verified}) {
+    return TrustColors(verified: verified ?? this.verified);
+  }
+
+  @override
+  TrustColors lerp(TrustColors? other, double t) {
+    if (other == null) {
+      return this;
+    }
+    return TrustColors(verified: Color.lerp(verified, other.verified, t)!);
+  }
+}
+
+/// A mention pill's fill and text. They are a paired role, not a tint of the
+/// bubble, so the text stays readable on any accent and in both modes.
+@immutable
+class MentionColors {
+  const MentionColors({required this.background, required this.foreground});
+
+  factory MentionColors.regular(ColorScheme colorScheme) {
+    return MentionColors(
+      background: colorScheme.primaryContainer,
+      foreground: colorScheme.onPrimaryContainer,
+    );
+  }
+
+  /// For bubbles on the tertiary container, where the regular pill would not
+  /// stand out.
+  factory MentionColors.highlighted(ColorScheme colorScheme) {
+    return MentionColors(
+      background: colorScheme.tertiary,
+      foreground: colorScheme.onTertiary,
+    );
+  }
+
+  final Color background;
+  final Color foreground;
+}
+
+/// Scrims over content, which stay dark in both modes because they sit on
+/// media of any brightness.
+@immutable
+class ScrimColors extends ThemeExtension<ScrimColors> {
+  const ScrimColors({
+    required this.dim,
+    required this.strong,
+    required this.onScrim,
+  });
+
+  /// Material's standard scrim opacity.
+  static const _dimOpacity = 0.32;
+
+  /// Dark enough for [onScrim] text to stay readable over a white image.
+  static const _strongOpacity = 0.6;
+
+  factory ScrimColors.from(ColorScheme colorScheme) {
+    return ScrimColors(
+      dim: colorScheme.scrim.withValues(alpha: _dimOpacity),
+      strong: colorScheme.scrim.withValues(alpha: _strongOpacity),
+      onScrim: Colors.white,
+    );
+  }
+
+  /// Dims content that stays in the background.
+  final Color dim;
+
+  /// Backs controls and labels over media, and masks what a crop discards.
+  final Color strong;
+
+  /// Icons and text over media. Only [strong] guarantees their contrast, so
+  /// text goes on that one.
+  final Color onScrim;
+
+  static ScrimColors of(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.extension<ScrimColors>() ??
+        ScrimColors.from(theme.colorScheme);
+  }
+
+  @override
+  ScrimColors copyWith({Color? dim, Color? strong, Color? onScrim}) {
+    return ScrimColors(
+      dim: dim ?? this.dim,
+      strong: strong ?? this.strong,
+      onScrim: onScrim ?? this.onScrim,
+    );
+  }
+
+  @override
+  ScrimColors lerp(ScrimColors? other, double t) {
+    if (other == null) {
+      return this;
+    }
+    return ScrimColors(
+      dim: Color.lerp(dim, other.dim, t)!,
+      strong: Color.lerp(strong, other.strong, t)!,
+      onScrim: Color.lerp(onScrim, other.onScrim, t)!,
+    );
+  }
+}
+
 ThemeData buildAppTheme({required ColorScheme colorScheme, AppFonts? fonts}) {
   final appFonts = fonts ?? AppFonts.platformDefault();
-  const fieldRadius = BorderRadius.all(Radius.circular(12));
+  // The Material 3 shape scale: extra small for fields, menus and other small
+  // surfaces, medium for cards.
+  const extraSmallRadius = BorderRadius.all(Radius.circular(4));
+  const mediumRadius = BorderRadius.all(Radius.circular(12));
 
   return ThemeData(
     colorScheme: colorScheme,
@@ -94,6 +220,11 @@ ThemeData buildAppTheme({required ColorScheme colorScheme, AppFonts? fonts}) {
         Brightness.light => PresenceColors.light,
         Brightness.dark => PresenceColors.dark,
       },
+      switch (colorScheme.brightness) {
+        Brightness.light => TrustColors.light,
+        Brightness.dark => TrustColors.dark,
+      },
+      ScrimColors.from(colorScheme),
       appFonts,
     ],
     fontFamily: appFonts.text,
@@ -111,44 +242,45 @@ ThemeData buildAppTheme({required ColorScheme colorScheme, AppFonts? fonts}) {
     cardTheme: CardThemeData(
       elevation: 0,
       color: colorScheme.surfaceContainerLow,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(20)),
-      ),
+      shape: const RoundedRectangleBorder(borderRadius: mediumRadius),
     ),
     dividerTheme: DividerThemeData(color: colorScheme.outlineVariant),
     inputDecorationTheme: const InputDecorationTheme(
-      border: OutlineInputBorder(borderRadius: fieldRadius),
+      border: OutlineInputBorder(borderRadius: extraSmallRadius),
     ),
     searchBarTheme: SearchBarThemeData(
       elevation: const WidgetStatePropertyAll(0),
-      backgroundColor: WidgetStatePropertyAll(
-        colorScheme.surfaceContainerHighest,
-      ),
+      backgroundColor: WidgetStatePropertyAll(colorScheme.surfaceContainerHigh),
     ),
     popupMenuTheme: const PopupMenuThemeData(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(12)),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: extraSmallRadius),
     ),
     menuTheme: const MenuThemeData(
       style: MenuStyle(
         shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(12)),
-          ),
+          RoundedRectangleBorder(borderRadius: extraSmallRadius),
         ),
       ),
     ),
     snackBarTheme: const SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(12)),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: extraSmallRadius),
     ),
+    // The current spec's padding is sized for a 48dp indicator, and would
+    // halve the 16dp spinners the app puts inside buttons and list rows.
+    progressIndicatorTheme: const ProgressIndicatorThemeData(
+      // Deprecated only because false becomes the default; until then this is
+      // the way to opt in.
+      // ignore: deprecated_member_use
+      year2023: false,
+      circularTrackPadding: EdgeInsets.zero,
+    ),
+    // ignore: deprecated_member_use
+    sliderTheme: const SliderThemeData(year2023: false),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
         color: colorScheme.inverseSurface,
-        borderRadius: const BorderRadius.all(Radius.circular(8)),
+        borderRadius: extraSmallRadius,
       ),
       // A theme text style replaces the tooltip's default one, which would
       // otherwise carry the theme's fonts, e.g. the emoji fallback on Linux.

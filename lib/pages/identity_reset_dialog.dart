@@ -310,7 +310,7 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
                     dimension: 18,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: colorScheme.onError,
+                      color: colorScheme.onSurfaceVariant,
                     ),
                   )
                 : Text(l10n.encryptionResetIdentityConfirm),

@@ -62,8 +62,9 @@ class _MessageBubbleFooter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final scrims = ScrimColors.of(context);
     final foreground = overlaysImage
-        ? Colors.white
+        ? scrims.onScrim
         : isMe
         ? colorScheme.onPrimary.withValues(alpha: 0.78)
         : colorScheme.onSurfaceVariant;
@@ -98,7 +99,7 @@ class _MessageBubbleFooter extends StatelessWidget {
     }
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.45),
+        color: scrims.strong,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Padding(

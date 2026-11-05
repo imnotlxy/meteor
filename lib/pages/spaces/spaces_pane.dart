@@ -550,7 +550,7 @@ class _NoSpacesState extends StatelessWidget {
             Icon(
               Icons.workspaces_outline,
               size: 64,
-              color: colorScheme.outline,
+              color: colorScheme.onSurfaceVariant,
             ),
             const SizedBox(height: 16),
             Text(
@@ -563,7 +563,9 @@ class _NoSpacesState extends StatelessWidget {
             Text(
               context.l10n.spacesEmptyMessage,
               textAlign: TextAlign.center,
-              style: textTheme.bodyMedium?.copyWith(color: colorScheme.outline),
+              style: textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
             ),
             const SizedBox(height: 20),
             FilledButton.tonalIcon(

@@ -608,7 +608,7 @@ class _ListMessage extends StatelessWidget {
       padding: const EdgeInsets.all(24),
       child: Column(
         children: [
-          Icon(icon, size: 48, color: colorScheme.outline),
+          Icon(icon, size: 48, color: colorScheme.onSurfaceVariant),
           const SizedBox(height: 12),
           Text(
             text,

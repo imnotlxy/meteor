@@ -34,7 +34,7 @@ class _ImageMessageContent extends StatelessWidget {
   final TextStyle bodyStyle;
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<String>? onMentionTap;
-  final Color? mentionColor;
+  final MentionColors? mentionColors;
   final Color? linkColor;
   final double? bodyTrailingInset;
 
@@ -46,7 +46,7 @@ class _ImageMessageContent extends StatelessWidget {
     required this.bodyStyle,
     required this.onOpenImage,
     this.onMentionTap,
-    this.mentionColor,
+    this.mentionColors,
     this.linkColor,
     this.bodyTrailingInset,
   });
@@ -114,7 +114,7 @@ class _ImageMessageContent extends StatelessWidget {
             formattedText: message.formattedBody,
             style: bodyStyle,
             onMentionTap: onMentionTap,
-            mentionColor: mentionColor,
+            mentionColors: mentionColors,
             linkColor: linkColor,
             selectable: true,
             trailingInset: bodyTrailingInset,
@@ -136,7 +136,7 @@ class _VideoMessageContent extends StatelessWidget {
   final Size size;
   final TextStyle bodyStyle;
   final ValueChanged<String>? onMentionTap;
-  final Color? mentionColor;
+  final MentionColors? mentionColors;
   final Color? linkColor;
   final double? bodyTrailingInset;
 
@@ -146,7 +146,7 @@ class _VideoMessageContent extends StatelessWidget {
     required this.size,
     required this.bodyStyle,
     this.onMentionTap,
-    this.mentionColor,
+    this.mentionColors,
     this.linkColor,
     this.bodyTrailingInset,
   });
@@ -186,14 +186,12 @@ class _VideoMessageContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     final video = message.video!;
     final fileName = safeFileName(message.fileName);
     const borderRadius = BorderRadius.all(Radius.circular(12));
-    final overlayForeground = colorScheme.brightness == Brightness.dark
-        ? colorScheme.onSurface
-        : colorScheme.surface;
-    final overlayBackground = colorScheme.scrim.withValues(alpha: 0.55);
+    final scrims = ScrimColors.of(context);
+    final overlayForeground = scrims.onScrim;
+    final overlayBackground = scrims.strong;
     final loopsInline = MediaAutoplay.loopsInline(message);
     final autoplays = _autoplaysAnimations(context);
     final still = VideoThumbnail(
@@ -291,7 +289,7 @@ class _VideoMessageContent extends StatelessWidget {
             formattedText: message.formattedBody,
             style: bodyStyle,
             onMentionTap: onMentionTap,
-            mentionColor: mentionColor,
+            mentionColors: mentionColors,
             linkColor: linkColor,
             selectable: true,
             trailingInset: bodyTrailingInset,
@@ -348,7 +346,6 @@ class _AnimationAutoplayState extends State<_AnimationAutoplay> {
         if (!isHeld) {
           return image;
         }
-        final colorScheme = Theme.of(context).colorScheme;
         return Semantics(
           button: true,
           label: context.l10n.messageAnimationPlay,
@@ -358,10 +355,8 @@ class _AnimationAutoplayState extends State<_AnimationAutoplay> {
               image,
               IgnorePointer(
                 child: _PlayBadge(
-                  foreground: colorScheme.brightness == Brightness.dark
-                      ? colorScheme.onSurface
-                      : colorScheme.surface,
-                  background: colorScheme.scrim.withValues(alpha: 0.55),
+                  foreground: ScrimColors.of(context).onScrim,
+                  background: ScrimColors.of(context).strong,
                 ),
               ),
             ],

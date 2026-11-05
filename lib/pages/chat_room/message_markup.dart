@@ -397,7 +397,7 @@ class _MessageMarkupBuilder {
     final rgb = hex.length == 3
         ? hex.split('').map((digit) => '$digit$digit').join()
         : hex;
-    return Color(0xFF000000 | int.parse(rgb, radix: 16));
+    return ContentColors.opaque(int.parse(rgb, radix: 16));
   }
 
   /// The index of [spoiler] in the text since the last [takeMarkup]. A

@@ -574,13 +574,11 @@ class _GalleryToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final foregroundColor = colorScheme.brightness == Brightness.dark
-        ? colorScheme.onSurface
-        : colorScheme.surface;
+    final scrims = ScrimColors.of(context);
+    final foregroundColor = scrims.onScrim;
     final buttonStyle = IconButton.styleFrom(
       foregroundColor: foregroundColor,
-      backgroundColor: colorScheme.scrim.withValues(alpha: 0.48),
+      backgroundColor: scrims.strong,
     );
 
     return SafeArea(
@@ -994,10 +992,7 @@ class _GalleryImageViewState extends State<_GalleryImageView>
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final foregroundColor = colorScheme.brightness == Brightness.dark
-        ? colorScheme.onSurface
-        : colorScheme.surface;
+    final foregroundColor = ScrimColors.of(context).onScrim;
     final bytes = _bytes;
 
     return Listener(

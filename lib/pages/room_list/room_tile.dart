@@ -495,7 +495,7 @@ class _Content extends StatelessWidget {
               Icon(
                 Icons.lock,
                 size: 14,
-                color: Theme.of(context).colorScheme.outline,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ],
           ],
@@ -640,7 +640,7 @@ class _DraftText extends StatelessWidget {
           children: [
             TextSpan(
               text: context.l10n.roomTileDraftPrefix,
-              style: TextStyle(color: colorScheme.error),
+              style: TextStyle(color: colorScheme.primary),
             ),
             TextSpan(text: draft),
           ],
@@ -871,13 +871,17 @@ class _Trailing extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (room.isPinned)
-              Icon(Icons.push_pin, size: 14, color: colorScheme.outline),
+              Icon(
+                Icons.push_pin,
+                size: 14,
+                color: colorScheme.onSurfaceVariant,
+              ),
             if (room.isPinned && modeMarker != null) const SizedBox(width: 4),
             if (modeMarker case (final icon, final label))
               Icon(
                 icon,
                 size: 14,
-                color: colorScheme.outline,
+                color: colorScheme.onSurfaceVariant,
                 semanticLabel: label,
               ),
             if ((room.isPinned || modeMarker != null) &&
@@ -909,7 +913,7 @@ class _TimeText extends StatelessWidget {
       builder: (context, today, _) => Text(
         formatRoomListTimestamp(timestamp, today, context.l10n),
         style: Theme.of(context).textTheme.labelSmall
-            ?.copyWith(color: Theme.of(context).colorScheme.outline),
+            ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
       ),
     );
   }

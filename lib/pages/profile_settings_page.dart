@@ -145,7 +145,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                           dimension: 18,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: colorScheme.onPrimary,
+                            color: colorScheme.onSurfaceVariant,
                           ),
                         )
                       : const Icon(Icons.check_rounded),

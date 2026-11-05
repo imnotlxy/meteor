@@ -174,11 +174,9 @@ class _MessageBubble extends StatelessWidget {
         : isHighlighted
         ? colorScheme.tertiaryContainer
         : colorScheme.surfaceContainerHigh;
-    final mentionColor = isMe
-        ? Color.lerp(colorScheme.primary, colorScheme.shadow, 0.28)!
-        : isHighlighted
-        ? Color.lerp(colorScheme.tertiary, bubbleColor, 0.72)!
-        : Color.lerp(colorScheme.primary, colorScheme.surface, 0.72)!;
+    final mentionColors = isHighlighted
+        ? MentionColors.highlighted(colorScheme)
+        : MentionColors.regular(colorScheme);
     final linkColor = isMe ? null : contentColorScheme.primary;
     final baseBodyStyle = _messageBodyStyleForMessage(
       message,
@@ -234,7 +232,7 @@ class _MessageBubble extends StatelessWidget {
             bodyStyle: bodyStyle,
             onOpenImage: actions.openImage,
             onMentionTap: actions.openUserProfileByUserId,
-            mentionColor: mentionColor,
+            mentionColors: mentionColors,
             linkColor: linkColor,
             bodyTrailingInset: bodyTrailingInset,
           )
@@ -248,7 +246,7 @@ class _MessageBubble extends StatelessWidget {
             ),
             bodyStyle: bodyStyle,
             onMentionTap: actions.openUserProfileByUserId,
-            mentionColor: mentionColor,
+            mentionColors: mentionColors,
             linkColor: linkColor,
             bodyTrailingInset: bodyTrailingInset,
           )
@@ -258,7 +256,7 @@ class _MessageBubble extends StatelessWidget {
             message: message,
             bodyStyle: bodyStyle,
             onMentionTap: actions.openUserProfileByUserId,
-            mentionColor: mentionColor,
+            mentionColors: mentionColors,
             linkColor: linkColor,
             bodyTrailingInset: bodyTrailingInset,
           )
@@ -268,7 +266,7 @@ class _MessageBubble extends StatelessWidget {
             message: message,
             bodyStyle: bodyStyle,
             onMentionTap: actions.openUserProfileByUserId,
-            mentionColor: mentionColor,
+            mentionColors: mentionColors,
             linkColor: linkColor,
             bodyTrailingInset: bodyTrailingInset,
           )
@@ -302,7 +300,7 @@ class _MessageBubble extends StatelessWidget {
             formattedText: message.bubbleFormattedBody(context.l10n),
             style: bodyStyle,
             onMentionTap: actions.openUserProfileByUserId,
-            mentionColor: mentionColor,
+            mentionColors: mentionColors,
             linkColor: linkColor,
             selectable: true,
             trailingInset: bodyTrailingInset,

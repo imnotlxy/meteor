@@ -75,7 +75,7 @@ class _AudioMessageContent extends StatelessWidget {
   final ChatMessage message;
   final TextStyle bodyStyle;
   final ValueChanged<String>? onMentionTap;
-  final Color? mentionColor;
+  final MentionColors? mentionColors;
   final Color? linkColor;
   final double? bodyTrailingInset;
 
@@ -84,7 +84,7 @@ class _AudioMessageContent extends StatelessWidget {
     required this.message,
     required this.bodyStyle,
     this.onMentionTap,
-    this.mentionColor,
+    this.mentionColors,
     this.linkColor,
     this.bodyTrailingInset,
   });
@@ -117,7 +117,7 @@ class _AudioMessageContent extends StatelessWidget {
             formattedText: message.formattedBody,
             style: bodyStyle,
             onMentionTap: onMentionTap,
-            mentionColor: mentionColor,
+            mentionColors: mentionColors,
             linkColor: linkColor,
             selectable: true,
             trailingInset: bodyTrailingInset,

@@ -156,7 +156,7 @@ void main() {
       });
       final colorScheme = Theme.of(tester.element(find.byType(RoomTile)))
           .colorScheme;
-      expect(prefix?.style?.color, colorScheme.error);
+      expect(prefix?.style?.color, colorScheme.primary);
       expect(find.textContaining('Bob: '), findsNothing);
     });
 

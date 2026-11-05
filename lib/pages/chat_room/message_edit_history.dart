@@ -234,11 +234,7 @@ class _MessageVersionTile extends StatelessWidget {
                 formattedText: version.formattedBody,
                 style: bodyStyle,
                 onMentionTap: onMentionTap,
-                mentionColor: Color.lerp(
-                  colorScheme.primary,
-                  colorScheme.surface,
-                  0.72,
-                ),
+                mentionColors: MentionColors.regular(colorScheme),
                 linkColor: colorScheme.primary,
                 selectable: true,
                 spoilerScope: 'edit-history:${version.eventId}',

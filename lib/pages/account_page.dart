@@ -224,7 +224,7 @@ class _ChangePasswordCardState extends State<_ChangePasswordCard> {
                           dimension: 18,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: colorScheme.onPrimary,
+                            color: colorScheme.onSurfaceVariant,
                           ),
                         )
                       : const Icon(Icons.password_rounded),
@@ -480,7 +480,7 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
                   dimension: 18,
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: colorScheme.onError,
+                    color: colorScheme.onSurfaceVariant,
                   ),
                 )
               : Text(l10n.accountDeactivateConfirm),

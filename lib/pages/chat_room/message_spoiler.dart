@@ -209,9 +209,7 @@ class _MediaSpoilerCoverState extends State<_MediaSpoilerCover> {
                 ),
               ),
               Positioned.fill(
-                child: ColoredBox(
-                  color: colorScheme.scrim.withValues(alpha: 0.25),
-                ),
+                child: ColoredBox(color: ScrimColors.of(context).dim),
               ),
               Padding(
                 padding: const EdgeInsets.all(12),

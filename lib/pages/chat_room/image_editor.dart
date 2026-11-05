@@ -149,7 +149,7 @@ void _paintEditorStrokes(
     mosaicLayer?.paintThrough(canvas, (maskCanvas) {
       for (final mosaicStroke in mosaicStrokes) {
         if (mosaicStroke.points.isNotEmpty) {
-          _paintStrokeShape(maskCanvas, mosaicStroke, Colors.black);
+          _paintStrokeShape(maskCanvas, mosaicStroke, ContentColors.mask);
         }
       }
     });
@@ -172,16 +172,6 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
   static const double _minViewportScale = 0.05;
   static const double _maxViewportScale = 12;
   static const double _minCropSide = 48;
-  static const List<Color> _presetDoodleColors = <Color>[
-    Colors.black,
-    Colors.white,
-    Colors.red,
-    Colors.orange,
-    Colors.yellow,
-    Colors.green,
-    Colors.blue,
-    Colors.purple,
-  ];
   static const List<double> _mosaicBrushScreenWidths = <double>[16, 32, 56];
 
   final TransformationController _transformationController =
@@ -1207,9 +1197,8 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final foregroundColor = colorScheme.brightness == Brightness.dark
-        ? colorScheme.onSurface
-        : colorScheme.surface;
+    final scrims = ScrimColors.of(context);
+    final foregroundColor = scrims.onScrim;
     final image = _baseImage;
 
     return PopScope(
@@ -1307,7 +1296,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
                     Theme.of(context).colorScheme.primary,
                 doodleColors: <Color>[
                   Theme.of(context).colorScheme.primary,
-                  ..._presetDoodleColors,
+                  ...ContentColors.doodlePalette,
                 ],
                 onDoodleColorChanged: (color) => setState(() {
                   _selectedDoodleColor = color;
@@ -1326,7 +1315,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
             if (_phase == _EditorPhase.transforming)
               Positioned.fill(
                 child: ColoredBox(
-                  color: colorScheme.scrim.withValues(alpha: 0.28),
+                  color: scrims.dim,
                   child: Center(
                     child: CircularProgressIndicator(color: foregroundColor),
                   ),
@@ -1396,6 +1385,8 @@ class _ImageEditorCanvas extends StatelessWidget {
             activeStroke: activeStroke,
             mosaicLayer: mosaicLayer,
             cropRect: cropRect,
+            cropMaskColor: ScrimColors.of(context).strong,
+            cropFrameColor: ScrimColors.of(context).onScrim,
           ),
         ),
       ),
@@ -1410,6 +1401,8 @@ class _ImageEditorCanvasPainter extends CustomPainter {
   final _EditorStroke? activeStroke;
   final MosaicLayer? mosaicLayer;
   final Rect? cropRect;
+  final Color cropMaskColor;
+  final Color cropFrameColor;
 
   const _ImageEditorCanvasPainter({
     required this.image,
@@ -1418,6 +1411,8 @@ class _ImageEditorCanvasPainter extends CustomPainter {
     required this.activeStroke,
     required this.mosaicLayer,
     required this.cropRect,
+    required this.cropMaskColor,
+    required this.cropFrameColor,
   });
 
   @override
@@ -1453,19 +1448,16 @@ class _ImageEditorCanvasPainter extends CustomPainter {
       ..addRect(fullRect)
       ..addRect(cropRect)
       ..fillType = PathFillType.evenOdd;
-    canvas.drawPath(
-      overlayPath,
-      Paint()..color = Colors.black.withValues(alpha: 0.45),
-    );
+    canvas.drawPath(overlayPath, Paint()..color = cropMaskColor);
     canvas.drawRect(
       cropRect,
       Paint()
-        ..color = Colors.white
+        ..color = cropFrameColor
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeWidth,
     );
 
-    final handlePaint = Paint()..color = Colors.white;
+    final handlePaint = Paint()..color = cropFrameColor;
     for (final handle in <Offset>[
       cropRect.topLeft,
       cropRect.topRight,
@@ -1483,7 +1475,9 @@ class _ImageEditorCanvasPainter extends CustomPainter {
         oldDelegate.strokes != strokes ||
         oldDelegate.activeStroke != activeStroke ||
         oldDelegate.mosaicLayer != mosaicLayer ||
-        oldDelegate.cropRect != cropRect;
+        oldDelegate.cropRect != cropRect ||
+        oldDelegate.cropMaskColor != cropMaskColor ||
+        oldDelegate.cropFrameColor != cropFrameColor;
   }
 }
 
@@ -1506,10 +1500,9 @@ class _ImageEditorTopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     final buttonStyle = IconButton.styleFrom(
       foregroundColor: foregroundColor,
-      backgroundColor: colorScheme.scrim.withValues(alpha: 0.48),
+      backgroundColor: ScrimColors.of(context).strong,
     );
 
     return SafeArea(
@@ -1767,9 +1760,7 @@ class _DoodleColorButton extends StatelessWidget {
               ? Icon(
                   Icons.check,
                   size: 16,
-                  color: color.computeLuminance() > 0.55
-                      ? Colors.black
-                      : Colors.white,
+                  color: ContentColors.foregroundOn(color),
                 )
               : null,
         ),

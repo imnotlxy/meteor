@@ -15,6 +15,39 @@ import 'package:meteor/theme/app_fonts.dart';
 void main() {
   richHtmlTests();
 
+  testWidgets('mentions use the foreground paired with their pill', (
+    tester,
+  ) async {
+    final theme = ThemeData(colorSchemeSeed: const Color(0xFF1976D2));
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: appLocalizationsDelegates,
+        theme: theme,
+        home: Scaffold(
+          body: messageTextForTesting(
+            text: 'unused',
+            formattedText:
+                '<a href="https://matrix.to/#/@ann:localhost">Ann</a> hello',
+            style: const TextStyle(color: Color(0xFF123456)),
+          ),
+        ),
+      ),
+    );
+
+    final colors = <String, Color?>{};
+    tester.widget<RichText>(find.byType(RichText).first).text.visitChildren((
+      span,
+    ) {
+      if (span case TextSpan(:final text?, :final style)) {
+        colors[text.trim()] = style?.color;
+      }
+      return true;
+    });
+
+    expect(colors['Ann'], theme.colorScheme.onPrimaryContainer);
+    expect(colors['hello'], isNot(theme.colorScheme.onPrimaryContainer));
+  });
+
   group('Matrix HTML lists', () {
     test('renders unordered list items with bullets and compact spacing', () {
       final text = parseMessageHtmlForTesting(

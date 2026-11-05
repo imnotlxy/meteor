@@ -347,7 +347,7 @@ class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog> {
                   dimension: 18,
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: colorScheme.onError,
+                    color: colorScheme.onSurfaceVariant,
                   ),
                 )
               : Text(l10n.spaceLeaveWithRooms(_selectedRoomIds.length)),

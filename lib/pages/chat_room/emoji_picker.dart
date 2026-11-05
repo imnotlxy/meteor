@@ -390,7 +390,7 @@ class _SkinToneMark extends StatelessWidget {
             child: CustomPaint(
               size: const Size.square(6),
               painter: _CornerMarkPainter(
-                Theme.of(context).colorScheme.outline,
+                Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
           ),

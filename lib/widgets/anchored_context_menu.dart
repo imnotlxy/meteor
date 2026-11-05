@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/theme/app_theme.dart';
 
 import 'anchored_overlay_layout.dart';
 
@@ -73,7 +74,6 @@ Future<T?> showAnchoredContextMenu<T>({
 /// and the action menu, positioned by [AnchoredContextMenuLayout].
 class AnchoredContextMenu<T> extends StatelessWidget {
   static const edgePadding = 8.0;
-  static const _scrimOpacity = 0.32;
 
   final Animation<double> animation;
   final Rect anchorRect;
@@ -104,7 +104,6 @@ class AnchoredContextMenu<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     final safeArea = MediaQuery.paddingOf(context);
     final viewInsets = MediaQuery.viewInsetsOf(context);
     final screenPadding = EdgeInsets.fromLTRB(
@@ -131,7 +130,7 @@ class AnchoredContextMenu<T> extends StatelessWidget {
         hasReactionBar: bar != null,
         scrim: _isTouch
             ? _Scrim(
-                color: colorScheme.scrim.withValues(alpha: _scrimOpacity),
+                color: ScrimColors.of(context).dim,
                 opacity: curved,
                 radius: Radius.circular(anchorRadius),
               )

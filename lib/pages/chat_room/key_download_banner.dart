@@ -38,6 +38,10 @@ class KeyDownloadBanner extends StatelessWidget {
       color: colorScheme.onErrorContainer,
     );
 
+    final actionStyle = TextButton.styleFrom(
+      foregroundColor: colorScheme.onErrorContainer,
+    );
+
     return Material(
       color: colorScheme.errorContainer,
       child: Padding(
@@ -64,15 +68,20 @@ class KeyDownloadBanner extends StatelessWidget {
             ),
             switch (result.status) {
               RoomKeyDownloadStatus.backupUnavailable => TextButton(
+                style: actionStyle,
                 onPressed: onOpenEncryptionSettings,
                 child: Text(l10n.settingsEncryption),
               ),
               RoomKeyDownloadStatus.failed => TextButton(
+                style: actionStyle,
                 onPressed: isRetrying ? null : onRetry,
                 child: isRetrying
-                    ? const SizedBox.square(
+                    ? SizedBox.square(
                         dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: colorScheme.onErrorContainer,
+                        ),
                       )
                     : Text(l10n.retry),
               ),

@@ -865,6 +865,7 @@ class _PendingVoiceRecordingPlayerState
           foreground: foreground,
           subtleForeground: subtleForeground,
           buttonBackground: colorScheme.primaryContainer,
+          buttonForeground: colorScheme.onPrimaryContainer,
           clearButtonForeground: colorScheme.onSurfaceVariant,
           onTogglePlayback: _togglePlayback,
           onSeek: _seek,
@@ -900,6 +901,7 @@ class _PendingVoiceRecordingControls extends StatelessWidget {
   final Color foreground;
   final Color subtleForeground;
   final Color buttonBackground;
+  final Color buttonForeground;
   final Color clearButtonForeground;
   final VoidCallback onTogglePlayback;
   final ValueChanged<Duration> onSeek;
@@ -910,6 +912,7 @@ class _PendingVoiceRecordingControls extends StatelessWidget {
     required this.foreground,
     required this.subtleForeground,
     required this.buttonBackground,
+    required this.buttonForeground,
     required this.clearButtonForeground,
     required this.onTogglePlayback,
     required this.onSeek,
@@ -930,6 +933,7 @@ class _PendingVoiceRecordingControls extends StatelessWidget {
                 foreground: foreground,
                 subtleForeground: subtleForeground,
                 buttonBackground: buttonBackground,
+                buttonForeground: buttonForeground,
                 onTogglePlayback: onTogglePlayback,
                 onSeek: onSeek,
               ),
@@ -957,6 +961,7 @@ class _PendingVoiceTimeline extends StatelessWidget {
   final Color foreground;
   final Color subtleForeground;
   final Color buttonBackground;
+  final Color buttonForeground;
   final VoidCallback onTogglePlayback;
   final ValueChanged<Duration> onSeek;
 
@@ -965,6 +970,7 @@ class _PendingVoiceTimeline extends StatelessWidget {
     required this.foreground,
     required this.subtleForeground,
     required this.buttonBackground,
+    required this.buttonForeground,
     required this.onTogglePlayback,
     required this.onSeek,
   });
@@ -977,7 +983,7 @@ class _PendingVoiceTimeline extends StatelessWidget {
         children: [
           _PendingVoicePlayButton(
             state: state,
-            foreground: foreground,
+            foreground: buttonForeground,
             background: buttonBackground,
             onTogglePlayback: onTogglePlayback,
           ),

@@ -6,6 +6,7 @@ import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/services/sign_out.dart';
+import 'package:meteor/theme/app_theme.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
@@ -647,11 +648,15 @@ class _VerificationIcon extends StatelessWidget {
     final (icon, color, tooltip) = !device.hasEncryptionKeys
         ? (
             Icons.no_encryption_outlined,
-            colorScheme.outline,
+            colorScheme.onSurfaceVariant,
             l10n.devicesNoEncryption,
           )
         : device.isVerified
-        ? (Icons.verified_user, colorScheme.primary, l10n.devicesVerified)
+        ? (
+            Icons.verified_user,
+            TrustColors.of(context).verified,
+            l10n.devicesVerified,
+          )
         : (Icons.gpp_maybe_outlined, colorScheme.error, l10n.devicesUnverified);
     return Tooltip(
       message: tooltip,

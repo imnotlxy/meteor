@@ -5,7 +5,7 @@ class _FileMessageContent extends StatelessWidget {
   final ChatMessage message;
   final TextStyle bodyStyle;
   final ValueChanged<String> onMentionTap;
-  final Color mentionColor;
+  final MentionColors? mentionColors;
   final Color? linkColor;
   final double? bodyTrailingInset;
 
@@ -14,7 +14,7 @@ class _FileMessageContent extends StatelessWidget {
     required this.message,
     required this.bodyStyle,
     required this.onMentionTap,
-    required this.mentionColor,
+    this.mentionColors,
     this.linkColor,
     this.bodyTrailingInset,
   });
@@ -51,7 +51,7 @@ class _FileMessageContent extends StatelessWidget {
             formattedText: message.formattedBody,
             style: bodyStyle,
             onMentionTap: onMentionTap,
-            mentionColor: mentionColor,
+            mentionColors: mentionColors,
             linkColor: linkColor,
             selectable: true,
             trailingInset: bodyTrailingInset,
@@ -404,5 +404,4 @@ Widget fileMessageContentForTesting({
   message: message,
   bodyStyle: const TextStyle(),
   onMentionTap: (_) {},
-  mentionColor: const Color(0xFF000000),
 );

@@ -725,11 +725,7 @@ class _InitialSearchState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.search,
-              size: 72,
-              color: colorScheme.outline.withValues(alpha: 0.72),
-            ),
+            Icon(Icons.search, size: 72, color: colorScheme.onSurfaceVariant),
             const SizedBox(height: 12),
             Text(
               context.l10n.messageSearchHint,

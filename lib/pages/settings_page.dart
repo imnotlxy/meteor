@@ -20,6 +20,7 @@ import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
+import 'package:meteor/theme/content_colors.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/widgets/account_switcher.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -1324,11 +1325,7 @@ class _AccentColorButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final foregroundColor =
-        ThemeData.estimateBrightnessForColor(accentColor.seedColor) ==
-            Brightness.dark
-        ? Colors.white
-        : Colors.black;
+    final foregroundColor = ContentColors.foregroundOn(accentColor.seedColor);
 
     final l10n = context.l10n;
     final label = accentColor.label(l10n);
@@ -1423,7 +1420,7 @@ class _AccountHeader extends StatelessWidget {
                       child: Text(
                         matrixId,
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: Theme.of(context).colorScheme.outline,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                         overflow: TextOverflow.ellipsis,
                       ),

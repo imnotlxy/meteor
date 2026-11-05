@@ -2802,7 +2802,7 @@ class _EmptyState extends StatelessWidget {
           Icon(
             Icons.chat_bubble_outline,
             size: 64,
-            color: Theme.of(context).colorScheme.outline,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
           const SizedBox(height: 16),
           Text(
@@ -2814,8 +2814,9 @@ class _EmptyState extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             context.l10n.roomListEmptyMessage,
-            style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(color: Theme.of(context).colorScheme.outline),
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
         ],
       ),
@@ -2858,7 +2859,7 @@ class _NoSearchResultsState extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.search_off, size: 64, color: colorScheme.outline),
+          Icon(Icons.search_off, size: 64, color: colorScheme.onSurfaceVariant),
           const SizedBox(height: 16),
           Text(
             _title(context.l10n, trimmedQuery),
@@ -2872,7 +2873,7 @@ class _NoSearchResultsState extends StatelessWidget {
                 ? context.l10n.roomListNoResultsHint
                 : context.l10n.roomListFilterEmptyHint,
             style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(color: colorScheme.outline),
+                ?.copyWith(color: colorScheme.onSurfaceVariant),
             textAlign: TextAlign.center,
           ),
         ],

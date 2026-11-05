@@ -203,7 +203,9 @@ class _ServerInputStepState extends State<_ServerInputStep> {
                           width: 20,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: Theme.of(context).colorScheme.onPrimary,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
                           ),
                         )
                       : Text(l10n.loginContinue),
@@ -508,7 +510,7 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
                       width: 20,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: Theme.of(context).colorScheme.onPrimary,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                     )
                   : Text(l10n.loginSignIn),
@@ -668,7 +670,7 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
                   width: 18,
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: Theme.of(context).colorScheme.primary,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 )
               : const Icon(Icons.login),

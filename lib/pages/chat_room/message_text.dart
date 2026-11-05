@@ -10,7 +10,7 @@ class _MessageText extends StatelessWidget {
   final TextStyle style;
   final TextAlign textAlign;
   final ValueChanged<String>? onMentionTap;
-  final Color? mentionColor;
+  final MentionColors? mentionColors;
 
   /// Foreground for links; defaults to the text color, which keeps links on
   /// tinted bubbles readable while the underline still marks them.
@@ -41,7 +41,7 @@ class _MessageText extends StatelessWidget {
     required this.style,
     this.textAlign = TextAlign.start,
     this.onMentionTap,
-    this.mentionColor,
+    this.mentionColors,
     this.linkColor,
     this.selectable = false,
     this.trailingInset,
@@ -63,7 +63,7 @@ class _MessageText extends StatelessWidget {
             style: style,
             textAlign: textAlign,
             onMentionTap: onMentionTap,
-            mentionColor: mentionColor,
+            mentionColors: mentionColors,
             linkColor: linkColor,
             trailingInset: trailingInset,
             spoilerScope: spoilerScope,
@@ -73,7 +73,7 @@ class _MessageText extends StatelessWidget {
             style: style,
             textAlign: textAlign,
             onMentionTap: onMentionTap,
-            mentionColor: mentionColor,
+            mentionColors: mentionColors,
             linkColor: linkColor,
             spoilerScope: spoilerScope,
             detailsScope: detailsScope,
@@ -196,7 +196,7 @@ class _MessageParagraph extends StatefulWidget {
   final TextStyle style;
   final TextAlign textAlign;
   final ValueChanged<String>? onMentionTap;
-  final Color? mentionColor;
+  final MentionColors? mentionColors;
   final Color? linkColor;
   final double? trailingInset;
   final String? spoilerScope;
@@ -207,7 +207,7 @@ class _MessageParagraph extends StatefulWidget {
     required this.style,
     this.textAlign = TextAlign.start,
     this.onMentionTap,
-    this.mentionColor,
+    this.mentionColors,
     this.linkColor,
     this.trailingInset,
     this.spoilerScope,
@@ -382,13 +382,15 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     }
 
     final paragraphOffset = Offset(leftInset, verticalInset);
+    final foreground =
+        widget.style.color ?? Theme.of(context).colorScheme.onSurface;
     return CustomPaint(
       painter: _MessageParagraphDecorationPainter(
         paragraphKey: _paragraphKey,
         paragraphOffset: paragraphOffset,
         content: content,
-        style: widget.style,
-        mentionColor: widget.mentionColor,
+        foreground: foreground,
+        mentionBackground: _mentionColors.background,
       ),
       foregroundPainter: hiddenSpoilers.isEmpty
           ? null
@@ -396,8 +398,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
               paragraphKey: _paragraphKey,
               paragraphOffset: paragraphOffset,
               spoilers: maskedSpoilers,
-              color:
-                  widget.style.color ?? Theme.of(context).colorScheme.onSurface,
+              color: foreground,
             ),
       child: Padding(
         padding: EdgeInsets.fromLTRB(
@@ -520,6 +521,10 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     );
   }
 
+  MentionColors get _mentionColors =>
+      widget.mentionColors ??
+      MentionColors.regular(Theme.of(context).colorScheme);
+
   TextSpan _runSpan(
     _MessageParagraphContent content,
     _MessageMarkupRun run,
@@ -528,6 +533,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     Set<int> spoilerLabels,
   ) {
     final text = content.text;
+    final foreground = style.color ?? Theme.of(context).colorScheme.onSurface;
     var runStyle = _styleForMarkupRun(
       style,
       run,
@@ -538,8 +544,11 @@ class _MessageParagraphState extends State<_MessageParagraph> {
         run.backgroundColor == null &&
         !content.isInsideCodeBlock(run.start)) {
       runStyle = runStyle.copyWith(
-        backgroundColor: (style.color ?? Colors.black).withValues(alpha: 0.15),
+        backgroundColor: foreground.withValues(alpha: 0.15),
       );
+    }
+    if (run.mention && run.mentionUserId != null) {
+      runStyle = runStyle.copyWith(color: _mentionColors.foreground);
     }
     final spoilerIndex = run.spoilerIndex;
     if (spoilerIndex != null && !_revealedSpoilers.contains(spoilerIndex)) {
@@ -558,7 +567,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     }
     if (spoilerIndex != null) {
       runStyle = runStyle.copyWith(
-        backgroundColor: (style.color ?? Colors.black).withValues(alpha: 0.1),
+        backgroundColor: foreground.withValues(alpha: 0.1),
       );
     }
     return TextSpan(
@@ -792,15 +801,15 @@ class _MessageParagraphDecorationPainter extends CustomPainter {
   final GlobalKey paragraphKey;
   final Offset paragraphOffset;
   final _MessageParagraphContent content;
-  final TextStyle style;
-  final Color? mentionColor;
+  final Color foreground;
+  final Color mentionBackground;
 
   const _MessageParagraphDecorationPainter({
     required this.paragraphKey,
     required this.paragraphOffset,
     required this.content,
-    required this.style,
-    required this.mentionColor,
+    required this.foreground,
+    required this.mentionBackground,
   });
 
   @override
@@ -823,7 +832,7 @@ class _MessageParagraphDecorationPainter extends CustomPainter {
       return;
     }
     final paint = Paint()
-      ..color = (style.color ?? Colors.black).withValues(alpha: 0.35)
+      ..color = foreground.withValues(alpha: 0.35)
       ..strokeWidth = 1;
     for (final offset in content.horizontalRules) {
       final position = TextPosition(offset: content.paragraphOffset(offset));
@@ -870,10 +879,7 @@ class _MessageParagraphDecorationPainter extends CustomPainter {
     if (content.codeBlockRanges.isEmpty) {
       return;
     }
-    final paint = Paint()
-      ..color = (style.color ?? const Color(0xFF000000)).withValues(
-        alpha: 0.15,
-      );
+    final paint = Paint()..color = foreground.withValues(alpha: 0.15);
     for (final range in content.codeBlockRanges) {
       final bounds = _boundsOf(_boxesFor(paragraph, range.start, range.end));
       if (bounds == null || bounds.isEmpty) {
@@ -896,10 +902,7 @@ class _MessageParagraphDecorationPainter extends CustomPainter {
     }
     const verticalPadding = 3.0;
     const horizontalPadding = 5.0;
-    final paint = Paint()
-      ..color =
-          mentionColor ??
-          (style.color ?? const Color(0xFF000000)).withValues(alpha: 0.18);
+    final paint = Paint()..color = mentionBackground;
     for (final range in content.mentionRanges) {
       for (final box in _boxesFor(paragraph, range.start, range.end)) {
         final rect = box
@@ -919,7 +922,7 @@ class _MessageParagraphDecorationPainter extends CustomPainter {
       return;
     }
     final paint = Paint()
-      ..color = (style.color ?? Colors.black).withValues(alpha: 0.45)
+      ..color = foreground.withValues(alpha: 0.45)
       ..strokeWidth = _MessageParagraphContent.quoteStrokeWidth
       ..strokeCap = StrokeCap.round;
     final lineX = _MessageParagraphContent.quoteStrokeWidth / 2;
@@ -942,8 +945,8 @@ class _MessageParagraphDecorationPainter extends CustomPainter {
     return oldDelegate.paragraphKey != paragraphKey ||
         oldDelegate.paragraphOffset != paragraphOffset ||
         oldDelegate.content != content ||
-        oldDelegate.style != style ||
-        oldDelegate.mentionColor != mentionColor;
+        oldDelegate.foreground != foreground ||
+        oldDelegate.mentionBackground != mentionBackground;
   }
 }
 
@@ -1114,7 +1117,7 @@ class _MessageDocumentView extends StatelessWidget {
   final TextStyle style;
   final TextAlign textAlign;
   final ValueChanged<String>? onMentionTap;
-  final Color? mentionColor;
+  final MentionColors? mentionColors;
   final Color? linkColor;
   final String? spoilerScope;
   final _MessageDetailsScope? detailsScope;
@@ -1125,7 +1128,7 @@ class _MessageDocumentView extends StatelessWidget {
     required this.style,
     required this.textAlign,
     this.onMentionTap,
-    this.mentionColor,
+    this.mentionColors,
     this.linkColor,
     this.spoilerScope,
     this.detailsScope,
@@ -1147,7 +1150,7 @@ class _MessageDocumentView extends StatelessWidget {
             table: table,
             style: style,
             onMentionTap: onMentionTap,
-            mentionColor: mentionColor,
+            mentionColors: mentionColors,
             linkColor: linkColor,
             spoilerScope: blockScope,
           ),
@@ -1167,7 +1170,7 @@ class _MessageDocumentView extends StatelessWidget {
             style: style,
             textAlign: textAlign,
             onMentionTap: onMentionTap,
-            mentionColor: mentionColor,
+            mentionColors: mentionColors,
             linkColor: linkColor,
             scope: blockScope,
             detailsScope: detailsScope,
@@ -1183,7 +1186,7 @@ class _MessageDocumentView extends StatelessWidget {
             style: style,
             textAlign: textAlign,
             onMentionTap: onMentionTap,
-            mentionColor: mentionColor,
+            mentionColors: mentionColors,
             linkColor: linkColor,
             spoilerScope: blockScope,
           ),
@@ -1208,7 +1211,7 @@ class _MessageDocumentView extends StatelessWidget {
       style: style,
       textAlign: textAlign,
       onMentionTap: onMentionTap,
-      mentionColor: mentionColor,
+      mentionColors: mentionColors,
       linkColor: linkColor,
       spoilerScope: scope,
       detailsScope: detailsScope,
@@ -1396,7 +1399,7 @@ class _MessageDetailsBlock extends StatefulWidget {
   final TextStyle style;
   final TextAlign textAlign;
   final ValueChanged<String>? onMentionTap;
-  final Color? mentionColor;
+  final MentionColors? mentionColors;
   final Color? linkColor;
   final String? scope;
   final _MessageDetailsScope? detailsScope;
@@ -1407,7 +1410,7 @@ class _MessageDetailsBlock extends StatefulWidget {
     required this.style,
     required this.textAlign,
     this.onMentionTap,
-    this.mentionColor,
+    this.mentionColors,
     this.linkColor,
     this.scope,
     this.detailsScope,
@@ -1500,7 +1503,7 @@ class _MessageDetailsBlockState extends State<_MessageDetailsBlock> {
             style: style,
             textAlign: widget.textAlign,
             onMentionTap: widget.onMentionTap,
-            mentionColor: widget.mentionColor,
+            mentionColors: widget.mentionColors,
             linkColor: widget.linkColor,
             spoilerScope: widget.scope == null
                 ? null
@@ -1557,7 +1560,7 @@ class _MessageTable extends StatelessWidget {
   final _MessageTableData table;
   final TextStyle style;
   final ValueChanged<String>? onMentionTap;
-  final Color? mentionColor;
+  final MentionColors? mentionColors;
   final Color? linkColor;
   final String? spoilerScope;
 
@@ -1565,7 +1568,7 @@ class _MessageTable extends StatelessWidget {
     required this.table,
     required this.style,
     this.onMentionTap,
-    this.mentionColor,
+    this.mentionColors,
     this.linkColor,
     this.spoilerScope,
   });
@@ -1681,7 +1684,7 @@ class _MessageTable extends StatelessWidget {
           ? style.copyWith(fontWeight: FontWeight.w700)
           : style,
       onMentionTap: onMentionTap,
-      mentionColor: mentionColor,
+      mentionColors: mentionColors,
       linkColor: linkColor,
       spoilerScope: spoilerScope == null ? null : '$spoilerScope/$row.$column',
     );
