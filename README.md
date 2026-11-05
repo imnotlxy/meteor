@@ -122,7 +122,7 @@ just e2e            # every scenario
 just e2e search     # the scenarios whose file name contains "search"
 ```
 
-Besides the Flutter Linux toolchain, this needs `bwrap`, `flock`, `sway`, `dbus-run-session` and `curl` (on Debian and Ubuntu the packages `bubblewrap`, `util-linux`, `sway`, `dbus` and `curl`), and no root or containers, but unprivileged user namespaces must be allowed. The first run downloads the pinned continuwuity into `~/.cache/meteor-e2e/`, verified against the SHA-256 in `tool/e2e/homeservers/continuwuity.sh`.
+Besides the Flutter Linux toolchain, this needs `bwrap`, `flock`, `sway`, `dbus-run-session`, `dbus-monitor` and `curl` (on Debian and Ubuntu the packages `bubblewrap`, `util-linux`, `sway`, `dbus` and `curl`), and no root or containers, but unprivileged user namespaces must be allowed. The first run downloads the pinned continuwuity into `~/.cache/meteor-e2e/`, verified against the SHA-256 in `tool/e2e/homeservers/continuwuity.sh`.
 
 `tool/e2e/run.sh` first does what needs the network: the download, `flutter pub get` and a build. The scenarios then run in a bubblewrap sandbox (headless sway, its own D-Bus) with its own PID and network namespaces and a private `/tmp`, and only loopback. When the sandbox ends or the runner dies, even by SIGKILL, the kernel kills everything in it and frees its `/tmp`, so nothing keeps running and no display is needed.
 

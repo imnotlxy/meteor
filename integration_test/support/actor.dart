@@ -85,6 +85,13 @@ class Actor {
     );
   }
 
+  /// Makes [avatarUrl] this actor's avatar in every room joined from now on.
+  Future<void> setAvatar(String avatarUrl) => _request(
+    'PUT',
+    '$_clientApi/profile/${Uri.encodeComponent(userId)}/avatar_url',
+    {'avatar_url': avatarUrl},
+  );
+
   /// Creates an unencrypted private room and returns its id.
   Future<String> createRoom(
     String name, {

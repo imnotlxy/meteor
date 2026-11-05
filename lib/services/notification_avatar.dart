@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -90,6 +91,23 @@ class NotificationAvatarLoader {
         _inflight.remove(requestKey);
       }
     }
+  }
+
+  /// The avatar as the app already shows it in [roomId], or null if it has
+  /// not been loaded: unlike [prepare] this never downloads anything, so it
+  /// suits people's avatars, which are many and rarely worth a request of
+  /// their own.
+  Future<PreparedNotificationAvatar?> prepareLoaded({
+    required String roomId,
+    required String? avatarUrl,
+  }) async {
+    if (avatarUrl == null) {
+      return null;
+    }
+    final bytes = MediaByteCache.instance.bestAvailableBytesFor(
+      avatarCacheKey(roomId, avatarUrl),
+    );
+    return bytes == null ? null : _prepareAvatar(bytes);
   }
 
   /// Named after the avatar's URI: hashing rather than [String.hashCode],

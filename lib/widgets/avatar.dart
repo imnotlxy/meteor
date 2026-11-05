@@ -136,7 +136,7 @@ class _AvatarState extends State<Avatar> {
       return;
     }
 
-    final avatarKey = _avatarRepository.buildKey(roomId, avatarUrl);
+    final avatarKey = avatarCacheKey(roomId, avatarUrl);
     _watchAvatarKey(avatarKey);
     final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
     final imageCacheSize = (widget.radius * 2 * devicePixelRatio).ceil();
@@ -269,10 +269,6 @@ class _AvatarRepository {
           height: height,
         );
 
-  String buildKey(String? roomId, String avatarUrl) {
-    return 'avatar|${roomId ?? 'account'}|$avatarUrl';
-  }
-
   /// The largest copy cached so far, which a smaller avatar scales down.
   _AvatarImageData? cachedImageFor(String avatarKey, int imageCacheSize) {
     final bytes = _cache.bestAvailableBytesFor(avatarKey);
@@ -309,7 +305,7 @@ class _AvatarRepository {
     required int size,
   }) {
     return _cache.request(
-      buildKey(roomId, avatarUrl),
+      avatarCacheKey(roomId, avatarUrl),
       longSide: size,
       coversEverySize: _looksLikeSvg,
       fetch: ({required refetch}) => fetcher(

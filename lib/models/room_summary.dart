@@ -284,6 +284,7 @@ class RoomMessageBrief {
   final DateTime timestamp;
   final String senderId;
   final String senderName;
+  final String? senderAvatarUrl;
   final bool isOwnMessage;
   final bool isSystem;
 
@@ -302,6 +303,7 @@ class RoomMessageBrief {
     required this.timestamp,
     required this.senderId,
     required this.senderName,
+    this.senderAvatarUrl,
     this.isOwnMessage = false,
     this.isSystem = false,
     this.isMention = false,
@@ -324,6 +326,7 @@ class RoomMessageBrief {
       ),
       senderId: json.string('senderId'),
       senderName: json.string('senderName'),
+      senderAvatarUrl: json.stringOrNull('senderAvatarUrl'),
       isOwnMessage: json.boolean('isOwnMessage'),
       isSystem: json.boolean('isSystem'),
       isMention: json.boolean('isMention'),

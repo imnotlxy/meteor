@@ -8,6 +8,10 @@ import 'package:meteor/services/keyed_listeners.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/sync_recovery.dart';
 
+/// Where an avatar's bytes are kept; [roomId] is null for account avatars.
+String avatarCacheKey(String? roomId, String avatarUrl) =>
+    'avatar|${roomId ?? 'account'}|$avatarUrl';
+
 /// Downloads one copy of an image; null or empty bytes count as a failure.
 /// With [refetch], copies kept on disk are dropped first, because the one
 /// cached before did not decode.

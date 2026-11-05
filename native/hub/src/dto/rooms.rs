@@ -119,6 +119,7 @@ pub struct RoomMessageBriefData {
     pub timestamp_millis: i64,
     pub sender_id: String,
     pub sender_name: String,
+    pub sender_avatar_url: Option<String>,
     pub is_own_message: bool,
     pub is_system: bool,
     /// Whether this event itself highlights the current user per their push

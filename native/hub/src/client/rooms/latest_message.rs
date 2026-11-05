@@ -124,6 +124,7 @@ fn invite_brief(inviter: Option<&UserId>, timestamp_millis: i64) -> RoomMessageB
         timestamp_millis,
         sender_id: sender_id.clone(),
         sender_name: sender_id,
+        sender_avatar_url: None,
         is_own_message: false,
         is_system: true,
         is_mention: false,
@@ -137,15 +138,14 @@ async fn local_echo_brief(room: &Room) -> RoomMessageBriefData {
         .map(|t| t.get().into())
         .unwrap_or(0);
     let own_user_id = room.own_user_id().to_string();
-    let sender_name = get_sender_display_name(room, &own_user_id)
-        .await
-        .unwrap_or_else(|| own_user_id.clone());
+    let (sender_name, sender_avatar_url) = sender_name_and_avatar(room, &own_user_id).await;
     RoomMessageBriefData {
         event_id: None,
         preview: MessagePreviewData::Sending,
         timestamp_millis,
         sender_id: own_user_id,
         sender_name,
+        sender_avatar_url,
         is_own_message: true,
         is_system: false,
         is_mention: false,
@@ -161,6 +161,7 @@ async fn build_last_message_from_timeline_cache(room_id: &str) -> Option<RoomMes
         timestamp_millis: latest_message.timestamp_millis,
         sender_id: latest_message.sender_id.clone(),
         sender_name: latest_message.sender_name.clone(),
+        sender_avatar_url: latest_message.sender_avatar_url.clone(),
         is_own_message: latest_message.is_me,
         is_system: latest_message.is_system,
         is_mention: latest_message.is_highlighted,
@@ -259,9 +260,7 @@ fn replacement_of(edit: &TimelineEvent) -> Option<(OwnedEventId, MessageType)> {
 }
 
 async fn brief_from_visible_event(event: LatestVisibleEvent, room: &Room) -> RoomMessageBriefData {
-    let sender_name = get_sender_display_name(room, &event.sender_id)
-        .await
-        .unwrap_or_else(|| event.sender_id.clone());
+    let (sender_name, sender_avatar_url) = sender_name_and_avatar(room, &event.sender_id).await;
     let own_user_id = room.own_user_id().as_str();
     let (preview, is_system) = match event.preview {
         LatestPreview::Message(preview) => (preview, false),
@@ -279,6 +278,7 @@ async fn brief_from_visible_event(event: LatestVisibleEvent, room: &Room) -> Roo
         is_own_message: event.sender_id == own_user_id,
         sender_id: event.sender_id,
         sender_name,
+        sender_avatar_url,
         is_system,
         is_mention: event.is_highlighted,
         is_replacement: event.is_replacement,
@@ -410,13 +410,23 @@ fn event_timestamp_millis(event: &TimelineEvent) -> i64 {
     event.timestamp().map(|t| t.get().into()).unwrap_or(0)
 }
 
-async fn get_sender_display_name(room: &Room, user_id: &str) -> Option<String> {
-    let parsed_id = UserId::parse(user_id).ok()?;
-    room.get_member_no_sync(&parsed_id)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|m| m.display_name().map(|d| d.to_owned()))
+/// Falls back to the user id for a member without a display name, or one
+/// not in the store.
+async fn sender_name_and_avatar(room: &Room, user_id: &str) -> (String, Option<String>) {
+    let member = match UserId::parse(user_id) {
+        Ok(parsed_id) => room.get_member_no_sync(&parsed_id).await.ok().flatten(),
+        Err(_) => None,
+    };
+    let name = member
+        .as_ref()
+        .and_then(|member| member.display_name())
+        .unwrap_or(user_id)
+        .to_owned();
+    let avatar_url = member
+        .as_ref()
+        .and_then(|member| member.avatar_url())
+        .map(ToString::to_string);
+    (name, avatar_url)
 }
 
 #[cfg(test)]
@@ -1099,7 +1109,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_sender_is_named_without_asking_the_server_for_members() {
+    async fn the_sender_is_known_without_asking_the_server_for_members() {
         const ROOM: &str = "!names:localhost";
         let state = vec![json!({
             "type": "m.room.member",
@@ -1107,7 +1117,11 @@ mod tests {
             "sender": "@bob:localhost",
             "event_id": "$bob-name",
             "origin_server_ts": 3,
-            "content": { "membership": "join", "displayname": "Bob" },
+            "content": {
+                "membership": "join",
+                "displayname": "Bob",
+                "avatar_url": "mxc://localhost/bob",
+            },
         })];
         let requests = Requests::default();
         let client = routed_client_with_state(ROOM, state, requests.clone(), |_| None).await;
@@ -1121,6 +1135,10 @@ mod tests {
         let brief = brief_from_visible_event(visible, &room).await;
 
         assert_eq!(brief.sender_name, "Bob");
+        assert_eq!(
+            brief.sender_avatar_url.as_deref(),
+            Some("mxc://localhost/bob")
+        );
         let member_requests = requests
             .beyond_sync()
             .into_iter()

@@ -12,7 +12,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$repo"
 export E2E_FILTER=${1:-}
 
-for tool in bwrap flock sway dbus-run-session curl; do
+for tool in bwrap flock sway dbus-run-session dbus-monitor curl; do
   command -v "$tool" >/dev/null || {
     echo "$tool not found; see \"End-to-end tests\" in README.md" >&2
     exit 1

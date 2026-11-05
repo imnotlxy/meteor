@@ -42,6 +42,7 @@ dependencies:
   video_player_win: ^3.3.1
   webview_flutter: ^4.14.1
   flutter_local_notifications: ^22.3.3
+  dbus: ^0.8.0
   image: ^4.12.0
 
   material_ui: ^1.8.0

@@ -291,6 +291,7 @@ class NotificationCoordinator {
         body: body,
         isMention: isMention,
         avatarUrl: room.avatarUrl,
+        senderAvatarUrl: lastMessage.senderAvatarUrl,
       ),
     );
   }

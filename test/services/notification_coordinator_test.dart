@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dbus/dbus.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_coordinator.dart';
@@ -13,6 +15,7 @@ import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 
 import '../support/fake_native.dart';
+import '../support/fake_notification_server.dart';
 
 class _ShownMessage {
   const _ShownMessage({required this.body, required this.isMention});
@@ -61,6 +64,7 @@ class _FakeNotificationService implements NotificationService {
     required String body,
     required bool isMention,
     String? avatarUrl,
+    String? senderAvatarUrl,
   }) async {
     shown.add(_ShownMessage(body: body, isMention: isMention));
   }
@@ -474,6 +478,59 @@ void main() {
       );
       expect(notifications.shown.single.body, isNot(contains(':')));
     });
+  });
+
+  test('stopping does not wait for a call lost with the session bus', () async {
+    final socketDir = await Directory.systemTemp.createTemp('meteor-dbus');
+    addTearDown(() => socketDir.delete(recursive: true));
+    final bus = DBusServer();
+    final address = await bus.listenAddress(DBusAddress.unix(dir: socketDir));
+    final server = await FakeNotificationServer.start(DBusClient(address));
+    final client = DBusClient(address);
+    final service = NotificationService.forTesting(
+      plugin: _TapReportingPlugin(),
+      avatars: NotificationAvatarLoader.instance,
+      linux: LinuxNotifications(connect: () => client),
+    );
+    final running = NotificationCoordinator(
+      settings: settings,
+      taps: NotificationTapRouter(),
+      notificationService: service,
+    );
+    await running.start();
+    running
+      ..setAuthenticated(true)
+      ..setLifecycle(AppLifecycleState.paused);
+    native.emit('room_list', [_room(unread: 0, mentions: 0)]);
+    await pumpEventQueue();
+
+    server.replyGate = Completer();
+    final arrived = server.arrivals.first;
+    await receive(_room(unread: 1, mentions: 0, body: 'hi', timestamp: 1));
+    await arrived;
+
+    await bus.close();
+    await running.stop();
+
+    // The client only notices through the event loop, and a call made before
+    // that goes unanswered.
+    var closed = false;
+    while (!closed) {
+      unawaited(
+        client.getId().then<void>((_) {}, onError: (_) => closed = true),
+      );
+      await pumpEventQueue();
+    }
+    await service.showMessage(
+      roomId: '!later:localhost',
+      roomName: 'Later',
+      body: 'hello',
+      isMention: false,
+    );
+    await service.cancelRoom('!later:localhost');
+    await service.cancelAll();
+
+    expect(server.received, hasLength(1));
   });
 
   test('a stop while starting leaves nothing subscribed', () async {

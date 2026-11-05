@@ -1,0 +1,103 @@
+import 'dart:async';
+
+import 'package:dbus/dbus.dart';
+
+/// One `Notify` call as the notification server received it.
+class ReceivedNotification {
+  ReceivedNotification(this.id, List<DBusValue> arguments)
+    : appName = arguments[0].asString(),
+      replacesId = arguments[1].asUint32(),
+      appIcon = arguments[2].asString(),
+      summary = arguments[3].asString(),
+      body = arguments[4].asString(),
+      actions = arguments[5].asStringArray().toList(),
+      hints = arguments[6].asStringVariantDict(),
+      expireTimeout = arguments[7].asInt32();
+
+  final int id;
+  final String appName;
+  final int replacesId;
+  final String appIcon;
+  final String summary;
+  final String body;
+  final List<String> actions;
+  final Map<String, DBusValue> hints;
+  final int expireTimeout;
+}
+
+/// Stands in for the desktop's notification daemon on a D-Bus [client] and
+/// records what it receives, as `dbus-monitor` would show it.
+class FakeNotificationServer extends DBusObject {
+  FakeNotificationServer._(this._client)
+    : super(DBusObjectPath('/org/freedesktop/Notifications'));
+
+  static const _name = 'org.freedesktop.Notifications';
+
+  static Future<FakeNotificationServer> start(DBusClient client) async {
+    final server = FakeNotificationServer._(client);
+    await client.registerObject(server);
+    await client.requestName(_name);
+    return server;
+  }
+
+  /// Sends the server's signals without owning its bus name.
+  FakeNotificationServer.impostor(this._client)
+    : super(DBusObjectPath('/org/freedesktop/Notifications'));
+
+  Future<void> register() => _client.registerObject(this);
+
+  final DBusClient _client;
+  final List<ReceivedNotification> received = [];
+  final List<int> closedIds = [];
+  final StreamController<ReceivedNotification> _arrivals =
+      StreamController.broadcast(sync: true);
+  final StreamController<int> _closes = StreamController.broadcast(sync: true);
+  int _lastId = 0;
+
+  /// While set, `Notify` calls are received but not answered.
+  Completer<void>? replyGate;
+
+  Stream<ReceivedNotification> get arrivals => _arrivals.stream;
+  Stream<int> get closes => _closes.stream;
+
+  Future<void> stop() => _client.close();
+
+  /// Gives up the server's name but stays connected, so that a held-back
+  /// answer can still arrive from what is no longer the server.
+  Future<void> resign() => _client.releaseName(_name);
+
+  /// Clicks the notification, which closes it like real servers do.
+  Future<void> click(int id) async {
+    await emitSignal(_name, 'ActionInvoked', [
+      DBusUint32(id),
+      const DBusString('default'),
+    ]);
+    await expire(id);
+  }
+
+  Future<void> expire(int id) => emitSignal(_name, 'NotificationClosed', [
+    DBusUint32(id),
+    const DBusUint32(1),
+  ]);
+
+  @override
+  Future<DBusMethodResponse> handleMethodCall(DBusMethodCall methodCall) async {
+    switch (methodCall.name) {
+      case 'Notify':
+        final replacesId = methodCall.values[1].asUint32();
+        final id = replacesId != 0 ? replacesId : ++_lastId;
+        final notification = ReceivedNotification(id, methodCall.values);
+        received.add(notification);
+        _arrivals.add(notification);
+        await replyGate?.future;
+        return DBusMethodSuccessResponse([DBusUint32(id)]);
+      case 'CloseNotification':
+        final id = methodCall.values[0].asUint32();
+        closedIds.add(id);
+        _closes.add(id);
+        return DBusMethodSuccessResponse();
+      default:
+        return DBusMethodErrorResponse.unknownMethod();
+    }
+  }
+}

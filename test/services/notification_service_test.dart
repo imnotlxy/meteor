@@ -1,9 +1,17 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:dbus/dbus.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_service.dart';
+
+import '../support/fake_notification_server.dart';
 
 /// Like the Linux plugin, a notification only becomes cancellable once
 /// `show` has returned with its system ID.
@@ -70,6 +78,45 @@ class _SlowAvatars implements NotificationAvatarLoader {
         completer.complete(null);
       }
     }
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Knows the avatar [loadedUrl] as already shown in the app, and answers
+/// every download with the avatar [downloadedUrl].
+class _KnownAvatars implements NotificationAvatarLoader {
+  _KnownAvatars({this.loadedUrl, this.downloadedUrl});
+
+  final String? loadedUrl;
+  final String? downloadedUrl;
+  final List<String?> downloads = [];
+
+  static PreparedNotificationAvatar _avatar(int width) =>
+      PreparedNotificationAvatar(
+        width: width,
+        height: 1,
+        rgbaBytes: Uint8List(width * 4),
+        pngBytes: Uint8List(0),
+      );
+
+  static final loaded = _avatar(1);
+  static final downloaded = _avatar(2);
+
+  @override
+  Future<PreparedNotificationAvatar?> prepareLoaded({
+    required String roomId,
+    required String? avatarUrl,
+  }) async => avatarUrl == loadedUrl ? loaded : null;
+
+  @override
+  Future<PreparedNotificationAvatar?> prepare({
+    required String roomId,
+    required String? avatarUrl,
+  }) async {
+    downloads.add(avatarUrl);
+    return avatarUrl == downloadedUrl ? downloaded : null;
   }
 
   @override
@@ -174,6 +221,139 @@ void main() {
 
       expect(plugin.shownBodies, ['hello']);
       expect(plugin.visibleIds, isEmpty);
+    });
+  });
+
+  group('on Linux', () {
+    const senderUrl = 'mxc://localhost/sender';
+    const roomUrl = 'mxc://localhost/room';
+
+    late Directory socketDir;
+    late DBusServer bus;
+    late FakeNotificationServer server;
+    late LinuxNotifications linux;
+
+    setUp(() async {
+      socketDir = await Directory.systemTemp.createTemp('meteor-dbus');
+      bus = DBusServer();
+      final address = await bus.listenAddress(DBusAddress.unix(dir: socketDir));
+      server = await FakeNotificationServer.start(DBusClient(address));
+      linux = LinuxNotifications(connect: () => DBusClient(address));
+    });
+
+    tearDown(() async {
+      await bus.close();
+      await socketDir.delete(recursive: true);
+    });
+
+    Future<NotificationService> startService(_KnownAvatars avatars) async {
+      final service = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: avatars,
+        linux: linux,
+      );
+      await service.init();
+      return service;
+    }
+
+    Future<void> showFrom(NotificationService service) => service.showMessage(
+      roomId: '!a:localhost',
+      roomName: 'Room',
+      body: 'hello',
+      isMention: false,
+      avatarUrl: roomUrl,
+      senderAvatarUrl: senderUrl,
+    );
+
+    int? imageWidth() {
+      final image = server.received.last.hints['image-data'];
+      return image?.asStruct().first.asInt32();
+    }
+
+    test('shows the sender as the app has already loaded them', () async {
+      final avatars = _KnownAvatars(loadedUrl: senderUrl);
+      await showFrom(await startService(avatars));
+
+      expect(imageWidth(), 1);
+      expect(avatars.downloads, isEmpty);
+      expect(plugin.shownBodies, isEmpty);
+    });
+
+    test('downloads no sender but falls back on the room avatar', () async {
+      final avatars = _KnownAvatars(downloadedUrl: roomUrl);
+      await showFrom(await startService(avatars));
+
+      expect(imageWidth(), 2);
+      expect(avatars.downloads, [roomUrl]);
+    });
+
+    test('labels the action in the current language', () async {
+      final service = await startService(_KnownAvatars());
+      await service.setLocalizations(
+        appLocalizationsFor(AppLanguage.simplifiedChinese),
+      );
+      await showFrom(service);
+
+      expect(server.received.last.actions, ['default', '打开']);
+    });
+
+    test('a click reaches the tap stream', () async {
+      final service = await startService(_KnownAvatars());
+      final tapped = service.onNotificationTapped.first;
+      await showFrom(service);
+
+      await server.click(server.received.single.id);
+
+      expect(await tapped, '!a:localhost');
+    });
+
+    test('clicks on the last account\'s notification are ignored', () async {
+      final service = await startService(_KnownAvatars());
+      final taps = <String>[];
+      final subscription = service.onNotificationTapped.listen(taps.add);
+      addTearDown(subscription.cancel);
+      server.replyGate = Completer();
+      final shown = showFrom(service);
+      final sent = await server.arrivals.first;
+
+      await service.cancelAll();
+      await server.click(sent.id);
+      final closed = server.closes.first;
+      server.replyGate!.complete();
+      await shown;
+      expect(await closed, sent.id);
+      await server.click(sent.id);
+
+      server.replyGate = null;
+      await service.showMessage(
+        roomId: '!next:localhost',
+        roomName: 'Next account',
+        body: 'hello',
+        isMention: false,
+      );
+      final tapped = service.onNotificationTapped.first;
+      await server.click(server.received.last.id);
+      await tapped;
+
+      expect(taps, ['!next:localhost']);
+    });
+
+    test('cancelling closes the room notification once', () async {
+      final service = await startService(_KnownAvatars());
+      await showFrom(service);
+      final id = server.received.single.id;
+
+      final closed = server.closes.first;
+      await service.cancelRoom('!a:localhost');
+      expect(await closed, id);
+      await service.cancelAll();
+
+      await showFrom(service);
+      final nextId = server.received.last.id;
+      final nextClosed = server.closes.first;
+      await service.cancelRoom('!a:localhost');
+      await nextClosed;
+      expect(server.closedIds, [id, nextId]);
     });
   });
 }

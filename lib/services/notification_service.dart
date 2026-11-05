@@ -6,9 +6,11 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/darwin_platform.dart';
+import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/notification_avatar.dart';
 
-/// Thin wrapper around [FlutterLocalNotificationsPlugin] for Meteor.
+/// Thin wrapper around [FlutterLocalNotificationsPlugin], or on Linux
+/// [LinuxNotifications], for Meteor.
 ///
 /// Handles platform initialization, permission prompts, and room-scoped
 /// notification show/cancel. Higher-level filtering belongs in
@@ -17,6 +19,7 @@ class NotificationService {
   NotificationService._({
     FlutterLocalNotificationsPlugin? plugin,
     NotificationAvatarLoader? avatars,
+    this._linux,
   }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
        _avatars = avatars ?? NotificationAvatarLoader.instance;
 
@@ -24,9 +27,12 @@ class NotificationService {
   NotificationService.forTesting({
     required FlutterLocalNotificationsPlugin plugin,
     required NotificationAvatarLoader avatars,
-  }) : this._(plugin: plugin, avatars: avatars);
+    LinuxNotifications? linux,
+  }) : this._(plugin: plugin, avatars: avatars, linux: linux);
 
-  static final NotificationService instance = NotificationService._();
+  static final NotificationService instance = NotificationService._(
+    linux: !kIsWeb && Platform.isLinux ? LinuxNotifications() : null,
+  );
 
   static const _androidChannelId = 'messages';
   static const _windowsAppUserModelId = 'cc.lxy.meteor';
@@ -41,6 +47,9 @@ class NotificationService {
 
   final FlutterLocalNotificationsPlugin _plugin;
   final NotificationAvatarLoader _avatars;
+
+  /// Set on Linux, where it stands in for [_plugin].
+  final LinuxNotifications? _linux;
   late final StreamController<String> _tappedRoomIds =
       StreamController<String>.broadcast(onListen: _deliverUnclaimedTap);
 
@@ -54,9 +63,9 @@ class NotificationService {
   final Map<String, int> _roomGenerations = {};
   int _cancelAllGeneration = 0;
 
-  /// Plugin shows and cancels run one at a time: Linux only learns a
-  /// notification's system ID once `Notify` returns, so a cancel overlapping
-  /// a show would miss it.
+  /// Plugin shows and cancels run one at a time, so a cancel cannot overtake
+  /// the show before it. [LinuxNotifications] orders its own calls, without
+  /// making cancels wait for a server that may never answer.
   Future<void> _pluginCalls = Future.value();
 
   bool _initialized = false;
@@ -80,49 +89,11 @@ class NotificationService {
     _initCompleter = completer;
 
     try {
-      const androidSettings = AndroidInitializationSettings(
-        '@drawable/ic_notification',
-      );
-      const darwinSettings = DarwinInitializationSettings(
-        requestAlertPermission: false,
-        requestBadgePermission: false,
-        requestSoundPermission: false,
-      );
-      final linuxSettings = LinuxInitializationSettings(
-        defaultActionName: _l10n.notificationOpenAction,
-      );
-      final windowsSettings = WindowsInitializationSettings(
-        appName: 'Meteor',
-        appUserModelId: _windowsAppUserModelId,
-        guid: _windowsGuid,
-        iconPath: _windowsIconPath,
-      );
-
-      final settings = InitializationSettings(
-        android: androidSettings,
-        iOS: darwinSettings,
-        macOS: darwinSettings,
-        linux: linuxSettings,
-        windows: windowsSettings,
-      );
-
-      await _plugin.initialize(
-        settings: settings,
-        onDidReceiveNotificationResponse: _handleNotificationResponse,
-      );
-
-      await _createAndroidChannel();
-
-      // Linux does not implement getNotificationAppLaunchDetails in
-      // flutter_local_notifications. Show/cancel and in-process tap callbacks
-      // still work via onDidReceiveNotificationResponse.
-      if (_supportsLaunchDetails) {
-        final launchDetails = await _plugin.getNotificationAppLaunchDetails();
-        final launchResponse = launchDetails?.notificationResponse;
-        if (launchDetails?.didNotificationLaunchApp == true &&
-            launchResponse != null) {
-          _handleNotificationResponse(launchResponse);
-        }
+      final linux = _linux;
+      if (linux != null) {
+        await linux.start(onOpened: _openRoom);
+      } else {
+        await _initializePlugin();
       }
 
       _initialized = true;
@@ -133,6 +104,46 @@ class NotificationService {
     } finally {
       if (identical(_initCompleter, completer)) {
         _initCompleter = null;
+      }
+    }
+  }
+
+  Future<void> _initializePlugin() async {
+    const androidSettings = AndroidInitializationSettings(
+      '@drawable/ic_notification',
+    );
+    const darwinSettings = DarwinInitializationSettings(
+      requestAlertPermission: false,
+      requestBadgePermission: false,
+      requestSoundPermission: false,
+    );
+    final windowsSettings = WindowsInitializationSettings(
+      appName: 'Meteor',
+      appUserModelId: _windowsAppUserModelId,
+      guid: _windowsGuid,
+      iconPath: _windowsIconPath,
+    );
+
+    final settings = InitializationSettings(
+      android: androidSettings,
+      iOS: darwinSettings,
+      macOS: darwinSettings,
+      windows: windowsSettings,
+    );
+
+    await _plugin.initialize(
+      settings: settings,
+      onDidReceiveNotificationResponse: _handleNotificationResponse,
+    );
+
+    await _createAndroidChannel();
+
+    if (_supportsLaunchDetails) {
+      final launchDetails = await _plugin.getNotificationAppLaunchDetails();
+      final launchResponse = launchDetails?.notificationResponse;
+      if (launchDetails?.didNotificationLaunchApp == true &&
+          launchResponse != null) {
+        _handleNotificationResponse(launchResponse);
       }
     }
   }
@@ -220,11 +231,35 @@ class NotificationService {
     required String body,
     required bool isMention,
     String? avatarUrl,
+    String? senderAvatarUrl,
   }) async {
     final roomGeneration = _advanceRoomGeneration(roomId);
     final cancelAllGeneration = _cancelAllGeneration;
+    bool superseded() =>
+        _roomGenerations[roomId] != roomGeneration ||
+        _cancelAllGeneration != cancelAllGeneration;
 
     await init();
+
+    final linux = _linux;
+    if (linux != null) {
+      final image =
+          await _avatars.prepareLoaded(
+            roomId: roomId,
+            avatarUrl: senderAvatarUrl,
+          ) ??
+          await _avatars.prepare(roomId: roomId, avatarUrl: avatarUrl);
+      if (!superseded()) {
+        await linux.show(
+          roomId: roomId,
+          title: roomName,
+          body: body,
+          openActionLabel: _l10n.notificationOpenAction,
+          image: image,
+        );
+      }
+      return;
+    }
 
     final avatar = await _avatars.prepare(roomId: roomId, avatarUrl: avatarUrl);
     final avatarPath = avatar == null
@@ -262,9 +297,6 @@ class NotificationService {
             : InterruptionLevel.active,
         attachments: _darwinAttachments(avatarPath),
       ),
-      linux: LinuxNotificationDetails(
-        icon: avatar == null ? null : _linuxIcon(avatar),
-      ),
       windows: WindowsNotificationDetails(
         images: avatarPath == null
             ? const <WindowsImage>[]
@@ -280,8 +312,7 @@ class NotificationService {
     );
 
     await _serializePluginCall(() async {
-      if (_roomGenerations[roomId] != roomGeneration ||
-          _cancelAllGeneration != cancelAllGeneration) {
+      if (superseded()) {
         return;
       }
       await _plugin.show(
@@ -299,6 +330,11 @@ class NotificationService {
     if (!_initialized) {
       return;
     }
+    final linux = _linux;
+    if (linux != null) {
+      unawaited(linux.close(roomId));
+      return;
+    }
     await _serializePluginCall(
       () => Future.wait([
         _plugin.cancel(id: notificationIdForRoom(roomId)),
@@ -311,6 +347,11 @@ class NotificationService {
     _cancelAllGeneration++;
     _roomGenerations.clear();
     if (!_initialized) {
+      return;
+    }
+    final linux = _linux;
+    if (linux != null) {
+      unawaited(linux.closeAll());
       return;
     }
     await _serializePluginCall(_plugin.cancelAll);
@@ -344,20 +385,6 @@ class NotificationService {
         Platform.isWindows;
   }
 
-  static LinuxNotificationIcon _linuxIcon(PreparedNotificationAvatar avatar) {
-    return ByteDataLinuxIcon(
-      LinuxRawIconData(
-        data: avatar.rgbaBytes,
-        width: avatar.width,
-        height: avatar.height,
-        rowStride: avatar.width * 4,
-        bitsPerSample: 8,
-        channels: 4,
-        hasAlpha: true,
-      ),
-    );
-  }
-
   static List<DarwinNotificationAttachment>? _darwinAttachments(
     String? avatarPath,
   ) {
@@ -371,9 +398,12 @@ class NotificationService {
 
   void _handleNotificationResponse(NotificationResponse response) {
     final roomId = response.payload;
-    if (roomId == null || roomId.isEmpty) {
-      return;
+    if (roomId != null && roomId.isNotEmpty) {
+      _openRoom(roomId);
     }
+  }
+
+  void _openRoom(String roomId) {
     if (_tappedRoomIds.hasListener) {
       _tappedRoomIds.add(roomId);
     } else {
