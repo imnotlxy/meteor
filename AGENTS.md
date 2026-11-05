@@ -25,7 +25,8 @@ The Flutter UI is functional with the following pages: login, room list (adaptiv
 1. You don't need to re-write a whole source file if only a small part of it requires being changed.
 2. There is no code generation for the FFI layer. When adding a command, add its arg struct and `dispatch` arm in `native/hub/src/ffi/commands.rs`, a typed wrapper in `lib/services/native/hub.dart`, and keep the DTO in `native/hub/src/dto` and the Dart `fromJson` model in sync. For events, add an emitter in `native/hub/src/ffi/events.rs` and a stream in `HubEvents`.
 3. Flutter builds the Rust crates through Dart build hooks (`hook/build.dart` with `packages/meteor_cargo`), not cargokit; see "Building the Rust library" in `README.md` for the required Rust targets and why environment variables for cargo go into the `[env]` table of a Cargo configuration file.
-4. Run Rust tests from the repository root with `cargo nextest run --workspace`; `.config/nextest.toml` kills any test that runs past 30s. Nextest skips doctests, so if you add any, also run `cargo test --workspace --doc`.
+4. Run Rust tests from the repository root with `cargo nextest run --workspace`, and never with plain `cargo test`: hub keeps process-wide state, so tests are only isolated when each has its own process, which nextest gives them (see #377). `.config/nextest.toml` kills any test that runs past 30s. Nextest skips doctests, so if you add any, also run `cargo test --workspace --doc`.
+5. Rust tests take temporary directories from `scratch_dir` in `native/hub/src/client/testing`, which removes them even when the test panics. Check new or changed tests for flakiness with `just stress '<nextest filter>'`; do not add retries.
 
 ## Flutter
 

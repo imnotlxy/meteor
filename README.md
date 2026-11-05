@@ -31,6 +31,22 @@ SCCACHE_DIR = "/var/cache/sccache"
 
 The build hooks depend on every configuration file cargo reads, including ones that do not exist yet, so editing `[env]`, rustflags or the linker rebuilds the library on the next Flutter build. `[env]` only reaches the processes cargo starts, so cargo's own settings such as `CARGO_HOME` cannot be set this way; cargo then uses `$HOME/.cargo`.
 
+## Running the tests
+
+Run the Rust tests with [nextest](https://nexte.st), from the repository root:
+
+```sh
+cargo nextest run --workspace
+```
+
+Never use plain `cargo test` for them. `hub` keeps process-wide state (see #377), and tests are only isolated from each other when each runs in its own process, as under nextest. On a shared process they can fail or hang. Nextest skips doctests, so those are the one exception: `cargo test --workspace --doc`.
+
+Results by test name are in `target/nextest/default/junit.xml`. Failures are never retried, so a flaky test shows up by name. To check new or changed tests for flakiness before merging, `just stress` repeats the ones matching a [filter](https://nexte.st/docs/filtersets/) under full CPU load (it needs cargo-nextest 0.9.103 or newer for `--stress-count`):
+
+```sh
+just stress 'test(reconnect)' 50
+```
+
 ## Building for iOS / macOS
 
 The Apple Developer Team ID is not committed. Before opening the Xcode project, create a `Local.xcconfig` for each platform from the example file and fill in your own Team ID:
