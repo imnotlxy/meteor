@@ -51,3 +51,7 @@ stress filter count='20':
     trap 'kill $(jobs -p)' EXIT
     for _ in $(seq "$cores"); do yes > /dev/null & done
     cargo nextest run --workspace -E '{{ filter }}' --stress-count {{ count }} --test-threads $((2 * cores))
+
+# Run the end-to-end scenarios against throwaway homeservers, e.g. `just e2e search`
+e2e filter="":
+    tool/e2e/run.sh {{ filter }}
