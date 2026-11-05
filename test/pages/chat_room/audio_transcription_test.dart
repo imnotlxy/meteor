@@ -40,14 +40,14 @@ class _MediaCacheNative extends MeteorNative {
   );
 }
 
-ChatMessage _voice(String id) => ChatMessage(
+ChatMessage _voice(String id, {int? durationMillis = 4000}) => ChatMessage(
   id: id,
   senderId: '@alice:localhost',
   senderName: 'Alice',
   body: '',
   audioSource: 'mxc://localhost/$id',
   audioMimeType: 'audio/ogg',
-  audioDurationMillis: 4000,
+  audioDurationMillis: durationMillis,
   audioSize: 3,
   audioFileName: '$id.ogg',
   isVoiceMessage: true,
@@ -146,6 +146,19 @@ void main() {
       expect((await request())['allowServer'], isTrue);
     });
 
+    test('tells how long the message says the recording is', () async {
+      expect((await request())['durationMillis'], 4000);
+    });
+
+    test('leaves the length out when the message has none', () async {
+      await transcribeAudioForTesting(
+        roomId: _roomId,
+        message: _voice('voiceWithoutDuration', durationMillis: null),
+        settings: settings,
+      );
+      expect(requests.last['durationMillis'], isNull);
+    });
+
     test('follows the language chosen in the app', () async {
       await settings.setLanguage(AppLanguage.english);
       expect((await request())['localeIdentifier'], 'en');
@@ -214,6 +227,18 @@ void main() {
 
     expect(find.text('hello'), findsOneWidget);
     expect(find.text('This transcript may be incomplete.'), findsOneWidget);
+  });
+
+  testWidgets('says nothing about a complete transcript', variant: _apple, (
+    tester,
+  ) async {
+    final message = nextVoice();
+    await pumpVoice(tester, message);
+
+    await transcribe(tester, message);
+
+    expect(find.text('hello'), findsOneWidget);
+    expect(find.text('This transcript may be incomplete.'), findsNothing);
   });
 
   group('the server setting', () {

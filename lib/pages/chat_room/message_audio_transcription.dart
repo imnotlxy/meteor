@@ -181,6 +181,7 @@ class _MessageAudioTranscriptionRepository {
       final transcript = await MeteorSpeech.transcribe(
         bytes,
         mimeType: message.audioMimeType,
+        duration: message.audioDuration,
         localeIdentifier: _recognitionLocale(settings).toLanguageTag(),
         allowServer: settings?.allowAppleSpeechServers ?? false,
       );

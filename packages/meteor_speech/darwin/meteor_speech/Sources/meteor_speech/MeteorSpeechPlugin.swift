@@ -10,9 +10,6 @@ import Speech
 /// Transcribes voice messages with the system speech recognizer, for the
 /// `meteor/audio_transcription` channel.
 public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
-  /// Apple documents about this much audio per server recognition request.
-  private static let serverRecognitionLimit: TimeInterval = 60
-
   public static func register(with registrar: FlutterPluginRegistrar) {
     #if os(iOS)
     let messenger = registrar.messenger()
@@ -43,9 +40,12 @@ public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
       let mimeType = arguments["mimeType"] as? String
       let localeIdentifier = arguments["localeIdentifier"] as? String
       let allowServer = arguments["allowServer"] as? Bool ?? false
+      let reportedDuration = (arguments["durationMillis"] as? Int)
+        .map { TimeInterval($0) / 1000 }
       transcribeAudio(
         typedData.data,
         mimeType: mimeType,
+        reportedDuration: reportedDuration,
         localeIdentifier: localeIdentifier,
         allowServer: allowServer,
         result: result
@@ -58,6 +58,7 @@ public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
   private func transcribeAudio(
     _ data: Data,
     mimeType: String?,
+    reportedDuration: TimeInterval?,
     localeIdentifier: String?,
     allowServer: Bool,
     result: @escaping FlutterResult
@@ -150,10 +151,10 @@ public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
         return
       }
 
-      // Whether a request went to the server cannot be observed, so with the
-      // server allowed any recording past its limit may have been cut short.
-      let mayExceedServerLimit = allowServer
-        && (self.duration(of: fileURL) ?? 0) > Self.serverRecognitionLimit
+      let mayExceedLimit = SpeechRecognitionLimit.mayCutShort(
+        reported: reportedDuration,
+        measured: { self.duration(of: fileURL) }
+      )
 
       let request = SFSpeechURLRecognitionRequest(url: fileURL)
       request.shouldReportPartialResults = false
@@ -182,7 +183,7 @@ public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
             to: transcription.segments.last.map { $0.timestamp + $0.duration } ?? 0
           )
           if transcriptionResult.isFinal {
-            finish(self.transcriptPayload(transcript.text, mayBeIncomplete: mayExceedServerLimit))
+            finish(self.transcriptPayload(transcript.text, mayBeIncomplete: mayExceedLimit))
             return
           }
         }

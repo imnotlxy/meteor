@@ -43,8 +43,8 @@ class SpeechTranscript {
   /// Empty when nothing was recognized.
   final String text;
 
-  /// Recognition stopped early, or the recording was long enough for Apple's
-  /// servers to have stopped listening before its end.
+  /// Recognition stopped early, or the recording was past the one minute
+  /// Apple documents for a recognition request, on device or on its servers.
   final bool mayBeIncomplete;
 
   const SpeechTranscript(this.text, {this.mayBeIncomplete = false});
@@ -64,11 +64,13 @@ class MeteorSpeech {
 
   /// Recognizes what is spoken in [audio], in the language of the BCP 47
   /// [localeIdentifier], or the system's when omitted. The audio stays on the
-  /// device unless [allowServer] is set. Throws
-  /// [SpeechTranscriptionException] when the recognizer fails.
+  /// device unless [allowServer] is set. [duration] is how long the recording
+  /// is said to be, needed for formats the platform cannot measure itself.
+  /// Throws [SpeechTranscriptionException] when the recognizer fails.
   static Future<SpeechTranscript> transcribe(
     Uint8List audio, {
     String? mimeType,
+    Duration? duration,
     String? localeIdentifier,
     bool allowServer = false,
   }) async {
@@ -78,6 +80,7 @@ class MeteorSpeech {
         {
           'audioBytes': audio,
           'mimeType': mimeType,
+          'durationMillis': duration?.inMilliseconds,
           'localeIdentifier': localeIdentifier,
           'allowServer': allowServer,
         },

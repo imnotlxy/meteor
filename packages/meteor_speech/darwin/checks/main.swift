@@ -1,6 +1,7 @@
 // Checks for the plugin's Flutter-free logic, which `flutter test` cannot run.
 // On a Mac, from packages/meteor_speech/darwin:
 //   swiftc meteor_speech/Sources/meteor_speech/SpeechTranscriptAssembler.swift \
+//     meteor_speech/Sources/meteor_speech/SpeechRecognitionLimit.swift \
 //     checks/main.swift -o /tmp/meteor-speech-checks && /tmp/meteor-speech-checks
 import Foundation
 
@@ -93,6 +94,59 @@ check(
   "an empty final without timing keeps the transcript",
   [("one", 0, 4), ("two", 5, 9), ("", 0, 0)],
   equals: "one two"
+)
+
+func checkLimit(
+  _ name: String,
+  reported: TimeInterval?,
+  measured: TimeInterval?,
+  equals expected: Bool
+) {
+  let flagged = SpeechRecognitionLimit.mayCutShort(
+    reported: reported,
+    measured: { measured }
+  )
+  if flagged != expected {
+    failures += 1
+    print("FAIL \(name): got \(flagged), expected \(expected)")
+  }
+}
+
+checkLimit(
+  "a long reported duration is flagged though the file is unreadable",
+  reported: 61,
+  measured: nil,
+  equals: true
+)
+checkLimit(
+  "exactly the limit is not past it",
+  reported: 60,
+  measured: nil,
+  equals: false
+)
+checkLimit(
+  "the reported duration wins over the measured one",
+  reported: 30,
+  measured: 90,
+  equals: false
+)
+checkLimit(
+  "a missing report falls back to the file",
+  reported: nil,
+  measured: 90,
+  equals: true
+)
+checkLimit(
+  "a zero report falls back to the file",
+  reported: 0,
+  measured: 90,
+  equals: true
+)
+checkLimit(
+  "an unknown length is not flagged",
+  reported: nil,
+  measured: nil,
+  equals: false
 )
 
 print(failures == 0 ? "all checks passed" : "\(failures) failed")

@@ -34,6 +34,7 @@ void main() {
     final transcript = await MeteorSpeech.transcribe(
       audio,
       mimeType: 'audio/ogg',
+      duration: const Duration(seconds: 90),
       localeIdentifier: 'zh-Hans',
       allowServer: true,
     );
@@ -44,6 +45,7 @@ void main() {
     expect(calls.single.arguments, {
       'audioBytes': audio,
       'mimeType': 'audio/ogg',
+      'durationMillis': 90000,
       'localeIdentifier': 'zh-Hans',
       'allowServer': true,
     });
@@ -53,6 +55,27 @@ void main() {
     answer = (_) async => {'text': '', 'mayBeIncomplete': false};
     await MeteorSpeech.transcribe(Uint8List(1));
     expect((calls.single.arguments as Map)['allowServer'], isFalse);
+  });
+
+  test('an unknown duration stays unknown to the plugin', () async {
+    answer = (_) async => {'text': '', 'mayBeIncomplete': false};
+    await MeteorSpeech.transcribe(Uint8List(1));
+    expect((calls.single.arguments as Map)['durationMillis'], isNull);
+  });
+
+  test('the length limit applies with and without the server', () {
+    final plugin = File(
+      'darwin/meteor_speech/Sources/meteor_speech/MeteorSpeechPlugin.swift',
+    ).readAsStringSync();
+
+    final limitCheck = RegExp(
+      r'let mayExceedLimit = SpeechRecognitionLimit\.mayCutShort\(\s*'
+      r'reported: reportedDuration,\s*'
+      r'measured: \{ self\.duration\(of: fileURL\) \}\s*\)',
+    );
+
+    expect(plugin, contains(limitCheck));
+    expect(plugin, contains('mayBeIncomplete: mayExceedLimit'));
   });
 
   test('no answer means nothing was recognized', () async {
