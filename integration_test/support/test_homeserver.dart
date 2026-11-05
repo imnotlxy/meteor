@@ -111,6 +111,15 @@ log = "warn"
 
   RequestLog get requests => _proxy.log;
 
+  /// Makes the app see a server without OAuth 2.0, the only kind it offers a
+  /// password login on.
+  void hideOAuth() => _proxy.hidesOAuth = true;
+
+  /// Makes every login of the app answer with [additions] on top of what the
+  /// server answers.
+  void addToLoginResponses(Map<String, Object?> additions) =>
+      _proxy.loginResponseAdditions = additions;
+
   Future<Actor> register(String localpart) => Actor.register(
     homeserver: url,
     localpart: localpart,

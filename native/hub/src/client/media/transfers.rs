@@ -47,8 +47,9 @@ const MAX_RETRY_COPIES_BYTES: u64 = 256 << 20;
 /// Every code a transfer can fail with keeps its own failure, so the code
 /// comes back unchanged through [`ErrorCode::from`]. A rejected password has
 /// no place in a transfer and only ever means the server refused it, and
-/// neither has a login of an account already signed in, a folder name or an
-/// image refused before it became a transfer.
+/// neither has a login of an account already signed in or of a server that
+/// insists on refresh tokens, a folder name or an image refused before it
+/// became a transfer.
 impl From<ErrorCode> for TransferFailure {
     fn from(code: ErrorCode) -> Self {
         match code {
@@ -63,6 +64,7 @@ impl From<ErrorCode> for TransferFailure {
             ErrorCode::Unsupported => Self::Unsupported,
             ErrorCode::Invalid
             | ErrorCode::AccountExists
+            | ErrorCode::RefreshTokensRequired
             | ErrorCode::FolderExists
             | ErrorCode::MetadataNotRemovable => Self::Invalid,
             ErrorCode::Unknown => Self::Unknown,
@@ -1156,6 +1158,7 @@ mod tests {
             let expected = match code {
                 ErrorCode::IncorrectPassword => ErrorCode::Forbidden,
                 ErrorCode::AccountExists
+                | ErrorCode::RefreshTokensRequired
                 | ErrorCode::FolderExists
                 | ErrorCode::MetadataNotRemovable => ErrorCode::Invalid,
                 code => code,

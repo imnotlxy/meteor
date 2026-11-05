@@ -55,6 +55,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorAccountExists => 'This account is already signed in';
 
   @override
+  String get errorRefreshTokensRequired =>
+      'This server requires refresh tokens, which Meteor doesn\'t support for password login yet.';
+
+  @override
   String get errorUnknown => 'Something went wrong';
 
   @override

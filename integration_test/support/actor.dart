@@ -36,6 +36,8 @@ class Actor {
 
   String get userId => _login.userId;
 
+  String get password => _password(localpart);
+
   static String _password(String localpart) => '$localpart-e2e-password';
 
   static Future<Actor> register({

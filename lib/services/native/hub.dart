@@ -2023,6 +2023,7 @@ enum HubErrorCode {
   invalid,
   incorrectPassword,
   accountExists,
+  refreshTokensRequired,
   folderExists,
   metadataNotRemovable,
   unknown;

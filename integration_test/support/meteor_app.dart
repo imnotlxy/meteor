@@ -5,8 +5,11 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/rendering.dart';
-import 'package:flutter/widgets.dart' show SizedBox, Widget;
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
+import 'package:flutter/widgets.dart' show Navigator, Size, SizedBox, Widget;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' show FilledButton, TextFormField;
+import 'package:meteor/app_settings.dart';
 import 'package:meteor/main.dart' as meteor;
 import 'package:meteor/services/app_data_directory.dart';
 
@@ -35,10 +38,13 @@ class MeteorApp {
   static Future<MeteorApp> launch(
     WidgetTester tester, {
     required Uri homeserver,
-    required Actor signedInAs,
+    required Actor? signedInAs,
     Map<String, Object?> settings = const {},
   }) async {
-    await _seedSession(homeserver, signedInAs, settings);
+    if (signedInAs != null) {
+      await _seedSession(homeserver, signedInAs);
+    }
+    await _writeSettings(settings);
     // The integration binding leaves text input to the real keyboard.
     tester.testTextInput.register();
     final semantics = tester.ensureSemantics();
@@ -46,11 +52,7 @@ class MeteorApp {
     return MeteorApp._(tester, Stopwatch()..start(), semantics);
   }
 
-  static Future<void> _seedSession(
-    Uri homeserver,
-    Actor actor,
-    Map<String, Object?> settings,
-  ) async {
+  static Future<void> _seedSession(Uri homeserver, Actor actor) async {
     final login = await actor.logInNewDevice();
     final dataDir = await AppDataDirectory.resolve();
     final account = await Directory('$dataDir/accounts/$_seededAccountId')
@@ -68,7 +70,12 @@ class MeteorApp {
       }),
     );
     await File('$dataDir/active_account').writeAsString(_seededAccountId);
+  }
+
+  static Future<void> _writeSettings(Map<String, Object?> settings) async {
     if (settings.isNotEmpty) {
+      final dataDir = await AppDataDirectory.resolve();
+      await Directory(dataDir).create(recursive: true);
       await File('$dataDir/settings.json').writeAsString(jsonEncode(settings));
     }
   }
@@ -111,6 +118,50 @@ class MeteorApp {
   Future<void> enterText(Finder finder, String text) async {
     await waitFor(finder);
     await _tester.enterText(finder, text);
+    await _tester.pump();
+  }
+
+  /// Goes through the login page up to signing in as [actor] with a password.
+  Future<void> logInWithPassword(Uri homeserver, Actor actor) async {
+    await enterText(
+      find.widgetWithText(TextFormField, 'Server Name or URL'),
+      '$homeserver',
+    );
+    await tap(find.text('Continue'));
+    await enterText(
+      find.widgetWithText(TextFormField, 'Username'),
+      actor.localpart,
+    );
+    await enterText(
+      find.widgetWithText(TextFormField, 'Password'),
+      actor.password,
+    );
+    await tap(find.widgetWithText(FilledButton, 'Sign In'));
+  }
+
+  /// The settings the app runs with, whose changes apply at once.
+  AppSettingsController get settings => AppSettingsScope.maybeRead(
+    _tester.element(find.byType(Navigator).first),
+  )!;
+
+  /// Pumps frames until nothing animates any more. Only for a screen without
+  /// a running indicator, which would never let this end.
+  Future<void> settle() async {
+    await _tester.pump();
+    await waitUntil(
+      'the animations to end',
+      () => SchedulerBinding.instance.transientCallbackCount == 0,
+    );
+  }
+
+  /// Lays the app out at [size], as a window of that size would; null goes
+  /// back to the real window.
+  Future<void> resize(Size? size) async {
+    if (size == null) {
+      _tester.view.resetPhysicalSize();
+    } else {
+      _tester.view.physicalSize = size * _tester.view.devicePixelRatio;
+    }
     await _tester.pump();
   }
 
@@ -175,6 +226,7 @@ class MeteorApp {
   /// Takes the app off the screen, ending the scenario's hold on it.
   Future<void> close() async {
     await _tester.pumpWidget(const SizedBox.shrink());
+    _tester.view.resetPhysicalSize();
     _semantics.dispose();
     _tester.testTextInput.unregister();
   }

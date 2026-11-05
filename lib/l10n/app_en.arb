@@ -15,6 +15,7 @@
   "errorInvalid": "The request was not accepted",
   "errorIncorrectPassword": "Incorrect password",
   "errorAccountExists": "This account is already signed in",
+  "errorRefreshTokensRequired": "This server requires refresh tokens, which Meteor doesn't support for password login yet.",
   "errorUnknown": "Something went wrong",
   "errorWithReason": "{action}: {reason}",
   "@errorWithReason": {

@@ -21,6 +21,9 @@ use crate::client::{
         self, AccountCard, AccountDir, DATA_DIR, DOOMED_DATA_DIR, SESSION_FILE, SESSION_LOCK_FILE,
     },
     session::legacy_layout,
+    session::legacy_password_refresh::{
+        only_the_main_app_refreshes, only_the_main_app_refreshes_client,
+    },
     session::registry::{self, PendingOAuthLogin, Session, inheriting_session},
     session::sync::{
         emit_current_sync_state, ensure_sliding_sync_supported, start_running_sync,
@@ -262,11 +265,18 @@ fn main_app_encryption_settings() -> EncryptionSettings {
 /// support is checked at login so the version is set rather than discovered,
 /// which would make building the client fail while offline.
 fn main_app_client_builder(data_path: &Path) -> ClientBuilder {
+    password_login_client_builder(data_path).handle_refresh_tokens()
+}
+
+/// A password login holds no refresh token once it is accepted, so it never
+/// needs automatic refreshing. Until then nothing may refresh it: encryption
+/// setup starts with the login, and a refresh during it or during the sign-out
+/// of a refused login would use a token the app is about to give up.
+fn password_login_client_builder(data_path: &Path) -> ClientBuilder {
     Client::builder()
         .with_encryption_settings(main_app_encryption_settings())
         .with_threading_support(MAIN_APP_THREADING_SUPPORT)
         .sliding_sync_version_builder(SlidingSyncVersionBuilder::Native)
-        .handle_refresh_tokens()
         .sqlite_store(data_path, None)
 }
 
@@ -544,7 +554,9 @@ async fn adopt_other_stored_tokens(dir: PathBuf, rejected: SessionTokens) -> Tok
 /// isolate open the same stores as the main app, so every process that may
 /// refresh must also take part in the cross-process refresh lock; otherwise a
 /// refresh in one process silently logs the other one out. A client that
-/// could do neither must not be used at all.
+/// could do neither must not be used at all. The lock only covers OAuth
+/// sessions: password sessions have no refresh token to share, apart from
+/// the ones [`only_the_main_app_refreshes`] keeps to the main app.
 async fn install_session_persistence_at(
     client: &Client,
     dir: PathBuf,
@@ -585,14 +597,18 @@ async fn build_standalone_client(
         return Err("Session store is missing".to_owned());
     }
 
-    let client = Client::builder()
+    let session = stored_to_auth_session(stored.session);
+    let mut builder = Client::builder()
         .homeserver_url(&stored.homeserver_url)
         .with_encryption_settings(encryption_settings())
-        .handle_refresh_tokens()
         .sqlite_store(data_path, None)
         .cross_process_store_config(CrossProcessLockConfig::MultiProcess {
             holder_name: holder_name.to_owned(),
-        })
+        });
+    if !only_the_main_app_refreshes(&session) {
+        builder = builder.handle_refresh_tokens();
+    }
+    let client = builder
         .build()
         .await
         .map_err(|e| format!("Failed to build client: {e}"))?;
@@ -602,10 +618,7 @@ async fn build_standalone_client(
         .map_err(|error| error.message)?;
 
     client
-        .restore_session_with(
-            stored_to_auth_session(stored.session),
-            RoomLoadSettings::One(room_id.to_owned()),
-        )
+        .restore_session_with(session, RoomLoadSettings::One(room_id.to_owned()))
         .await
         .map_err(|e| format!("Failed to restore session: {e}"))?;
 
@@ -673,12 +686,17 @@ async fn close_standalone_client(client: &Client) {
 }
 
 /// The session change is the only trace of a rejection that the notification
-/// client's fallbacks can swallow on their way to the caller.
+/// client's fallbacks can swallow on their way to the caller. A client that
+/// leaves refreshing to the main app has nothing to find out here, and
+/// [`session_was_revoked`] would refresh.
 async fn refresh_token_was_rejected(
     client: &Client,
     changes: &mut tokio::sync::broadcast::Receiver<SessionChange>,
 ) -> bool {
     use tokio::sync::broadcast::error::TryRecvError;
+    if only_the_main_app_refreshes_client(client) {
+        return false;
+    }
     loop {
         match changes.try_recv() {
             Ok(SessionChange::UnknownToken(data)) => {
@@ -1190,7 +1208,38 @@ async fn password_login_to_new_account(
             return Err(error);
         }
     };
+    start_password_account(client, dir).await
+}
+
+/// Refuses a login holding a refresh token. The session persistence comes only
+/// after that, so that nothing a refused login still does can write a session
+/// into the directory it leaves.
+async fn start_password_account(client: Arc<Client>, dir: AccountDir) -> HubResult<()> {
+    let path = dir.path().to_path_buf();
+    if holds_refresh_token(&client) {
+        abandon_new_login(client, path).await;
+        return Err(HubError::new(
+            ErrorCode::RefreshTokensRequired,
+            "The homeserver issued a refresh token for a password login",
+        ));
+    }
+    if let Err(error) =
+        install_session_persistence_at(&client, path.clone(), MAIN_PROCESS_LOCK_HOLDER).await
+    {
+        abandon_new_login(client, path).await;
+        return Err(error);
+    }
     start_new_account(client, dir).await
+}
+
+/// A password login never asks for a refresh token, so one that comes anyway
+/// means the server insists on them. Refreshing such a session is not safe:
+/// the SDK has no cross-process lock for it, so the main app and a
+/// notification process could spend the same token and sign the user out.
+fn holds_refresh_token(client: &Client) -> bool {
+    client
+        .session_tokens()
+        .is_some_and(|tokens| tokens.refresh_token.is_some())
 }
 
 /// A client signed in to the account in `dir`, whose session is not stored
@@ -1203,14 +1252,13 @@ async fn signed_in_password_client(
     device_id: Option<&str>,
 ) -> HubResult<Arc<Client>> {
     let data_path = ensure_data_path_at(dir).map_err(|e| HubError::new(ErrorCode::Unknown, e))?;
-    let client = main_app_client_builder(&data_path)
+    let client = password_login_client_builder(&data_path)
         .homeserver_url(homeserver_url)
         .build()
         .await
         .map(Arc::new)
         .map_err(|e| HubError::sdk("Failed to build client", &e))?;
     ensure_sliding_sync_supported(&client).await?;
-    install_session_persistence_at(&client, dir.to_path_buf(), MAIN_PROCESS_LOCK_HOLDER).await?;
     password_login(&client, username, password, device_id).await?;
     Ok(client)
 }
@@ -1312,8 +1360,7 @@ async fn password_login(
     let mut login = client
         .matrix_auth()
         .login_username(username, password)
-        .initial_device_display_name(&device_display_name())
-        .request_refresh_token();
+        .initial_device_display_name(&device_display_name());
     if let Some(device_id) = device_id {
         login = login.device_id(device_id);
     }
@@ -1962,10 +2009,7 @@ async fn session_was_revoked(client: &Client, data: &UnknownTokenErrorData) -> b
     if !data.soft_logout {
         return true;
     }
-    let has_refresh_token = client
-        .session_tokens()
-        .is_some_and(|tokens| tokens.refresh_token.is_some());
-    if !has_refresh_token {
+    if !holds_refresh_token(client) {
         return true;
     }
     match client.refresh_access_token().await {
@@ -2157,6 +2201,14 @@ mod token_conflict_tests;
 #[cfg(test)]
 #[path = "account_switch_tests.rs"]
 mod account_switch_tests;
+
+#[cfg(test)]
+#[path = "password_login_tests.rs"]
+mod password_login_tests;
+
+#[cfg(test)]
+#[path = "legacy_password_refresh_tests.rs"]
+mod legacy_password_refresh_tests;
 
 #[cfg(test)]
 mod tests {

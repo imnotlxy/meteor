@@ -55,6 +55,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorAccountExists => 'This account is already signed in';
 
   @override
+  String get errorRefreshTokensRequired =>
+      'This server requires refresh tokens, which Meteor doesn\'t support for password login yet.';
+
+  @override
   String get errorUnknown => 'Something went wrong';
 
   @override
@@ -5795,6 +5799,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get errorAccountExists => '该账号已登录';
+
+  @override
+  String get errorRefreshTokensRequired => '此服务器要求使用刷新令牌，Meteor 的密码登录暂不支持。';
 
   @override
   String get errorUnknown => '出现了问题';

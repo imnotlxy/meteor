@@ -21,6 +21,7 @@ use std::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 
 pub(in crate::client) const ROOM_ID: &str = "!room:localhost";
 /// The room of [`recorded_client`], apart from [`ROOM_ID`] so that its tests
@@ -864,6 +865,64 @@ async fn serve(
             return;
         }
     }
+}
+
+/// A server for tests of the session itself, which no client is logged in to
+/// yet: `answer` gets each request's line and access token, and the server
+/// records them all. Returns its URL.
+pub(in crate::client) async fn scripted_server(
+    answer: impl Fn(&str, Option<&str>) -> Route + Send + Sync + 'static,
+) -> (String, Requests) {
+    let (_, never_waited_on) = watch::channel(true);
+    scripted_server_holding("", never_waited_on, answer).await
+}
+
+/// Like [`scripted_server`], keeping the answers to requests whose line
+/// contains `held` back until `released` turns true.
+pub(in crate::client) async fn scripted_server_holding(
+    held: &'static str,
+    released: watch::Receiver<bool>,
+    answer: impl Fn(&str, Option<&str>) -> Route + Send + Sync + 'static,
+) -> (String, Requests) {
+    let listener = match TcpListener::bind("127.0.0.1:0").await {
+        Ok(listener) => listener,
+        Err(error) => panic!("binding the test server failed: {error}"),
+    };
+    let url = match listener.local_addr() {
+        Ok(address) => format!("http://{address}"),
+        Err(error) => panic!("the test server has no address: {error}"),
+    };
+    let requests = Requests::default();
+    let recorded = requests.clone();
+    let answer = Arc::new(answer);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let recorded = recorded.clone();
+            let answer = answer.clone();
+            let mut released = released.clone();
+            tokio::spawn(async move {
+                let mut buffer = Vec::new();
+                while let Some(request) = read_request_with_token(&mut stream, &mut buffer).await {
+                    let is_held = request.line.contains(held);
+                    let route = answer(&request.line, request.access_token.as_deref());
+                    recorded.record(&request.line, request.body);
+                    if is_held && released.wait_for(|released| *released).await.is_err() {
+                        return;
+                    }
+                    let response = format!(
+                        "HTTP/1.1 {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{}",
+                        route.status,
+                        route.body.len(),
+                        route.body
+                    );
+                    if stream.write_all(response.as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (url, requests)
 }
 
 /// Reads one request and returns its request line and body.

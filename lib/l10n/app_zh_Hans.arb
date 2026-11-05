@@ -15,6 +15,7 @@
   "errorInvalid": "请求无效",
   "errorIncorrectPassword": "密码不正确",
   "errorAccountExists": "该账号已登录",
+  "errorRefreshTokensRequired": "此服务器要求使用刷新令牌，Meteor 的密码登录暂不支持。",
   "errorUnknown": "出现了问题",
   "errorWithReason": "{action}：{reason}",
   "save": "保存",

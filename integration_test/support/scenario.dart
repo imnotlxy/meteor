@@ -14,8 +14,9 @@ class Scenario {
   MeteorApp? _app;
 
   /// [settings] are what the app finds in its settings file on starting.
+  /// Without [signedInAs] it starts on the login page.
   Future<MeteorApp> launchApp({
-    required Actor signedInAs,
+    Actor? signedInAs,
     Map<String, Object?> settings = const {},
   }) async => _app = await MeteorApp.launch(
     _tester,

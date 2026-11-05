@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 /// Header that marks a request as an [Actor]'s; the proxy strips it again.
 const actorHeader = 'x-meteor-e2e-actor';
@@ -23,6 +24,10 @@ class RecordedRequest {
 
   /// Null until the homeserver answered.
   int? status;
+
+  /// The request's JSON body. Only kept in memory: a login's holds a password,
+  /// so it stays out of the log file.
+  Map<String, Object?>? jsonBody;
 
   Map<String, Object?> toJson() => {
     'method': method,
@@ -125,12 +130,22 @@ class LoggingProxy {
   final HttpClient _upstream;
   final RequestLog log;
 
+  /// Merged into the homeserver's answers to the app's logins, which makes it
+  /// answer what no test homeserver can be configured to.
+  Map<String, Object?>? loginResponseAdditions;
+
+  /// Whether the app is told the homeserver has no OAuth 2.0 server.
+  bool hidesOAuth = false;
+
   Uri get url => Uri.parse('http://127.0.0.1:${_server.port}');
 
   Future<void> stop() async {
     await _server.close(force: true);
     _upstream.close(force: true);
   }
+
+  static bool _isLogin(HttpRequest request) =>
+      request.method == 'POST' && request.uri.path.endsWith('/login');
 
   Future<void> _forward(HttpRequest request) async {
     final recorded = RecordedRequest(
@@ -141,7 +156,18 @@ class LoggingProxy {
     );
     log._add(recorded);
     await log._untilReleased(recorded);
+    final additions = recorded.actor == null && _isLogin(request)
+        ? loginResponseAdditions
+        : null;
     try {
+      if (hidesOAuth &&
+          recorded.actor == null &&
+          request.uri.path.endsWith('/auth_metadata')) {
+        recorded.status = HttpStatus.notFound;
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+        return;
+      }
       final forwarded = await _upstream.openUrl(
         request.method,
         Uri.parse('http://homeserver').resolveUri(request.uri),
@@ -157,7 +183,25 @@ class LoggingProxy {
           forwarded.headers.set(name, values);
         }
       });
-      await forwarded.addStream(request);
+      if (additions != null) {
+        forwarded.headers.removeAll(HttpHeaders.acceptEncodingHeader);
+      }
+      final jsonBody = BytesBuilder(copy: false);
+      final sendsJson =
+          request.headers.contentType?.mimeType == 'application/json';
+      await forwarded.addStream(
+        sendsJson
+            ? request.map((chunk) {
+                jsonBody.add(chunk);
+                return chunk;
+              })
+            : request,
+      );
+      if (jsonBody.isNotEmpty) {
+        recorded.jsonBody = jsonDecode(
+          utf8.decode(jsonBody.takeBytes()),
+        ) as Map<String, Object?>;
+      }
       final answer = await forwarded.close();
 
       recorded.status = answer.statusCode;
@@ -171,7 +215,21 @@ class LoggingProxy {
           response.headers.set(name, values);
         }
       });
-      await answer.pipe(response);
+      if (additions != null && answer.statusCode == HttpStatus.ok) {
+        final body = await answer.transform(utf8.decoder).join();
+        final merged = utf8.encode(
+          jsonEncode({
+            ...jsonDecode(body) as Map<String, Object?>,
+            ...additions,
+          }),
+        );
+        response
+          ..contentLength = merged.length
+          ..add(merged);
+        await response.close();
+      } else {
+        await answer.pipe(response);
+      }
     } on IOException {
       // The app gave up on the request, or the scenario is shutting down.
       if (recorded.status == null) {

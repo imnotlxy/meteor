@@ -124,4 +124,39 @@ void main() {
       'password': 'secret',
     });
   });
+
+  testWidgets('a server insisting on refresh tokens is explained in the form', (
+    tester,
+  ) async {
+    native.responses['login'] = const NativeCommandResult(
+      ok: false,
+      error: 'The homeserver issued a refresh token for a password login',
+      errorCode: 'refreshTokensRequired',
+      json: null,
+      bytes: null,
+    );
+    final settings = createTestSettings();
+    addTearDown(settings.dispose);
+    await tester.pumpWidget(_app(settings));
+    await tester.enterText(_field('Server Name or URL'), 'example.org');
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Continue'));
+      await tester.pump();
+      await settings.pendingSave;
+    });
+    await tester.pumpAndSettle();
+
+    await tester.enterText(_field('Username'), 'alice');
+    await tester.enterText(_field('Password'), 'secret');
+    await _submit(tester);
+
+    expect(
+      find.text(
+        "This server requires refresh tokens, which Meteor doesn't support "
+        'for password login yet.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(SnackBar), findsNothing);
+  });
 }

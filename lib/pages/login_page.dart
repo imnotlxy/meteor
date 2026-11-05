@@ -795,6 +795,7 @@ String describeLoginError(
     HubErrorCode.forbidden => l10n.loginIncorrectCredentials,
     HubErrorCode.unsupported => l10n.loginSlidingSyncUnsupported,
     HubErrorCode.accountExists => l10n.errorAccountExists,
+    HubErrorCode.refreshTokensRequired => l10n.errorRefreshTokensRequired,
     _ => hubErrorCodeMessage(l10n, action, code),
   };
 }

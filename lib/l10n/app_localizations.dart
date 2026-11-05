@@ -189,6 +189,12 @@ abstract class AppLocalizations {
   /// **'This account is already signed in'**
   String get errorAccountExists;
 
+  /// No description provided for @errorRefreshTokensRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'This server requires refresh tokens, which Meteor doesn\'t support for password login yet.'**
+  String get errorRefreshTokensRequired;
+
   /// No description provided for @errorUnknown.
   ///
   /// In en, this message translates to:
