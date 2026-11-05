@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/native/native_timeline.dart';
@@ -107,8 +109,10 @@ void main() {
     bool showDeletedMessages = true,
     bool settle = true,
     String? threadRootEventId,
+    Widget Function(Widget page)? host,
+    Size size = const Size(600, 900),
   }) async {
-    tester.view.physicalSize = const Size(600, 900);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final settings = createTestSettings();
@@ -124,12 +128,14 @@ void main() {
         child: MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: ChatRoomPage(
-            key: UniqueKey(),
-            roomId: _roomId,
-            roomName: 'Room',
-            threadRootEventId: threadRootEventId,
-            timelineFactory: timelineFactory,
+          home: (host ?? (page) => page)(
+            ChatRoomPage(
+              key: UniqueKey(),
+              roomId: _roomId,
+              roomName: 'Room',
+              threadRootEventId: threadRootEventId,
+              timelineFactory: timelineFactory,
+            ),
           ),
         ),
       ),
@@ -491,6 +497,324 @@ void main() {
     final readUpTo = native.readPositions.last['eventId']! as String;
     final readIndex = int.parse(readUpTo.replaceFirst(r'$event', ''));
     expect(isOnScreen(tester, messageText('message $readIndex')), isTrue);
+  });
+
+  group('while the user cannot be looking at the window', () {
+    const lifecycleOrder = [
+      AppLifecycleState.resumed,
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ];
+
+    /// Goes through the states in between, as platforms do.
+    void moveLifecycleTo(WidgetTester tester, AppLifecycleState target) {
+      final binding = tester.binding;
+      final from = lifecycleOrder.indexOf(
+        binding.lifecycleState ?? AppLifecycleState.resumed,
+      );
+      final to = lifecycleOrder.indexOf(target);
+      final steps = from <= to
+          ? lifecycleOrder.sublist(from, to + 1)
+          : lifecycleOrder.sublist(to, from + 1).reversed;
+      steps.forEach(binding.handleAppLifecycleStateChanged);
+    }
+
+    void leaveWindow(WidgetTester tester, AppLifecycleState state) {
+      moveLifecycleTo(tester, state);
+      addTearDown(() => moveLifecycleTo(tester, AppLifecycleState.resumed));
+    }
+
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      testWidgets('a message arriving ${state.name} is read on resuming', (
+        tester,
+      ) async {
+        final live = FakeTimeline(
+          messages: [for (var i = 0; i < 5; i++) _message(i)],
+        );
+        await pumpRoom(tester, onlyLive(live));
+        final readsBefore = native.readPositions.length;
+
+        leaveWindow(tester, state);
+        await tester.pump();
+        live.replaceMessages([...live.messages, _message(5)]);
+        await tester.pump();
+        await tester.pump();
+        expect(native.readPositions, hasLength(readsBefore));
+
+        moveLifecycleTo(tester, AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+
+        expect(native.readPositions, hasLength(readsBefore + 1));
+        expect(native.readPositions.last, {
+          'roomId': _roomId,
+          'eventId': r'$event5',
+          'reachedLatest': true,
+        });
+      });
+    }
+
+    testWidgets('scrolling reports nothing until the window is back, and '
+        'then from where it stopped', (tester) async {
+      final live = FakeTimeline(
+        messages: [for (var i = 0; i < 60; i++) _message(i)],
+        readMarkerMessageId: 'id30',
+      );
+      await pumpRoom(tester, onlyLive(live));
+      final readsBefore = native.readPositions.length;
+
+      leaveWindow(tester, AppLifecycleState.inactive);
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(native.readPositions, hasLength(readsBefore));
+
+      moveLifecycleTo(tester, AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+
+      expect(native.readPositions, hasLength(readsBefore + 1));
+      final readUpTo = (native.readPositions.last['eventId']! as String)
+          .replaceFirst(r'$event', '');
+      expect(isOnScreen(tester, messageText('message $readUpTo')), isTrue);
+    });
+
+    testWidgets('coming back while scrolled up does not read what arrived '
+        'below the viewport', (tester) async {
+      final live = FakeTimeline(
+        messages: [for (var i = 0; i < 60; i++) _message(i)],
+      );
+      await pumpRoom(tester, onlyLive(live));
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 600));
+      await tester.pumpAndSettle();
+
+      leaveWindow(tester, AppLifecycleState.inactive);
+      await tester.pump();
+      live.replaceMessages([...live.messages, _message(60)]);
+      await tester.pumpAndSettle();
+      moveLifecycleTo(tester, AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+
+      expect(
+        native.readPositions.map((read) => read['eventId']),
+        isNot(contains(r'$event60')),
+      );
+    });
+
+    testWidgets('a room that opens meanwhile reads nothing until the window '
+        'is back', (tester) async {
+      leaveWindow(tester, AppLifecycleState.inactive);
+      final live = FakeTimeline(
+        messages: [for (var i = 0; i < 5; i++) _message(i)],
+      );
+      await pumpRoom(tester, onlyLive(live));
+      expect(native.readPositions, isEmpty);
+
+      moveLifecycleTo(tester, AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+
+      expect(native.readPositions.last['eventId'], r'$event4');
+    });
+  });
+
+  group('while another route covers the room', () {
+    NavigatorState navigator(WidgetTester tester) =>
+        tester.state<NavigatorState>(find.byType(Navigator));
+
+    Future<void> expectReadOnlyAfterPopping(
+      WidgetTester tester,
+      FakeTimeline live,
+      void Function(BuildContext navigatorContext) cover,
+    ) async {
+      final readsBefore = native.readPositions.length;
+
+      cover(navigator(tester).context);
+      await tester.pumpAndSettle();
+      live.replaceMessages([...live.messages, _message(5)]);
+      await tester.pumpAndSettle();
+      expect(native.readPositions, hasLength(readsBefore));
+
+      navigator(tester).pop();
+      await tester.pumpAndSettle();
+
+      expect(native.readPositions, hasLength(readsBefore + 1));
+      expect(native.readPositions.last, {
+        'roomId': _roomId,
+        'eventId': r'$event5',
+        'reachedLatest': true,
+      });
+    }
+
+    testWidgets('a message arriving under a page is read on returning', (
+      tester,
+    ) async {
+      final live = FakeTimeline(
+        messages: [for (var i = 0; i < 5; i++) _message(i)],
+      );
+      await pumpRoom(tester, onlyLive(live));
+
+      await expectReadOnlyAfterPopping(
+        tester,
+        live,
+        (context) => unawaited(
+          Navigator.of(context)
+              .push(MaterialPageRoute<void>(builder: (_) => const Scaffold())),
+        ),
+      );
+    });
+
+    testWidgets('a message arriving under a dialog is read on closing it', (
+      tester,
+    ) async {
+      final live = FakeTimeline(
+        messages: [for (var i = 0; i < 5; i++) _message(i)],
+      );
+      await pumpRoom(tester, onlyLive(live));
+
+      await expectReadOnlyAfterPopping(
+        tester,
+        live,
+        (context) => unawaited(
+          showDialog<void>(
+            context: context,
+            builder: (_) => const AlertDialog(title: Text('Covering')),
+          ),
+        ),
+      );
+    });
+
+    testWidgets('returning while scrolled up does not read what arrived '
+        'below the viewport', (tester) async {
+      final live = FakeTimeline(
+        messages: [for (var i = 0; i < 60; i++) _message(i)],
+      );
+      await pumpRoom(tester, onlyLive(live));
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 600));
+      await tester.pumpAndSettle();
+
+      unawaited(
+        navigator(tester)
+            .push(MaterialPageRoute<void>(builder: (_) => const Scaffold())),
+      );
+      await tester.pumpAndSettle();
+      live.replaceMessages([...live.messages, _message(60)]);
+      await tester.pumpAndSettle();
+      navigator(tester).pop();
+      await tester.pumpAndSettle();
+
+      expect(
+        native.readPositions.map((read) => read['eventId']),
+        isNot(contains(r'$event60')),
+      );
+    });
+
+    testWidgets('a pane beside the room in the same route does not cover it', (
+      tester,
+    ) async {
+      final live = FakeTimeline(
+        messages: [for (var i = 0; i < 5; i++) _message(i)],
+      );
+      await pumpRoom(
+        tester,
+        onlyLive(live),
+        host: (page) => Row(
+          children: [
+            const SizedBox(width: 200),
+            Expanded(child: page),
+          ],
+        ),
+      );
+
+      live.replaceMessages([...live.messages, _message(5)]);
+      await tester.pumpAndSettle();
+
+      expect(native.readPositions.last['eventId'], r'$event5');
+    });
+  });
+
+  group('while a thread took over the room area', () {
+    const wide = Size(1100, 900);
+    const narrow = Size(700, 900);
+
+    ChatMessage threadRoot(int index) => ChatMessage(
+      id: 'id$index',
+      eventId: '\$event$index',
+      senderId: '@l249_bob:localhost',
+      senderName: 'bob',
+      body: 'message #$index.',
+      timestamp: DateTime(2026, 11, 3, 12, 0, index),
+      threadSummary: const ChatThreadSummary(replyCount: 2),
+    );
+
+    Future<FakeTimeline> openThreadBesideRoom(WidgetTester tester) async {
+      final live = FakeTimeline(
+        messages: [for (var i = 0; i < 4; i++) _message(i), threadRoot(4)],
+      );
+      final thread = FakeTimeline(messages: [_message(100)]);
+      await pumpRoom(
+        tester,
+        (roomId, {threadRootEventId, focusedEventId}) =>
+            threadRootEventId == null ? live : thread,
+        size: wide,
+      );
+      await tester.tap(find.textContaining('2 replies', findRichText: true));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip(l10n.chatHeaderCloseThread), findsOneWidget);
+      return live;
+    }
+
+    Future<void> setWidth(WidgetTester tester, Size size) async {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a message arriving is read once the window is wide enough '
+        'to show the room again', (tester) async {
+      final live = await openThreadBesideRoom(tester);
+      final readsBefore = native.readPositions.length;
+
+      await setWidth(tester, narrow);
+      live.replaceMessages([...live.messages, _message(5)]);
+      await tester.pumpAndSettle();
+      expect(native.readPositions, hasLength(readsBefore));
+
+      await setWidth(tester, wide);
+
+      expect(native.readPositions, hasLength(readsBefore + 1));
+      expect(native.readPositions.last, {
+        'roomId': _roomId,
+        'eventId': r'$event5',
+        'reachedLatest': true,
+      });
+    });
+
+    testWidgets('a message arriving is read once the thread is closed', (
+      tester,
+    ) async {
+      final live = await openThreadBesideRoom(tester);
+      final readsBefore = native.readPositions.length;
+
+      await setWidth(tester, narrow);
+      live.replaceMessages([...live.messages, _message(5)]);
+      await tester.pumpAndSettle();
+      expect(native.readPositions, hasLength(readsBefore));
+
+      await tester.tap(find.byTooltip(l10n.chatHeaderCloseThread));
+      await tester.pumpAndSettle();
+
+      expect(native.readPositions.last['eventId'], r'$event5');
+    });
+
+    testWidgets('the room beside the thread goes on reading', (tester) async {
+      final live = await openThreadBesideRoom(tester);
+
+      live.replaceMessages([...live.messages, _message(5)]);
+      await tester.pumpAndSettle();
+
+      expect(native.readPositions.last['eventId'], r'$event5');
+    });
   });
 
   testWidgets('a read position the hub failed to take is sent again', (

@@ -11,7 +11,10 @@ part of 'chat_room_page.dart';
 ///
 /// Reading moves the read marker and the read receipt up to the newest
 /// message the viewport has shown in full, once scrolling stops; the room
-/// counts as read once that is the newest message there is.
+/// counts as read once that is the newest message there is. While the user
+/// cannot be looking at the room, because the window is out of use, another
+/// route covers it or a thread took over its area, nothing counts as read,
+/// and what the viewport shows is reported when they come back.
 mixin _ChatRoomReadingPosition
     on
         State<ChatRoomPage>,
@@ -53,7 +56,18 @@ mixin _ChatRoomReadingPosition
   _ReadReport? _confirmedRead;
   _ReadReport? _sendingRead;
 
+  late final AppLifecycleListener _resumeListener;
+
+  /// Whether no route covers this page. Two panes share one route, so the
+  /// room list beside the page does not count.
+  bool _isOnTopRoute = true;
+
+  /// Whether the room's timeline shows, as opposed to staying laid out behind
+  /// the thread that took over its area.
+  bool _isRoomTimelineShown = true;
+
   void _initReadingStart() {
+    _resumeListener = AppLifecycleListener(onResume: _reportOnceInView);
     if (_isThread || widget.initialJumpEventId != null) {
       _readingStart = _ReadingStart.settled;
     }
@@ -341,6 +355,46 @@ mixin _ChatRoomReadingPosition
     return -1;
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final wasOnTopRoute = _isOnTopRoute;
+    _isOnTopRoute = ModalRoute.isCurrentOf(context) ?? true;
+    if (_isOnTopRoute && !wasOnTopRoute) {
+      _reportOnceInView();
+    }
+  }
+
+  /// Takes note during build or layout, which the report then waits out.
+  void _noteRoomTimelineShown({required bool isShown}) {
+    final wasShown = _isRoomTimelineShown;
+    _isRoomTimelineShown = isShown;
+    if (isShown && !wasShown) {
+      _reportOnceInView();
+    }
+  }
+
+  /// Waits for a frame because a snapshot applied while the list was not laid
+  /// out has changed [_messages] but not yet the list, whose indices would
+  /// not match.
+  void _reportOnceInView() {
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (mounted) {
+          _reportReadingProgressUnlessScrolling();
+        }
+      })
+      ..ensureVisualUpdate();
+  }
+
+  /// Every platform reports a window that is hidden, unfocused or in the
+  /// background as something other than resumed. Before the first report
+  /// there is no sign of any of that.
+  bool get _isWindowInUse {
+    final state = WidgetsBinding.instance.lifecycleState;
+    return state == null || state == AppLifecycleState.resumed;
+  }
+
   void _reportReadingProgress() {
     // Only the main timeline counts towards the room's unread state, and
     // its position is the one kept for the room.
@@ -353,6 +407,9 @@ mixin _ChatRoomReadingPosition
     }
     if (!_isFocused) {
       _ReadingPositions.remember(widget.roomId, list.readingPosition);
+    }
+    if (!_isWindowInUse || !_isOnTopRoute || !_isRoomTimelineShown) {
+      return;
     }
     list.noteSeenRowTop();
     var index = list.newestSeenMessageIndex ?? -1;

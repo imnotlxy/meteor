@@ -13,12 +13,16 @@ class Scenario {
   final TestHomeserver homeserver;
   MeteorApp? _app;
 
-  Future<MeteorApp> launchApp({required Actor signedInAs}) async =>
-      _app = await MeteorApp.launch(
-        _tester,
-        homeserver: homeserver.url,
-        signedInAs: signedInAs,
-      );
+  /// [settings] are what the app finds in its settings file on starting.
+  Future<MeteorApp> launchApp({
+    required Actor signedInAs,
+    Map<String, Object?> settings = const {},
+  }) async => _app = await MeteorApp.launch(
+    _tester,
+    homeserver: homeserver.url,
+    signedInAs: signedInAs,
+    settings: settings,
+  );
 }
 
 /// Past [MeteorApp.scenarioLimit], for what does not wait through the app,

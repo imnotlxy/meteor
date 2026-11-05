@@ -12,6 +12,7 @@ sway_ready=/tmp/sway-ready
 mkfifo "$sway_ready"
 cat >"/tmp/sway.conf" <<CONF
 output HEADLESS-1 resolution 1280x720 scale 1
+output HEADLESS-2 resolution 1280x720 scale 1
 default_border none
 exec sh -c 'env >"$sway_env"; echo >"$sway_ready"'
 CONF
@@ -23,7 +24,10 @@ if ! timeout 60 sh -c "read _ <'$sway_ready'"; then
   exit 1
 fi
 WAYLAND_DISPLAY=$(sed -n 's/^WAYLAND_DISPLAY=//p' "$sway_env")
-export WAYLAND_DISPLAY GDK_BACKEND=wayland
+SWAYSOCK=$(sed -n 's/^SWAYSOCK=//p' "$sway_env")
+export WAYLAND_DISPLAY SWAYSOCK GDK_BACKEND=wayland
+# A second screen to move the focus to, see MeteorApp.loseWindowFocus.
+swaymsg create_output >/dev/null
 # Scenarios find widgets by their English labels.
 export LANG=C.UTF-8 LANGUAGE=en
 
@@ -38,6 +42,8 @@ for scenario_file in integration_test/*_test.dart; do
   work_dir=/tmp/$scenario
   mkdir -p "$work_dir"
   echo "== $scenario"
+  # A scenario that failed without its window focused must not pass that on.
+  swaymsg focus output HEADLESS-1 >/dev/null
   # The time limit only guards against a hang, including a first cold build.
   if ! METEOR_E2E_WORK_DIR=$work_dir METEOR_E2E_OUTPUT_DIR=$scenario_out \
     XDG_DATA_HOME=$work_dir/data \

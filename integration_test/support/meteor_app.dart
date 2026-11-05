@@ -36,8 +36,9 @@ class MeteorApp {
     WidgetTester tester, {
     required Uri homeserver,
     required Actor signedInAs,
+    Map<String, Object?> settings = const {},
   }) async {
-    await _seedSession(homeserver, signedInAs);
+    await _seedSession(homeserver, signedInAs, settings);
     // The integration binding leaves text input to the real keyboard.
     tester.testTextInput.register();
     final semantics = tester.ensureSemantics();
@@ -45,7 +46,11 @@ class MeteorApp {
     return MeteorApp._(tester, Stopwatch()..start(), semantics);
   }
 
-  static Future<void> _seedSession(Uri homeserver, Actor actor) async {
+  static Future<void> _seedSession(
+    Uri homeserver,
+    Actor actor,
+    Map<String, Object?> settings,
+  ) async {
     final login = await actor.logInNewDevice();
     final dataDir = await AppDataDirectory.resolve();
     final account = await Directory('$dataDir/accounts/$_seededAccountId')
@@ -63,6 +68,9 @@ class MeteorApp {
       }),
     );
     await File('$dataDir/active_account').writeAsString(_seededAccountId);
+    if (settings.isNotEmpty) {
+      await File('$dataDir/settings.json').writeAsString(jsonEncode(settings));
+    }
   }
 
   /// Pumps frames until [finder] matches something.
@@ -109,6 +117,35 @@ class MeteorApp {
     await _tester.drag(finder, Offset(0, -distance));
     await _tester.pump();
   }
+
+  /// Drags the [finder]'s content down by [distance].
+  Future<void> scrollDown(Finder finder, double distance) =>
+      scrollUp(finder, -distance);
+
+  /// Moves the keyboard focus to the session's empty second screen. Another
+  /// workspace would take the window off the screen, where it gets no frames
+  /// and [waitUntil] would never get to pump one.
+  Future<void> loseWindowFocus() async {
+    await _focusOutput('HEADLESS-2');
+    await _waitForLifecycle(ui.AppLifecycleState.inactive);
+  }
+
+  Future<void> regainWindowFocus() async {
+    await _focusOutput('HEADLESS-1');
+    await _waitForLifecycle(ui.AppLifecycleState.resumed);
+  }
+
+  Future<void> _focusOutput(String output) async {
+    final result = await Process.run('swaymsg', ['focus', 'output', output]);
+    if (result.exitCode != 0) {
+      throw StateError('swaymsg failed: ${result.stdout}${result.stderr}');
+    }
+  }
+
+  Future<void> _waitForLifecycle(ui.AppLifecycleState state) => waitUntil(
+    'the app to be ${state.name}',
+    () => _tester.binding.lifecycleState == state,
+  );
 
   /// Renders the app to `<name>.png` in the output directory.
   Future<void> shot(String name) async {

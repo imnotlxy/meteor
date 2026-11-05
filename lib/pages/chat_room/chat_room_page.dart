@@ -691,6 +691,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   void dispose() {
+    _resumeListener.dispose();
     _memberProfiles.release();
     _timelineChanges.dispose();
     final isTimelineKeptOpen = _voicePlayback.detachQueue(_voiceQueue);
@@ -1054,6 +1055,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
     final threadRootEventId = _sidePaneThreadRootEventId;
     if (threadRootEventId == null) {
+      _noteRoomTimelineShown(isShown: true);
       return roomContent;
     }
 
@@ -1076,7 +1078,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       builder: (context, constraints) {
         // Shrinking the window below the side-pane width lets the thread take
         // over the whole room area until it is closed.
-        if (constraints.maxWidth < _threadSidePaneMinRoomWidth) {
+        final isThreadTakingOver =
+            constraints.maxWidth < _threadSidePaneMinRoomWidth;
+        _noteRoomTimelineShown(isShown: !isThreadTakingOver);
+        if (isThreadTakingOver) {
           return Stack(
             children: [
               Offstage(child: roomContent),

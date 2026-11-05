@@ -101,11 +101,34 @@ class Actor {
   Future<void> join(String roomId) =>
       _request('POST', '$_clientApi/join/${Uri.encodeComponent(roomId)}', {});
 
-  Future<void> sendText(String roomId, String body) => _request(
-    'PUT',
-    '${_roomPath(roomId)}/send/m.room.message/${_nextTransactionId++}',
-    {'msgtype': 'm.text', 'body': body},
-  );
+  /// Returns the id of the sent event.
+  Future<String> sendText(String roomId, String body) async {
+    final sent = await _request(
+      'PUT',
+      '${_roomPath(roomId)}/send/m.room.message/${_nextTransactionId++}',
+      {'msgtype': 'm.text', 'body': body},
+    );
+    return sent['event_id'] as String;
+  }
+
+  /// The event this account's read marker in the room is on, wherever one of
+  /// its devices moved it to.
+  Future<String?> readMarker(String roomId) async {
+    final userId = Uri.encodeComponent(_login.userId);
+    final room = Uri.encodeComponent(roomId);
+    try {
+      final marker = await _request(
+        'GET',
+        '$_clientApi/user/$userId/rooms/$room/account_data/m.fully_read',
+      );
+      return marker['event_id'] as String?;
+    } on ActorRequestFailed catch (failure) {
+      if (failure.status == HttpStatus.notFound) {
+        return null;
+      }
+      rethrow;
+    }
+  }
 
   Future<void> enableEncryption(String roomId) => _request(
     'PUT',
