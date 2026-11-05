@@ -40,3 +40,14 @@ fcm-lock:
 # Enable FCM, then build, e.g. `just fcm-build appbundle` or `just fcm-build ipa --release`
 fcm-build target *args: fcm
     flutter build {{ target }} {{ args }}
+
+# Repeat the Rust tests matching a nextest filter under full CPU load, e.g. `just stress 'test(reconnect)' 50`
+stress filter count='20':
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo nextest run --help | grep -q -- --stress-count || { echo 'just stress needs cargo-nextest 0.9.103 or newer' >&2; exit 1; }
+    cores=$(getconf _NPROCESSORS_ONLN)
+    cargo nextest run --workspace --no-run
+    trap 'kill $(jobs -p)' EXIT
+    for _ in $(seq "$cores"); do yes > /dev/null & done
+    cargo nextest run --workspace -E '{{ filter }}' --stress-count {{ count }} --test-threads $((2 * cores))
