@@ -414,7 +414,7 @@ void main() {
       unread: 1,
       mentions: 1,
       body: '@tpl1 look',
-      timestamp: 1,
+      timestamp: 2,
       isMention: true,
     );
 
@@ -635,6 +635,122 @@ void main() {
     );
 
     expect(notifications.shown.map((message) => message.body), ['tpl2: typo']);
+  });
+
+  group('a summary whose counts run ahead of its latest message', () {
+    Map<String, Object?> message(
+      String text, {
+      required int unread,
+      int mentions = 0,
+      int? timestamp,
+      bool isMention = false,
+    }) => _room(
+      unread: unread,
+      mentions: mentions,
+      body: text,
+      eventId: '\$$text',
+      timestamp: timestamp ?? unread,
+      isMention: isMention,
+    );
+
+    Iterable<String> shownBodies() =>
+        notifications.shown.map((message) => message.body);
+
+    setUp(() async {
+      await receive(message('one', unread: 1));
+      notifications.shown.clear();
+    });
+
+    test('notifies once, with the message the rise was for', () async {
+      await receive(message('one', unread: 2, timestamp: 1));
+      expect(notifications.shown, isEmpty);
+
+      await receive(message('two', unread: 2));
+
+      expect(shownBodies(), ['tpl2: two']);
+    });
+
+    test('keeps the rise for a message sent earlier than the last', () async {
+      await receive(message('two', unread: 2, timestamp: 5));
+      notifications.shown.clear();
+
+      await receive(message('two', unread: 3, timestamp: 5));
+      await receive(message('delayed', unread: 3, timestamp: 4));
+
+      expect(shownBodies(), ['tpl2: delayed']);
+    });
+
+    test('keeps the rise in mentions for the message it was for', () async {
+      await receive(message('one', unread: 2, mentions: 1, timestamp: 1));
+      await receive(message('@tpl1 look', unread: 2, mentions: 1));
+
+      expect(notifications.shown.single.isMention, isTrue);
+    });
+
+    test('a count that drops again leaves no rise behind', () async {
+      await receive(message('one', unread: 2, timestamp: 1));
+      await receive(message('one', unread: 1, timestamp: 1));
+      await receive(message('older', unread: 1, timestamp: 0));
+
+      expect(notifications.shown, isEmpty);
+    });
+
+    test('a rise that no message follows shows nothing old', () async {
+      await receive(message('one', unread: 5, mentions: 2, timestamp: 1));
+
+      expect(notifications.shown, isEmpty);
+    });
+
+    test('a summary arriving out of order does not repeat a message', () async {
+      await receive(message('two', unread: 2));
+      await receive(message('one', unread: 2, timestamp: 1));
+      await receive(message('two', unread: 2));
+
+      expect(shownBodies(), ['tpl2: two']);
+    });
+
+    group('of a message decrypted late', () {
+      Map<String, Object?> encrypted({required int unread, String? text}) =>
+          _room(
+            unread: unread,
+            mentions: 0,
+            preview: text == null
+                ? {'type': 'unableToDecrypt'}
+                : {'type': 'text', 'body': text},
+            eventId: r'$secret',
+            timestamp: 2,
+          );
+
+      test('notifies when the count rises along with the content', () async {
+        await receive(encrypted(unread: 1));
+        notifications.shown.clear();
+
+        await receive(encrypted(unread: 2, text: 'secret'));
+
+        expect(shownBodies(), ['tpl2: secret']);
+      });
+
+      test('waits for the content when the count rises first', () async {
+        await receive(encrypted(unread: 1));
+        notifications.shown.clear();
+
+        await receive(encrypted(unread: 2));
+        expect(notifications.shown, isEmpty);
+
+        await receive(encrypted(unread: 2, text: 'secret'));
+
+        expect(shownBodies(), ['tpl2: secret']);
+      });
+
+      test('stays quiet when decryption adds nothing unread', () async {
+        await receive(encrypted(unread: 1));
+        notifications.shown.clear();
+
+        await receive(encrypted(unread: 1, text: 'secret'));
+
+        expect(notifications.shown, isEmpty);
+      });
+    });
   });
 
   group('sender prefix', () {

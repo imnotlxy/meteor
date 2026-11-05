@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/app_icon_badge.dart';
 import 'package:meteor/services/notification_avatar.dart';
@@ -245,7 +246,10 @@ class NotificationCoordinator {
 
   void _evaluateRoom(RoomSummary room) {
     final previous = _snapshots[room.id];
-    final next = _snapshotFromRoom(room);
+    final next = _snapshotFromRoom(
+      room,
+      notifiedEventId: previous?.notifiedEventId,
+    );
     _snapshots[room.id] = next;
 
     if (previous == null) {
@@ -284,12 +288,34 @@ class NotificationCoordinator {
         messageChanged &&
         (previous.lastMessageTimestamp == null ||
             !lastMessage.timestamp.isBefore(previous.lastMessageTimestamp!));
+    final decrypted =
+        previous.lastMessageUndecrypted &&
+        !_isUndecrypted(lastMessage) &&
+        lastMessage.eventId == previous.lastMessageEventId;
+    final countsRose = unreadIncreased || mentionIncreased;
 
-    // Prefer unread/mention bumps. Also accept a newer latest message so a
-    // second message in an already-unread room still updates the
-    // notification. Only stable identifiers are compared: the preview is
-    // worded in the app language and changes along with it.
-    if (!unreadIncreased && !mentionIncreased && !newerOrChangedUnreadMessage) {
+    // Only the latest message says what there is to notify about. Counts are
+    // written before the timeline this summary's message comes from catches
+    // up, so a rise alone may be describing a message that is yet to show up.
+    // Also accept a newer latest message so a second message in an
+    // already-unread room still updates the notification. Only stable
+    // identifiers are compared: the preview is worded in the app language and
+    // changes along with it.
+    final isNews =
+        newerOrChangedUnreadMessage ||
+        (countsRose && (messageChanged || decrypted));
+    if (!isNews) {
+      if (countsRose) {
+        _snapshots[room.id] = next.withCountsOf(previous);
+      }
+      return;
+    }
+
+    // Summaries built concurrently can arrive out of order, which brings an
+    // already announced message back as if it were newer.
+    if (!decrypted &&
+        lastMessage.eventId != null &&
+        lastMessage.eventId == previous.notifiedEventId) {
       return;
     }
 
@@ -309,6 +335,8 @@ class NotificationCoordinator {
     if (!_roomAllows(room.notificationMode, isMention: isMention)) {
       return;
     }
+
+    _snapshots[room.id] = next.withNotified(lastMessage.eventId);
 
     final body = notificationBody(
       _l10n,
@@ -347,12 +375,22 @@ class NotificationCoordinator {
     return _lifecycle == AppLifecycleState.resumed;
   }
 
-  _RoomNotificationSnapshot _snapshotFromRoom(RoomSummary room) {
+  bool _isUndecrypted(RoomMessageBrief message) =>
+      message.preview.type == MessagePreviewType.unableToDecrypt;
+
+  _RoomNotificationSnapshot _snapshotFromRoom(
+    RoomSummary room, {
+    String? notifiedEventId,
+  }) {
+    final lastMessage = room.lastMessage;
     return _RoomNotificationSnapshot(
       unreadCount: room.unreadCount,
       unreadMentionsCount: room.unreadMentionsCount,
-      lastMessageEventId: room.lastMessage?.eventId,
-      lastMessageTimestamp: room.lastMessage?.timestamp,
+      lastMessageEventId: lastMessage?.eventId,
+      lastMessageTimestamp: lastMessage?.timestamp,
+      lastMessageUndecrypted:
+          lastMessage != null && _isUndecrypted(lastMessage),
+      notifiedEventId: notifiedEventId,
     );
   }
 }
@@ -363,12 +401,42 @@ class _RoomNotificationSnapshot {
     required this.unreadMentionsCount,
     required this.lastMessageEventId,
     required this.lastMessageTimestamp,
+    required this.lastMessageUndecrypted,
+    required this.notifiedEventId,
   });
 
   final int unreadCount;
   final int unreadMentionsCount;
   final String? lastMessageEventId;
   final DateTime? lastMessageTimestamp;
+  final bool lastMessageUndecrypted;
+
+  /// The latest message a notification was shown for.
+  final String? notifiedEventId;
+
+  /// Keeps the rise from [earlier]'s counts unconsumed, so that the message
+  /// behind it is still recognized as unread once it arrives.
+  _RoomNotificationSnapshot withCountsOf(_RoomNotificationSnapshot earlier) {
+    return _RoomNotificationSnapshot(
+      unreadCount: earlier.unreadCount,
+      unreadMentionsCount: earlier.unreadMentionsCount,
+      lastMessageEventId: lastMessageEventId,
+      lastMessageTimestamp: lastMessageTimestamp,
+      lastMessageUndecrypted: lastMessageUndecrypted,
+      notifiedEventId: notifiedEventId,
+    );
+  }
+
+  _RoomNotificationSnapshot withNotified(String? eventId) {
+    return _RoomNotificationSnapshot(
+      unreadCount: unreadCount,
+      unreadMentionsCount: unreadMentionsCount,
+      lastMessageEventId: lastMessageEventId,
+      lastMessageTimestamp: lastMessageTimestamp,
+      lastMessageUndecrypted: lastMessageUndecrypted,
+      notifiedEventId: eventId,
+    );
+  }
 }
 
 /// Exposes the app-wide [NotificationCoordinator] below the root widget.

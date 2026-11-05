@@ -104,5 +104,6 @@ void main() {
 
     await server.click(second.id);
     await app.waitFor(_bubble('T minus five'));
+    expect(notifyCalls.calls, 3, reason: 'each message notifies once');
   });
 }
