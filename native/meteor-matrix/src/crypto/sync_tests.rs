@@ -1,0 +1,343 @@
+use super::{
+    E2eeChanges, E2eeHost, Round, SyncEnd,
+    sync::{sync_failure, wait_of},
+    test_server::{ALICE, BOB, SyncSeen, TestDevice, TestServer},
+};
+use matrix_sdk_base::deserialized_responses::ProcessedToDeviceEvent;
+use meteor_net::{NetError, testing::Route};
+use meteor_store::SyncConnection;
+use meteor_sync::{Backoff, EarliestRetry, Recovery, SyncFailure};
+use ruma::{owned_room_id, room_id, user_id};
+use serde_json::json;
+use std::{
+    fs,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, SystemTime},
+};
+
+async fn applied(round: Result<Round, super::CryptoError>) -> E2eeChanges {
+    match round {
+        Ok(Round::Applied(changes)) => changes,
+        other => panic!("the round was not applied: {other:?}"),
+    }
+}
+
+async fn two_devices(server: &TestServer) -> (TestDevice, TestDevice) {
+    let alice = TestDevice::new(server, ALICE, "ALICE").await;
+    let bob = TestDevice::new(server, BOB, "BOB").await;
+    for device in [&alice, &bob] {
+        let sent = device.outgoing.send_pending().await;
+        assert!(sent.is_ok(), "{sent:?}");
+    }
+    (alice, bob)
+}
+
+/// Follows Bob until nothing about him is left to fetch.
+async fn tracking_bob_up_to_date(alice: &TestDevice) {
+    let tracked = alice
+        .driver
+        .machine()
+        .update_tracked_users([user_id!("@bob:localhost")])
+        .await;
+    assert!(tracked.is_ok(), "{tracked:?}");
+    let sent = alice.outgoing.send_pending().await;
+    assert!(sent.is_ok(), "{sent:?}");
+}
+
+async fn stored_pos(device: &TestDevice) -> Option<String> {
+    let pos = device
+        .state
+        .read(|tx| tx.sync_pos(SyncConnection::E2ee))
+        .await;
+    match pos {
+        Ok(pos) => pos,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[tokio::test]
+async fn a_new_session_fetches_the_devices_of_tracked_users_again() {
+    let server = TestServer::start().await;
+    let (alice, _bob) = two_devices(&server).await;
+    tracking_bob_up_to_date(&alice).await;
+    let queries = server.requests.count("/keys/query");
+
+    let mut sync = alice.e2ee_sync().await;
+    applied(sync.round().await).await;
+    let sent = alice.outgoing.send_pending().await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(server.requests.count("/keys/query"), queries + 1);
+}
+
+#[tokio::test]
+async fn a_stored_position_leaves_tracked_users_alone() {
+    let server = TestServer::start().await;
+    let (alice, _bob) = two_devices(&server).await;
+    tracking_bob_up_to_date(&alice).await;
+    applied(alice.e2ee_sync().await.round().await).await;
+    let sent = alice.outgoing.send_pending().await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let queries = server.requests.count("/keys/query");
+
+    let mut restarted = alice.e2ee_sync().await;
+    applied(restarted.round().await).await;
+    let sent = alice.outgoing.send_pending().await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(server.requests.count("/keys/query"), queries);
+    assert!(
+        server
+            .state()
+            .syncs
+            .last()
+            .is_some_and(|seen| seen.pos.is_some())
+    );
+}
+
+#[tokio::test]
+async fn a_rejected_position_starts_over_with_dirty_users() {
+    let server = TestServer::start().await;
+    let (alice, _bob) = two_devices(&server).await;
+    tracking_bob_up_to_date(&alice).await;
+    let mut sync = alice.e2ee_sync().await;
+    applied(sync.round().await).await;
+    let sent = alice.outgoing.send_pending().await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let queries = server.requests.count("/keys/query");
+    server.state().forget_positions();
+
+    let rejected = sync.round().await;
+    assert!(
+        matches!(rejected, Ok(Round::Failed(Recovery::ResetConnection))),
+        "{rejected:?}"
+    );
+    assert_eq!(stored_pos(&alice).await, None);
+    applied(sync.round().await).await;
+    let sent = alice.outgoing.send_pending().await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(server.requests.count("/keys/query"), queries + 1);
+}
+
+#[tokio::test]
+async fn a_changed_device_list_is_fetched() {
+    let server = TestServer::start().await;
+    let (alice, _bob) = two_devices(&server).await;
+    tracking_bob_up_to_date(&alice).await;
+    let mut sync = alice.e2ee_sync().await;
+    applied(sync.round().await).await;
+    let sent = alice.outgoing.send_pending().await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let queries = server.requests.count("/keys/query");
+
+    server.state().announce_device_change(BOB);
+    applied(sync.round().await).await;
+    let sent = alice.outgoing.send_pending().await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(server.requests.count("/keys/query"), queries + 1);
+}
+
+#[tokio::test]
+async fn a_room_key_arrives_decrypted() {
+    let server = TestServer::start().await;
+    let (alice, bob) = two_devices(&server).await;
+    bob.send_room_key(ALICE, room_id!("!room:localhost")).await;
+
+    let changes = applied(alice.e2ee_sync().await.round().await).await;
+
+    assert_eq!(changes.room_keys.len(), 1);
+    assert_eq!(
+        changes.room_keys[0].room_id,
+        owned_room_id!("!room:localhost")
+    );
+    assert!(
+        changes
+            .to_device_events
+            .iter()
+            .any(|event| matches!(event, ProcessedToDeviceEvent::Decrypted { .. })),
+        "{:?}",
+        changes.to_device_events
+    );
+    assert_eq!(alice.room_key_count().await, 1);
+}
+
+#[tokio::test]
+async fn the_to_device_token_comes_from_the_crypto_store_alone() {
+    let server = TestServer::start().await;
+    let (alice, bob) = two_devices(&server).await;
+    server.state().to_device_limit = Some(1);
+    bob.send_room_key(ALICE, room_id!("!one:localhost")).await;
+    bob.send_room_key(ALICE, room_id!("!two:localhost")).await;
+
+    applied(alice.e2ee_sync().await.round().await).await;
+    let first_pos = stored_pos(&alice).await;
+    applied(alice.e2ee_sync().await.round().await).await;
+
+    assert_eq!(
+        server.state().syncs.last(),
+        Some(&SyncSeen {
+            pos: first_pos,
+            since: Some("token-1".to_owned()),
+        })
+    );
+    assert_eq!(alice.room_key_count().await, 2);
+    let closed = alice.state.close().await;
+    assert!(closed.is_ok(), "{closed:?}");
+}
+
+#[tokio::test]
+async fn the_state_store_never_sees_the_to_device_token() {
+    let server = TestServer::start().await;
+    let dir = crate::testing::scratch_dir("token-in-state");
+    let alice = TestDevice::at(&dir, &server.url, ALICE, "ALICE", super::Holder::MainApp).await;
+    let bob = TestDevice::new(&server, BOB, "BOB").await;
+    for device in [&alice, &bob] {
+        let sent = device.outgoing.send_pending().await;
+        assert!(sent.is_ok(), "{sent:?}");
+    }
+    bob.send_room_key(ALICE, room_id!("!room:localhost")).await;
+
+    applied(alice.e2ee_sync().await.round().await).await;
+    let token = alice.driver.machine().store().next_batch_token().await;
+    assert!(
+        matches!(&token, Ok(Some(token)) if token == "token-1"),
+        "{token:?}"
+    );
+
+    let state_files = fs::read_dir(&*dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|file| {
+            file.file_name()
+                .to_string_lossy()
+                .starts_with("state.sqlite3")
+        });
+    let mut read = 0;
+    for file in state_files {
+        let contents = fs::read(file.path()).unwrap_or_default();
+        read += contents.len();
+        assert!(!contents.windows(7).any(|window| window == b"token-1"));
+    }
+    assert!(read > 0, "the state store has no files");
+}
+
+#[tokio::test]
+async fn used_one_time_keys_are_replaced() {
+    let server = TestServer::start().await;
+    let (alice, _bob) = two_devices(&server).await;
+    server.state().take_one_time_keys(ALICE, "ALICE", 0);
+
+    applied(alice.e2ee_sync().await.round().await).await;
+    let sent = alice.outgoing.send_pending().await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+    assert!(server.state().one_time_key_count(ALICE, "ALICE") > 0);
+    assert!(server.state().key_conflicts.is_empty());
+}
+
+#[derive(Default)]
+struct CountingHost {
+    delivered: AtomicUsize,
+    outages: AtomicUsize,
+}
+
+impl E2eeHost for CountingHost {
+    async fn until_reachable(&self) {
+        self.outages.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn deliver(&self, _changes: E2eeChanges) {
+        self.delivered.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+fn revoked() -> Route {
+    Route::with_status(
+        "401 Unauthorized",
+        json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "gone" }),
+    )
+}
+
+#[tokio::test]
+async fn the_loop_waits_for_the_server_and_ends_with_the_session() {
+    let server = TestServer::start().await;
+    let (alice, _bob) = two_devices(&server).await;
+    server.state().failures = vec![
+        ("/sync", Route::page("200 OK", "not a sync response")),
+        ("/sync", Route::ok(json!({ "pos": "made-up" }))),
+        ("/sync", revoked()),
+    ];
+    let host = CountingHost::default();
+
+    let end = alice.e2ee_sync().await.run(&host).await;
+
+    assert!(matches!(end, SyncEnd::SessionInvalid), "{end:?}");
+    assert_eq!(host.outages.load(Ordering::Relaxed), 1);
+    assert_eq!(host.delivered.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn a_rate_limit_is_waited_out_as_the_server_asks() {
+    let server = TestServer::start().await;
+    let (alice, _bob) = two_devices(&server).await;
+    server.state().failures = vec![(
+        "/sync",
+        Route::with_status(
+            "429 Too Many Requests",
+            json!({ "errcode": "M_LIMIT_EXCEEDED", "error": "slow down" }),
+        )
+        .with_header("retry-after", "7"),
+    )];
+
+    let round = alice.e2ee_sync().await.round().await;
+
+    let Ok(Round::Failed(Recovery::Retry(backoff))) = round else {
+        panic!("{round:?}");
+    };
+    assert_eq!(wait_of(backoff, SystemTime::now()), Duration::from_secs(7));
+}
+
+#[test]
+fn the_wait_is_the_later_of_ours_and_the_servers() {
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+    let backoff = |delay: u64, earliest| Backoff {
+        attempt: 0,
+        delay: Duration::from_secs(delay),
+        earliest,
+    };
+
+    let wait = |backoff| wait_of(backoff, now).as_secs();
+    assert_eq!(wait(backoff(2, None)), 2);
+    assert_eq!(
+        wait(backoff(
+            2,
+            Some(EarliestRetry::After(Duration::from_secs(5)))
+        )),
+        5
+    );
+    assert_eq!(
+        wait(backoff(
+            9,
+            Some(EarliestRetry::After(Duration::from_secs(5)))
+        )),
+        9
+    );
+    let at = |seconds| {
+        Some(EarliestRetry::At(
+            SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
+        ))
+    };
+    assert_eq!(wait(backoff(1, at(130))), 30);
+    assert_eq!(wait(backoff(1, at(50))), 1);
+}
+
+#[test]
+fn being_signed_out_ends_the_session_of_the_connection() {
+    assert_eq!(
+        sync_failure(&NetError::NotSignedIn),
+        SyncFailure::InvalidSession
+    );
+}

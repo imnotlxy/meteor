@@ -7,6 +7,7 @@ edition = "2024"
 workspace = true
 
 [dependencies]
+async-trait = "0.1.92"
 matrix-sdk-base = { workspace = true }
 matrix-sdk-crypto = { workspace = true }
 matrix-sdk-sqlite = { workspace = true }
@@ -22,10 +23,14 @@ futures-util = "0.3.34"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.11.1"
-tokio = { version = "1.53.1", features = ["rt", "macros", "sync"] }
+thiserror = "2.0.21"
+tokio = { version = "1.53.1", features = ["rt", "macros", "sync", "time"] }
 tokio-util = { version = "0.7.19", features = ["rt"] }
+zeroize = "1"
 
 [dev-dependencies]
+meteor-faults = { path = "../meteor-faults", features = ["crash-points"] }
+meteor-net = { path = "../meteor-net", features = ["testing"] }
 meteor-store = { path = "../meteor-store", features = ["query-stats"] }
 tempfile = "3.27.0"
-tokio = { version = "1.53.1", features = ["test-util"] }
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "test-util"] }

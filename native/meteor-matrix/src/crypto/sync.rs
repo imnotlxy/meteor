@@ -1,0 +1,225 @@
+//! The e2ee connection: to-device events and device list changes.
+//!
+//! The order within a round is what the crash guarantees rest on. The token
+//! that acknowledges to-device events lives in the crypto store only, read
+//! from it for each request and written along with the Olm changes. The
+//! position follows afterwards: a crash in between repeats a request whose
+//! device lists do no harm twice, and whose to-device events are gone from the
+//! server. The other way around, they would be lost.
+
+use super::driver::{CryptoDriver, CryptoError};
+use matrix_sdk_base::deserialized_responses::ProcessedToDeviceEvent;
+use matrix_sdk_crypto::{
+    DecryptionSettings, EncryptionSyncChanges, TrustRequirement, store::types::RoomKeyInfo,
+};
+use meteor_faults::crash_point;
+use meteor_net::{Net, NetError, SendOptions};
+use meteor_store::{Store, SyncConnection};
+use meteor_sync::{
+    Backoff, Connection, EarliestRetry, Generation, Recovery, RequestInput, SyncBatch, SyncFailure,
+};
+use ruma::api::error::RetryAfter;
+use std::{
+    future::Future,
+    time::{Duration, Instant, SystemTime},
+};
+
+/// What a round brought, for the parts of the account that build on it.
+#[derive(Debug, Default)]
+pub struct E2eeChanges {
+    /// Decrypted where possible.
+    pub to_device_events: Vec<ProcessedToDeviceEvent>,
+    pub room_keys: Vec<RoomKeyInfo>,
+}
+
+/// How a round ended.
+#[derive(Debug)]
+pub enum Round {
+    Applied(E2eeChanges),
+    /// The exchange failed. Nothing of it was stored, and [`Recovery`] says
+    /// how to go on.
+    Failed(Recovery),
+}
+
+/// Why [`E2eeSync::run`] stopped.
+#[derive(Debug)]
+pub enum SyncEnd {
+    /// The session is over, which is the account's to deal with.
+    SessionInvalid,
+    /// The crypto store or the state store failed. Nothing was lost, and a
+    /// new [`E2eeSync`] goes on from what is stored.
+    Failed(CryptoError),
+}
+
+/// What the loop of [`E2eeSync::run`] needs from the running account.
+pub trait E2eeHost: Send + Sync {
+    /// Returns once the server answers again.
+    fn until_reachable(&self) -> impl Future<Output = ()> + Send;
+
+    fn deliver(&self, changes: E2eeChanges);
+}
+
+/// One e2ee connection. Dropping a round ends its usefulness: the connection
+/// still has the request under way, so it takes a new [`E2eeSync`] to go on.
+pub struct E2eeSync {
+    driver: CryptoDriver,
+    net: Net,
+    state: Store,
+    connection: Connection,
+    last_heard: Instant,
+}
+
+impl E2eeSync {
+    /// Goes on from the position in `state`.
+    pub async fn resume(
+        driver: CryptoDriver,
+        net: Net,
+        state: Store,
+        generation: Generation,
+    ) -> Result<Self, CryptoError> {
+        let pos = state.read(|tx| tx.sync_pos(SyncConnection::E2ee)).await?;
+        Ok(Self {
+            driver,
+            net,
+            state,
+            connection: Connection::e2ee(pos, generation),
+            last_heard: Instant::now(),
+        })
+    }
+
+    pub fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
+    /// Runs rounds until the session ends or a store fails.
+    pub async fn run(mut self, host: &impl E2eeHost) -> SyncEnd {
+        self.driver.wake_outgoing();
+        loop {
+            match self.round().await {
+                Ok(Round::Applied(changes)) => host.deliver(changes),
+                Ok(Round::Failed(Recovery::ResetConnection)) => {}
+                Ok(Round::Failed(Recovery::Retry(backoff) | Recovery::Rejected(backoff))) => {
+                    tokio::time::sleep(wait_of(backoff, SystemTime::now())).await;
+                }
+                Ok(Round::Failed(Recovery::Offline)) => {
+                    host.until_reachable().await;
+                    self.connection.on_reachable();
+                }
+                Ok(Round::Failed(Recovery::SessionInvalid)) => return SyncEnd::SessionInvalid,
+                Err(error) => return SyncEnd::Failed(error),
+            }
+        }
+    }
+
+    /// One exchange with the server, under the lease from before `since` is
+    /// read until the answer is stored: another process that took its turn in
+    /// between would be sent the same to-device events.
+    pub async fn round(&mut self) -> Result<Round, CryptoError> {
+        let guard = self.driver.guard().await?;
+        let outgoing = self.connection.next_request(RequestInput {
+            to_device_since: guard.store().next_batch_token().await?,
+            quiet_for: self.last_heard.elapsed(),
+        })?;
+        if outgoing.starts_new_session() {
+            guard.mark_all_tracked_users_as_dirty().await?;
+        }
+
+        let options = SendOptions::default().with_timeout(outgoing.deadline);
+        crash_point!("crypto.sync.request.before");
+        let response = self.net.send_with(outgoing.request, options).await;
+        crash_point!("crypto.sync.response.after");
+        let batch = match response {
+            Ok(response) => self.connection.on_response(outgoing.token, response)?,
+            Err(error) => {
+                let failure = sync_failure(&error);
+                let recovery = self.connection.on_failure(outgoing.token, failure)?;
+                return self.after_failure(recovery).await;
+            }
+        };
+        self.last_heard = Instant::now();
+
+        let changes = match self.store_batch(&guard, &batch).await {
+            Ok(changes) => changes,
+            Err(error) => {
+                self.connection.abandon(batch.id())?;
+                return Err(error);
+            }
+        };
+        self.connection.commit(batch.id())?;
+        drop(guard);
+        self.driver.wake_outgoing();
+        Ok(Round::Applied(changes))
+    }
+
+    async fn store_batch(
+        &self,
+        machine: &matrix_sdk_crypto::OlmMachine,
+        batch: &SyncBatch,
+    ) -> Result<E2eeChanges, CryptoError> {
+        let encryption = &batch.encryption;
+        let (to_device_events, room_keys) = machine
+            .receive_sync_changes_msc4186(
+                EncryptionSyncChanges {
+                    to_device_events: encryption.to_device_events.clone(),
+                    changed_devices: &encryption.device_lists,
+                    one_time_keys_counts: &encryption.one_time_keys_count,
+                    unused_fallback_keys: encryption.unused_fallback_key_types.as_deref(),
+                    next_batch_token: encryption.to_device_next_batch.clone(),
+                },
+                &DecryptionSettings {
+                    sender_device_trust_requirement: TrustRequirement::Untrusted,
+                },
+            )
+            .await?;
+
+        crash_point!("crypto.sync.pos.before");
+        let pos = batch.pos.clone();
+        self.state
+            .write_replayable(move |tx| tx.set_sync_pos(SyncConnection::E2ee, &pos))
+            .await?;
+        crash_point!("crypto.sync.pos.after");
+        Ok(E2eeChanges {
+            to_device_events,
+            room_keys,
+        })
+    }
+
+    async fn after_failure(&self, recovery: Recovery) -> Result<Round, CryptoError> {
+        if recovery == Recovery::ResetConnection {
+            self.state
+                .write_replayable(|tx| tx.clear_sync_pos(SyncConnection::E2ee))
+                .await?;
+        }
+        Ok(Round::Failed(recovery))
+    }
+}
+
+pub(super) fn wait_of(backoff: Backoff, now: SystemTime) -> Duration {
+    let earliest = match backoff.earliest {
+        Some(EarliestRetry::After(delay)) => delay,
+        Some(EarliestRetry::At(time)) => time.duration_since(now).unwrap_or_default(),
+        None => Duration::ZERO,
+    };
+    backoff.delay.max(earliest)
+}
+
+/// The failure of a sync request, from the type of the error alone.
+pub(super) fn sync_failure(error: &NetError) -> SyncFailure {
+    match error {
+        NetError::Api(error) => SyncFailure::from_error(error),
+        NetError::Throttled(throttled) => SyncFailure::RateLimited {
+            retry_after: throttled
+                .retry_after
+                .as_ref()
+                .map(|retry_after| match retry_after {
+                    RetryAfter::Delay(delay) => EarliestRetry::After(*delay),
+                    RetryAfter::DateTime(time) => EarliestRetry::At(*time),
+                }),
+        },
+        NetError::Refresh(_) | NetError::NotSignedIn => SyncFailure::InvalidSession,
+        NetError::Transport(_) => SyncFailure::Transport,
+        other => SyncFailure::Malformed {
+            detail: other.to_string(),
+        },
+    }
+}

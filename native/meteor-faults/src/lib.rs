@@ -30,6 +30,15 @@ pub const POINTS: &[&str] = &[
     "net.refresh.commit.before",
     "net.refresh.commit.after",
     "net.refresh.fallback.after",
+    "crypto.save.before",
+    "crypto.save.after",
+    "crypto.account.save.before",
+    "crypto.account.save.after",
+    "crypto.bootstrap.keys.after",
+    "crypto.sync.request.before",
+    "crypto.sync.response.after",
+    "crypto.sync.pos.before",
+    "crypto.sync.pos.after",
 ];
 
 /// Whether `name` is in [`POINTS`]; a `const fn` for `crash_point!`'s check.
