@@ -81,7 +81,6 @@ async fn recover(messages: &RoomMessages) {
     let session = messages.session();
     let mut waiting_rows = queue.subscribe_to_waiting_rows();
     let mut none_left = queue.subscribe_to_waiting_rows();
-    let mut retries = queue.subscribe_to_retries();
     let mut reachable = session.sync.subscribe_to_reachable();
     let mut answers = session.net.subscribe_to_answers();
     let server_answers = async |reachable: &mut _, answers: &mut _| {
@@ -103,10 +102,8 @@ async fn recover(messages: &RoomMessages) {
         }
         reachable.borrow_and_update();
         answers.borrow_and_update();
-        retries.borrow_and_update();
         tokio::select! {
             () = server_answers(&mut reachable, &mut answers) => queue.wake_waiting(),
-            _ = retries.changed() => queue.wake_waiting(),
             _ = none_left.wait_for(|rows| *rows == 0) => {}
         }
     }

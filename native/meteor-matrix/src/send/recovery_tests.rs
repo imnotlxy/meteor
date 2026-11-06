@@ -397,28 +397,6 @@ async fn toggling_three_times_behind_a_removal_puts_it_back_once() {
 }
 
 #[tokio::test]
-async fn a_removal_that_didnt_start_is_just_called_off() {
-    let chat = Chat::in_room("send-reaction-called-off", false).await;
-    let event_id = chat.sent("toggle me").await;
-    chat.reacted(&event_id, "👍").await;
-    chat.session.sync.stop_syncing().await;
-    let versions = chat.app.server.requests.hold("/versions");
-    chat.fail_next("/redact/", Route::hang_up());
-
-    chat.toggle(&event_id, "👍").await;
-    versions.until_arrived().await;
-    chat.toggle(&event_id, "👍").await;
-    assert!(!chat.session.send.is_paused(room()));
-    versions.release();
-    chat.sent("after everything").await;
-
-    assert_eq!(chat.aggregations_in_order(), ["react", "redact"]);
-    assert!(!chat.session.send.is_paused(room()));
-    let requests = chat.requests_of("/redact/");
-    assert_eq!(requests, 1);
-}
-
-#[tokio::test]
 async fn a_removal_the_server_refuses_leaves_the_reaction_as_wanted() {
     let chat = Chat::in_room("send-reaction-refused", false).await;
     let event_id = chat.sent("toggle me").await;

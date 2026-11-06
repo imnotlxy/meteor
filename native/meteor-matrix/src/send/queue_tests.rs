@@ -14,7 +14,7 @@ use crate::{
 use meteor_store::{SendKind, SendRow, SendStage, Store};
 use ruma::{OwnedEventId, OwnedTransactionId, RoomId, owned_event_id, owned_user_id, room_id};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 fn room() -> &'static RoomId {
     room_id!("!room:localhost")
@@ -74,6 +74,40 @@ impl Fixture {
 
     async fn enqueue(&self, kind: SendKind, request: QueuedRequest) -> OwnedTransactionId {
         must(self.queue.enqueue(room(), NewRow::new(kind, request)).await)
+    }
+
+    /// Runs `change`, whose row goes out and gets no answer between `change`
+    /// writing it and finishing: the writer has one job at a time, and a job
+    /// held behind that write keeps `change` from its next one.
+    async fn gets_no_answer_during(&self, change: impl Future) {
+        let mut updates = self.queue.subscribe();
+        let (let_go, held) = mpsc::channel::<()>();
+        let writer_held = self.store.write_durable(move |_| {
+            let _ = held.recv();
+            Ok(())
+        });
+        let row_goes = async {
+            while !matches!(updates.recv().await, Ok(SendUpdate::Echo(_))) {}
+            let row = self.claimed(Lane::Messages).await;
+            self.queue.wait_for_server(&row).await;
+            drop(let_go);
+        };
+        let (_, writer_held, ()) = tokio::join!(biased; change, writer_held, row_goes);
+        must(writer_held);
+    }
+
+    async fn removal(&self) -> OwnedTransactionId {
+        let target = Target::Event(owned_event_id!("$reaction"));
+        let request = QueuedRequest::new("m.room.redaction", json!({})).acting_on(target);
+        self.enqueue(SendKind::Redaction, request).await
+    }
+
+    async fn put_reaction_back(&self, removal: &OwnedTransactionId) {
+        let target = Target::Event(owned_event_id!("$sent"));
+        let request = QueuedRequest::new("m.reaction", json!({})).acting_on(target);
+        let reaction = NewRow::new(SendKind::Reaction, request);
+        let taken_back = self.queue.take_back_removal(room(), removal, reaction);
+        must(taken_back.await);
     }
 
     async fn claim(&self, lane: Lane) -> Option<SendRow> {
@@ -316,6 +350,102 @@ async fn what_waits_for_the_server_starts_again_only_after_a_wake() {
     fixture.queue.wake_waiting();
 
     assert_eq!(fixture.claimed(Lane::Messages).await.txn_id, txn_id);
+}
+
+#[tokio::test]
+async fn a_row_isnt_woken_by_its_own_enqueue() {
+    let fixture = Fixture::new("queue-waiting-own-enqueue").await;
+
+    fixture.gets_no_answer_during(fixture.message("hi")).await;
+
+    assert!(fixture.queue.is_paused(room()));
+}
+
+#[tokio::test]
+async fn a_row_isnt_woken_by_its_own_retry() {
+    let fixture = Fixture::new("queue-waiting-own-retry").await;
+    let txn_id = fixture.message("hi").await;
+    let row = fixture.claimed(Lane::Messages).await;
+    must(fixture.queue.mark_failed(row, SendFailure::Refused).await);
+
+    fixture
+        .gets_no_answer_during(fixture.queue.retry(&txn_id))
+        .await;
+
+    assert!(fixture.queue.is_paused(room()));
+}
+
+#[tokio::test]
+async fn a_new_row_wakes_what_waited_before() {
+    let fixture = Fixture::new("queue-waiting-new-row").await;
+    fixture.message("hi").await;
+    let row = fixture.claimed(Lane::Messages).await;
+    fixture.queue.wait_for_server(&row).await;
+
+    fixture.message("more").await;
+
+    assert!(!fixture.queue.is_paused(room()));
+}
+
+#[tokio::test]
+async fn a_retry_wakes_what_waited_before() {
+    let fixture = Fixture::new("queue-waiting-retry").await;
+    let txn_id = fixture.message("hi").await;
+    let target = Target::Event(owned_event_id!("$sent"));
+    fixture.on(SendKind::Reaction, target).await;
+    let message = fixture.claimed(Lane::Messages).await;
+    must(
+        fixture
+            .queue
+            .mark_failed(message, SendFailure::Refused)
+            .await,
+    );
+    let reaction = fixture.claimed(Lane::Aggregations).await;
+    fixture.queue.wait_for_server(&reaction).await;
+
+    assert!(must(fixture.queue.retry(&txn_id).await));
+
+    assert!(!fixture.queue.is_paused(room()));
+}
+
+#[tokio::test]
+async fn a_removal_that_didnt_start_is_just_called_off() {
+    let fixture = Fixture::new("queue-removal-called-off").await;
+    let removal = fixture.removal().await;
+
+    fixture.put_reaction_back(&removal).await;
+
+    assert!(fixture.row(&removal).await.is_none());
+    assert!(fixture.claim(Lane::Aggregations).await.is_none());
+}
+
+#[tokio::test]
+async fn a_removal_waiting_for_the_server_is_just_called_off() {
+    let fixture = Fixture::new("queue-removal-waiting-called-off").await;
+    let removal = fixture.removal().await;
+    let row = fixture.claimed(Lane::Aggregations).await;
+    fixture.queue.wait_for_server(&row).await;
+
+    fixture.put_reaction_back(&removal).await;
+
+    assert!(!fixture.queue.is_paused(room()));
+    assert!(fixture.row(&removal).await.is_none());
+    assert!(fixture.claim(Lane::Aggregations).await.is_none());
+}
+
+#[tokio::test]
+async fn a_removal_on_its_way_gets_its_reaction_put_back_after_it() {
+    let fixture = Fixture::new("queue-removal-on-its-way").await;
+    let removal = fixture.removal().await;
+    let row = fixture.claimed(Lane::Aggregations).await;
+
+    fixture.put_reaction_back(&removal).await;
+
+    assert!(fixture.row(&removal).await.is_some());
+    assert!(fixture.claim(Lane::Aggregations).await.is_none());
+    fixture.sent(row, owned_event_id!("$redaction")).await;
+    let reaction = fixture.claimed(Lane::Aggregations).await;
+    assert_eq!(reaction.kind, SendKind::Reaction);
 }
 
 #[tokio::test]

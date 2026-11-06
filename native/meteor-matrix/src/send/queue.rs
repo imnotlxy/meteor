@@ -39,7 +39,6 @@ pub struct SendQueue {
     /// Moves on when a lane may have something new to do.
     changes: watch::Sender<u64>,
     /// Moves on when the user does something that is worth a try right now.
-    retries: watch::Sender<u64>,
     /// What is on its way to the server. Taking a row back and starting to
     /// send it each hold this, so one of them sees the other.
     in_flight: AsyncMutex<HashSet<OwnedTransactionId>>,
@@ -197,7 +196,6 @@ impl SendQueue {
             own_user_id,
             updates: broadcast::Sender::new(UPDATE_BACKLOG),
             changes: watch::Sender::new(0),
-            retries: watch::Sender::new(0),
             in_flight: AsyncMutex::default(),
             preparing: Mutex::default(),
             uploader,
@@ -243,10 +241,6 @@ impl SendQueue {
         self.changes.subscribe()
     }
 
-    pub(super) fn subscribe_to_retries(&self) -> watch::Receiver<u64> {
-        self.retries.subscribe()
-    }
-
     pub(super) fn publish(&self, update: SendUpdate) {
         // Nobody listening is nothing to tell anyone about.
         let _ = self.updates.send(update);
@@ -283,6 +277,7 @@ impl SendQueue {
         let payload = new.request.encoded().map_err(encoding_failure)?;
         let queued_at = MilliSecondsSinceUnixEpoch::now();
         let (write_room, write_txn, kind) = (room_id.to_owned(), txn_id.clone(), new.kind);
+        let waited_before = self.waiting_rows();
         let row = self
             .store
             .write_durable(move |tx| {
@@ -299,7 +294,7 @@ impl SendQueue {
             self.publish(SendUpdate::Echo(echo));
         }
         self.refresh_room(room_id).await;
-        self.retries.send_modify(|count| *count += 1);
+        self.wake(&waited_before);
         self.work_arrived();
         Ok(txn_id)
     }
@@ -427,8 +422,21 @@ impl SendQueue {
 
     /// There are signs of the server: all that waits for it goes again.
     pub(super) fn wake_waiting(&self) {
-        let waiting: Vec<OwnedTransactionId> = self.locked_waiting().keys().cloned().collect();
-        self.stop_waiting(&waiting);
+        self.wake(&self.waiting_rows());
+    }
+
+    fn waiting_rows(&self) -> Vec<OwnedTransactionId> {
+        self.locked_waiting().keys().cloned().collect()
+    }
+
+    /// A change to the queue wakes what waited before it was written: a row
+    /// can start as soon as it is on disk, and what started waiting since
+    /// then just heard nothing from the server, the changed row included.
+    fn wake(&self, rows: &[OwnedTransactionId]) {
+        if rows.is_empty() {
+            return;
+        }
+        self.stop_waiting(rows);
         self.stalls.fetch_add(1, Ordering::Relaxed);
         self.work_arrived();
     }
@@ -599,6 +607,7 @@ impl SendQueue {
     /// are what the user means by it. `false` if the row is gone.
     pub(super) async fn retry(&self, txn_id: &TransactionId) -> Result<bool, StoreError> {
         let write_txn = txn_id.to_owned();
+        let waited_before = self.waiting_rows();
         let row = self
             .store
             .write_durable(move |tx| {
@@ -623,7 +632,7 @@ impl SendQueue {
         }
         self.refresh_room(&row.room_id).await;
         self.got_through();
-        self.retries.send_modify(|count| *count += 1);
+        self.wake(&waited_before);
         self.work_arrived();
         Ok(true)
     }
