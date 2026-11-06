@@ -302,6 +302,36 @@ async fn logged_in_client(account: &AccountDir, user: &str) -> std::sync::Arc<ma
     client
 }
 
+/// The clock of the earlier login is ahead of this one's, which a login in the
+/// same second only ties with: neither may put the new account first.
+#[tokio::test]
+async fn a_new_account_comes_after_the_others_whatever_the_clock_says() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let app = scratch_dir("added-last");
+    let earlier = signed_in(&app, "z-earlier");
+    let card = AccountCard {
+        added_at: layout::now_in_seconds() + 3600,
+        ..AccountCard::default()
+    };
+    let written = earlier.write_card(&card);
+    assert!(written.is_ok(), "{written:?}");
+
+    let new = AccountDir::at(layout::accounts_dir(&app).join("a-new"));
+    let client = logged_in_client(&new, "@new:localhost").await;
+    let started = {
+        let _switch = SESSION_SWITCH.lock().await;
+        start_new_account(client, new.clone(), None).await
+    };
+
+    let order: Vec<AccountDir> = layout::signed_in_account_dirs(&app)
+        .into_iter()
+        .map(|(dir, _)| dir)
+        .collect();
+    stop_everything(&app).await;
+    assert!(started.is_ok(), "{started:?}");
+    assert_eq!(order, [earlier, new]);
+}
+
 #[tokio::test]
 async fn a_new_login_replaces_the_account_waiting_for_it_and_keeps_its_stores() {
     let _serial = MAIN_SESSION_TESTS.lock().await;

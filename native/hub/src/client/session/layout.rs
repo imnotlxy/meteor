@@ -208,7 +208,8 @@ impl AccountDir {
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::client) struct AccountCard {
-    /// Seconds since the epoch at the login, which orders the accounts.
+    /// Orders the accounts: seconds since the epoch at the login, moved past
+    /// the accounts already there, see [`added_at_for_new_account`].
     #[serde(default)]
     pub(in crate::client) added_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -344,6 +345,18 @@ pub(in crate::client) fn signed_in_account_dirs(app_dir: &Path) -> Vec<(AccountD
     accounts
 }
 
+/// The `added_at` of an account added at `now`, later than that of every
+/// other account: logins within a second, or after the clock went back, would
+/// otherwise order by their random directory names. Call under the switch lock
+/// that serializes logins.
+pub(in crate::client) fn added_at_for_new_account(app_dir: &Path, now: u64) -> u64 {
+    signed_in_account_dirs(app_dir)
+        .iter()
+        .fold(now, |latest, (_, card)| {
+            latest.max(card.added_at.saturating_add(1))
+        })
+}
+
 /// The account a push for this device belongs to: the one `account_id`
 /// names, which must exist, as a push for an account signed out since must
 /// not be shown as another's. A push naming none, from a pusher registered
@@ -448,7 +461,8 @@ pub(in crate::client) fn remove_if_empty(dir: &AccountDir) {
 mod tests {
     use super::{
         AccountCard, AccountDir, SESSION_FILE, SESSION_LOCK_FILE, account_dirs, account_for_push,
-        main_account_dir, remove_if_empty, set_active_account, signed_in_account_dirs,
+        added_at_for_new_account, main_account_dir, remove_if_empty, set_active_account,
+        signed_in_account_dirs,
     };
     use crate::client::testing::scratch_dir;
     use std::path::Path;
@@ -630,6 +644,40 @@ mod tests {
             .map(|(dir, _)| dir)
             .collect();
         assert_eq!(order, [AccountDir::at(older), AccountDir::at(newer)]);
+    }
+
+    #[test]
+    fn accounts_added_in_the_same_second_come_in_the_order_they_were_added() {
+        let app = scratch_dir("same-second");
+        let second_of_both_logins = 100;
+        let first = app.join("accounts").join("z-first");
+        let second = app.join("accounts").join("a-second");
+        signed_in(&first);
+        added_at(
+            &first,
+            added_at_for_new_account(&app, second_of_both_logins),
+        );
+        signed_in(&second);
+        added_at(
+            &second,
+            added_at_for_new_account(&app, second_of_both_logins),
+        );
+
+        let order: Vec<AccountDir> = signed_in_account_dirs(&app)
+            .into_iter()
+            .map(|(dir, _)| dir)
+            .collect();
+        assert_eq!(order, [AccountDir::at(first), AccountDir::at(second)]);
+    }
+
+    #[test]
+    fn a_new_account_is_added_at_the_time_of_its_login_when_that_is_the_latest() {
+        let app = scratch_dir("added-now");
+        let earlier = app.join("accounts").join("earlier");
+        signed_in(&earlier);
+        added_at(&earlier, 10);
+
+        assert_eq!(added_at_for_new_account(&app, 20), 20);
     }
 
     #[test]

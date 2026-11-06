@@ -1565,9 +1565,10 @@ async fn start_new_account(
         return Err(not_persisted(error));
     }
     let card = AccountCard {
-        added_at: same_user
-            .first()
-            .map_or_else(layout::now_in_seconds, |(_, card)| card.added_at),
+        added_at: same_user.first().map_or_else(
+            || layout::added_at_for_new_account(&app_dir, layout::now_in_seconds()),
+            |(_, card)| card.added_at,
+        ),
         user_id: client.user_id().map(ToString::to_string),
         homeserver_url: Some(client.homeserver().to_string()),
         ..AccountCard::default()
