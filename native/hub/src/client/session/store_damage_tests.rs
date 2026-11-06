@@ -665,6 +665,53 @@ async fn signing_out_the_replacement_removes_the_stores_it_kept() {
 }
 
 #[tokio::test]
+async fn removing_an_account_takes_its_chat_backgrounds_along() {
+    let app = scratch_dir("chat-backgrounds");
+    let account = signed_in(&app, "account");
+    let other = signed_in(&app, "other");
+    for dir in [&account, &other] {
+        let created = std::fs::create_dir_all(dir.chat_backgrounds());
+        assert!(created.is_ok(), "{created:?}");
+        let written = std::fs::write(dir.chat_backgrounds().join("image"), b"image");
+        assert!(written.is_ok(), "{written:?}");
+    }
+
+    super::remove_stored_session_at(account.path().to_path_buf()).await;
+
+    assert!(!account.path().exists());
+    assert!(other.chat_backgrounds().join("image").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn chat_backgrounds_leave_their_path_even_when_their_files_cannot_go_yet() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let app = scratch_dir("chat-backgrounds-stuck");
+    let account = signed_in(&app, "account");
+    let stuck = account.chat_backgrounds().join("stuck");
+    let created = std::fs::create_dir_all(&stuck);
+    assert!(created.is_ok(), "{created:?}");
+    let written = std::fs::write(stuck.join("image"), b"image");
+    assert!(written.is_ok(), "{written:?}");
+    let locked = std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o555));
+    assert!(locked.is_ok(), "{locked:?}");
+
+    super::remove_chat_backgrounds(&account);
+
+    let moved = account.doomed_chat_backgrounds().join("stuck");
+    let unlocked = std::fs::set_permissions(
+        if moved.exists() { &moved } else { &stuck },
+        std::fs::Permissions::from_mode(0o755),
+    );
+    assert!(unlocked.is_ok(), "{unlocked:?}");
+    assert!(!account.chat_backgrounds().exists());
+
+    super::remove_chat_backgrounds(&account);
+    assert!(!account.doomed_chat_backgrounds().exists());
+}
+
+#[tokio::test]
 async fn removing_an_account_takes_the_users_word_for_it_only_while_it_needs_a_login() {
     let _serial = MAIN_SESSION_TESTS.lock().await;
     let app = scratch_dir("remove");

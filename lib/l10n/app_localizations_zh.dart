@@ -5842,6 +5842,44 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get messagePollNoVoters => 'Nobody chose this option';
+
+  @override
+  String get chatBackgroundTitle => 'Chat background';
+
+  @override
+  String get chatBackgroundNone => 'None';
+
+  @override
+  String get chatBackgroundFollowAccount => 'Account default';
+
+  @override
+  String get chatBackgroundChooseImage => 'Choose image';
+
+  @override
+  String get chatBackgroundImageDimming => 'Image dimming';
+
+  @override
+  String get chatBackgroundImageFading => 'Image fading';
+
+  @override
+  String get chatBackgroundSolidColors => 'Solid colors';
+
+  @override
+  String get chatBackgroundGradients => 'Gradients';
+
+  @override
+  String get chatBackgroundImageUnreadable =>
+      'Could not use this image as a background';
+
+  @override
+  String chatBackgroundGradientLabel(int number) {
+    return 'Gradient $number';
+  }
+
+  @override
+  String chatBackgroundSolidColorLabel(int number) {
+    return 'Solid color $number';
+  }
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -11408,4 +11446,41 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messagePollNoVoters => '还没有人选这一项';
+
+  @override
+  String get chatBackgroundTitle => '聊天背景';
+
+  @override
+  String get chatBackgroundNone => '无';
+
+  @override
+  String get chatBackgroundFollowAccount => '账户默认';
+
+  @override
+  String get chatBackgroundChooseImage => '选择图片';
+
+  @override
+  String get chatBackgroundImageDimming => '图片压暗';
+
+  @override
+  String get chatBackgroundImageFading => '图片淡化';
+
+  @override
+  String get chatBackgroundSolidColors => '纯色';
+
+  @override
+  String get chatBackgroundGradients => '渐变';
+
+  @override
+  String get chatBackgroundImageUnreadable => '无法将此图片用作背景';
+
+  @override
+  String chatBackgroundGradientLabel(int number) {
+    return '渐变 $number';
+  }
+
+  @override
+  String chatBackgroundSolidColorLabel(int number) {
+    return '纯色 $number';
+  }
 }

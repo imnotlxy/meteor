@@ -145,6 +145,13 @@ abstract final class Hub {
     return json == null ? const [] : AccountSummary.listFromJson(json);
   }
 
+  /// Where the running account's chat backgrounds belong; it may not exist
+  /// yet. Rust removes it along with the account.
+  static Future<String> chatBackgroundDir() async {
+    final result = await _run('chat_background_dir');
+    return result.value! as String;
+  }
+
   /// Ends the running account's session and restores [accountId]'s.
   /// [HubEvents.accountSwitching] and then [HubEvents.sessionRestored]
   /// follow, like a launch.

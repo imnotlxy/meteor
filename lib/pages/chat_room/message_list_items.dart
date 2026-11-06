@@ -53,10 +53,12 @@ class _HistoryPaginationIndicator extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Flexible(
-                child: Text(
-                  '${context.l10n.messageListLoadEarlierFailed} ·',
-                  style: labelStyle,
-                  overflow: TextOverflow.ellipsis,
+                child: ChatBackgroundLabelBackdrop(
+                  child: Text(
+                    '${context.l10n.messageListLoadEarlierFailed} ·',
+                    style: labelStyle,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
               TextButton(
@@ -82,10 +84,12 @@ class _HistoryPaginationIndicator extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              context.l10n.messageListPredecessorHint,
-              style: labelStyle,
-              textAlign: TextAlign.center,
+            ChatBackgroundLabelBackdrop(
+              child: Text(
+                context.l10n.messageListPredecessorHint,
+                style: labelStyle,
+                textAlign: TextAlign.center,
+              ),
             ),
             const SizedBox(
               height: _HistoryExtentEstimator._historyPredecessorButtonGap,
@@ -121,11 +125,13 @@ class _HistoryPaginationIndicator extends StatelessWidget {
                   color: colorScheme.primary,
                 ),
               )
-            : Text(
-                isThread
-                    ? context.l10n.messageListBeginningOfThread
-                    : context.l10n.messageListBeginningOfRoom,
-                style: labelStyle,
+            : ChatBackgroundLabelBackdrop(
+                child: Text(
+                  isThread
+                      ? context.l10n.messageListBeginningOfThread
+                      : context.l10n.messageListBeginningOfRoom,
+                  style: labelStyle,
+                ),
               ),
       ),
     );
@@ -164,11 +170,13 @@ class _TimelineUnavailable extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              context.l10n.chatRoomMessagesUnavailable,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+            ChatBackgroundLabelBackdrop(
+              child: Text(
+                context.l10n.chatRoomMessagesUnavailable,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
             const SizedBox(height: 8),
@@ -196,10 +204,12 @@ class _SystemTimelineEvent extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 10),
       child: Center(
-        child: _MessageText(
-          text: message.displayBody(context.l10n),
-          style: textStyle,
-          textAlign: TextAlign.center,
+        child: ChatBackgroundLabelBackdrop(
+          child: _MessageText(
+            text: message.displayBody(context.l10n),
+            style: textStyle,
+            textAlign: TextAlign.center,
+          ),
         ),
       ),
     );
@@ -227,14 +237,16 @@ class _TypingIndicator extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: text == null
           ? const SizedBox.shrink()
-          : Text(
-              text,
-              style: _scaledChatTextStyleOrNull(
-                Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w500,
+          : ChatBackgroundLabelBackdrop(
+              child: Text(
+                text,
+                style: _scaledChatTextStyleOrNull(
+                  Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  chatFontScale,
                 ),
-                chatFontScale,
               ),
             ),
     );
@@ -263,13 +275,15 @@ class _UnreadDivider extends StatelessWidget {
           line,
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Text(
-              context.l10n.messageListNewMessages,
-              style: textStyle.copyWith(
-                color: color,
-                fontWeight: FontWeight.w600,
+            child: ChatBackgroundLabelBackdrop(
+              child: Text(
+                context.l10n.messageListNewMessages,
+                style: textStyle.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w600,
+                ),
+                maxLines: 1,
               ),
-              maxLines: 1,
             ),
           ),
           line,

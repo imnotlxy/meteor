@@ -348,6 +348,20 @@ class MeteorApp {
     () => _tester.binding.lifecycleState == state,
   );
 
+  Offset topLeftOf(Finder finder) => _tester.getTopLeft(finder);
+
+  /// The color the app shows at [position], in logical pixels.
+  Future<Color> colorAt(Offset position) async {
+    await _tester.pump();
+    final renderView = _tester.binding.renderViews.first;
+    final layer = renderView.debugLayer! as OffsetLayer;
+    final image = await layer.toImage(position & const Size.square(1));
+    final pixel = await image.toByteData();
+    image.dispose();
+    final [red, green, blue, alpha] = pixel!.buffer.asUint8List();
+    return Color.fromARGB(alpha, red, green, blue);
+  }
+
   /// Renders the app to `<name>.png` in the output directory.
   Future<void> shot(String name) async {
     await _tester.pump();

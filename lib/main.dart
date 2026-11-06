@@ -15,6 +15,7 @@ import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/app_data_directory.dart';
+import 'package:meteor/services/chat_backgrounds.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/linux_window_frame.dart';
 import 'package:meteor/services/media_byte_cache.dart';
@@ -430,6 +431,7 @@ class _MainAppState extends State<MainApp> {
     PresenceStore.instance.reload();
     unawaited(TypingStore.instance.reload());
     unawaited(EmojiPreferences.instance.reload());
+    unawaited(ChatBackgroundStore.instance.reload());
   }
 
   void _handleSessionRestore(bool restored) {

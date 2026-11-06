@@ -11,6 +11,7 @@ class _ChatHeader extends StatelessWidget {
   final VoidCallback onSearch;
   final VoidCallback onOpenRoomDetails;
   final VoidCallback onOpenThreads;
+  final VoidCallback onOpenChatBackground;
 
   /// Null while the homeserver is not known to find events by date.
   final VoidCallback? onJumpToDate;
@@ -26,6 +27,7 @@ class _ChatHeader extends StatelessWidget {
     required this.onSearch,
     required this.onOpenRoomDetails,
     required this.onOpenThreads,
+    required this.onOpenChatBackground,
     this.onJumpToDate,
     this.onBack,
     this.onLeaveRoom,
@@ -58,6 +60,7 @@ class _ChatHeader extends StatelessWidget {
                 chatFontScale: chatFontScale,
                 onOpenRoomDetails: onOpenRoomDetails,
                 onOpenThreads: onOpenThreads,
+                onOpenChatBackground: onOpenChatBackground,
                 onJumpToDate: onJumpToDate,
                 onLeaveRoom: onLeaveRoom,
                 isLeaveRoomPending: isLeaveRoomPending,
@@ -189,6 +192,7 @@ class _ChatHeaderMenu extends StatelessWidget {
   final double chatFontScale;
   final VoidCallback onOpenRoomDetails;
   final VoidCallback onOpenThreads;
+  final VoidCallback onOpenChatBackground;
   final VoidCallback? onJumpToDate;
   final VoidCallback? onLeaveRoom;
   final bool isLeaveRoomPending;
@@ -197,6 +201,7 @@ class _ChatHeaderMenu extends StatelessWidget {
     required this.chatFontScale,
     required this.onOpenRoomDetails,
     required this.onOpenThreads,
+    required this.onOpenChatBackground,
     required this.onJumpToDate,
     required this.onLeaveRoom,
     required this.isLeaveRoomPending,
@@ -228,6 +233,12 @@ class _ChatHeaderMenu extends StatelessWidget {
             label: l10n.chatRoomJumpToDate,
             onPressed: onJumpToDate,
           ),
+        _buildMenuItem(
+          context: context,
+          icon: Icons.wallpaper_outlined,
+          label: l10n.chatBackgroundTitle,
+          onPressed: onOpenChatBackground,
+        ),
         if (onLeaveRoom != null) ...[
           const Divider(),
           _buildMenuItem(

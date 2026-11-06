@@ -384,6 +384,7 @@ fn discard_account(account: &AccountDir) {
     let _ = std::fs::remove_file(account.session_file());
     drop(lock);
     remove_store_at(account.path());
+    remove_chat_backgrounds(account);
     remove_media_cache_without_accounts(account);
     layout::remove_if_empty(account);
 }
@@ -422,6 +423,23 @@ fn remove_store_at(dir: &Path) {
         Err(error) => {
             eprintln!("meteor: moving the ended session's store away failed: {error}");
             remove_dir_if_present(&store);
+        }
+    }
+}
+
+/// Dart may still be writing here, as an account can end without it knowing
+/// beforehand. It never creates the directory, so once this is moved away its
+/// writes fail instead of bringing the directory back.
+fn remove_chat_backgrounds(account: &AccountDir) {
+    let backgrounds = account.chat_backgrounds();
+    let doomed = account.doomed_chat_backgrounds();
+    remove_dir_if_present(&doomed);
+    match std::fs::rename(&backgrounds, &doomed) {
+        Ok(()) => remove_dir_if_present(&doomed),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            eprintln!("meteor: moving the chat backgrounds away failed: {error}");
+            remove_dir_if_present(&backgrounds);
         }
     }
 }
@@ -977,6 +995,20 @@ pub async fn list_accounts() -> AccountsData {
     })
     .await
     .unwrap_or_default()
+}
+
+/// Where Dart keeps the running account's chat backgrounds, so that they
+/// leave with the account. Created here, while the account runs, as Dart must
+/// not create it, see [`remove_chat_backgrounds`].
+pub fn chat_background_dir() -> HubResult<String> {
+    let running = registry::current();
+    let account = running
+        .account_dir()
+        .ok_or_else(|| HubError::new(ErrorCode::NotFound, "No account is running"))?;
+    let directory = account.chat_backgrounds();
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+    Ok(directory.to_string_lossy().into_owned())
 }
 
 /// Whether only a new login brings `dir` back, also before any restore tried:

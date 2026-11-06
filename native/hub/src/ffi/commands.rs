@@ -61,6 +61,9 @@ pub(super) fn dispatch<'a>(
         "list_accounts" => {
             Box::pin(async move { CommandOutput::json(&client::list_accounts().await) })
         }
+        "chat_background_dir" => {
+            Box::pin(async move { CommandOutput::json(&client::chat_background_dir()?) })
+        }
         "switch_account" => Box::pin(async move {
             let a: AccountArgs = parse(args)?;
             client::switch_account(a.account_id).await.unit()

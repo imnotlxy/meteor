@@ -26,6 +26,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/constants/layout.dart';
+import 'package:meteor/widgets/chat_background.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/composer_draft.dart';
 import 'package:meteor/models/custom_emoji.dart';
@@ -42,6 +43,7 @@ import 'package:meteor/models/space.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/transfer.dart';
 import 'package:meteor/models/typing_users.dart';
+import 'package:meteor/pages/chat_background_page.dart';
 import 'package:meteor/pages/chat_room/composer_key_handler.dart';
 import 'package:meteor/pages/chat_room/create_poll_dialog.dart';
 import 'package:meteor/pages/chat_room/composer_completion.dart';
@@ -942,6 +944,14 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         .push(MaterialPageRoute(builder: (_) => const EncryptionPage()));
   }
 
+  void _openChatBackground() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ChatBackgroundPage(roomId: widget.roomId),
+      ),
+    );
+  }
+
   void _openRoomDetails() {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -1182,6 +1192,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                         onBack: widget.onBack,
                         onSearch: () => unawaited(_openMessageSearch()),
                         onOpenRoomDetails: _openRoomDetails,
+                        onOpenChatBackground: _openChatBackground,
                         onOpenThreads: () => unawaited(_openThreadsList()),
                         onJumpToDate: _canJumpToDate
                             ? () => unawaited(_pickDateToJumpTo())
@@ -1223,103 +1234,108 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   roomId: widget.roomId,
                 ),
               Expanded(
-                child: _hasTimelineOpenFailed && _messages.isEmpty
-                    ? _TimelineUnavailable(onRetry: _reopenTimeline)
-                    : _isLoading
-                    ? const Center(child: CircularProgressIndicator())
-                    : Stack(
-                        children: [
-                          Visibility(
-                            visible: !_hidesMessagesUntilPlaced,
-                            maintainState: true,
-                            maintainAnimation: true,
-                            maintainSize: true,
-                            child: NotificationListener<Notification>(
-                              onNotification: _handleListNotification,
-                              child: _MemberProfilesScope(
-                                notifier: _memberProfiles,
-                                child: _MessageList(
-                                  key: _messageListKey,
-                                  unreadDividerMessageId:
-                                      _unreadDividerMessageId,
-                                  messages: _messages,
-                                  replyTargets: _timelineMessages,
-                                  extentRevision: _messageExtentRevision,
-                                  messageRevision: _messageDataRevision,
-                                  readReceiptsByMessageId:
-                                      _readReceiptsByMessageId(),
-                                  typingUsers: _typingUsers,
-                                  scrollController: _scrollController,
-                                  history: (
-                                    isLoading:
-                                        _pagination.isLoadingPreviousMessages,
-                                    hasMore:
-                                        _pagination.hasMorePreviousMessages,
-                                    hasFailed: _pagination
-                                        .hasPreviousMessagesLoadFailed,
-                                    onRetry: _pagination.retryPreviousMessages,
-                                    onOpenPredecessor: switch (_predecessor) {
-                                      final predecessor? when !_isThread =>
-                                        () => _openPredecessor(predecessor),
-                                      _ => null,
-                                    },
+                child: ChatBackgroundLayer(
+                  roomId: widget.roomId,
+                  child: _hasTimelineOpenFailed && _messages.isEmpty
+                      ? _TimelineUnavailable(onRetry: _reopenTimeline)
+                      : _isLoading
+                      ? const Center(child: CircularProgressIndicator())
+                      : Stack(
+                          children: [
+                            Visibility(
+                              visible: !_hidesMessagesUntilPlaced,
+                              maintainState: true,
+                              maintainAnimation: true,
+                              maintainSize: true,
+                              child: NotificationListener<Notification>(
+                                onNotification: _handleListNotification,
+                                child: _MemberProfilesScope(
+                                  notifier: _memberProfiles,
+                                  child: _MessageList(
+                                    key: _messageListKey,
+                                    unreadDividerMessageId:
+                                        _unreadDividerMessageId,
+                                    messages: _messages,
+                                    replyTargets: _timelineMessages,
+                                    extentRevision: _messageExtentRevision,
+                                    messageRevision: _messageDataRevision,
+                                    readReceiptsByMessageId:
+                                        _readReceiptsByMessageId(),
+                                    typingUsers: _typingUsers,
+                                    scrollController: _scrollController,
+                                    history: (
+                                      isLoading:
+                                          _pagination.isLoadingPreviousMessages,
+                                      hasMore:
+                                          _pagination.hasMorePreviousMessages,
+                                      hasFailed: _pagination
+                                          .hasPreviousMessagesLoadFailed,
+                                      onRetry:
+                                          _pagination.retryPreviousMessages,
+                                      onOpenPredecessor: switch (_predecessor) {
+                                        final predecessor? when !_isThread =>
+                                          () => _openPredecessor(predecessor),
+                                        _ => null,
+                                      },
+                                    ),
+                                    rowInputs: (
+                                      roomId: widget.roomId,
+                                      threadRootEventId:
+                                          widget.threadRootEventId,
+                                      focusedEventId:
+                                          _focusedTimeline?.focusedEventId,
+                                      chatFontScale: chatFontScale,
+                                      timelineGeneration: _timelineGeneration,
+                                      interactionRevision:
+                                          _messageInteractionRevision,
+                                      selection: _selection,
+                                      dissolveCaptures: _animateMessageDeletion
+                                          ? _dissolveCaptures
+                                          : null,
+                                      actions: _messageRowActions,
+                                    ),
+                                    dissolvingMessages: _dissolvingMessages,
                                   ),
-                                  rowInputs: (
-                                    roomId: widget.roomId,
-                                    threadRootEventId: widget.threadRootEventId,
-                                    focusedEventId:
-                                        _focusedTimeline?.focusedEventId,
-                                    chatFontScale: chatFontScale,
-                                    timelineGeneration: _timelineGeneration,
-                                    interactionRevision:
-                                        _messageInteractionRevision,
-                                    selection: _selection,
-                                    dissolveCaptures: _animateMessageDeletion
-                                        ? _dissolveCaptures
-                                        : null,
-                                    actions: _messageRowActions,
-                                  ),
-                                  dissolvingMessages: _dissolvingMessages,
                                 ),
                               ),
                             ),
-                          ),
-                          if (_hidesMessagesUntilPlaced)
-                            const Center(child: CircularProgressIndicator()),
-                          PositionedDirectional(
-                            end: _jumpButtonGap,
-                            bottom: _jumpButtonGap,
-                            child: _JumpToBottomButton(
-                              isShown: _showJumpToBottomButton,
-                              newMessageCount: _newMessageCount,
-                              heroTag:
-                                  'jump-to-bottom-${widget.roomId}-${widget.threadRootEventId}',
-                              tooltip: _isFocused
-                                  ? context.l10n.chatRoomJumpToLatest
-                                  : context.l10n.chatRoomScrollToBottom,
-                              onPressed: _onJumpToBottomPressed,
+                            if (_hidesMessagesUntilPlaced)
+                              const Center(child: CircularProgressIndicator()),
+                            PositionedDirectional(
+                              end: _jumpButtonGap,
+                              bottom: _jumpButtonGap,
+                              child: _JumpToBottomButton(
+                                isShown: _showJumpToBottomButton,
+                                newMessageCount: _newMessageCount,
+                                heroTag:
+                                    'jump-to-bottom-${widget.roomId}-${widget.threadRootEventId}',
+                                tooltip: _isFocused
+                                    ? context.l10n.chatRoomJumpToLatest
+                                    : context.l10n.chatRoomScrollToBottom,
+                                onPressed: _onJumpToBottomPressed,
+                              ),
                             ),
-                          ),
-                          PositionedDirectional(
-                            end: _jumpButtonGap,
-                            bottom: _jumpButtonGap + _jumpButtonStep,
-                            child: _JumpBackButton(
-                              isShown: _hasReturnPoints,
-                              heroTag:
-                                  'jump-back-${widget.roomId}-${widget.threadRootEventId}',
-                              onPressed: _returnToPreviousPoint,
+                            PositionedDirectional(
+                              end: _jumpButtonGap,
+                              bottom: _jumpButtonGap + _jumpButtonStep,
+                              child: _JumpBackButton(
+                                isShown: _hasReturnPoints,
+                                heroTag:
+                                    'jump-back-${widget.roomId}-${widget.threadRootEventId}',
+                                onPressed: _returnToPreviousPoint,
+                              ),
                             ),
-                          ),
-                          _UnreadMentionsButton(
-                            count: _pendingMentionEventIds.length,
-                            buttonsBelow:
-                                (_showJumpToBottomButton ? 1 : 0) +
-                                (_hasReturnPoints ? 1 : 0),
-                            heroTag: 'unread-mentions-${widget.roomId}',
-                            onPressed: _jumpToNextUnreadMention,
-                          ),
-                        ],
-                      ),
+                            _UnreadMentionsButton(
+                              count: _pendingMentionEventIds.length,
+                              buttonsBelow:
+                                  (_showJumpToBottomButton ? 1 : 0) +
+                                  (_hasReturnPoints ? 1 : 0),
+                              heroTag: 'unread-mentions-${widget.roomId}',
+                              onPressed: _jumpToNextUnreadMention,
+                            ),
+                          ],
+                        ),
+                ),
               ),
               // Identity changes concern the whole room, which only its main
               // view follows.

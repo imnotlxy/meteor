@@ -1,5 +1,6 @@
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 
 import 'meteor_app.dart';
 
@@ -16,6 +17,20 @@ class PickedFiles extends FileSelectorPlatform {
     String? initialDirectory,
     String? confirmButtonText,
   }) async => [XFile(path, mimeType: mimeType)];
+}
+
+/// Answers the image picker, whose Linux implementation opens a dialog of its
+/// own rather than going through [FileSelectorPlatform].
+class PickedImage extends ImagePickerPlatform {
+  PickedImage(this.path);
+
+  final String path;
+
+  @override
+  Future<XFile?> getImageFromSource({
+    required ImageSource source,
+    ImagePickerOptions options = const ImagePickerOptions(),
+  }) async => XFile(path);
 }
 
 /// Opens the attachment preview on what [PickedFiles] answers with.

@@ -6,6 +6,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_profile.dart';
+import 'package:meteor/pages/chat_background_page.dart';
 import 'package:meteor/pages/account_page.dart';
 import 'package:meteor/pages/chat_room/emoji_picker.dart';
 import 'package:meteor/pages/devices_page.dart';
@@ -207,6 +208,15 @@ class _SettingsPageState extends State<SettingsPage> {
               Navigator.of(
                 context,
               ).push(MaterialPageRoute(builder: (_) => const EncryptionPage()));
+            },
+          ),
+          _SettingsTile(
+            icon: Icons.wallpaper_outlined,
+            title: l10n.chatBackgroundTitle,
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ChatBackgroundPage()),
+              );
             },
           ),
           _SettingsTile(

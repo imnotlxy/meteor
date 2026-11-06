@@ -9,6 +9,9 @@
 //!                             while it is not running, see AccountCard
 //!     avatar                  the account's own avatar, last fetched while it
 //!                             ran
+//!     chat_backgrounds/       Dart's chat backgrounds of the account: which
+//!                             one each room shows, and the chosen images
+//!     chat_backgrounds.removing/  chat backgrounds on their way out
 //!     meteor_discard          present while the directory is meant to go: its
 //!                             login has not finished, or it is being removed
 //!     data/                   the SDK stores: state (drafts included), crypto
@@ -46,6 +49,8 @@ const ACCOUNTS_DIR: &str = "accounts";
 const ACTIVE_ACCOUNT_FILE: &str = "active_account";
 const ACCOUNT_CARD_FILE: &str = "meteor_account.json";
 const AVATAR_FILE: &str = "avatar";
+const CHAT_BACKGROUNDS_DIR: &str = "chat_backgrounds";
+const DOOMED_CHAT_BACKGROUNDS_DIR: &str = "chat_backgrounds.removing";
 const DISCARD_MARKER_FILE: &str = "meteor_discard";
 const MEDIA_CACHE_DIR: &str = "media-cache";
 pub(in crate::client) const LAYOUT_LOCK_FILE: &str = "layout.lock";
@@ -101,6 +106,14 @@ impl AccountDir {
 
     pub(in crate::client) fn avatar_file(&self) -> PathBuf {
         self.0.join(AVATAR_FILE)
+    }
+
+    pub(in crate::client) fn chat_backgrounds(&self) -> PathBuf {
+        self.0.join(CHAT_BACKGROUNDS_DIR)
+    }
+
+    pub(in crate::client) fn doomed_chat_backgrounds(&self) -> PathBuf {
+        self.0.join(DOOMED_CHAT_BACKGROUNDS_DIR)
     }
 
     /// What was last recorded of the account, empty when nothing was.

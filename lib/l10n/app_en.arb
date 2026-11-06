@@ -4039,5 +4039,36 @@
       }
     }
   },
-  "messagePollNoVoters": "Nobody chose this option"
+  "messagePollNoVoters": "Nobody chose this option",
+  "chatBackgroundTitle": "Chat background",
+  "chatBackgroundNone": "None",
+  "chatBackgroundFollowAccount": "Account default",
+  "chatBackgroundChooseImage": "Choose image",
+  "chatBackgroundImageDimming": "Image dimming",
+  "@chatBackgroundImageDimming": {
+    "description": "Slider on the chat background page in dark mode: how much the chosen image is darkened."
+  },
+  "chatBackgroundImageFading": "Image fading",
+  "@chatBackgroundImageFading": {
+    "description": "Slider on the chat background page in light mode: how much the chosen image is covered by a light veil."
+  },
+  "chatBackgroundSolidColors": "Solid colors",
+  "chatBackgroundGradients": "Gradients",
+  "chatBackgroundImageUnreadable": "Could not use this image as a background",
+  "chatBackgroundGradientLabel": "Gradient {number}",
+  "chatBackgroundSolidColorLabel": "Solid color {number}",
+  "@chatBackgroundGradientLabel": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "@chatBackgroundSolidColorLabel": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  }
 }

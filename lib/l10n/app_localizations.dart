@@ -9362,6 +9362,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Nobody chose this option'**
   String get messagePollNoVoters;
+
+  /// No description provided for @chatBackgroundTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Chat background'**
+  String get chatBackgroundTitle;
+
+  /// No description provided for @chatBackgroundNone.
+  ///
+  /// In en, this message translates to:
+  /// **'None'**
+  String get chatBackgroundNone;
+
+  /// No description provided for @chatBackgroundFollowAccount.
+  ///
+  /// In en, this message translates to:
+  /// **'Account default'**
+  String get chatBackgroundFollowAccount;
+
+  /// No description provided for @chatBackgroundChooseImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose image'**
+  String get chatBackgroundChooseImage;
+
+  /// Slider on the chat background page in dark mode: how much the chosen image is darkened.
+  ///
+  /// In en, this message translates to:
+  /// **'Image dimming'**
+  String get chatBackgroundImageDimming;
+
+  /// Slider on the chat background page in light mode: how much the chosen image is covered by a light veil.
+  ///
+  /// In en, this message translates to:
+  /// **'Image fading'**
+  String get chatBackgroundImageFading;
+
+  /// No description provided for @chatBackgroundSolidColors.
+  ///
+  /// In en, this message translates to:
+  /// **'Solid colors'**
+  String get chatBackgroundSolidColors;
+
+  /// No description provided for @chatBackgroundGradients.
+  ///
+  /// In en, this message translates to:
+  /// **'Gradients'**
+  String get chatBackgroundGradients;
+
+  /// No description provided for @chatBackgroundImageUnreadable.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not use this image as a background'**
+  String get chatBackgroundImageUnreadable;
+
+  /// No description provided for @chatBackgroundGradientLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Gradient {number}'**
+  String chatBackgroundGradientLabel(int number);
+
+  /// No description provided for @chatBackgroundSolidColorLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Solid color {number}'**
+  String chatBackgroundSolidColorLabel(int number);
 }
 
 class _AppLocalizationsDelegate

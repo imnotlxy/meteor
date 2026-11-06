@@ -89,3 +89,63 @@ class DisplaySizedImage extends ImageProvider<DisplaySizedImage> {
   @override
   int get hashCode => Object.hash(identityHashCode(bytes), width, height, fit);
 }
+
+/// The first frame of the image in the file at [path], decoded like
+/// [DisplaySizedImage] without reading the file on the UI isolate. For images
+/// that stay in the background, which is why an animation stands still.
+@immutable
+class DisplaySizedStillFile extends ImageProvider<DisplaySizedStillFile> {
+  final String path;
+  final int width;
+  final int height;
+  final BoxFit fit;
+
+  const DisplaySizedStillFile(
+    this.path, {
+    required this.width,
+    required this.height,
+    required this.fit,
+  });
+
+  @override
+  Future<DisplaySizedStillFile> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture<DisplaySizedStillFile>(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    DisplaySizedStillFile key,
+    ImageDecoderCallback decode,
+  ) => OneFrameImageStreamCompleter(_firstFrame(decode));
+
+  Future<ImageInfo> _firstFrame(ImageDecoderCallback decode) async {
+    final buffer = await ui.ImmutableBuffer.fromFilePath(path);
+    final codec = await decode(
+      buffer,
+      getTargetSize: (intrinsicWidth, intrinsicHeight) {
+        final size = DisplaySizedImage.targetSize(
+          intrinsic: (width: intrinsicWidth, height: intrinsicHeight),
+          box: (width: width, height: height),
+          fit: fit,
+        );
+        return ui.TargetImageSize(width: size.width, height: size.height);
+      },
+    );
+    try {
+      final frame = await codec.getNextFrame();
+      return ImageInfo(image: frame.image);
+    } finally {
+      codec.dispose();
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is DisplaySizedStillFile &&
+      other.path == path &&
+      other.width == width &&
+      other.height == height &&
+      other.fit == fit;
+
+  @override
+  int get hashCode => Object.hash(path, width, height, fit);
+}

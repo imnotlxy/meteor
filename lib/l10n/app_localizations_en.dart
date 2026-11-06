@@ -5842,4 +5842,42 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get messagePollNoVoters => 'Nobody chose this option';
+
+  @override
+  String get chatBackgroundTitle => 'Chat background';
+
+  @override
+  String get chatBackgroundNone => 'None';
+
+  @override
+  String get chatBackgroundFollowAccount => 'Account default';
+
+  @override
+  String get chatBackgroundChooseImage => 'Choose image';
+
+  @override
+  String get chatBackgroundImageDimming => 'Image dimming';
+
+  @override
+  String get chatBackgroundImageFading => 'Image fading';
+
+  @override
+  String get chatBackgroundSolidColors => 'Solid colors';
+
+  @override
+  String get chatBackgroundGradients => 'Gradients';
+
+  @override
+  String get chatBackgroundImageUnreadable =>
+      'Could not use this image as a background';
+
+  @override
+  String chatBackgroundGradientLabel(int number) {
+    return 'Gradient $number';
+  }
+
+  @override
+  String chatBackgroundSolidColorLabel(int number) {
+    return 'Solid color $number';
+  }
 }

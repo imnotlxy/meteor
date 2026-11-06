@@ -1535,5 +1535,16 @@
   "messagePollChooseUpTo": "最多选 {count} 项",
   "messagePollStatusWithChoices": "{status} · {choices}",
   "messagePollVotersTab": "{answer}，{count} 票",
-  "messagePollNoVoters": "还没有人选这一项"
+  "messagePollNoVoters": "还没有人选这一项",
+  "chatBackgroundTitle": "聊天背景",
+  "chatBackgroundNone": "无",
+  "chatBackgroundFollowAccount": "账户默认",
+  "chatBackgroundChooseImage": "选择图片",
+  "chatBackgroundImageDimming": "图片压暗",
+  "chatBackgroundImageFading": "图片淡化",
+  "chatBackgroundSolidColors": "纯色",
+  "chatBackgroundGradients": "渐变",
+  "chatBackgroundImageUnreadable": "无法将此图片用作背景",
+  "chatBackgroundGradientLabel": "渐变 {number}",
+  "chatBackgroundSolidColorLabel": "纯色 {number}"
 }
