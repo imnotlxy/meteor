@@ -3,7 +3,7 @@
 use super::{
     content::relate_to,
     echo::{LocalEcho, SendUpdate},
-    limits::RateLimits,
+    limits::RoomGates,
     pipeline::MediaUploader,
     request::{QueuedRequest, SendFailure, Target, ready_rows},
 };
@@ -43,7 +43,6 @@ pub struct SendQueue {
     /// send it each hold this, so one of them sees the other.
     in_flight: AsyncMutex<HashSet<OwnedTransactionId>>,
     /// One event of a room getting its keys at a time.
-    preparing: Mutex<HashMap<OwnedRoomId, Arc<AsyncMutex<()>>>>,
     uploader: Arc<dyn MediaUploader>,
     /// What got no answer, until there are signs of the server being back.
     /// The rest of the queue goes on around these.
@@ -52,7 +51,7 @@ pub struct SendQueue {
     waiting_rows: watch::Sender<usize>,
     /// How often rows went again without any getting through since.
     stalls: AtomicU32,
-    limits: RateLimits,
+    gates: Arc<RoomGates>,
     /// Rooms with a sent row, whose event a sync is going to bring.
     awaiting_echo: Mutex<BTreeSet<OwnedRoomId>>,
 }
@@ -183,12 +182,23 @@ fn complete_dependent(
     Ok(Some(row))
 }
 
+/// What became of `row`, if there is no more to come.
+pub(super) fn settled_outcome(row: &SendRow) -> Result<Option<SendOutcome>, StoreError> {
+    let request = QueuedRequest::of(row).map_err(encoding_failure)?;
+    Ok(match (row.stage, request.sent_as) {
+        (SendStage::Failed, _) => Some(SendOutcome::Failed(SendFailure::of(row))),
+        (SendStage::Sent, Some(event_id)) => Some(SendOutcome::Sent(event_id)),
+        _ => None,
+    })
+}
+
 impl SendQueue {
     pub(crate) fn new(
         store: Arc<Store>,
         rooms: Arc<RoomsModel>,
         own_user_id: OwnedUserId,
         uploader: Arc<dyn MediaUploader>,
+        gates: Arc<RoomGates>,
     ) -> Self {
         Self {
             store,
@@ -197,26 +207,17 @@ impl SendQueue {
             updates: broadcast::Sender::new(UPDATE_BACKLOG),
             changes: watch::Sender::new(0),
             in_flight: AsyncMutex::default(),
-            preparing: Mutex::default(),
             uploader,
             waiting: Mutex::default(),
             waiting_rows: watch::Sender::new(0),
             stalls: AtomicU32::new(0),
-            limits: RateLimits::default(),
+            gates,
             awaiting_echo: Mutex::default(),
         }
     }
 
     pub(super) fn uploader(&self) -> &Arc<dyn MediaUploader> {
         &self.uploader
-    }
-
-    pub(super) fn preparing(&self, room_id: &RoomId) -> Arc<AsyncMutex<()>> {
-        let mut preparing = self
-            .preparing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        preparing.entry(room_id.to_owned()).or_default().clone()
     }
 
     pub(super) fn store(&self) -> &Arc<Store> {
@@ -450,8 +451,8 @@ impl SendQueue {
         self.stalls.store(0, Ordering::Relaxed);
     }
 
-    pub(super) fn limits(&self) -> &RateLimits {
-        &self.limits
+    pub(super) fn gates(&self) -> &RoomGates {
+        &self.gates
     }
 
     /// The server took `row`: whatever waited for it can go. A crash before
@@ -893,16 +894,11 @@ impl SendQueue {
             let Some(row) = row else {
                 return Ok(SendOutcome::Gone);
             };
-            let request = QueuedRequest::of(&row).map_err(encoding_failure)?;
-            match (row.stage, request.sent_as) {
-                (SendStage::Failed, _) => {
-                    return Ok(SendOutcome::Failed(SendFailure::of(&row)));
-                }
-                (SendStage::Sent, Some(event_id)) => return Ok(SendOutcome::Sent(event_id)),
-                _ if room_id.as_deref() == Some(&*row.room_id) => {
-                    return Ok(SendOutcome::Waiting);
-                }
-                _ => {}
+            if let Some(settled) = settled_outcome(&row)? {
+                return Ok(settled);
+            }
+            if room_id.as_deref() == Some(&*row.room_id) {
+                return Ok(SendOutcome::Waiting);
             }
         }
     }

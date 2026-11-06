@@ -23,21 +23,21 @@ use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
-fn unavailable() -> Route {
+pub(super) fn unavailable() -> Route {
     Route::with_status(
         "503 Service Unavailable",
         json!({ "errcode": "M_UNKNOWN", "error": "busy" }),
     )
 }
 
-fn limited_for(millis: u64) -> Route {
+pub(super) fn limited_for(millis: u64) -> Route {
     Route::with_status(
         "429 Too Many Requests",
         json!({ "errcode": "M_LIMIT_EXCEEDED", "error": "slow", "retry_after_ms": millis }),
     )
 }
 
-async fn until(condition: impl Fn() -> bool) {
+pub(super) async fn until(condition: impl Fn() -> bool) {
     while !condition() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
@@ -103,7 +103,7 @@ impl Chat {
         self.app.server.requests.count(fragment)
     }
 
-    fn fail_next(&self, fragment: &'static str, route: Route) {
+    pub(super) fn fail_next(&self, fragment: &'static str, route: Route) {
         self.app.server.state().failures.push((fragment, route));
     }
 
@@ -282,7 +282,7 @@ async fn an_aggregation_kept_out_by_server_errors_leaves_the_others_going() {
     until(|| chat.requests_of("/send/m.reaction") > 0).await;
     chat.reacted(&second, "👍").await;
     assert!(chat.reactions_to(&first).is_empty());
-    let limits = chat.session.send.limits();
+    let limits = chat.session.send.gates().limits();
     assert!(limits.closed_until(LimitScope::Events).is_none());
 
     chat.outage_ends();
@@ -312,7 +312,7 @@ async fn a_rate_limit_holds_back_what_it_goes_for_and_nothing_else() {
     let first = chat.sent("first").await;
     let second = chat.sent("second").await;
     chat.reacted(&second, "👍").await;
-    let limits = chat.session.send.limits();
+    let limits = chat.session.send.gates().limits();
     chat.fail_next("/send/m.reaction", limited_for(3000));
 
     chat.toggle(&first, "👍").await;

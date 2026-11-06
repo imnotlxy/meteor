@@ -5,12 +5,12 @@
 use super::{
     backup::wanted_key_of,
     driver::CryptoError,
-    room_messages::RoomMessages,
+    room_messages::RoomEvents,
     security::{IdentitiesChanged, Security},
     test_server::{ALICE, BOB, TestDevice, TestServer},
     verification::{RoomTimeline, cancel_code_data, our_cancel_code_data},
 };
-use crate::{accounts::AccountTasks, rooms::new_room};
+use crate::{accounts::AccountTasks, rooms::new_room, send::MachineMessages};
 use futures_util::FutureExt;
 use matrix_sdk_crypto::{
     CollectStrategy, VerificationRequestState,
@@ -63,6 +63,7 @@ impl Account {
             device.net.clone(),
             Arc::new(device.state.clone()),
             tasks.clone(),
+            machine_messages_of(&device),
         );
         Self {
             device,
@@ -552,6 +553,7 @@ async fn a_device_left_without_the_key_asks_again_when_it_restarts() {
         second.device.net.clone(),
         Arc::new(second.device.state.clone()),
         AccountTasks::new(),
+        machine_messages_of(&second.device),
     );
     restarted.run_backup_check().await;
     let sent = second.device.outgoing.send_pending().await;
@@ -1389,19 +1391,37 @@ async fn a_stored_key_that_opens_the_new_version_needs_nobody_to_answer() {
     assert_eq!(secret_requests(&server), 0);
 }
 
+/// The queue asks through the same requests, so that this goes for its
+/// queries as well.
+#[tokio::test]
+async fn a_query_of_own_keys_gets_the_status_looked_at() {
+    let server = TestServer::start().await;
+    let alice = Account::new(&server, ALICE, "FIRST").await;
+    let own_user = alice.device.driver.machine().user_id().to_owned();
+
+    let queried = alice
+        .security
+        .outgoing()
+        .query_users(std::iter::once(&*own_user))
+        .await;
+
+    assert!(queried.is_ok(), "{queried:?}");
+    alice.security.until_own_keys_queried().await;
+}
+
 const ENCRYPTION_STATE: &str = "/state/m.room.encryption";
 const SENT_MESSAGE: &str = "/send/m.room.message";
 
-fn room_messages_of(account: &Account) -> RoomMessages {
-    RoomMessages::new(
-        account.device.driver.clone(),
-        account.device.net.clone(),
-        Arc::new(account.device.state.clone()),
-    )
+fn machine_messages_of(device: &TestDevice) -> Arc<dyn RoomEvents> {
+    Arc::new(MachineMessages::new(
+        device.net.clone(),
+        Arc::new(device.state.clone()),
+        Arc::default(),
+    ))
 }
 
 async fn sent_verification_request(account: &Account) -> Result<OwnedEventId, CryptoError> {
-    room_messages_of(account)
+    machine_messages_of(&account.device)
         .send_verification_request(
             &account.device.outgoing,
             room(),

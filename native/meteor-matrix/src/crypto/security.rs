@@ -16,7 +16,7 @@ use super::{
     identity_warnings::WarningsSide,
     outgoing::{OutgoingHost, OutgoingRequests},
     recovery::{RecoverySide, RecoveryState},
-    room_messages::RoomMessages,
+    room_messages::RoomEvents,
     verification::VerificationSide,
 };
 use crate::accounts::AccountTasks;
@@ -56,7 +56,7 @@ struct Host {
     this: Weak<Host>,
     driver: CryptoDriver,
     net: Net,
-    room_messages: RoomMessages,
+    room_events: Arc<dyn RoomEvents>,
     own_keys_queried: Arc<OwnKeysQueried>,
     own_user: ruma::OwnedUserId,
 }
@@ -69,7 +69,7 @@ impl OutgoingHost for Host {
         Box::pin(async move {
             let host = self.this.upgrade().ok_or(CryptoError::Closed)?;
             let outgoing = OutgoingRequests::new(self.driver.clone(), self.net.clone(), host);
-            self.room_messages.send_request(&outgoing, request).await
+            self.room_events.send_request(&outgoing, request).await
         })
     }
 
@@ -87,7 +87,7 @@ pub struct Security {
     pub(super) net: Net,
     pub(super) store: Arc<Store>,
     pub(super) outgoing: OutgoingRequests,
-    pub(super) room_messages: RoomMessages,
+    pub(crate) room_events: Arc<dyn RoomEvents>,
     pub(super) tasks: AccountTasks,
     pub(super) backup: BackupSide,
     pub(super) recovery: RecoverySide,
@@ -117,15 +117,15 @@ impl Security {
         net: Net,
         store: Arc<Store>,
         tasks: AccountTasks,
+        room_events: Arc<dyn RoomEvents>,
     ) -> Arc<Self> {
         let own_user = driver.machine().user_id().to_owned();
         let own_keys_queried = Arc::<OwnKeysQueried>::default();
-        let room_messages = RoomMessages::new(driver.clone(), net.clone(), store.clone());
         let host = Arc::new_cyclic(|this| Host {
             this: this.clone(),
             driver: driver.clone(),
             net: net.clone(),
-            room_messages: room_messages.clone(),
+            room_events: room_events.clone(),
             own_keys_queried: own_keys_queried.clone(),
             own_user,
         });
@@ -135,7 +135,7 @@ impl Security {
             net,
             store,
             outgoing,
-            room_messages,
+            room_events,
             tasks,
             backup: BackupSide::default(),
             recovery: RecoverySide::default(),
@@ -160,6 +160,11 @@ impl Security {
             net: self.net.clone(),
             user_id: self.driver.machine().user_id().to_owned(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) async fn until_own_keys_queried(&self) {
+        self.own_keys_queried.0.notified().await;
     }
 
     pub(super) fn status_changed(&self) {

@@ -92,9 +92,6 @@ pub enum CryptoError {
     SignaturesRefused(BTreeMap<OwnedUserId, BTreeMap<String, Failure>>),
     #[error(transparent)]
     Encrypting(Box<matrix_sdk_crypto::MegolmError>),
-    /// A room message of the machine didn't get through. It offers it again.
-    #[error("a room message of a verification was not sent")]
-    RoomMessageNotSent,
     /// A room this device knows as encrypted lost its encryption state on the
     /// server. Sending in the clear is no answer to that.
     #[error("the server no longer tells how the encrypted room {0} is encrypted")]

@@ -2,18 +2,18 @@
 //! content every time.
 
 use super::{
-    limits::LimitScope,
+    limits::{LimitScope, crypto_net_error, plain_net_error},
     queue::SendQueue,
     request::{QueuedRequest, SendFailure},
 };
 use crate::{
-    crypto::{CryptoError, OutgoingHost, OutgoingRequests},
+    crypto::CryptoError,
     runtime::{MembersError, Session, reload_members},
 };
 use futures_util::future::BoxFuture;
-use matrix_sdk_crypto::{CollectStrategy, EncryptionSettings, types::requests::RoomMessageRequest};
+use matrix_sdk_crypto::{CollectStrategy, EncryptionSettings};
 use meteor_faults::crash_point;
-use meteor_net::{NetError, Retry, RetryState, SendOptions, SessionValidity};
+use meteor_net::{NetError, SendOptions, SessionValidity};
 use meteor_store::{ReadTx, SendKind, SendRow, StoreError};
 use ruma::{
     OwnedEventId, OwnedUserId, RoomId, TransactionId,
@@ -24,7 +24,7 @@ use ruma::{
         error::ErrorKind,
     },
     events::{
-        AnyMessageLikeEventContent, MessageLikeEventContent, MessageLikeEventType, StateEventType,
+        AnyMessageLikeEventContent, MessageLikeEventType, StateEventType,
         room::{
             encryption::RoomEncryptionEventContent,
             history_visibility::{HistoryVisibility, RoomHistoryVisibilityEventContent},
@@ -244,8 +244,7 @@ fn room_for_sending(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<RoomForSending,
     }))
 }
 
-/// Puts events into rooms, encrypted where they have to be: the send queue's
-/// and whatever the machine needs sent in a room.
+/// Puts the rows of the send queue into rooms, encrypted where they have to be.
 #[derive(Clone)]
 pub struct RoomMessages {
     session: Arc<Session>,
@@ -266,14 +265,6 @@ impl RoomMessages {
 
     /// Requests of the machine that come up on the way here take the same way
     /// as all others.
-    pub fn outgoing(&self) -> OutgoingRequests {
-        OutgoingRequests::new(
-            self.session.crypto.clone(),
-            self.session.net.clone(),
-            Arc::new(self.clone()),
-        )
-    }
-
     /// Failing here fails the send: the row says the room is encrypted, so
     /// nothing goes out in the clear for want of the details.
     async fn encryption_on_server(
@@ -323,39 +314,6 @@ impl RoomMessages {
         }
     }
 
-    /// Sends what `attempt` sends until it gets through or it is no use.
-    /// What the server limits holds up everything under the same limit, not
-    /// only the request that ran into it. Any other trouble is that request's
-    /// own, which waits for it alone.
-    async fn past_limits<T, E, F>(
-        &self,
-        scope: LimitScope,
-        net_error: impl Fn(&E) -> Option<&NetError>,
-        mut attempt: impl FnMut() -> F,
-    ) -> Result<T, E>
-    where
-        F: Future<Output = Result<T, E>>,
-    {
-        let limits = self.session.send.limits();
-        let mut retries = RetryState::new(Retry::UntilCancelled);
-        loop {
-            limits.until_open(scope).await;
-            let failure = match attempt().await {
-                Ok(answer) => return Ok(answer),
-                Err(failure) => failure,
-            };
-            let Some(error) = net_error(&failure) else {
-                return Err(failure);
-            };
-            let is_rate_limit = error.is_rate_limit();
-            match retries.delay_after(error) {
-                Some(delay) if is_rate_limit => limits.close_for(scope, delay),
-                Some(delay) => tokio::time::sleep(delay).await,
-                None => return Err(failure),
-            }
-        }
-    }
-
     async fn recipients(&self, room_id: &RoomId) -> Result<Option<Recipients>, Stopped> {
         loop {
             let read_room = room_id.to_owned();
@@ -386,9 +344,7 @@ impl RoomMessages {
         }
     }
 
-    /// The event as the room is to get it. Only one event of a room goes
-    /// through here at a time: two could each find the key unshared, and the
-    /// second would replace what the first just shared.
+    /// The event as the room is to get it.
     async fn prepared(
         &self,
         room_id: &RoomId,
@@ -402,13 +358,13 @@ impl RoomMessages {
             self.recipients(room_id).await?;
             return Ok(clear);
         }
-        let preparing = self.session.send.preparing(room_id);
-        let _preparing = preparing.lock().await;
+        let gates = self.session.send.gates();
+        let _key_turn = gates.key_turn(room_id).await;
         let Some(Recipients { users, settings }) = self.recipients(room_id).await? else {
             return Ok(clear);
         };
-        let outgoing = self.outgoing();
-        let encrypted = self
+        let outgoing = self.session.security.outgoing();
+        let encrypted = gates
             .past_limits(LimitScope::ToDevice, crypto_net_error, || {
                 outgoing.encrypt_for(room_id, &users, settings.clone(), event_type, &content)
             })
@@ -436,6 +392,9 @@ impl RoomMessages {
         crash_point!("send.put.before");
         let net = &self.session.net;
         let response = self
+            .session
+            .send
+            .gates()
             .past_limits(LimitScope::Events, plain_net_error, || {
                 net.send(request.clone())
             })
@@ -458,6 +417,9 @@ impl RoomMessages {
         crash_point!("send.put.before");
         let net = &self.session.net;
         let response = self
+            .session
+            .send
+            .gates()
             .past_limits(LimitScope::Redactions, plain_net_error, || {
                 net.send(redaction.clone())
             })
@@ -508,42 +470,8 @@ impl RoomMessages {
     }
 }
 
-impl OutgoingHost for RoomMessages {
-    /// Not through the queue: these belong to a verification under way, whose
-    /// other side is waiting, and which the machine offers again by itself.
-    fn send_room_message<'a>(
-        &'a self,
-        request: &'a RoomMessageRequest,
-    ) -> BoxFuture<'a, Result<send_message_event::v3::Response, CryptoError>> {
-        Box::pin(async move {
-            let content = Raw::new(&*request.content)
-                .map_err(|error| CryptoError::Olm(error.into()))?
-                .cast_unchecked();
-            let event_type = MessageLikeEventContent::event_type(&*request.content).to_string();
-            let sent = self
-                .put(&request.room_id, &request.txn_id, &event_type, content)
-                .await;
-            sent.map_err(|stopped| match stopped {
-                Stopped::Ended => CryptoError::Closed,
-                Stopped::Waits | Stopped::Failed(_) => CryptoError::RoomMessageNotSent,
-            })
-        })
-    }
-}
-
 /// A room may have gone from under a failure like this, which only the server
 /// can tell.
 pub(super) fn may_have_left(failure: SendFailure) -> bool {
     matches!(failure, SendFailure::Forbidden | SendFailure::NotJoined)
-}
-
-fn plain_net_error(error: &NetError) -> Option<&NetError> {
-    Some(error)
-}
-
-fn crypto_net_error(error: &CryptoError) -> Option<&NetError> {
-    match error {
-        CryptoError::Net(error) => Some(error),
-        _ => None,
-    }
 }

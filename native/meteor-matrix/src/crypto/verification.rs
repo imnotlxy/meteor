@@ -910,7 +910,7 @@ impl Security {
                     .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
                 let content = other.verification_request_content(Some(only_sas()));
                 let event_id = self
-                    .room_messages
+                    .room_events
                     .send_verification_request(&self.outgoing, &room_id, content)
                     .await
                     .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;

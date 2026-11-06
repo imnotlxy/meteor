@@ -27,6 +27,7 @@ mod drafts;
 mod echo;
 mod events;
 mod limits;
+mod machine_messages;
 mod pipeline;
 mod queue;
 mod request;
@@ -37,6 +38,8 @@ pub use attachments::follow_uploads;
 pub use content::{OutgoingText, PollDraft};
 pub use drafts::draft_wording;
 pub use echo::{LocalEcho, SendUpdate, apply_to_aggregator};
+pub use limits::RoomGates;
+pub use machine_messages::MachineMessages;
 pub use pipeline::{MediaUploader, NoUploader, RoomMessages, UploadError};
 pub use queue::{SendOutcome, SendQueue};
 pub use request::{SendFailure, unsent_attachment};
@@ -46,6 +49,8 @@ pub use runner::run;
 mod crash_tests;
 #[cfg(test)]
 mod live_tests;
+#[cfg(test)]
+mod machine_tests;
 #[cfg(test)]
 mod queue_tests;
 #[cfg(test)]

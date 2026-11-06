@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     crypto::{
-        OutgoingHost, Round,
+        Round,
         test_server::{ALICE, BOB, RoomEvent, TestDevice},
     },
     ops::{NewRoom, create_room},
@@ -97,6 +97,17 @@ impl Chat {
         state.members.insert(ROOM.to_owned(), members);
     }
 
+    /// What a sync brought along, for those who ask the server.
+    pub(super) fn encrypted_on_the_server(&self) {
+        let key = (
+            ROOM.to_owned(),
+            "m.room.encryption".to_owned(),
+            String::new(),
+        );
+        let content = json!({ "algorithm": "m.megolm.v1.aes-sha2" });
+        self.app.server.state().room_state.insert(key, content);
+    }
+
     pub(super) async fn bob(&self) -> TestDevice {
         let bob = TestDevice::new(&self.app.server, BOB, "BOB").await;
         let sent = bob.outgoing.send_pending().await;
@@ -135,7 +146,7 @@ impl Chat {
         }
     }
 
-    fn session_of(&self, event_id: &OwnedEventId) -> String {
+    pub(super) fn session_of(&self, event_id: &OwnedEventId) -> String {
         let event = self.event(event_id);
         assert_eq!(event.event_type, "m.room.encrypted");
         let id = event.content["session_id"].as_str();
@@ -612,6 +623,7 @@ async fn an_edit_a_reaction_and_a_deletion_reach_their_event() {
 async fn an_event_for_the_machine_goes_out_under_its_transaction_id() {
     let chat = Chat::in_room("send-machine", true).await;
     let _bob = chat.bob().await;
+    chat.encrypted_on_the_server();
     let content = RoomMessageEventContent::text_plain("verification");
     let request = RoomMessageRequest {
         room_id: room().to_owned(),
@@ -619,7 +631,11 @@ async fn an_event_for_the_machine_goes_out_under_its_transaction_id() {
         content: Box::new(AnyMessageLikeEventContent::RoomMessage(content)),
     };
 
-    let sent = chat.messages.send_room_message(&request).await;
+    let security = &chat.session.security;
+    let sent = security
+        .room_events
+        .send_request(security.outgoing(), &request)
+        .await;
 
     assert!(sent.is_ok(), "{sent:?}");
     let events = chat.events();

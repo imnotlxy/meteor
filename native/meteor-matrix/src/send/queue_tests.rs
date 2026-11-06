@@ -40,7 +40,13 @@ impl Fixture {
         let user = owned_user_id!("@alice:localhost");
         let rules = Arc::new(RoomRules::new(true, |_| None));
         let rooms = must(RoomsModel::open(store.clone(), user.clone(), rules).await);
-        let queue = SendQueue::new(store.clone(), Arc::new(rooms), user, Arc::new(NoUploader));
+        let queue = SendQueue::new(
+            store.clone(),
+            Arc::new(rooms),
+            user,
+            Arc::new(NoUploader),
+            Arc::default(),
+        );
         Self { queue, store, dir }
     }
 

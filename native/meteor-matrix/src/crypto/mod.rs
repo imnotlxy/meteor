@@ -33,6 +33,7 @@ pub use driver::{CryptoDriver, CryptoError, CryptoGuard, Holder};
 pub use outgoing::{OutgoingHost, OutgoingRequests};
 pub use recovery::RecoveryState;
 pub use refresh_lock::LeaseRefreshLock;
+pub use room_messages::RoomEvents;
 pub use security::{IdentitiesChanged, Security};
 pub use security_error::SecurityError;
 pub use sync::{E2eeChanges, E2eeHost, E2eeSync, Round, SyncEnd, earliest_of, sync_failure};

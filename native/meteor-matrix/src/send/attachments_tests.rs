@@ -3,7 +3,7 @@
 
 use super::super::{
     RoomMessages, SendOutcome, SendUpdate,
-    queue::UPDATE_BACKLOG,
+    queue::{UPDATE_BACKLOG, settled_outcome},
     request::{QueuedRequest, unsent_attachment},
     send_tests::{Chat, ROOM, forbidden, read_as, room, target, text},
 };
@@ -84,8 +84,22 @@ async fn queued(chat: &Chat, file: FileAttachment) -> OwnedTransactionId {
     }
 }
 
+/// A row can settle before this gets to listen, and nothing tells of that a
+/// second time, so what the row says goes first.
 async fn until_settled(session: &Session, transaction: &TransactionId) -> SendOutcome {
     let mut updates = session.send.subscribe();
+    let read = transaction.to_owned();
+    let row = session.store.read(move |tx| tx.queued_send(&read)).await;
+    let row = match row {
+        Ok(Some(row)) => row,
+        Ok(None) => return SendOutcome::Gone,
+        Err(error) => panic!("{error}"),
+    };
+    match settled_outcome(&row) {
+        Ok(Some(outcome)) => return outcome,
+        Ok(None) => {}
+        Err(error) => panic!("{error}"),
+    }
     match session.send.outcome(&mut updates, transaction).await {
         Ok(outcome) => outcome,
         Err(error) => panic!("{error}"),

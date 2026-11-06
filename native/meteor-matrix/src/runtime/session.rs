@@ -7,7 +7,7 @@ use crate::crypto::{CryptoDriver, CryptoError, Holder, Security};
 use crate::media::Media;
 use crate::ops::{AccountOps, DirectChatLocks};
 use crate::rooms::{RoomRules, RoomsModel};
-use crate::send::{SendQueue, draft_wording};
+use crate::send::{MachineMessages, RoomGates, SendQueue, draft_wording};
 use matrix_sdk_crypto::store::CryptoStoreError;
 use meteor_dto::{ErrorCode, HubError};
 use meteor_net::{Net, ProcessRole, SessionStore, StoredSession};
@@ -60,11 +60,17 @@ impl Session {
             crypto.close().await;
         }
         let (net, store, rooms) = opened?;
+        let gates = Arc::<RoomGates>::default();
         let security = Security::new(
             crypto.clone(),
             net.clone(),
             store.clone(),
             account.tasks().clone(),
+            Arc::new(MachineMessages::new(
+                net.clone(),
+                store.clone(),
+                gates.clone(),
+            )),
         );
         let media = Media::open(
             account,
@@ -78,6 +84,7 @@ impl Session {
             rooms.clone(),
             user_id,
             Arc::new(media.clone()),
+            gates,
         );
         Ok(Self {
             net,

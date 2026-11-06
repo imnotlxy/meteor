@@ -15,7 +15,13 @@ use ruma::api::{
         StandardErrorBody, UnknownTokenErrorData,
     },
 };
-use std::{error::Error, fmt, io, sync::Arc, time::Duration};
+use std::{
+    error::Error,
+    fmt, io,
+    net::{Ipv4Addr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
 
 const MISLEADING_TEXTS: [&str; 7] = [
     "M_UNKNOWN_TOKEN",
@@ -112,16 +118,7 @@ fn only_what_a_second_try_can_fix_is_transient() {
     ));
 }
 
-async fn reqwest_error(timeout: bool) -> reqwest::Error {
-    let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else {
-        panic!("failed to bind a local listener");
-    };
-    let Ok(address) = listener.local_addr() else {
-        panic!("listener has no address");
-    };
-    if !timeout {
-        drop(listener);
-    }
+async fn failed_request_to(address: SocketAddr) -> reqwest::Error {
     let Err(error) = reqwest::Client::new()
         .get(format!("http://{address}/"))
         .timeout(Duration::from_millis(50))
@@ -133,13 +130,41 @@ async fn reqwest_error(timeout: bool) -> reqwest::Error {
     error
 }
 
+/// A listener that takes the connection and never answers.
+async fn timed_out_request() -> reqwest::Error {
+    let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else {
+        panic!("failed to bind a local listener");
+    };
+    let Ok(address) = listener.local_addr() else {
+        panic!("listener has no address");
+    };
+    failed_request_to(address).await
+}
+
+/// The port stays bound without being listened on: given back, it could go to
+/// a server of a test running next to this, or to this very connection, which
+/// the kernel may give the port it is going to.
+async fn refused_request() -> reqwest::Error {
+    let bound = tokio::net::TcpSocket::new_v4().and_then(|socket| {
+        socket.bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?;
+        Ok(socket)
+    });
+    let Ok(socket) = bound else {
+        panic!("failed to bind a local port");
+    };
+    let Ok(address) = socket.local_addr() else {
+        panic!("the socket has no address");
+    };
+    failed_request_to(address).await
+}
+
 #[tokio::test]
 async fn transport_failures_are_told_apart_through_every_wrapper() {
-    let timeout = NetError::from(reqwest_error(true).await);
+    let timeout = NetError::from(timed_out_request().await);
     assert_eq!(timeout.code(), ErrorCode::Timeout);
     assert!(timeout.is_transient());
 
-    let refused = NetError::from(reqwest_error(false).await);
+    let refused = NetError::from(refused_request().await);
     assert_eq!(refused.code(), ErrorCode::Network);
 
     let metadata = NetError::OAuth(OAuthError::Metadata(Box::new(refused.clone())));
@@ -148,7 +173,7 @@ async fn transport_failures_are_told_apart_through_every_wrapper() {
     let refresh = NetError::Refresh(RefreshError::Failed(Box::new(timeout)));
     assert_eq!(refresh.code(), ErrorCode::Timeout);
 
-    let exchange = OAuthTokenError::Transport(match reqwest_error(false).await.into() {
+    let exchange = OAuthTokenError::Transport(match refused_request().await.into() {
         NetError::Transport(error) => error,
         other => panic!("{other:?}"),
     });
