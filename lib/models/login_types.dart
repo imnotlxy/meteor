@@ -6,6 +6,9 @@ class LoginTypes {
   final bool supportsPassword;
   final bool supportsSso;
 
+  /// Whether SSO goes through OAuth 2.0 rather than `m.login.sso`.
+  final bool supportsOauth;
+
   /// When true, OAuth 2.0 aware clients must only offer the SSO flow and
   /// suppress the password form even if the server also supports it.
   final bool ssoOauthAwarePreferred;
@@ -15,6 +18,7 @@ class LoginTypes {
     required this.homeserverUrl,
     required this.supportsPassword,
     required this.supportsSso,
+    required this.supportsOauth,
     required this.ssoOauthAwarePreferred,
     required this.ssoIdentityProviders,
   });
@@ -24,6 +28,7 @@ class LoginTypes {
       homeserverUrl: json.string('homeserverUrl'),
       supportsPassword: json.boolean('supportsPassword'),
       supportsSso: json.boolean('supportsSso'),
+      supportsOauth: json.boolean('supportsOauth'),
       ssoOauthAwarePreferred: json.boolean('ssoOauthAwarePreferred'),
       ssoIdentityProviders: json.list(
         'ssoIdentityProviders',
@@ -37,17 +42,21 @@ class SsoIdentityProvider {
   final String id;
   final String name;
 
-  const SsoIdentityProvider({required this.id, required this.name});
+  /// An `mxc://` URI, for [Hub.ssoProviderIcon].
+  final String? icon;
+
+  const SsoIdentityProvider({required this.id, required this.name, this.icon});
 
   factory SsoIdentityProvider.fromJson(JsonMap json) {
     return SsoIdentityProvider(
       id: json.string('id'),
       name: json.string('name'),
+      icon: json.stringOrNull('icon'),
     );
   }
 }
 
-/// Where a browser login started with `oauth_login` goes.
+/// Where a browser login started with `oauth_login` or `sso_login` goes.
 class BrowserLoginUrl {
   /// Names this login to [Hub.oauthAbortLogin] and [Hub.oauthRedirect], and in
   /// the `login_completed` event that ends it.
@@ -76,12 +85,14 @@ class BrowserLoginUrl {
 /// What the browser shows once a login came back to the app, in the app's
 /// language.
 class BrowserLoginPage {
+  final String finishingTitle;
   final String successTitle;
   final String successMessage;
   final String failureTitle;
   final String failureMessage;
 
   const BrowserLoginPage({
+    required this.finishingTitle,
     required this.successTitle,
     required this.successMessage,
     required this.failureTitle,
@@ -89,6 +100,7 @@ class BrowserLoginPage {
   });
 
   JsonMap toJson() => {
+    'finishingTitle': finishingTitle,
     'successTitle': successTitle,
     'successMessage': successMessage,
     'failureTitle': failureTitle,

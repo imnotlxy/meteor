@@ -2043,6 +2043,12 @@
   "loginWaitingForBrowser": "Waiting for browser…",
   "loginFinishing": "Finishing sign-in…",
   "loginContinueWithSso": "Continue with Single Sign-On",
+  "loginContinueWithProvider": "Continue with {provider}",
+  "@loginContinueWithProvider": {
+    "placeholders": {
+      "provider": { "type": "String" }
+    }
+  },
   "loginCompleteInBrowser": "Complete the login in your browser, then return to Meteor.",
   "notificationNewMessage": "New message",
   "@notificationNewMessage": {

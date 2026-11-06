@@ -76,6 +76,22 @@ pub(super) fn dispatch<'a>(
                     .await?;
             CommandOutput::json(&url)
         }),
+        "sso_login" => Box::pin(async move {
+            let a: SsoLoginArgs = parse(args)?;
+            let url = client::sso_login(
+                a.server_name_or_url,
+                a.idp_id,
+                a.expected_user_id,
+                a.callback_page,
+            )
+            .await?;
+            CommandOutput::json(&url)
+        }),
+        "sso_provider_icon" => Box::pin(async move {
+            let a: SsoProviderIconArgs = parse(args)?;
+            let icon = client::sso_provider_icon(a.homeserver_url, a.mxc_uri).await;
+            Ok(CommandOutput::bytes(icon.unwrap_or_default()))
+        }),
         "oauth_abort_login" => Box::pin(async move {
             let a: BrowserLoginAttemptArgs = parse(args)?;
             client::oauth_abort_login(a.attempt).await;
@@ -1246,6 +1262,22 @@ struct OAuthLoginArgs {
     server_name_or_url: String,
     expected_user_id: Option<String>,
     callback_page: BrowserLoginPage,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SsoLoginArgs {
+    server_name_or_url: String,
+    idp_id: Option<String>,
+    expected_user_id: Option<String>,
+    callback_page: BrowserLoginPage,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SsoProviderIconArgs {
+    homeserver_url: String,
+    mxc_uri: String,
 }
 
 #[derive(Deserialize)]

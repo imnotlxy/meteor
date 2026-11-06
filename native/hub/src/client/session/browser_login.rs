@@ -1,4 +1,5 @@
-//! Logins that finish in a browser. An attempt waits in the registry as a
+//! Logins that finish in a browser, through OAuth 2.0 or, on servers without
+//! it, the older `m.login.sso` redirect. An attempt waits in the registry as a
 //! [`PendingBrowserLogin`] until the browser comes back, on desktop through
 //! the loopback server of [`login_callback`] and on mobile through the webview
 //! that intercepts the redirect. Each attempt has an ID: Dart aborts or
@@ -15,22 +16,24 @@ use super::{
     AccountDir, MAIN_PROCESS_LOCK_HOLDER, SESSION_SWITCH, app_data_dir, check_issuing_session,
     device_display_name, ensure_data_path_at, ensure_sliding_sync_supported,
     finish_layout_migration, install_session_persistence_at, layout, main_app_client_builder,
-    remove_stored_session_at, start_new_account,
+    password_login_client_builder, remove_stored_session_at, start_new_account,
+    start_password_account,
 };
 use crate::client::session::{
     login_callback,
-    registry::{self, PendingBrowserLogin, inheriting_session},
+    registry::{self, BrowserLoginFlow, PendingBrowserLogin, inheriting_session},
 };
 use crate::dto::{BrowserLoginPage, BrowserLoginUrl, LoginResponse};
-use crate::error::{ErrorCode, HubError, HubResult};
+use crate::error::{ErrorCode, HubError, HubResult, categorize_login};
 use crate::ffi::events;
 use matrix_sdk::{
     Client,
     authentication::oauth::{
-        ClientRegistrationData,
+        ClientRegistrationData, CsrfToken,
         registration::{ApplicationType, ClientMetadata, Localized, OAuthGrantType},
     },
-    ruma::serde::Raw,
+    reqwest,
+    ruma::{OwnedMxcUri, serde::Raw},
 };
 use std::sync::Arc;
 use tokio::net::TcpListener;
@@ -45,15 +48,39 @@ pub async fn oauth_login(
     page: BrowserLoginPage,
 ) -> HubResult<BrowserLoginUrl> {
     let _switch = SESSION_SWITCH.lock().await;
-    check_issuing_session()?;
-    finish_layout_migration().await?;
-    discard_pending_browser_login().await;
-    let dir = layout::new_login_dir(&app_data_dir());
+    let dir = new_login_dir().await?;
     let started = start_oauth_login(server_name_or_url, &dir, expected_user_id, page).await;
     if started.is_err() {
         remove_stored_session_at(dir.path().to_path_buf()).await;
     }
     started
+}
+
+/// Starts a login through a server's `m.login.sso` redirect, at identity
+/// provider `idp_id` if the server offers a choice. Otherwise it goes like
+/// [`oauth_login`].
+pub async fn sso_login(
+    server_name_or_url: String,
+    idp_id: Option<String>,
+    expected_user_id: Option<String>,
+    page: BrowserLoginPage,
+) -> HubResult<BrowserLoginUrl> {
+    let _switch = SESSION_SWITCH.lock().await;
+    let dir = new_login_dir().await?;
+    let started = start_sso_login(server_name_or_url, idp_id, &dir, expected_user_id, page).await;
+    if started.is_err() {
+        remove_stored_session_at(dir.path().to_path_buf()).await;
+    }
+    started
+}
+
+/// Where a new attempt signs in to, once it took the place of the one before.
+/// The caller holds [`SESSION_SWITCH`].
+async fn new_login_dir() -> HubResult<AccountDir> {
+    check_issuing_session()?;
+    finish_layout_migration().await?;
+    discard_pending_browser_login().await;
+    Ok(layout::new_login_dir(&app_data_dir()))
 }
 
 async fn start_oauth_login(
@@ -87,33 +114,100 @@ async fn start_oauth_login(
         .await
         .map_err(|e| HubError::sdk("Failed to start OAuth login", &e))?;
 
-    let cancel = CancellationToken::new();
-    let attempt = registry::next_browser_login_id();
-    let state = auth_data.state;
-    if let Some(listener) = listener {
-        spawn_callback_server(
-            attempt,
-            listener,
-            redirect_uri.clone(),
-            state.secret().clone(),
-            page,
-            cancel.clone(),
-        );
-    }
-    registry::set_pending_browser_login(PendingBrowserLogin {
-        id: attempt,
+    let pending = PendingBrowserLogin {
+        id: registry::next_browser_login_id(),
+        flow: BrowserLoginFlow::OAuth,
+        client,
+        dir: dir.path().to_path_buf(),
+        expected_user_id,
+        state: auth_data.state,
+        cancel: CancellationToken::new(),
+    };
+    Ok(wait_for_browser(
+        pending,
+        listener,
+        redirect_uri,
+        page,
+        auth_data.url.to_string(),
+    ))
+}
+
+async fn start_sso_login(
+    server_name_or_url: String,
+    idp_id: Option<String>,
+    dir: &AccountDir,
+    expected_user_id: Option<String>,
+    page: BrowserLoginPage,
+) -> HubResult<BrowserLoginUrl> {
+    let data_path =
+        ensure_data_path_at(dir.path()).map_err(|e| HubError::new(ErrorCode::Unknown, e))?;
+    // Like a password login, this one must not end up with a refresh token.
+    let client = password_login_client_builder(&data_path)
+        .server_name_or_homeserver_url(&server_name_or_url)
+        .build()
+        .await
+        .map(Arc::new)
+        .map_err(|e| HubError::sdk("Failed to build client", &e))?;
+    ensure_sliding_sync_supported(&client).await?;
+
+    let (redirect_uri, listener) = bind_redirect().await?;
+    // The server keeps the query of the URL it redirects to, and `m.login.sso`
+    // has no state of its own to tell this attempt's redirect by.
+    let state = CsrfToken::new_random();
+    let mut return_url = redirect_uri.clone();
+    return_url
+        .query_pairs_mut()
+        .append_pair("state", state.secret());
+    let auth_url = client
+        .matrix_auth()
+        .get_sso_login_url(return_url.as_str(), idp_id.as_deref())
+        .await
+        .map_err(|e| HubError::sdk("Failed to start SSO login", &e))?;
+
+    let pending = PendingBrowserLogin {
+        id: registry::next_browser_login_id(),
+        flow: BrowserLoginFlow::LegacySso,
         client,
         dir: dir.path().to_path_buf(),
         expected_user_id,
         state,
-        cancel,
-    });
+        cancel: CancellationToken::new(),
+    };
+    Ok(wait_for_browser(
+        pending,
+        listener,
+        redirect_uri,
+        page,
+        auth_url,
+    ))
+}
 
-    Ok(BrowserLoginUrl {
+/// Makes `pending` the attempt waiting for the browser.
+fn wait_for_browser(
+    pending: PendingBrowserLogin,
+    listener: Option<TcpListener>,
+    redirect_uri: url::Url,
+    page: BrowserLoginPage,
+    auth_url: String,
+) -> BrowserLoginUrl {
+    let attempt = pending.id;
+    let webview_redirect = IS_MOBILE.then(|| redirect_uri.to_string());
+    if let Some(listener) = listener {
+        spawn_callback_server(
+            attempt,
+            listener,
+            redirect_uri,
+            pending.state.secret().clone(),
+            page,
+            pending.cancel.clone(),
+        );
+    }
+    registry::set_pending_browser_login(pending);
+    BrowserLoginUrl {
         attempt,
-        auth_url: auth_data.url.to_string(),
-        redirect_uri: webview_redirect(&redirect_uri),
-    })
+        auth_url,
+        redirect_uri: webview_redirect,
+    }
 }
 
 const IS_MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
@@ -132,11 +226,6 @@ async fn bind_redirect() -> HubResult<(url::Url, Option<TcpListener>)> {
     let uri = url::Url::parse(&format!("http://127.0.0.1:{port}/callback"))
         .map_err(|e| HubError::sdk("Failed to parse redirect URI", &e))?;
     Ok((uri, (!IS_MOBILE).then_some(listener)))
-}
-
-/// What the in-app webview has to intercept, which only mobile has.
-fn webview_redirect(redirect_uri: &url::Url) -> Option<String> {
-    IS_MOBILE.then(|| redirect_uri.to_string())
 }
 
 fn client_registration(redirect_uri: &url::Url) -> HubResult<ClientRegistrationData> {
@@ -166,7 +255,9 @@ fn client_registration(redirect_uri: &url::Url) -> HubResult<ClientRegistrationD
 }
 
 /// Not one of the session's tasks: completing the login ends that session,
-/// which waits for all of those.
+/// which waits for all of those. The completion is a task of its own, as the
+/// server may stop before it has ended. The next attempt releases the port if
+/// the browser never asked how this one went.
 fn spawn_callback_server(
     attempt: u64,
     listener: TcpListener,
@@ -175,11 +266,16 @@ fn spawn_callback_server(
     page: BrowserLoginPage,
     cancel: CancellationToken,
 ) {
+    let release = CancellationToken::new();
+    registry::replace_callback_server_release(release.clone());
     tokio::spawn(inheriting_session(async move {
-        let served = login_callback::serve(listener, redirect_uri, state, page, cancel, |url| {
-            complete_browser_login(attempt, url)
-        })
-        .await;
+        let finish = |url| {
+            let completing = tokio::spawn(inheriting_session(complete_browser_login(attempt, url)));
+            async move { completing.await.ok().flatten() }
+        };
+        let served =
+            login_callback::serve(listener, redirect_uri, state, page, cancel, release, finish)
+                .await;
         if let Err(error) = served {
             fail_browser_login(
                 attempt,
@@ -247,25 +343,47 @@ async fn begin_redeeming(attempt: u64, url: &url::Url) -> Option<HubResult<Pendi
 }
 
 async fn redeem(pending: &PendingBrowserLogin, url: url::Url) -> HubResult<()> {
-    pending
-        .client
-        .oauth()
-        .finish_login(url.into())
-        .await
-        .map_err(|e| HubError::sdk("OAuth login failed", &e))?;
-    name_oauth_device(&pending.client).await;
-    Ok(())
+    match pending.flow {
+        BrowserLoginFlow::OAuth => {
+            pending
+                .client
+                .oauth()
+                .finish_login(url.into())
+                .await
+                .map_err(|e| HubError::sdk("OAuth login failed", &e))?;
+            name_oauth_device(&pending.client).await;
+            Ok(())
+        }
+        BrowserLoginFlow::LegacySso => pending
+            .client
+            .matrix_auth()
+            .login_with_sso_callback(url.into())
+            .map_err(|_| invalid_redirect())?
+            .initial_device_display_name(&device_display_name())
+            .send()
+            .await
+            .map(|_| ())
+            .map_err(|e| refused_sso_login(&e)),
+    }
 }
 
 /// The caller holds [`SESSION_SWITCH`].
 async fn install_redeemed_login(pending: PendingBrowserLogin) -> HubResult<()> {
     let PendingBrowserLogin {
+        flow,
         client,
         dir,
         expected_user_id,
         ..
     } = pending;
-    start_new_account(client, AccountDir::at(dir), expected_user_id).await
+    match flow {
+        BrowserLoginFlow::OAuth => {
+            start_new_account(client, AccountDir::at(dir), expected_user_id).await
+        }
+        BrowserLoginFlow::LegacySso => {
+            start_password_account(client, AccountDir::at(dir), expected_user_id).await
+        }
+    }
 }
 
 /// Ends a login nobody wants any more, which leaves no session behind on the
@@ -276,6 +394,18 @@ async fn drop_redeemed_login(pending: PendingBrowserLogin, has_session: bool) {
     }
     let _switch = SESSION_SWITCH.lock().await;
     discard_unfinished_login(pending).await;
+}
+
+/// No password went into this login, so a refusal is no matter of a wrong one.
+fn refused_sso_login(error: &matrix_sdk::Error) -> HubError {
+    let code = match categorize_login(error) {
+        ErrorCode::IncorrectPassword => ErrorCode::Forbidden,
+        code => code,
+    };
+    HubError {
+        code,
+        ..HubError::sdk("SSO login failed", error)
+    }
 }
 
 /// OAuth has no initial device name; the authorization server names the
@@ -362,4 +492,36 @@ async fn discard_unfinished_login(pending: PendingBrowserLogin) {
     cancel.cancel();
     drop(client);
     remove_stored_session_at(dir).await;
+}
+
+const MAX_PROVIDER_ICON_BYTES: usize = 1 << 20;
+
+/// The icon of an identity provider. There is no account to fetch it with yet,
+/// so this goes through the unauthenticated media API, which not every server
+/// still answers. `None` when there is nothing to show.
+pub async fn sso_provider_icon(homeserver_url: String, mxc_uri: String) -> Option<Vec<u8>> {
+    let (server, media_id) = OwnedMxcUri::from(mxc_uri)
+        .parts()
+        .ok()
+        .map(|(server, id)| (server.to_string(), id.to_owned()))?;
+    let mut url = url::Url::parse(&homeserver_url).ok()?;
+    url.path_segments_mut()
+        .ok()?
+        .pop_if_empty()
+        .extend(["_matrix", "media", "v3", "download", &server, &media_id]);
+    let mut response = reqwest::get(url).await.ok()?.error_for_status().ok()?;
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_PROVIDER_ICON_BYTES as u64)
+    {
+        return None;
+    }
+    let mut icon = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if icon.len() + chunk.len() > MAX_PROVIDER_ICON_BYTES {
+            return None;
+        }
+        icon.extend_from_slice(&chunk);
+    }
+    Some(icon)
 }

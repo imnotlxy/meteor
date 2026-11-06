@@ -4,26 +4,33 @@
 
 use super::browser_login::{
     complete_browser_login, oauth_abort_login, oauth_complete_from_redirect, oauth_login,
+    sso_login, sso_provider_icon,
 };
-use super::{MAIN_SESSION_TESTS, configure_app_data_dir, login};
+use super::{MAIN_SESSION_TESTS, configure_app_data_dir, login, probe_login_types};
 use crate::client::session::registry;
 use crate::client::testing::{
-    homeserver::{Requests, Route, scripted_server_holding},
+    homeserver::{Requests, Route, plain_http_server, scripted_server_holding},
     scratch_dir,
 };
 use crate::dto::{BrowserLoginPage, BrowserLoginUrl};
 use crate::error::ErrorCode;
 use crate::ffi::events::posted_events_for_tests;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     path::Path,
     sync::{Arc, OnceLock},
     time::Duration,
 };
-use tokio::{net::TcpStream, sync::watch, task::JoinHandle};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::watch,
+    task::JoinHandle,
+};
 
 fn page() -> BrowserLoginPage {
     BrowserLoginPage {
+        finishing_title: "Almost there".to_owned(),
         success_title: "Signed in".to_owned(),
         success_message: "Close this tab".to_owned(),
         failure_title: "Not signed in".to_owned(),
@@ -359,4 +366,336 @@ async fn a_login_started_during_an_exchange_outlives_the_one_it_overtook() {
     assert_eq!(registry::pending_browser_login_id(), Some(next.attempt));
     assert_eq!(account_dirs(&app), 1);
     oauth_abort_login(next.attempt).await;
+}
+
+/// A server that only knows `m.login.sso`, whose `POST /login` answers with
+/// `login`.
+async fn legacy_sso_server(login: Route) -> (String, Requests) {
+    let (_, never_waited_on) = watch::channel(true);
+    legacy_sso_server_holding("", never_waited_on, login).await
+}
+
+async fn legacy_sso_server_holding(
+    held: &'static str,
+    released: watch::Receiver<bool>,
+    login: Route,
+) -> (String, Requests) {
+    let login = Arc::new(login);
+    scripted_server_holding(held, released, move |line, _| {
+        if line.contains("/_matrix/client/versions") {
+            return Route::ok(json!({
+                "versions": ["v1.11"],
+                "unstable_features": { "org.matrix.simplified_msc3575": true },
+            }));
+        }
+        if line.starts_with("GET") && line.contains("/login") {
+            return Route::ok(json!({ "flows": [{
+                "type": "m.login.sso",
+                "identity_providers": [
+                    { "id": "rocket", "name": "Rocket ID", "icon": "mxc://localhost/rocket" },
+                    { "id": "probe", "name": "Probe Pass" },
+                ],
+            }]}));
+        }
+        if line.starts_with("POST") && line.contains("/login") {
+            return Route {
+                status: login.status,
+                body: login.body.clone(),
+                delay: login.delay,
+            };
+        }
+        if line.starts_with("POST") && line.contains("/logout") {
+            return Route::ok(json!({}));
+        }
+        Route {
+            status: "404 Not Found",
+            body: json!({ "errcode": "M_UNRECOGNIZED", "error": "not here" }).to_string(),
+            delay: Duration::ZERO,
+        }
+    })
+    .await
+}
+
+fn refusal(status: &'static str, errcode: &str) -> Route {
+    Route {
+        status,
+        body: json!({ "errcode": errcode, "error": "free text" }).to_string(),
+        delay: Duration::ZERO,
+    }
+}
+
+async fn started_sso_login(homeserver: &str) -> BrowserLoginUrl {
+    match sso_login(
+        homeserver.to_owned(),
+        Some("rocket".to_owned()),
+        None,
+        page(),
+    )
+    .await
+    {
+        Ok(url) => url,
+        Err(error) => panic!("starting the login failed: {error:?}"),
+    }
+}
+
+/// Where the server sends the browser back to: the URL the login asked for
+/// with `query` added.
+fn sso_redirect_of(login: &BrowserLoginUrl, query: &str) -> url::Url {
+    let auth_url = match url::Url::parse(&login.auth_url) {
+        Ok(url) => url,
+        Err(error) => panic!("{error}"),
+    };
+    match url::Url::parse(&format!(
+        "{}&{query}",
+        query_value(&auth_url, "redirectUrl")
+    )) {
+        Ok(url) => url,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+fn token_login(requests: &Requests) -> Option<Value> {
+    requests
+        .json_bodies("/login")
+        .into_iter()
+        .find(|body| body["type"] == "m.login.token")
+}
+
+#[tokio::test]
+async fn the_probe_tells_a_server_with_only_legacy_sso_from_one_with_oauth() {
+    let (legacy, _) = legacy_sso_server(Route::ok(json!({}))).await;
+
+    let probed = probe_login_types(legacy).await;
+
+    assert!(probed.supports_sso);
+    assert!(!probed.supports_oauth);
+    let providers: Vec<_> = probed
+        .sso_identity_providers
+        .iter()
+        .map(|provider| (provider.id.as_str(), provider.icon.as_deref()))
+        .collect();
+    assert_eq!(
+        providers,
+        [("rocket", Some("mxc://localhost/rocket")), ("probe", None)]
+    );
+}
+
+#[tokio::test]
+async fn a_legacy_login_goes_to_the_chosen_provider_and_comes_back_with_a_state() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let app = scratch_dir("sso-url");
+    configure_app_data_dir(app.to_string_lossy().into_owned()).await;
+    let (homeserver, _) = legacy_sso_server(Route::ok(json!({}))).await;
+
+    let login = started_sso_login(&homeserver).await;
+
+    let auth_url = match url::Url::parse(&login.auth_url) {
+        Ok(url) => url,
+        Err(error) => panic!("{error}"),
+    };
+    assert!(
+        auth_url.path().ends_with("/login/sso/redirect/rocket"),
+        "{auth_url}"
+    );
+    let back = sso_redirect_of(&login, "loginToken=token");
+    assert_eq!(back.path(), "/callback");
+    assert!(!query_value(&back, "state").is_empty());
+    assert!(can_connect(&back).await);
+    oauth_abort_login(login.attempt).await;
+}
+
+#[tokio::test]
+async fn a_legacy_redirect_without_a_token_sends_nothing_to_the_server() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let app = scratch_dir("sso-no-token");
+    configure_app_data_dir(app.to_string_lossy().into_owned()).await;
+    let (homeserver, requests) = legacy_sso_server(Route::ok(json!({}))).await;
+    let login = started_sso_login(&homeserver).await;
+
+    let redirect = sso_redirect_of(&login, "nothing=here");
+    let outcome = complete_browser_login(login.attempt, redirect).await;
+
+    assert_eq!(
+        outcome.and_then(Result::err).map(|error| error.code),
+        Some(ErrorCode::Invalid)
+    );
+    assert_eq!(token_login(&requests), None);
+    assert_eq!(account_dirs(&app), 0);
+}
+
+#[tokio::test]
+async fn a_legacy_token_of_a_foreign_state_is_not_spent() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let app = scratch_dir("sso-foreign-state");
+    configure_app_data_dir(app.to_string_lossy().into_owned()).await;
+    let (homeserver, requests) = legacy_sso_server(Route::ok(json!({}))).await;
+    let login = started_sso_login(&homeserver).await;
+    let foreign = match url::Url::parse("http://127.0.0.1:1/callback?state=other&loginToken=token")
+    {
+        Ok(url) => url,
+        Err(error) => panic!("{error}"),
+    };
+
+    let outcome = complete_browser_login(login.attempt, foreign).await;
+
+    assert!(matches!(outcome, Some(Err(_))), "{outcome:?}");
+    assert_eq!(token_login(&requests), None);
+}
+
+#[tokio::test]
+async fn a_refused_legacy_token_is_told_apart_and_no_matter_of_a_password() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let app = scratch_dir("sso-refused");
+    configure_app_data_dir(app.to_string_lossy().into_owned()).await;
+    for (errcode, expected) in [
+        ("M_FORBIDDEN", ErrorCode::Forbidden),
+        ("M_USER_DEACTIVATED", ErrorCode::UserDeactivated),
+    ] {
+        let (homeserver, requests) = legacy_sso_server(refusal("403 Forbidden", errcode)).await;
+        let login = started_sso_login(&homeserver).await;
+
+        let redirect = sso_redirect_of(&login, "loginToken=token");
+        let outcome = complete_browser_login(login.attempt, redirect).await;
+
+        assert_eq!(
+            outcome.and_then(Result::err).map(|error| error.code),
+            Some(expected),
+            "{errcode}"
+        );
+        let Some(sent) = token_login(&requests) else {
+            panic!("no token login reached the server");
+        };
+        assert_eq!(sent["token"], "token");
+        assert_eq!(sent.get("refresh_token"), None);
+        assert_eq!(account_dirs(&app), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_legacy_login_refuses_a_refresh_token_like_a_password_login() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let app = scratch_dir("sso-refresh-token");
+    configure_app_data_dir(app.to_string_lossy().into_owned()).await;
+    let (homeserver, requests) = legacy_sso_server(Route::ok(json!({
+        "user_id": "@me:localhost",
+        "access_token": "access",
+        "device_id": "DEVICE",
+        "refresh_token": "unasked-for",
+    })))
+    .await;
+    let login = started_sso_login(&homeserver).await;
+
+    let redirect = sso_redirect_of(&login, "loginToken=token");
+    let outcome = complete_browser_login(login.attempt, redirect).await;
+
+    assert_eq!(
+        outcome.and_then(Result::err).map(|error| error.code),
+        Some(ErrorCode::RefreshTokensRequired)
+    );
+    assert!(requests.has("/logout"));
+    assert_eq!(account_dirs(&app), 0);
+}
+
+#[tokio::test]
+async fn a_provider_icon_comes_from_the_unauthenticated_media_api() {
+    let server = plain_http_server(|line| {
+        if line.contains("/_matrix/media/v3/download/localhost/rocket") {
+            ("200 OK", "icon".to_owned())
+        } else {
+            ("404 Not Found", String::new())
+        }
+    })
+    .await;
+
+    let found = sso_provider_icon(server.clone(), "mxc://localhost/rocket".to_owned()).await;
+    let missing = sso_provider_icon(server.clone(), "mxc://localhost/other".to_owned()).await;
+    let no_mxc = sso_provider_icon(server, "https://example.org/icon".to_owned()).await;
+
+    assert_eq!(found, Some(b"icon".to_vec()));
+    assert_eq!(missing, None);
+    assert_eq!(no_mxc, None);
+}
+
+/// Sends `head` and then `body` for as long as anyone reads it, and with an
+/// empty `body` keeps the response open.
+async fn endless_response(head: &'static str, body: Vec<u8>) -> String {
+    let listener = match TcpListener::bind("127.0.0.1:0").await {
+        Ok(listener) => listener,
+        Err(error) => panic!("binding failed: {error}"),
+    };
+    let address = match listener.local_addr() {
+        Ok(address) => address,
+        Err(error) => panic!("no address: {error}"),
+    };
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let body = body.clone();
+            tokio::spawn(async move {
+                let mut request = [0; 2048];
+                let _ = stream.read(&mut request).await;
+                let _ = stream.write_all(head.as_bytes()).await;
+                while !body.is_empty() && stream.write_all(&body).await.is_ok() {}
+                // No body at all: left waiting by a client that reads on.
+                let _ = stream.read(&mut request).await;
+            });
+        }
+    });
+    format!("http://{address}/")
+}
+
+#[tokio::test]
+async fn a_provider_icon_without_a_length_is_dropped_as_soon_as_it_is_too_big() {
+    let server = endless_response(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n",
+        vec![0; 65536],
+    )
+    .await;
+
+    let icon = sso_provider_icon(server, "mxc://localhost/rocket".to_owned()).await;
+
+    assert_eq!(icon, None);
+}
+
+#[tokio::test]
+async fn a_provider_icon_with_too_big_a_length_is_not_read_at_all() {
+    let server = endless_response(
+        "HTTP/1.1 200 OK\r\nContent-Length: 1048577\r\nConnection: close\r\n\r\n",
+        Vec::new(),
+    )
+    .await;
+
+    let icon = sso_provider_icon(server, "mxc://localhost/rocket".to_owned()).await;
+
+    assert_eq!(icon, None);
+}
+
+#[tokio::test]
+async fn a_legacy_login_given_up_during_its_exchange_leaves_no_session_on_the_server() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let app = scratch_dir("legacy-abort-exchange");
+    configure_app_data_dir(app.to_string_lossy().into_owned()).await;
+    let (release, released) = watch::channel(false);
+    let signed_in = Route::ok(json!({
+        "user_id": "@me:localhost",
+        "access_token": "access",
+        "device_id": "DEVICE",
+    }));
+    let (homeserver, requests) =
+        legacy_sso_server_holding("POST /_matrix/client/v3/login", released, signed_in).await;
+    let login = started_sso_login(&homeserver).await;
+    let exchange = tokio::spawn(complete_browser_login(
+        login.attempt,
+        sso_redirect_of(&login, "loginToken=token"),
+    ));
+    while token_login(&requests).is_none() {
+        tokio::task::yield_now().await;
+    }
+    assert!(posted_events_for_tests("browser_login_finishing").contains(&json!(login.attempt)));
+
+    oauth_abort_login(login.attempt).await;
+    let _ = release.send(true);
+
+    assert!(outcome_of(exchange).await.is_none());
+    assert!(requests.has("/logout"));
+    assert_eq!(account_dirs(&app), 0);
 }

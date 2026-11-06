@@ -872,6 +872,7 @@
   "loginWaitingForBrowser": "正在等待浏览器…",
   "loginFinishing": "正在完成登录…",
   "loginContinueWithSso": "使用单点登录继续",
+  "loginContinueWithProvider": "使用 {provider} 继续",
   "loginCompleteInBrowser": "请在浏览器中完成登录，然后返回 Meteor。",
   "notificationNewMessage": "新消息",
   "notificationMentionBody": "@ {body}",

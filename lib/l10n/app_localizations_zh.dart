@@ -3224,6 +3224,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loginContinueWithSso => 'Continue with Single Sign-On';
 
   @override
+  String loginContinueWithProvider(String provider) {
+    return 'Continue with $provider';
+  }
+
+  @override
   String get loginCompleteInBrowser =>
       'Complete the login in your browser, then return to Meteor.';
 
@@ -8915,6 +8920,11 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get loginContinueWithSso => '使用单点登录继续';
+
+  @override
+  String loginContinueWithProvider(String provider) {
+    return '使用 $provider 继续';
+  }
 
   @override
   String get loginCompleteInBrowser => '请在浏览器中完成登录，然后返回 Meteor。';

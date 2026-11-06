@@ -38,9 +38,14 @@ class RecordedRequest {
   };
 }
 
-/// What the proxy answers in the homeserver's place: [json], or a redirect to
-/// [location].
-typedef StandInAnswer = ({int status, Object? json, Uri? location});
+/// What the proxy answers in the homeserver's place: [json], [bytes], or a
+/// redirect to [location].
+typedef StandInAnswer = ({
+  int status,
+  Object? json,
+  List<int>? bytes,
+  Uri? location,
+});
 
 /// Requests kept from reaching the homeserver, to look at the app while it
 /// waits for them.
@@ -164,8 +169,9 @@ class LoggingProxy {
   bool hidesOAuth = false;
 
   /// By path ending: answers to the app's requests for what no test
-  /// homeserver can be configured to offer.
-  final standIns = <String, StandInAnswer Function(Uri)>{};
+  /// homeserver can be configured to offer. A null answer lets the request
+  /// through.
+  final standIns = <String, StandInAnswer? Function(String method, Uri url)>{};
 
   Uri get url => Uri.parse('http://127.0.0.1:${_server.port}');
 
@@ -179,7 +185,9 @@ class LoggingProxy {
 
   StandInAnswer? _standInFor(HttpRequest request) {
     for (final MapEntry(key: ending, value: answer) in standIns.entries) {
-      if (request.uri.path.endsWith(ending)) return answer(request.uri);
+      if (request.uri.path.endsWith(ending)) {
+        return answer(request.method, request.uri);
+      }
     }
     return null;
   }
@@ -216,6 +224,9 @@ class LoggingProxy {
           request.response
             ..headers.contentType = ContentType.json
             ..write(jsonEncode(json));
+        }
+        if (standIn.bytes case final bytes?) {
+          request.response.add(bytes);
         }
         await request.response.close();
         return;

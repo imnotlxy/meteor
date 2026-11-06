@@ -5343,6 +5343,12 @@ abstract class AppLocalizations {
   /// **'Continue with Single Sign-On'**
   String get loginContinueWithSso;
 
+  /// No description provided for @loginContinueWithProvider.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue with {provider}'**
+  String loginContinueWithProvider(String provider);
+
   /// No description provided for @loginCompleteInBrowser.
   ///
   /// In en, this message translates to:

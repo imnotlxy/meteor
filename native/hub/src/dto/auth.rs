@@ -58,6 +58,8 @@ pub struct ProbeLoginTypesResponse {
     pub homeserver_url: String,
     pub supports_password: bool,
     pub supports_sso: bool,
+    /// Whether SSO goes through OAuth 2.0 rather than `m.login.sso`.
+    pub supports_oauth: bool,
     /// When true, OAuth 2.0 aware clients must only offer the SSO flow and
     /// suppress the password form even if the server also supports it.
     pub sso_oauth_aware_preferred: bool,
@@ -72,6 +74,8 @@ pub struct ProbeLoginTypesResponse {
 pub struct SsoIdentityProvider {
     pub id: String,
     pub name: String,
+    /// An `mxc://` URI, for `sso_provider_icon`.
+    pub icon: Option<String>,
 }
 
 /// Where a browser login goes.
@@ -91,6 +95,7 @@ pub struct BrowserLoginUrl {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserLoginPage {
+    pub finishing_title: String,
     pub success_title: String,
     pub success_message: String,
     pub failure_title: String,

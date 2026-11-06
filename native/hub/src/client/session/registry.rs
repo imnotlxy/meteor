@@ -179,12 +179,22 @@ impl<T: Send + Sync + 'static> SessionLocal<T> {
     }
 }
 
+/// How the browser's way back turns into a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BrowserLoginFlow {
+    /// Exchanges an authorization code with the OAuth 2.0 server.
+    OAuth,
+    /// `m.login.sso`: signs in with the `loginToken` of the redirect.
+    LegacySso,
+}
+
 /// A login waiting for the browser to come back. It is not a session
 /// yet: the client is only installed once the login completes.
 pub(crate) struct PendingBrowserLogin {
     /// What a browser redirect answers: a redirect of a login that has been
     /// replaced must leave the one that replaced it alone.
     pub(crate) id: u64,
+    pub(crate) flow: BrowserLoginFlow,
     pub(crate) client: Arc<Client>,
     /// The new account's directory, which only holds a session once the
     /// login completes.
@@ -202,6 +212,8 @@ struct Registry {
     /// `pending_login`. Giving it up here is what keeps it from being
     /// installed once the exchange ends.
     redeeming_login: Option<u64>,
+    /// Ends the loopback server of the last attempt, however far that got.
+    callback_server_release: Option<CancellationToken>,
 }
 
 /// A std lock rather than tokio's: it is only ever held to clone or swap an
@@ -211,6 +223,7 @@ static REGISTRY: LazyLock<RwLock<Registry>> = LazyLock::new(|| {
         current: Arc::new(Session::new(0, None, None)),
         pending_login: None,
         redeeming_login: None,
+        callback_server_release: None,
     })
 });
 
@@ -378,6 +391,17 @@ pub(crate) fn set_pending_browser_login(login: PendingBrowserLogin) {
         .write()
         .unwrap_or_else(PoisonError::into_inner)
         .pending_login = Some(login);
+}
+
+pub(crate) fn replace_callback_server_release(release: CancellationToken) {
+    let replaced = REGISTRY
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .callback_server_release
+        .replace(release);
+    if let Some(replaced) = replaced {
+        replaced.cancel();
+    }
 }
 
 pub(crate) fn set_redeeming_browser_login(id: u64) {

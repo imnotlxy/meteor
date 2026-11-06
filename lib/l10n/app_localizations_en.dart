@@ -3224,6 +3224,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginContinueWithSso => 'Continue with Single Sign-On';
 
   @override
+  String loginContinueWithProvider(String provider) {
+    return 'Continue with $provider';
+  }
+
+  @override
   String get loginCompleteInBrowser =>
       'Complete the login in your browser, then return to Meteor.';
 

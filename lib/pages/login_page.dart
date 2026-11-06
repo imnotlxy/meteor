@@ -347,6 +347,7 @@ class _LoginMethodsPage extends StatelessWidget {
                     if (showSso)
                       _SsoLoginSection(
                         serverNameOrUrl: probeResult.homeserverUrl,
+                        usesOAuth: probeResult.supportsOauth,
                         identityProviders: probeResult.ssoIdentityProviders,
                         signInAgainAs: signInAgainAs,
                       ),
@@ -603,17 +604,20 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
   }
 }
 
-/// Single sign-on login section. Uses the OAuth 2.0 flow which opens the
-/// server's web UI in the system browser. When the server advertises
-/// identity providers, their names are shown as a hint.
+/// Single sign-on login section, which opens the server's web UI in the
+/// system browser. With OAuth 2.0 the server's own page offers the identity
+/// providers, so their names are only a hint here. With `m.login.sso` the
+/// choice is made here, with a button for each.
 class _SsoLoginSection extends StatefulWidget {
   const _SsoLoginSection({
     required this.serverNameOrUrl,
+    required this.usesOAuth,
     required this.identityProviders,
     this.signInAgainAs,
   });
 
   final String serverNameOrUrl;
+  final bool usesOAuth;
   final List<SsoIdentityProvider> identityProviders;
   final String? signInAgainAs;
 
@@ -636,6 +640,9 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
 
   /// The attempt waiting for the browser.
   int? _attempt;
+
+  /// The provider of the attempt in progress, for its button to show it.
+  SsoIdentityProvider? _chosenProvider;
 
   @override
   void initState() {
@@ -747,7 +754,7 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
             style: Theme.of(context).textTheme.titleMedium
                 ?.copyWith(fontWeight: FontWeight.bold),
           ),
-          if (widget.identityProviders.isNotEmpty) ...[
+          if (widget.usesOAuth && widget.identityProviders.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
               widget.identityProviders
@@ -770,26 +777,29 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
             ),
             const SizedBox(height: 16),
           ],
-          FilledButton.tonalIcon(
-            onPressed: _isLoading ? null : _handleSsoLogin,
-            icon: _isLoading
-                ? SizedBox(
-                    height: 18,
-                    width: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  )
-                : const Icon(Icons.login),
-            label: Text(
-              _isLoading
-                  ? (_isFinishing
-                        ? l10n.loginFinishing
-                        : l10n.loginWaitingForBrowser)
-                  : l10n.loginContinueWithSso,
-            ),
-          ),
+          if (widget.usesOAuth || widget.identityProviders.isEmpty)
+            _SsoButton(
+              label: l10n.loginContinueWithSso,
+              icon: const Icon(Icons.login),
+              waitingLabel: _isLoading ? _waitingLabel(l10n) : null,
+              onPressed: _isLoading ? null : _handleSsoLogin,
+            )
+          else
+            for (final (index, provider)
+                in widget.identityProviders.indexed) ...[
+              if (index > 0) const SizedBox(height: 8),
+              _SsoButton(
+                label: l10n.loginContinueWithProvider(provider.name),
+                icon: _ProviderIcon(
+                  homeserverUrl: widget.serverNameOrUrl,
+                  mxcUri: provider.icon,
+                ),
+                waitingLabel: _isLoading && identical(provider, _chosenProvider)
+                    ? _waitingLabel(l10n)
+                    : null,
+                onPressed: _isLoading ? null : () => _handleSsoLogin(provider),
+              ),
+            ],
           if (_isLoading && !_isFinishing) ...[
             const SizedBox(height: 12),
             Text(
@@ -807,25 +817,38 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
     );
   }
 
-  Future<void> _handleSsoLogin() async {
+  String _waitingLabel(AppLocalizations l10n) =>
+      _isFinishing ? l10n.loginFinishing : l10n.loginWaitingForBrowser;
+
+  Future<void> _handleSsoLogin([SsoIdentityProvider? provider]) async {
     final l10n = context.l10n;
     final starting = _starting = Object();
     setState(() {
+      _chosenProvider = provider;
       _isLoading = true;
       _errorMessage = null;
     });
 
     try {
-      final response = await Hub.oauthLogin(
-        widget.serverNameOrUrl,
-        expectedUserId: widget.signInAgainAs,
-        callbackPage: BrowserLoginPage(
-          successTitle: l10n.loginBrowserSuccessTitle,
-          successMessage: l10n.loginBrowserSuccessMessage,
-          failureTitle: l10n.loginBrowserFailureTitle,
-          failureMessage: l10n.loginBrowserFailureMessage,
-        ),
+      final callbackPage = BrowserLoginPage(
+        finishingTitle: l10n.loginFinishing,
+        successTitle: l10n.loginBrowserSuccessTitle,
+        successMessage: l10n.loginBrowserSuccessMessage,
+        failureTitle: l10n.loginBrowserFailureTitle,
+        failureMessage: l10n.loginBrowserFailureMessage,
       );
+      final response = widget.usesOAuth
+          ? await Hub.oauthLogin(
+              widget.serverNameOrUrl,
+              expectedUserId: widget.signInAgainAs,
+              callbackPage: callbackPage,
+            )
+          : await Hub.ssoLogin(
+              widget.serverNameOrUrl,
+              idpId: provider?.id,
+              expectedUserId: widget.signInAgainAs,
+              callbackPage: callbackPage,
+            );
       if (!identical(starting, _starting)) {
         unawaited(Hub.oauthAbortLogin(response.attempt));
         return;
@@ -849,8 +872,82 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
   }
 }
 
-/// Full-screen in-app webview for completing OAuth 2.0 authentication on
-/// mobile platforms. The navigation delegate intercepts the redirect to the
+/// Starts a browser login, or shows that one is under way.
+class _SsoButton extends StatelessWidget {
+  const _SsoButton({
+    required this.label,
+    required this.icon,
+    required this.waitingLabel,
+    required this.onPressed,
+  });
+
+  final String label;
+  final Widget icon;
+
+  /// What it says instead of [label] while its login is under way.
+  final String? waitingLabel;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return FilledButton.tonalIcon(
+      onPressed: onPressed,
+      icon: waitingLabel != null
+          ? SizedBox(
+              height: 18,
+              width: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            )
+          : icon,
+      label: Text(waitingLabel ?? label),
+    );
+  }
+}
+
+/// The icon a server gives an identity provider, or a generic one for a
+/// provider without any and until the server's has arrived.
+class _ProviderIcon extends StatefulWidget {
+  const _ProviderIcon({required this.homeserverUrl, required this.mxcUri});
+
+  final String homeserverUrl;
+  final String? mxcUri;
+
+  @override
+  State<_ProviderIcon> createState() => _ProviderIconState();
+}
+
+class _ProviderIconState extends State<_ProviderIcon> {
+  late final Future<Uint8List?> _icon = switch (widget.mxcUri) {
+    final mxcUri? => Hub.ssoProviderIcon(
+      homeserverUrl: widget.homeserverUrl,
+      mxcUri: mxcUri,
+    ).catchError((Object _) => null),
+    null => Future.value(),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    const fallback = Icon(Icons.login);
+    return FutureBuilder(
+      future: _icon,
+      builder: (context, snapshot) => switch (snapshot.data) {
+        final bytes? => Image.memory(
+          bytes,
+          width: 18,
+          height: 18,
+          errorBuilder: (_, _, _) => fallback,
+        ),
+        null => fallback,
+      },
+    );
+  }
+}
+
+/// Full-screen in-app webview for completing a browser login on mobile
+/// platforms. The navigation delegate intercepts the redirect to the
 /// loopback URI, forwards it to Rust via [Hub.oauthRedirect], and closes the
 /// page with `true`. However else it closes, also through the system back
 /// button, the login section gives the attempt up.

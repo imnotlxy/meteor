@@ -119,6 +119,7 @@ void main() {
           'homeserverUrl': 'https://matrix.example.org/',
           'supportsPassword': false,
           'supportsSso': true,
+          'supportsOauth': true,
           'ssoOauthAwarePreferred': true,
           'ssoIdentityProviders': <Object>[],
         },
@@ -175,6 +176,7 @@ void main() {
         .lastWhere((command) => command.name == 'oauth_login')
         .args;
     expect(args['callbackPage'], {
+      'finishingTitle': 'Finishing sign-in…',
       'successTitle': 'Signed in',
       'successMessage': 'You can close this tab and return to Meteor.',
       'failureTitle': 'Sign-in failed',
@@ -390,6 +392,58 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
 
       expect(aborted(), isEmpty);
+    }, variant: _desktop);
+  });
+
+  group('with only m.login.sso', () {
+    void offerLegacySso(List<Object> providers) {
+      native.responses['probe_login_types'] = {
+        'homeserverUrl': 'https://matrix.example.org/',
+        'supportsPassword': false,
+        'supportsSso': true,
+        'supportsOauth': false,
+        'ssoOauthAwarePreferred': false,
+        'ssoIdentityProviders': providers,
+      };
+      native.responses['sso_login'] = (_) => _loginUrl(nextAttempt++);
+    }
+
+    testWidgets('each identity provider has a button that starts at it', (
+      tester,
+    ) async {
+      offerLegacySso([
+        {'id': 'rocket', 'name': 'Rocket ID', 'icon': 'mxc://x/rocket'},
+        {'id': 'probe', 'name': 'Probe Pass'},
+      ]);
+      await showSsoSection(tester);
+
+      expect(find.text('Continue with Single Sign-On'), findsNothing);
+      expect(find.text('Continue with Rocket ID'), findsOneWidget);
+      expect(native.argsOf('sso_provider_icon').single, {
+        'homeserverUrl': 'https://matrix.example.org/',
+        'mxcUri': 'mxc://x/rocket',
+      });
+
+      await tester.tap(find.text('Continue with Probe Pass'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(native.argsOf('sso_login').single['idpId'], 'probe');
+      expect(native.argsOf('oauth_login'), isEmpty);
+      expect(find.text('Continue with Rocket ID'), findsOneWidget);
+      expect(find.text('Waiting for browser…'), findsOneWidget);
+      expect(browser.opened, [_authUrl]);
+    }, variant: _desktop);
+
+    testWidgets('without named providers one button starts the login', (
+      tester,
+    ) async {
+      offerLegacySso([]);
+      await showSsoSection(tester);
+      await startLogin(tester);
+
+      expect(native.argsOf('sso_login').single.containsKey('idpId'), isFalse);
+      expect(browser.opened, [_authUrl]);
     }, variant: _desktop);
   });
 

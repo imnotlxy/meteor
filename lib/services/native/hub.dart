@@ -168,6 +168,29 @@ abstract final class Hub {
     'callbackPage': callbackPage.toJson(),
   }, BrowserLoginUrl.fromJson);
 
+  /// Like [oauthLogin], for a server with only `m.login.sso`. [idpId] is the
+  /// identity provider the user chose, if the server names any.
+  static Future<BrowserLoginUrl> ssoLogin(
+    String serverNameOrUrl, {
+    String? idpId,
+    String? expectedUserId,
+    required BrowserLoginPage callbackPage,
+  }) => _decode('sso_login', {
+    'serverNameOrUrl': serverNameOrUrl,
+    'idpId': ?idpId,
+    'expectedUserId': ?expectedUserId,
+    'callbackPage': callbackPage.toJson(),
+  }, BrowserLoginUrl.fromJson);
+
+  /// Null when the server has no icon to give before signing in.
+  static Future<Uint8List?> ssoProviderIcon({
+    required String homeserverUrl,
+    required String mxcUri,
+  }) => _bytes('sso_provider_icon', {
+    'homeserverUrl': homeserverUrl,
+    'mxcUri': mxcUri,
+  });
+
   static Future<void> oauthAbortLogin(int attempt) =>
       _call('oauth_abort_login', {'attempt': attempt});
 

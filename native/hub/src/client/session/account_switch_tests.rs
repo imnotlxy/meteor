@@ -14,7 +14,7 @@ use super::{
 };
 use crate::client::session::{
     layout::{self, AccountDir},
-    registry::{self, PendingBrowserLogin},
+    registry::{self, BrowserLoginFlow, PendingBrowserLogin},
 };
 use crate::client::testing::scratch_dir;
 use crate::ffi::events::{self, posted_events_for_tests};
@@ -303,6 +303,7 @@ async fn pending_login(app: &Path, name: &str) -> (u64, AccountDir, Cancellation
     let cancel = CancellationToken::new();
     registry::set_pending_browser_login(PendingBrowserLogin {
         id,
+        flow: BrowserLoginFlow::OAuth,
         client: pending_client(&account).await,
         dir: account.path().to_path_buf(),
         expected_user_id: None,

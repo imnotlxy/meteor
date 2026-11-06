@@ -88,6 +88,30 @@ class Actor {
     );
   }
 
+  /// A token that signs in as this actor once, as an SSO login hands out.
+  Future<String> mintLoginToken() async {
+    const path = '/_matrix/client/v1/login/get_token';
+    final String session;
+    try {
+      await _request('POST', path, {});
+      throw StateError('a login token needs no password on this homeserver');
+    } on ActorRequestFailed catch (failure) {
+      if (failure.status != HttpStatus.unauthorized) rethrow;
+      session =
+          (jsonDecode(failure.body) as Map<String, Object?>)['session']
+              as String;
+    }
+    final minted = await _request('POST', path, {
+      'auth': {
+        'type': 'm.login.password',
+        'identifier': {'type': 'm.id.user', 'user': localpart},
+        'password': password,
+        'session': session,
+      },
+    });
+    return minted['login_token'] as String;
+  }
+
   /// Makes [avatarUrl] this actor's avatar in every room joined from now on.
   Future<void> setAvatar(String avatarUrl) => _request(
     'PUT',

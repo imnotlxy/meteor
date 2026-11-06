@@ -120,9 +120,10 @@ log = "warn"
   /// out authorization URLs. The test homeserver's own metadata names an
   /// address other than the proxy's, which the sandbox can't reach.
   void offerOAuth() {
-    _proxy.standIns['/auth_metadata'] = (_) => (
+    _proxy.standIns['/auth_metadata'] = (_, _) => (
       status: HttpStatus.ok,
       location: null,
+      bytes: null,
       json: {
         'issuer': '$url/',
         'authorization_endpoint': '$url/authorize',
@@ -135,11 +136,66 @@ log = "warn"
         'code_challenge_methods_supported': ['S256'],
       },
     );
-    _proxy.standIns['/oauth2/registration'] = (_) => (
+    _proxy.standIns['/oauth2/registration'] = (_, _) => (
       status: HttpStatus.created,
       location: null,
+      bytes: null,
       json: {'client_id': 'meteor'},
     );
+  }
+
+  /// Makes the app see `m.login.sso` next to the server's password login, with
+  /// [identityProviders] as its `identity_providers`. The test homeserver has
+  /// no SSO, so its identity providers sign in at once: their redirect goes
+  /// straight back to the app with [loginToken], which the homeserver itself
+  /// then checks. [icons] are served by `mxc://` URI to anyone, which the
+  /// homeserver's own media repository refuses before a login.
+  void offerLegacySso({
+    required List<Map<String, String>> identityProviders,
+    required String loginToken,
+    Map<String, List<int>> icons = const {},
+  }) {
+    hideOAuth();
+    for (final MapEntry(key: mxcUri, value: icon) in icons.entries) {
+      final serverAndId = Uri.parse(mxcUri);
+      _proxy.standIns['/download/${serverAndId.host}${serverAndId.path}'] = (
+        _,
+        _,
+      ) => (status: HttpStatus.ok, location: null, json: null, bytes: icon);
+    }
+    _proxy.standIns['/login'] = (method, _) => method != 'GET'
+        ? null
+        : (
+            status: HttpStatus.ok,
+            location: null,
+            bytes: null,
+            json: {
+              'flows': [
+                {'type': 'm.login.password'},
+                {'type': 'm.login.token'},
+                {
+                  'type': 'm.login.sso',
+                  'identity_providers': identityProviders,
+                },
+              ],
+            },
+          );
+    for (final provider in identityProviders) {
+      _proxy.standIns['/login/sso/redirect/${provider['id']}'] = (_, url) {
+        final back = Uri.parse(url.queryParameters['redirectUrl']!);
+        return (
+          status: HttpStatus.found,
+          json: null,
+          bytes: null,
+          location: back.replace(
+            queryParameters: {
+              ...back.queryParameters,
+              'loginToken': loginToken,
+            },
+          ),
+        );
+      };
+    }
   }
 
   /// Makes every login of the app answer with [additions] on top of what the

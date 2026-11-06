@@ -81,7 +81,9 @@ use tokio::{sync::Mutex, time::Instant};
 mod browser_login;
 
 use browser_login::discard_pending_browser_login;
-pub use browser_login::{oauth_abort_login, oauth_complete_from_redirect, oauth_login};
+pub use browser_login::{
+    oauth_abort_login, oauth_complete_from_redirect, oauth_login, sso_login, sso_provider_icon,
+};
 
 /// Held by every switch of the main session (login, restore and every way of
 /// ending a session), which replace the current session and delete or create
@@ -1276,6 +1278,7 @@ pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesRes
                 homeserver_url: String::new(),
                 supports_password: false,
                 supports_sso: false,
+                supports_oauth: false,
                 sso_oauth_aware_preferred: false,
                 sso_identity_providers: vec![],
                 error: Some(discovery_error(&server_name_or_url, &e).await),
@@ -1291,6 +1294,7 @@ pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesRes
             homeserver_url,
             supports_password: false,
             supports_sso: false,
+            supports_oauth: false,
             sso_oauth_aware_preferred: false,
             sso_identity_providers: vec![],
             error: Some(error),
@@ -1309,6 +1313,7 @@ pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesRes
                 homeserver_url,
                 supports_password: false,
                 supports_sso: true,
+                supports_oauth: true,
                 sso_oauth_aware_preferred: true,
                 sso_identity_providers: vec![],
                 error: None,
@@ -1320,6 +1325,7 @@ pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesRes
                 homeserver_url,
                 supports_password: false,
                 supports_sso: false,
+                supports_oauth: false,
                 sso_oauth_aware_preferred: false,
                 sso_identity_providers: vec![],
                 error: Some(HubError::sdk("Failed to get login types", &e)),
@@ -1346,6 +1352,7 @@ pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesRes
                     sso_identity_providers.push(SsoIdentityProvider {
                         id: idp.id.clone(),
                         name: idp.name.clone(),
+                        icon: idp.icon.as_ref().map(ToString::to_string),
                     });
                 }
             }
@@ -1358,6 +1365,7 @@ pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesRes
         homeserver_url,
         supports_password,
         supports_sso,
+        supports_oauth,
         sso_oauth_aware_preferred,
         sso_identity_providers,
         error: None,

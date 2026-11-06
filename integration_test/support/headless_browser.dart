@@ -11,6 +11,10 @@ typedef VisitedPage = ({int status, String body});
 /// It only remembers what it was asked to open: a scenario plays the user and
 /// the identity provider by visiting the app's redirect itself.
 class HeadlessBrowser extends UrlLauncherPlatform {
+  static final _refresh = RegExp(
+    r'http-equiv="refresh" content="0;url=([^"]+)"',
+  );
+
   final opened = <Uri>[];
 
   @override
@@ -29,15 +33,21 @@ class HeadlessBrowser extends UrlLauncherPlatform {
   /// a page they expect.
   Future<Socket> preconnect(Uri url) => Socket.connect(url.host, url.port);
 
-  /// Fetches [url] and follows its redirects, like a tab would.
+  /// Fetches [url] and follows its redirects, and refreshes as a page without
+  /// scripts does, like a tab would.
   Future<VisitedPage> visit(Uri url) async {
     final client = HttpClient();
     try {
       final response = await (await client.getUrl(url)).close();
-      return (
-        status: response.statusCode,
-        body: await response.transform(utf8.decoder).join(),
-      );
+      final body = await response.transform(utf8.decoder).join();
+      final refresh = _refresh.firstMatch(body)?.group(1);
+      if (refresh != null) {
+        return await visit(
+          response.redirects.lastOrNull?.location.resolve(refresh) ??
+              url.resolve(refresh),
+        );
+      }
+      return (status: response.statusCode, body: body);
     } finally {
       client.close(force: true);
     }

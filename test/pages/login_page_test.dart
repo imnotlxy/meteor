@@ -54,6 +54,7 @@ void main() {
           'homeserverUrl': 'https://matrix.example.org/',
           'supportsPassword': true,
           'supportsSso': false,
+          'supportsOauth': false,
           'ssoOauthAwarePreferred': false,
           'ssoIdentityProviders': <Object>[],
         },
