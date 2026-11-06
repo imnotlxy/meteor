@@ -37,9 +37,9 @@ pub use registry::{close_timeline, open_focused_timeline, open_room_timeline};
 pub use reply_details::fetch_reply_details;
 pub(super) use shown::ShownMessages;
 
-pub(super) use decryption::{
-    retry_active_timeline_decryption, spawn_active_timeline_decryption_retry,
-};
+pub(super) use decryption::spawn_active_timeline_decryption_retry;
+#[cfg(test)]
+pub(super) use decryption::wait_for_decryption_retries_for_tests;
 pub(super) use pagination::paginate_backwards_once;
 pub(super) use refilter::refilter_open_timelines;
 pub(super) use registry::{

@@ -26,6 +26,14 @@ impl RerunGate {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Returns once no run is left, the ones requested meanwhile included.
+    #[cfg(test)]
+    pub(super) async fn wait_until_idle(&self) {
+        while *self.lock() != State::Idle {
+            tokio::task::yield_now().await;
+        }
+    }
+
     /// Runs `task`, or, if it is running already, has it run again and
     /// returns at once.
     pub(super) async fn run<Fut: Future<Output = ()>>(&self, mut task: impl FnMut() -> Fut) {

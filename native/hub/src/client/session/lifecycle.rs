@@ -9,9 +9,7 @@ use crate::client::{
     },
     encryption::identity_warnings::spawn_identity_changes_listener,
     encryption::key_backup::spawn_key_backup_listener,
-    encryption::verification::{
-        clear_verification_state, register_verification_handlers, spawn_recovery_state_listener,
-    },
+    encryption::verification::{clear_verification_state, register_verification_handlers},
     messages::send_queue::spawn_send_queue_resumer,
     messages::spoilers::clear_pending_media_spoilers,
     rooms::emptied_previews::spawn_preview_recovery,
@@ -1894,7 +1892,6 @@ async fn run_session(
     spawn_session_invalidation_listener(client.clone(), dir, tasks);
     start_sync_service(client.clone(), left_elsewhere, tasks).await?;
 
-    spawn_recovery_state_listener(client.clone(), tasks);
     spawn_identity_changes_listener(client.clone(), tasks);
     spawn_ignored_users_listener(client.clone(), tasks);
     spawn_preview_recovery(client.clone(), tasks);

@@ -62,6 +62,14 @@ pub(in crate::client) async fn retry_active_timeline_decryption() {
         .await;
 }
 
+#[cfg(test)]
+pub(in crate::client) async fn wait_for_decryption_retries_for_tests() {
+    TIMELINE_DECRYPTION_RETRIES
+        .current()
+        .wait_until_idle()
+        .await;
+}
+
 async fn retry_active_timeline_decryption_once() {
     let timelines = {
         let room_timelines = ROOM_TIMELINES.current();

@@ -6,10 +6,6 @@ mod sas;
 use crate::client::session::lifecycle::own_user_id;
 use crate::client::session::registry;
 use crate::client::session::registry::Session;
-use std::sync::Arc;
-
-use crate::client::session::tasks::SessionTasks;
-use futures_util::StreamExt;
 use matrix_sdk::{
     Client,
     encryption::{
@@ -22,10 +18,8 @@ use matrix_sdk::{
 
 use crate::client::encryption::key_backup::{key_backup_state, refresh_key_backup};
 use crate::client::{
-    encryption::identity_warnings::stored_identity_status,
-    rooms::list::push_room_list_update_for_client,
-    session::lifecycle::current_client,
-    timeline::{retry_active_timeline_decryption, spawn_active_timeline_decryption_retry},
+    encryption::identity_warnings::stored_identity_status, session::lifecycle::current_client,
+    timeline::spawn_active_timeline_decryption_retry,
 };
 use crate::dto::{
     KeyBackupStateData, OwnDeviceVerificationStatusData, RecoveryStateData,
@@ -62,20 +56,8 @@ pub(super) async fn emit_verification_status() {
 /// Counts the status events, so tests can wait for the next one. Shared by
 /// every session, since tests wait across a switch.
 #[cfg(test)]
-static STATUS_EMISSIONS: once_cell::sync::Lazy<tokio::sync::watch::Sender<u64>> =
+pub(super) static STATUS_EMISSIONS: once_cell::sync::Lazy<tokio::sync::watch::Sender<u64>> =
     once_cell::sync::Lazy::new(|| tokio::sync::watch::Sender::new(0));
-
-pub(in crate::client) fn spawn_recovery_state_listener(client: Arc<Client>, tasks: &SessionTasks) {
-    tasks.spawn(async move {
-        let mut recovery_state_stream = client.encryption().recovery().state_stream();
-        while let Some(state) = recovery_state_stream.next().await {
-            if matches!(state, RecoveryState::Enabled) {
-                retry_active_timeline_decryption().await;
-                push_room_list_update_for_client(&client).await;
-            }
-        }
-    });
-}
 
 pub async fn current_verification_status() -> VerificationStatusResponse {
     match build_verification_status().await {
@@ -210,7 +192,6 @@ pub async fn recover_with_key(recovery_key: String) -> HubResult<()> {
             }
             _ => HubError::sdk("Recovery failed", &error),
         })?;
-    spawn_active_timeline_decryption_retry();
     emit_verification_status().await;
     Ok(())
 }

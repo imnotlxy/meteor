@@ -9,6 +9,11 @@
 //! device is verified and the server holds a backup this device cannot open.
 //! A check that fails stays due until sync recovers or the user refreshes,
 //! since the recovery state may never change again.
+//!
+//! A device that creates a backup also pushes its key to the verified devices
+//! (MSC4385), which the SDK takes in on its own. Asking stays necessary for
+//! devices that do not push and for devices that were offline or unverified
+//! then. Both may deliver the key, which the SDK ignores the second time.
 
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -19,8 +24,11 @@ use std::sync::{
 use futures_util::StreamExt;
 use matrix_sdk::{
     Client, SqliteCryptoStore,
-    encryption::recovery::RecoveryState,
-    ruma::{TransactionId, events::secret::request::SecretName},
+    encryption::{backups::BackupState, recovery::RecoveryState},
+    ruma::{
+        TransactionId, api::client::backup::get_latest_backup_info,
+        events::secret::request::SecretName,
+    },
 };
 use matrix_sdk_crypto::{
     CryptoStoreError, GossipRequest, SecretInfo,
@@ -35,6 +43,7 @@ use crate::client::session::{
     sync::subscribe_to_sync_recoveries,
     tasks::SessionTasks,
 };
+use crate::client::timeline::spawn_active_timeline_decryption_retry;
 use crate::dto::KeyBackupStateData;
 
 /// Whether the last check failed and has to run again. Locked for the length
@@ -165,6 +174,13 @@ async fn run_check(client: &Client) {
     *due = failed(check_backup_key(client, crypto_store_dir().as_deref()).await);
 }
 
+/// The recovery state the listener has finished its check for, so tests can
+/// wait for that check to end.
+#[cfg(test)]
+pub(super) static CHECKED_RECOVERY_STATE: once_cell::sync::Lazy<
+    tokio::sync::watch::Sender<Option<RecoveryState>>,
+> = once_cell::sync::Lazy::new(|| tokio::sync::watch::Sender::new(None));
+
 /// Returns whether a check was due.
 async fn run_check_if_due(client: &Client) -> bool {
     let due = CHECK_DUE.current();
@@ -189,12 +205,53 @@ pub(super) async fn refresh_key_backup(client: &Client) {
     };
 }
 
+/// The one automatic trigger for fetching room keys: a backup this device can
+/// open for the first time holds keys it may lack. Follows the states one by
+/// one, since by the time the listener gets to one the backup may have changed
+/// again. The SDK has no call for the version it enabled, so this asks for the
+/// server's, which it has just matched the key against.
+#[derive(Default)]
+pub(super) struct BackupKeyDownloads {
+    version_fetched_from: Option<String>,
+}
+
+impl BackupKeyDownloads {
+    pub(super) async fn follow<E>(&mut self, client: &Client, state: Result<BackupState, E>) {
+        match state {
+            Ok(BackupState::Enabled) => {}
+            // The SDK also passes through these for a key it already has.
+            Ok(BackupState::Enabling | BackupState::Resuming | BackupState::Downloading) => return,
+            Ok(BackupState::Unknown | BackupState::Creating | BackupState::Disabling) => {
+                self.version_fetched_from = None;
+                return;
+            }
+            // Missed states may have hidden any change.
+            Err(_) => {
+                self.version_fetched_from = None;
+                if !client.encryption().backups().are_enabled().await {
+                    return;
+                }
+            }
+        }
+        let version = client
+            .send(get_latest_backup_info::v3::Request::new())
+            .await
+            .map(|backup| backup.version)
+            .ok();
+        if version.is_none() || version != self.version_fetched_from {
+            self.version_fetched_from = version;
+            spawn_active_timeline_decryption_retry();
+        }
+    }
+}
+
 pub(in crate::client) fn spawn_key_backup_listener(client: Arc<Client>, tasks: &SessionTasks) {
     tasks.spawn(async move {
         let mut recovery_states = client.encryption().recovery().state_stream();
         let mut backup_states = client.encryption().backups().state_stream();
         let mut verification_states = client.encryption().verification_state();
         let mut sync_recoveries = subscribe_to_sync_recoveries();
+        let mut key_downloads = BackupKeyDownloads::default();
 
         // The recovery state is set last in the SDK's encryption setup.
         // `wait_for_e2ee_initialization_tasks` is no way to wait for it here:
@@ -221,6 +278,8 @@ pub(in crate::client) fn spawn_key_backup_listener(client: Arc<Client>, tasks: &
                     if state != recovery_state {
                         recovery_state = state;
                         run_check(&client).await;
+                        #[cfg(test)]
+                        CHECKED_RECOVERY_STATE.send_replace(Some(state));
                         emit_verification_status().await;
                     }
                 }
@@ -233,9 +292,10 @@ pub(in crate::client) fn spawn_key_backup_listener(client: Arc<Client>, tasks: &
                     }
                 }
                 state = backup_states.next() => {
-                    if state.is_none() {
+                    let Some(state) = state else {
                         return;
-                    }
+                    };
+                    key_downloads.follow(&client, state).await;
                     emit_verification_status().await;
                 }
                 state = verification_states.next() => {
@@ -255,6 +315,13 @@ pub(super) async fn fail_check_for_tests(client: &Client) {
     let due = CHECK_DUE.current();
     let mut due = due.lock().await;
     *due = failed(check_backup_key(client, Some(Path::new("/dev/null/store"))).await);
+}
+
+/// Keeps the listener in its next check, so that what happens meanwhile piles
+/// up for it.
+#[cfg(test)]
+pub(super) async fn hold_checks_for_tests() -> tokio::sync::OwnedMutexGuard<bool> {
+    CHECK_DUE.current().lock_owned().await
 }
 
 #[cfg(test)]

@@ -45,8 +45,14 @@ export E2E_OUT
     echo "the build failed, see $E2E_OUT/build.log" >&2
     exit 1
   }
+  cargo build -p hub --example e2e_device >>"$E2E_OUT/build.log" 2>&1 || {
+    echo "the build failed, see $E2E_OUT/build.log" >&2
+    exit 1
+  }
+  METEOR_E2E_SDK_DEVICE=$(cargo metadata --no-deps --format-version 1 |
+    sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/debug/examples/e2e_device
 } 9<&-
-export METEOR_E2E_CONTINUWUITY
+export METEOR_E2E_CONTINUWUITY METEOR_E2E_SDK_DEVICE
 
 # The binds come after the tmpfs so that they stay visible if they are in /tmp.
 # The D-Bus daemon and what it activates are noisy, so only session.sh gets
