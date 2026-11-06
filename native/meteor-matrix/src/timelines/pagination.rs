@@ -2,6 +2,7 @@
 //! what it doesn't hold from the server, a gap at a time.
 
 use super::{Timelines, room::Revealed, target::TimelineTarget};
+use crate::crypto::KeyRequest;
 use crate::rooms::event_log;
 use meteor_dto::{HubError, HubResult};
 use meteor_net::NetError;
@@ -248,7 +249,8 @@ impl Timelines {
             .await
             .map_err(store_error)?;
         drop(turn);
-        self.decrypt_page(room_id, &page.events).await;
+        self.decrypt_page(room_id, &page.events, KeyRequest::History)
+            .await;
         self.note_page(room_id, &page.events, &filled.redacted);
         if !filled.redacted.is_empty() {
             self.show_rewritten(room_id, filled.redacted).await;
@@ -315,10 +317,17 @@ impl Timelines {
         limit: usize,
     ) -> HubResult<Revealed> {
         let key = target.key();
-        self.with_core(&target.room_id, move |core, tx, sink| {
-            core.reveal_older(tx, &key, limit, sink)
-        })
-        .await
+        let revealed = self
+            .with_core(&target.room_id, move |core, tx, sink| {
+                core.reveal_older(tx, &key, limit, sink)
+            })
+            .await?;
+        self.inner.security.request_room_keys(
+            &target.room_id,
+            &revealed.lacking,
+            KeyRequest::History,
+        );
+        Ok(revealed)
     }
 
     /// Closes the gaps within a live main timeline's range: what a limited

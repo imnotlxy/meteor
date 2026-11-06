@@ -14,6 +14,7 @@ use super::{
     driver::{CryptoDriver, CryptoError},
     identity_reset::ResetSide,
     identity_warnings::WarningsSide,
+    key_downloads::KeyDownloads,
     outgoing::{OutgoingHost, OutgoingRequests},
     recovery::{RecoverySide, RecoveryState},
     room_messages::RoomEvents,
@@ -90,6 +91,7 @@ pub struct Security {
     pub(crate) room_events: Arc<dyn RoomEvents>,
     pub(super) tasks: AccountTasks,
     pub(super) backup: BackupSide,
+    pub(super) key_downloads: KeyDownloads,
     pub(super) recovery: RecoverySide,
     pub(super) verification: VerificationSide,
     pub(super) reset: ResetSide,
@@ -138,6 +140,7 @@ impl Security {
             room_events,
             tasks,
             backup: BackupSide::default(),
+            key_downloads: KeyDownloads::default(),
             recovery: RecoverySide::default(),
             verification: VerificationSide::default(),
             reset: ResetSide::default(),
@@ -185,7 +188,8 @@ impl Security {
     }
 
     /// Moves on when events that failed to decrypt deserve another try: a room
-    /// key arrived, a verification finished or a backup became available.
+    /// key arrived, a verification finished or a backup became available. Says
+    /// nothing about asking for keys, which [`super::key_downloads`] sees to.
     pub fn decryption_chances(&self) -> watch::Receiver<u64> {
         self.decryption_chances.subscribe()
     }
@@ -284,7 +288,8 @@ impl Security {
     pub async fn run(self: Arc<Self>, sync_recoveries: watch::Receiver<u64>) {
         tokio::join!(
             self.keep_uploading(),
-            self.keep_fetching_wanted_keys(),
+            self.keep_asking_for_new_events(),
+            self.keep_downloading_room_keys(),
             self.keep_recovery_state_current(),
             self.follow_recovery_state(sync_recoveries),
             self.follow_own_verification(),
@@ -309,7 +314,7 @@ impl Security {
     /// starts out unknown, and the first one known is what makes the check of
     /// a session run. A state only gets here when it differs from the last:
     /// each request to the other devices reaches all of them.
-    async fn follow_recovery_state(&self, mut sync_recoveries: watch::Receiver<u64>) {
+    pub(super) async fn follow_recovery_state(&self, mut sync_recoveries: watch::Receiver<u64>) {
         let mut states = self.recovery.state.subscribe();
         loop {
             tokio::select! {
@@ -326,6 +331,7 @@ impl Security {
                     if recovered.is_err() {
                         return;
                     }
+                    self.key_downloads.ask_again_for_failed();
                     if self.run_backup_check_if_due().await {
                         self.status_changed();
                     }

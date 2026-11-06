@@ -97,7 +97,7 @@ impl SecurityError {
 
     /// The server could not be reached or asked, so the same call can work
     /// later on.
-    pub(super) fn net(&self) -> Option<&NetError> {
+    pub(crate) fn net(&self) -> Option<&NetError> {
         match self {
             Self::Crypto(CryptoError::Net(error)) => Some(error),
             Self::Fetch { source, .. } => Some(source),

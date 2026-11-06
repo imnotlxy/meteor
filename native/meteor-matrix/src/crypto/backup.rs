@@ -23,16 +23,12 @@ use matrix_sdk_crypto::{
         CryptoStore, CryptoStoreError,
         types::{BackupDecryptionKey, Changes},
     },
-    types::{
-        RoomKeyBackupInfo,
-        events::room::encrypted::{EncryptedEvent, RoomEventEncryptionScheme},
-        requests::KeysBackupRequest,
-    },
+    types::{RoomKeyBackupInfo, requests::KeysBackupRequest},
 };
 use meteor_dto::KeyBackupStateData;
 use meteor_net::NetError;
 use ruma::{
-    CanonicalJsonValue, OwnedRoomId, RoomId, TransactionId,
+    CanonicalJsonValue, RoomId, TransactionId,
     api::{
         client::backup::{
             add_backup_keys, create_backup_version, delete_backup_version,
@@ -44,15 +40,10 @@ use ruma::{
     serde::Raw,
 };
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::BTreeMap,
     sync::{Mutex as StdMutex, PoisonError},
-    time::Duration,
 };
-use tokio::sync::{Mutex, Notify, mpsc, watch};
-
-/// A key usually comes along with its event, a moment behind it. Not a matter
-/// of correctness: asking too early costs one request for nothing.
-const UNDECRYPTABLE_GRACE: Duration = Duration::from_millis(100);
+use tokio::sync::{Mutex, Notify, watch};
 
 /// Where the account's backup stands for this device.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -96,20 +87,6 @@ enum Existence {
     Unconfirmed,
 }
 
-type RoomKeyId = (OwnedRoomId, String);
-
-/// A key and the message index it has to reach back to.
-pub(super) type WantedKey = (RoomKeyId, u32);
-
-pub(super) fn wanted_key_of(room_id: &RoomId, event: &Raw<EncryptedEvent>) -> Option<WantedKey> {
-    let event = event.deserialize().ok()?;
-    let RoomEventEncryptionScheme::MegolmV1AesSha2(content) = event.content.scheme else {
-        return None;
-    };
-    let key = (room_id.to_owned(), content.session_id);
-    Some((key, content.ciphertext.message_index()))
-}
-
 /// The backup side of [`Security`].
 pub(super) struct BackupSide {
     /// Held by whatever changes which backup this device uses.
@@ -123,16 +100,10 @@ pub(super) struct BackupSide {
     uploading: Mutex<()>,
     /// The version a new backup key last made the room keys worth fetching for.
     announced_version: StdMutex<Option<String>>,
-    wanted_keys: mpsc::UnboundedSender<WantedKey>,
-    wanted_keys_receiver: StdMutex<Option<mpsc::UnboundedReceiver<WantedKey>>>,
-    /// The keys asked for under the current backup. Fetching one again would
-    /// bring the same answer until the backup changes.
-    asked_keys: StdMutex<HashSet<RoomKeyId>>,
 }
 
 impl Default for BackupSide {
     fn default() -> Self {
-        let (wanted_keys, receiver) = mpsc::unbounded_channel();
         Self {
             modifying: Mutex::default(),
             phase: watch::Sender::new(BackupPhase::Unknown),
@@ -141,9 +112,6 @@ impl Default for BackupSide {
             upload_wake: Notify::new(),
             uploading: Mutex::default(),
             announced_version: StdMutex::default(),
-            wanted_keys,
-            wanted_keys_receiver: StdMutex::new(Some(receiver)),
-            asked_keys: StdMutex::default(),
         }
     }
 }
@@ -168,9 +136,9 @@ impl Security {
         if matches!(
             phase,
             BackupPhase::Unknown | BackupPhase::Creating | BackupPhase::Disabling
-        ) {
-            *locked(&self.backup.announced_version) = None;
-            locked(&self.backup.asked_keys).clear();
+        ) && locked(&self.backup.announced_version).take().is_some()
+        {
+            self.key_downloads.backup_left();
         }
     }
 
@@ -182,16 +150,15 @@ impl Security {
         self.driver.machine().backup_machine().enabled().await
     }
 
-    /// The one automatic trigger for fetching room keys: a backup this device
-    /// can open for the first time holds keys it may lack. The same key coming
-    /// by once more changes nothing.
-    fn announce_backup(&self, version: Option<String>) {
+    /// A backup this device can open for the first time holds keys it may
+    /// lack. The same key coming by once more changes nothing.
+    fn announce_backup(&self, version: String) {
         let mut announced = locked(&self.backup.announced_version);
-        if version.is_none() || *announced != version {
-            *announced = version;
+        if announced.as_ref() != Some(&version) {
+            *announced = Some(version.clone());
             drop(announced);
-            locked(&self.backup.asked_keys).clear();
             self.more_events_may_decrypt();
+            self.key_downloads.backup_opened(version);
         }
     }
 
@@ -204,7 +171,7 @@ impl Security {
         key.set_version(version.clone());
         machine.backup_machine().enable_backup_v1(key).await?;
         self.set_backup_phase(BackupPhase::Enabled);
-        self.announce_backup(Some(version));
+        self.announce_backup(version);
         Ok(())
     }
 
@@ -308,7 +275,7 @@ impl Security {
 
     /// Starts using the backup `key` opens, if that is the one on the server.
     /// Tells whether this device now uses a backup.
-    pub(super) async fn enable_backup_with_key(&self, key: &str) -> Result<bool, SecurityError> {
+    pub(crate) async fn enable_backup_with_key(&self, key: &str) -> Result<bool, SecurityError> {
         let _modifying = self.backup.modifying.lock().await;
         self.set_backup_phase(BackupPhase::Enabling);
         let enabled = self.enable_backup_locked(key).await;
@@ -661,61 +628,5 @@ impl Security {
             .import_room_keys(keys, Some(version), |_, _| {})
             .await?;
         Ok(imported.imported_count)
-    }
-
-    /// This event could not be decrypted for lack of its key.
-    pub fn want_room_key(&self, room_id: &RoomId, event: &Raw<EncryptedEvent>) {
-        if let Some(wanted) = wanted_key_of(room_id, event) {
-            let _ = self.backup.wanted_keys.send(wanted);
-        }
-    }
-
-    /// Fetches the keys of undecryptable events, one key at most once under
-    /// the same backup.
-    pub(super) async fn keep_fetching_wanted_keys(&self) {
-        let receiver = locked(&self.backup.wanted_keys_receiver).take();
-        let Some(mut wanted) = receiver else {
-            return;
-        };
-        while let Some(first) = wanted.recv().await {
-            tokio::time::sleep(UNDECRYPTABLE_GRACE).await;
-            let mut keys = HashMap::from([first]);
-            while let Ok((key, message_index)) = wanted.try_recv() {
-                let earliest = keys.entry(key).or_insert(message_index);
-                *earliest = message_index.min(*earliest);
-            }
-            for wanted_key in keys {
-                if !locked(&self.backup.asked_keys).contains(&wanted_key.0) {
-                    self.fetch_wanted_key(wanted_key).await;
-                }
-            }
-        }
-    }
-
-    /// A session known here may start later than the message, and the backup
-    /// hold an earlier copy of it.
-    pub(super) async fn fetch_wanted_key(&self, (key, message_index): WantedKey) {
-        let (room_id, session_id) = &key;
-        let machine = self.driver.machine();
-        let known = machine
-            .store()
-            .get_inbound_group_session(room_id, session_id)
-            .await;
-        drop(machine);
-        if matches!(&known, Ok(Some(session)) if session.first_known_index() <= message_index) {
-            return;
-        }
-        match self.download_room_key(room_id, session_id).await {
-            Ok(true) => {
-                locked(&self.backup.asked_keys).insert(key);
-                self.more_events_may_decrypt();
-            }
-            // The next look comes with the next event of this key: the sender
-            // may simply not have uploaded it yet.
-            Ok(false) => {}
-            Err(error)
-                if error.net().and_then(NetError::api_kind) == Some(&ErrorKind::NotFound) => {}
-            Err(error) => eprintln!("meteor: fetching a room key from the backup failed: {error}"),
-        }
     }
 }

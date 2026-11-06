@@ -750,7 +750,17 @@ impl Security {
         self.status_changed();
         if matches!(outcome, FlowOutcome::Done) {
             self.more_events_may_decrypt();
+            self.key_downloads.ask_again_for_missing();
             self.driver.wake_outgoing();
+        }
+    }
+
+    /// What a flow reaching its end does, without two devices going through
+    /// all of its steps.
+    #[cfg(test)]
+    pub(crate) fn finish_flow_for_test(&self, user_id: &str, flow_id: &str) {
+        if let Some(flow) = self.verification.find(user_id, flow_id) {
+            self.finish_flow(&flow.request, FlowOutcome::Done);
         }
     }
 

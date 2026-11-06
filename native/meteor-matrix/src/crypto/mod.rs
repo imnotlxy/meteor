@@ -12,6 +12,7 @@ mod bootstrap;
 mod driver;
 mod identity_reset;
 mod identity_warnings;
+mod key_downloads;
 mod outgoing;
 pub(crate) mod pause;
 mod recovery;
@@ -30,6 +31,9 @@ mod verification;
 pub use backup::BackupPhase;
 pub use bootstrap::OwnVerification;
 pub use driver::{CryptoDriver, CryptoError, CryptoGuard, Holder};
+#[cfg(test)]
+pub(crate) use key_downloads::UNDECRYPTABLE_GRACE;
+pub use key_downloads::{DecryptedEvents, FetchedRoomKeys, KeyReport, KeyRequest, RoomKeysOutcome};
 pub use outgoing::{OutgoingHost, OutgoingRequests};
 pub use recovery::RecoveryState;
 pub use refresh_lock::LeaseRefreshLock;

@@ -1,9 +1,10 @@
 //! Decrypting as events and keys arrive, in either order, and from whichever
 //! process took the key in.
 
-use super::{Chat, ROOM, Writer, must, room, text, thread_of};
+use super::super::room::INITIAL_EVENTS;
+use super::{Chat, ROOM, Writer, focused_on, must, room, text, thread_of};
 use crate::crypto::{
-    CryptoDriver, Holder, OutgoingRequests,
+    BackupPhase, CryptoDriver, Holder, KeyRequest, OutgoingRequests, UNDECRYPTABLE_GRACE,
     test_server::{ALICE, BOB, NoRooms, TestDevice, TestServer, owned_device, owned_user},
 };
 use crate::runtime::{
@@ -13,9 +14,10 @@ use crate::runtime::{
 use futures_util::StreamExt;
 use matrix_sdk_crypto::{
     DecryptionSettings, EncryptionSettings, EncryptionSyncChanges, RoomEventDecryptionResult,
-    TrustRequirement, UserIdentity,
+    TrustRequirement, UserIdentity, store::types::BackupDecryptionKey,
 };
 use meteor_net::{SendOptions, testing::Route};
+use meteor_store::MetaKey;
 use meteor_sync::ROOMS_CONNECTION;
 use ruma::{
     api::client::{sync::sync_events::DeviceLists, to_device::send_event_to_device},
@@ -29,7 +31,7 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -167,6 +169,7 @@ async fn a_key_tries_no_event_of_another_session() {
     chat.until_shown(&target, |shown| shown.len() == 2 && shown.iter().all(utd))
         .await;
     chat.all_taken().await;
+    until_key_download(&chat, "backupUnavailable").await;
     let attempts = chat.session.timelines.decrypt_attempts();
 
     release_keys(&chat);
@@ -418,6 +421,466 @@ async fn a_page_from_the_server_arrives_decrypted() {
     chat.until_bodies(&target, &["old", "new"]).await;
 }
 
+pub(super) const ROOM_KEY: &str = "/room_keys/keys/";
+
+/// A backup with Bob's session in it, unless `session` is `None`. Gives the
+/// key that opens it.
+pub(super) async fn backup_on_server(
+    chat: &Chat,
+    bob: &Writer,
+    version: &str,
+    session: Option<&str>,
+) -> String {
+    let key = BackupDecryptionKey::new();
+    serve_backup(chat, bob, &key, version, session).await;
+    key.to_base64()
+}
+
+async fn serve_backup(
+    chat: &Chat,
+    bob: &Writer,
+    key: &BackupDecryptionKey,
+    version: &str,
+    session: Option<&str>,
+) {
+    let public_key = key.megolm_v1_public_key();
+    let backup = json!({
+        "algorithm": "m.megolm_backup.v1.curve25519-aes-sha2",
+        "auth_data": { "public_key": public_key.to_base64() },
+        "count": 1,
+        "etag": "1",
+        "version": version,
+    });
+    let answer = match session {
+        Some(session) => {
+            public_key.set_version(version.to_owned());
+            let guard = must(bob.device.driver.guard().await);
+            must(guard.backup_machine().enable_backup_v1(public_key).await);
+            let Some((_, request)) = must(guard.backup_machine().backup().await) else {
+                panic!("Bob has no key to back up");
+            };
+            let rooms = must(serde_json::to_value(&request.rooms));
+            Route::ok(rooms[ROOM]["sessions"][session].clone())
+        }
+        None => Route::with_status(
+            "404 Not Found",
+            json!({ "errcode": "M_NOT_FOUND", "error": "No room_keys found" }),
+        ),
+    };
+    let mut state = chat.app.server.state();
+    state.outages.clear();
+    state
+        .outages
+        .push(("/room_keys/version".to_owned(), Route::ok(backup)));
+    state.outages.push((ROOM_KEY.to_owned(), answer));
+}
+
+/// What a new event asks for comes a moment later, and could otherwise be what
+/// finds a key that a test wants found some other way.
+async fn until_new_events_were_asked_for(chat: &Chat) {
+    tokio::time::sleep(UNDECRYPTABLE_GRACE * 3).await;
+    chat.session.security.until_room_keys_settled(room()).await;
+}
+
+pub(super) async fn open_backup(chat: &Chat, key: &str) {
+    assert!(must(
+        chat.session.security.enable_backup_with_key(key).await
+    ));
+}
+
+async fn until_key_download(chat: &Chat, status: &str) {
+    chat.app
+        .heard
+        .until(|heard| {
+            heard
+                .iter()
+                .any(|heard| heard.name == "room_key_download" && heard.data["status"] == status)
+        })
+        .await;
+}
+
+async fn key_downloads_told(chat: &Chat) -> usize {
+    let told = AtomicUsize::new(0);
+    chat.app
+        .heard
+        .until(|heard| {
+            let downloads = heard
+                .iter()
+                .filter(|heard| heard.name == "room_key_download");
+            told.store(downloads.count(), Ordering::SeqCst);
+            true
+        })
+        .await;
+    told.into_inner()
+}
+
+/// Bob's message, with its key kept from reaching Alice.
+async fn message_without_key(chat: &Chat, bob: &Writer) -> String {
+    hold_keys(chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, session) = bob.encrypted("$a", plain("secret"), 1).await;
+    chat.say(vec![event]).await;
+    session
+}
+
+#[tokio::test]
+async fn opening_a_room_tells_when_only_the_backup_could_help_and_is_out_of_reach() {
+    let chat = Chat::start("no-backup", true).await;
+    let bob = Writer::new(&chat).await;
+    message_without_key(&chat, &bob).await;
+
+    chat.open().await;
+
+    until_key_download(&chat, "backupUnavailable").await;
+}
+
+#[tokio::test]
+async fn a_message_from_before_the_backup_opened_reads_on_opening_its_room() {
+    let chat = Chat::start("backup-then-open", true).await;
+    let bob = Writer::new(&chat).await;
+    let session = message_without_key(&chat, &bob).await;
+    let key = backup_on_server(&chat, &bob, "1", Some(&session)).await;
+    open_backup(&chat, &key).await;
+
+    let target = chat.open().await;
+
+    chat.until_bodies(&target, &["secret"]).await;
+    until_key_download(&chat, "complete").await;
+}
+
+#[tokio::test]
+async fn a_backup_opening_reads_what_an_open_room_waits_for() {
+    let chat = Chat::start("open-then-backup", true).await;
+    let bob = Writer::new(&chat).await;
+    let lacking = backup_on_server(&chat, &bob, "1", None).await;
+    open_backup(&chat, &lacking).await;
+    let session = message_without_key(&chat, &bob).await;
+    let target = chat.open().await;
+    until_key_download(&chat, "keysNotInBackup").await;
+    until_new_events_were_asked_for(&chat).await;
+    let holding = backup_on_server(&chat, &bob, "2", Some(&session)).await;
+
+    open_backup(&chat, &holding).await;
+
+    chat.until_bodies(&target, &["secret"]).await;
+}
+
+#[tokio::test]
+async fn an_event_opened_around_gets_its_key_from_the_backup() {
+    let chat = Chat::start("focused-backup", true).await;
+    let bob = Writer::new(&chat).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (focused, session) = bob.encrypted("$focused", plain("secret"), 1).await;
+    let key = backup_on_server(&chat, &bob, "1", Some(&session)).await;
+    open_backup(&chat, &key).await;
+    chat.answer(move |line, _| {
+        line.contains("/context/").then(|| {
+            Route::ok(json!({
+                "event": focused.clone(),
+                "events_before": [],
+                "events_after": [],
+                "start": "b0",
+                "end": "f0",
+                "state": [],
+            }))
+        })
+    });
+    let target = focused_on("$focused");
+
+    must(chat.session.timelines.open_focused(&target).await);
+
+    chat.until_bodies(&target, &["secret"]).await;
+    until_key_download(&chat, "complete").await;
+}
+
+#[tokio::test]
+async fn a_backup_opening_makes_a_room_never_opened_readable_in_the_room_list() {
+    let chat = Chat::start("unopened-backup", true).await;
+    let bob = Writer::new(&chat).await;
+    let session = message_without_key(&chat, &bob).await;
+    until_new_events_were_asked_for(&chat).await;
+    let key = backup_on_server(&chat, &bob, "1", Some(&session)).await;
+
+    open_backup(&chat, &key).await;
+
+    chat.app
+        .heard
+        .until(|heard| {
+            heard.iter().any(|heard| {
+                heard.name == "room_summary"
+                    && heard.data["id"] == ROOM
+                    && heard.data.to_string().contains("secret")
+            })
+        })
+        .await;
+    assert_eq!(key_downloads_told(&chat).await, 0);
+}
+
+#[tokio::test]
+async fn a_finished_verification_reads_what_the_same_backup_lacked_before() {
+    let chat = Chat::start("verified-backup", true).await;
+    let bob = Writer::new(&chat).await;
+    let key = BackupDecryptionKey::new();
+    serve_backup(&chat, &bob, &key, "1", None).await;
+    open_backup(&chat, &key.to_base64()).await;
+    let session = message_without_key(&chat, &bob).await;
+    let target = chat.open().await;
+    until_key_download(&chat, "keysNotInBackup").await;
+    until_new_events_were_asked_for(&chat).await;
+    let second = TestDevice::new(&chat.app.server, ALICE, "SECOND").await;
+    must(second.outgoing.send_pending().await);
+    shields::learn_keys_of(&chat, ALICE).await;
+    let security = &chat.session.security;
+    let flow = must(security.start_sas_verification("SECOND").await);
+    serve_backup(&chat, &bob, &key, "1", Some(&session)).await;
+
+    security.finish_flow_for_test(ALICE, &flow);
+
+    chat.until_bodies(&target, &["secret"]).await;
+}
+
+#[tokio::test]
+async fn reading_a_page_again_does_not_ask_for_what_the_backup_lacked() {
+    let chat = Chat::start("page-again", true).await;
+    let bob = Writer::new(&chat).await;
+    let key = BackupDecryptionKey::new();
+    serve_backup(&chat, &bob, &key, "1", None).await;
+    open_backup(&chat, &key.to_base64()).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+    chat.say(vec![event.clone()]).await;
+    until_new_events_were_asked_for(&chat).await;
+    let asked = chat.requests_with("/room_keys/keys/").len();
+    assert!(asked > 0);
+
+    let page = [must(Raw::from_json_string(event.to_string()))];
+    chat.session
+        .timelines
+        .decrypt_page(room(), &page, KeyRequest::History)
+        .await;
+
+    until_new_events_were_asked_for(&chat).await;
+    assert_eq!(chat.requests_with("/room_keys/keys/").len(), asked);
+}
+
+#[tokio::test]
+async fn a_page_of_a_session_being_fetched_shares_the_request_and_its_end() {
+    let chat = Chat::start("page-decrypting", true).await;
+    let bob = Writer::new(&chat).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (old, session) = bob.encrypted("$old", plain("old"), 1).await;
+    let (new, _) = bob.encrypted("$new", plain("new"), 2).await;
+    chat.deliver(json!({
+        "timeline": [new],
+        "prev_batch": "t1",
+        "limited": true,
+    }))
+    .await;
+    chat.answer(move |line, _| {
+        line.contains("from=t1")
+            .then(|| Route::ok(json!({ "chunk": [old.clone()], "start": "t1" })))
+    });
+    until_new_events_were_asked_for(&chat).await;
+    let key = backup_on_server(&chat, &bob, "1", Some(&session)).await;
+    let held = chat.app.server.requests.hold(ROOM_KEY);
+    open_backup(&chat, &key).await;
+    held.until_arrived().await;
+    let target = chat.open().await;
+
+    let paged = chat.session.timelines.load_previous(&target, 20).await;
+
+    assert!(paged.is_ok(), "{paged:?}");
+    assert!(chat.session.timelines.is_decrypting(room()));
+    held.release();
+    chat.until_bodies(&target, &["old", "new"]).await;
+    until_key_download(&chat, "complete").await;
+    assert!(!chat.session.timelines.is_decrypting(room()));
+    assert_eq!(chat.app.server.requests.count(ROOM_KEY), 1);
+    assert_eq!(key_downloads_told(&chat).await, 1);
+}
+
+#[tokio::test]
+async fn what_became_readable_is_told_once_it_is_stored() {
+    let chat = Chat::start("told-decrypted", true).await;
+    let bob = Writer::new(&chat).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+    chat.say(vec![event]).await;
+    let mut decrypted = chat.session.security.events_decrypted();
+
+    release_keys(&chat);
+
+    let told = must(decrypted.recv().await);
+    assert_eq!(told.room_id, room());
+    assert_eq!(told.event_ids, [event_id!("$a").to_owned()]);
+    let stored = must(
+        chat.session
+            .store
+            .read(|tx| tx.event(room(), event_id!("$a")))
+            .await,
+    );
+    assert!(stored.is_some_and(|event| event.utd_session_id.is_none()));
+}
+
+/// As the app coming back, with what its store and the server hold.
+async fn restarted(chat: Chat) -> Chat {
+    let Chat {
+        app,
+        session,
+        account,
+    } = chat;
+    drop((session, account));
+    let (server, dir) = app.stop().await;
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+    let app = App::on(server, dir, runtime, ender).await;
+    app.heard.until_listed(ROOM).await;
+    let account = app.foreground();
+    let Some(session) = account.session() else {
+        panic!("the account has no session");
+    };
+    Chat {
+        app,
+        account,
+        session,
+    }
+}
+
+/// A backup opening makes a request running at that moment run again, which
+/// tests counting requests have to stay clear of.
+async fn until_backup_resumed(chat: &Chat) {
+    let mut phases = chat.session.security.backup_phases();
+    must(
+        phases
+            .wait_for(|phase| *phase == BackupPhase::Enabled)
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn a_start_does_not_ask_again_for_what_the_backup_was_looked_through_for() {
+    let chat = Chat::start("start-look", true).await;
+    let bob = Writer::new(&chat).await;
+    message_without_key(&chat, &bob).await;
+    until_new_events_were_asked_for(&chat).await;
+    let key = backup_on_server(&chat, &bob, "1", None).await;
+    open_backup(&chat, &key).await;
+    while must(
+        chat.session
+            .store
+            .read(|tx| tx.meta(MetaKey::KeysLookedUpInBackup))
+            .await,
+    )
+    .is_none()
+    {
+        tokio::task::yield_now().await;
+    }
+    let asked = chat.app.server.requests.count(ROOM_KEY);
+    assert_eq!(asked, 1);
+
+    let chat = restarted(chat).await;
+    until_backup_resumed(&chat).await;
+    bob.new_session().await;
+    bob.device.send_room_key(ALICE, room()).await;
+    let (later, _) = bob.encrypted("$later", plain("later"), 2).await;
+    chat.say(vec![later]).await;
+
+    // The queue goes in order, so this one came after any look at the old one.
+    while chat.app.server.requests.count(ROOM_KEY) == asked {
+        tokio::task::yield_now().await;
+    }
+    until_new_events_were_asked_for(&chat).await;
+    assert_eq!(chat.app.server.requests.count(ROOM_KEY), asked + 1);
+}
+
+#[tokio::test]
+async fn opening_a_room_asks_only_for_what_comes_into_view() {
+    let chat = Chat::start("view-only", true).await;
+    let bob = Writer::new(&chat).await;
+    let key = backup_on_server(&chat, &bob, "1", None).await;
+    open_backup(&chat, &key).await;
+    hold_keys(&chat);
+    let beyond_the_view = 2;
+    let mut events = Vec::new();
+    for ts in 0..INITIAL_EVENTS + beyond_the_view {
+        bob.new_session().await;
+        bob.device.send_room_key(ALICE, room()).await;
+        let id = format!("$event{ts}");
+        let ts = u64::try_from(ts).unwrap_or_default();
+        events.push(bob.encrypted(&id, plain("secret"), ts).await.0);
+    }
+    chat.say(events).await;
+    until_new_events_were_asked_for(&chat).await;
+    let chat = restarted(chat).await;
+    until_backup_resumed(&chat).await;
+    let asked = chat.app.server.requests.count(ROOM_KEY);
+
+    let target = chat.open().await;
+
+    until_key_download(&chat, "keysNotInBackup").await;
+    let first_opening = chat.app.server.requests.count(ROOM_KEY) - asked;
+    assert_eq!(first_opening, INITIAL_EVENTS);
+
+    chat.session.timelines.close(&target).await;
+    chat.open_target(&target).await;
+    assert_eq!(
+        chat.app.server.requests.count(ROOM_KEY) - asked,
+        INITIAL_EVENTS
+    );
+
+    let paged = chat.session.timelines.load_previous(&target, 20).await;
+    assert!(paged.is_ok(), "{paged:?}");
+    chat.session.security.until_room_keys_settled(room()).await;
+    assert_eq!(
+        chat.app.server.requests.count(ROOM_KEY) - asked,
+        INITIAL_EVENTS + beyond_the_view
+    );
+}
+
+#[tokio::test]
+async fn a_key_the_backup_lacks_is_told_from_a_backup_out_of_reach() {
+    let chat = Chat::start("not-in-backup", true).await;
+    let bob = Writer::new(&chat).await;
+    message_without_key(&chat, &bob).await;
+    let key = backup_on_server(&chat, &bob, "1", None).await;
+    open_backup(&chat, &key).await;
+
+    chat.open().await;
+
+    until_key_download(&chat, "keysNotInBackup").await;
+}
+
+#[tokio::test]
+async fn a_page_from_the_server_gets_its_keys_from_the_backup() {
+    let chat = Chat::start("page-backup", true).await;
+    let bob = Writer::new(&chat).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (old, session) = bob.encrypted("$old", plain("old"), 1).await;
+    let key = backup_on_server(&chat, &bob, "1", Some(&session)).await;
+    open_backup(&chat, &key).await;
+    chat.deliver(json!({
+        "timeline": [text("$new", "new", 2)],
+        "prev_batch": "t1",
+        "limited": true,
+    }))
+    .await;
+    chat.answer(move |line, _| {
+        line.contains("from=t1")
+            .then(|| Route::ok(json!({ "chunk": [old.clone()], "start": "t1" })))
+    });
+    let target = chat.open().await;
+
+    let paged = chat.session.timelines.load_previous(&target, 20).await;
+
+    assert!(paged.is_ok(), "{paged:?}");
+    chat.until_bodies(&target, &["old", "new"]).await;
+}
+
 mod shields {
     use super::*;
     use crate::timelines::tests::event;
@@ -494,7 +957,7 @@ mod shields {
     }
 
     /// Has Alice fetch the keys of `user`, and returns once she took them in.
-    async fn learn_keys_of(chat: &Chat, user: &str) {
+    pub(super) async fn learn_keys_of(chat: &Chat, user: &str) {
         let machine = chat.session.crypto.machine();
         let mut changes = machine.store().identities_stream_raw().boxed();
         drop(machine);

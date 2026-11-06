@@ -2,15 +2,17 @@
 //! source: what a search finds whichever way a message got here, and in
 //! whichever order what became of it arrived.
 
+use super::decryption::{ROOM_KEY, backup_on_server, open_backup};
 use super::{Chat, ROOM, Writer, event, focused_on, must, room, text, thread_of};
 use crate::accounts::{PasswordLogin, SyncPolicy};
+use crate::crypto::KeyRequest;
 use crate::crypto::test_server::{ALICE, BOB, TestServer};
 use crate::runtime::testing::{App, member, new_room, state_event};
 use crate::search::{IndexSource, MessageSearchRequest, MessageState};
 use crate::timelines::TimelineTarget;
 use meteor_dto::{MessageSearchFilterData, MessageSearchPage};
 use meteor_net::testing::{HeldAnswers, Route};
-use ruma::OwnedEventId;
+use ruma::{OwnedEventId, serde::Raw};
 use serde_json::{Value, json};
 use std::sync::{
     Arc,
@@ -633,6 +635,55 @@ async fn a_message_of_history_without_its_key_asks_the_backup_for_it() {
     while !asked() {
         tokio::task::yield_now().await;
     }
+}
+
+#[tokio::test]
+async fn history_the_backfill_could_not_read_is_found_once_a_backup_opens() {
+    let chat = signed_in("index-late-backup").await;
+    let bob = Writer::new(&chat).await;
+    chat.app.server.state().to_device_limit = Some(0);
+    bob.device.send_room_key(ALICE, room()).await;
+    let content = json!({ "msgtype": "m.text", "body": "secret from long ago" });
+    let (event, session) = bob.encrypted("$late", content, 15).await;
+    answer_history(&chat, vec![vec![event]]);
+    join_with_gap(&chat).await;
+    until_history_complete(&chat).await;
+    assert!(found(&chat, "secret").await.is_empty());
+    let key = backup_on_server(&chat, &bob, "1", Some(&session)).await;
+
+    open_backup(&chat, &key).await;
+
+    until_found(&chat, "secret", &["secret from long ago"]).await;
+}
+
+#[tokio::test]
+async fn keys_of_the_backfill_show_as_decrypting_only_once_a_page_wants_them() {
+    let chat = signed_in("index-not-decrypting").await;
+    let bob = Writer::new(&chat).await;
+    chat.app.server.state().to_device_limit = Some(0);
+    bob.device.send_room_key(ALICE, room()).await;
+    let content = json!({ "msgtype": "m.text", "body": "secret from long ago" });
+    let (event, session) = bob.encrypted("$late", content, 15).await;
+    let key = backup_on_server(&chat, &bob, "1", Some(&session)).await;
+    open_backup(&chat, &key).await;
+    let held = chat.app.server.requests.hold(ROOM_KEY);
+    answer_history(&chat, vec![vec![event.clone()]]);
+    join_with_gap(&chat).await;
+    held.until_arrived().await;
+    let timelines = &chat.session.timelines;
+    assert!(!timelines.is_decrypting(room()));
+
+    let page = [must(Raw::from_json_string(event.to_string()))];
+    timelines
+        .decrypt_page(room(), &page, KeyRequest::History)
+        .await;
+
+    assert!(timelines.is_decrypting(room()));
+    held.release();
+    until_found(&chat, "secret", &["secret from long ago"]).await;
+    chat.session.security.until_room_keys_settled(room()).await;
+    assert!(!timelines.is_decrypting(room()));
+    assert_eq!(chat.app.server.requests.count(ROOM_KEY), 1);
 }
 
 #[tokio::test]

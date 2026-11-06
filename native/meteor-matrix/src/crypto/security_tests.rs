@@ -3,8 +3,8 @@
 //! ones in `native/headless/tests/security.rs`.
 
 use super::{
-    backup::wanted_key_of,
     driver::CryptoError,
+    key_downloads::{KeyRequest, wanted_key_of},
     room_messages::RoomEvents,
     security::{IdentitiesChanged, Security},
     test_server::{ALICE, BOB, TestDevice, TestServer},
@@ -1226,10 +1226,13 @@ impl LaterCopy {
     }
 
     async fn wanted_by(&self, message_index: usize) {
-        let Some(wanted) = wanted_key_of(room(), &self.messages[message_index]) else {
-            panic!("not a megolm event");
-        };
-        self.second.security.fetch_wanted_key(wanted).await;
+        let security = &self.second.security;
+        security.request_room_keys(
+            room(),
+            &self.messages[message_index..=message_index],
+            KeyRequest::History,
+        );
+        while security.download_next_room_key().await {}
     }
 }
 
@@ -1294,11 +1297,44 @@ async fn the_earliest_message_of_a_batch_decides_about_its_key() {
     security.want_room_key(room(), &copy.messages[0]);
     security.want_room_key(room(), &copy.messages[1]);
 
+    let asking = async {
+        tokio::join!(
+            security.keep_asking_for_new_events(),
+            security.keep_downloading_room_keys()
+        )
+    };
     tokio::select! {
-        () = security.keep_fetching_wanted_keys() => panic!("the wanted keys ended"),
+        _ = asking => panic!("the wanted keys ended"),
         changed = chances.changed() => assert!(changed.is_ok()),
     }
 
+    assert_eq!(copy.first_known_index().await, 0);
+}
+
+#[tokio::test]
+async fn a_key_that_failed_to_download_is_asked_for_when_the_connection_is_back() {
+    let server = TestServer::start().await;
+    let copy = LaterCopy::new(&server).await;
+    answer_room_keys(&server, refused());
+    copy.wanted_by(0).await;
+    assert_eq!(copy.first_known_index().await, 2);
+    answer_room_keys(&server, Route::ok(copy.backed_up.clone()));
+    let security = &copy.second.security;
+    let mut chances = security.decryption_chances();
+    let (recovered, recoveries) = tokio::sync::watch::channel(0);
+
+    recovered.send_replace(1);
+
+    let following = async {
+        tokio::join!(
+            security.follow_recovery_state(recoveries),
+            security.keep_downloading_room_keys()
+        )
+    };
+    tokio::select! {
+        _ = following => panic!("the following ended"),
+        changed = chances.changed() => assert!(changed.is_ok()),
+    }
     assert_eq!(copy.first_known_index().await, 0);
 }
 

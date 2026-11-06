@@ -5,14 +5,16 @@ use super::super::index::{
     HistoryWalk, HitPosition, IndexChange, IndexHit, IndexProgress, InterruptedRead, MessageIndex,
     ReadPosition, RoomProgress,
 };
-use super::super::indexer::AccountSearchIndex;
+use super::super::indexer::{AccountSearchIndex, note_decrypted_events};
 use super::super::source::{EventEffect, IndexSource, SourceEvent};
 use super::{
-    FakeSource, ROOM_ID, account_search_index, event_id, hits, indexed, message, redaction_of,
-    room, undecrypted,
+    FakeSource, ROOM_ID, account_search_index, event_id, hits, indexed, message, other_room,
+    redaction_of, room, undecrypted,
 };
+use crate::crypto::DecryptedEvents;
 use crate::testing::scratch_dir;
 use std::{collections::BTreeSet, path::Path, sync::Arc};
+use tokio::sync::broadcast;
 
 fn message_index(path: &Path) -> MessageIndex {
     match MessageIndex::open(path) {
@@ -489,6 +491,29 @@ async fn a_key_that_arrived_between_sessions_is_taken_up_by_the_next_one() {
     let state = index.state.lock().await;
     let progress = state.progress.rooms.get(ROOM_ID);
     assert!(progress.is_some_and(|progress| progress.undecrypted.is_empty()));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn falling_behind_on_what_got_decrypted_looks_at_all_undecrypted_events_again() {
+    let source = FakeSource::with_chunks(vec![vec![undecrypted("$utd")]]);
+    let dir = scratch_dir("search-index");
+    let (index, inbox) = account_search_index(&dir, &source);
+    indexed(&index).await;
+    source.replace(message("$utd", "readable at last", 1));
+    let (sender, receiver) = broadcast::channel(1);
+    for _ in 0..2 {
+        let told = sender.send(DecryptedEvents {
+            room_id: other_room().to_owned(),
+            event_ids: Vec::new(),
+        });
+        assert!(told.is_ok());
+    }
+    drop(sender);
+
+    note_decrypted_events(&index, &inbox, receiver).await;
+    indexed(&index).await;
+
+    assert_eq!(hits(&index.index, ROOM_ID, "readable"), ["$utd"]);
 }
 
 #[tokio::test(flavor = "current_thread")]

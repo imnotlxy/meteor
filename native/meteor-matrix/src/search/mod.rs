@@ -27,6 +27,7 @@ pub use turns::BackfillTurns;
 pub(crate) use turns::{BackfillSeat, ForegroundWork};
 
 use crate::accounts::{Account, AccountEvent, events::SearchIndexCoverage};
+use crate::crypto::Security;
 use crate::runtime::{Session, SyncControl};
 use crate::timelines::{ServerSearchRequest, ServerSearchVerdict, Timelines, WindowSearch};
 use indexer::AccountSearchIndex;
@@ -305,7 +306,8 @@ impl Search {
 
     /// Keeps the index of the encrypted rooms up to date for as long as the
     /// account runs, and fills it with their history from the server.
-    pub(crate) async fn run(&self, sync: Arc<SyncControl>) {
+    pub(crate) async fn run(&self, sync: Arc<SyncControl>, security: Arc<Security>) {
+        let decrypted = security.events_decrypted();
         let Some(index) = self.index().await else {
             return;
         };
@@ -319,7 +321,7 @@ impl Search {
             }
         };
         tokio::join!(
-            indexer::follow_changes(&index, &self.inbox, sync.subscribe_to_states()),
+            indexer::follow_changes(&index, &self.inbox, sync.subscribe_to_states(), decrypted),
             backfill::run_backfill(
                 &index,
                 sync.subscribe_to_states(),

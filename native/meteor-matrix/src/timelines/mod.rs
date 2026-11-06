@@ -25,7 +25,7 @@ mod typing;
 mod view;
 
 use crate::accounts::{Account, AccountEvent, AccountTasks, GlobalSettings, TimelineHistoryGap};
-use crate::crypto::{CryptoDriver, Security};
+use crate::crypto::{CryptoDriver, KeyRequest, Security};
 use crate::rooms::{ApplyOutcome, RoomsModel, is_known_encrypted};
 use crate::runtime::SyncControl;
 use crate::search::{BackfillTurns, ForegroundWork, IndexInbox};
@@ -204,8 +204,6 @@ struct Inner {
     cores: Mutex<HashMap<OwnedRoomId, Arc<Mutex<RoomCore>>>>,
     paging: Mutex<HashMap<String, Arc<PagingTurn>>>,
     retained: Mutex<Retention>,
-    /// How many decryption attempts each room has running.
-    decrypting: Mutex<HashMap<OwnedRoomId, usize>>,
     typing: Mutex<typing::TypingRegistry>,
     read: Mutex<read_markers::ReadRooms>,
     pins: Mutex<pinned::Pins>,
@@ -333,7 +331,6 @@ impl Timelines {
                 cores: Mutex::default(),
                 paging: Mutex::default(),
                 retained: Mutex::default(),
-                decrypting: Mutex::default(),
                 typing: Mutex::default(),
                 read: Mutex::default(),
                 pins: Mutex::default(),
@@ -466,10 +463,11 @@ impl Timelines {
         if let Some(root) = &target.thread_root {
             self.fetch_event_if_missing(&target.room_id, root).await;
         }
-        self.with_core(&target.room_id, move |core, tx, sink| {
-            core.open_live(tx, live, sink)
-        })
-        .await?;
+        let lacking = self
+            .with_core(&target.room_id, move |core, tx, sink| {
+                core.open_live(tx, live, sink)
+            })
+            .await?;
         self.committed(Commit {
             opened: vec![target.room_id.clone()],
             ..Commit::default()
@@ -478,6 +476,9 @@ impl Timelines {
             self.load_pins(&target.room_id);
             self.follow_identities_while_shown(&target.room_id).await?;
         }
+        self.inner
+            .security
+            .request_room_keys(&target.room_id, &lacking, KeyRequest::RoomOpened);
         Ok(())
     }
 
@@ -613,6 +614,6 @@ impl Timelines {
     /// Whether the room has an attempt at decrypting running, which ends in
     /// the messages reading differently or in them staying as they are.
     pub fn is_decrypting(&self, room_id: &RoomId) -> bool {
-        lock(&self.inner.decrypting).contains_key(room_id)
+        self.inner.security.is_fetching_room_keys(room_id)
     }
 }

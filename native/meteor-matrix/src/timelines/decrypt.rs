@@ -1,18 +1,15 @@
 //! Decrypting the room's events, as they arrive and as their keys do.
 
-use super::{
-    Commit, RoomChange, Timelines, lock,
-    pagination::{ids_of, store_error},
-};
+use super::{Commit, RoomChange, Timelines, lock, pagination::ids_of};
 use crate::accounts::AccountEvent;
-use crate::crypto::Security;
+use crate::crypto::{FetchedRoomKeys, KeyReport, KeyRequest};
 use crate::rooms::event_log::{is_undecrypted, with_decrypted};
 use futures_util::StreamExt;
 use matrix_sdk_crypto::{
     DecryptionSettings, OlmMachine, RoomEventDecryptionResult, TrustRequirement,
     store::types::RoomKeyInfo, types::events::room::encrypted::EncryptedEvent,
 };
-use meteor_dto::{HubResult, RoomKeyDownloadData, RoomKeyDownloadStatus};
+use meteor_dto::{HubResult, RoomKeyDownloadData};
 use meteor_store::{StoreError, StoredEvent};
 use ruma::{OwnedEventId, OwnedRoomId, RoomId, events::AnySyncTimelineEvent, serde::Raw};
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,6 +41,9 @@ pub async fn run(timelines: Timelines) {
     let mut keys = crypto.machine().store().room_keys_received_stream().boxed();
     let mut send_updates = timelines.inner.send.subscribe();
     let mut trust_changes = timelines.follow_trust();
+    let Some(mut fetched_keys) = timelines.inner.security.take_fetched_room_keys() else {
+        return;
+    };
     timelines.retry_with_known_keys().await;
     loop {
         tokio::select! {
@@ -78,6 +78,10 @@ pub async fn run(timelines: Timelines) {
                     return;
                 }
                 timelines.sync_recovered();
+            }
+            fetched = fetched_keys.recv() => {
+                let Some(fetched) = fetched else { return };
+                timelines.take_fetched_keys(fetched).await;
             }
             update = send_updates.recv() => match update {
                 Ok(update) => timelines.take_send_update(update).await,
@@ -225,60 +229,44 @@ impl Timelines {
         self.retry_sessions(sessions).await;
     }
 
-    /// Tries the undecryptable events of the room again and says how that
-    /// went with a `room_key_download` event, sent once the room left the
-    /// decrypting state.
+    /// Fetches the keys of the room's undecryptable events from the backup
+    /// and tries those events again. Says how that went with a
+    /// `room_key_download` event, sent once the room left the decrypting state.
     pub async fn retry_room_decryption(&self, room_id: &RoomId) -> HubResult<()> {
-        let sessions = self.undecrypted_sessions_of(room_id).await?;
-        self.begin_decrypting(room_id);
-        if !sessions.is_empty() {
-            self.retry_sessions(BTreeMap::from([(room_id.to_owned(), sessions)]))
-                .await;
+        tokio::select! {
+            () = self.inner.security.retry_room_keys(room_id) => {}
+            () = self.inner.cancel.cancelled() => {}
         }
-        self.end_decrypting(room_id);
-        let remaining = self.undecrypted_sessions_of(room_id).await?;
-        (self.inner.sink.emit)(AccountEvent::RoomKeyDownload(RoomKeyDownloadData {
-            room_id: room_id.to_string(),
-            status: if remaining.is_empty() {
-                RoomKeyDownloadStatus::Complete
-            } else {
-                RoomKeyDownloadStatus::BackupUnavailable
-            },
-            error_code: None,
-            details: None,
-        }));
         Ok(())
     }
 
-    async fn undecrypted_sessions_of(&self, room_id: &RoomId) -> HubResult<BTreeSet<String>> {
-        let wanted = room_id.to_owned();
-        self.inner
-            .store
-            .read(move |tx| {
-                Ok(tx
-                    .undecrypted_sessions()?
-                    .into_iter()
-                    .filter(|(room_id, _)| *room_id == wanted)
-                    .map(|(_, session_id)| session_id)
-                    .collect())
-            })
-            .await
-            .map_err(store_error)
-    }
-
-    fn begin_decrypting(&self, room_id: &RoomId) {
-        *lock(&self.inner.decrypting)
-            .entry(room_id.to_owned())
-            .or_default() += 1;
-    }
-
-    fn end_decrypting(&self, room_id: &RoomId) {
-        let mut decrypting = lock(&self.inner.decrypting);
-        if let Some(count) = decrypting.get_mut(room_id) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                decrypting.remove(room_id);
-            }
+    /// Decrypts what the keys open, which the room counts as decrypting for,
+    /// and tells how it went once nothing is left to do.
+    async fn take_fetched_keys(&self, fetched: FetchedRoomKeys) {
+        let FetchedRoomKeys {
+            room_id,
+            session_ids,
+        } = fetched;
+        if !session_ids.is_empty() {
+            self.retry_sessions(BTreeMap::from([(room_id.clone(), session_ids)]))
+                .await;
+        }
+        let security = &self.inner.security;
+        let Some(outcome) = security.finish_fetched_room_keys(&room_id) else {
+            return;
+        };
+        let told = match outcome.report {
+            KeyReport::Silent => false,
+            KeyReport::IfOpen => self.existing_core(&room_id).is_some(),
+            KeyReport::Always => true,
+        };
+        if told {
+            (self.inner.sink.emit)(AccountEvent::RoomKeyDownload(RoomKeyDownloadData {
+                room_id: room_id.to_string(),
+                status: outcome.status,
+                error_code: outcome.error.as_ref().map(|error| error.code),
+                details: outcome.error.map(|error| error.message),
+            }));
         }
     }
 
@@ -335,20 +323,22 @@ impl Timelines {
     }
 
     async fn decrypt_ids(&self, room_id: &RoomId, ids: Vec<OwnedEventId>) -> Vec<OwnedEventId> {
-        let events = self.stored_events(room_id, ids).await;
-        self.decrypt(room_id, events).await
+        match self.read_events(room_id, ids).await {
+            Ok(events) => self.decrypt(room_id, events).await,
+            Err(error) => {
+                eprintln!("meteor: reading events to decrypt failed: {error}");
+                Vec::new()
+            }
+        }
     }
 
-    /// For a page of the index's, see [`Self::decrypt_unnoted`].
-    pub(super) async fn decrypt_ids_unnoted(&self, room_id: &RoomId, ids: Vec<OwnedEventId>) {
-        let events = self.stored_events(room_id, ids).await;
-        self.decrypt_unnoted(room_id, events).await;
-    }
-
-    async fn stored_events(&self, room_id: &RoomId, ids: Vec<OwnedEventId>) -> Vec<StoredEvent> {
+    async fn read_events(
+        &self,
+        room_id: &RoomId,
+        ids: Vec<OwnedEventId>,
+    ) -> Result<Vec<StoredEvent>, StoreError> {
         let owned_room = room_id.to_owned();
-        let events = self
-            .inner
+        self.inner
             .store
             .read(move |tx| {
                 let mut events = Vec::with_capacity(ids.len());
@@ -357,42 +347,84 @@ impl Timelines {
                 }
                 Ok(events)
             })
-            .await;
-        events.unwrap_or_else(|error| {
-            eprintln!("meteor: reading events to decrypt failed: {error}");
-            Vec::new()
-        })
+            .await
     }
 
-    /// Decrypts what a request brought, before anyone reads it.
+    /// Decrypts what a request brought, before anyone reads it, and asks for
+    /// the keys of what that leaves.
     pub(super) async fn decrypt_page(
         &self,
         room_id: &RoomId,
         events: &[Raw<AnySyncTimelineEvent>],
+        request: KeyRequest,
     ) {
-        let decrypted = self.decrypt_ids(room_id, ids_of(room_id, events)).await;
+        let stored = match self.read_events(room_id, ids_of(room_id, events)).await {
+            Ok(stored) => stored,
+            Err(error) => {
+                eprintln!("meteor: reading events to decrypt failed: {error}");
+                return;
+            }
+        };
+        let decrypted = self.decrypt(room_id, stored.clone()).await;
+        self.ask_for_keys_lacking(room_id, stored, &decrypted, request);
         if !decrypted.is_empty() {
             self.refresh_rooms(BTreeSet::from([room_id.to_owned()]))
                 .await;
         }
     }
 
+    /// [`Self::decrypt_page`] for a page of the index's, which takes what it
+    /// finds to the index itself and is no reason to look at the room list.
+    pub(super) async fn decrypt_history_page(&self, room_id: &RoomId, ids: Vec<OwnedEventId>) {
+        let stored = match self.read_events(room_id, ids).await {
+            Ok(stored) => stored,
+            Err(error) => {
+                eprintln!("meteor: reading events to decrypt failed: {error}");
+                return;
+            }
+        };
+        let decrypted = self.decrypt_unnoted(room_id, stored.clone()).await;
+        self.ask_for_keys_lacking(room_id, stored, &decrypted, KeyRequest::Backfill);
+    }
+
+    fn ask_for_keys_lacking(
+        &self,
+        room_id: &RoomId,
+        events: Vec<StoredEvent>,
+        decrypted: &[OwnedEventId],
+        request: KeyRequest,
+    ) {
+        let lacking: Vec<Raw<EncryptedEvent>> = events
+            .into_iter()
+            .filter(|event| is_undecrypted(event) && !decrypted.contains(&event.event_id))
+            .map(|event| event.raw.cast_unchecked())
+            .collect();
+        self.inner
+            .security
+            .request_room_keys(room_id, &lacking, request);
+    }
+
     /// Decrypts what it can of `events` and stores that. Returns the events
-    /// that read differently now, which the index hears of too.
+    /// that read differently now, which everyone who follows
+    /// [`Security::events_decrypted`] hears of too.
+    ///
+    /// [`Security::events_decrypted`]: crate::crypto::Security::events_decrypted
     pub(super) async fn decrypt(
         &self,
         room_id: &RoomId,
         events: Vec<StoredEvent>,
     ) -> Vec<OwnedEventId> {
         let decrypted = self.decrypt_unnoted(room_id, events).await;
-        self.inner
-            .search_inbox
-            .note_events(room_id, decrypted.iter().cloned());
+        if !decrypted.is_empty() {
+            self.inner
+                .security
+                .note_events_decrypted(room_id, decrypted.clone());
+        }
         decrypted
     }
 
     /// [`Self::decrypt`] for who takes the outcome to the index itself.
-    pub(super) async fn decrypt_unnoted(
+    async fn decrypt_unnoted(
         &self,
         room_id: &RoomId,
         events: Vec<StoredEvent>,
@@ -404,15 +436,14 @@ impl Timelines {
             self.inner
                 .decrypt_attempts
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            if let Some(clear) = decrypt_event(&machine, &self.inner.security, room_id, event).await
-            {
+            if let Some(clear) = decrypt_event(&machine, room_id, event).await {
                 decrypted.push(clear);
             }
         }
         if decrypted.is_empty() {
             return Vec::new();
         }
-        let ids = decrypted
+        let ids: Vec<OwnedEventId> = decrypted
             .iter()
             .map(|event| event.event_id.clone())
             .collect();
@@ -447,7 +478,6 @@ fn write_decrypted(
 
 async fn decrypt_event(
     machine: &OlmMachine,
-    security: &Security,
     room_id: &RoomId,
     event: &StoredEvent,
 ) -> Option<StoredEvent> {
@@ -460,12 +490,7 @@ async fn decrypt_event(
             let info = serde_json::to_vec(&clear.encryption_info).ok()?;
             Some(with_decrypted(event, clear.event.cast_unchecked(), info))
         }
-        Ok(RoomEventDecryptionResult::UnableToDecrypt(info)) => {
-            if info.reason.is_missing_room_key() {
-                security.want_room_key(room_id, &wire);
-            }
-            None
-        }
+        Ok(RoomEventDecryptionResult::UnableToDecrypt(_)) => None,
         Err(error) => {
             eprintln!("meteor: decrypting an event failed: {error}");
             None

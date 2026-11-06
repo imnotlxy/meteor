@@ -10,6 +10,7 @@ pub enum MetaKey {
     E2eePos,
     ServerCapabilities,
     SeenKnocks,
+    KeysLookedUpInBackup,
 }
 
 impl MetaKey {
@@ -19,6 +20,7 @@ impl MetaKey {
             Self::E2eePos => "e2ee_pos",
             Self::ServerCapabilities => "server_capabilities",
             Self::SeenKnocks => "seen_knocks",
+            Self::KeysLookedUpInBackup => "keys_looked_up_in_backup",
         }
     }
 }

@@ -20,6 +20,7 @@ use crate::rooms::{
 };
 use crate::send::{LocalEcho, SendUpdate, apply_to_aggregator};
 use matrix_sdk_base::deserialized_responses::{EncryptionInfo, ShieldState, ShieldStateCode};
+use matrix_sdk_crypto::types::events::room::encrypted::EncryptedEvent;
 use meteor_dto::{
     ChatMessageData, ChatReadReceiptData, ChatReplyDetailsData, ChatThreadSummaryData,
     MessageShield, PinnedMessageData, PinnedMessagesData, ShieldCode, ShieldColour,
@@ -47,6 +48,7 @@ use ruma::{
         room::{pinned_events::RoomPinnedEventsEventContent, power_levels::RoomPowerLevels},
     },
     push::PushConditionRoomCtx,
+    serde::Raw,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -365,15 +367,16 @@ impl RoomCore {
     }
 
     /// Opens the live timeline of the room or of a thread, unless it is open.
+    /// Gives what it shows that lacks a key.
     pub(super) fn open_live(
         &mut self,
         tx: &ReadTx<'_>,
         target: TimelineTarget,
         sink: &Sink,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Vec<Raw<EncryptedEvent>>, StoreError> {
         let key = target.key();
         if self.views.contains_key(&key) {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let mut entry = Entry::new(target);
         self.load_receipts(tx, &mut entry)?;
@@ -386,10 +389,12 @@ impl RoomCore {
             }
             Some(root) => thread_window(tx, &self.room_id, root)?,
         };
+        let lacking = lacking_keys(&events);
         let ids = self.take_all_in(tx, events, &mut dirty)?;
         entry.view.extend_oldest(ids);
         self.views.insert(key, entry);
-        self.refresh(tx, dirty, sink)
+        self.refresh(tx, dirty, sink)?;
+        Ok(lacking)
     }
 
     /// Opens a timeline of what a request around the event brought, given
@@ -457,12 +462,14 @@ impl RoomCore {
     ) -> Result<Revealed, StoreError> {
         let mut dirty = DirtySet::new();
         let mut any_shows = false;
+        let mut lacking = Vec::new();
         let end = loop {
             let Some(entry) = self.views.get(key) else {
                 return Ok(Revealed::default());
             };
             let oldest = entry.view.oldest_event().cloned();
             let Older { events, end } = read_older(tx, &self.room_id, oldest.as_deref(), limit)?;
+            lacking.extend(lacking_keys(&events));
             let ids = self.take_all_in(tx, events, &mut dirty)?;
             let shows = ids
                 .iter()
@@ -477,7 +484,11 @@ impl RoomCore {
             }
         };
         self.refresh(tx, dirty, sink)?;
-        Ok(Revealed { any_shows, end })
+        Ok(Revealed {
+            any_shows,
+            end,
+            lacking,
+        })
     }
 
     fn has_item(&self, event_id: &EventId) -> bool {
@@ -1478,4 +1489,14 @@ impl ItemDetails for Details<'_> {
 pub(super) struct Revealed {
     pub(super) any_shows: bool,
     pub(super) end: OlderEnd,
+    /// What came into view without its key.
+    pub(super) lacking: Vec<Raw<EncryptedEvent>>,
+}
+
+fn lacking_keys(events: &[StoredEvent]) -> Vec<Raw<EncryptedEvent>> {
+    events
+        .iter()
+        .filter(|event| is_undecrypted(event))
+        .map(|event| event.raw.clone().cast_unchecked::<EncryptedEvent>())
+        .collect()
 }

@@ -6,6 +6,7 @@ use super::{
     pagination::{Page, ids_of, store_error},
     target::TimelineTarget,
 };
+use crate::crypto::KeyRequest;
 use crate::rooms::event_log;
 use meteor_dto::{ErrorCode, HubError, HubResult};
 use meteor_net::NetError;
@@ -35,8 +36,18 @@ impl Timelines {
         room_id: &RoomId,
         events: &[Raw<AnySyncTimelineEvent>],
     ) -> HubResult<()> {
+        self.store_events_for(room_id, events, KeyRequest::History)
+            .await
+    }
+
+    async fn store_events_for(
+        &self,
+        room_id: &RoomId,
+        events: &[Raw<AnySyncTimelineEvent>],
+        request: KeyRequest,
+    ) -> HubResult<()> {
         let redacted = self.store_unplaced(room_id, events).await?;
-        self.decrypt_page(room_id, events).await;
+        self.decrypt_page(room_id, events, request).await;
         self.note_page(room_id, events, &redacted);
         if !redacted.is_empty() {
             self.show_rewritten(room_id, redacted).await;
@@ -54,7 +65,7 @@ impl Timelines {
     ) -> HubResult<()> {
         let redacted = self.store_unplaced(room_id, events).await?;
         let ids = super::pagination::ids_of(room_id, events);
-        self.decrypt_ids_unnoted(room_id, ids).await;
+        self.decrypt_history_page(room_id, ids).await;
         if !redacted.is_empty() {
             self.show_rewritten(room_id, redacted).await;
         }
@@ -148,7 +159,8 @@ impl Timelines {
             .collect();
         newest_first.push(event.cast_unchecked());
         newest_first.extend(response.events_before.into_iter().map(Raw::cast_unchecked));
-        self.store_events(&room_id, &newest_first).await?;
+        self.store_events_for(&room_id, &newest_first, KeyRequest::RoomOpened)
+            .await?;
 
         let wanted_room = room_id.clone();
         let wanted_event = focused.clone();

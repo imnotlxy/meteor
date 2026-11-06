@@ -13,7 +13,8 @@
 //!
 //! The index learns of changes from three places:
 //! - The [`IndexInbox`], in which whoever writes events notes which ones: what
-//!   sync or pagination brought in and what got decrypted later on.
+//!   sync or pagination brought in. What got decrypted later on is noted from
+//!   [`Security::events_decrypted`].
 //! - Once per session, the ordered history from its newest chunk back to the
 //!   newest event it read last time, and all of it the first time or when that
 //!   event is not where it was: messages that reached the store while nothing
@@ -29,6 +30,8 @@
 //! depends on how far indexing in the background has got. It can be cancelled
 //! at any point, so a step only counts as done once its batch is committed,
 //! and doing one again changes nothing.
+//!
+//! [`Security::events_decrypted`]: crate::crypto::Security::events_decrypted
 
 use super::inbox::IndexInbox;
 use super::index::{
@@ -37,6 +40,7 @@ use super::index::{
 use super::source::{
     ChunkContent, EventEffect, IndexSource, MessageState, SourceError, SourceEvent, SourcePage,
 };
+use crate::crypto::DecryptedEvents;
 use meteor_dto::{SearchIndexCoverageData, SyncState};
 use meteor_net::NetError;
 use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId};
@@ -45,7 +49,7 @@ use std::{
     path::Path,
     sync::Arc,
 };
-use tokio::sync::{Mutex, Notify, watch};
+use tokio::sync::{Mutex, Notify, broadcast, watch};
 
 /// Why indexing a room did not get through. Nothing depends on the difference
 /// but the log.
@@ -165,6 +169,20 @@ impl AccountSearchIndex {
         }
         notes.done();
         Ok(())
+    }
+
+    /// Has everything looked at again that could not be decrypted when it was
+    /// indexed.
+    async fn note_undecrypted(&self) {
+        let state = self.state.lock().await;
+        for (room, progress) in &state.progress.rooms {
+            let Ok(room_id) = RoomId::parse(room) else {
+                continue;
+            };
+            let undecrypted = progress.undecrypted.iter();
+            let events = undecrypted.filter_map(|id| EventId::parse(id).ok());
+            self.inbox.note_events(&room_id, events);
+        }
     }
 
     /// `events` less the messages that are in the index already. Going through
@@ -577,6 +595,33 @@ fn is_at(position: &ReadPosition, chunk: u64, events: &[SourceEvent]) -> bool {
 /// Indexes what the inbox tells of for as long as sync runs. Rooms that fail
 /// keep their notes for the next time something arrives.
 pub(super) async fn follow_changes(
+    index: &AccountSearchIndex,
+    inbox: &IndexInbox,
+    sync_states: watch::Receiver<SyncState>,
+    decrypted: broadcast::Receiver<DecryptedEvents>,
+) {
+    tokio::select! {
+        () = index_what_the_inbox_tells(index, inbox, sync_states) => {}
+        () = note_decrypted_events(index, inbox, decrypted) => {}
+    }
+}
+
+/// On its own beside the indexing, which takes long enough to fall behind.
+pub(super) async fn note_decrypted_events(
+    index: &AccountSearchIndex,
+    inbox: &IndexInbox,
+    mut decrypted: broadcast::Receiver<DecryptedEvents>,
+) {
+    loop {
+        match decrypted.recv().await {
+            Ok(events) => inbox.note_events(&events.room_id, events.event_ids),
+            Err(broadcast::error::RecvError::Lagged(_)) => index.note_undecrypted().await,
+            Err(broadcast::error::RecvError::Closed) => return,
+        }
+    }
+}
+
+async fn index_what_the_inbox_tells(
     index: &AccountSearchIndex,
     inbox: &IndexInbox,
     mut sync_states: watch::Receiver<SyncState>,
