@@ -19,6 +19,8 @@ pub(crate) fn open_writer(path: &Path) -> Result<Connection, StoreError> {
     let connection = Connection::open(path)?;
     connection.set_prepared_statement_cache_capacity(WRITER_STATEMENT_CACHE);
     connection.execute_batch(WRITER_PRAGMAS)?;
+    #[cfg(feature = "query-stats")]
+    crate::query_stats::watch(&connection);
     Ok(connection)
 }
 
@@ -26,6 +28,8 @@ pub(crate) fn open_reader(path: &Path) -> Result<Connection, StoreError> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let connection = Connection::open_with_flags(path, flags)?;
     connection.set_prepared_statement_cache_capacity(READER_STATEMENT_CACHE);
+    #[cfg(feature = "query-stats")]
+    crate::query_stats::watch(&connection);
     Ok(connection)
 }
 

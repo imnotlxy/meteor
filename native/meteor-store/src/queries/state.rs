@@ -129,6 +129,22 @@ impl ReplayableTx<'_> {
         Ok(())
     }
 
+    /// Drops a state event a whole answer of the server proved gone.
+    pub fn remove_state_event(
+        &mut self,
+        room_id: &RoomId,
+        event_type: &StateEventType,
+        state_key: &str,
+    ) -> Result<bool, StoreError> {
+        let removed = self
+            .connection
+            .prepare_cached(
+                "DELETE FROM room_state WHERE room_id = ?1 AND type = ?2 AND state_key = ?3",
+            )?
+            .execute(params![room_id.as_str(), event_type.to_string(), state_key])?;
+        Ok(removed > 0)
+    }
+
     /// Drops an invite's stripped state, once the room is joined or gone.
     pub fn clear_stripped_state(&mut self, room_id: &RoomId) -> Result<(), StoreError> {
         self.connection

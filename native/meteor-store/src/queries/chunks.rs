@@ -1,7 +1,10 @@
 //! The persisted chunk chain of a room's timeline: chunks linked by
 //! `prev`/`next`, each holding either ordered events or a gap.
 
-use crate::{ReadTx, ReplayableTx, StoreError, sql::Parsed};
+use crate::{
+    ReadTx, ReplayableTx, StoreError,
+    sql::{Count, Parsed},
+};
 use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId};
 use rusqlite::{OptionalExtension, Row, params};
 
@@ -64,6 +67,14 @@ impl ReadTx<'_> {
             .optional()?)
     }
 
+    /// The highest chunk ID of the room, whatever its place in the chain.
+    pub fn last_chunk_id(&self, room_id: &RoomId) -> Result<Option<i64>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT MAX(chunk_id) FROM chunks WHERE room_id = ?1")?;
+        Ok(statement.query_row([room_id.as_str()], |row| row.get(0))?)
+    }
+
     pub fn chunks(&self, room_id: &RoomId) -> Result<Vec<ChunkRow>, StoreError> {
         let mut statement = self.connection.prepare_cached(&format!(
             "SELECT {CHUNK_COLUMNS} FROM chunks WHERE room_id = ?1"
@@ -86,6 +97,19 @@ impl ReadTx<'_> {
             Ok(row.get::<_, Parsed<_>>(0)?.0)
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// How many events a chunk holds, and the position after its last one.
+    pub fn chunk_fill(&self, room_id: &RoomId, chunk_id: i64) -> Result<(u64, i64), StoreError> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT COUNT(*), COALESCE(MAX(position) + 1, 0) FROM chunk_events
+             WHERE room_id = ?1 AND chunk_id = ?2",
+        )?;
+        Ok(
+            statement.query_row(params![room_id.as_str(), chunk_id], |row| {
+                Ok((row.get::<_, Count>(0)?.0, row.get(1)?))
+            })?,
+        )
     }
 
     pub fn event_position(

@@ -22,7 +22,7 @@ use crate::{
 };
 use meteor_rules::{
     content::reply_to_event_id,
-    edits::{EditEvent, check_replacement},
+    edits::{EditCandidate, EditEvent, check_replacement, valid_edits_latest_first},
     highlights::{PushEvaluator, current_event},
     html::sanitize_msgtype,
     polls::{PollEdit, PollRelations, PollResponse, may_end_poll, resolve_poll},
@@ -720,11 +720,17 @@ impl Aggregator {
 
     /// The edits of `original` that count, the latest first.
     fn valid_edits<'a>(&'a self, original: &'a Entry) -> impl Iterator<Item = &'a Entry> {
-        self.related(&original.header.event_id)
-            .rev()
+        let candidates = self
+            .related(&original.header.event_id)
             .filter(|edit| edit.header.relates_as(REPLACE).is_some())
-            .filter(|edit| !self.is_event_redacted(edit))
-            .filter(|edit| check_replacement(original.edit_event(), edit.edit_event()).is_ok())
+            .filter(|edit| !self.is_event_redacted(edit));
+        valid_edits_latest_first(original.edit_event(), candidates, |edit: &Entry| {
+            EditCandidate {
+                event: edit.edit_event(),
+                ts: edit.header.timestamp,
+                event_id: &edit.header.event_id,
+            }
+        })
     }
 
     fn is_event_redacted(&self, entry: &Entry) -> bool {

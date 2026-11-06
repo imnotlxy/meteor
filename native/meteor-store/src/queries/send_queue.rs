@@ -2,9 +2,9 @@
 
 use crate::{
     DurableTx, ReadTx, StoreError,
-    sql::{Parsed, stored_enum},
+    sql::{Parsed, Timestamp, stored_enum, stored_timestamp},
 };
-use ruma::{OwnedRoomId, OwnedTransactionId, RoomId, TransactionId};
+use ruma::{MilliSecondsSinceUnixEpoch, OwnedRoomId, OwnedTransactionId, RoomId, TransactionId};
 use rusqlite::{OptionalExtension, Row, params};
 
 stored_enum! {
@@ -54,9 +54,10 @@ pub struct SendRow {
     pub payload: Vec<u8>,
     pub stage: SendStage,
     pub error: Option<Vec<u8>>,
+    pub queued_at: MilliSecondsSinceUnixEpoch,
 }
 
-const SEND_COLUMNS: &str = "txn_id, room_id, seq, kind, payload, stage, error";
+const SEND_COLUMNS: &str = "txn_id, room_id, seq, kind, payload, stage, error, queued_at";
 
 fn send_row(row: &Row<'_>) -> rusqlite::Result<SendRow> {
     Ok(SendRow {
@@ -67,6 +68,7 @@ fn send_row(row: &Row<'_>) -> rusqlite::Result<SendRow> {
         payload: row.get(4)?,
         stage: row.get(5)?,
         error: row.get(6)?,
+        queued_at: row.get::<_, Timestamp>(7)?.0,
     })
 }
 
@@ -87,6 +89,28 @@ impl ReadTx<'_> {
         ))?;
         let rows = statement.query_map([room_id.as_str()], send_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// When the oldest message of the room still on its way was queued. One
+    /// that failed waits for the user, and is not on its way.
+    pub fn oldest_unsent_message(
+        &self,
+        room_id: &RoomId,
+    ) -> Result<Option<MilliSecondsSinceUnixEpoch>, StoreError> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT MIN(queued_at) FROM send_queue
+             WHERE room_id = ?1 AND kind = ?2 AND stage NOT IN (?3, ?4)",
+        )?;
+        let oldest = statement.query_row(
+            params![
+                room_id.as_str(),
+                SendKind::Message,
+                SendStage::Sent,
+                SendStage::Failed
+            ],
+            |row| row.get::<_, Option<Timestamp>>(0),
+        )?;
+        Ok(oldest.map(|ts| ts.0))
     }
 
     /// Every queue of the account, for picking them up after a restart.
@@ -135,6 +159,7 @@ impl DurableTx<'_> {
         room_id: &RoomId,
         kind: SendKind,
         payload: &[u8],
+        queued_at: MilliSecondsSinceUnixEpoch,
     ) -> Result<i64, StoreError> {
         let seq = self
             .connection
@@ -148,6 +173,7 @@ impl DurableTx<'_> {
             payload: payload.to_vec(),
             stage: SendStage::Queued,
             error: None,
+            queued_at,
         })?;
         Ok(seq)
     }
@@ -158,14 +184,15 @@ impl DurableTx<'_> {
     pub fn put_send(&mut self, send: &SendRow) -> Result<(), StoreError> {
         self.connection
             .prepare_cached(&format!(
-                "INSERT INTO send_queue({SEND_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "INSERT INTO send_queue({SEND_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(txn_id) DO UPDATE SET
                     room_id = excluded.room_id,
                     seq = excluded.seq,
                     kind = excluded.kind,
                     payload = excluded.payload,
                     stage = excluded.stage,
-                    error = excluded.error"
+                    error = excluded.error,
+                    queued_at = excluded.queued_at"
             ))?
             .execute(params![
                 send.txn_id.as_str(),
@@ -175,6 +202,7 @@ impl DurableTx<'_> {
                 send.payload,
                 send.stage,
                 send.error,
+                stored_timestamp(send.queued_at),
             ])?;
         Ok(())
     }

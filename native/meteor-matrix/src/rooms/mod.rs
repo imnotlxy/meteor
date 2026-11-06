@@ -1,1 +1,453 @@
 //! The room list model: summaries, previews and unread state.
+//!
+//! A sync response goes through [`RoomsModel::apply`] into the store, in the
+//! same transaction as its `pos`; a room's row is then worked out from the
+//! stored state, events, receipts and account data, and nothing else. So the
+//! row survives restarts, and whatever changes one of its inputs later, be it
+//! a late decryption or new push rules, only takes [`RoomsModel::refresh`].
+//!
+//! The encoded rows are kept in memory for a [`RoomListSnapshot`], which
+//! costs the reader nothing, and only rows that read differently get a new
+//! revision.
+
+mod account;
+mod apply;
+mod backfill;
+mod event_log;
+mod left_elsewhere;
+mod list;
+mod marks;
+mod name;
+mod preview;
+mod push;
+mod row;
+mod rules;
+mod state;
+mod unread;
+mod upgrades;
+
+#[cfg(test)]
+mod tests;
+
+pub use apply::{ApplyContext, ApplyOutcome, apply_batch};
+pub use backfill::{
+    BackfillError, HistoryPage, HistoryUnavailable, RoomHistory, backfill_previews,
+};
+pub use left_elsewhere::{
+    CheckOutcome, INVITE_CHECK_LIST, InvitePage, InvitesUnknown, JoinedRoomsUnknown,
+    LeftElsewhereChecks, RoomCountWatch, ServerRooms, invite_check_body, mark_rooms_left_elsewhere,
+};
+pub use marks::{MarkRequests, MarkWrite, UnreadMarkWrites, mark_requests, unstable_mark_is_set};
+pub use rules::{DraftWording, RoomRules};
+pub use unread::{UnreadState, unread_mentions};
+
+use account::AccountView;
+use meteor_store::{ReadTx, ReplayableTx, Store, StoreError, SyncConnection};
+use meteor_sync::SyncBatch;
+use row::RowWork;
+use ruma::{
+    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId,
+    events::{AnyRoomAccountDataEvent, RoomAccountDataEventType, room::member::MembershipState},
+    serde::Raw,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex, PoisonError},
+};
+use tokio::sync::broadcast;
+
+/// A row of the room list.
+#[derive(Debug)]
+pub struct RoomListRow {
+    pub room_id: OwnedRoomId,
+    /// The list revision that last changed this row.
+    pub revision: u64,
+    /// The encoded `RoomSummaryData`.
+    pub encoded: Arc<[u8]>,
+}
+
+/// The room list at one revision. Rows come in the order of their IDs: the
+/// list sorts them by what it shows.
+#[derive(Clone, Debug, Default)]
+pub struct RoomListSnapshot {
+    pub revision: u64,
+    pub rows: Arc<[Arc<RoomListRow>]>,
+}
+
+/// What a new revision changed. A receiver that lagged behind takes a new
+/// snapshot instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomListChange {
+    pub revision: u64,
+    pub changed: Vec<OwnedRoomId>,
+    pub removed: Vec<OwnedRoomId>,
+}
+
+const CHANGE_BACKLOG: usize = 64;
+
+#[derive(Default)]
+struct Rows {
+    revision: u64,
+    by_room: BTreeMap<OwnedRoomId, Arc<RoomListRow>>,
+    snapshot: RoomListSnapshot,
+    last_ticket: u64,
+    /// The ticket of the read each room's row comes from.
+    newest_ticket: BTreeMap<OwnedRoomId, u64>,
+}
+
+/// The rooms of one account.
+pub struct RoomsModel {
+    store: Arc<Store>,
+    user_id: OwnedUserId,
+    rules: Arc<RoomRules>,
+    rows: Mutex<Rows>,
+    changes: broadcast::Sender<RoomListChange>,
+    /// Holds a publish back between its read and taking the result in.
+    #[cfg(test)]
+    read_pause: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl RoomsModel {
+    pub async fn open(
+        store: Arc<Store>,
+        user_id: OwnedUserId,
+        rules: Arc<RoomRules>,
+    ) -> Result<Self, StoreError> {
+        let (changes, _) = broadcast::channel(CHANGE_BACKLOG);
+        let model = Self {
+            store,
+            user_id,
+            rules,
+            rows: Mutex::default(),
+            changes,
+            #[cfg(test)]
+            read_pause: Mutex::default(),
+        };
+        model.publish_all().await?;
+        Ok(model)
+    }
+
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub fn snapshot(&self) -> RoomListSnapshot {
+        self.lock_rows().snapshot.clone()
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<RoomListChange> {
+        self.changes.subscribe()
+    }
+
+    /// Stores a sync response along with its `pos`, and updates the list.
+    /// `received_at` belongs to the response, so that the same response always
+    /// gives the same rows.
+    pub async fn apply(
+        &self,
+        batch: Arc<SyncBatch>,
+        received_at: MilliSecondsSinceUnixEpoch,
+    ) -> Result<ApplyOutcome, StoreError> {
+        let user_id = self.user_id.clone();
+        let rules = self.rules.clone();
+        let outcome = self
+            .store
+            .write_replayable(move |tx| {
+                let context = ApplyContext {
+                    user_id: &user_id,
+                    rules: rules.as_ref(),
+                    received_at,
+                };
+                let outcome = apply_batch(tx, &batch, &context)?;
+                tx.set_sync_pos(SyncConnection::Rooms, &batch.pos)?;
+                Ok(outcome)
+            })
+            .await?;
+        self.publish(outcome.changed_rooms.iter().cloned().collect())
+            .await?;
+        Ok(outcome)
+    }
+
+    /// Works the rooms out again after something they depend on changed:
+    /// an event decrypted, a draft saved, a message queued or sent, a setting
+    /// of what shows flipped.
+    pub async fn refresh(&self, rooms: BTreeSet<OwnedRoomId>) -> Result<(), StoreError> {
+        let user_id = self.user_id.clone();
+        let rules = self.rules.clone();
+        let touched = self
+            .store
+            .write_replayable(move |tx| {
+                let account = AccountView::read(tx, &user_id)?;
+                let work = rooms
+                    .into_iter()
+                    .map(|room_id| (room_id, RowWork::everything()))
+                    .collect();
+                row::refresh_rooms(tx, work, BTreeSet::new(), rules.as_ref(), &account)
+            })
+            .await?;
+        self.publish(touched.into_iter().collect()).await
+    }
+
+    /// The setting of whether unknown message types show changed.
+    pub async fn set_hide_unknown_msgtypes(&self, hidden: bool) -> Result<(), StoreError> {
+        self.rules.set_hide_unknown_msgtypes(hidden);
+        self.refresh_all().await
+    }
+
+    /// [`Self::refresh`] for every room.
+    pub async fn refresh_all(&self) -> Result<(), StoreError> {
+        let rooms = self
+            .store
+            .read(|tx| Ok(tx.rooms()?.into_iter().map(|room| room.room_id).collect()))
+            .await?;
+        self.refresh(rooms).await
+    }
+
+    async fn set_local_read_echo(
+        &self,
+        room_id: &RoomId,
+        echo: Option<OwnedEventId>,
+    ) -> Result<(), StoreError> {
+        self.write_and_publish(room_id.to_owned(), {
+            let room_id = room_id.to_owned();
+            move |tx| {
+                let Some(mut room) = tx.room(&room_id)? else {
+                    return Ok(());
+                };
+                room.local_read_echo = echo;
+                tx.put_room(&room)
+            }
+        })
+        .await
+    }
+
+    /// The user read up to `event_id`: it counts at once, whenever the
+    /// receipt gets to the server and back.
+    pub async fn mark_read_locally(
+        &self,
+        room_id: &RoomId,
+        event_id: OwnedEventId,
+    ) -> Result<(), StoreError> {
+        self.set_local_read_echo(room_id, Some(event_id)).await
+    }
+
+    /// The receipt did not reach the server after all.
+    pub async fn drop_local_read(&self, room_id: &RoomId) -> Result<(), StoreError> {
+        self.set_local_read_echo(room_id, None).await
+    }
+
+    /// The server took a write of the room's account data: it shows now,
+    /// without waiting for sync to bring it back.
+    pub async fn accept_room_account_data(
+        &self,
+        room_id: &RoomId,
+        event_type: RoomAccountDataEventType,
+        raw: Raw<AnyRoomAccountDataEvent>,
+    ) -> Result<(), StoreError> {
+        let write_room = room_id.to_owned();
+        self.write_and_publish(room_id.to_owned(), move |tx| {
+            tx.put_room_account_data(&write_room, &event_type, &raw)
+        })
+        .await
+    }
+
+    /// The membership the row holds, for those who check before asking.
+    pub async fn membership(
+        &self,
+        room_id: OwnedRoomId,
+    ) -> Result<Option<MembershipState>, StoreError> {
+        self.store
+            .read(move |tx| Ok(tx.room(&room_id)?.map(|room| room.membership)))
+            .await
+    }
+
+    /// Removes the room and all that is stored of it. Nothing but the user
+    /// can take this back, hence the durable write.
+    pub async fn forget_room(&self, room_id: OwnedRoomId) -> Result<(), StoreError> {
+        let mut touched = BTreeSet::from([room_id.clone()]);
+        let forgotten = touched.clone();
+        let dependents = self
+            .store
+            .write_durable(move |tx| {
+                tx.remove_room(&room_id)?;
+                upgrades::dependents(tx, &forgotten)
+            })
+            .await?;
+        touched.extend(dependents);
+        self.publish(touched.into_iter().collect()).await
+    }
+
+    /// Rooms whose preview takes a look at older history.
+    pub async fn rooms_needing_backfill(&self) -> Result<Vec<OwnedRoomId>, StoreError> {
+        self.store
+            .read(|tx| tx.rooms_needing_preview_backfill())
+            .await
+    }
+
+    /// The room's unread state.
+    pub async fn unread_state(
+        &self,
+        room_id: OwnedRoomId,
+    ) -> Result<Option<UnreadState>, StoreError> {
+        self.store
+            .read(move |tx| Ok(tx.room(&room_id)?.map(|room| UnreadState::of(&room))))
+            .await
+    }
+
+    /// The messages behind the room's unread mentions, oldest first.
+    pub async fn unread_mentions(
+        &self,
+        room_id: OwnedRoomId,
+    ) -> Result<Vec<OwnedEventId>, StoreError> {
+        let rules = self.rules.clone();
+        let user_id = self.user_id.clone();
+        self.store
+            .read(move |tx| unread_mentions(tx, &room_id, rules.as_ref(), &user_id))
+            .await
+    }
+
+    /// Runs `write` and refreshes the room in the same transaction.
+    pub(crate) async fn write_and_publish(
+        &self,
+        room_id: OwnedRoomId,
+        write: impl FnOnce(&mut ReplayableTx<'_>) -> Result<(), StoreError> + Send + 'static,
+    ) -> Result<(), StoreError> {
+        let user_id = self.user_id.clone();
+        let rules = self.rules.clone();
+        let touched = self
+            .store
+            .write_replayable(move |tx| {
+                write(tx)?;
+                let account = AccountView::read(tx, &user_id)?;
+                let work = BTreeMap::from([(room_id, RowWork::everything())]);
+                row::refresh_rooms(tx, work, BTreeSet::new(), rules.as_ref(), &account)
+            })
+            .await?;
+        self.publish(touched.into_iter().collect()).await
+    }
+
+    pub(crate) async fn publish_left(
+        &self,
+        rooms: BTreeSet<OwnedRoomId>,
+    ) -> Result<(), StoreError> {
+        if rooms.is_empty() {
+            return Ok(());
+        }
+        self.publish(rooms.into_iter().collect()).await
+    }
+
+    fn lock_rows(&self) -> std::sync::MutexGuard<'_, Rows> {
+        self.rows.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn publish_all(&self) -> Result<(), StoreError> {
+        let rooms = self
+            .store
+            .read(|tx| Ok(tx.rooms()?.into_iter().map(|room| room.room_id).collect()))
+            .await?;
+        self.publish(rooms).await
+    }
+
+    /// Encodes the rooms again as committed by now, and makes a new revision
+    /// of those that read differently.
+    ///
+    /// Reads finish in any order. The ticket is drawn before reading, so a read
+    /// with a later ticket has seen every commit one with an earlier ticket
+    /// was to show, and for a room both read only the later one counts. The
+    /// change goes out with the rows still locked, so revisions go out in order.
+    async fn publish(&self, rooms: Vec<OwnedRoomId>) -> Result<(), StoreError> {
+        let ticket = {
+            let mut rows = self.lock_rows();
+            rows.last_ticket += 1;
+            rows.last_ticket
+        };
+        let user_id = self.user_id.clone();
+        let rules = self.rules.clone();
+        #[cfg(test)]
+        let pause = self
+            .read_pause
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let encoded = self
+            .store
+            .read(move |tx| {
+                let encoded = encode_rows(tx, rooms, rules.as_ref(), &user_id);
+                #[cfg(test)]
+                if let Some(pause) = pause {
+                    pause();
+                }
+                encoded
+            })
+            .await?;
+        let mut rows = self.lock_rows();
+        let revision = rows.revision + 1;
+        let mut change = RoomListChange {
+            revision,
+            changed: Vec::new(),
+            removed: Vec::new(),
+        };
+        for (room_id, encoded) in encoded {
+            let newest = rows.newest_ticket.entry(room_id.clone()).or_default();
+            if *newest > ticket {
+                continue;
+            }
+            *newest = ticket;
+            match encoded {
+                Some(encoded) => {
+                    let unchanged = rows
+                        .by_room
+                        .get(&room_id)
+                        .is_some_and(|row| *row.encoded == *encoded);
+                    if !unchanged {
+                        rows.by_room.insert(
+                            room_id.clone(),
+                            Arc::new(RoomListRow {
+                                room_id: room_id.clone(),
+                                revision,
+                                encoded: encoded.into(),
+                            }),
+                        );
+                        change.changed.push(room_id);
+                    }
+                }
+                None => {
+                    if rows.by_room.remove(&room_id).is_some() {
+                        change.removed.push(room_id);
+                    }
+                }
+            }
+        }
+        if change.changed.is_empty() && change.removed.is_empty() {
+            return Ok(());
+        }
+        rows.revision = revision;
+        rows.snapshot = RoomListSnapshot {
+            revision,
+            rows: rows.by_room.values().cloned().collect(),
+        };
+        let _ = self.changes.send(change);
+        Ok(())
+    }
+}
+
+type EncodedRows = Vec<(OwnedRoomId, Option<Vec<u8>>)>;
+
+fn encode_rows(
+    tx: &ReadTx<'_>,
+    rooms: Vec<OwnedRoomId>,
+    rules: &RoomRules,
+    user_id: &ruma::UserId,
+) -> Result<EncodedRows, StoreError> {
+    let account = AccountView::read(tx, user_id)?;
+    let mut encoded = Vec::with_capacity(rooms.len());
+    for room_id in rooms {
+        let row = match tx.room(&room_id)? {
+            Some(room) => list::summary(tx, &room, rules, &account)?
+                .map(|summary| row::encoded(&summary))
+                .transpose()?,
+            None => None,
+        };
+        encoded.push((room_id, row));
+    }
+    Ok(encoded)
+}

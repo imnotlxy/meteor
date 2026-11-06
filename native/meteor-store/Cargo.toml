@@ -6,6 +6,10 @@ edition = "2024"
 [lints]
 workspace = true
 
+[features]
+# Lets tests hold a change to a number of statements and rows instead of a time.
+query-stats = ["rusqlite/trace"]
+
 [dependencies]
 meteor-faults = { path = "../meteor-faults" }
 ruma = { workspace = true }

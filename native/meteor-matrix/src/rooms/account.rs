@@ -1,0 +1,73 @@
+//! The account-wide inputs of a room's row: push rules, ignored users and
+//! direct chats, read once per pass over the rooms.
+
+use meteor_store::{ReadTx, StoreError};
+use ruma::{
+    OwnedRoomId, OwnedUserId, RoomId, UserId,
+    events::{
+        GlobalAccountDataEventType, direct::DirectEventContent,
+        ignored_user_list::IgnoredUserListEventContent, push_rules::PushRulesEventContent,
+    },
+    push::Ruleset,
+    serde::Raw,
+};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Deserialize)]
+struct Envelope<C> {
+    content: C,
+}
+
+fn content_of<T, C: DeserializeOwned>(raw: &Raw<T>) -> Option<C> {
+    raw.deserialize_as_unchecked::<Envelope<C>>()
+        .ok()
+        .map(|envelope| envelope.content)
+}
+
+pub(crate) struct AccountView {
+    pub(crate) user_id: OwnedUserId,
+    pub(crate) ruleset: Ruleset,
+    pub(crate) ignored: BTreeSet<OwnedUserId>,
+    direct_targets: BTreeMap<OwnedRoomId, BTreeSet<OwnedUserId>>,
+}
+
+impl AccountView {
+    pub(crate) fn read(tx: &ReadTx<'_>, user_id: &UserId) -> Result<Self, StoreError> {
+        let ruleset = tx
+            .account_data(&GlobalAccountDataEventType::PushRules)?
+            .and_then(|raw| content_of::<_, PushRulesEventContent>(&raw))
+            .map_or_else(
+                || Ruleset::server_default(user_id),
+                |content| content.global,
+            );
+        let ignored = tx
+            .account_data(&GlobalAccountDataEventType::IgnoredUserList)?
+            .and_then(|raw| content_of::<_, IgnoredUserListEventContent>(&raw))
+            .map(|content| content.ignored_users.into_keys().collect())
+            .unwrap_or_default();
+        let mut direct_targets: BTreeMap<OwnedRoomId, BTreeSet<OwnedUserId>> = BTreeMap::new();
+        let direct = tx
+            .account_data(&GlobalAccountDataEventType::Direct)?
+            .and_then(|raw| content_of::<_, DirectEventContent>(&raw));
+        for (target, rooms) in direct.into_iter().flat_map(|content| content.0) {
+            let Some(user) = target.into_user_id() else {
+                continue;
+            };
+            for room in rooms {
+                direct_targets.entry(room).or_default().insert(user.clone());
+            }
+        }
+        Ok(Self {
+            user_id: user_id.to_owned(),
+            ruleset,
+            ignored,
+            direct_targets,
+        })
+    }
+
+    pub(crate) fn direct_targets(&self, room_id: &RoomId) -> Option<&BTreeSet<OwnedUserId>> {
+        self.direct_targets.get(room_id)
+    }
+}

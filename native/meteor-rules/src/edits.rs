@@ -5,7 +5,7 @@
 //! nothing that shows a message, the room list preview included, takes an
 //! edit without [`check_replacement`].
 
-use ruma::{events::AnySyncTimelineEvent, serde::Raw};
+use ruma::{EventId, MilliSecondsSinceUnixEpoch, events::AnySyncTimelineEvent, serde::Raw};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -15,6 +15,33 @@ use serde_json::{Map, Value};
 pub struct EditEvent<'a> {
     pub raw: &'a Raw<AnySyncTimelineEvent>,
     pub encrypted: bool,
+}
+
+/// What deciding between the edits of a message takes from one of them.
+pub struct EditCandidate<'a> {
+    pub event: EditEvent<'a>,
+    pub ts: MilliSecondsSinceUnixEpoch,
+    pub event_id: &'a EventId,
+}
+
+/// The edits of `original` that count, the latest first: the first one a
+/// caller can show is the one in effect. Timestamps decide and not the order
+/// of arrival, so that everything showing a message settles on the same edit,
+/// with the event ID breaking ties.
+pub fn valid_edits_latest_first<'a, T: 'a>(
+    original: EditEvent<'_>,
+    candidates: impl IntoIterator<Item = &'a T>,
+    describe: impl Fn(&'a T) -> EditCandidate<'a>,
+) -> impl Iterator<Item = &'a T> {
+    let mut candidates: Vec<_> = candidates
+        .into_iter()
+        .map(|candidate| (candidate, describe(candidate)))
+        .collect();
+    candidates.sort_by(|(_, a), (_, b)| (b.ts, b.event_id).cmp(&(a.ts, a.event_id)));
+    candidates
+        .into_iter()
+        .filter(move |(_, edit)| check_replacement(original, edit.event).is_ok())
+        .map(|(candidate, _)| candidate)
 }
 
 /// Why a replacement does not count.
@@ -93,11 +120,73 @@ pub fn check_replacement(
 
 #[cfg(test)]
 mod tests {
-    use super::{EditEvent, InvalidEdit, check_replacement};
-    use ruma::{events::AnySyncTimelineEvent, serde::Raw};
+    use super::{
+        EditCandidate, EditEvent, InvalidEdit, check_replacement, valid_edits_latest_first,
+    };
+    use ruma::{EventId, MilliSecondsSinceUnixEpoch, events::AnySyncTimelineEvent, serde::Raw};
     use serde_json::{Value, json};
 
     const ALICE: &str = "@alice:localhost";
+
+    struct Candidate {
+        raw: Raw<AnySyncTimelineEvent>,
+        ts: MilliSecondsSinceUnixEpoch,
+        event_id: ruma::OwnedEventId,
+    }
+
+    fn candidate(id: &str, ts: u32, sender: &str) -> Candidate {
+        let mut event = edit();
+        event["event_id"] = json!(id);
+        event["sender"] = json!(sender);
+        Candidate {
+            raw: raw(&event),
+            ts: MilliSecondsSinceUnixEpoch(ts.into()),
+            event_id: EventId::parse(id).unwrap_or_else(|error| panic!("{id}: {error}")),
+        }
+    }
+
+    fn picked(candidates: &[Candidate]) -> Vec<&str> {
+        let original = raw(&original());
+        let original = EditEvent {
+            raw: &original,
+            encrypted: false,
+        };
+        valid_edits_latest_first(original, candidates, |edit: &Candidate| EditCandidate {
+            event: EditEvent {
+                raw: &edit.raw,
+                encrypted: false,
+            },
+            ts: edit.ts,
+            event_id: &edit.event_id,
+        })
+        .map(|edit| edit.event_id.as_str())
+        .collect()
+    }
+
+    #[test]
+    fn the_timestamp_orders_edits_whatever_order_they_came_in() {
+        let edits = [
+            candidate("$newest", 9, ALICE),
+            candidate("$oldest", 3, ALICE),
+            candidate("$middle", 5, ALICE),
+        ];
+        assert_eq!(picked(&edits), ["$newest", "$middle", "$oldest"]);
+    }
+
+    #[test]
+    fn the_event_id_settles_edits_of_the_same_moment() {
+        let edits = [candidate("$a", 5, ALICE), candidate("$b", 5, ALICE)];
+        assert_eq!(picked(&edits), ["$b", "$a"]);
+    }
+
+    #[test]
+    fn an_invalid_edit_does_not_take_the_place_of_a_valid_one() {
+        let edits = [
+            candidate("$valid", 3, ALICE),
+            candidate("$forged", 9, "@mallory:localhost"),
+        ];
+        assert_eq!(picked(&edits), ["$valid"]);
+    }
 
     fn raw(event: &Value) -> Raw<AnySyncTimelineEvent> {
         match Raw::new(event) {

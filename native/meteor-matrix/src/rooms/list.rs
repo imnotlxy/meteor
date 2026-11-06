@@ -1,0 +1,182 @@
+//! A room's row as the room list shows it.
+
+use super::{
+    account::AccountView,
+    name, preview,
+    push::{self, RoomPush},
+    row::active_members,
+    rules::RoomRules,
+    state::RoomStateView,
+    upgrades,
+};
+use meteor_dto::{InviterData, RoomSummaryData};
+use meteor_store::{DraftKind, MemberRow, ReadTx, RoomRow as StoredRoom, StoreError};
+use ruma::{
+    OwnedUserId,
+    events::{RoomAccountDataEventType, room::member::MembershipState},
+};
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+#[derive(Default, Deserialize)]
+struct TagsContent {
+    #[serde(default)]
+    tags: Map<String, Value>,
+}
+
+const FAVOURITE_TAG: &str = "m.favourite";
+const USER_TAG_PREFIX: &str = "u.";
+
+struct RoomTags {
+    is_pinned: bool,
+    favourite_order: Option<f64>,
+    folders: Vec<String>,
+}
+
+fn room_tags(tx: &ReadTx<'_>, room: &StoredRoom) -> Result<RoomTags, StoreError> {
+    let tags = tx
+        .room_account_data(&room.room_id, &RoomAccountDataEventType::Tag)?
+        .and_then(|raw| raw.get_field::<TagsContent>("content").ok().flatten())
+        .unwrap_or_default()
+        .tags;
+    let mut folders: Vec<String> = tags
+        .keys()
+        .filter_map(|tag| tag.strip_prefix(USER_TAG_PREFIX))
+        .map(str::to_owned)
+        .collect();
+    folders.sort();
+    Ok(RoomTags {
+        is_pinned: tags.contains_key(FAVOURITE_TAG),
+        favourite_order: tags
+            .get(FAVOURITE_TAG)
+            .and_then(|tag| tag.get("order"))
+            .and_then(Value::as_f64),
+        folders,
+    })
+}
+
+fn is_active(member: &MemberRow) -> bool {
+    matches!(
+        member.membership,
+        MembershipState::Join | MembershipState::Invite
+    )
+}
+
+/// The partner named in `m.direct`, for when the member list has not been
+/// loaded yet, as sliding sync leaves it until a room is opened.
+fn sole_direct_target(room: &StoredRoom, account: &AccountView) -> Option<OwnedUserId> {
+    let mut targets = account.direct_targets(&room.room_id)?.iter();
+    let target = targets.next()?;
+    targets.next().is_none().then(|| target.clone())
+}
+
+/// Rooms the user is neither in nor invited to have no row.
+pub(crate) fn summary(
+    tx: &ReadTx<'_>,
+    room: &StoredRoom,
+    rules: &RoomRules,
+    account: &AccountView,
+) -> Result<Option<RoomSummaryData>, StoreError> {
+    let is_invited = match room.membership {
+        MembershipState::Join => false,
+        MembershipState::Invite => true,
+        _ => return Ok(None),
+    };
+    let room_id = room.room_id.as_ref();
+    let mut view = RoomStateView::read(tx, room_id, &room.membership)?;
+    upgrades::drop_circular_links(tx, room_id, &mut view)?;
+
+    let direct_member = if room.is_direct {
+        name::known_members(tx, room_id, &room.membership)?
+            .into_iter()
+            .find(|member| is_active(member) && member.user_id != account.user_id)
+    } else {
+        None
+    };
+    let avatar_url = direct_member
+        .as_ref()
+        .and_then(|member| member.avatar.as_ref())
+        .or(room.avatar.as_ref())
+        .map(ToString::to_string);
+    let direct_user_id = direct_member
+        .map(|member| member.user_id)
+        .or_else(|| {
+            room.is_direct
+                .then(|| sole_direct_target(room, account))
+                .flatten()
+        })
+        .map(|user_id| user_id.to_string());
+
+    let aliases = view
+        .canonical_alias
+        .iter()
+        .flat_map(|content| content.alias.iter().chain(content.alt_aliases.iter()))
+        .map(ToString::to_string)
+        .collect();
+    let hero_names = tx
+        .room_heroes(room_id)?
+        .into_iter()
+        .map(|hero| {
+            hero.name
+                .unwrap_or_else(|| hero.user_id.localpart().to_owned())
+        })
+        .collect();
+    let tags = room_tags(tx, room)?;
+
+    let successor_membership = match upgrades::successor_of(&view) {
+        Some(successor) => tx.room(&successor)?.map(|room| room.membership),
+        None => None,
+    };
+    let links = upgrades::links(&view, &room.membership, successor_membership.as_ref());
+
+    let push = RoomPush::of(tx, room, account)?;
+    let draft_preview = if is_invited {
+        None
+    } else {
+        tx.draft(room_id, None, DraftKind::Message)?
+            .and_then(|draft| rules.draft_preview(&draft))
+    };
+    let inviter = if is_invited {
+        preview::inviter_of(tx, room_id, &account.user_id)?.map(|(user_id, display_name)| {
+            InviterData {
+                display_name: display_name.unwrap_or_else(|| user_id.to_string()),
+                user_id: user_id.to_string(),
+            }
+        })
+    } else {
+        None
+    };
+
+    Ok(Some(RoomSummaryData {
+        id: room_id.to_string(),
+        name: room.name.clone().unwrap_or_else(|| room_id.to_string()),
+        avatar_url,
+        is_invited,
+        is_encrypted: room.encrypted,
+        is_pinned: tags.is_pinned,
+        favourite_order: tags.favourite_order,
+        folders: tags.folders,
+        is_direct: room.is_direct,
+        is_space: room.is_space,
+        active_members_count: u32::try_from(active_members(room)).unwrap_or(u32::MAX),
+        joined_members_count: u32::try_from(room.joined_count).unwrap_or(u32::MAX),
+        last_message: preview::brief(tx, room, rules, &push, account)?,
+        unread_count: u32::try_from(room.notification_count).unwrap_or(u32::MAX),
+        unread_mentions_count: u32::try_from(room.highlight_count).unwrap_or(u32::MAX),
+        is_marked_unread: !is_invited && room.marked_unread,
+        direct_user_id,
+        aliases,
+        hero_names,
+        draft_preview,
+        notification_mode: push::notification_mode(
+            &account.ruleset,
+            room_id,
+            room.encrypted,
+            active_members(room),
+        ),
+        inviter,
+        successor: links.successor,
+        predecessor: links.predecessor,
+        is_outdated_version: links.is_outdated_version,
+    }))
+}

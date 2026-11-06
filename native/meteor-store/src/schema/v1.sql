@@ -13,16 +13,33 @@ CREATE TABLE rooms(
     is_space INTEGER NOT NULL,
     bump_stamp INTEGER,
     members_complete INTEGER NOT NULL,
+    joined_count INTEGER NOT NULL,
+    invited_count INTEGER NOT NULL,
     notification_count INTEGER NOT NULL,
     highlight_count INTEGER NOT NULL,
     unread_messages INTEGER NOT NULL,
     marked_unread INTEGER NOT NULL,
     read_up_to TEXT,
+    local_read_echo TEXT,
+    invite_seen_at INTEGER,
+    sync_generation INTEGER NOT NULL,
+    successor TEXT,
+    predecessor TEXT,
     preview BLOB,
-    preview_status INTEGER NOT NULL,
-    heroes BLOB
+    preview_status INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX rooms_preview_backfill ON rooms(preview_status) WHERE preview_status = 2;
+CREATE INDEX rooms_successor ON rooms(successor) WHERE successor IS NOT NULL;
+CREATE INDEX rooms_predecessor ON rooms(predecessor) WHERE predecessor IS NOT NULL;
+
+CREATE TABLE room_heroes(
+    room_id TEXT NOT NULL,
+    ordinal INTEGER NOT NULL,
+    user_id TEXT NOT NULL,
+    name TEXT,
+    avatar TEXT,
+    PRIMARY KEY(room_id, ordinal)
+) STRICT, WITHOUT ROWID;
 
 CREATE TABLE room_state(
     room_id TEXT NOT NULL,
@@ -91,6 +108,7 @@ CREATE TABLE events(
     rel_type TEXT,
     thread_root TEXT,
     push_actions BLOB,
+    redacted INTEGER NOT NULL,
     PRIMARY KEY(room_id, event_id)
 ) STRICT;
 CREATE INDEX events_utd ON events(room_id, utd_session_id) WHERE utd_session_id IS NOT NULL;
@@ -123,7 +141,8 @@ CREATE TABLE send_queue(
     kind INTEGER NOT NULL,
     payload BLOB NOT NULL,
     stage INTEGER NOT NULL,
-    error BLOB
+    error BLOB,
+    queued_at INTEGER NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX send_queue_order ON send_queue(room_id, seq);
 

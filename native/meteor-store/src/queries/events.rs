@@ -29,10 +29,30 @@ pub struct StoredEvent {
     pub rel_type: Option<RelationType>,
     pub thread_root: Option<OwnedEventId>,
     pub push_actions: Option<Vec<u8>>,
+    /// `raw` is the copy a redaction left. There is no way back from it.
+    pub redacted: bool,
 }
 
 const EVENT_COLUMNS: &str = "room_id, event_id, sender, ts, type, raw, decrypted, utd_session_id,
-    encryption_info, relates_to, rel_type, thread_root, push_actions";
+    encryption_info, relates_to, rel_type, thread_root, push_actions, redacted";
+
+const POSITION_COLUMN: usize = 14;
+
+pub(crate) fn chunk_page_sql() -> String {
+    let columns = EVENT_COLUMNS
+        .split(',')
+        .map(|column| format!("events.{}", column.trim()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "SELECT {columns}, chunk_events.position FROM chunk_events
+         JOIN events ON events.room_id = chunk_events.room_id
+            AND events.event_id = chunk_events.event_id
+         WHERE chunk_events.room_id = ?1 AND chunk_events.chunk_id = ?2
+            AND chunk_events.position < ?3
+         ORDER BY chunk_events.position DESC LIMIT ?4"
+    )
+}
 
 pub(crate) fn events_missing_session_sql() -> String {
     format!("SELECT {EVENT_COLUMNS} FROM events WHERE room_id = ?1 AND utd_session_id = ?2")
@@ -64,6 +84,7 @@ fn stored_event(row: &Row<'_>) -> rusqlite::Result<StoredEvent> {
         rel_type: row.get::<_, Option<String>>(10)?.map(RelationType::from),
         thread_root: row.get::<_, Option<Parsed<_>>>(11)?.map(|id| id.0),
         push_actions: row.get(12)?,
+        redacted: row.get(13)?,
     })
 }
 
@@ -79,6 +100,28 @@ impl ReadTx<'_> {
         Ok(statement
             .query_row(params![room_id.as_str(), event_id.as_str()], stored_event)
             .optional()?)
+    }
+
+    /// At most `limit` events of a chunk with their positions, newest first,
+    /// from the one before `before` on, or from the chunk's end.
+    pub fn chunk_events_newest_first(
+        &self,
+        room_id: &RoomId,
+        chunk_id: i64,
+        before: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<(i64, StoredEvent)>, StoreError> {
+        let mut statement = self.connection.prepare_cached(&chunk_page_sql())?;
+        let rows = statement.query_map(
+            params![
+                room_id.as_str(),
+                chunk_id,
+                before.unwrap_or(i64::MAX),
+                limit
+            ],
+            |row| Ok((row.get(POSITION_COLUMN)?, stored_event(row)?)),
+        )?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// The events waiting for the key of `session_id`, for the retry when it
@@ -128,16 +171,18 @@ impl ReadTx<'_> {
     }
 }
 
+/// `conflict` says what becomes of a row of the same ID.
 fn write_event(
     tx: &ReplayableTx<'_>,
-    verb: &str,
+    conflict: &str,
     event: &StoredEvent,
 ) -> Result<usize, StoreError> {
     Ok(tx
         .connection
         .prepare_cached(&format!(
-            "{verb} INTO events({EVENT_COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+            "INSERT INTO events({EVENT_COLUMNS})
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+             ON CONFLICT(room_id, event_id) {conflict}"
         ))?
         .execute(params![
             event.room_id.as_str(),
@@ -153,20 +198,58 @@ fn write_event(
             event.rel_type.as_ref().map(RelationType::as_str),
             event.thread_root.as_ref().map(|id| id.as_str()),
             event.push_actions,
+            event.redacted,
         ])?)
 }
 
+const REPLACE_UNLESS_REDACTED: &str = "DO UPDATE SET
+    sender = excluded.sender,
+    ts = excluded.ts,
+    type = excluded.type,
+    raw = excluded.raw,
+    decrypted = excluded.decrypted,
+    utd_session_id = excluded.utd_session_id,
+    encryption_info = excluded.encryption_info,
+    relates_to = excluded.relates_to,
+    rel_type = excluded.rel_type,
+    thread_root = excluded.thread_root,
+    push_actions = excluded.push_actions,
+    redacted = excluded.redacted
+    WHERE NOT events.redacted OR excluded.redacted";
+
 impl ReplayableTx<'_> {
-    /// Stores `event`, replacing the row of the same ID.
+    /// Stores `event`, replacing the row of the same ID. A redacted row stays
+    /// as it is, whatever is in flight for it, such as a decryption that
+    /// began before the redaction arrived.
     pub fn put_event(&mut self, event: &StoredEvent) -> Result<(), StoreError> {
-        write_event(self, "INSERT OR REPLACE", event)?;
+        write_event(self, REPLACE_UNLESS_REDACTED, event)?;
         Ok(())
     }
 
     /// Stores `event` unless the room already has it, and tells whether it
     /// was new. A copy arriving again leaves what decryption stored intact.
     pub fn insert_event(&mut self, event: &StoredEvent) -> Result<bool, StoreError> {
-        Ok(write_event(self, "INSERT OR IGNORE", event)? > 0)
+        Ok(write_event(self, "DO NOTHING", event)? > 0)
+    }
+
+    /// Replaces a stored event with the copy its redaction left, and tells
+    /// whether that changed anything. What decryption produced goes with the
+    /// old copy. The relation stays: a redacted copy has lost it, and it still
+    /// says that the event was an edit or part of a thread.
+    pub fn redact_event(&mut self, copy: &StoredEvent) -> Result<bool, StoreError> {
+        let changed = self
+            .connection
+            .prepare_cached(
+                "UPDATE events SET raw = ?3, decrypted = NULL, utd_session_id = NULL,
+                    encryption_info = NULL, push_actions = NULL, redacted = 1
+                 WHERE room_id = ?1 AND event_id = ?2 AND NOT redacted",
+            )?
+            .execute(params![
+                copy.room_id.as_str(),
+                copy.event_id.as_str(),
+                json_bytes(&copy.raw),
+            ])?;
+        Ok(changed > 0)
     }
 
     pub fn remove_event(&mut self, room_id: &RoomId, event_id: &EventId) -> Result<(), StoreError> {

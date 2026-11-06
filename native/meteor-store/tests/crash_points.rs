@@ -69,14 +69,20 @@ fn apply_batch(tx: &mut ReplayableTx<'_>, batch: u32) -> Result<(), StoreError> 
         is_space: false,
         bump_stamp: None,
         members_complete: false,
+        joined_count: 0,
+        invited_count: 0,
         notification_count: 0,
         highlight_count: 0,
         unread_messages: 0,
         marked_unread: false,
         read_up_to: None,
+        local_read_echo: None,
+        invite_seen_at: None,
+        sync_generation: 0,
+        successor: None,
+        predecessor: None,
         preview: None,
         preview_status: PreviewStatus::Unset,
-        heroes: None,
     })?;
     tx.put_member(&MemberRow {
         room_id: room.clone(),
@@ -107,6 +113,7 @@ fn apply_batch(tx: &mut ReplayableTx<'_>, batch: u32) -> Result<(), StoreError> 
         rel_type: None,
         thread_root: None,
         push_actions: None,
+        redacted: false,
     })?;
     tx.put_chunk(&ChunkRow {
         room_id: room.clone(),
@@ -132,6 +139,7 @@ fn apply_durable_batch(tx: &mut DurableTx<'_>, batch: u32) -> Result<(), StoreEr
         &room_id(batch)?,
         SendKind::Message,
         b"",
+        MilliSecondsSinceUnixEpoch(UInt::from(batch)),
     )?;
     Ok(())
 }

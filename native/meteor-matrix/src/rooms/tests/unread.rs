@@ -1,0 +1,723 @@
+//! Unread counts, recounted from the events.
+
+use super::{
+    BOB, Fixture, ME, ROOM, TestResult, edit_by, encrypted, event, in_thread, joined_room, member,
+    redaction, room_id, rules_with_display_name, text, text_by, update,
+};
+use crate::rooms::tests::state_event;
+use meteor_dto::RoomNotificationModeData;
+use ruma::{event_id, owned_event_id};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+const IGNORED: &str = "@ignored:localhost";
+
+async fn with_three_messages(name: &str) -> Result<Fixture, Box<dyn std::error::Error>> {
+    let fixture = Fixture::new(name).await?;
+    fixture
+        .joined(
+            ROOM,
+            vec![text("$a", "one"), text("$b", "two"), text("$c", "three")],
+        )
+        .await?;
+    Ok(fixture)
+}
+
+#[tokio::test]
+async fn without_a_receipt_everything_stored_is_unread() -> TestResult {
+    let fixture = with_three_messages("no-receipt").await?;
+    assert_eq!(fixture.counts(ROOM)?, (3, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_what_comes_after_the_receipt_is_unread() -> TestResult {
+    let fixture = with_three_messages("after-receipt").await?;
+    fixture.receipt(ROOM, "$b", json!({ "ts": 1 })).await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+    let state = fixture.model.unread_state(room_id(ROOM)).await?;
+    assert_eq!(
+        state.and_then(|state| state.read_up_to),
+        Some(owned_event_id!("$b"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_receipt_for_an_older_event_takes_nothing_back() -> TestResult {
+    let fixture = with_three_messages("older-receipt").await?;
+    fixture.receipt(ROOM, "$c", json!({ "ts": 1 })).await?;
+    fixture.receipt(ROOM, "$a", json!({ "ts": 2 })).await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_receipt_for_an_event_yet_to_arrive_counts_when_it_does() -> TestResult {
+    let fixture = with_three_messages("receipt-first").await?;
+    fixture.receipt(ROOM, "$later", json!({ "ts": 1 })).await?;
+    assert_eq!(fixture.counts(ROOM)?, (3, 0));
+    fixture
+        .sync_room(ROOM, update(vec![text("$later", "four")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_private_receipt_reads_as_well() -> TestResult {
+    let fixture = with_three_messages("private-receipt").await?;
+    fixture
+        .sync(json!({ "extensions": { "receipts": { "rooms": { ROOM: {
+            "type": "m.receipt",
+            "content": { "$c": { "m.read.private": { ME: { "ts": 1 } } } },
+        } } } } }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_receipts_of_others_read_nothing() -> TestResult {
+    let fixture = with_three_messages("others-receipt").await?;
+    fixture
+        .sync(json!({ "extensions": { "receipts": { "rooms": { ROOM: {
+            "type": "m.receipt",
+            "content": { "$c": { "m.read": { BOB: { "ts": 1 } } } },
+        } } } } }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (3, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_receipt_inside_a_thread_leaves_the_room_unread() -> TestResult {
+    let fixture = with_three_messages("thread-receipt").await?;
+    fixture
+        .receipt(ROOM, "$c", json!({ "ts": 1, "thread_id": "$a" }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (3, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_receipt_for_the_main_timeline_reads_it() -> TestResult {
+    let fixture = with_three_messages("main-receipt").await?;
+    fixture
+        .receipt(ROOM, "$c", json!({ "ts": 1, "thread_id": "main" }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_own_message_reads_what_came_before() -> TestResult {
+    let fixture = with_three_messages("own-message").await?;
+    fixture
+        .sync_room(
+            ROOM,
+            update(vec![text_by(ME, "$mine", "hi"), text("$d", "four")]),
+        )
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn messages_in_threads_do_not_count() -> TestResult {
+    let fixture = Fixture::new("threads").await?;
+    fixture
+        .joined(
+            ROOM,
+            vec![text("$root", "root"), in_thread("$reply", "$root", "reply")],
+        )
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn edits_and_reactions_leave_no_unread_message() -> TestResult {
+    let fixture = Fixture::new("edits").await?;
+    fixture
+        .joined(
+            ROOM,
+            vec![
+                text("$a", "one"),
+                edit_by(BOB, "$edit", "$a", "uno"),
+                event(
+                    BOB,
+                    "$reaction",
+                    "m.reaction",
+                    json!({ "m.relates_to": {
+                        "rel_type": "m.annotation", "event_id": "$a", "key": "x",
+                    } }),
+                ),
+            ],
+        )
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+    let state = fixture.model.unread_state(room_id(ROOM)).await?;
+    assert_eq!(state.map(|state| state.unread_messages), Some(1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_message_taken_back_no_longer_counts() -> TestResult {
+    let fixture = with_three_messages("redacted").await?;
+    fixture
+        .sync_room(ROOM, update(vec![redaction("$r", "$b")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (2, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn events_repeated_after_a_reconnect_count_once() -> TestResult {
+    let fixture = with_three_messages("repeated").await?;
+    fixture
+        .sync_room(ROOM, update(vec![text("$b", "two"), text("$c", "three")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (3, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_counts_survive_a_restart() -> TestResult {
+    let fixture = with_three_messages("restart").await?;
+    fixture.receipt(ROOM, "$a", json!({ "ts": 1 })).await?;
+    let fixture = fixture.reopened().await?;
+    assert_eq!(fixture.counts(ROOM)?, (2, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn someone_ignored_counts_for_nothing_until_no_longer_ignored() -> TestResult {
+    let fixture = with_three_messages("ignored").await?;
+    fixture
+        .global_data(
+            "m.ignored_user_list",
+            json!({ "ignored_users": { BOB: {} } }),
+        )
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    fixture
+        .global_data("m.ignored_user_list", json!({ "ignored_users": {} }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (3, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_name_of_the_user_reaches_messages_stored_earlier() -> TestResult {
+    let fixture = Fixture::new("member-renamed").await?;
+    fixture
+        .global_data("m.push_rules", rules_with_display_name())
+        .await?;
+    fixture
+        .joined(ROOM, vec![text("$a", "is Zebra around?")])
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+    fixture
+        .sync_room(
+            ROOM,
+            json!({ "required_state": [member(ME, "join", Some("Zebra"))] }),
+        )
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 1));
+    Ok(())
+}
+
+fn rules_only_notifying_one_to_one_rooms() -> Value {
+    let mut ruleset = serde_json::to_value(ruma::push::Ruleset::server_default(ruma::user_id!(
+        "@me:localhost"
+    )))
+    .unwrap_or_default();
+    if let Some(rules) = ruleset["underride"].as_array_mut() {
+        for rule in rules {
+            if rule["rule_id"] == json!(".m.rule.message") {
+                rule["enabled"] = json!(false);
+            }
+        }
+    }
+    json!({ "global": ruleset })
+}
+
+#[tokio::test]
+async fn a_change_in_the_member_count_reaches_messages_stored_earlier() -> TestResult {
+    let fixture = with_three_messages("member-count").await?;
+    fixture
+        .global_data("m.push_rules", rules_only_notifying_one_to_one_rooms())
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (3, 0));
+    fixture
+        .sync_room(ROOM, json!({ "joined_count": 3 }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
+fn rules_muting(room: &str) -> Value {
+    let mut ruleset = serde_json::to_value(ruma::push::Ruleset::server_default(ruma::user_id!(
+        "@me:localhost"
+    )))
+    .unwrap_or_default();
+    if let Some(rules) = ruleset["override"].as_array_mut() {
+        rules.insert(
+            0,
+            json!({
+                "rule_id": room,
+                "default": false,
+                "enabled": true,
+                "conditions": [{ "kind": "event_match", "key": "room_id", "pattern": room }],
+                "actions": [],
+            }),
+        );
+    }
+    json!({ "global": ruleset })
+}
+
+#[tokio::test]
+async fn new_push_rules_reach_messages_stored_earlier() -> TestResult {
+    let fixture = with_three_messages("push-rules").await?;
+    assert_eq!(
+        fixture.row(ROOM)?["notificationMode"],
+        serde_json::to_value(RoomNotificationModeData::AllMessages)?
+    );
+    fixture
+        .global_data("m.push_rules", rules_muting(ROOM))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    assert_eq!(
+        fixture.row(ROOM)?["notificationMode"],
+        serde_json::to_value(RoomNotificationModeData::Mute)?
+    );
+    fixture
+        .global_data(
+            "m.push_rules",
+            json!({ "global": ruma::push::Ruleset::server_default(ruma::user_id!("@me:localhost")) }),
+        )
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (3, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_decryption_counts_the_mention_it_reveals() -> TestResult {
+    let fixture = Fixture::new("late-mention").await?;
+    fixture.joined(ROOM, vec![encrypted("$secret")]).await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+    assert_eq!(
+        fixture.row(ROOM)?["lastMessage"]["preview"]["type"],
+        json!("unableToDecrypt")
+    );
+    fixture
+        .decrypt(
+            ROOM,
+            "$secret",
+            "m.room.message",
+            json!({
+                "msgtype": "m.text",
+                "body": "hey",
+                "m.mentions": { "user_ids": [ME] },
+            }),
+        )
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 1));
+    assert_eq!(fixture.preview_body(ROOM)?.as_deref(), Some("hey"));
+    assert_eq!(fixture.row(ROOM)?["lastMessage"]["isMention"], json!(true));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_decryption_drops_what_turns_out_not_to_notify() -> TestResult {
+    let fixture = Fixture::new("late-no-notify").await?;
+    fixture.joined(ROOM, vec![encrypted("$secret")]).await?;
+    fixture
+        .decrypt(
+            ROOM,
+            "$secret",
+            "m.call.invite",
+            json!({ "call_id": "1", "version": 1 }),
+        )
+        .await?;
+    let state = fixture.model.unread_state(room_id(ROOM)).await?;
+    assert_eq!(state.map(|state| state.unread_messages), Some(0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn reading_locally_counts_at_once() -> TestResult {
+    let fixture = with_three_messages("local-read").await?;
+    fixture
+        .model
+        .mark_read_locally(&room_id(ROOM), owned_event_id!("$c"))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    fixture
+        .sync_room(ROOM, update(vec![text("$d", "four")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_echo_of_the_receipt_ends_the_local_read() -> TestResult {
+    let fixture = with_three_messages("echo").await?;
+    let room = room_id(ROOM);
+    fixture
+        .model
+        .mark_read_locally(&room, owned_event_id!("$c"))
+        .await?;
+    fixture.receipt(ROOM, "$c", json!({ "ts": 1 })).await?;
+    let state = fixture.model.unread_state(room).await?.ok_or("no room")?;
+    assert_eq!(state.local_read_echo, None);
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_newer_receipt_passes_the_local_read() -> TestResult {
+    let fixture = with_three_messages("passed-echo").await?;
+    let room = room_id(ROOM);
+    fixture
+        .model
+        .mark_read_locally(&room, owned_event_id!("$a"))
+        .await?;
+    fixture.receipt(ROOM, "$c", json!({ "ts": 1 })).await?;
+    let state = fixture.model.unread_state(room).await?.ok_or("no room")?;
+    assert_eq!(state.local_read_echo, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_receipt_that_never_went_out_gives_the_counts_back() -> TestResult {
+    let fixture = with_three_messages("failed-receipt").await?;
+    let room = room_id(ROOM);
+    fixture
+        .model
+        .mark_read_locally(&room, owned_event_id!("$c"))
+        .await?;
+    fixture.model.drop_local_read(&room).await?;
+    assert_eq!(fixture.counts(ROOM)?, (3, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_read_by_the_stored_receipt_stays_read_after_a_restart() -> TestResult {
+    let fixture = with_three_messages("stale-count").await?;
+    fixture.receipt(ROOM, "$c", json!({ "ts": 1 })).await?;
+    let fixture = fixture.reopened().await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_mark_is_kept_apart_from_the_counts() -> TestResult {
+    let fixture = with_three_messages("mark").await?;
+    fixture
+        .room_data(ROOM, "m.marked_unread", json!({ "unread": true }))
+        .await?;
+    assert_eq!(fixture.row(ROOM)?["isMarkedUnread"], json!(true));
+    assert_eq!(fixture.counts(ROOM)?, (3, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unstable_mark_counts_until_a_stable_flag_settles_it() -> TestResult {
+    let fixture = with_three_messages("unstable-mark").await?;
+    fixture
+        .room_data(ROOM, "com.famedly.marked_unread", json!({ "unread": true }))
+        .await?;
+    assert_eq!(fixture.row(ROOM)?["isMarkedUnread"], json!(true));
+    fixture
+        .room_data(ROOM, "m.marked_unread", json!({ "unread": false }))
+        .await?;
+    assert_eq!(fixture.row(ROOM)?["isMarkedUnread"], json!(false));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unstable_mark_next_to_a_stable_flag_is_found() -> TestResult {
+    let fixture = with_three_messages("unstable-found").await?;
+    fixture
+        .room_data(ROOM, "m.marked_unread", json!({ "unread": false }))
+        .await?;
+    fixture
+        .room_data(ROOM, "com.famedly.marked_unread", json!({ "unread": true }))
+        .await?;
+    let room = room_id(ROOM);
+    let found = fixture
+        .store
+        .read(move |tx| crate::rooms::unstable_mark_is_set(tx, &room))
+        .await?;
+    assert!(found);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cleared_unstable_mark_is_not_cleared_again() -> TestResult {
+    let fixture = with_three_messages("unstable-clear").await?;
+    fixture
+        .room_data(
+            ROOM,
+            "com.famedly.marked_unread",
+            json!({ "unread": false }),
+        )
+        .await?;
+    let room = room_id(ROOM);
+    let found = fixture
+        .store
+        .read(move |tx| crate::rooms::unstable_mark_is_set(tx, &room))
+        .await?;
+    assert!(!found);
+    Ok(())
+}
+
+fn mention(id: &str) -> Value {
+    event(
+        BOB,
+        id,
+        "m.room.message",
+        json!({
+            "msgtype": "m.text",
+            "body": "hey",
+            "m.mentions": { "user_ids": [ME] },
+        }),
+    )
+}
+
+#[tokio::test]
+async fn unread_mentions_list_the_counted_messages_oldest_first() -> TestResult {
+    let fixture = Fixture::new("mentions").await?;
+    fixture
+        .joined(
+            ROOM,
+            vec![
+                mention("$read"),
+                text("$plain", "hi"),
+                mention("$a"),
+                mention("$b"),
+            ],
+        )
+        .await?;
+    fixture.receipt(ROOM, "$read", json!({ "ts": 1 })).await?;
+    let mentions = fixture.model.unread_mentions(room_id(ROOM)).await?;
+    assert_eq!(mentions, [event_id!("$a"), event_id!("$b")]);
+    assert_eq!(fixture.counts(ROOM)?.1, 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_edit_adding_a_mention_lists_the_message_it_changed() -> TestResult {
+    let fixture = Fixture::new("mention-edit").await?;
+    let mut edit = edit_by(BOB, "$edit", "$a", "hey");
+    edit["content"]["m.mentions"] = json!({ "user_ids": [ME] });
+    let mut second_edit = edit_by(BOB, "$edit2", "$a", "hey you");
+    second_edit["content"]["m.mentions"] = json!({ "user_ids": [ME] });
+    fixture
+        .joined(ROOM, vec![text("$a", "plain"), edit, second_edit])
+        .await?;
+    let mentions = fixture.model.unread_mentions(room_id(ROOM)).await?;
+    assert_eq!(mentions, [event_id!("$a")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_foreign_edit_lists_no_mention() -> TestResult {
+    let fixture = Fixture::new("mention-foreign").await?;
+    let mut edit = edit_by("@mallory:localhost", "$edit", "$a", "hey");
+    edit["content"]["m.mentions"] = json!({ "user_ids": [ME] });
+    fixture
+        .joined(ROOM, vec![text("$a", "plain"), edit])
+        .await?;
+    let mentions = fixture.model.unread_mentions(room_id(ROOM)).await?;
+    assert!(mentions.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn mentions_in_threads_and_taken_back_are_not_listed() -> TestResult {
+    let fixture = Fixture::new("mention-hidden").await?;
+    let mut threaded = in_thread("$reply", "$root", "hey");
+    threaded["content"]["m.mentions"] = json!({ "user_ids": [ME] });
+    fixture
+        .joined(
+            ROOM,
+            vec![
+                text("$root", "root"),
+                threaded,
+                mention("$gone"),
+                redaction("$r", "$gone"),
+            ],
+        )
+        .await?;
+    let mentions = fixture.model.unread_mentions(room_id(ROOM)).await?;
+    assert!(mentions.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn refreshing_a_room_that_is_settled_changes_nothing() -> TestResult {
+    let fixture = with_three_messages("idempotent").await?;
+    let before = fixture.model.snapshot().revision;
+    fixture
+        .model
+        .refresh(BTreeSet::from([room_id(ROOM)]))
+        .await?;
+    assert_eq!(fixture.model.snapshot().revision, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn power_levels_decide_who_can_notify_the_room() -> TestResult {
+    let fixture = Fixture::new("room-mention").await?;
+    let mut entry = joined_room(vec![event(
+        BOB,
+        "$all",
+        "m.room.message",
+        json!({
+            "msgtype": "m.text",
+            "body": "@room hello",
+            "m.mentions": { "room": true },
+        }),
+    )]);
+    entry["required_state"]
+        .as_array_mut()
+        .ok_or("no state")?
+        .push(state_event(
+            "m.room.power_levels",
+            "",
+            json!({ "users": { BOB: 0 }, "notifications": { "room": 50 } }),
+        ));
+    fixture.sync_room(ROOM, entry).await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+    fixture
+        .sync_room(
+            ROOM,
+            json!({ "required_state": [state_event(
+                "m.room.power_levels",
+                "",
+                json!({ "users": { BOB: 50 }, "notifications": { "room": 50 } }),
+            )] }),
+        )
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 1));
+    Ok(())
+}
+
+/// Adding to the counts is only a shortcut: with everything that can come in
+/// behind what is counted, it has to end where counting from nothing ends.
+#[tokio::test]
+async fn adding_to_the_counts_ends_where_a_recount_does() -> TestResult {
+    let fixture = Fixture::new("incremental").await?;
+    fixture
+        .global_data(
+            "m.ignored_user_list",
+            json!({ "ignored_users": { IGNORED: {} } }),
+        )
+        .await?;
+    fixture.joined(ROOM, vec![text("$a", "one")]).await?;
+    let mut mention = text("$mention", "you there?");
+    mention["content"]["m.mentions"] = json!({ "user_ids": [ME] });
+    let steps = vec![
+        vec![text("$b", "two")],
+        vec![mention],
+        vec![edit_by(BOB, "$edit", "$b", "dos")],
+        vec![in_thread("$reply", "$a", "aside")],
+        vec![text_by(IGNORED, "$ignored", "noise")],
+        vec![state_event("m.room.topic", "", json!({ "topic": "t" }))],
+        vec![encrypted("$sealed")],
+        vec![text("$c", "three"), text("$d", "four")],
+        vec![text_by(ME, "$own", "me"), text("$e", "after me")],
+        vec![text("$f", "more"), redaction("$r", "$e")],
+    ];
+    for timeline in steps {
+        fixture.sync_room(ROOM, update(timeline)).await?;
+        let added = fixture.model.unread_state(room_id(ROOM)).await?;
+        fixture
+            .model
+            .refresh(BTreeSet::from([room_id(ROOM)]))
+            .await?;
+        assert_eq!(fixture.model.unread_state(room_id(ROOM)).await?, added);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_echo_settles_when_a_message_comes_in() -> TestResult {
+    let fixture = with_three_messages("echo-then-message").await?;
+    fixture
+        .model
+        .mark_read_locally(&room_id(ROOM), owned_event_id!("$c"))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?.0, 0);
+    fixture
+        .sync_room(ROOM, update(vec![text("$d", "four")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?.0, 1);
+    fixture
+        .model
+        .refresh(BTreeSet::from([room_id(ROOM)]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?.0, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_read_marker_stays_with_a_message_of_the_user_coming_in() -> TestResult {
+    let fixture = with_three_messages("own-message-marker").await?;
+    fixture
+        .sync_room(ROOM, update(vec![text_by(ME, "$own", "me")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?.0, 0);
+    let state = fixture.model.unread_state(room_id(ROOM)).await?;
+    assert_eq!(
+        state.and_then(|state| state.read_up_to),
+        Some(owned_event_id!("$own"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_of_the_power_levels_reaches_messages_stored_earlier() -> TestResult {
+    let fixture = Fixture::new("power-recount").await?;
+    let mut room_mention = text("$a", "@room look");
+    room_mention["content"]["m.mentions"] = json!({ "room": true });
+    fixture.joined(ROOM, vec![room_mention]).await?;
+    assert_eq!(fixture.counts(ROOM)?.1, 0);
+    let levels = state_event(
+        "m.room.power_levels",
+        "",
+        json!({ "users": { BOB: 100 }, "users_default": 0 }),
+    );
+    fixture
+        .sync_room(ROOM, json!({ "required_state": [levels] }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?.1, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_of_the_member_count_reaches_messages_stored_earlier() -> TestResult {
+    let fixture = Fixture::new("count-recount").await?;
+    fixture
+        .global_data(
+            "m.push_rules",
+            json!({ "global": { "underride": [{
+                "rule_id": "pairs",
+                "default": false,
+                "enabled": true,
+                "conditions": [{ "kind": "room_member_count", "is": "3" }],
+                "actions": ["notify"],
+            }] } }),
+        )
+        .await?;
+    fixture.joined(ROOM, vec![text("$a", "one")]).await?;
+    assert_eq!(fixture.counts(ROOM)?.0, 0);
+    fixture
+        .sync_room(ROOM, json!({ "joined_count": 3 }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?.0, 1);
+    Ok(())
+}

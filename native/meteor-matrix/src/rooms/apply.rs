@@ -1,0 +1,545 @@
+//! Brings a sync response into the store. Everything here runs in the one
+//! transaction that also moves the connection's `pos`, so a crash leaves
+//! either all of a response or none of it.
+
+use super::{
+    account::AccountView,
+    event_log::{self, redaction_target},
+    row::{RowWork, new_room, refresh_rooms},
+    rules::RoomRules,
+    state::{self, is_stripped},
+    unread::is_main_timeline_receipt,
+};
+use meteor_store::{
+    HeroRow, MemberRow, ReceiptRow, ReplayableTx, RoomRow as StoredRoom, StateRow, StoreError,
+    StrippedStateRow,
+};
+use meteor_sync::{RoomBatch, StateCoverage, SyncBatch};
+use ruma::{
+    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId,
+    api::client::sync::sync_events::v5,
+    events::{
+        AnyStrippedStateEvent, GlobalAccountDataEventType, RoomAccountDataEventType,
+        StateEventType,
+        receipt::ReceiptEventContent,
+        room::{
+            avatar::RoomAvatarEventContent,
+            member::{MembershipState, RoomMemberEventContent},
+            power_levels::{RoomPowerLevels, UserPowerLevel},
+        },
+    },
+    serde::Raw,
+};
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// What a response changed, for those who act on it after the commit.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ApplyOutcome {
+    /// Rooms whose list row may read differently now.
+    pub changed_rooms: BTreeSet<OwnedRoomId>,
+    /// Users of encrypted rooms whose devices are to be tracked.
+    pub tracked_users: BTreeSet<OwnedUserId>,
+    pub newly_encrypted: BTreeSet<OwnedRoomId>,
+    /// Rooms whose own membership changed, and what to.
+    pub membership_changes: BTreeMap<OwnedRoomId, MembershipState>,
+}
+
+/// The inputs of one application of a response.
+pub struct ApplyContext<'a> {
+    pub user_id: &'a UserId,
+    pub rules: &'a RoomRules,
+    /// When the response came in, the time of an invite without any of its own.
+    pub received_at: MilliSecondsSinceUnixEpoch,
+}
+
+#[derive(Deserialize)]
+struct StateHead {
+    #[serde(rename = "type")]
+    event_type: StateEventType,
+    state_key: String,
+    event_id: Option<OwnedEventId>,
+}
+
+#[derive(Deserialize)]
+struct AccountDataHead {
+    #[serde(rename = "type")]
+    event_type: String,
+}
+
+pub fn apply_batch(
+    tx: &mut ReplayableTx<'_>,
+    batch: &SyncBatch,
+    context: &ApplyContext<'_>,
+) -> Result<ApplyOutcome, StoreError> {
+    let mut outcome = ApplyOutcome::default();
+    let account_changed = apply_account_data(tx, batch)?;
+    let account = AccountView::read(tx, context.user_id)?;
+
+    let mut work = BTreeMap::new();
+    for (room_id, room_batch) in &batch.rooms {
+        let room_work = apply_room(tx, room_id, room_batch, context, &mut outcome)?;
+        work.insert(room_id.clone(), room_work);
+    }
+    if account_changed {
+        for room in tx.rooms()? {
+            work.insert(room.room_id, RowWork::everything());
+        }
+    }
+    let moved = outcome.membership_changes.keys().cloned().collect();
+    outcome.changed_rooms = refresh_rooms(tx, work, moved, context.rules, &account)?;
+    Ok(outcome)
+}
+
+/// Whether the response changed something every room's row depends on. Servers
+/// repeat account data on reconnecting, which must not cost a recount of every
+/// room.
+fn apply_account_data(tx: &mut ReplayableTx<'_>, batch: &SyncBatch) -> Result<bool, StoreError> {
+    let mut changed = false;
+    for raw in &batch.account_data {
+        let Ok(head) = raw.deserialize_as_unchecked::<AccountDataHead>() else {
+            continue;
+        };
+        let event_type = GlobalAccountDataEventType::from(head.event_type.as_str());
+        let reaches_rooms = matches!(
+            event_type,
+            GlobalAccountDataEventType::PushRules
+                | GlobalAccountDataEventType::IgnoredUserList
+                | GlobalAccountDataEventType::Direct
+        );
+        if reaches_rooms {
+            let stored = tx.account_data(&event_type)?;
+            changed |= stored.is_none_or(|stored| stored.json().get() != raw.json().get());
+        }
+        tx.put_account_data(&event_type, raw)?;
+    }
+    Ok(changed)
+}
+
+fn apply_room(
+    tx: &mut ReplayableTx<'_>,
+    room_id: &RoomId,
+    batch: &RoomBatch,
+    context: &ApplyContext<'_>,
+    outcome: &mut ApplyOutcome,
+) -> Result<RowWork, StoreError> {
+    let mut work = RowWork {
+        details: apply_room_account_data(tx, room_id, batch)?,
+        ..RowWork::default()
+    };
+    if apply_receipts(tx, room_id, batch, context.user_id)? {
+        work.recount();
+    }
+    // An entry from the extensions alone says nothing of the room itself: it
+    // may well be one the user is not in.
+    let Some(entry) = &batch.room else {
+        return Ok(work);
+    };
+    let stored = tx.room(room_id)?;
+    let before = stored.as_ref().map(|room| room.membership.clone());
+    let mut room = stored.unwrap_or_else(|| new_room(room_id.to_owned()));
+    room.sync_generation += 1;
+
+    match &entry.invite_state {
+        Some(invite_state) => {
+            apply_invite(tx, &mut room, invite_state, context)?;
+            work.membership_changed();
+        }
+        None => {
+            let state = apply_required_state(
+                tx,
+                &mut room,
+                entry,
+                batch.state.as_ref(),
+                context.user_id,
+                outcome,
+            )?;
+            work.details |= state.changed;
+            if state.reaches_push_rules {
+                work.recount();
+            }
+            let appended = event_log::append_live(
+                tx,
+                room_id,
+                &entry.timeline,
+                entry.prev_batch.as_deref(),
+                entry.limited,
+            )?;
+            note_appended(&mut work, appended);
+        }
+    }
+    if apply_room_properties(tx, &mut room, entry)? == PropertiesChanged::Members {
+        work.details = true;
+        work.recount();
+    }
+    if entry.limited {
+        room.members_complete = false;
+    }
+    if before.as_ref() != Some(&room.membership) {
+        outcome
+            .membership_changes
+            .insert(room_id.to_owned(), room.membership.clone());
+        work.membership_changed();
+    }
+    tx.put_room(&room)?;
+    Ok(work)
+}
+
+/// A redaction takes back what was counted and a moved event what it was
+/// counted after, so neither can just add to the counts.
+fn note_appended(work: &mut RowWork, appended: event_log::LiveAppend) {
+    let event_log::LiveAppend {
+        fresh,
+        rewritten,
+        gap_added,
+    } = appended;
+    work.preview |= !fresh.is_empty() || rewritten || gap_added;
+    if rewritten || fresh.iter().any(|event| redaction_target(event).is_some()) {
+        work.recount();
+    } else if !fresh.is_empty() {
+        work.add_fresh(fresh);
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum PropertiesChanged {
+    Nothing,
+    /// Who is in the room, which names it and goes into push conditions.
+    Members,
+}
+
+fn apply_room_properties(
+    tx: &mut ReplayableTx<'_>,
+    room: &mut StoredRoom,
+    entry: &v5::response::Room,
+) -> Result<PropertiesChanged, StoreError> {
+    let mut changed = PropertiesChanged::Nothing;
+    if entry.avatar.is_null() {
+        room.avatar = None;
+    } else if let Some(avatar) = entry.avatar.as_ref().into_option() {
+        room.avatar = Some(avatar.clone());
+    }
+    if let Some(count) = entry.joined_count
+        && room.joined_count != u64::from(count)
+    {
+        room.joined_count = count.into();
+        changed = PropertiesChanged::Members;
+    }
+    if let Some(count) = entry.invited_count
+        && room.invited_count != u64::from(count)
+    {
+        room.invited_count = count.into();
+        changed = PropertiesChanged::Members;
+    }
+    if let Some(heroes) = &entry.heroes {
+        let heroes: Vec<HeroRow> = heroes
+            .iter()
+            .map(|hero| HeroRow {
+                user_id: hero.user_id.clone(),
+                name: hero.name.clone(),
+                avatar: hero.avatar.clone(),
+            })
+            .collect();
+        if tx.room_heroes(&room.room_id)? != heroes {
+            tx.set_room_heroes(&room.room_id, &heroes)?;
+            changed = PropertiesChanged::Members;
+        }
+    }
+    if let Some(stamp) = entry.bump_stamp {
+        room.bump_stamp = i64::try_from(u64::from(stamp)).ok();
+    }
+    Ok(changed)
+}
+
+fn apply_invite(
+    tx: &mut ReplayableTx<'_>,
+    room: &mut StoredRoom,
+    invite_state: &[Raw<AnyStrippedStateEvent>],
+    context: &ApplyContext<'_>,
+) -> Result<(), StoreError> {
+    let room_id = room.room_id.clone();
+    tx.clear_stripped_state(&room_id)?;
+    room.membership = MembershipState::Invite;
+    room.invite_seen_at.get_or_insert(context.received_at);
+    for raw in invite_state {
+        let Ok(head) = raw.deserialize_as_unchecked::<StrippedHead>() else {
+            continue;
+        };
+        tx.put_stripped_state(&StrippedStateRow {
+            room_id: room_id.clone(),
+            event_type: head.event_type.clone(),
+            state_key: head.state_key.clone(),
+            raw: raw.clone(),
+        })?;
+        match head.event_type {
+            StateEventType::RoomMember if head.state_key == context.user_id.as_str() => {
+                let content = raw.get_field::<RoomMemberEventContent>("content");
+                if let Ok(Some(content)) = content
+                    && content.membership == MembershipState::Knock
+                {
+                    room.membership = MembershipState::Knock;
+                }
+            }
+            StateEventType::RoomEncryption => room.encrypted = true,
+            StateEventType::RoomAvatar => {
+                let content = raw.get_field::<RoomAvatarEventContent>("content");
+                room.avatar = content.ok().flatten().and_then(|content| content.url);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct StrippedHead {
+    #[serde(rename = "type")]
+    event_type: StateEventType,
+    state_key: String,
+}
+
+/// What a response's state changed of a room.
+#[derive(Default)]
+struct StateChange {
+    changed: bool,
+    /// A push condition reads what changed, so stored events may judge
+    /// differently now.
+    reaches_push_rules: bool,
+}
+
+/// State a push condition reads. Who may notify comes from the power levels,
+/// and the room's creators outrank them.
+fn reaches_push_rules(event_type: &StateEventType) -> bool {
+    matches!(
+        event_type,
+        StateEventType::RoomPowerLevels | StateEventType::RoomCreate
+    )
+}
+
+/// A room outside of an invite has its state in `required_state`, and is
+/// joined unless the user's own member event says otherwise.
+fn apply_required_state(
+    tx: &mut ReplayableTx<'_>,
+    room: &mut StoredRoom,
+    entry: &v5::response::Room,
+    coverage: Option<&StateCoverage>,
+    own_user: &UserId,
+    outcome: &mut ApplyOutcome,
+) -> Result<StateChange, StoreError> {
+    let room_id = room.room_id.clone();
+    let was_encrypted = room.encrypted;
+    if is_stripped(&room.membership) {
+        tx.clear_stripped_state(&room_id)?;
+    }
+    room.membership = MembershipState::Join;
+
+    let mut received = BTreeSet::new();
+    let mut change = StateChange::default();
+    let mut members = Vec::new();
+    for raw in &entry.required_state {
+        let Ok(head) = raw.deserialize_as_unchecked::<StateHead>() else {
+            continue;
+        };
+        let Some(event_id) = head.event_id else {
+            continue;
+        };
+        received.insert((head.event_type.clone(), head.state_key.clone()));
+        change.changed = true;
+        let is_own_member =
+            head.event_type == StateEventType::RoomMember && head.state_key == own_user.as_str();
+        if is_own_member || reaches_push_rules(&head.event_type) {
+            let stored = tx.state_event(&room_id, &head.event_type, &head.state_key)?;
+            change.reaches_push_rules |=
+                stored.is_none_or(|stored| stored.raw.json().get() != raw.json().get());
+        }
+        tx.put_state_event(&StateRow {
+            room_id: room_id.clone(),
+            event_type: head.event_type.clone(),
+            state_key: head.state_key.clone(),
+            event_id,
+            raw: raw.clone(),
+        })?;
+        match head.event_type {
+            StateEventType::RoomMember => members.push((head.state_key, raw)),
+            StateEventType::RoomEncryption => room.encrypted = true,
+            StateEventType::RoomAvatar => {
+                let content = raw.get_field::<RoomAvatarEventContent>("content");
+                room.avatar = content.ok().flatten().and_then(|content| content.url);
+            }
+            _ => {}
+        }
+    }
+    if let Some(coverage) = coverage {
+        let removed = remove_absent_state(tx, room, coverage, &received)?;
+        change.changed |= !removed.is_empty();
+        change.reaches_push_rules |= removed.iter().any(reaches_push_rules);
+    }
+
+    let power_levels = if members.is_empty() && !change.reaches_push_rules {
+        None
+    } else {
+        Some(state::power_levels(tx, &room_id)?)
+    };
+    let mut joined_or_invited = BTreeSet::new();
+    for (state_key, raw) in members {
+        let Ok(user_id) = UserId::parse(&state_key) else {
+            continue;
+        };
+        let Ok(Some(content)) = raw.get_field::<RoomMemberEventContent>("content") else {
+            continue;
+        };
+        if user_id == own_user {
+            room.membership = content.membership.clone();
+        }
+        if matches!(
+            content.membership,
+            MembershipState::Join | MembershipState::Invite
+        ) {
+            joined_or_invited.insert(user_id.clone());
+        }
+        tx.put_member(&MemberRow {
+            room_id: room_id.clone(),
+            power: power_levels
+                .as_ref()
+                .map_or(0, |levels| power_of(levels, &user_id)),
+            user_id,
+            membership: content.membership,
+            display_name: content.displayname,
+            avatar: content.avatar_url,
+        })?;
+    }
+    if let Some(power_levels) = &power_levels
+        && change.reaches_push_rules
+    {
+        for mut member in tx.members(&room_id)? {
+            member.power = power_of(power_levels, &member.user_id);
+            tx.put_member(&member)?;
+        }
+    }
+
+    if room.encrypted {
+        outcome.tracked_users.extend(joined_or_invited);
+    }
+    if room.encrypted && !was_encrypted {
+        outcome.newly_encrypted.insert(room_id.clone());
+        outcome
+            .tracked_users
+            .extend(tx.members(&room_id)?.into_iter().filter_map(|member| {
+                matches!(
+                    member.membership,
+                    MembershipState::Join | MembershipState::Invite
+                )
+                .then_some(member.user_id)
+            }));
+    }
+    Ok(change)
+}
+
+fn power_of(power_levels: &RoomPowerLevels, user_id: &UserId) -> i64 {
+    match power_levels.for_user(user_id) {
+        UserPowerLevel::Infinite => i64::MAX,
+        UserPowerLevel::Int(level) => level.into(),
+        _ => 0,
+    }
+}
+
+/// Only a whole answer can prove state gone. An event that went missing from
+/// any other answer has merely not changed, and `$LAZY` promises nothing.
+/// The user's own member event is left alone: a room in the list without it
+/// is a server's omission, which must not turn into having left. And
+/// encryption can't be switched off, so an answer without it only settles
+/// that the room is not encrypted yet. Tells what kinds of state went.
+fn remove_absent_state(
+    tx: &mut ReplayableTx<'_>,
+    room: &mut StoredRoom,
+    coverage: &StateCoverage,
+    received: &BTreeSet<(StateEventType, String)>,
+) -> Result<BTreeSet<StateEventType>, StoreError> {
+    let room_id = room.room_id.clone();
+    let mut removed = BTreeSet::new();
+    for (event_type, state_key) in coverage.selectors.as_slice() {
+        if matches!(
+            event_type,
+            StateEventType::RoomMember | StateEventType::RoomEncryption
+        ) || !coverage.missing_means_absent(event_type, state_key)
+        {
+            continue;
+        }
+        let stored_keys: Vec<String> = if state_key == "*" {
+            tx.state_events_of_type(&room_id, event_type)?
+                .into_iter()
+                .map(|row| row.state_key)
+                .collect()
+        } else {
+            vec![state_key.clone()]
+        };
+        for key in stored_keys {
+            let wanted = (event_type.clone(), key);
+            if received.contains(&wanted) {
+                continue;
+            }
+            if *event_type == StateEventType::RoomAvatar {
+                room.avatar = None;
+            }
+            if tx.remove_state_event(&room_id, &wanted.0, &wanted.1)? {
+                removed.insert(wanted.0);
+            }
+        }
+    }
+    Ok(removed)
+}
+
+/// Whether any of it was stored.
+fn apply_room_account_data(
+    tx: &mut ReplayableTx<'_>,
+    room_id: &RoomId,
+    batch: &RoomBatch,
+) -> Result<bool, StoreError> {
+    let mut stored = false;
+    for raw in &batch.account_data {
+        if let Ok(head) = raw.deserialize_as_unchecked::<AccountDataHead>() {
+            let event_type = RoomAccountDataEventType::from(head.event_type.as_str());
+            tx.put_room_account_data(room_id, &event_type, raw)?;
+            stored = true;
+        }
+    }
+    Ok(stored)
+}
+
+/// Whether the user's own place in the main timeline may have moved.
+fn apply_receipts(
+    tx: &mut ReplayableTx<'_>,
+    room_id: &RoomId,
+    batch: &RoomBatch,
+    own_user: &UserId,
+) -> Result<bool, StoreError> {
+    let Some(raw) = &batch.receipts else {
+        return Ok(false);
+    };
+    let Ok(Some(content)) = raw.get_field::<ReceiptEventContent>("content") else {
+        return Ok(false);
+    };
+    let mut rows = Vec::new();
+    for (event_id, receipts) in content.0 {
+        for (receipt_type, users) in receipts {
+            for (user_id, receipt) in users {
+                rows.push(ReceiptRow {
+                    room_id: room_id.to_owned(),
+                    thread: receipt.thread,
+                    receipt_type: receipt_type.clone(),
+                    user_id,
+                    event_id: event_id.clone(),
+                    ts: receipt.ts,
+                });
+            }
+        }
+    }
+    // One row stands per user and kind, and the latest of a batch is to win.
+    rows.sort_by_key(|row| row.ts);
+    for row in &rows {
+        tx.put_receipt(row)?;
+    }
+    Ok(rows.iter().any(|row| {
+        row.user_id == own_user && is_main_timeline_receipt(&row.thread, &row.receipt_type)
+    }))
+}

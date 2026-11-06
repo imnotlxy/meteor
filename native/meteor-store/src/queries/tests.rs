@@ -3,10 +3,10 @@
 use super::{
     chunks::{EVENT_POSITION_SQL, last_chunk_sql},
     events::{events_missing_session_sql, related_events_sql, thread_events_sql},
-    rooms::ROOMS_NEEDING_BACKFILL_SQL,
+    rooms::{ROOMS_NEEDING_BACKFILL_SQL, ROOMS_UPGRADED_FROM_SQL, ROOMS_UPGRADED_TO_SQL},
 };
 use crate::{
-    ChunkEventPosition, ChunkRow, DraftKind, DraftRow, MemberRow, MetaKey, PreviewStatus,
+    ChunkEventPosition, ChunkRow, DraftKind, DraftRow, HeroRow, MemberRow, MetaKey, PreviewStatus,
     ReceiptRow, RoomRow, SendDependencyKind, SendKind, SendRow, SendStage, StateRow, Store,
     StoreError, StoredEvent, StrippedStateRow, SyncConnection,
 };
@@ -49,6 +49,10 @@ fn raw<T>(json: &str) -> Result<Raw<T>, serde_json::Error> {
     Raw::from_json_string(json.to_owned())
 }
 
+fn queued_time() -> MilliSecondsSinceUnixEpoch {
+    MilliSecondsSinceUnixEpoch(UInt::from(1_700_000_000_u32))
+}
+
 fn room(room_id: OwnedRoomId) -> RoomRow {
     RoomRow {
         room_id,
@@ -60,14 +64,20 @@ fn room(room_id: OwnedRoomId) -> RoomRow {
         is_space: false,
         bump_stamp: Some(7),
         members_complete: true,
+        joined_count: 4,
+        invited_count: 1,
         notification_count: 3,
         highlight_count: 2,
         unread_messages: 5,
         marked_unread: true,
         read_up_to: Some(owned_event_id!("$read")),
+        local_read_echo: Some(owned_event_id!("$echo")),
+        invite_seen_at: Some(queued_time()),
+        sync_generation: 9,
+        successor: Some(owned_room_id!("!next:server")),
+        predecessor: Some(owned_room_id!("!old:server")),
         preview: Some(vec![1, 2]),
         preview_status: PreviewStatus::Known,
-        heroes: Some(vec![3]),
     }
 }
 
@@ -86,6 +96,7 @@ fn event(room_id: &RoomId, id: &str) -> Result<StoredEvent, Box<dyn std::error::
         rel_type: None,
         thread_root: None,
         push_actions: None,
+        redacted: false,
     })
 }
 
@@ -98,8 +109,11 @@ async fn a_room_reads_back_whole_and_a_bare_one_too() -> TestResult {
         avatar: None,
         bump_stamp: None,
         read_up_to: None,
+        local_read_echo: None,
+        invite_seen_at: None,
+        successor: None,
+        predecessor: None,
         preview: None,
-        heroes: None,
         preview_status: PreviewStatus::Unset,
         membership: MembershipState::from("org.example.custom"),
         ..room(owned_room_id!("!bare:server"))
@@ -701,13 +715,20 @@ async fn a_room_queue_keeps_its_order_and_the_transaction_id() -> TestResult {
         .write_durable(|tx| {
             let room = room_id!("!room:server");
             Ok([
-                tx.enqueue_send("first".into(), room, SendKind::Message, b"1")?,
-                tx.enqueue_send("second".into(), room, SendKind::Reaction, b"2")?,
+                tx.enqueue_send("first".into(), room, SendKind::Message, b"1", queued_time())?,
+                tx.enqueue_send(
+                    "second".into(),
+                    room,
+                    SendKind::Reaction,
+                    b"2",
+                    queued_time(),
+                )?,
                 tx.enqueue_send(
                     "elsewhere".into(),
                     room_id!("!other:server"),
                     SendKind::Upload,
                     b"3",
+                    queued_time(),
                 )?,
             ])
         })
@@ -735,7 +756,7 @@ async fn a_failure_is_recorded_and_clears_on_the_next_stage() -> TestResult {
         .store
         .write_durable(move |tx| {
             let room = room_id!("!room:server");
-            tx.enqueue_send(id, room, SendKind::Message, b"body")?;
+            tx.enqueue_send(id, room, SendKind::Message, b"body", queued_time())?;
             tx.set_send_stage(id, SendStage::Failed, Some(b"why"))
         })
         .await?;
@@ -773,6 +794,7 @@ async fn an_imported_row_keeps_its_place() -> TestResult {
         payload: vec![1],
         stage: SendStage::Prepared,
         error: None,
+        queued_at: queued_time(),
     };
     let stored = row.clone();
     let next = fixture
@@ -784,6 +806,7 @@ async fn an_imported_row_keeps_its_place() -> TestResult {
                 room_id!("!room:server"),
                 SendKind::Message,
                 b"",
+                queued_time(),
             )
         })
         .await?;
@@ -805,6 +828,7 @@ fn queued(txn_id: &str, seq: i64, payload: &[u8]) -> SendRow {
         payload: payload.to_vec(),
         stage: SendStage::Queued,
         error: None,
+        queued_at: queued_time(),
     }
 }
 
@@ -912,9 +936,9 @@ async fn dependencies_read_from_both_ends_and_go_with_the_request() -> TestResul
         .store
         .write_durable(move |tx| {
             let room = room_id!("!room:server");
-            tx.enqueue_send(upload, room, SendKind::Upload, b"")?;
-            tx.enqueue_send(message, room, SendKind::Message, b"")?;
-            tx.enqueue_send(edit, room, SendKind::Edit, b"")?;
+            tx.enqueue_send(upload, room, SendKind::Upload, b"", queued_time())?;
+            tx.enqueue_send(message, room, SendKind::Message, b"", queued_time())?;
+            tx.enqueue_send(edit, room, SendKind::Edit, b"", queued_time())?;
             tx.add_send_dependency(upload, message, SendDependencyKind::Upload)?;
             tx.add_send_dependency(message, edit, SendDependencyKind::Event)
         })
@@ -1072,8 +1096,8 @@ async fn removing_a_room_leaves_nothing_of_it_and_nothing_else_goes() -> TestRes
                 })?;
                 let parent = TransactionId::new();
                 let child = TransactionId::new();
-                tx.enqueue_send(&parent, room_id, SendKind::Message, b"")?;
-                tx.enqueue_send(&child, room_id, SendKind::Edit, b"")?;
+                tx.enqueue_send(&parent, room_id, SendKind::Message, b"", queued_time())?;
+                tx.enqueue_send(&child, room_id, SendKind::Edit, b"", queued_time())?;
                 tx.add_send_dependency(&parent, &child, SendDependencyKind::Event)?;
             }
             Ok(())
@@ -1150,6 +1174,7 @@ async fn a_stage_this_build_does_not_know_is_a_decode_failure() -> TestResult {
                 room_id!("!room:server"),
                 SendKind::Message,
                 b"",
+                queued_time(),
             )
         })
         .await?;
@@ -1218,11 +1243,231 @@ async fn the_hot_lookups_use_their_index() -> TestResult {
             ROOMS_NEEDING_BACKFILL_SQL.to_owned(),
             "rooms_preview_backfill",
         ),
+        (ROOMS_UPGRADED_TO_SQL.to_owned(), "rooms_successor"),
+        (ROOMS_UPGRADED_FROM_SQL.to_owned(), "rooms_predecessor"),
     ] {
         let mut statement = connection.prepare(&format!("EXPLAIN QUERY PLAN {query}"))?;
         let unbound = vec![Value::Null; statement.parameter_count()];
         let plan: String = statement.query_row(params_from_iter(unbound), |row| row.get(3))?;
         assert!(plan.contains(index), "{query}: {plan}");
     }
+    Ok(())
+}
+
+fn redacted_copy(room_id: &RoomId, id: &str) -> Result<StoredEvent, Box<dyn std::error::Error>> {
+    Ok(StoredEvent {
+        raw: raw(r#"{"type":"m.room.encrypted","unsigned":{"redacted_because":{}}}"#)?,
+        redacted: true,
+        ..event(room_id, id)?
+    })
+}
+
+#[tokio::test]
+async fn a_redacted_copy_takes_the_plaintext_and_keeps_the_relation() -> TestResult {
+    let fixture = fixture().await?;
+    let room = room_id!("!room:server");
+    let stored = StoredEvent {
+        decrypted: Some(raw(
+            r#"{"type":"m.room.message","content":{"body":"secret"}}"#,
+        )?),
+        utd_session_id: Some("session".to_owned()),
+        encryption_info: Some(vec![1]),
+        push_actions: Some(vec![2]),
+        relates_to: Some(owned_event_id!("$root")),
+        rel_type: Some(ruma::events::relation::RelationType::Thread),
+        thread_root: Some(owned_event_id!("$root")),
+        ..event(room, "$event")?
+    };
+    let copy = redacted_copy(room, "$event")?;
+    let (first, second) = fixture
+        .store
+        .write_replayable(move |tx| {
+            tx.put_event(&stored)?;
+            Ok((tx.redact_event(&copy)?, tx.redact_event(&copy)?))
+        })
+        .await?;
+    assert!(first);
+    assert!(!second, "a redaction happens once");
+    let event = fixture
+        .store
+        .read(|tx| tx.event(room_id!("!room:server"), event_id!("$event")))
+        .await?
+        .ok_or("the event stays")?;
+    assert!(event.redacted);
+    assert!(event.raw.json().get().contains("redacted_because"));
+    assert!(event.decrypted.is_none());
+    assert!(event.utd_session_id.is_none());
+    assert!(event.encryption_info.is_none());
+    assert!(event.push_actions.is_none());
+    assert_eq!(event.thread_root, Some(owned_event_id!("$root")));
+    assert_eq!(event.relates_to, Some(owned_event_id!("$root")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn nothing_brings_a_redacted_event_back() -> TestResult {
+    let fixture = fixture().await?;
+    let room = room_id!("!room:server");
+    let copy = redacted_copy(room, "$event")?;
+    let late_decryption = StoredEvent {
+        decrypted: Some(raw(
+            r#"{"type":"m.room.message","content":{"body":"secret"}}"#,
+        )?),
+        ..event(room, "$event")?
+    };
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            tx.insert_event(&copy)?;
+            tx.put_event(&late_decryption)?;
+            tx.insert_event(&late_decryption)?;
+            Ok(())
+        })
+        .await?;
+    let event = fixture
+        .store
+        .read(|tx| tx.event(room_id!("!room:server"), event_id!("$event")))
+        .await?
+        .ok_or("the event stays")?;
+    assert!(event.redacted);
+    assert!(event.decrypted.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_state_event_can_go_and_heroes_stay_in_order() -> TestResult {
+    let fixture = fixture().await?;
+    let room = room_id!("!room:server");
+    let hero = |user: &str| -> Result<HeroRow, ruma::IdParseError> {
+        Ok(HeroRow {
+            user_id: ruma::UserId::parse(user)?,
+            name: None,
+            avatar: None,
+        })
+    };
+    let (zoe, adam) = (hero("@zoe:server")?, hero("@adam:server")?);
+    let heroes = [zoe.clone(), adam.clone()];
+    let state = StateRow {
+        room_id: room.to_owned(),
+        event_type: StateEventType::RoomTopic,
+        state_key: String::new(),
+        event_id: owned_event_id!("$topic"),
+        raw: raw("{}")?,
+    };
+    let (shown, topic) = fixture
+        .store
+        .write_replayable(move |tx| {
+            tx.set_room_heroes(room_id!("!room:server"), &heroes[..1])?;
+            tx.set_room_heroes(room_id!("!room:server"), &heroes)?;
+            tx.put_state_event(&state)?;
+            tx.remove_state_event(room_id!("!room:server"), &StateEventType::RoomTopic, "")?;
+            let room = room_id!("!room:server");
+            Ok((
+                tx.room_heroes(room)?,
+                tx.state_event(room, &StateEventType::RoomTopic, "")?,
+            ))
+        })
+        .await?;
+    assert_eq!(shown, [zoe, adam]);
+    assert!(topic.is_none());
+    fixture
+        .store
+        .write_durable(|tx| tx.remove_room(room_id!("!room:server")))
+        .await?;
+    let left = fixture
+        .store
+        .read(|tx| tx.room_heroes(room_id!("!room:server")))
+        .await?;
+    assert!(left.is_empty(), "heroes go with the room");
+    Ok(())
+}
+
+#[tokio::test]
+async fn rooms_are_found_by_what_they_upgrade_to() -> TestResult {
+    let fixture = fixture().await?;
+    let first = room(owned_room_id!("!first:server"));
+    fixture
+        .store
+        .write_replayable(move |tx| tx.put_room(&first))
+        .await?;
+    let (to, from, neither) = fixture
+        .store
+        .read(|tx| {
+            Ok((
+                tx.rooms_upgraded_to(room_id!("!next:server"))?,
+                tx.rooms_upgraded_from(room_id!("!old:server"))?,
+                tx.rooms_upgraded_to(room_id!("!old:server"))?,
+            ))
+        })
+        .await?;
+    assert_eq!(to, [owned_room_id!("!first:server")]);
+    assert_eq!(from, [owned_room_id!("!first:server")]);
+    assert!(neither.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_chunk_reads_back_newest_first_page_by_page() -> TestResult {
+    let fixture = fixture().await?;
+    let room = room_id!("!room:server");
+    let events = [event(room, "$a")?, event(room, "$b")?, event(room, "$c")?];
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            for (position, event) in (0..).zip(&events) {
+                tx.put_event(event)?;
+                let at = ChunkEventPosition {
+                    chunk_id: 1,
+                    position: position * 2,
+                };
+                tx.put_chunk_event(&event.room_id, at, &event.event_id)?;
+            }
+            Ok(())
+        })
+        .await?;
+    let (first, rest, fill) = fixture
+        .store
+        .read(|tx| {
+            let room = room_id!("!room:server");
+            Ok((
+                tx.chunk_events_newest_first(room, 1, None, 2)?,
+                tx.chunk_events_newest_first(room, 1, Some(2), 2)?,
+                tx.chunk_fill(room, 1)?,
+            ))
+        })
+        .await?;
+    let ids = |page: &[(i64, StoredEvent)]| -> Vec<(i64, String)> {
+        page.iter()
+            .map(|(at, event)| (*at, event.event_id.to_string()))
+            .collect()
+    };
+    assert_eq!(ids(&first), [(4, "$c".to_owned()), (2, "$b".to_owned())]);
+    assert_eq!(ids(&rest), [(0, "$a".to_owned())]);
+    assert_eq!(fill, (3, 5));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_oldest_message_on_its_way_comes_from_the_queue() -> TestResult {
+    let fixture = fixture().await?;
+    let room = room_id!("!room:server");
+    let at = |millis: u32| MilliSecondsSinceUnixEpoch(UInt::from(millis));
+    fixture
+        .store
+        .write_durable(move |tx| {
+            tx.enqueue_send("reaction".into(), room, SendKind::Reaction, b"", at(1))?;
+            tx.enqueue_send("failed".into(), room, SendKind::Message, b"", at(2))?;
+            tx.enqueue_send("sent".into(), room, SendKind::Message, b"", at(3))?;
+            tx.enqueue_send("waiting".into(), room, SendKind::Message, b"", at(4))?;
+            tx.enqueue_send("later".into(), room, SendKind::Message, b"", at(5))?;
+            tx.set_send_stage("failed".into(), SendStage::Failed, Some(b"no"))?;
+            tx.set_send_stage("sent".into(), SendStage::Sent, None)
+        })
+        .await?;
+    let oldest = fixture
+        .store
+        .read(|tx| tx.oldest_unsent_message(room_id!("!room:server")))
+        .await?;
+    assert_eq!(oldest, Some(at(4)));
     Ok(())
 }

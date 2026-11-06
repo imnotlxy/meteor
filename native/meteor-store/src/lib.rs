@@ -19,6 +19,8 @@ mod connection;
 mod error;
 mod migrations;
 mod queries;
+#[cfg(feature = "query-stats")]
+pub mod query_stats;
 mod read_pool;
 mod sql;
 mod store;
@@ -33,7 +35,7 @@ pub use queries::{
     members::MemberRow,
     meta::{MetaKey, SyncConnection},
     receipts::ReceiptRow,
-    rooms::{PreviewStatus, RoomRow},
+    rooms::{HeroRow, PreviewStatus, RoomRow},
     send_queue::{SendDependencyKind, SendKind, SendRow, SendStage},
     state::{StateRow, StrippedStateRow},
 };
