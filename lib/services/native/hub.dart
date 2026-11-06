@@ -1557,6 +1557,11 @@ abstract final class Hub {
   static Future<SyncStatus> syncState() =>
       _decode('sync_state', const {}, SyncStatus.fromJson);
 
+  static Future<SearchIndexCoverage> searchIndexCoverage(String roomId) =>
+      _decode('search_index_coverage', {
+        'roomId': roomId,
+      }, SearchIndexCoverage.fromJson);
+
   /// Skips the remaining backoff delay after a failed sync.
   static Future<void> retrySyncNow() => _call('retry_sync_now');
 
@@ -1852,6 +1857,15 @@ abstract final class HubEvents {
 
   static Stream<SyncStatus> get syncState =>
       _on('sync_state', (payload) => SyncStatus.fromJson(payload as JsonMap));
+
+  static Stream<({String roomId, SearchIndexCoverage coverage})>
+  get searchIndexCoverage => _on('search_index_coverage', (payload) {
+    final json = payload as JsonMap;
+    return (
+      roomId: json['roomId'] as String,
+      coverage: SearchIndexCoverage.fromJson(json),
+    );
+  });
 
   static Stream<List<RoomSummary>> get roomList => _on(
     'room_list',

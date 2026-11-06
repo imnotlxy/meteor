@@ -13,6 +13,7 @@ use crate::client::{
     messages::reaction_shortcodes::clear_reaction_shortcodes,
     messages::redactions::clear_redactions,
     rooms::typing,
+    search_index::foreground_work,
     session::lifecycle::{
         check_issuing_session, current_client, current_session, is_same_session, issuing_session,
     },
@@ -219,6 +220,7 @@ fn follow_identity_warnings_while_shown(room_id: &str, room: Option<&matrix_sdk:
 /// Every successful or failed open of a live main timeline must be paired
 /// with a [`close_timeline`] once the view goes away.
 pub async fn open_room_timeline(target: TimelineTarget<'_>) -> HubResult<()> {
+    let _foreground = foreground_work();
     if target.is_live_main() {
         let mut retention = MainTimelineRetention::lock();
         let current = current_session();

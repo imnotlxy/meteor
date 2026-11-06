@@ -340,6 +340,8 @@
   "messageSearchServerNoResultsHint": "服务器未找到消息。部分服务器无法搜索中文、日文或韩文。",
   "messageSearchOnDevice": "改为在本设备上搜索",
   "messageSearchIndexScope": "只搜索本设备已解密的消息",
+  "messageSearchIndexBackfilling": "已索引到 {date}，正在补全",
+  "messageSearchIndexedBackTo": "已索引到 {date}",
   "messageSearchOlderHistory": "搜索更早的历史",
   "messageSearchContinue": "继续搜索",
   "messageSearchNothingYet": "暂时没有找到消息。服务器上还有更早的消息没有搜索。",

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -53,8 +55,10 @@ MessageSearchPage _serverPage(List<String> ids, {String? next}) =>
 /// [answers], which throws what is a [HubException].
 Future<List<_Request>> _search(
   WidgetTester tester,
-  List<Object> answers,
-) async {
+  List<Object> answers, {
+  SearchIndexCoverage? coverage,
+  Stream<({String roomId, SearchIndexCoverage coverage})>? coverageChanges,
+}) async {
   MeteorNative.instanceForTesting = SyncEventsNative();
   addTearDown(() => MeteorNative.instanceForTesting = null);
   final settings = createTestSettings();
@@ -68,6 +72,8 @@ Future<List<_Request>> _search(
         supportedLocales: appSupportedLocales,
         home: RoomMessageSearchPage(
           roomId: '!search:test',
+          loadIndexCoverage: coverage == null ? null : (_) async => coverage,
+          indexCoverageChanges: coverageChanges,
           cancelSearch: (roomId) async {},
           searchMessages:
               ({
@@ -328,5 +334,141 @@ void main() {
     expect(requests, hasLength(3));
     expect(requests.last.serverNextBatch, isNull);
     expect(requests.last.anchorMessageId, '\$local24');
+  });
+
+  group('the scope of the index', () {
+    final oldest = DateTime(2024, 3, 9);
+    const fetching = 'Indexed back to Mar 9, 2024, fetching older messages';
+    const stopped = 'Indexed back to Mar 9, 2024';
+
+    testWidgets('says how far back it goes while fetching', (tester) async {
+      await _search(
+        tester,
+        [
+          _indexPage(['\$hit']),
+        ],
+        coverage: SearchIndexCoverage(oldestIndexed: oldest, backfilling: true),
+      );
+
+      expect(find.text(fetching), findsOneWidget);
+      expect(_scopeNote, findsNothing);
+    });
+
+    testWidgets('says how far back it goes while nothing is fetched', (
+      tester,
+    ) async {
+      await _search(tester, [
+        _indexPage(['\$hit']),
+      ], coverage: SearchIndexCoverage(oldestIndexed: oldest));
+
+      expect(find.text(stopped), findsOneWidget);
+    });
+
+    testWidgets('goes back to the general note once all is fetched', (
+      tester,
+    ) async {
+      await _search(
+        tester,
+        [
+          _indexPage(['\$hit']),
+        ],
+        coverage: SearchIndexCoverage(
+          oldestIndexed: oldest,
+          historyComplete: true,
+        ),
+      );
+
+      expect(_scopeNote, findsOneWidget);
+    });
+
+    group('offers older history', () {
+      final olderHistory = find.text('Search older history');
+      final complete = SearchIndexCoverage(
+        oldestIndexed: oldest,
+        historyComplete: true,
+      );
+
+      testWidgets('below results while some is still missing', (tester) async {
+        await _search(tester, [
+          _indexPage(['\$hit']),
+        ], coverage: SearchIndexCoverage(oldestIndexed: oldest));
+
+        expect(olderHistory, findsOneWidget);
+      });
+
+      testWidgets('not below results once all is fetched', (tester) async {
+        await _search(tester, [
+          _indexPage(['\$hit']),
+        ], coverage: complete);
+
+        expect(_hit('\$hit'), findsOneWidget);
+        expect(olderHistory, findsNothing);
+      });
+
+      testWidgets('without results while some is still missing', (
+        tester,
+      ) async {
+        await _search(tester, [
+          _indexPage([]),
+        ], coverage: SearchIndexCoverage(oldestIndexed: oldest));
+
+        expect(olderHistory, findsOneWidget);
+      });
+
+      testWidgets('not without results once all is fetched', (tester) async {
+        await _search(tester, [_indexPage([])], coverage: complete);
+
+        expect(find.text('No messages found'), findsOneWidget);
+        expect(olderHistory, findsNothing);
+      });
+
+      testWidgets('until the last of it arrives', (tester) async {
+        final changes =
+            StreamController<({String roomId, SearchIndexCoverage coverage})>();
+        addTearDown(changes.close);
+        await _search(
+          tester,
+          [
+            _indexPage(['\$hit']),
+          ],
+          coverage: SearchIndexCoverage(oldestIndexed: oldest),
+          coverageChanges: changes.stream,
+        );
+        expect(olderHistory, findsOneWidget);
+
+        changes.add((roomId: '!search:test', coverage: complete));
+        await tester.pumpAndSettle();
+
+        expect(olderHistory, findsNothing);
+      });
+    });
+
+    testWidgets('follows the changes of its own room only', (tester) async {
+      final changes =
+          StreamController<({String roomId, SearchIndexCoverage coverage})>();
+      addTearDown(changes.close);
+      await _search(
+        tester,
+        [
+          _indexPage(['\$hit']),
+        ],
+        coverage: SearchIndexCoverage(oldestIndexed: oldest),
+        coverageChanges: changes.stream,
+      );
+
+      changes.add((
+        roomId: '!other:test',
+        coverage: const SearchIndexCoverage(historyComplete: true),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text(stopped), findsOneWidget);
+
+      changes.add((
+        roomId: '!search:test',
+        coverage: SearchIndexCoverage(oldestIndexed: oldest, backfilling: true),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text(fetching), findsOneWidget);
+    });
   });
 }

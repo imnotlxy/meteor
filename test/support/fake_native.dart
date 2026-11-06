@@ -124,6 +124,10 @@ final Map<String, Object?> chatRoomResponses = {
     'membership': 'joined',
   },
   'room_unread_mentions': <String>[],
+  'search_index_coverage': (Map<String, Object?> args) => {
+    'historyComplete': false,
+    'backfilling': false,
+  },
   'room_details': (Map<String, Object?> args) => {
     'id': args['roomId'],
     'name': 'Room',

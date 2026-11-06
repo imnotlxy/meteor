@@ -192,7 +192,50 @@ pub(in crate::client) async fn routed_client_with_account_data(
 
 /// The request lines and bodies a test homeserver received.
 #[derive(Clone, Default)]
-pub(in crate::client) struct Requests(Arc<Mutex<Vec<RecordedRequest>>>);
+pub(in crate::client) struct Requests(
+    Arc<Mutex<Vec<RecordedRequest>>>,
+    Arc<Mutex<Vec<(String, HeldAnswers)>>>,
+);
+
+/// Answers kept from the client until a test releases them, which also shows
+/// whether the client hung up on them in the meantime.
+#[derive(Clone)]
+pub(in crate::client) struct HeldAnswers {
+    released: tokio::sync::watch::Sender<bool>,
+    hung_up: tokio::sync::watch::Sender<bool>,
+}
+
+impl HeldAnswers {
+    fn new() -> Self {
+        Self {
+            released: tokio::sync::watch::channel(false).0,
+            hung_up: tokio::sync::watch::channel(false).0,
+        }
+    }
+
+    pub(in crate::client) fn release(&self) {
+        self.released.send_replace(true);
+    }
+
+    pub(in crate::client) async fn until_hung_up(&self) {
+        let mut hung_up = self.hung_up.subscribe();
+        let seen = hung_up.wait_for(|hung_up| *hung_up).await.is_ok();
+        assert!(seen, "the held answers went away");
+    }
+
+    /// Returns whether the client is still there to get its answer.
+    async fn wait(&self, stream: &TcpStream) -> bool {
+        let mut released = self.released.subscribe();
+        let mut next_byte = [0];
+        tokio::select! {
+            _ = released.wait_for(|released| *released) => true,
+            _ = stream.peek(&mut next_byte) => {
+                self.hung_up.send_replace(true);
+                false
+            }
+        }
+    }
+}
 
 struct RecordedRequest {
     line: String,
@@ -200,6 +243,25 @@ struct RecordedRequest {
 }
 
 impl Requests {
+    /// Keeps back the answers to requests whose line contains `fragment`.
+    pub(in crate::client) fn hold(&self, fragment: &str) -> HeldAnswers {
+        let held = HeldAnswers::new();
+        self.1
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((fragment.to_owned(), held.clone()));
+        held
+    }
+
+    fn held(&self, line: &str) -> Option<HeldAnswers> {
+        self.1
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .find(|(fragment, _)| line.contains(fragment))
+            .map(|(_, held)| held.clone())
+    }
+
     /// Every request but the ones that set up and sync the session.
     pub(in crate::client) fn beyond_sync(&self) -> Vec<String> {
         self.0
@@ -346,6 +408,42 @@ pub(in crate::client) async fn routed_client_with_event_cache_store(
         timeline: Vec::new(),
         ephemeral: Vec::new(),
         messages: Arc::new(|| json!({})),
+        device_id: "DEVICE",
+        refresh_token: None,
+        requests: requests.clone(),
+        state_writes: StateWrites::Accept,
+        routes: Some(Arc::new(move |line: &str, _: Option<&str>| routes(line))),
+        event_cache_store: Some(event_cache_store),
+        room_account_data: Vec::new(),
+        account_data: Vec::new(),
+    })
+    .await;
+    (client, requests)
+}
+
+/// A client synced with `timeline` as the latest events of the encrypted
+/// [`ROOM_ID`], keeping its event cache in `event_cache_store`, whose
+/// homeserver lets `routes` answer what it does not handle itself, such as
+/// `/messages`.
+pub(in crate::client) async fn encrypted_room_client(
+    timeline: Vec<Value>,
+    event_cache_store: Arc<DynEventCacheStore>,
+    routes: impl Fn(&str) -> Option<Route> + Send + Sync + 'static,
+) -> (Client, Requests) {
+    let requests = Requests::default();
+    let client = start(Server {
+        room_id: ROOM_ID,
+        state: vec![json!({
+            "type": "m.room.encryption",
+            "state_key": "",
+            "sender": OWN_USER_ID,
+            "event_id": "$encryption",
+            "origin_server_ts": 1,
+            "content": { "algorithm": "m.megolm.v1.aes-sha2" },
+        })],
+        timeline,
+        ephemeral: Vec::new(),
+        messages: Arc::new(|| json!({ "chunk": [] })),
         device_id: "DEVICE",
         refresh_token: None,
         requests: requests.clone(),
@@ -893,6 +991,11 @@ async fn serve(
         let routed = routes
             .as_ref()
             .and_then(|routes| routes(&request_line, access_token.as_deref()));
+        if let Some(held) = requests.held(&request_line)
+            && !held.wait(&stream).await
+        {
+            return;
+        }
         let (status, body) = if let Some(route) = routed {
             tokio::time::sleep(route.delay).await;
             (route.status, route.body)

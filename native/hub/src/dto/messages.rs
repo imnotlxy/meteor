@@ -118,6 +118,18 @@ pub struct MessageSearchPage {
     pub searched_index: bool,
 }
 
+/// How much of an encrypted room's history its local index covers.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchIndexCoverageData {
+    /// When the oldest indexed message was sent, in Unix milliseconds.
+    pub oldest_indexed: Option<i64>,
+    /// Whether nothing older is left to fetch from the server.
+    pub history_complete: bool,
+    /// Whether older messages are being fetched right now.
+    pub backfilling: bool,
+}
+
 /// Narrows message search; empty lists and absent bounds match everything.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

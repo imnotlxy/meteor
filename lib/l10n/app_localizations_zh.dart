@@ -1314,6 +1314,16 @@ class AppLocalizationsZh extends AppLocalizations {
       'Only messages decrypted on this device are searched';
 
   @override
+  String messageSearchIndexBackfilling(String date) {
+    return 'Indexed back to $date, fetching older messages';
+  }
+
+  @override
+  String messageSearchIndexedBackTo(String date) {
+    return 'Indexed back to $date';
+  }
+
+  @override
   String get messageSearchOlderHistory => 'Search older history';
 
   @override
@@ -7150,6 +7160,16 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messageSearchIndexScope => '只搜索本设备已解密的消息';
+
+  @override
+  String messageSearchIndexBackfilling(String date) {
+    return '已索引到 $date，正在补全';
+  }
+
+  @override
+  String messageSearchIndexedBackTo(String date) {
+    return '已索引到 $date';
+  }
 
   @override
   String get messageSearchOlderHistory => '搜索更早的历史';

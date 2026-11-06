@@ -7,9 +7,9 @@ pub(crate) use super::runtime::posted_events_for_tests;
 use crate::client::{Session, while_current};
 use crate::dto::{
     KnockRequestsData, LoginResponse, OwnMembershipData, PinnedMessagesData,
-    RoomIdentityWarningsData, RoomKeyDownloadData, RoomSummaryData, SpaceRoomData,
-    SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData, UserIdentitiesChangedData,
-    UserPresenceData, VerificationStatusResponse,
+    RoomIdentityWarningsData, RoomKeyDownloadData, RoomSummaryData, SearchIndexCoverageData,
+    SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData,
+    UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
 };
 use crate::error::ErrorCode;
 use serde::Serialize;
@@ -93,6 +93,21 @@ pub fn account_switching(signed_out: bool) {
 
 pub fn sync_state(session: &Session, status: &SyncStatusData) {
     emit_for(session, "sync_state", status);
+}
+
+pub fn search_index_coverage(session: &Session, room_id: &str, coverage: &SearchIndexCoverageData) {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Payload<'a> {
+        room_id: &'a str,
+        #[serde(flatten)]
+        coverage: &'a SearchIndexCoverageData,
+    }
+    emit_for(
+        session,
+        "search_index_coverage",
+        &Payload { room_id, coverage },
+    );
 }
 
 pub fn room_list(session: &Session, rooms: &[RoomSummaryData]) {

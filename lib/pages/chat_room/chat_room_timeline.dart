@@ -128,6 +128,8 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
           roomId: widget.roomId,
           isRoomEncrypted: (roomId) async =>
               (await Hub.roomDetails(roomId)).isEncrypted,
+          loadIndexCoverage: Hub.searchIndexCoverage,
+          indexCoverageChanges: HubEvents.searchIndexCoverage,
           prepareResult: _prepareSearchResult,
           discardPreparedResult: _discardPreparedSearchFocus,
         ),

@@ -12,15 +12,20 @@
 //! reading the cache again.
 //!
 //! The cache tells which room changed, not what changed in it, and the index
-//! learns of changes from three places:
+//! learns of changes from four places:
 //! - After an update, the events in memory it did not look at yet. Whatever
 //!   sync or pagination brings in is there.
 //! - Once per session, the store from its newest chunk back to the newest
 //!   event it read last time, and all of it the first time or when that event
 //!   is not where it was: messages that reached the cache while nothing was
-//!   indexing, and history cached before the index existed.
+//!   indexing, and history cached before the index existed. A read that gets
+//!   interrupted goes on where it stopped.
 //! - Events that could not be decrypted when last seen, which are looked at
 //!   again on that same occasion if they left memory in the meantime.
+//! - The event cache's reports of what it decrypted later on, wherever those
+//!   events are by then.
+//!
+//! What the cache does not hold yet comes from the server, see [`backfill`].
 //!
 //! A search first runs the steps a room still has outstanding, so it never
 //! depends on how far indexing in the background has got. It can be cancelled
@@ -28,24 +33,38 @@
 //! and doing one again changes nothing.
 
 mod analyzer;
+mod backfill;
+#[cfg(test)]
+mod backfill_tests;
 mod index;
 #[cfg(test)]
 mod tests;
 
 pub(in crate::client) use analyzer::query_groups;
+pub(in crate::client) use backfill::foreground_work;
 pub(in crate::client) use index::{HitPosition, IndexHit};
 
+use crate::client::session::sync::subscribe_to_sync_states;
 use crate::client::session::{
     layout::AccountDir,
-    registry::{Session, SessionLocal},
+    registry::{self, Session, SessionLocal},
     tasks::SessionTasks,
 };
-use index::{IndexChange, IndexProgress, MessageIndex, ReadPosition};
+use crate::dto::{SearchIndexCoverageData, SyncState};
+use crate::error::{HubError, HubResult};
+use crate::ffi::events;
+use backfill::{run_backfill, sync_is_up};
+use futures_util::{Stream, StreamExt};
+use index::{IndexChange, IndexProgress, InterruptedRead, MessageIndex, ReadPosition};
 use matrix_sdk::{
     Client, Room,
     deserialized_responses::TimelineEvent,
-    event_cache::{EventCacheError, RoomEventCache},
+    event_cache::{
+        DecryptionRetryRequest, EventCacheError, RedecryptorReport, RoomEventCache,
+        RoomEventCacheGenericUpdate,
+    },
     linked_chunk::{ChunkContent, ChunkIdentifier, LinkedChunkId, RawChunk},
+    room::Messages,
     ruma::{
         EventId, OwnedEventId, OwnedRoomId, RoomId, UserId,
         events::{AnySyncTimelineEvent, relation::RelationType},
@@ -55,11 +74,15 @@ use matrix_sdk::{
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::Path,
     sync::Arc,
 };
-use tokio::sync::{Mutex, OnceCell, broadcast::error::RecvError};
+use tokio::sync::{
+    Mutex, Notify, OnceCell,
+    broadcast::{Receiver, error::RecvError},
+    watch,
+};
 
 use super::timeline::projection::search_result_to_chat_message;
 use matrix_sdk_base::event_cache::{
@@ -77,6 +100,7 @@ static ACCOUNT_INDEX: SessionLocal<Arc<OpenedIndex>> = SessionLocal::new(Default
 #[derive(Debug)]
 pub(in crate::client) enum IndexingError {
     Cache(EventCacheError),
+    Server(matrix_sdk::Error),
     Store(String),
     Index(tantivy::TantivyError),
     Worker(tokio::task::JoinError),
@@ -86,6 +110,7 @@ impl std::fmt::Display for IndexingError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Cache(error) => write!(formatter, "event cache: {error}"),
+            Self::Server(error) => write!(formatter, "server: {error}"),
             Self::Store(error) => write!(formatter, "event cache store: {error}"),
             Self::Index(error) => write!(formatter, "index: {error}"),
             Self::Worker(error) => write!(formatter, "index worker: {error}"),
@@ -130,6 +155,18 @@ pub(in crate::client) struct AccountSearchIndex {
     /// Held through a commit, which goes on when the search that asked for it
     /// is cancelled and must not overtake a newer batch.
     commit_turn: Arc<Mutex<()>>,
+    /// Tells the backfill that a room may have become worth working on.
+    backfill_wake: Notify,
+    /// The room the backfill is at, the one last searched in, and that one
+    /// again until the backfill took note of it. Plain locks, as none is held
+    /// across anything.
+    backfilling: parking_lot::Mutex<Option<OwnedRoomId>>,
+    searched: parking_lot::Mutex<Option<OwnedRoomId>>,
+    searched_anew: parking_lot::Mutex<Option<OwnedRoomId>>,
+    /// Counts how often the backfill stopped to wait, as what it does not do
+    /// leaves nothing else to wait for.
+    #[cfg(test)]
+    backfill_rests: watch::Sender<u64>,
 }
 
 struct IndexingState {
@@ -163,6 +200,12 @@ impl AccountSearchIndex {
                 rooms: HashMap::new(),
             }),
             commit_turn: Arc::default(),
+            backfill_wake: Notify::new(),
+            backfilling: parking_lot::Mutex::default(),
+            searched: parking_lot::Mutex::default(),
+            searched_anew: parking_lot::Mutex::default(),
+            #[cfg(test)]
+            backfill_rests: watch::channel(0).0,
         })
     }
 
@@ -196,7 +239,8 @@ impl AccountSearchIndex {
             .await?;
         // Oldest first, which is the order events happened in.
         unseen.reverse();
-        self.index_events(&mut state, room, cache, &unseen).await?;
+        let new = self.without_indexed_messages(room, &unseen).await?;
+        self.index_events(&mut state, room, cache, &new).await?;
         let seen_now = unseen
             .iter()
             .filter(|event| !event.kind.is_utd())
@@ -210,71 +254,157 @@ impl AccountSearchIndex {
         Ok(())
     }
 
+    /// `events` less the messages that are in the index already. Going through
+    /// history again, as resuming a backfill does, then costs one query per
+    /// batch. Whatever changes a message is an event of its own and stays.
+    async fn without_indexed_messages(
+        &self,
+        room: &Room,
+        events: &[TimelineEvent],
+    ) -> Result<Vec<TimelineEvent>, IndexingError> {
+        let is_message = |event: &TimelineEvent| {
+            !event.kind.is_utd()
+                && affected_message(event).is_some_and(|(_, kind)| kind == Affects::Message)
+        };
+        let message_ids: Vec<String> = events
+            .iter()
+            .filter(|event| is_message(event))
+            .filter_map(TimelineEvent::event_id)
+            .map(|id| id.to_string())
+            .collect();
+        let index = self.index.clone();
+        let room_id = room.room_id().to_string();
+        let indexed =
+            tokio::task::spawn_blocking(move || index.indexed_messages(&room_id, &message_ids))
+                .await??;
+        Ok(events
+            .iter()
+            .filter(|event| {
+                !is_message(event)
+                    || event
+                        .event_id()
+                        .is_none_or(|id| !indexed.contains(id.as_str()))
+            })
+            .cloned()
+            .collect())
+    }
+
     async fn read_store(&self, room: &Room, cache: &RoomEventCache) -> Result<(), IndexingError> {
         let room_id = room.room_id().to_owned();
-        let stop_at = {
+        let (stop_at, interrupted) = {
             let mut state = self.state.lock().await;
             if state.rooms.entry(room_id.clone()).or_default().read_store {
                 return Ok(());
             }
             self.index_undecrypted(&mut state, room, cache).await?;
-            state
-                .progress
-                .rooms
-                .get(room_id.as_str())
-                .and_then(|progress| progress.newest_read.clone())
+            let progress = state.progress.rooms.get(room_id.as_str());
+            // Reading only what is new would not show the gaps of a room this
+            // knows nothing about yet.
+            let knows_its_gaps = progress.is_some_and(|progress| {
+                progress.history_complete || !progress.history_walks.is_empty()
+            });
+            (
+                progress
+                    .filter(|_| knows_its_gaps)
+                    .and_then(|progress| progress.newest_read.clone()),
+                progress.and_then(|progress| progress.interrupted_read.clone()),
+            )
         };
 
         let mut chunk = last_chunk(room).await?;
         let mut newest = None;
+        let mut read_it_all = true;
         while let Some(current) = chunk {
             let identifier = current.identifier;
             let mut read_before = false;
-            if let ChunkContent::Items(events) = current.content {
-                newest = newest.or_else(|| newest_position(identifier, &events));
-                read_before = stop_at
-                    .as_ref()
-                    .is_some_and(|position| is_at(position, identifier, &events));
-                let mut state = self.state.lock().await;
-                self.index_events(&mut state, room, cache, &events).await?;
+            let mut joins_interrupted_read = false;
+            let mut finished = None;
+            match current.content {
+                ChunkContent::Items(events) => {
+                    newest = newest.or_else(|| newest_position(identifier, &events));
+                    finished = newest_position(identifier, &events);
+                    read_before = stop_at
+                        .as_ref()
+                        .is_some_and(|position| is_at(position, identifier, &events));
+                    joins_interrupted_read = interrupted
+                        .as_ref()
+                        .is_some_and(|read| is_at(&read.newest, identifier, &events));
+                    let mut state = self.state.lock().await;
+                    self.index_events(&mut state, room, cache, &events).await?;
+                }
+                ChunkContent::Gap(gap) => {
+                    let mut state = self.state.lock().await;
+                    let progress = state.progress.rooms.entry(room_id.to_string()).or_default();
+                    progress.add_gap(gap.token);
+                }
             }
             if read_before {
+                read_it_all = false;
                 break;
             }
-            chunk = previous_chunk(room, identifier).await?;
+            let mut resumed_at = None;
+            if joins_interrupted_read && let Some(read) = &interrupted {
+                resumed_at = chunk_of(room, &read.reached).await?;
+            }
+            finished = resumed_at
+                .and(interrupted.as_ref().map(|read| read.reached.clone()))
+                .or(finished);
+            let before = resumed_at.unwrap_or(identifier);
+            if let (Some(newest), Some(reached)) = (newest.clone(), finished) {
+                let mut state = self.state.lock().await;
+                state
+                    .progress
+                    .rooms
+                    .entry(room_id.to_string())
+                    .or_default()
+                    .interrupted_read = Some(InterruptedRead { newest, reached });
+                self.save_progress(&state).await?;
+            }
+            chunk = previous_chunk(room, before).await?;
         }
 
         let mut state = self.state.lock().await;
         state.rooms.entry(room_id.clone()).or_default().read_store = true;
-        state
-            .progress
-            .rooms
-            .entry(room_id.to_string())
-            .or_default()
-            .newest_read = newest;
-        self.save_progress(&state).await
+        let progress = state.progress.rooms.entry(room_id.to_string()).or_default();
+        // As for the event cache, events with no gap below them start the room.
+        let reached_the_start = read_it_all && newest.is_some();
+        progress.newest_read = newest;
+        progress.interrupted_read = None;
+        progress.history_complete =
+            progress.history_walks.is_empty() && (progress.history_complete || reached_the_start);
+        let has_walks = !progress.history_walks.is_empty();
+        self.save_progress(&state).await?;
+        if has_walks {
+            self.backfill_wake.notify_one();
+        }
+        Ok(())
     }
 
     /// Events can be decrypted outside memory, where nothing reports them.
+    /// Returns the sessions of those that still cannot be.
     async fn index_undecrypted(
         &self,
         state: &mut IndexingState,
         room: &Room,
         cache: &RoomEventCache,
-    ) -> Result<(), IndexingError> {
+    ) -> Result<BTreeSet<String>, IndexingError> {
         let Some(progress) = state.progress.rooms.get_mut(room.room_id().as_str()) else {
-            return Ok(());
+            return Ok(BTreeSet::new());
         };
         let undecrypted = progress.undecrypted.clone();
         let mut events = Vec::with_capacity(undecrypted.len());
         let mut settled = HashSet::new();
+        let mut missing_sessions = BTreeSet::new();
         for id in undecrypted {
             let found = match EventId::parse(&id) {
                 Ok(event_id) => cache.find_event(&event_id).await?,
                 Err(_) => None,
             };
-            if found.as_ref().is_none_or(|event| !event.kind.is_utd()) {
-                settled.insert(id);
+            match &found {
+                Some(event) if event.kind.is_utd() => missing_sessions.extend(session_of(event)),
+                _ => {
+                    settled.insert(id);
+                }
             }
             events.extend(found);
         }
@@ -282,7 +412,55 @@ impl AccountSearchIndex {
         if let Some(progress) = state.progress.rooms.get_mut(room.room_id().as_str()) {
             progress.undecrypted.retain(|id| !settled.contains(id));
         }
-        Ok(())
+        Ok(missing_sessions)
+    }
+
+    /// Takes in events the event cache reports having decrypted, which are not
+    /// necessarily in memory.
+    async fn index_decrypted(
+        &self,
+        room: &Room,
+        event_ids: &BTreeSet<OwnedEventId>,
+    ) -> Result<(), IndexingError> {
+        let (cache, _drop_handles) = room.event_cache().await?;
+        let mut events = Vec::with_capacity(event_ids.len());
+        for event_id in event_ids {
+            events.extend(cache.find_event(event_id).await?);
+        }
+        let mut state = self.state.lock().await;
+        self.index_events(&mut state, room, &cache, &events).await?;
+        self.save_progress(&state).await
+    }
+
+    /// For when reports may have been missed or a key backup has appeared:
+    /// looks at every event still waiting for its keys and asks the event
+    /// cache to try those again, which reports what it manages to decrypt.
+    async fn retry_undecrypted(&self, client: &Client) -> Result<(), IndexingError> {
+        let mut state = self.state.lock().await;
+        let waiting: Vec<OwnedRoomId> = state
+            .progress
+            .rooms
+            .iter()
+            .filter(|(_, progress)| !progress.undecrypted.is_empty())
+            .filter_map(|(room_id, _)| RoomId::parse(room_id).ok())
+            .collect();
+        for room_id in waiting {
+            let Some(room) = client.get_room(&room_id) else {
+                continue;
+            };
+            let (cache, _drop_handles) = room.event_cache().await?;
+            let utd_session_ids = self.index_undecrypted(&mut state, &room, &cache).await?;
+            if !utd_session_ids.is_empty() {
+                client
+                    .event_cache()
+                    .request_decryption(DecryptionRetryRequest {
+                        room_id,
+                        utd_session_ids,
+                        refresh_info_session_ids: BTreeSet::new(),
+                    });
+            }
+        }
+        self.save_progress(&state).await
     }
 
     async fn index_events(
@@ -295,11 +473,13 @@ impl AccountSearchIndex {
         let own_user_id = room.own_user_id();
         let mut changes = Vec::new();
         let mut undecrypted = Vec::new();
+        let mut decrypted = Vec::new();
         for event in events {
             if event.kind.is_utd() {
                 undecrypted.extend(event.event_id().map(|id| id.to_string()));
                 continue;
             }
+            decrypted.extend(event.event_id());
             let Some((message_id, kind)) = affected_message(event) else {
                 continue;
             };
@@ -319,20 +499,35 @@ impl AccountSearchIndex {
             }
         }
         if !undecrypted.is_empty() {
-            let progress = state
+            state
                 .progress
                 .rooms
                 .entry(room.room_id().to_string())
-                .or_default();
-            for event_id in undecrypted {
-                if !progress.undecrypted.contains(&event_id) {
-                    progress.undecrypted.push(event_id);
-                }
+                .or_default()
+                .undecrypted
+                .extend(undecrypted);
+        }
+        let oldest = changes.iter().filter_map(IndexChange::timestamp).min();
+        if !changes.is_empty() {
+            self.commit(changes).await?;
+        }
+        if let Some(progress) = state.progress.rooms.get_mut(room.room_id().as_str()) {
+            for event_id in decrypted {
+                progress.undecrypted.remove(event_id.as_str());
             }
+            progress.oldest_indexed = progress.oldest_indexed.into_iter().chain(oldest).min();
+        } else if oldest.is_some() {
+            state
+                .progress
+                .rooms
+                .entry(room.room_id().to_string())
+                .or_default()
+                .oldest_indexed = oldest;
         }
-        if changes.is_empty() {
-            return Ok(());
-        }
+        Ok(())
+    }
+
+    async fn commit(&self, changes: Vec<IndexChange>) -> Result<(), IndexingError> {
         let turn = self.commit_turn.clone().lock_owned().await;
         let index = self.index.clone();
         tokio::task::spawn_blocking(move || {
@@ -368,6 +563,78 @@ impl AccountSearchIndex {
     async fn forget_store_reads(&self) {
         for room in self.state.lock().await.rooms.values_mut() {
             room.read_store = false;
+        }
+    }
+
+    /// The token of the next page of `room_id`: `Some(None)` for its latest
+    /// messages, and `None` if it has all of its history.
+    async fn next_history_page(&self, room_id: &RoomId) -> Option<Option<String>> {
+        let state = self.state.lock().await;
+        let progress = state.progress.rooms.get(room_id.as_str());
+        if progress.is_some_and(|progress| progress.history_complete) {
+            return None;
+        }
+        Some(
+            progress
+                .and_then(|progress| progress.history_walks.first().map(|walk| walk.from.clone())),
+        )
+    }
+
+    /// Indexes a page fetched `from` a token, the event cache having stored it
+    /// on the way, and moves the room's walk along.
+    async fn take_history_page(
+        &self,
+        room: &Room,
+        from: Option<String>,
+        page: Messages,
+    ) -> Result<(), IndexingError> {
+        let (cache, _drop_handles) = room.event_cache().await?;
+        let events: Vec<TimelineEvent> = page.chunk.into_iter().rev().collect();
+        let joins_the_store = from.is_some() && has_stored_position(room, &events).await?;
+        let new = self.without_indexed_messages(room, &events).await?;
+        let next = page.end.filter(|end| Some(end) != from.as_ref());
+
+        let mut state = self.state.lock().await;
+        self.index_events(&mut state, room, &cache, &new).await?;
+        let progress = state
+            .progress
+            .rooms
+            .entry(room.room_id().to_string())
+            .or_default();
+        match next {
+            None => progress.reached_the_start(),
+            Some(_) if joins_the_store => {
+                progress.finish_walk();
+                // Paginating a timeline moves gaps, so there may be one below
+                // these events that no read has seen.
+                progress.newest_read = None;
+                state
+                    .rooms
+                    .entry(room.room_id().to_owned())
+                    .or_default()
+                    .read_store = false;
+            }
+            Some(next) => progress.continue_walk(next),
+        }
+        self.save_progress(&state).await
+    }
+
+    /// Makes `room` the backfill's next one, and tries it again if it failed:
+    /// the user is looking for something in its history right now.
+    pub(in crate::client) fn prefer_for_backfill(&self, room_id: &RoomId) {
+        *self.searched.lock() = Some(room_id.to_owned());
+        *self.searched_anew.lock() = Some(room_id.to_owned());
+        self.backfill_wake.notify_one();
+    }
+
+    /// How much of the history of `room_id` a search goes through.
+    async fn coverage(&self, room_id: &RoomId) -> SearchIndexCoverageData {
+        let state = self.state.lock().await;
+        let progress = state.progress.rooms.get(room_id.as_str());
+        SearchIndexCoverageData {
+            oldest_indexed: progress.and_then(|progress| progress.oldest_indexed),
+            history_complete: progress.is_some_and(|progress| progress.history_complete),
+            backfilling: self.backfilling.lock().as_deref() == Some(room_id),
         }
     }
 
@@ -438,6 +705,44 @@ fn is_at(position: &ReadPosition, chunk: ChunkIdentifier, events: &[TimelineEven
         && events
             .iter()
             .any(|event| event.event_id().is_some_and(|id| id == position.event_id))
+}
+
+/// The chunk `position` names if `position` still holds, which only the event
+/// can tell, see [`ReadPosition`].
+/// Whether any of `events` has its place in the order of the store, unlike the
+/// ones that were only stored on their way through a page.
+async fn has_stored_position(room: &Room, events: &[TimelineEvent]) -> Result<bool, IndexingError> {
+    let event_ids = events.iter().filter_map(TimelineEvent::event_id).collect();
+    let positioned = locked_store(room)
+        .await?
+        .filter_duplicated_events(LinkedChunkId::Room(room.room_id()), event_ids)
+        .await
+        .map_err(store_error)?;
+    Ok(!positioned.is_empty())
+}
+
+async fn chunk_of(
+    room: &Room,
+    position: &ReadPosition,
+) -> Result<Option<ChunkIdentifier>, IndexingError> {
+    let Ok(event_id) = EventId::parse(&position.event_id) else {
+        return Ok(None);
+    };
+    let found = locked_store(room)
+        .await?
+        .filter_duplicated_events(LinkedChunkId::Room(room.room_id()), vec![event_id])
+        .await
+        .map_err(store_error)?;
+    Ok(found
+        .first()
+        .map(|(_, at)| at.chunk_identifier())
+        .filter(|chunk| chunk.index() == position.chunk))
+}
+
+/// The megolm session `event` was encrypted with.
+fn session_of(event: &TimelineEvent) -> Option<String> {
+    let content = event.raw().get_field::<Value>("content").ok()??;
+    Some(content.get("session_id")?.as_str()?.to_owned())
 }
 
 fn store_error(error: impl std::fmt::Display) -> IndexingError {
@@ -608,35 +913,112 @@ pub(in crate::client) async fn close_account_index(session: &Session) {
     }
 }
 
+/// How much of the history of `room_id` searching it goes through, for the
+/// search page.
+pub async fn search_index_coverage(room_id: &str) -> HubResult<SearchIndexCoverageData> {
+    let room_id = RoomId::parse(room_id)
+        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
+    Ok(match account_index(&registry::running()).await {
+        Some(index) => index.coverage(&room_id).await,
+        None => SearchIndexCoverageData::default(),
+    })
+}
+
 /// Keeps the index of the encrypted rooms up to date for as long as `tasks`
-/// run.
+/// run, and fills it with their history from the server.
 pub(in crate::client) fn spawn_search_indexer(
     client: Arc<Client>,
     session: Arc<Session>,
     tasks: &SessionTasks,
 ) {
-    let mut updates = client.event_cache().subscribe_to_room_generic_updates();
+    let updates = client.event_cache().subscribe_to_room_generic_updates();
+    let sync_states = subscribe_to_sync_states(&session);
+    let foreground = backfill::subscribe_to_foreground_work(&session);
+    let backfill_tasks = tasks.clone();
     tasks.spawn(async move {
         let Some(index) = account_index(&session).await else {
             return;
         };
+        let announced = session.clone();
+        backfill_tasks.spawn({
+            let client = client.clone();
+            let index = index.clone();
+            let sync_states = sync_states.clone();
+            async move {
+                let announce = move |room_id: &RoomId, coverage: &SearchIndexCoverageData| {
+                    events::search_index_coverage(&announced, room_id.as_str(), coverage);
+                };
+                run_backfill(&client, &index, sync_states, foreground, announce).await;
+            }
+        });
         drop(session);
-        catch_up_encrypted_rooms(&client, &index).await;
-        loop {
-            match updates.recv().await {
+        let reports = client.event_cache().subscribe_to_decryption_reports();
+        follow_event_cache(&client, &index, updates, reports, sync_states).await;
+    });
+}
+
+/// Indexes what the event cache reports for as long as it does.
+async fn follow_event_cache<MissedReports>(
+    client: &Client,
+    index: &AccountSearchIndex,
+    mut updates: Receiver<RoomEventCacheGenericUpdate>,
+    reports: impl Stream<Item = Result<RedecryptorReport, MissedReports>>,
+    mut sync_states: watch::Receiver<SyncState>,
+) {
+    let mut reports = std::pin::pin!(reports);
+    catch_up_encrypted_rooms(client, index).await;
+    loop {
+        tokio::select! {
+            update = updates.recv() => match update {
                 Ok(update) => {
                     if let Some(room) = client.get_room(&update.room_id) {
-                        catch_up_if_encrypted(&room, &index).await;
+                        catch_up_if_encrypted(&room, index).await;
                     }
                 }
                 Err(RecvError::Lagged(_)) => {
                     index.forget_store_reads().await;
-                    catch_up_encrypted_rooms(&client, &index).await;
+                    catch_up_encrypted_rooms(client, index).await;
                 }
                 Err(RecvError::Closed) => break,
+            },
+            report = reports.next() => match report {
+                Some(report) => on_decryption_report(client, index, report).await,
+                None => break,
+            },
+            changed = sync_states.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                // Catching up after a time offline leaves history out of the
+                // cache, which only the store shows.
+                if sync_is_up(&mut sync_states) {
+                    index.forget_store_reads().await;
+                    catch_up_encrypted_rooms(client, index).await;
+                }
             }
         }
-    });
+    }
+}
+
+async fn on_decryption_report<MissedReports>(
+    client: &Client,
+    index: &AccountSearchIndex,
+    report: Result<RedecryptorReport, MissedReports>,
+) {
+    let indexed = match report {
+        Ok(RedecryptorReport::ResolvedUtds { room_id, events }) => {
+            match client.get_room(&room_id) {
+                Some(room) => index.index_decrypted(&room, &events).await,
+                None => Ok(()),
+            }
+        }
+        Ok(RedecryptorReport::Lagging | RedecryptorReport::BackupAvailable) | Err(_) => {
+            index.retry_undecrypted(client).await
+        }
+    };
+    if let Err(error) = indexed {
+        eprintln!("meteor: indexing decrypted messages failed: {error}");
+    }
 }
 
 async fn catch_up_encrypted_rooms(client: &Client, index: &AccountSearchIndex) {

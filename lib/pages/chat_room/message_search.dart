@@ -50,6 +50,12 @@ class RoomMessageSearchPage extends StatefulWidget {
   /// rooms.
   final Future<bool> Function(String roomId)? isRoomEncrypted;
 
+  /// What the index of an encrypted room covers so far, and how that changes
+  /// while its history is being fetched.
+  final Future<SearchIndexCoverage> Function(String roomId)? loadIndexCoverage;
+  final Stream<({String roomId, SearchIndexCoverage coverage})>?
+  indexCoverageChanges;
+
   /// Makes sure a chosen result can still be shown before the page closes
   /// with it. A result that cannot is marked as unavailable right in the
   /// list, where the user is looking, and the page stays open.
@@ -66,6 +72,8 @@ class RoomMessageSearchPage extends StatefulWidget {
     this.cancelSearch = Hub.cancelMessageSearch,
     this.loadMembers = _loadRoomMembers,
     this.isRoomEncrypted,
+    this.loadIndexCoverage,
+    this.indexCoverageChanges,
     this.prepareResult,
     this.discardPreparedResult,
   });
@@ -142,6 +150,8 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   /// failed page would otherwise be requested again right away.
   final HistoryPaginationBackoff _loadMoreBackoff = HistoryPaginationBackoff();
   late final StreamSubscription<SyncStatus> _syncRecovery;
+  StreamSubscription<void>? _indexCoverageChanges;
+  SearchIndexCoverage? _indexCoverage;
   int _searchBackwardsLimit = 500;
   int _nextRequestId = 1;
   int? _activeRequestId;
@@ -157,6 +167,24 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     _scrollController.addListener(_loadMoreIfNearBottom);
     _syncRecovery = resetBackoffsOnSyncRecovery([_loadMoreBackoff]);
     unawaited(_expectIndexInEncryptedRoom());
+    _indexCoverageChanges = widget.indexCoverageChanges?.listen((change) {
+      if (change.roomId == widget.roomId) {
+        setState(() => _indexCoverage = change.coverage);
+      }
+    });
+    unawaited(_loadIndexCoverage());
+  }
+
+  Future<void> _loadIndexCoverage() async {
+    final SearchIndexCoverage? coverage;
+    try {
+      coverage = await widget.loadIndexCoverage?.call(widget.roomId);
+    } on HubException {
+      return;
+    }
+    if (mounted && coverage != null) {
+      setState(() => _indexCoverage ??= coverage);
+    }
   }
 
   Future<void> _expectIndexInEncryptedRoom() async {
@@ -175,6 +203,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   void dispose() {
     _debounce?.cancel();
     unawaited(_syncRecovery.cancel());
+    unawaited(_indexCoverageChanges?.cancel());
     _highlightReveal.dispose();
     _cancelInFlightSearch();
     _scrollController.removeListener(_loadMoreIfNearBottom);
@@ -568,7 +597,8 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
             onFilterChanged: _setFilter,
             loadMembers: widget.loadMembers,
           ),
-          if (_searchedIndex && _hasCriteria) const _IndexScopeNote(),
+          if (_searchedIndex && _hasCriteria)
+            _IndexScopeNote(coverage: _indexCoverage),
           Expanded(
             child: _SearchBody(
               roomId: widget.roomId,
@@ -581,6 +611,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
               reachedStart: _reachedStart,
               searchedOnServer: _searchedOnServer,
               searchedIndex: _searchedIndex,
+              indexMissesHistory: _indexCoverage?.historyComplete != true,
               hasMoreOnServer: _serverNextBatch != null,
               serverSearchUnavailable: _serverSearchUnavailable,
               onSearchOnDevice: _searchOnDevice,
@@ -646,6 +677,7 @@ class _SearchBody extends StatelessWidget {
   final bool reachedStart;
   final bool searchedOnServer;
   final bool searchedIndex;
+  final bool indexMissesHistory;
   final bool hasMoreOnServer;
   final bool serverSearchUnavailable;
   final VoidCallback onSearchOnDevice;
@@ -669,6 +701,7 @@ class _SearchBody extends StatelessWidget {
     required this.reachedStart,
     required this.searchedOnServer,
     required this.searchedIndex,
+    required this.indexMissesHistory,
     required this.hasMoreOnServer,
     required this.serverSearchUnavailable,
     required this.onSearchOnDevice,
@@ -708,7 +741,8 @@ class _SearchBody extends StatelessWidget {
     if (results.isEmpty) {
       return _NoSearchResultsState(
         searchedIndex: searchedIndex,
-        onSearchOnDevice: searchedOnServer || searchedIndex
+        onSearchOnDevice:
+            searchedOnServer || (searchedIndex && indexMissesHistory)
             ? onSearchOnDevice
             : null,
       );
@@ -729,7 +763,9 @@ class _SearchBody extends StatelessWidget {
             hasMoreOnServer: hasMoreOnServer,
             onSearchFurther: onSearchFurther,
             onSearchOnDevice: onSearchInstead,
-            onSearchOlderHistory: searchedIndex ? onSearchOnDevice : null,
+            onSearchOlderHistory: searchedIndex && indexMissesHistory
+                ? onSearchOnDevice
+                : null,
           );
         }
 
@@ -779,9 +815,24 @@ class _InitialSearchState extends StatelessWidget {
   }
 }
 
-/// Says what the index of an encrypted room can answer from.
+/// Says what the index of an encrypted room can answer from, which is less
+/// than the room's history until all of that has been fetched.
 class _IndexScopeNote extends StatelessWidget {
-  const _IndexScopeNote();
+  final SearchIndexCoverage? coverage;
+
+  const _IndexScopeNote({required this.coverage});
+
+  String _text(AppLocalizations l10n) {
+    final coverage = this.coverage;
+    final oldestIndexed = coverage?.oldestIndexed;
+    if (coverage == null || coverage.historyComplete || oldestIndexed == null) {
+      return l10n.messageSearchIndexScope;
+    }
+    final date = DateFormat.yMMMd(l10n.localeName).format(oldestIndexed);
+    return coverage.backfilling
+        ? l10n.messageSearchIndexBackfilling(date)
+        : l10n.messageSearchIndexedBackTo(date);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -793,7 +844,7 @@ class _IndexScopeNote extends StatelessWidget {
           child: Align(
             alignment: AlignmentDirectional.centerStart,
             child: Text(
-              context.l10n.messageSearchIndexScope,
+              _text(context.l10n),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),

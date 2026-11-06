@@ -59,6 +59,8 @@ static SYNC_RETRY_NOW: SessionLocal<Notify> = SessionLocal::new(Notify::new);
 /// Bumped whenever sync is up to date again after failing.
 static SYNC_RECOVERIES: SessionLocal<watch::Sender<u64>> =
     SessionLocal::new(|| watch::channel(0).0);
+static SYNC_STATES: SessionLocal<watch::Sender<SyncState>> =
+    SessionLocal::new(|| watch::channel(SyncState::Updating).0);
 const MAX_OPENED_ROOMS: usize = 5;
 
 /// Everything that runs for the current session: its tasks, among them the
@@ -128,6 +130,11 @@ fn set_sync_status(status: SyncStatusData) {
     }
     *current = status.clone();
     drop(current);
+    SYNC_STATES.current().send_if_modified(|state| {
+        let changed = *state != status.state;
+        *state = status.state;
+        changed
+    });
     if status.state == SyncState::Connecting {
         crate::client::rooms::typing::clear_typing_users();
     }
@@ -156,11 +163,22 @@ pub(in crate::client) fn subscribe_to_sync_recoveries() -> watch::Receiver<u64> 
     SYNC_RECOVERIES.current().subscribe()
 }
 
+/// Follows the state of sync in `session`, which tells whether it is worth
+/// asking the server for anything that can wait.
+pub(in crate::client) fn subscribe_to_sync_states(session: &Session) -> watch::Receiver<SyncState> {
+    SYNC_STATES.of(session).subscribe()
+}
+
 #[cfg(test)]
 pub(in crate::client) fn announce_sync_recovery_for_tests() {
     SYNC_RECOVERIES
         .current()
         .send_modify(|recoveries| *recoveries += 1);
+}
+
+#[cfg(test)]
+pub(in crate::client) fn set_sync_state_for_tests(state: SyncState) {
+    SYNC_STATES.current().send_replace(state);
 }
 
 /// Leaves offline mode or skips a pending restart delay and syncs right away.

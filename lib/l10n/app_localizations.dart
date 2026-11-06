@@ -2139,6 +2139,18 @@ abstract class AppLocalizations {
   /// **'Only messages decrypted on this device are searched'**
   String get messageSearchIndexScope;
 
+  /// Under the search bar of an encrypted room while older messages are being fetched for the local index; date is an already formatted date.
+  ///
+  /// In en, this message translates to:
+  /// **'Indexed back to {date}, fetching older messages'**
+  String messageSearchIndexBackfilling(String date);
+
+  /// Under the search bar of an encrypted room whose older messages are not all in the local index yet and are not being fetched right now, e.g. offline; date is an already formatted date.
+  ///
+  /// In en, this message translates to:
+  /// **'Indexed back to {date}'**
+  String messageSearchIndexedBackTo(String date);
+
   /// No description provided for @messageSearchOlderHistory.
   ///
   /// In en, this message translates to:

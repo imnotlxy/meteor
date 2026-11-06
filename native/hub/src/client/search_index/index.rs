@@ -4,12 +4,16 @@
 use super::analyzer::MessageTokenizer;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, ops::Bound, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    ops::Bound,
+    path::Path,
+};
 use tantivy::{
     DocAddress, Index, IndexReader, IndexWriter, Order, ReloadPolicy, TantivyDocument, Term,
     collector::TopDocs,
     directory::{Directory, MmapDirectory},
-    query::{BooleanQuery, Occur, PhraseQuery, Query, RangeQuery, TermQuery},
+    query::{BooleanQuery, Occur, PhraseQuery, Query, RangeQuery, TermQuery, TermSetQuery},
     schema::{
         FAST, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing,
         TextOptions, Value,
@@ -41,7 +45,77 @@ pub(super) struct RoomProgress {
     pub(super) newest_read: Option<ReadPosition>,
     /// Events seen encrypted, to look at again once their keys may have come.
     #[serde(default)]
-    pub(super) undecrypted: Vec<String>,
+    pub(super) undecrypted: BTreeSet<String>,
+    /// A read of the store that did not get to its end.
+    #[serde(default)]
+    pub(super) interrupted_read: Option<InterruptedRead>,
+    /// When the oldest message that went into the index was sent.
+    #[serde(default)]
+    pub(super) oldest_indexed: Option<i64>,
+    /// Whether the room's history is here from its very start, so that the
+    /// server has nothing older to fetch.
+    #[serde(default)]
+    pub(super) history_complete: bool,
+    /// The gaps in the event cache's store that are still to be filled in from
+    /// the server, in the order they get their turn.
+    #[serde(default)]
+    pub(super) history_walks: Vec<HistoryWalk>,
+    /// The gaps that are done, which stay in the store until pagination gets
+    /// there.
+    #[serde(default)]
+    pub(super) walked_gaps: BTreeSet<String>,
+}
+
+impl RoomProgress {
+    pub(super) fn add_gap(&mut self, gap: String) {
+        let known = self.walked_gaps.contains(&gap)
+            || self.history_walks.iter().any(|walk| walk.gap == gap);
+        if !known {
+            self.history_walks.push(HistoryWalk {
+                from: gap.clone(),
+                gap,
+            });
+        }
+    }
+
+    pub(super) fn finish_walk(&mut self) {
+        if !self.history_walks.is_empty() {
+            let walk = self.history_walks.remove(0);
+            self.walked_gaps.insert(walk.gap);
+        }
+    }
+
+    pub(super) fn reached_the_start(&mut self) {
+        let walks = std::mem::take(&mut self.history_walks);
+        self.walked_gaps
+            .extend(walks.into_iter().map(|walk| walk.gap));
+        self.history_complete = true;
+    }
+
+    /// Without a walk, the page was the first of a room with no gaps yet.
+    pub(super) fn continue_walk(&mut self, from: String) {
+        match self.history_walks.first_mut() {
+            Some(walk) => walk.from = from,
+            None => self.add_gap(from),
+        }
+    }
+}
+
+/// How far the history below a gap has been fetched.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub(super) struct HistoryWalk {
+    /// The token of the gap, which tells it from the others.
+    pub(super) gap: String,
+    /// The token of the next page.
+    pub(super) from: String,
+}
+
+/// Lets the next read of the store skip what this one read: from `newest`,
+/// where it began, down to `reached`, the last chunk it finished.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub(super) struct InterruptedRead {
+    pub(super) newest: ReadPosition,
+    pub(super) reached: ReadPosition,
 }
 
 /// An event and the chunk it was in. Chunk numbers start over when the cache
@@ -69,6 +143,16 @@ pub(super) enum IndexChange {
         event_id: String,
         room_id: String,
     },
+}
+
+impl IndexChange {
+    /// When the message this writes was sent.
+    pub(super) fn timestamp(&self) -> Option<i64> {
+        match self {
+            Self::Upsert { timestamp, .. } => Some(*timestamp),
+            Self::Remove { .. } => None,
+        }
+    }
 }
 
 /// One result, in the order of the search.
@@ -253,6 +337,39 @@ impl MessageIndex {
             .get_first(self.fields.event_id)
             .and_then(|value| value.as_str())
             .map(str::to_owned))
+    }
+
+    /// Those of `event_ids` that are in the index as messages of the room.
+    pub(super) fn indexed_messages(
+        &self,
+        room_id: &str,
+        event_ids: &[String],
+    ) -> tantivy::Result<HashSet<String>> {
+        if event_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let terms = event_ids.iter().map(|id| self.event_term(id));
+        let query = BooleanQuery::new(vec![
+            (Occur::Must, self.room_query(room_id)),
+            (Occur::Must, Box::new(TermSetQuery::new(terms))),
+        ]);
+        let searcher = self.reader.searcher();
+        let found: Vec<(Option<i64>, DocAddress)> = searcher.search(
+            &query,
+            &TopDocs::with_limit(event_ids.len())
+                .order_by_fast_field::<i64>(TIMESTAMP_FIELD, Order::Desc),
+        )?;
+        found
+            .into_iter()
+            .map(|(_, address)| {
+                let document: TantivyDocument = searcher.doc(address)?;
+                Ok(document
+                    .get_first(self.fields.event_id)
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned))
+            })
+            .filter_map(Result::transpose)
+            .collect()
     }
 
     /// The newest `limit` messages of the room that have all of `groups`,

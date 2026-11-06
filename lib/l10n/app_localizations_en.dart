@@ -1314,6 +1314,16 @@ class AppLocalizationsEn extends AppLocalizations {
       'Only messages decrypted on this device are searched';
 
   @override
+  String messageSearchIndexBackfilling(String date) {
+    return 'Indexed back to $date, fetching older messages';
+  }
+
+  @override
+  String messageSearchIndexedBackTo(String date) {
+    return 'Indexed back to $date';
+  }
+
+  @override
   String get messageSearchOlderHistory => 'Search older history';
 
   @override

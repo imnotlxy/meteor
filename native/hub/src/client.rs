@@ -18,6 +18,8 @@ pub(crate) use session::lifecycle::{MAIN_SESSION_TESTS, replace_client_for_tests
 #[cfg(test)]
 pub(crate) use testing::homeserver::{FOCUSED_EVENT_ID, FOCUSED_ROOM_ID, focused_room_client};
 
+pub use search_index::search_index_coverage;
+
 pub use account::devices::{delete_device, list_devices, rename_device};
 pub use account::emoji_preferences::{recent_emoji, record_recent_emoji};
 pub use account::presence::{set_own_presence, user_presence, user_presences};

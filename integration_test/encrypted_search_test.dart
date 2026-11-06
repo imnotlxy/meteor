@@ -83,7 +83,11 @@ void main() {
     await app.shot('results-wide');
 
     await app.enterText(searchField, 'nothing like this');
-    await app.waitFor(_onSearchPage(find.text('Search older history')));
+    await app.waitFor(_onSearchPage(find.text('No messages found')));
+    await app.waitUntil(
+      'all of the history to be on the device',
+      () => !_onSearchPage(find.text('Search older history')).tryEvaluate(),
+    );
     await app.shot('no-results-wide');
 
     await app.resize(_phoneSize);

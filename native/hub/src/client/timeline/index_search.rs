@@ -64,6 +64,7 @@ pub(super) async fn search_on_index(
             eprintln!("meteor: indexing before a search failed: {error}");
             return Ok(None);
         }
+        index.prefer_for_backfill(room.room_id());
         let own_user_id = client
             .user_id()
             .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "Not logged in"))?

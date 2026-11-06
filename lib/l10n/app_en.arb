@@ -1001,6 +1001,24 @@
   "messageSearchServerNoResultsHint": "The server found no messages. Some servers cannot search Chinese, Japanese or Korean text.",
   "messageSearchOnDevice": "Search on this device",
   "messageSearchIndexScope": "Only messages decrypted on this device are searched",
+  "messageSearchIndexBackfilling": "Indexed back to {date}, fetching older messages",
+  "@messageSearchIndexBackfilling": {
+    "description": "Under the search bar of an encrypted room while older messages are being fetched for the local index; date is an already formatted date.",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "messageSearchIndexedBackTo": "Indexed back to {date}",
+  "@messageSearchIndexedBackTo": {
+    "description": "Under the search bar of an encrypted room whose older messages are not all in the local index yet and are not being fetched right now, e.g. offline; date is an already formatted date.",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
   "messageSearchOlderHistory": "Search older history",
   "messageSearchContinue": "Continue searching",
   "messageSearchNothingYet": "Nothing found yet. The server has older messages left to search.",

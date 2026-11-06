@@ -5,6 +5,7 @@ use super::{
     reconnect::backfill_carried_history,
     registry::{ensure_timeline, is_replaced_timeline, timeline_closed},
 };
+use crate::client::search_index::foreground_work;
 use crate::client::session::lifecycle::check_issuing_session;
 use crate::error::{HubError, HubResult};
 use std::sync::atomic::Ordering;
@@ -50,6 +51,7 @@ pub async fn load_previous_room_messages(
     target: TimelineTarget<'_>,
     limit: u32,
 ) -> HubResult<bool> {
+    let _foreground = foreground_work();
     let key = target.key();
     let event_limit = limit.clamp(1, 100) as u16;
     loop {

@@ -1,6 +1,9 @@
 use super::{
     AccountSearchIndex, HitPosition, IndexHit,
-    index::{IndexChange, IndexProgress, MessageIndex, ReadPosition, RoomProgress},
+    index::{
+        HistoryWalk, IndexChange, IndexProgress, InterruptedRead, MessageIndex, ReadPosition,
+        RoomProgress,
+    },
     open_account_index, query_groups,
 };
 use crate::client::{
@@ -23,7 +26,7 @@ use matrix_sdk::{
 use matrix_sdk_base::event_cache::store::{EventCacheStore, MemoryStore};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use std::{path::Path, sync::Arc};
+use std::{collections::BTreeSet, path::Path, sync::Arc};
 
 fn message_index(path: &Path) -> MessageIndex {
     match MessageIndex::open(path) {
@@ -48,7 +51,7 @@ fn apply(index: &MessageIndex, changes: Vec<IndexChange>) {
     }
 }
 
-fn hits(index: &MessageIndex, room_id: &str, query: &str) -> Vec<String> {
+pub(super) fn hits(index: &MessageIndex, room_id: &str, query: &str) -> Vec<String> {
     match index.search(room_id, &query_groups(query), None, 50) {
         Ok(hits) => hits.into_iter().map(|hit| hit.event_id).collect(),
         Err(error) => panic!("the search should run: {error}"),
@@ -180,7 +183,24 @@ fn survives_being_closed_and_opened_again_with_its_progress() {
                     chunk: 4,
                     event_id: "$newest".to_owned(),
                 }),
-                undecrypted: vec!["$utd".to_owned()],
+                undecrypted: ["$utd".to_owned()].into(),
+                interrupted_read: Some(InterruptedRead {
+                    newest: ReadPosition {
+                        chunk: 9,
+                        event_id: "$top".to_owned(),
+                    },
+                    reached: ReadPosition {
+                        chunk: 6,
+                        event_id: "$middle".to_owned(),
+                    },
+                }),
+                oldest_indexed: Some(12),
+                history_complete: true,
+                history_walks: vec![HistoryWalk {
+                    gap: "gap".to_owned(),
+                    from: "further".to_owned(),
+                }],
+                walked_gaps: ["walked".to_owned()].into(),
             },
         )]
         .into(),
@@ -232,7 +252,7 @@ fn an_index_in_use_is_left_alone() {
     assert_eq!(hits(&index.index, "!a", "precious"), ["$b", "$a"]);
 }
 
-fn the_room(client: &Client) -> Room {
+pub(super) fn the_room(client: &Client) -> Room {
     let room_id = match RoomId::parse(ROOM_ID) {
         Ok(room_id) => room_id,
         Err(error) => panic!("invalid room id: {error:?}"),
@@ -243,7 +263,7 @@ fn the_room(client: &Client) -> Room {
     }
 }
 
-fn account_search_index(path: &Path) -> AccountSearchIndex {
+pub(super) fn account_search_index(path: &Path) -> AccountSearchIndex {
     match AccountSearchIndex::open(path) {
         Ok(index) => index,
         Err(error) => panic!("the index should open: {error}"),
@@ -351,7 +371,8 @@ async fn read_up_to(index: &AccountSearchIndex, position: ReadPosition) {
         ROOM_ID.to_owned(),
         RoomProgress {
             newest_read: Some(position),
-            undecrypted: Vec::new(),
+            history_complete: true,
+            ..RoomProgress::default()
         },
     );
 }
@@ -611,7 +632,7 @@ async fn a_failed_commit_keeps_the_events_waiting_for_their_keys() {
         progress.map(|progress| progress.undecrypted)
     };
     if let Some(progress) = index.state.lock().await.progress.rooms.get_mut(ROOM_ID) {
-        progress.undecrypted = vec!["$a".to_owned()];
+        progress.undecrypted = ["$a".to_owned()].into();
     }
     index.forget_store_reads().await;
 
@@ -619,10 +640,10 @@ async fn a_failed_commit_keeps_the_events_waiting_for_their_keys() {
     let failed = index.catch_up(&room).await;
     set_writable(&dir, true);
     assert!(failed.is_err());
-    assert_eq!(waiting(&index), Some(vec!["$a".to_owned()]));
+    assert_eq!(waiting(&index), Some(["$a".to_owned()].into()));
 
     indexed(&client, &index).await;
-    assert_eq!(waiting(&index), Some(Vec::new()));
+    assert_eq!(waiting(&index), Some(BTreeSet::new()));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -672,6 +693,31 @@ async fn reading_ends_at_the_event_read_last_time() {
 
     assert_eq!(hits(&index.index, ROOM_ID, "last"), ["$middle"]);
     assert!(hits(&index.index, ROOM_ID, "ago").is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_room_whose_gaps_are_not_known_yet_is_read_in_full() {
+    let client = client_with_chunks(vec![
+        vec![text_event("$oldest", "read long ago", 1)],
+        vec![text_event("$middle", "read last time", 2)],
+    ])
+    .await;
+    let dir = scratch_dir("search-index");
+    let index = account_search_index(&dir);
+    index.state.lock().await.progress.rooms.insert(
+        ROOM_ID.to_owned(),
+        RoomProgress {
+            newest_read: Some(ReadPosition {
+                chunk: 1,
+                event_id: "$middle".to_owned(),
+            }),
+            ..RoomProgress::default()
+        },
+    );
+
+    indexed(&client, &index).await;
+
+    assert_eq!(hits(&index.index, ROOM_ID, "ago"), ["$oldest"]);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -730,7 +776,7 @@ async fn remembers_events_it_could_not_read_and_how_far_it_read() {
         panic!("the room's progress should be saved");
     };
     assert!(progress.newest_read.is_some());
-    assert_eq!(progress.undecrypted, ["$utd"]);
+    assert_eq!(progress.undecrypted, ["$utd".to_owned()].into());
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -757,4 +803,152 @@ async fn each_account_keeps_its_own_index() {
         panic!("the index should open again");
     };
     assert_eq!(hits(&reopened.index, ROOM_ID, "mine"), ["$a"]);
+}
+
+/// Five chunks of one message each, of which an earlier session read from
+/// `$4` down to `$2` before it got interrupted.
+async fn interrupted_read_of_five_chunks(index: &AccountSearchIndex) -> Client {
+    let client = client_with_chunks(
+        (0..5)
+            .map(|number| {
+                vec![text_event(
+                    &format!("${number}"),
+                    &format!("word{number}"),
+                    1,
+                )]
+            })
+            .collect(),
+    )
+    .await;
+    index.state.lock().await.progress.rooms.insert(
+        ROOM_ID.to_owned(),
+        RoomProgress {
+            interrupted_read: Some(InterruptedRead {
+                newest: ReadPosition {
+                    chunk: 4,
+                    event_id: "$4".to_owned(),
+                },
+                reached: ReadPosition {
+                    chunk: 2,
+                    event_id: "$2".to_owned(),
+                },
+            }),
+            ..RoomProgress::default()
+        },
+    );
+    client
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_interrupted_read_of_the_store_goes_on_where_it_stopped() {
+    let dir = scratch_dir("search-index");
+    let index = account_search_index(&dir);
+    let client = interrupted_read_of_five_chunks(&index).await;
+    indexed(&client, &index).await;
+
+    assert!(hits(&index.index, ROOM_ID, "word3").is_empty());
+    assert!(hits(&index.index, ROOM_ID, "word2").is_empty());
+    assert_eq!(hits(&index.index, ROOM_ID, "word1"), ["$1"]);
+    assert_eq!(hits(&index.index, ROOM_ID, "word0"), ["$0"]);
+    let state = index.state.lock().await;
+    let progress = state.progress.rooms.get(ROOM_ID);
+    assert_eq!(
+        progress.and_then(|progress| progress.newest_read.clone()),
+        Some(ReadPosition {
+            chunk: 4,
+            event_id: "$4".to_owned(),
+        })
+    );
+    assert_eq!(
+        progress.and_then(|progress| progress.interrupted_read.clone()),
+        None
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_read_of_the_store_records_how_far_it_got_as_it_goes() {
+    let client = client_with_chunks(
+        (0..3)
+            .map(|number| {
+                vec![text_event(
+                    &format!("${number}"),
+                    &format!("word{number}"),
+                    1,
+                )]
+            })
+            .collect(),
+    )
+    .await;
+    let dir = scratch_dir("search-index");
+    let index = account_search_index(&dir);
+    let room = the_room(&client);
+
+    {
+        let mut catching_up = std::pin::pin!(index.catch_up(&room));
+        while !index.index.read_progress().rooms.contains_key(ROOM_ID) {
+            tokio::select! {
+                biased;
+                result = &mut catching_up => panic!("the read should be stopped: {result:?}"),
+                () = tokio::task::yield_now() => {}
+            }
+        }
+    }
+
+    let saved = index.index.read_progress();
+    let read = saved
+        .rooms
+        .get(ROOM_ID)
+        .and_then(|progress| progress.interrupted_read.clone());
+    assert_eq!(
+        read.map(|read| (read.newest.event_id, read.reached.event_id)),
+        Some(("$2".to_owned(), "$2".to_owned()))
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_interrupted_read_that_no_longer_holds_reads_everything() {
+    let dir = scratch_dir("search-index");
+    let index = account_search_index(&dir);
+    let client = interrupted_read_of_five_chunks(&index).await;
+    if let Some(progress) = index.state.lock().await.progress.rooms.get_mut(ROOM_ID)
+        && let Some(read) = &mut progress.interrupted_read
+    {
+        read.reached.event_id = "$elsewhere".to_owned();
+    }
+    indexed(&client, &index).await;
+
+    assert_eq!(hits(&index.index, ROOM_ID, "word3"), ["$3"]);
+    assert_eq!(hits(&index.index, ROOM_ID, "word2"), ["$2"]);
+    assert_eq!(hits(&index.index, ROOM_ID, "word0"), ["$0"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn messages_in_the_index_are_not_written_again() {
+    let client = synced_client(
+        vec![
+            text_event("$a", "indexed", 1),
+            edit_of("$a", "$edit", "indexed and edited", 2),
+        ],
+        || json!({}),
+    )
+    .await;
+    let dir = scratch_dir("search-index");
+    let index = account_search_index(&dir);
+    let room = indexed(&client, &index).await;
+
+    let events = [
+        timeline_event(&text_event("$a", "indexed", 1)),
+        timeline_event(&edit_of("$a", "$edit", "indexed and edited", 2)),
+        timeline_event(&text_event("$new", "not yet", 3)),
+    ];
+    let left = match index.without_indexed_messages(&room, &events).await {
+        Ok(left) => left,
+        Err(error) => panic!("the index should answer: {error}"),
+    };
+    let left: Vec<_> = left
+        .iter()
+        .filter_map(TimelineEvent::event_id)
+        .map(|id| id.to_string())
+        .collect();
+    assert_eq!(left, ["$edit", "$new"]);
 }

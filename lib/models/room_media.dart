@@ -184,6 +184,35 @@ List<RoomMediaMonthGroup> groupRoomMediaByMonth(
   ];
 }
 
+/// How much of an encrypted room's history its local index covers.
+class SearchIndexCoverage {
+  /// When the oldest indexed message was sent.
+  final DateTime? oldestIndexed;
+
+  /// Whether nothing older is left to fetch from the server.
+  final bool historyComplete;
+
+  /// Whether older messages are being fetched right now.
+  final bool backfilling;
+
+  const SearchIndexCoverage({
+    this.oldestIndexed,
+    this.historyComplete = false,
+    this.backfilling = false,
+  });
+
+  factory SearchIndexCoverage.fromJson(JsonMap json) {
+    final oldestIndexed = json.integerOrNull('oldestIndexed');
+    return SearchIndexCoverage(
+      oldestIndexed: oldestIndexed == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(oldestIndexed),
+      historyComplete: json.boolean('historyComplete'),
+      backfilling: json.boolean('backfilling'),
+    );
+  }
+}
+
 /// One page of in-room message search results.
 class MessageSearchPage {
   final List<ChatMessage> messages;

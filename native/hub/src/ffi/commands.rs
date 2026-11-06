@@ -285,6 +285,10 @@ pub(super) fn dispatch<'a>(
             let details = client::get_room_details(&a.room_id).await?;
             CommandOutput::json(&details)
         }),
+        "search_index_coverage" => Box::pin(async move {
+            let a: RoomArgs = parse(args)?;
+            CommandOutput::json(&client::search_index_coverage(&a.room_id).await?)
+        }),
         "set_my_room_nickname" => Box::pin(async move {
             let a: SetMyRoomNicknameArgs = parse(args)?;
             client::set_my_room_nickname(&a.room_id, a.nickname)
