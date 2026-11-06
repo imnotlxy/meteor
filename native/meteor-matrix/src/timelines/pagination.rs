@@ -4,7 +4,8 @@
 use super::{Timelines, room::Revealed, target::TimelineTarget};
 use crate::crypto::KeyRequest;
 use crate::rooms::event_log;
-use meteor_dto::{HubError, HubResult};
+use crate::search::BackfillSeat;
+use meteor_dto::{HubError, HubResult, SyncState};
 use meteor_net::NetError;
 use meteor_store::{ChunkRow, ReadTx, StoreError, StoredEvent};
 use ruma::{
@@ -13,6 +14,7 @@ use ruma::{
     events::AnySyncTimelineEvent,
     serde::Raw,
 };
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 /// The most a page asks for, whatever Dart wants.
@@ -40,6 +42,8 @@ pub(super) struct Older {
 
 /// Reads up to `limit` events older than `before`, or the newest ones. Stops
 /// at a gap, since what lies beyond it isn't connected to what the view shows.
+/// Imported history stays in view across the gap behind it, which closes by
+/// itself, see [`Timelines::bridge_old_history`].
 pub(super) fn read_older(
     tx: &ReadTx<'_>,
     room_id: &RoomId,
@@ -65,7 +69,7 @@ pub(super) fn read_older(
         });
     }
     while let Some(row) = chunk {
-        if row.gap_token.is_some() {
+        if row.gap_token.is_some() && !tx.is_old_history_gap(&row)? {
             return Ok(Older {
                 events,
                 end: OlderEnd::Gap(Some(row)),
@@ -135,7 +139,8 @@ pub(super) fn window_after(
     Ok(events)
 }
 
-/// The newest gap within the range from `oldest` on.
+/// The newest gap within the range from `oldest` on that takes a view to
+/// close.
 fn newest_gap_after(
     tx: &ReadTx<'_>,
     room_id: &RoomId,
@@ -149,7 +154,7 @@ fn newest_gap_after(
         if row.chunk_id == reached.chunk_id {
             return Ok(None);
         }
-        if row.gap_token.is_some() {
+        if row.gap_token.is_some() && !tx.is_old_history_gap(&row)? {
             return Ok(Some(row));
         }
         chunk = match row.prev {
@@ -361,6 +366,85 @@ impl Timelines {
             })
             .await?;
         }
+    }
+
+    /// Connects imported history to what came after it, page by page until
+    /// the two meet or the room's start is reached, whoever is looking.
+    pub(crate) async fn bridge_old_history(
+        &self,
+        seat: &BackfillSeat,
+        sync_states: &watch::Receiver<SyncState>,
+    ) -> HubResult<()> {
+        let rooms = self
+            .inner
+            .store
+            .read(|tx| tx.rooms_with_old_history_gap())
+            .await
+            .map_err(store_error)?;
+        let mut outcome = Ok(());
+        for room_id in rooms {
+            let bridged = self.bridge_room(&room_id, seat, sync_states.clone()).await;
+            outcome = outcome.and(bridged);
+        }
+        seat.wants_no_turns();
+        outcome
+    }
+
+    async fn bridge_room(
+        &self,
+        room_id: &RoomId,
+        seat: &BackfillSeat,
+        mut sync_states: watch::Receiver<SyncState>,
+    ) -> HubResult<()> {
+        loop {
+            // Waiting in line would hold up those that can go on.
+            seat.wants_no_turns();
+            if sync_states
+                .wait_for(|state| *state == SyncState::Idle)
+                .await
+                .is_err()
+            {
+                return Ok(());
+            }
+            seat.wants_turns();
+            let turn = seat.turn().await;
+            if *sync_states.borrow() != SyncState::Idle {
+                continue;
+            }
+            let read_room = room_id.to_owned();
+            let gap = self
+                .inner
+                .store
+                .read(move |tx| tx.old_history_gap(&read_room))
+                .await
+                .map_err(store_error)?;
+            let Some(gap) = gap else {
+                break;
+            };
+            self.fill(room_id, Some(gap), CARRIED_HISTORY_BATCH).await?;
+            drop(turn);
+            self.reload_main_view(room_id).await?;
+        }
+        // The rest of the room's history is for the search index to look at
+        // again, now that it can see all of the way down.
+        self.inner.search_inbox.note_gap(room_id);
+        self.inner
+            .rooms
+            .write_and_publish(room_id.to_owned(), |_| Ok(()))
+            .await
+            .map_err(store_error)
+    }
+
+    async fn reload_main_view(&self, room_id: &RoomId) -> HubResult<()> {
+        let Some(core) = self.existing_core(room_id) else {
+            return Ok(());
+        };
+        let key = TimelineTarget::room(room_id).key();
+        self.run_on(core, move |core, tx, sink| {
+            core.reload_window(tx, &key, None, sink)
+        })
+        .await
+        .map_err(store_error)
     }
 
     /// Closes what `close_gaps_of` closes on its own time, tries again with

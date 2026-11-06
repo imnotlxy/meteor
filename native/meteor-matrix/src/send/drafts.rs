@@ -9,7 +9,7 @@ use super::events::hub_failure;
 use super::queue::SendQueue;
 use meteor_dto::{ComposerDraftData, ComposerDraftSlotData, ComposerDraftTargetData, HubError};
 use meteor_store::{DraftKind, DraftRow};
-use ruma::{EventId, OwnedEventId, RoomId};
+use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId};
 use std::collections::BTreeSet;
 
 /// Room list previews only show one line, so long drafts are cut short
@@ -48,6 +48,22 @@ fn readable(slot: ComposerDraftSlotData, stored: &[u8]) -> Option<ComposerDraftD
 fn parse_event_id(event_id: &str) -> Result<OwnedEventId, HubError> {
     EventId::parse(event_id)
         .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))
+}
+
+/// The row of a draft that comes from an older build, if it is one this build
+/// would have stored.
+pub(crate) fn imported_draft(
+    room_id: OwnedRoomId,
+    thread: Option<OwnedEventId>,
+    slot: ComposerDraftSlotData,
+    data: ComposerDraftData,
+) -> Option<DraftRow> {
+    Some(DraftRow {
+        room_id,
+        thread,
+        kind: kind_of(slot),
+        body: encoded(slot, data).ok()??,
+    })
 }
 
 /// The bytes to store for `data`, or `None` for an empty composer, whose draft

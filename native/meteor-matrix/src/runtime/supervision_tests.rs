@@ -57,7 +57,7 @@ async fn a_login_connects_both_connections_and_lists_the_rooms() {
     app.heard.until_listed("!room:localhost").await;
 
     let connections = app.server.state().connections.clone();
-    assert!(connections.iter().any(|name| name == "meteor-rooms"));
+    assert!(connections.iter().any(|name| name == "room-list"));
     assert!(connections.iter().any(|name| name == "meteor-e2ee"));
 }
 
@@ -164,7 +164,7 @@ async fn a_restart_of_the_app_goes_on_from_where_sync_was() {
         .iter()
         .zip(&state.connections[seen_before..]);
     let first = rooms_rounds
-        .filter(|(_, connection)| *connection == "meteor-rooms")
+        .filter(|(_, connection)| *connection == "room-list")
         .map(|(seen, _)| seen.pos.clone())
         .next();
     assert!(first.is_some_and(|pos| pos.is_some()), "it started over");

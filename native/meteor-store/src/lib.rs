@@ -38,6 +38,7 @@ pub use queries::{
     rooms::{HeroRow, PreviewStatus, RoomEncryption, RoomRow},
     send_queue::{SendDependencyKind, SendKind, SendRow, SendStage},
     state::{StateRow, StrippedStateRow},
+    unread_baselines::UnreadBaseline,
 };
 pub use read_pool::ReadStore;
 pub use store::{Store, remove_database};

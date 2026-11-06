@@ -4,6 +4,7 @@
 use super::supervision::SyncControl;
 use crate::accounts::Account;
 use crate::crypto::{CryptoDriver, CryptoError, Holder, Security};
+use crate::import::{ImportError, check_old_stores, import_account};
 use crate::media::Media;
 use crate::ops::{
     AccountOps, DirectChatLocks, FolderEdits, KeyedLocks, ReadReceipts, RoomVersions, SpaceLists,
@@ -13,6 +14,7 @@ use crate::rooms::{RoomRules, RoomsModel};
 use crate::search::{IndexInbox, Search};
 use crate::send::{MachineMessages, RoomGates, SendQueue, draft_wording};
 use crate::timelines::{TimelineParts, Timelines};
+use crate::uninterrupted::AccountLease;
 use matrix_sdk_crypto::store::CryptoStoreError;
 use meteor_dto::{ErrorCode, HubError};
 use meteor_net::{Net, ProcessRole, SessionStore, StoredSession};
@@ -57,7 +59,12 @@ impl Session {
         };
         let meta = stored.session.meta().clone();
         let user_id = meta.user_id.clone();
-        let crypto = CryptoDriver::open(
+        let lease = account.lease().ok_or_else(account_ended)?;
+        check_old_stores(&lease, &dir, &user_id)
+            .await
+            .map_err(import_failure)?;
+        let crypto = CryptoDriver::open_leased(
+            &lease,
             &dir.store(),
             meta.user_id.clone(),
             meta.device_id,
@@ -68,7 +75,7 @@ impl Session {
             Ok(crypto) => crypto,
             Err(error) => return Err(needs_sign_in_if_so(account, crypto_failure(error)).await),
         };
-        let opened = open_rest(account, stored, sessions, &crypto).await;
+        let opened = open_rest(account, &lease, stored, sessions, &crypto).await;
         if opened.is_err() {
             crypto.close().await;
         }
@@ -164,16 +171,32 @@ impl Session {
     }
 }
 
+fn account_ended() -> HubError {
+    HubError::new(ErrorCode::SessionEnded, "The account has ended")
+}
+
+fn import_failure(error: ImportError) -> HubError {
+    HubError::new(ErrorCode::Unknown, error.to_string())
+}
+
 async fn open_rest(
     account: &Arc<Account>,
+    lease: &AccountLease,
     stored: StoredSession,
     sessions: SessionStore,
     crypto: &CryptoDriver,
 ) -> Result<(Net, Arc<Store>, Arc<RoomsModel>), HubError> {
-    let store = Arc::new(open_state_store(&account.dir().native()).await?);
     let user_id = stored.session.meta().user_id.clone();
-    let rules = RoomRules::new(account.settings().hide_unknown_events(), draft_wording);
-    let rooms = RoomsModel::open(store.clone(), user_id, Arc::new(rules))
+    let rules = Arc::new(RoomRules::new(
+        account.settings().hide_unknown_events(),
+        draft_wording,
+    ));
+    let database = account.dir().native().join(STATE_DATABASE);
+    import_account(lease, account.dir(), &database, &user_id, &rules)
+        .await
+        .map_err(import_failure)?;
+    let store = Arc::new(open_state_store(&account.dir().native()).await?);
+    let rooms = RoomsModel::open(store.clone(), user_id, rules)
         .await
         .map_err(store_failure)?;
     let net = Net::restore(
@@ -239,8 +262,9 @@ fn crypto_failure(error: CryptoError) -> Failure {
     }
 }
 
-/// All of a damaged state database comes back with the next sync, except for
-/// what repairing it will have to save first: see `store_repair` once ported.
+/// What a damaged state database held comes back with the next sync, except
+/// for drafts and unsent messages, which go with it as they went with the
+/// state store of the SDK.
 async fn open_state_store(native_dir: &Path) -> Result<Store, HubError> {
     std::fs::create_dir_all(native_dir)
         .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
@@ -259,3 +283,7 @@ async fn open_state_store(native_dir: &Path) -> Result<Store, HubError> {
 fn store_failure(error: StoreError) -> HubError {
     HubError::new(ErrorCode::Unknown, error.to_string())
 }
+
+#[cfg(test)]
+#[path = "store_damage_tests.rs"]
+mod store_damage_tests;

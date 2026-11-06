@@ -706,7 +706,7 @@ fn apply_required_state(
     Ok(change)
 }
 
-pub(super) fn power_of(power_levels: &RoomPowerLevels, user_id: &UserId) -> i64 {
+pub(crate) fn power_of(power_levels: &RoomPowerLevels, user_id: &UserId) -> i64 {
     match power_levels.for_user(user_id) {
         UserPowerLevel::Infinite => i64::MAX,
         UserPowerLevel::Int(level) => level.into(),

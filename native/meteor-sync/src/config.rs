@@ -1,14 +1,17 @@
 //! What Meteor asks of the server: the sliding sync settings of both
 //! connections, field for field those of the SDK's `RoomListService` and
-//! `EncryptionSyncService`, except for the connection and list names and for
-//! naming the user instead of `$ME`.
+//! `EncryptionSyncService`, except for naming the user instead of `$ME`.
 
 use ruma::{UserId, api::client::sync::sync_events::v5, events::StateEventType};
 use std::time::Duration;
 
-pub const ROOMS_CONNECTION: &str = "meteor-rooms";
+/// The SDK's own name, like the list's: a position is only good for the
+/// connection it came from, and the rooms connection goes on from the one the
+/// last SDK-based build left, see `meteor_matrix::import`.
+pub const ROOMS_CONNECTION: &str = "room-list";
+pub const ALL_ROOMS_LIST: &str = "all_rooms";
+/// The SDK never went on from a position of this one, so nothing ties its name.
 pub const E2EE_CONNECTION: &str = "meteor-e2ee";
-pub const ALL_ROOMS_LIST: &str = "all";
 
 /// How long the server may hold a request open when nothing happens.
 pub const POLL_TIMEOUT: Duration = Duration::from_secs(30);

@@ -119,7 +119,7 @@ impl Fixture {
         *pos += 1;
         body["pos"] = json!(pos.to_string());
         if body.get("lists").is_none() {
-            body["lists"] = json!({ "all": { "count": 1 } });
+            body["lists"] = json!({ "all_rooms": { "count": 1 } });
         }
         let mut tape = self.tape.lock().map_err(|_| "poisoned")?;
         tape.entries.push(TapeEntry::Request {

@@ -19,12 +19,14 @@ class Scenario {
   Future<MeteorApp> launchApp({
     Actor? signedInAs,
     List<Actor> alsoSignedIn = const [],
+    Map<Actor, String> damagedStores = const {},
     Map<String, Object?> settings = const {},
   }) async => _app = await MeteorApp.launch(
     _tester,
     homeserver: homeserver.url,
     signedInAs: signedInAs,
     alsoSignedIn: alsoSignedIn,
+    damagedStores: damagedStores,
     settings: settings,
   );
 }

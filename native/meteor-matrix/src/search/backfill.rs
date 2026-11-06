@@ -16,6 +16,8 @@
 //!   request in flight, and nothing but sync changing state starts it again.
 //! - A room that fails waits as [`Setbacks`] tells, while the others go on.
 //! - Each page takes a turn, which all accounts share, see [`super::turns`].
+//! - A room stays out of this while the timelines are closing a gap of it on
+//!   their own, see [`ChunkContent::BridgedGap`](super::ChunkContent).
 
 use super::indexer::{AccountSearchIndex, IndexingError};
 use super::setbacks::Setbacks;
@@ -170,7 +172,7 @@ async fn next_room(
     let state = index.state.lock().await;
     let mut candidates: Vec<EncryptedRoom> = rooms
         .into_iter()
-        .filter(|room| !setbacks.holds_back(&room.room_id))
+        .filter(|room| !room.is_bridging && !setbacks.holds_back(&room.room_id))
         .filter(|room| {
             !state
                 .progress

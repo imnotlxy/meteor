@@ -234,6 +234,7 @@ impl AccountSearchIndex {
         let mut chunk = self.source.newest_chunk(room_id).await?;
         let mut newest = None;
         let mut read_it_all = true;
+        let mut is_bridging = false;
         while let Some(current) = chunk {
             let identifier = current.id;
             let mut read_before = false;
@@ -257,6 +258,7 @@ impl AccountSearchIndex {
                     let progress = state.progress.rooms.entry(room_id.to_string()).or_default();
                     progress.add_gap(gap);
                 }
+                ChunkContent::BridgedGap => is_bridging = true,
             }
             if read_before {
                 read_it_all = false;
@@ -290,8 +292,9 @@ impl AccountSearchIndex {
         let reached_the_start = read_it_all && newest.is_some();
         progress.newest_read = newest;
         progress.interrupted_read = None;
-        progress.history_complete =
-            progress.history_walks.is_empty() && (progress.history_complete || reached_the_start);
+        progress.history_complete = !is_bridging
+            && progress.history_walks.is_empty()
+            && (progress.history_complete || reached_the_start);
         let has_walks = !progress.history_walks.is_empty();
         self.save_progress(&state).await?;
         if has_walks {

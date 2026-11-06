@@ -305,8 +305,9 @@ pub(crate) struct LiveAppend {
 /// there, and keep what decrypting them gave. A `limited` answer skipped
 /// events, which `prev_batch` leads back to, as it does to all of a history
 /// not begun yet. Without either it skipped nothing: an answer for the receipts
-/// of a room carries the token too. A batch of nothing but known events keeps
-/// their places: servers repeat the latest events on reconnecting.
+/// of a room carries the token too. Neither did one starting on a known event,
+/// as the first answer of a new connection does. A batch of nothing but known
+/// events keeps their places: servers repeat the latest events on reconnecting.
 pub(crate) fn append_live(
     tx: &mut ReplayableTx<'_>,
     room_id: &RoomId,
@@ -345,13 +346,17 @@ pub(crate) fn append_live(
     if !copies.is_empty() && known.len() == copies.len() {
         return Ok(appended);
     }
+    let starts_on_known_event = copies
+        .first()
+        .is_some_and(|oldest| matches!(positions.get(&oldest.event_id), Some(Some(_))));
     for position in &known {
         tx.remove_chunk_event(room_id, *position)?;
     }
     appended.moved |= !known.is_empty();
 
     let history_unknown = copies.is_empty() && tx.last_chunk(room_id)?.is_none();
-    let gap = prev_batch.filter(|_| limited || history_unknown);
+    let skipped = limited && !(starts_on_known_event && ends_on_an_event(tx, room_id)?);
+    let gap = prev_batch.filter(|_| skipped || history_unknown);
     if let Some(token) = gap {
         append_gap(tx, room_id, token)?;
         appended.gap_added = true;
@@ -370,8 +375,38 @@ pub(crate) fn append_live(
     Ok(appended)
 }
 
+/// Whether what comes next directly follows an event, rather than a gap or
+/// the beginning of what is known.
+fn ends_on_an_event(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<bool, StoreError> {
+    let mut tail = tx.last_chunk(room_id)?;
+    while let Some(chunk) = tail {
+        if chunk.gap_token.is_some() {
+            return Ok(false);
+        }
+        if tx.chunk_fill(room_id, chunk.chunk_id)?.0 > 0 {
+            return Ok(true);
+        }
+        tail = chunk
+            .prev
+            .map(|prev| tx.chunk(room_id, prev))
+            .transpose()?
+            .flatten();
+    }
+    Ok(false)
+}
+
 fn fresh_chunk_id(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<i64, StoreError> {
     Ok(tx.last_chunk_id(room_id)?.map_or(0, |last| last + 1))
+}
+
+/// Within imported history a gap stays numbered as imported, or going on from
+/// it would pass for the one behind that history.
+fn id_of_gap_before(tx: &ReadTx<'_>, filled: &ChunkRow) -> Result<i64, StoreError> {
+    let room_id = filled.room_id.as_ref();
+    if filled.next.is_some_and(|next| next < 0) {
+        return Ok(tx.lowest_chunk_id(room_id)?.map_or(-1, |lowest| lowest - 1));
+    }
+    fresh_chunk_id(tx, room_id)
 }
 
 fn append_chunk(
@@ -437,7 +472,11 @@ fn next_position(
 
 /// How a walk over the timeline ended.
 pub(crate) enum Walked<B> {
-    Stopped(B),
+    Stopped {
+        stopped: B,
+        /// The walk passed a gap on its way.
+        history_missing: bool,
+    },
     /// Every stored event was visited.
     Finished {
         /// The stored events are not all there is: a gap stands somewhere.
@@ -464,7 +503,10 @@ pub(crate) fn walk_newest_first<B>(
             before = page.last().map(|(position, _)| *position);
             for (_, event) in &page {
                 if let ControlFlow::Break(stopped) = visit(event)? {
-                    return Ok(Walked::Stopped(stopped));
+                    return Ok(Walked::Stopped {
+                        stopped,
+                        history_missing,
+                    });
                 }
             }
             page_size = (page_size * 2).min(CHUNK_CAPACITY);
@@ -625,7 +667,7 @@ pub(crate) fn fill_gap(
     let Some(end) = end.filter(|_| reached_known.is_none()) else {
         return Ok(outcome);
     };
-    let older_id = fresh_chunk_id(tx, room_id)?;
+    let older_id = id_of_gap_before(tx, &filled)?;
     tx.put_chunk(&ChunkRow {
         room_id: room_id.to_owned(),
         chunk_id: older_id,

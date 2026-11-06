@@ -16,7 +16,7 @@ use std::{
 const CONTINUWUITY: &str = include_str!("tapes/continuwuity-rooms.jsonl");
 
 fn body(pos: &str, count: u32) -> Value {
-    json!({ "pos": pos, "lists": { "all": { "count": count } } })
+    json!({ "pos": pos, "lists": { "all_rooms": { "count": count } } })
 }
 
 /// Drives a real connection through a run with a bit of everything in it.
@@ -151,7 +151,7 @@ fn a_changed_engine_is_caught_at_the_request_it_changed() -> TestResult {
     else {
         panic!("the second request is at 3");
     };
-    body["lists"]["all"]["timeline_limit"] = json!(2);
+    body["lists"]["all_rooms"]["timeline_limit"] = json!(2);
 
     assert!(matches!(
         tape.replay(),

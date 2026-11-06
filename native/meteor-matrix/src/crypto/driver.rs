@@ -5,6 +5,7 @@
 //! earlier version holds stays valid.
 
 use super::{bootstrap::OwnVerification, pause, store::CrashPointStore};
+use crate::uninterrupted::{AccountLease, uninterrupted};
 use matrix_sdk_base::cross_process_lock::{
     CrossProcessLock, CrossProcessLockConfig, CrossProcessLockGeneration, CrossProcessLockGuard,
     FIRST_CROSS_PROCESS_LOCK_GENERATION, LEASE_DURATION_MS, TryLock,
@@ -214,6 +215,20 @@ impl Deref for CryptoGuard {
     }
 }
 
+/// Opening is what upgrades a store from an earlier version of the SDK.
+async fn open_sqlite(
+    dir: &Path,
+    lease: Option<&AccountLease>,
+) -> Result<SqliteCryptoStore, CryptoError> {
+    let dir = dir.to_owned();
+    let open = async move { SqliteCryptoStore::open(dir, None).await };
+    let opened = match lease {
+        Some(lease) => lease.run(open).await,
+        None => uninterrupted(open).await,
+    };
+    Ok(opened.map_err(|_| CryptoError::ShuttingDown)??)
+}
+
 impl CryptoDriver {
     /// Opens the store in `dir`, or creates it along with a new Olm account.
     /// A store of another user or device is
@@ -229,7 +244,28 @@ impl CryptoDriver {
         device_id: OwnedDeviceId,
         holder: Holder,
     ) -> Result<Self, CryptoError> {
-        let sqlite = SqliteCryptoStore::open(dir, None).await?;
+        Self::open_store(open_sqlite(dir, None).await?, user_id, device_id, holder).await
+    }
+
+    /// [`Self::open`] for the holder of the account's `.lock`, which an
+    /// upgrade of the store keeps until it is over.
+    pub async fn open_leased(
+        lease: &AccountLease,
+        dir: &Path,
+        user_id: OwnedUserId,
+        device_id: OwnedDeviceId,
+        holder: Holder,
+    ) -> Result<Self, CryptoError> {
+        let sqlite = open_sqlite(dir, Some(lease)).await?;
+        Self::open_store(sqlite, user_id, device_id, holder).await
+    }
+
+    async fn open_store(
+        sqlite: SqliteCryptoStore,
+        user_id: OwnedUserId,
+        device_id: OwnedDeviceId,
+        holder: Holder,
+    ) -> Result<Self, CryptoError> {
         let store = CrashPointStore::wrapping(sqlite.into_crypto_store()).into_crypto_store();
         let lease_gate = LeaseGate::default();
         let lock = CrossProcessLock::new(

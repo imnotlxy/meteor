@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 /// The event a request acts on.
 #[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum Target {
+pub(crate) enum Target {
     Event(OwnedEventId),
     /// Still in the queue. The row of this request has an edge to it, and
     /// this becomes [`Self::Event`] in the transaction that marks it sent.
@@ -19,7 +19,7 @@ pub(super) enum Target {
 /// An event on its way, in the clear: encrypting happens for each attempt, as
 /// ciphertext isn't worth keeping and the room's keys may have moved on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) struct QueuedRequest {
+pub(crate) struct QueuedRequest {
     pub(super) event_type: String,
     pub(super) content: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -39,7 +39,7 @@ pub(super) struct QueuedRequest {
     /// The content holds the keys of an encrypted file, so it only goes out
     /// encrypted, whatever else this client believes of the room.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) holds_keys: bool,
+    pub(crate) holds_keys: bool,
     /// Of a message with an attachment: its folder in the outbox. The upload's
     /// row goes when the server has the file, and until the message is out
     /// this is what ties it to its transfer.
@@ -48,7 +48,7 @@ pub(super) struct QueuedRequest {
 }
 
 impl QueuedRequest {
-    pub(super) fn new(event_type: impl Into<String>, content: Value) -> Self {
+    pub(crate) fn new(event_type: impl Into<String>, content: Value) -> Self {
         Self {
             event_type: event_type.into(),
             content,
@@ -61,7 +61,7 @@ impl QueuedRequest {
         }
     }
 
-    pub(super) fn with_attachment(self, folder: String) -> Self {
+    pub(crate) fn with_attachment(self, folder: String) -> Self {
         Self {
             attachment: Some(folder),
             ..self
@@ -75,14 +75,14 @@ impl QueuedRequest {
         }
     }
 
-    pub(super) fn acting_on(self, target: Target) -> Self {
+    pub(crate) fn acting_on(self, target: Target) -> Self {
         Self {
             target: Some(target),
             ..self
         }
     }
 
-    pub(super) fn encoded(&self) -> Result<Vec<u8>, serde_json::Error> {
+    pub(crate) fn encoded(&self) -> Result<Vec<u8>, serde_json::Error> {
         serde_json::to_vec(self)
     }
 
@@ -139,7 +139,7 @@ impl SendFailure {
         HubError::new(code, context)
     }
 
-    pub(super) fn encoded(self) -> Vec<u8> {
+    pub(crate) fn encoded(self) -> Vec<u8> {
         serde_json::to_vec(&self).unwrap_or_default()
     }
 

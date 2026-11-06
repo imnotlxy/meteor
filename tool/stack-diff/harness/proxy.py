@@ -44,6 +44,8 @@ class Proxy:
         self.device_keys_uploaded = False
         self.markers_delivered: dict[str, str] = {}
         self.markers_processed: set[str] = set()
+        self.sync_positions: list[tuple[str | None, str | None]] = []
+        self.positions_to_refuse: dict[str, int] = {}
         owner = self
 
         class Handler(_Handler):
@@ -86,6 +88,11 @@ class Proxy:
     def lose_send_answers(self, losing: bool) -> None:
         self.losing_send_answers = losing
 
+    def refuse_positions(self, connection: str, times: int) -> None:
+        """The server has forgotten where `connection` was, for the next
+        `times` requests that say."""
+        self.positions_to_refuse[connection] = times
+
     def was_accepted(self, transaction_id: str) -> bool:
         return transaction_id in self.accepted
 
@@ -102,6 +109,18 @@ class Proxy:
             while self._held_generation == generation:
                 self._lock.wait()
         raise _Dropped
+
+    def refuses_position(self, path: str, body: bytes) -> bool:
+        """Takes note of where a sync request goes on from."""
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
+        position = query.get("pos", [None])[0]
+        connection = _json(body).get("conn_id")
+        self.sync_positions.append((connection, position))
+        left = self.positions_to_refuse.get(connection, 0)
+        if position is None or left == 0:
+            return False
+        self.positions_to_refuse[connection] = left - 1
+        return True
 
     def note_sync_request(self, body: bytes) -> None:
         since = ((_json(body).get("extensions") or {}).get("to_device") or {}).get("since")
@@ -156,6 +175,10 @@ class _Handler(BaseHTTPRequestHandler):
         if send:
             proxy.park(send.group(1))
         if sync:
+            if proxy.refuses_position(self.path, body):
+                unknown = {"errcode": "M_UNKNOWN_POS", "error": "Unknown position"}
+                self.answer(400, [("Content-Type", "application/json")], json.dumps(unknown).encode())
+                return
             proxy.note_sync_request(body)
         status, headers, answer = self.ask_upstream(body)
         if proxy.offline:

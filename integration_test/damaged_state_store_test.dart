@@ -12,14 +12,12 @@ void main() {
     await me.createRoom('Rocket lab');
     final room = await other.createRoom('Telescope club');
 
-    final app = await scenario.launchApp(signedInAs: me, alsoSignedIn: [other]);
+    final app = await scenario.launchApp(
+      signedInAs: me,
+      alsoSignedIn: [other],
+      damagedStores: {other: 'native/meteor.sqlite3'},
+    );
     await app.waitFor(find.text('Rocket lab'));
-    await app.switchTo(other);
-    await app.waitFor(find.text('Telescope club'));
-    await app.switchTo(me);
-    await app.waitFor(find.text('Rocket lab'));
-
-    await app.damageStore(other, 'matrix-sdk-state.sqlite3');
     await app.switchTo(other);
 
     await app.tap(find.text('Telescope club'));

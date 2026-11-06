@@ -8,6 +8,7 @@ use super::{
 };
 use crate::runtime::{Session, encoded_room_list};
 use crate::search::BackfillTurns;
+use crate::uninterrupted::AccountLease;
 use meteor_dto::{AccountId, AccountUnreadData, ErrorCode, HubError, SyncStatusData};
 use meteor_timeline::snapshot::SnapshotStore;
 use ruma::api::client::uiaa::AuthData;
@@ -17,6 +18,7 @@ use std::{
     io,
     sync::{Arc, Mutex, PoisonError, RwLock},
 };
+use tokio_util::task::TaskTracker;
 
 /// An open account: everything that belongs to it lives here and ends with it.
 ///
@@ -46,7 +48,9 @@ pub struct Account {
     login_auth: Mutex<Option<AuthData>>,
     /// Keeps other openers out. `None` once the account has ended, which can
     /// be long before the last `Arc` goes, with a command still finishing.
-    lock: Mutex<Option<File>>,
+    lock: Mutex<Option<Arc<File>>>,
+    /// What runs under an [`AccountLease`], which ending the account waits for.
+    leased: TaskTracker,
 }
 
 /// Why an account could not be opened.
@@ -174,7 +178,8 @@ impl Account {
             unread: Mutex::new(None),
             session: Mutex::new(None),
             login_auth: Mutex::new(None),
-            lock: Mutex::new(Some(lock)),
+            lock: Mutex::new(Some(Arc::new(lock))),
+            leased: TaskTracker::new(),
         })
     }
 
@@ -212,6 +217,16 @@ impl Account {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// `None` once the account has started to end.
+    pub(crate) fn lease(&self) -> Option<AccountLease> {
+        if self.leased.is_closed() {
+            return None;
+        }
+        let lock = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let lock = lock.as_ref()?.clone();
+        Some(AccountLease::of(lock, self.leased.clone()))
     }
 
     pub fn attach_session(&self, session: Arc<Session>) {
@@ -400,6 +415,8 @@ impl Account {
         if let Some(session) = session {
             session.close().await;
         }
+        self.leased.close();
+        self.leased.wait().await;
         self.lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -533,6 +550,79 @@ mod tests {
         end.await;
         assert_eq!(dir.card().display_name.as_deref(), Some("Written"));
         assert!(dir.lock().is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_end_waits_for_work_under_the_lease_nobody_waits_for_anymore() {
+        let app = scratch_dir("end-waits-for-lease");
+        let dir = signed_in(&app);
+        let account = opened(dir.clone(), Arc::default());
+        let Some(lease) = account.lease() else {
+            panic!("a running account has its lock");
+        };
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let (started, start) = tokio::sync::oneshot::channel::<()>();
+        let caller = tokio::spawn(async move {
+            lease
+                .run(async move {
+                    let _ = started.send(());
+                    let _ = released.await;
+                })
+                .await
+        });
+        assert!(start.await.is_ok());
+        caller.abort();
+
+        let mut end = Box::pin(account.end());
+        assert!(end.as_mut().now_or_never().is_none());
+        assert!(matches!(dir.lock(), Err(AccountLockError::Held)));
+
+        assert!(release.send(()).is_ok());
+        end.await;
+        assert!(dir.lock().is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_lock_stays_with_work_that_outlives_the_account() {
+        let app = scratch_dir("lease-outlives-account");
+        let dir = signed_in(&app);
+        let account = opened(dir.clone(), Arc::default());
+        let Some(lease) = account.lease() else {
+            panic!("a running account has its lock");
+        };
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let (started, start) = tokio::sync::oneshot::channel::<()>();
+        let running = account.leased.clone();
+        let caller = tokio::spawn(async move {
+            lease
+                .run(async move {
+                    let _ = started.send(());
+                    let _ = released.await;
+                })
+                .await
+        });
+        assert!(start.await.is_ok());
+        caller.abort();
+        assert!(caller.await.is_err());
+
+        drop(account);
+
+        assert!(matches!(dir.lock(), Err(AccountLockError::Held)));
+        assert!(release.send(()).is_ok());
+        running.close();
+        running.wait().await;
+        assert!(dir.lock().is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_ended_account_gives_no_lease() {
+        let app = scratch_dir("ended-no-lease");
+        let dir = signed_in(&app);
+        let account = opened(dir, Arc::default());
+
+        account.end().await;
+
+        assert!(account.lease().is_none());
     }
 
     #[tokio::test]

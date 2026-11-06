@@ -1,11 +1,13 @@
 //! The backfill against a source whose server serves a room's history in pages.
 
+use super::super::ChunkContent;
 use super::super::backfill::run_backfill;
 use super::super::index::IndexProgress;
 use super::super::indexer::AccountSearchIndex;
 use super::super::{BackfillTurns, ForegroundWork};
 use super::{
-    FakeSource, ROOM_ID, account_search_index, hits, message, other_room, room, undecrypted,
+    FakeSource, ROOM_ID, account_search_index, hits, indexed, message, other_room, room,
+    undecrypted,
 };
 use crate::testing::scratch_dir;
 use meteor_dto::{AccountId, SearchIndexCoverageData, SyncState};
@@ -647,6 +649,66 @@ async fn a_message_of_a_page_is_indexed_when_its_key_arrives_later() {
     );
 }
 
+#[tokio::test]
+async fn a_gap_the_timelines_bridge_gets_no_walk_and_holds_the_room_back_until_it_closes() {
+    let source = FakeSource::of_three_pages();
+    source.set_oldest_chunk(ChunkContent::BridgedGap);
+    let dir = scratch_dir("backfill");
+    let (index, inbox) = account_search_index(&dir, &source);
+    indexed(&index).await;
+
+    let mut rests = index.backfill_rests.subscribe();
+    let mut running = Running::start(&index, SyncState::Idle);
+    until_resting(&mut rests).await;
+    assert!(source.fetched().is_empty());
+    assert_eq!(walk_of(&index), None);
+    assert!(!index.coverage(room()).await.history_complete);
+
+    source.set_oldest_chunk(ChunkContent::Gap("p1".to_owned()));
+    inbox.note_gap(room());
+    indexed(&index).await;
+    running.until_complete().await;
+    running.stop().await;
+
+    assert_eq!(source.fetched(), ["p1", "p2"]);
+}
+
+#[tokio::test]
+async fn a_room_whose_bridged_gap_closes_on_its_start_has_nothing_left_to_fetch() {
+    let source = FakeSource::of_three_pages();
+    source.set_oldest_chunk(ChunkContent::BridgedGap);
+    let dir = scratch_dir("backfill");
+    let (index, inbox) = account_search_index(&dir, &source);
+    indexed(&index).await;
+
+    source.set_oldest_chunk(ChunkContent::Events(Vec::new()));
+    inbox.note_gap(room());
+    indexed(&index).await;
+
+    assert!(index.coverage(room()).await.history_complete);
+    let mut rests = index.backfill_rests.subscribe();
+    let running = Running::start(&index, SyncState::Idle);
+    until_resting(&mut rests).await;
+    running.stop().await;
+    assert!(source.fetched().is_empty());
+}
+
+#[tokio::test]
+async fn history_called_complete_is_not_while_a_gap_is_being_bridged() {
+    let source = FakeSource::of_three_pages();
+    source.set_oldest_chunk(ChunkContent::Events(Vec::new()));
+    let dir = scratch_dir("backfill");
+    let (index, inbox) = account_search_index(&dir, &source);
+    indexed(&index).await;
+    assert!(index.coverage(room()).await.history_complete);
+
+    source.deliver_past_a_bridged_gap(vec![message("$new", "new", 50)]);
+    inbox.note_gap(room());
+    indexed(&index).await;
+
+    assert!(!index.coverage(room()).await.history_complete);
+}
+
 /// A backfill per account, each with a page or more of its own, sharing their
 /// turns the way the accounts of an app do.
 struct Accounts {
@@ -689,6 +751,23 @@ impl Accounts {
     fn journal(&self) -> Vec<String> {
         self.journal.lock().clone()
     }
+}
+
+#[tokio::test]
+async fn two_jobs_of_an_account_take_turns_and_one_leaving_keeps_the_other_in_line() {
+    let turns = Arc::<BackfillTurns>::default();
+    let account = AccountId::new("own");
+    let (first, second) = (turns.seat(account.clone()), turns.bridging_seat(account));
+    first.wants_turns();
+    second.wants_turns();
+
+    drop(first.turn().await);
+    drop(second.turn().await);
+    drop(first.turn().await);
+    first.wants_no_turns();
+
+    drop(second.turn().await);
+    turns.until_in_line(1).await;
 }
 
 #[tokio::test]

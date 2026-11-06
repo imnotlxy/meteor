@@ -11,16 +11,19 @@ pub enum MetaKey {
     ServerCapabilities,
     SeenKnocks,
     KeysLookedUpInBackup,
+    /// The data of an SDK-based build is all here, see `meteor_matrix::import`.
+    LegacyImported,
 }
 
 impl MetaKey {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::RoomsPos => "rooms_pos",
             Self::E2eePos => "e2ee_pos",
             Self::ServerCapabilities => "server_capabilities",
             Self::SeenKnocks => "seen_knocks",
             Self::KeysLookedUpInBackup => "keys_looked_up_in_backup",
+            Self::LegacyImported => "legacy_imported",
         }
     }
 }

@@ -3,15 +3,16 @@
 use super::{AccountManager, AccountRuntime, SyncPolicy};
 use crate::accounts::{
     Account, AccountEvent, AppEvent, EventSink,
-    layout::{self, AccountCard, AccountDir},
+    layout::{self, AccountCard, AccountDir, AccountLockError},
 };
 use crate::testing::{OtherProcess, scratch_dir};
-use futures_util::future::BoxFuture;
+use futures_util::{FutureExt, future::BoxFuture};
 use meteor_dto::{AccountId, ErrorCode, HubError, SyncState, SyncStatusData};
 use meteor_timeline::snapshot::SnapshotItems;
 use serde_json::json;
 use std::{
     collections::HashMap,
+    future::Future,
     path::Path,
     sync::{
         Arc, Mutex, PoisonError,
@@ -101,6 +102,8 @@ struct Script {
     failing_restores: Mutex<HashMap<String, ErrorCode>>,
     failing_runs: Mutex<HashMap<String, ErrorCode>>,
     held_restores: Mutex<HashMap<String, Arc<HeldRestore>>>,
+    held_upgrades: Mutex<HashMap<String, Arc<HeldRestore>>>,
+    upgrading: Mutex<Option<Arc<Account>>>,
     restores: AtomicUsize,
     live_tasks: Arc<AtomicUsize>,
     running: watch::Sender<Vec<String>>,
@@ -124,6 +127,39 @@ impl Script {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(id.to_owned(), held.clone());
         held
+    }
+
+    /// Holds the next restore of `id` in work on its files, which goes on
+    /// when the restore is called off.
+    fn hold_upgrade(&self, id: &str) -> Arc<HeldRestore> {
+        let held = Arc::new(HeldRestore::default());
+        self.held_upgrades
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.to_owned(), held.clone());
+        held
+    }
+
+    /// Returns once the account in the held upgrade has started to end.
+    async fn until_upgrading_account_ends(&self) {
+        let upgrading = self
+            .upgrading
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(account) = upgrading else {
+            panic!("no upgrade is held");
+        };
+        while account.lease().is_some() {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    fn take_held_upgrade(&self, account: &Account) -> Option<Arc<HeldRestore>> {
+        self.held_upgrades
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(account.id().as_str())
     }
 
     fn take_held_restore(&self, account: &Account) -> Option<Arc<HeldRestore>> {
@@ -199,6 +235,20 @@ impl AccountRuntime for Script {
                 held.released.notified().await;
                 held.returning.notify_one();
             }
+            if let Some(held) = self.take_held_upgrade(account)
+                && let Some(lease) = account.lease()
+            {
+                *self
+                    .upgrading
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(account.clone());
+                let upgraded = lease.run(async move {
+                    held.reached.notify_one();
+                    held.released.notified().await;
+                    held.returning.notify_one();
+                });
+                assert!(upgraded.await.is_ok());
+            }
             Self::outcome(&self.failing_restores, account)
         })
     }
@@ -222,6 +272,14 @@ struct Fixture {
     sink: Arc<RecordingSink>,
     script: Arc<Script>,
     manager: Arc<AccountManager>,
+}
+
+/// Gives `future` every chance to get done, blocking work of its included.
+async fn assert_held_up<T>(future: &mut (impl Future<Output = T> + Unpin)) {
+    for _ in 0..1000 {
+        assert!(future.now_or_never().is_none(), "nothing held it up");
+        assert!(tokio::task::spawn_blocking(|| ()).await.is_ok());
+    }
 }
 
 fn fixture(policy: SyncPolicy) -> Fixture {
@@ -1331,6 +1389,71 @@ async fn an_account_kept_waiting_can_be_given_up_on() {
 
     assert!(removed.is_ok(), "{removed:?}");
     assert!(!waiting.is_signed_in());
+}
+
+#[tokio::test]
+async fn another_process_stays_out_of_an_upgrade_a_called_off_start_left_running() {
+    let app = scratch_dir("called-off-upgrade");
+    signed_in(&app, "a", 1);
+    let upgrading = signed_in(&app, "b", 2);
+    let running = fixture(SyncPolicy::AllOnline);
+    let held = running.script.hold_upgrade("b");
+    running.manager.configure(app.to_path_buf()).await;
+    held.reached.notified().await;
+
+    let mut shutdown = Box::pin(running.manager.shutdown());
+    tokio::select! {
+        biased;
+        () = &mut shutdown => panic!("the upgrade was left behind"),
+        () = running.script.until_upgrading_account_ends() => {}
+    }
+    assert_held_up(&mut shutdown).await;
+
+    assert!(matches!(upgrading.lock(), Err(AccountLockError::Held)));
+    let other_process = fixture(SyncPolicy::ForegroundOnly);
+    other_process.manager.configure(app.to_path_buf()).await;
+    let issued = other_process.manager.issue(None);
+    let refused = other_process.manager.switch_account(&issued, "b").await;
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(other_process.script.restores.load(Ordering::SeqCst), 0);
+
+    held.released.notify_one();
+    shutdown.await;
+
+    let issued = other_process.manager.issue(None);
+    let switched = other_process.manager.switch_account(&issued, "b").await;
+    assert!(switched.is_ok(), "{switched:?}");
+}
+
+#[tokio::test]
+async fn an_account_given_up_on_during_an_upgrade_goes_once_that_is_over() {
+    let app = scratch_dir("remove-upgrading");
+    signed_in(&app, "a", 1);
+    let upgrading = signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::AllOnline);
+    let held = fixture.script.hold_upgrade("b");
+    fixture.manager.configure(app.to_path_buf()).await;
+    held.reached.notified().await;
+    let marked = upgrading.set_needs_sign_in(true);
+    assert!(marked.is_ok(), "{marked:?}");
+
+    let issued = fixture.manager.issue(None);
+    let mut removal = Box::pin(fixture.manager.remove_account(&issued, "b"));
+    tokio::select! {
+        biased;
+        removed = &mut removal => panic!("the upgrade was left behind: {removed:?}"),
+        () = fixture.script.until_upgrading_account_ends() => {}
+    }
+    assert_held_up(&mut removal).await;
+
+    assert!(upgrading.is_signed_in());
+    assert!(matches!(upgrading.lock(), Err(AccountLockError::Held)));
+
+    held.released.notify_one();
+    let removed = removal.await;
+
+    assert!(removed.is_ok(), "{removed:?}");
+    assert!(!upgrading.is_signed_in());
 }
 
 #[tokio::test]

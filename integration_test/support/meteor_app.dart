@@ -32,7 +32,7 @@ import 'e2e_environment.dart';
 ///
 /// A process holds one running hub, so a scenario file launches the app once.
 class MeteorApp {
-  MeteorApp._(this._tester, this._deadline, this._semantics, this._accountDirs);
+  MeteorApp._(this._tester, this._deadline, this._semantics);
 
   static const _seededAccountId = 'e2e';
 
@@ -44,9 +44,6 @@ class MeteorApp {
   final SemanticsHandle _semantics;
   int _lastFinger = 100;
 
-  /// By user ID, for reaching into a seeded account from outside the app.
-  final Map<String, Directory> _accountDirs;
-
   /// Never decides a result: only stops a scenario from hanging forever.
   static const scenarioLimit = Duration(minutes: 3);
 
@@ -55,6 +52,7 @@ class MeteorApp {
     required Uri homeserver,
     required Actor? signedInAs,
     List<Actor> alsoSignedIn = const [],
+    Map<Actor, String> damagedStores = const {},
     Map<String, Object?> settings = const {},
   }) async {
     final dataDir = await AppDataDirectory.resolve();
@@ -77,12 +75,15 @@ class MeteorApp {
     if (signedInAs != null) {
       await File('$dataDir/active_account').writeAsString(_seededAccountId);
     }
+    for (final MapEntry(key: actor, value: database) in damagedStores.entries) {
+      await _damageStore(accountDirs[actor.userId]!, database);
+    }
     await _seedSettings(settings);
     // The integration binding leaves text input to the real keyboard.
     tester.testTextInput.register();
     final semantics = tester.ensureSemantics();
     await meteor.main();
-    return MeteorApp._(tester, Stopwatch()..start(), semantics, accountDirs);
+    return MeteorApp._(tester, Stopwatch()..start(), semantics);
   }
 
   static Future<Directory> _seedAccount(
@@ -109,6 +110,15 @@ class MeteorApp {
     return account;
   }
 
+  /// Leaves [database], a path within [account], a file SQLite refuses as not
+  /// being a database. Done before the launch, since accounts stay open
+  /// behind the one in front and a process only launches the app once.
+  static Future<void> _damageStore(Directory account, String database) async {
+    final file = File('${account.path}/$database');
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(List.filled(4096, 0x5a));
+  }
+
   static Future<void> _seedSettings(Map<String, Object?> settings) async {
     if (settings.isEmpty) {
       return;
@@ -116,18 +126,6 @@ class MeteorApp {
     final dataDir = await AppDataDirectory.resolve();
     await Directory(dataDir).create(recursive: true);
     await File('$dataDir/settings.json').writeAsString(jsonEncode(settings));
-  }
-
-  /// Leaves [database] of [actor]'s account a file SQLite refuses as not
-  /// being a database. The account must not be running.
-  Future<void> damageStore(Actor actor, String database) async {
-    final file = '${_accountDirs[actor.userId]!.path}/data/$database';
-    for (final sidecar in ['$file-wal', '$file-shm']) {
-      if (File(sidecar).existsSync()) {
-        await File(sidecar).delete();
-      }
-    }
-    await File(file).writeAsBytes(List.filled(4096, 0x5a));
   }
 
   /// Opens the account switcher and picks [actor]'s account.

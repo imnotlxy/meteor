@@ -46,7 +46,7 @@ fn position_in(tx: &ReadTx<'_>, room: &StoredRoom) -> Result<ReadPosition, Store
     })?;
     Ok(ReadPosition {
         latest: match walked {
-            Walked::Stopped(latest) => Some(latest),
+            Walked::Stopped { stopped, .. } => Some(stopped),
             Walked::Finished { .. } => None,
         },
         read_up_to: room.read_up_to.clone(),

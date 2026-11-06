@@ -239,9 +239,9 @@ pub(crate) fn choose(
         })
     })?;
     let history_missing = match walked {
-        Walked::Stopped(source) => {
+        Walked::Stopped { stopped, .. } => {
             return Ok(PreviewChoice {
-                source: Some(source),
+                source: Some(stopped),
                 status: PreviewStatus::Known,
             });
         }

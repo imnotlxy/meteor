@@ -34,7 +34,7 @@ pub struct RoomKnocks {
     pub pending: Vec<PendingKnock>,
 }
 
-type SeenKnocks = BTreeMap<OwnedRoomId, BTreeSet<OwnedEventId>>;
+pub(crate) type SeenKnocks = BTreeMap<OwnedRoomId, BTreeSet<OwnedEventId>>;
 
 fn seen_knocks(tx: &ReadTx<'_>) -> Result<SeenKnocks, StoreError> {
     let stored = tx.meta(MetaKey::SeenKnocks)?;
@@ -66,7 +66,10 @@ fn pending_of(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<Vec<PendingKnock>, St
         .collect())
 }
 
-fn store_seen_knocks(tx: &mut ReplayableTx<'_>, seen: &SeenKnocks) -> Result<(), StoreError> {
+pub(crate) fn store_seen_knocks(
+    tx: &mut ReplayableTx<'_>,
+    seen: &SeenKnocks,
+) -> Result<(), StoreError> {
     match serde_json::to_vec(seen) {
         Ok(bytes) => tx.set_meta(MetaKey::SeenKnocks, &bytes),
         Err(error) => {

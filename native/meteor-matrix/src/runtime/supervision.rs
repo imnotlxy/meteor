@@ -47,6 +47,7 @@ pub struct SyncControl {
     caught_up: watch::Sender<u64>,
     /// Moves on when previews may have lost what they showed.
     previews_unsettled: watch::Sender<u64>,
+    history_gaps: watch::Sender<u64>,
     /// Moves on when that follows a failure.
     recoveries: watch::Sender<u64>,
     /// Moves on with every sign of life from the server.
@@ -73,6 +74,7 @@ impl Default for SyncControl {
             retry_now: watch::Sender::new(0),
             caught_up: watch::Sender::new(0),
             previews_unsettled: watch::Sender::new(0),
+            history_gaps: watch::Sender::new(0),
             recoveries: watch::Sender::new(0),
             reachable: watch::Sender::new(0),
             states: watch::Sender::new(SyncState::Updating),
@@ -151,6 +153,12 @@ impl SyncControl {
         self.previews_unsettled.send_modify(|count| *count += 1);
     }
 
+    /// A room's timeline got a gap: sync may keep going without another
+    /// sign that one is there, as a room can come long after catching up.
+    pub(crate) fn note_history_gap(&self) {
+        self.history_gaps.send_modify(|count| *count += 1);
+    }
+
     /// Changes with every sign of life from the server.
     pub(crate) fn subscribe_to_reachable(&self) -> watch::Receiver<u64> {
         self.reachable.subscribe()
@@ -160,6 +168,11 @@ impl SyncControl {
     /// network is back.
     pub fn subscribe_to_recoveries(&self) -> watch::Receiver<u64> {
         self.recoveries.subscribe()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_state(&self, state: SyncState) {
+        self.states.send_replace(state);
     }
 
     /// Tells whether it is worth asking the server for what can wait.
@@ -345,6 +358,7 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
     tasks.spawn(watch_session(running.clone()));
     tasks.spawn(follow_settings(running.clone()));
     tasks.spawn(settle_previews(running.clone()));
+    tasks.spawn(bridge_old_history(running.clone()));
     tasks.spawn(timelines::run(running.session.timelines.clone()));
     let (search, sync) = (running.session.search.clone(), running.session.sync.clone());
     let security = running.session.security.clone();
@@ -427,6 +441,33 @@ async fn settle_previews(running: Arc<Running>) {
                 }
             }
             Err(error) => eprintln!("meteor: finding previews to settle failed: {error}"),
+        }
+    }
+}
+
+/// Closes the gaps behind imported history as sync tells where it goes on,
+/// what an earlier run left of them, and what a failure left of them when the
+/// server is back. No one waits for this, as going back through a gap closes
+/// it too, so it takes turns with the search backfill.
+async fn bridge_old_history(running: Arc<Running>) {
+    let account = &running.account;
+    let seat = account.backfill_turns().bridging_seat(account.id().clone());
+    let sync_states = running.control().subscribe_to_states();
+    let mut caught_up = running.control().caught_up.subscribe();
+    let mut recoveries = running.control().subscribe_to_recoveries();
+    let mut history_gaps = running.control().history_gaps.subscribe();
+    loop {
+        let moved_on = tokio::select! {
+            moved_on = caught_up.changed() => moved_on,
+            moved_on = recoveries.changed() => moved_on,
+            moved_on = history_gaps.changed() => moved_on,
+        };
+        if moved_on.is_err() {
+            return;
+        }
+        let timelines = &running.session.timelines;
+        if let Err(error) = timelines.bridge_old_history(&seat, &sync_states).await {
+            eprintln!("meteor: connecting old history failed: {}", error.message);
         }
     }
 }

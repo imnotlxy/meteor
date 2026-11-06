@@ -2,6 +2,11 @@
 //! them is read at the time of asking, so a change of the push rules, of the
 //! user's name or of an event's decryption is one recount away from showing.
 //! New messages don't take a recount: [`advance`] adds them to the counts.
+//!
+//! A room whose read marker the stored events don't lead to has nothing to
+//! count from. If it was imported, the counts of the SDK stand for everything
+//! up to the newest imported event, and only what came after is counted on
+//! top of them, until the marker moves or history connects to it.
 
 use super::{
     account::AccountView,
@@ -9,7 +14,7 @@ use super::{
     push::RoomPush,
     rules::RoomRules,
 };
-use meteor_store::{ReadTx, RoomRow as StoredRoom, StoreError, StoredEvent};
+use meteor_store::{ReadTx, RoomRow as StoredRoom, StoreError, StoredEvent, UnreadBaseline};
 use ruma::{
     EventId, OwnedEventId, RoomId, UserId,
     events::{
@@ -104,6 +109,10 @@ pub(crate) struct UnreadWalk {
     pub(crate) messages: u64,
     /// Newest first; edits are listed as they are, see [`unread_mentions`].
     pub(crate) mentions: Vec<StoredEvent>,
+    /// The walk ended on what the user read.
+    reached_read: bool,
+    /// All from the newest event down to what the user read is stored.
+    pub(crate) read_is_connected: bool,
 }
 
 /// Goes through events from the newest on, up to the newest event the user
@@ -114,6 +123,8 @@ struct UnreadPass<'a> {
     confirmed: &'a BTreeSet<OwnedEventId>,
     echo: Option<&'a EventId>,
     floor: Option<&'a EventId>,
+    /// Where a baseline takes over: this event and all before are counted.
+    counted_up_to: Option<&'a EventId>,
     redacted: BTreeSet<OwnedEventId>,
     push: &'a RoomPush<'a>,
     account: &'a AccountView,
@@ -124,15 +135,21 @@ impl UnreadPass<'_> {
     /// Stops with the event that is provably read, if any.
     fn visit(&mut self, event: &StoredEvent) -> ControlFlow<Option<OwnedEventId>> {
         if self.confirmed.contains(&event.event_id) {
+            self.walk.reached_read = true;
             return ControlFlow::Break(Some(event.event_id.clone()));
         }
         // An echo counts, but only a receipt may stay: the server may yet
         // refuse it, which gives the messages back.
         if self.echo == Some(event.event_id.as_ref()) {
+            self.walk.reached_read = true;
             return ControlFlow::Break(None);
         }
         if event.sender == self.account.user_id && event.thread_root.is_none() {
+            self.walk.reached_read = true;
             return ControlFlow::Break(Some(event.event_id.clone()));
+        }
+        if self.counted_up_to == Some(event.event_id.as_ref()) {
+            return ControlFlow::Break(None);
         }
         if let Some(target) = redaction_target(event) {
             self.redacted.insert(target);
@@ -168,11 +185,22 @@ pub(crate) fn walk_unread(
     push: &RoomPush<'_>,
     account: &AccountView,
 ) -> Result<UnreadWalk, StoreError> {
+    walk_down_to(tx, room, None, push, account)
+}
+
+fn walk_down_to(
+    tx: &ReadTx<'_>,
+    room: &StoredRoom,
+    counted_up_to: Option<&EventId>,
+    push: &RoomPush<'_>,
+    account: &AccountView,
+) -> Result<UnreadWalk, StoreError> {
     let confirmed = confirmed_reads(tx, room, account)?;
     let mut pass = UnreadPass {
         confirmed: &confirmed,
         echo: room.local_read_echo.as_deref(),
         floor: room.unread_floor.as_deref(),
+        counted_up_to,
         redacted: BTreeSet::new(),
         push,
         account,
@@ -180,10 +208,29 @@ pub(crate) fn walk_unread(
     };
     let stopped = walk_newest_first(tx, &room.room_id, |event| Ok(pass.visit(event)))?;
     let mut walk = pass.walk;
-    if let Walked::Stopped(read_up_to) = stopped {
-        walk.read_up_to = read_up_to;
+    if let Walked::Stopped {
+        stopped,
+        history_missing,
+    } = stopped
+    {
+        walk.read_up_to = stopped;
+        walk.read_is_connected = walk.reached_read && !history_missing;
     }
     Ok(walk)
+}
+
+/// What a walk leaves to the room's baseline: one that passed a marker newer
+/// than the baseline's has no use for it.
+fn counted_before(
+    tx: &ReadTx<'_>,
+    room: &StoredRoom,
+    walk: &UnreadWalk,
+) -> Result<Option<UnreadBaseline>, StoreError> {
+    if walk.read_is_connected {
+        return Ok(None);
+    }
+    let baseline = tx.unread_baseline(&room.room_id)?;
+    Ok(baseline.filter(|baseline| baseline.read_up_to == room.read_up_to))
 }
 
 impl UnreadWalk {
@@ -208,13 +255,20 @@ pub(crate) fn recount(
     push: &RoomPush<'_>,
     account: &AccountView,
 ) -> Result<UnreadState, StoreError> {
-    let walk = walk_unread(tx, room, push, account)?;
+    let mut walk = walk_unread(tx, room, push, account)?;
+    let mut earlier = UnreadBaseline::default();
+    if let Some(baseline) = counted_before(tx, room, &walk)? {
+        walk = walk_down_to(tx, room, baseline.counted_up_to.as_deref(), push, account)?;
+        if !walk.reached_read {
+            earlier = baseline;
+        }
+    }
     let local_read_echo = settled_echo(tx, room, &walk, account)?;
     Ok(UnreadState {
         read_up_to: walk.read_up_to.or_else(|| room.read_up_to.clone()),
-        notification_count: walk.notifications,
-        highlight_count: walk.highlights,
-        unread_messages: walk.messages,
+        notification_count: earlier.notifications + walk.notifications,
+        highlight_count: earlier.highlights + walk.highlights,
+        unread_messages: earlier.messages + walk.messages,
         marked_unread: room.marked_unread,
         local_read_echo,
     })
@@ -240,6 +294,7 @@ pub(crate) fn advance(
         confirmed: &confirmed,
         echo: None,
         floor: None,
+        counted_up_to: None,
         redacted: BTreeSet::new(),
         push,
         account,
