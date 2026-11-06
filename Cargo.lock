@@ -2406,7 +2406,10 @@ dependencies = [
 name = "meteor-sync"
 version = "0.1.0"
 dependencies = [
+ "http",
  "ruma",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
