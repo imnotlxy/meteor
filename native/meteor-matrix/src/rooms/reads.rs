@@ -130,22 +130,25 @@ impl RoomsModel {
         self.store.read(move |tx| tx.pending_read(&room_id)).await
     }
 
-    /// The rooms with a read to tell the server of. Rooms the user left need
-    /// none, and one sent there would only fail again. Asked after every
-    /// response of sync, and usually there is nothing, so this only reads
-    /// unless something has to go.
+    /// The rooms with a read or read progress to tell the server of. Rooms the
+    /// user left need none, and one sent there would only fail again. Asked
+    /// after every response of sync, and usually there is nothing, so this
+    /// only reads unless something has to go.
     pub async fn rooms_with_pending_reads(&self) -> Result<Vec<OwnedRoomId>, StoreError> {
         let (joined, others) = self
             .store
             .read(|tx| {
+                let reads = tx.pending_reads()?.into_iter().map(|read| read.room_id);
+                let progress = tx.all_pending_read_progress()?.into_iter();
+                let waiting: BTreeSet<_> = reads.chain(progress.map(|row| row.room_id)).collect();
                 let mut joined = Vec::new();
                 let mut others = Vec::new();
-                for read in tx.pending_reads()? {
-                    let room = tx.room(&read.room_id)?;
+                for room_id in waiting {
+                    let room = tx.room(&room_id)?;
                     if room.is_some_and(|room| room.membership == MembershipState::Join) {
-                        joined.push(read.room_id);
+                        joined.push(room_id);
                     } else {
-                        others.push(read.room_id);
+                        others.push(room_id);
                     }
                 }
                 Ok((joined, others))
@@ -154,9 +157,10 @@ impl RoomsModel {
         if !others.is_empty() {
             self.store
                 .write_replayable(move |tx| {
-                    others
-                        .iter()
-                        .try_for_each(|room_id| tx.remove_pending_read(room_id))
+                    others.iter().try_for_each(|room_id| {
+                        tx.remove_pending_read(room_id)?;
+                        tx.remove_pending_read_progress(room_id)
+                    })
                 })
                 .await?;
         }

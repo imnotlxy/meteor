@@ -527,7 +527,7 @@ pub fn search_result_to_chat_message(
 ) -> Option<ChatMessageData> {
     let AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
         SyncMessageLikeEvent::Original(event),
-    )) = raw.deserialize().ok()?
+    )) = crate::event::read_event(raw).ok()?
     else {
         return None;
     };

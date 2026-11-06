@@ -1,14 +1,19 @@
 //! Read receipts, the read marker and what they make of unread messages.
 
-use super::{Chat, ROOM, event, must, room, text};
+use super::{Chat, ROOM, event, must, room, text, thread_of};
 use crate::crypto::test_server::{ALICE, BOB};
-use crate::ops::mark_room_as_read;
+use crate::ops::{mark_room_as_read, set_room_marked_unread};
+use crate::runtime::{
+    MatrixRuntime,
+    testing::{App, SessionEnder},
+};
 use crate::timelines::{Commit, TimelineTarget};
 use meteor_net::testing::Route;
+use meteor_store::PendingReadProgressRow;
 use ruma::OwnedEventId;
 use serde_json::{Value, json};
 use std::sync::{
-    Arc,
+    Arc, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
@@ -148,7 +153,7 @@ fn failing_first_marker(chat: &Chat, status: &'static str) {
 }
 
 #[tokio::test]
-async fn a_read_marker_that_failed_is_sent_again_with_the_same_event_after_a_sync() {
+async fn a_read_marker_that_failed_is_sent_again_with_the_same_event_once_sync_recovers() {
     let chat = room_with("resent", messages(0..4), json!({}), fully_read("$0")).await;
     failing_first_marker(&chat, "503 Service Unavailable");
     let target = chat.open().await;
@@ -157,10 +162,8 @@ async fn a_read_marker_that_failed_is_sent_again_with_the_same_event_after_a_syn
     assert_eq!(read_receipts(&chat), ["$2"]);
 
     chat.settled(&target).await;
-    chat.app
-        .heard
-        .until(|_| read_markers(&chat).len() == 2)
-        .await;
+    chat.session.reads.retry_failed(true);
+    until_nothing_waits(&chat).await;
 
     assert_eq!(read_markers(&chat), ["$2", "$2"]);
     assert_eq!(read_receipts(&chat), ["$2"]);
@@ -174,8 +177,10 @@ async fn a_read_marker_the_server_turned_down_is_not_sent_again() {
     chat.settled(&target).await;
 
     assert!(see(&chat, "$2", false).await.is_err());
+    assert_eq!(stored_progress(&chat).await, None);
     chat.settled(&target).await;
-    chat.settled(&target).await;
+    chat.session.reads.retry_failed(true);
+    until_nothing_waits(&chat).await;
 
     assert_eq!(read_markers(&chat), ["$2"]);
 }
@@ -188,15 +193,413 @@ async fn leaving_a_room_forgets_what_failed_to_go_out() {
     chat.settled(&target).await;
     assert!(see(&chat, "$2", false).await.is_err());
 
-    // Handed over directly: a sync tick of its own would resend first.
+    must(chat.session.rooms.mark_left(room()).await);
     chat.session.timelines.committed(Commit {
         left: vec![room().to_owned()],
         ..Commit::default()
     });
     chat.all_taken().await;
+    chat.session.reads.retry_failed(true);
+    until_nothing_waits(&chat).await;
 
-    assert!(!chat.session.timelines.has_failed_reads(room()));
+    assert_eq!(stored_progress(&chat).await, None);
     assert_eq!(read_markers(&chat), ["$2"]);
+}
+
+/// Answers every receipt and unread mark with `status` while it is set.
+fn answering_with(chat: &Chat, status: Arc<Mutex<Option<&'static str>>>) {
+    chat.answer(move |line, _| {
+        let is_read_progress = line.contains("/receipt/") || line.contains("/account_data/");
+        if !is_read_progress {
+            return None;
+        }
+        Some(match *lock(&status) {
+            Some(status) => {
+                Route::with_status(status, json!({ "errcode": "M_UNKNOWN", "error": "no" }))
+            }
+            None => Route::ok(json!({})),
+        })
+    });
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn failing() -> Arc<Mutex<Option<&'static str>>> {
+    Arc::new(Mutex::new(Some("503 Service Unavailable")))
+}
+
+async fn stored_progress(chat: &Chat) -> Option<PendingReadProgressRow> {
+    let store = &chat.session.timelines.inner.store;
+    let reading = store.read(|tx| tx.pending_read_progress(room()));
+    must(reading.await)
+}
+
+async fn until_nothing_waits(chat: &Chat) {
+    while !must(chat.session.rooms.rooms_with_pending_reads().await).is_empty() {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// The app again on what it left on disk, with no timeline open.
+async fn restarted(chat: Chat) -> Chat {
+    let Chat {
+        app,
+        session,
+        account,
+    } = chat;
+    drop((session, account));
+    let (server, dir) = app.stop().await;
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+    let app = App::on(server, dir, runtime, ender).await;
+    app.heard.until_listed(ROOM).await;
+    let account = app.foreground();
+    let Some(session) = account.session() else {
+        panic!("the account has no session");
+    };
+    Chat {
+        app,
+        account,
+        session,
+    }
+}
+
+/// The first answer of sync is what sends what the last run left.
+async fn first_sync_answers(chat: &Chat) {
+    chat.say(vec![]).await;
+    until_nothing_waits(chat).await;
+}
+
+fn unread_marks_written(chat: &Chat) -> Vec<bool> {
+    chat.requests_with("/account_data/m.marked_unread")
+        .iter()
+        .filter_map(|(_, body)| body["unread"].as_bool())
+        .collect()
+}
+
+fn marked_unread() -> Value {
+    json!({ "type": "m.marked_unread", "content": { "unread": true } })
+}
+
+#[tokio::test]
+async fn what_failed_to_go_out_does_after_a_restart() {
+    let chat = room_with("restart-all", messages(0..4), json!({}), fully_read("$0")).await;
+    let status = failing();
+    answering_with(&chat, status.clone());
+    chat.open().await;
+    assert!(see(&chat, "$2", false).await.is_err());
+    let left = stored_progress(&chat).await;
+    assert_eq!(
+        left.as_ref().and_then(|row| row.fully_read.as_deref()),
+        Some(&*id("$2"))
+    );
+    assert_eq!(
+        left.as_ref().and_then(|row| row.read.as_deref()),
+        Some(&*id("$2"))
+    );
+    let attempts = read_receipts(&chat).len();
+
+    let chat = restarted(chat).await;
+    *lock(&status) = None;
+    first_sync_answers(&chat).await;
+
+    assert_eq!(stored_progress(&chat).await, None);
+    assert_eq!(read_markers(&chat).last().map(String::as_str), Some("$2"));
+    assert_eq!(read_receipts(&chat).len(), attempts + 1);
+}
+
+#[tokio::test]
+async fn a_read_marker_another_device_moved_past_stays_where_it_went() {
+    let chat = room_with(
+        "restart-passed",
+        messages(0..4),
+        json!({}),
+        fully_read("$0"),
+    )
+    .await;
+    let status = failing();
+    answering_with(&chat, status.clone());
+    chat.open().await;
+    assert!(see(&chat, "$1", false).await.is_err());
+    let attempts = read_markers(&chat).len();
+
+    let chat = restarted(chat).await;
+    *lock(&status) = None;
+    chat.say_with(vec![], own_receipt("$3"), fully_read("$3"))
+        .await;
+    until_nothing_waits(&chat).await;
+
+    assert_eq!(read_markers(&chat).len(), attempts);
+    assert_eq!(read_receipts(&chat).len(), attempts);
+    assert_eq!(stored_progress(&chat).await, None);
+}
+
+#[tokio::test]
+async fn a_read_marker_the_server_already_has_does_not_go_out_again() {
+    let chat = room_with(
+        "restart-echoed",
+        messages(0..4),
+        json!({}),
+        fully_read("$0"),
+    )
+    .await;
+    let status = failing();
+    answering_with(&chat, status.clone());
+    chat.open().await;
+    assert!(see(&chat, "$2", false).await.is_err());
+    let attempts = read_markers(&chat).len();
+
+    let chat = restarted(chat).await;
+    *lock(&status) = None;
+    chat.say_with(vec![], own_receipt("$2"), fully_read("$2"))
+        .await;
+    until_nothing_waits(&chat).await;
+
+    assert_eq!(read_markers(&chat).len(), attempts);
+    assert_eq!(stored_progress(&chat).await, None);
+}
+
+#[tokio::test]
+async fn a_read_marker_no_event_stored_places_is_left_to_the_server() {
+    let chat = room_with(
+        "restart-unplaced",
+        messages(0..4),
+        json!({}),
+        fully_read("$0"),
+    )
+    .await;
+    let status = failing();
+    answering_with(&chat, status.clone());
+    chat.open().await;
+    assert!(see(&chat, "$2", false).await.is_err());
+
+    let chat = restarted(chat).await;
+    *lock(&status) = None;
+    chat.say_with(vec![], json!({}), fully_read("$elsewhere"))
+        .await;
+    until_nothing_waits(&chat).await;
+
+    assert_eq!(read_markers(&chat).last().map(String::as_str), Some("$2"));
+}
+
+#[tokio::test]
+async fn a_read_of_the_whole_room_another_device_moved_past_stays_unsaid() {
+    let chat = room_with("restart-room-read", messages(0..3), json!({}), vec![]).await;
+    let status = failing();
+    answering_with(&chat, status.clone());
+    let read = mark_room_as_read(&chat.account, ROOM).await;
+    assert!(read.is_err());
+    let attempts = read_receipts(&chat).len();
+
+    let chat = restarted(chat).await;
+    *lock(&status) = None;
+    chat.say_with(messages(3..5), own_receipt("$4"), vec![])
+        .await;
+    until_nothing_waits(&chat).await;
+
+    assert_eq!(read_receipts(&chat).len(), attempts);
+}
+
+#[tokio::test]
+async fn a_restart_sends_again_only_what_had_not_gone_out() {
+    let chat = room_with("restart-part", messages(0..4), json!({}), fully_read("$0")).await;
+    failing_first_marker(&chat, "503 Service Unavailable");
+    chat.open().await;
+    assert!(see(&chat, "$2", false).await.is_err());
+    let left = stored_progress(&chat).await;
+    assert_eq!(left.and_then(|row| row.read), None);
+
+    let chat = restarted(chat).await;
+    first_sync_answers(&chat).await;
+
+    assert_eq!(read_markers(&chat), ["$2", "$2"]);
+    assert_eq!(read_receipts(&chat), ["$2"]);
+}
+
+#[tokio::test]
+async fn a_refusal_after_a_restart_ends_the_retries() {
+    let chat = room_with(
+        "restart-refused",
+        messages(0..4),
+        json!({}),
+        fully_read("$0"),
+    )
+    .await;
+    let status = failing();
+    answering_with(&chat, status.clone());
+    assert!(see(&chat, "$2", false).await.is_err());
+
+    let chat = restarted(chat).await;
+    *lock(&status) = Some("400 Bad Request");
+    first_sync_answers(&chat).await;
+
+    assert_eq!(stored_progress(&chat).await, None);
+}
+
+#[tokio::test]
+async fn nothing_read_before_a_restart_is_pulled_back_by_what_is_seen_after_it() {
+    let chat = room_with("restart-back", messages(0..4), json!({}), fully_read("$0")).await;
+    let status = failing();
+    answering_with(&chat, status.clone());
+    assert!(see(&chat, "$2", false).await.is_err());
+
+    let chat = restarted(chat).await;
+    assert!(see(&chat, "$1", false).await.is_err());
+
+    let left = stored_progress(&chat).await;
+    assert_eq!(left.and_then(|row| row.fully_read), Some(id("$2")));
+}
+
+#[tokio::test]
+async fn a_room_read_to_its_end_before_a_restart_settles_without_a_timeline() {
+    let data = vec![marked_unread()];
+    let chat = room_with("restart-settle", messages(0..4), json!({}), data).await;
+    let status = failing();
+    answering_with(&chat, status.clone());
+    chat.open().await;
+    assert!(see(&chat, "$3", true).await.is_err());
+    assert_eq!(unread_marks_written(&chat), Vec::<bool>::new());
+
+    let chat = restarted(chat).await;
+    *lock(&status) = None;
+    first_sync_answers(&chat).await;
+
+    assert_eq!(unread_marks_written(&chat), [false]);
+    let position = must(chat.session.rooms.read_position(room().to_owned()).await);
+    assert_eq!(position.local_read_echo, Some(id("$3")));
+}
+
+/// Adds to the last message, which stays the newest one the room shows.
+fn additions_to(target: &str) -> Vec<Value> {
+    let mut reaction = text("$reaction", "", 100);
+    reaction["type"] = json!("m.reaction");
+    reaction["content"] = json!({
+        "m.relates_to": { "rel_type": "m.annotation", "event_id": target, "key": "👍" },
+    });
+    let mut edit = text("$edit", "* edited", 101);
+    edit["content"]["m.new_content"] = json!({ "msgtype": "m.text", "body": "edited" });
+    edit["content"]["m.relates_to"] = json!({ "rel_type": "m.replace", "event_id": target });
+    vec![reaction, edit]
+}
+
+#[tokio::test]
+async fn a_reaction_and_an_edit_after_the_last_message_leave_it_the_newest() {
+    let mut events = messages(0..4);
+    events.extend(additions_to("$3"));
+    let data = vec![marked_unread()];
+    let chat = room_with("restart-tail", events, json!({}), data).await;
+    let status = failing();
+    answering_with(&chat, status.clone());
+    chat.open().await;
+    assert!(see(&chat, "$3", true).await.is_err());
+
+    let chat = restarted(chat).await;
+    *lock(&status) = None;
+    first_sync_answers(&chat).await;
+
+    assert_eq!(unread_marks_written(&chat), [false]);
+    let position = must(chat.session.rooms.read_position(room().to_owned()).await);
+    assert_eq!(position.local_read_echo, Some(id("$3")));
+}
+
+#[tokio::test]
+async fn a_room_settles_with_only_a_thread_open() {
+    let data = vec![marked_unread()];
+    let chat = room_with("thread-settle", messages(0..4), json!({}), data).await;
+    let status = failing();
+    answering_with(&chat, status.clone());
+    chat.open().await;
+    assert!(see(&chat, "$3", true).await.is_err());
+
+    let chat = restarted(chat).await;
+    chat.open_target(&thread_of("$0")).await;
+    *lock(&status) = None;
+    first_sync_answers(&chat).await;
+
+    assert_eq!(unread_marks_written(&chat), [false]);
+}
+
+#[tokio::test]
+async fn a_reply_in_a_thread_leaves_the_last_message_the_newest() {
+    let mut events = messages(0..4);
+    let mut reply = text("$reply", "in a thread", 100);
+    reply["content"]["m.relates_to"] = json!({ "rel_type": "m.thread", "event_id": "$0" });
+    events.push(reply);
+    let data = vec![marked_unread()];
+    let chat = room_with("restart-thread-tail", events, json!({}), data).await;
+    let status = failing();
+    answering_with(&chat, status.clone());
+    chat.open().await;
+    assert!(see(&chat, "$3", true).await.is_err());
+
+    let chat = restarted(chat).await;
+    *lock(&status) = None;
+    first_sync_answers(&chat).await;
+
+    assert_eq!(unread_marks_written(&chat), [false]);
+}
+
+#[tokio::test]
+async fn a_message_that_came_during_the_restart_stays_unread() {
+    let data = vec![marked_unread()];
+    let chat = room_with("restart-newer", messages(0..4), json!({}), data).await;
+    let status = failing();
+    answering_with(&chat, status.clone());
+    chat.open().await;
+    assert!(see(&chat, "$3", true).await.is_err());
+
+    let chat = restarted(chat).await;
+    *lock(&status) = None;
+    chat.say(messages(4..5)).await;
+    until_nothing_waits(&chat).await;
+
+    assert_eq!(unread_marks_written(&chat), Vec::<bool>::new());
+    assert_eq!(stored_progress(&chat).await, None);
+}
+
+#[tokio::test]
+async fn marking_a_room_unread_outlasts_the_read_that_waits() {
+    let chat = room_with("mark-kept", messages(0..4), json!({}), vec![]).await;
+    let status = failing();
+    answering_with(&chat, status.clone());
+    chat.open().await;
+    assert!(see(&chat, "$3", true).await.is_err());
+    *lock(&status) = None;
+
+    must(set_room_marked_unread(&chat.account, ROOM, true).await);
+    assert_eq!(
+        stored_progress(&chat).await.and_then(|row| row.settles_at),
+        None
+    );
+    chat.session.reads.retry_failed(true);
+    until_nothing_waits(&chat).await;
+
+    assert_eq!(unread_marks_written(&chat), [true]);
+}
+
+#[tokio::test]
+async fn a_receipt_going_out_after_a_restart_keeps_to_the_setting_of_that_moment() {
+    let chat = room_with(
+        "restart-private",
+        messages(0..4),
+        json!({}),
+        fully_read("$0"),
+    )
+    .await;
+    let status = failing();
+    answering_with(&chat, status.clone());
+    assert!(see(&chat, "$2", false).await.is_err());
+    let attempts = read_receipts(&chat).len();
+
+    let chat = restarted(chat).await;
+    chat.account.settings().set_send_read_receipts(false);
+    *lock(&status) = None;
+    first_sync_answers(&chat).await;
+
+    assert_eq!(read_receipts(&chat).len(), attempts);
+    assert_eq!(receipts(&chat, "m.read.private"), ["$2"]);
 }
 
 fn reaction(id: &str, to: &str, ts: u64) -> Value {

@@ -6,6 +6,7 @@ use super::{Timelines, pagination::store_error};
 use meteor_dto::{HubError, HubResult, MessageEditHistoryData, MessageVersionData};
 use meteor_rules::html::{is_plain_text_html, sanitized_message_html};
 use meteor_store::StoredEvent;
+use meteor_timeline::event::read_event;
 use ruma::{
     EventId, OwnedEventId, OwnedUserId, RoomId,
     api::client::relations::get_relating_events_with_rel_type,
@@ -169,7 +170,7 @@ fn original_version(event: &StoredEvent) -> HubResult<MessageVersionData> {
     }
     let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
         SyncMessageLikeEvent::Original(message),
-    ))) = clear_raw(event).deserialize()
+    ))) = read_event(clear_raw(event))
     else {
         return Err(HubError::invalid("Only messages have an edit history"));
     };
@@ -201,7 +202,7 @@ fn edit_version(
     }
     let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
         SyncMessageLikeEvent::Original(message),
-    ))) = clear_raw(edit).deserialize()
+    ))) = read_event(clear_raw(edit))
     else {
         return None;
     };

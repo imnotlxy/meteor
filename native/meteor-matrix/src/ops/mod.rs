@@ -66,7 +66,7 @@ pub use rooms_reads::{
 };
 pub use rooms_settings::{
     RoomVersions, add_room_alias, enable_room_encryption, join_successor_room, remove_room_alias,
-    remove_room_avatar, room_details, room_security_settings, send_typing_notice,
+    remove_room_avatar, room_avatar, room_details, room_security_settings, send_typing_notice,
     set_my_room_nickname, set_room_avatar, set_room_canonical_alias, set_room_directory_visibility,
     set_room_history_visibility, set_room_join_rule, set_room_name, set_room_topic, upgrade_room,
 };

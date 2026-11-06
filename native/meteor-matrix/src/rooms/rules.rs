@@ -11,6 +11,7 @@ use meteor_rules::{
     unknown_msgtypes::hides_msgtype,
 };
 use meteor_store::StoredEvent;
+use meteor_timeline::event::read_event;
 use ruma::events::{
     AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
     room::message::{MessageType, OriginalSyncRoomMessageEvent, Relation},
@@ -43,7 +44,7 @@ fn edit_event(event: &StoredEvent) -> EditEvent<'_> {
 }
 
 fn original_message(event: &StoredEvent) -> Option<OriginalSyncRoomMessageEvent> {
-    match effective_raw(event).deserialize().ok()? {
+    match read_event(effective_raw(event)).ok()? {
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
             SyncMessageLikeEvent::Original(message),
         )) => Some(message),
@@ -81,7 +82,7 @@ impl RoomRules {
         event: &StoredEvent,
         edit: Option<&StoredEvent>,
     ) -> Option<RenderedPreview> {
-        let preview = match effective_raw(event).deserialize().ok()? {
+        let preview = match read_event(effective_raw(event)).ok()? {
             AnySyncTimelineEvent::State(state) => {
                 return sync_state_event(&state).map(RenderedPreview::RoomEvent);
             }

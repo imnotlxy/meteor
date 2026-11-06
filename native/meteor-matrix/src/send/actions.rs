@@ -25,6 +25,7 @@ use meteor_rules::{
     spoilers::{MSC4193_SPOILER_KEY, MSC4193_SPOILER_REASON_KEY, media_spoiler_from_content},
 };
 use meteor_store::{ReadTx, SendKind, SendRow, StoreError};
+use meteor_timeline::event::read_event;
 use ruma::{
     EventId, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedTransactionId, RoomId, TransactionId,
     UInt,
@@ -91,7 +92,7 @@ fn preview_of(event: &KnownEvent) -> MessagePreviewData {
     }
     let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
         SyncMessageLikeEvent::Original(message),
-    ))) = event.raw.deserialize()
+    ))) = read_event(&event.raw)
     else {
         return MessagePreviewData::Message;
     };
@@ -208,7 +209,7 @@ fn poll_relations(
     let related = tx.related_events(room_id, &poll.event_id, None)?;
     let readable = related.iter().filter(|event| !event.redacted);
     for event in readable.filter_map(KnownEvent::of_stored) {
-        let Ok(AnySyncTimelineEvent::MessageLike(message)) = event.raw.deserialize() else {
+        let Ok(AnySyncTimelineEvent::MessageLike(message)) = read_event(&event.raw) else {
             continue;
         };
         match message {
@@ -637,7 +638,7 @@ impl RoomMessages {
         let event = self.event(room_id, poll_event_id).await?;
         let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::UnstablePollStart(
             SyncMessageLikeEvent::Original(original),
-        ))) = event.raw.deserialize()
+        ))) = read_event(&event.raw)
         else {
             return Err(HubError::invalid("Only polls can be edited this way"));
         };

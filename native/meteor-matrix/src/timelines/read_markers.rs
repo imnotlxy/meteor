@@ -1,16 +1,17 @@
 //! Where the user stopped reading a room: its `m.fully_read` marker and read
 //! receipt, which follow what the user has seen and never move back.
 //!
-//! Each room's progress is kept here, so that what failed to reach the server
-//! is sent again as sync goes on, and so that a marker is only moved to an
-//! event known to come after the one it names. Events are ordered by the open
-//! timelines and by the stored chain.
+//! Each room's progress is kept here, so that a marker is only moved to an
+//! event known to come after the one it names, and what has not reached the
+//! server is stored before it goes out, so it still does after a restart.
+//! Events are ordered by the open timelines and by the stored chain.
 
 use super::{Timelines, lock, pagination::store_error, room::RoomCore};
 use crate::rooms::{MarkWrite, UnreadMarkWrites, UnreadState, event_log, mark_requests, state};
 use meteor_dto::{HubError, HubResult};
-use meteor_net::{NetError, SendOptions};
-use meteor_store::{ReadTx, StoreError, StoredEvent};
+use meteor_faults::crash_point;
+use meteor_net::NetError;
+use meteor_store::{PendingReadProgressRow, ReadTx, StoreError, StoredEvent};
 use ruma::{
     EventId, OwnedEventId, RoomId, UserId,
     api::{
@@ -28,11 +29,7 @@ use ruma::{
     serde::Raw,
 };
 use serde_json::json;
-use std::{
-    cmp::Ordering,
-    collections::{BTreeSet, HashMap},
-    sync::Arc,
-};
+use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 use tokio::sync::Mutex as AsyncMutex;
 
 /// Events loaded after an in-thread event to find the first one the room's
@@ -43,13 +40,11 @@ const MAIN_VIEW_CONTEXT_EVENTS: u32 = 20;
 /// event for one a receipt may name.
 const CHAIN_WALK_BATCH: u32 = 64;
 
-/// The rooms' read progress, and which of them still have some to send.
+/// The rooms' read progress, and who writes their unread marks.
 #[derive(Default)]
 pub(super) struct ReadRooms {
     progress: HashMap<ruma::OwnedRoomId, Arc<AsyncMutex<ReadProgress>>>,
     mark_writes: HashMap<ruma::OwnedRoomId, Arc<UnreadMarkWrites>>,
-    failed: BTreeSet<ruma::OwnedRoomId>,
-    resending: bool,
 }
 
 /// How far the user has read the room, per marker: what to send next, and
@@ -61,13 +56,41 @@ pub(super) struct ReadProgress {
     /// Seen as the room's newest message, so the whole room counts as read
     /// once its receipt is sent, unless a newer one arrived by then.
     settles_room_at: Option<OwnedEventId>,
+    /// What the store holds of this, once it has been asked.
+    stored: Option<Option<PendingReadProgressRow>>,
 }
 
 impl ReadProgress {
-    fn is_pending(&self) -> bool {
-        self.fully_read.pending().is_some()
-            || self.read.pending().is_some()
-            || self.settles_room_at.is_some()
+    fn from_store(row: Option<PendingReadProgressRow>) -> Self {
+        let aimed_at = |target: Option<&OwnedEventId>| MarkerProgress {
+            target: target.cloned(),
+            sent: false,
+        };
+        let stored = row.as_ref();
+        Self {
+            fully_read: aimed_at(stored.and_then(|row| row.fully_read.as_ref())),
+            read: aimed_at(stored.and_then(|row| row.read.as_ref())),
+            settles_room_at: stored.and_then(|row| row.settles_at.clone()),
+            stored: Some(row),
+        }
+    }
+
+    fn to_store(&self, room_id: &RoomId) -> Option<PendingReadProgressRow> {
+        let row = PendingReadProgressRow {
+            room_id: room_id.to_owned(),
+            fully_read: self.fully_read.pending().cloned(),
+            read: self.read.pending().cloned(),
+            settles_at: self.settles_room_at.clone(),
+        };
+        (row.fully_read.is_some() || row.read.is_some() || row.settles_at.is_some()).then_some(row)
+    }
+
+    /// The server turned this down for good, so there is nothing left of it.
+    fn give_up(&mut self) {
+        *self = Self {
+            stored: self.stored.take(),
+            ..Self::default()
+        };
     }
 
     /// Aims the markers at what `sight` saw, where it is past what they name
@@ -299,7 +322,6 @@ fn is_of_main_view(
         .is_none_or(|target| target.thread_root.is_none()))
 }
 
-/// The latest event of the room's main view, shown or not.
 /// Which event a read receipt for `event_id` names, if one goes out at all: a
 /// receipt doesn't point at the user's own events, so the latest one before
 /// it does.
@@ -336,6 +358,30 @@ fn own_read_receipts(
         own_receipt(ReceiptType::Read)?,
         own_receipt(ReceiptType::ReadPrivate)?,
     ])
+}
+
+/// A receipt no newer than those the user has would pull them back, where the
+/// server lets it; one the store can't place is for the server to judge.
+fn receipt_moves_on(
+    tx: &ReadTx<'_>,
+    own_user_id: &UserId,
+    room_id: &RoomId,
+    core: Option<&RoomCore>,
+    target: &EventId,
+) -> Result<bool, StoreError> {
+    let order = EventOrder::of(tx, room_id, core)?;
+    for previous in own_read_receipts(tx, own_user_id, room_id)?
+        .iter()
+        .flatten()
+    {
+        if order
+            .compare(target, previous)?
+            .is_some_and(Ordering::is_le)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Where the room's main view shows an event.
@@ -385,7 +431,7 @@ impl Timelines {
     /// message the user has seen, unless they already name it or a later
     /// event. Once that is the room's newest message (`reached_latest`) and
     /// still is when its receipt has been sent, the whole room counts as read.
-    /// What fails is sent again as sync goes on.
+    /// What fails stays stored, for [`Self::resume_read_progress`].
     pub async fn mark_read_up_to(
         &self,
         room_id: &RoomId,
@@ -396,12 +442,72 @@ impl Timelines {
         // Held while sending, so that progress is sent in the order it was
         // made.
         let mut progress = progress.lock().await;
+        self.restore_progress(room_id, &mut progress).await?;
         let sight = self
             .sight(room_id, &seen, &progress, reached_latest)
             .await?;
         progress.advance(&seen, &sight);
-        self.send_and_remember(room_id, &mut progress, SendOptions::default())
+        self.send_and_remember(room_id, &mut progress).await
+    }
+
+    /// Sends what an earlier attempt, maybe of an earlier run, left to send.
+    pub async fn resume_read_progress(&self, room_id: &RoomId) -> HubResult<()> {
+        let progress = self.progress_of(room_id);
+        let mut progress = progress.lock().await;
+        self.restore_progress(room_id, &mut progress).await?;
+        self.send_and_remember(room_id, &mut progress).await
+    }
+
+    /// The user marked the room unread, so what still waits must not clear
+    /// that.
+    pub async fn keep_mark_of_read_progress(&self, room_id: &RoomId) -> HubResult<()> {
+        let progress = self.progress_of(room_id);
+        let mut progress = progress.lock().await;
+        self.restore_progress(room_id, &mut progress).await?;
+        progress.settles_room_at = None;
+        self.store_progress(room_id, &mut progress)
             .await
+            .map_err(store_error)
+    }
+
+    async fn restore_progress(
+        &self,
+        room_id: &RoomId,
+        progress: &mut ReadProgress,
+    ) -> HubResult<()> {
+        if progress.stored.is_some() {
+            return Ok(());
+        }
+        let wanted = room_id.to_owned();
+        let row = self
+            .inner
+            .store
+            .read(move |tx| tx.pending_read_progress(&wanted))
+            .await
+            .map_err(store_error)?;
+        *progress = ReadProgress::from_store(row);
+        Ok(())
+    }
+
+    async fn store_progress(
+        &self,
+        room_id: &RoomId,
+        progress: &mut ReadProgress,
+    ) -> Result<(), StoreError> {
+        let row = progress.to_store(room_id);
+        if progress.stored.as_ref() == Some(&row) {
+            return Ok(());
+        }
+        let (wanted, written) = (room_id.to_owned(), row.clone());
+        self.inner
+            .store
+            .write_replayable(move |tx| match &written {
+                Some(row) => tx.put_pending_read_progress(row),
+                None => tx.remove_pending_read_progress(&wanted),
+            })
+            .await?;
+        progress.stored = Some(row);
+        Ok(())
     }
 
     async fn sight(
@@ -455,23 +561,22 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         progress: &mut ReadProgress,
-        options: SendOptions,
     ) -> HubResult<()> {
-        let result = self.send_pending(room_id, progress, options).await;
-        let mut read = lock(&self.inner.read);
-        match &result {
-            Err(failure) if !failure.is_transient() => {
-                *progress = ReadProgress::default();
-                read.failed.remove(room_id);
-            }
-            _ if progress.is_pending() => {
-                read.failed.insert(room_id.to_owned());
-            }
-            _ => {
-                read.failed.remove(room_id);
-            }
+        self.store_progress(room_id, progress)
+            .await
+            .map_err(store_error)?;
+        crash_point!("read.progress.before");
+        let result = self.send_pending(room_id, progress).await;
+        crash_point!("read.progress.after");
+        if result
+            .as_ref()
+            .is_err_and(|failure| !failure.is_transient())
+        {
+            progress.give_up();
         }
-        result.map_err(|failure| failure.error)
+        let stored = self.store_progress(room_id, progress).await;
+        result.map_err(|failure| failure.error)?;
+        stored.map_err(store_error)
     }
 
     /// Sends what `progress` has not sent yet, one request after the other,
@@ -480,28 +585,16 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         progress: &mut ReadProgress,
-        options: SendOptions,
     ) -> Result<(), ReadFailure> {
         let mut result = Ok(());
         if let Some(target) = progress.fully_read.pending().cloned() {
-            match self
-                .send_receipt(
-                    room_id,
-                    create_receipt::ReceiptType::FullyRead,
-                    ReceiptThread::Unthreaded,
-                    target,
-                    options,
-                )
-                .await
-            {
+            match self.send_read_marker(room_id, target).await {
                 Ok(()) => progress.fully_read.sent = true,
-                Err(error) => {
-                    result = Err(ReadFailure::of(&error, "Failed to move the read marker"))
-                }
+                Err(failure) => result = Err(failure),
             }
         }
         if let Some(target) = progress.read.pending().cloned() {
-            match self.send_read_receipt(room_id, target, options).await {
+            match self.send_read_receipt(room_id, target).await {
                 Ok(()) => progress.read.sent = true,
                 Err(failure) => result = result.and(Err(failure)),
             }
@@ -510,8 +603,9 @@ impl Timelines {
             && let Some(seen) = progress.settles_room_at.clone()
         {
             // A message that arrived meanwhile is still unread.
-            if self.is_newest_message(room_id, &seen) {
-                match self.settle_room_read(room_id, Some(seen), options).await {
+            let still_newest = self.is_newest_message(room_id, &seen).await;
+            if still_newest.map_err(ReadFailure::store)? {
+                match self.settle_room_read(room_id, Some(seen)).await {
                     Ok(()) => progress.settles_room_at = None,
                     Err(failure) => result = result.and(Err(failure)),
                 }
@@ -522,9 +616,65 @@ impl Timelines {
         result
     }
 
-    fn is_newest_message(&self, room_id: &RoomId, seen: &EventId) -> bool {
-        self.existing_core(room_id)
-            .is_some_and(|core| lock(&core).is_newest_message(seen))
+    /// Goes by what the store has last rather than by the room's live
+    /// timeline, which a restart or closing the room may have taken away.
+    async fn is_newest_message(
+        &self,
+        room_id: &RoomId,
+        seen: &EventId,
+    ) -> Result<bool, StoreError> {
+        let core = self.existing_core(room_id).unwrap_or_else(|| {
+            Arc::new(std::sync::Mutex::new(RoomCore::new(
+                room_id.to_owned(),
+                self.inner.own_user_id.clone(),
+            )))
+        });
+        let room_id = room_id.to_owned();
+        let seen = seen.to_owned();
+        self.run_on(core, move |core, tx, _| {
+            let newest = walk_back(tx, &room_id, None, |event| {
+                Ok(is_of_main_view(tx, &room_id, event)?
+                    && core.take_in_stored(tx, &event.event_id)?.is_some())
+            })?;
+            Ok(newest.as_deref() == Some(&*seen))
+        })
+        .await
+    }
+
+    /// Sends the read marker to `event_id` unless that would not move the
+    /// server's forward: account data takes whatever comes, so a marker
+    /// stored before another device moved on would pull it back. What the
+    /// store can't place goes out, for the server to judge.
+    async fn send_read_marker(
+        &self,
+        room_id: &RoomId,
+        event_id: OwnedEventId,
+    ) -> Result<(), ReadFailure> {
+        let core = self.existing_core(room_id);
+        let wanted = room_id.to_owned();
+        let target = event_id.clone();
+        let reached = self
+            .inner
+            .store
+            .read(move |tx| {
+                let core = core.as_ref().map(|core| lock(core));
+                let order = EventOrder::of(tx, &wanted, core.as_deref())?;
+                let server = state::fully_read(tx, &wanted)?;
+                Ok(order.placement(&target, &[server.as_deref()])? == Placement::AtOrAhead)
+            })
+            .await
+            .map_err(ReadFailure::store)?;
+        if reached {
+            return Ok(());
+        }
+        self.send_receipt(
+            room_id,
+            create_receipt::ReceiptType::FullyRead,
+            ReceiptThread::Unthreaded,
+            event_id,
+        )
+        .await
+        .map_err(|error| ReadFailure::of(&error, "Failed to move the read marker"))
     }
 
     /// Sends a receipt for `event_id` unless that would not move the
@@ -533,7 +683,6 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         event_id: OwnedEventId,
-        options: SendOptions,
     ) -> Result<(), ReadFailure> {
         let core = self.existing_core(room_id);
         let own_user_id = self.inner.own_user_id.clone();
@@ -547,19 +696,9 @@ impl Timelines {
                     return Ok(None);
                 };
                 let core = core.as_ref().map(|core| lock(core));
-                let order = EventOrder::of(tx, &wanted, core.as_deref())?;
-                for previous in own_read_receipts(tx, &own_user_id, &wanted)?
-                    .iter()
-                    .flatten()
-                {
-                    if order
-                        .compare(&target, previous)?
-                        .is_some_and(Ordering::is_le)
-                    {
-                        return Ok(None);
-                    }
-                }
-                Ok(Some(target))
+                let moves_on =
+                    receipt_moves_on(tx, &own_user_id, &wanted, core.as_deref(), &target);
+                Ok(moves_on?.then_some(target))
             })
             .await
             .map_err(ReadFailure::store)?;
@@ -570,9 +709,28 @@ impl Timelines {
             ReceiptType::Read => create_receipt::ReceiptType::Read,
             _ => create_receipt::ReceiptType::ReadPrivate,
         };
-        self.send_receipt(room_id, receipt_type, ReceiptThread::Main, target, options)
+        self.send_receipt(room_id, receipt_type, ReceiptThread::Main, target)
             .await
             .map_err(|error| ReadFailure::of(&error, "Failed to send read receipt"))
+    }
+
+    /// Whether a read receipt for `event_id` would say anything new.
+    pub async fn read_receipt_moves_on(
+        &self,
+        room_id: &RoomId,
+        event_id: &EventId,
+    ) -> Result<bool, StoreError> {
+        let core = self.existing_core(room_id);
+        let own_user_id = self.inner.own_user_id.clone();
+        let room_id = room_id.to_owned();
+        let event_id = event_id.to_owned();
+        self.inner
+            .store
+            .read(move |tx| {
+                let core = core.as_ref().map(|core| lock(core));
+                receipt_moves_on(tx, &own_user_id, &room_id, core.as_deref(), &event_id)
+            })
+            .await
     }
 
     async fn send_receipt(
@@ -581,11 +739,10 @@ impl Timelines {
         receipt_type: create_receipt::ReceiptType,
         thread: ReceiptThread,
         event_id: OwnedEventId,
-        options: SendOptions,
     ) -> Result<(), NetError> {
         let mut request = create_receipt::Request::new(room_id.to_owned(), receipt_type, event_id);
         request.thread = thread;
-        self.inner.net.send_with(request, options).await.map(|_| ())
+        self.inner.net.send(request).await.map(|_| ())
     }
 
     /// Lets the room count as read up to `read_event_id`, whose read receipt
@@ -594,11 +751,10 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         read_event_id: Option<OwnedEventId>,
-        options: SendOptions,
     ) -> Result<(), ReadFailure> {
         // Receipts of the main timeline target the main thread, which doesn't
         // count as reading the room, so the flag would stay set.
-        self.write_unread_mark(room_id, false, options).await?;
+        self.write_unread_mark(room_id, false).await?;
         if let Some(event_id) = read_event_id {
             self.inner
                 .rooms
@@ -626,33 +782,23 @@ impl Timelines {
     /// Sets or clears the room's unread mark. What marks a room and what
     /// reads it go through here, see [`UnreadMarkWrites`].
     pub async fn set_unread_mark(&self, room_id: &RoomId, unread: bool) -> HubResult<()> {
-        self.write_unread_mark(room_id, unread, SendOptions::default())
+        self.write_unread_mark(room_id, unread)
             .await
             .map_err(|failure| failure.error)
     }
 
-    async fn write_unread_mark(
-        &self,
-        room_id: &RoomId,
-        unread: bool,
-        options: SendOptions,
-    ) -> Result<(), ReadFailure> {
+    async fn write_unread_mark(&self, room_id: &RoomId, unread: bool) -> Result<(), ReadFailure> {
         let writes = lock(&self.inner.read)
             .mark_writes
             .entry(room_id.to_owned())
             .or_default()
             .clone();
         writes
-            .run(unread, |write| self.write_mark(room_id, write, options))
+            .run(unread, |write| self.write_mark(room_id, write))
             .await
     }
 
-    async fn write_mark(
-        &self,
-        room_id: &RoomId,
-        write: MarkWrite,
-        options: SendOptions,
-    ) -> Result<(), ReadFailure> {
+    async fn write_mark(&self, room_id: &RoomId, write: MarkWrite) -> Result<(), ReadFailure> {
         let stored = self
             .inner
             .rooms
@@ -661,14 +807,13 @@ impl Timelines {
             .map_err(ReadFailure::store)?;
         let requests = mark_requests(write, stored.marked, stored.unstable_marked);
         if let Some(unread) = requests.stable {
-            self.put_mark(room_id, MarkedUnreadEventContent::new(unread), options)
+            self.put_mark(room_id, MarkedUnreadEventContent::new(unread))
                 .await?;
         }
         if let Some(unread) = requests.unstable {
             self.put_mark(
                 room_id,
                 UnstableMarkedUnreadEventContent::from(MarkedUnreadEventContent::new(unread)),
-                options,
             )
             .await?;
         }
@@ -677,12 +822,7 @@ impl Timelines {
 
     /// The summary sent next carries the mark: it shows as soon as the server
     /// has it.
-    async fn put_mark<C>(
-        &self,
-        room_id: &RoomId,
-        content: C,
-        options: SendOptions,
-    ) -> Result<(), ReadFailure>
+    async fn put_mark<C>(&self, room_id: &RoomId, content: C) -> Result<(), ReadFailure>
     where
         C: ruma::events::RoomAccountDataEventContent + serde::Serialize,
     {
@@ -706,7 +846,7 @@ impl Timelines {
         })?;
         self.inner
             .net
-            .send_with(request, options)
+            .send(request)
             .await
             .map_err(|error| failed(&error))?;
         self.inner
@@ -714,34 +854,6 @@ impl Timelines {
             .accept_room_account_data(room_id, event_type, raw)
             .await
             .map_err(ReadFailure::store)
-    }
-
-    /// One request after another goes out again now that sync got through.
-    /// Each waits out what the server answers: a failed request is only given
-    /// up for good by a final answer, or by leaving the room.
-    pub(super) fn resend_failed_reads(&self) {
-        let rooms = {
-            let mut read = lock(&self.inner.read);
-            if read.failed.is_empty() || read.resending {
-                return;
-            }
-            read.resending = true;
-            read.failed.clone()
-        };
-        let this = self.clone();
-        self.inner.tasks.spawn(async move {
-            for room_id in rooms {
-                let progress = this.progress_of(&room_id);
-                let mut progress = progress.lock().await;
-                let resent = this
-                    .send_and_remember(&room_id, &mut progress, SendOptions::until_cancelled())
-                    .await;
-                if let Err(error) = resent {
-                    eprintln!("meteor: sending read progress failed: {}", error.message);
-                }
-            }
-            lock(&this.inner.read).resending = false;
-        });
     }
 
     #[cfg(test)]
@@ -757,17 +869,11 @@ impl Timelines {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    #[cfg(test)]
-    pub(super) fn has_failed_reads(&self, room_id: &RoomId) -> bool {
-        lock(&self.inner.read).failed.contains(room_id)
-    }
-
     /// The user left the room, so nothing more is to be sent there.
     pub(super) fn forget_read_progress(&self, room_id: &RoomId) {
         let mut read = lock(&self.inner.read);
         read.progress.remove(room_id);
         read.mark_writes.remove(room_id);
-        read.failed.remove(room_id);
     }
 
     /// The event to load a focused timeline of the room's main view around to

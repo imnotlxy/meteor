@@ -233,6 +233,58 @@ async fn avatars_are_uploaded_then_set_and_removed() {
     assert_eq!(details(&app, &account).await.room_avatar_url, None);
 }
 
+const AVATAR: &str = "mxc://localhost/avatar";
+
+fn avatar_bytes() -> Vec<u8> {
+    Route::ok(json!("the picture")).body.into_bytes()
+}
+
+#[tokio::test]
+async fn a_room_avatar_is_the_thumbnail_of_the_asked_size_and_comes_from_the_cache_after_that() {
+    let (app, account) = room_with("room-avatar-thumbnail", vec![]).await;
+    answer(&app, "/thumbnail/", Route::ok(json!("the picture")));
+
+    let first = room_avatar(&account, ROOM, AVATAR, 48, 64).await;
+    let again = room_avatar(&account, ROOM, AVATAR, 48, 64).await;
+
+    assert_eq!(first, Ok(Some(avatar_bytes())));
+    assert_eq!(again, first);
+    let fetched = requests(&app, "/thumbnail/");
+    assert_eq!(fetched.len(), 1, "{fetched:?}");
+    assert!(fetched[0].0.contains("width=48"), "{fetched:?}");
+    assert!(fetched[0].0.contains("height=64"), "{fetched:?}");
+}
+
+#[tokio::test]
+async fn a_room_avatar_the_server_cannot_thumbnail_is_the_file_itself() {
+    let (app, account) = room_with("room-avatar-file", vec![]).await;
+    answer(&app, "/thumbnail/", not_found());
+    answer(&app, "/download/", Route::ok(json!("the picture")));
+
+    let avatar = room_avatar(&account, ROOM, AVATAR, 48, 48).await;
+
+    assert_eq!(avatar, Ok(Some(avatar_bytes())));
+}
+
+#[tokio::test]
+async fn a_room_without_an_avatar_asks_the_server_for_nothing() {
+    let (app, account) = room_with("room-avatar-none", vec![]).await;
+
+    assert_eq!(room_avatar(&account, ROOM, "", 48, 48).await, Ok(None));
+
+    assert!(requests(&app, "/media/").is_empty());
+}
+
+#[tokio::test]
+async fn the_avatar_of_a_room_the_account_never_saw_is_not_fetched() {
+    let (app, account) = room_with("room-avatar-unknown", vec![]).await;
+
+    let avatar = room_avatar(&account, "!elsewhere:localhost", AVATAR, 48, 48).await;
+
+    assert_eq!(avatar.map_err(|error| error.code), Err(ErrorCode::NotFound));
+    assert!(requests(&app, "/media/").is_empty());
+}
+
 #[tokio::test]
 async fn changes_beyond_the_power_level_are_refused_before_any_request() {
     let (app, account) = room_with(

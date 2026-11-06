@@ -59,6 +59,7 @@ const TOGGLED: &str = "🔁";
 const WANTED_AGAIN: &str = "wanted again";
 const READ: &str = "read";
 const READ_RESUMED: &str = "read resumed";
+const READ_PROGRESS: &str = "read progress";
 
 fn room() -> &'static RoomId {
     room_id!("!room:localhost")
@@ -233,6 +234,21 @@ async fn send_crash_workload() {
                 tokio::task::yield_now().await;
             }
             must(mark_room_as_read(&account, ROOM).await);
+        }
+        READ_PROGRESS => {
+            let unread = || session.rooms.read_position(room().to_owned());
+            let latest = loop {
+                match must(unread().await).unread_latest() {
+                    Some(latest) => break latest.clone(),
+                    None => tokio::task::yield_now().await,
+                }
+            };
+            must(
+                session
+                    .timelines
+                    .mark_read_up_to(room(), latest, false)
+                    .await,
+            );
         }
         READ_RESUMED => {
             while !must(session.rooms.rooms_with_pending_reads().await).is_empty() {
@@ -609,6 +625,93 @@ async fn a_crash_before_the_receipt_sends_it_on_the_next_start() {
     let status = finished(child(&dir, &server.url, READ_RESUMED)).await;
 
     assert!(status.success(), "{status}");
+    assert_eq!(server.requests.count("/receipt/m.read/"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_before_read_progress_goes_out_sends_it_on_the_next_start() {
+    let server = TestServer::start().await;
+    server.state().sync_waits = true;
+    let dir = scratch_dir("read-progress-crash");
+    let message = json!({
+        "type": "m.room.message",
+        "sender": BOB,
+        "event_id": "$read",
+        "origin_server_ts": 10,
+        "content": { "msgtype": "m.text", "body": "read this" },
+    });
+    let joined = new_room(vec![member(ALICE, "join", None)], false);
+    let more = json!({ "timeline": [message] });
+    {
+        let mut state = server.state();
+        let responses = &mut state.room_responses;
+        responses.push_back(json!({ "rooms": { ROOM: joined } }));
+        responses.push_back(json!({ "rooms": { ROOM: more } }));
+    }
+
+    let mut reading = child(&dir, &server.url, READ_PROGRESS);
+    reading.env("METEOR_CRASH_AT", "read.progress.before:1");
+    let status = finished(reading).await;
+
+    assert_eq!(status.signal(), Some(SIGKILL), "{status}");
+    assert_eq!(server.requests.count("/receipt/"), 0);
+
+    room_arrives(&server);
+    let status = finished(child(&dir, &server.url, READ_RESUMED)).await;
+
+    assert!(status.success(), "{status}");
+    assert_eq!(server.requests.count("/receipt/m.fully_read/"), 1);
+    assert_eq!(server.requests.count("/receipt/m.read/"), 1);
+}
+
+/// The server took it all in, and the store says it has yet to hear: what the
+/// next sync echoes is what tells them apart.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_after_read_progress_went_out_sends_nothing_again() {
+    let server = TestServer::start().await;
+    server.state().sync_waits = true;
+    let dir = scratch_dir("read-progress-sent-crash");
+    let message = json!({
+        "type": "m.room.message",
+        "sender": BOB,
+        "event_id": "$read",
+        "origin_server_ts": 10,
+        "content": { "msgtype": "m.text", "body": "read this" },
+    });
+    let joined = new_room(vec![member(ALICE, "join", None)], false);
+    let more = json!({ "timeline": [message] });
+    {
+        let mut state = server.state();
+        let responses = &mut state.room_responses;
+        responses.push_back(json!({ "rooms": { ROOM: joined } }));
+        responses.push_back(json!({ "rooms": { ROOM: more } }));
+    }
+
+    let mut reading = child(&dir, &server.url, READ_PROGRESS);
+    reading.env("METEOR_CRASH_AT", "read.progress.after:1");
+    let status = finished(reading).await;
+
+    assert_eq!(status.signal(), Some(SIGKILL), "{status}");
+    assert_eq!(server.requests.count("/receipt/m.fully_read/"), 1);
+    assert_eq!(server.requests.count("/receipt/m.read/"), 1);
+
+    let echo = json!({
+        "receipts": { "rooms": { ROOM: {
+            "type": "m.receipt",
+            "content": { "$read": { "m.read": { ALICE: { "ts": 1, "thread_id": "main" } } } },
+        } } },
+        "account_data": { "rooms": { ROOM: [
+            { "type": "m.fully_read", "content": { "event_id": "$read" } },
+        ] } },
+    });
+    server
+        .state()
+        .room_responses
+        .push_back(json!({ "rooms": { ROOM: { "timeline": [] } }, "extensions": echo }));
+    let status = finished(child(&dir, &server.url, READ_RESUMED)).await;
+
+    assert!(status.success(), "{status}");
+    assert_eq!(server.requests.count("/receipt/m.fully_read/"), 1);
     assert_eq!(server.requests.count("/receipt/m.read/"), 1);
 }
 

@@ -30,7 +30,7 @@ use ruma::{
 };
 use serde::Deserialize;
 use std::{collections::HashMap, sync::Arc};
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, mpsc};
 
 /// A room's list. Requests go one at a time, as a reload clears what another
 /// request is about to read.
@@ -326,6 +326,52 @@ impl Timelines {
 
     /// For thread summaries without a latest reply to show, because some
     /// homeservers bundle only its content.
+    /// Answers what threads whose server gave no time for their count ask
+    /// for, one at a time. Runs as long as the account does.
+    pub(super) async fn bound_thread_counts(
+        &self,
+        mut unbounded: mpsc::UnboundedReceiver<(OwnedRoomId, OwnedEventId)>,
+    ) {
+        while let Some((room_id, root)) = unbounded.recv().await {
+            let bounded = self.bound_thread_count(&room_id, &root).await;
+            if bounded.is_none()
+                && let Some(core) = self.existing_core(&room_id)
+            {
+                lock(&core).bound_not_found(&root);
+            }
+        }
+    }
+
+    /// What the stored root says may date from long before the replies
+    /// stored since, so both the count and how far it goes are asked for
+    /// anew, and belong together. The reply is merged into the store by its
+    /// ID, like any other copy of it.
+    async fn bound_thread_count(&self, room_id: &RoomId, root: &EventId) -> Option<()> {
+        let fresh = self.request_event(room_id, root).await.ok()?;
+        let bundled = event_log::bundled_thread_of(&fresh).unwrap_or_default();
+        let until = match bundled.latest {
+            Some(latest) => latest,
+            None if bundled.count == 0 => fresh.get_field("origin_server_ts").ok()??,
+            None => self.fetch_latest_reply(room_id, root).await?.ts,
+        };
+        let (wanted, thread) = (room_id.to_owned(), root.to_owned());
+        self.inner
+            .store
+            .write_replayable(move |tx| {
+                let count = event_log::thread_count_of(tx, &wanted, &thread, bundled, Some(until));
+                tx.put_thread_count(&count?)
+            })
+            .await
+            .ok()?;
+        let core = self.existing_core(room_id)?;
+        let root = root.to_owned();
+        self.run_on(core, move |core, tx, sink| {
+            core.thread_count_changed(tx, &root, sink)
+        })
+        .await
+        .ok()
+    }
+
     pub async fn thread_latest_reply(
         &self,
         room_id: &RoomId,

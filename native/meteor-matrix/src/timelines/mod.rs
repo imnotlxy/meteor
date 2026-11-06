@@ -61,6 +61,8 @@ pub(crate) const MAX_RETAINED_MAIN_TIMELINES: usize = 10;
 pub(crate) struct Sink {
     pub(crate) snapshots: Arc<SnapshotStore>,
     pub(crate) emit: Arc<dyn Fn(AccountEvent) + Send + Sync>,
+    /// Threads the server has yet to say how far their count goes.
+    pub(crate) unbounded_threads: mpsc::UnboundedSender<(OwnedRoomId, OwnedEventId)>,
 }
 
 /// Tokens of a timeline that isn't a window of the stored chain, and the turn
@@ -210,6 +212,7 @@ struct Inner {
     decrypt_attempts: std::sync::atomic::AtomicUsize,
     commits: mpsc::UnboundedSender<Commit>,
     commit_receiver: Mutex<Option<mpsc::UnboundedReceiver<Commit>>>,
+    unbounded_receiver: Mutex<Option<mpsc::UnboundedReceiver<(OwnedRoomId, OwnedEventId)>>>,
 }
 
 /// Which main timelines outlive their chat view.
@@ -295,6 +298,7 @@ impl Timelines {
             send,
         } = parts;
         let (commits, commit_receiver) = mpsc::unbounded_channel();
+        let (unbounded_threads, unbounded_receiver) = mpsc::unbounded_channel();
         let weak: Weak<Account> = Arc::downgrade(account);
         let emit = move |event| {
             if let Some(account) = weak.upgrade() {
@@ -313,6 +317,7 @@ impl Timelines {
                 sink: Sink {
                     snapshots: account.timelines().clone(),
                     emit: Arc::new(emit),
+                    unbounded_threads,
                 },
                 tasks: account.tasks().clone(),
                 cancel: account.tasks().token().clone(),
@@ -330,6 +335,7 @@ impl Timelines {
                 decrypt_attempts: Default::default(),
                 commits,
                 commit_receiver: Mutex::new(Some(commit_receiver)),
+                unbounded_receiver: Mutex::new(Some(unbounded_receiver)),
             }),
         }
     }

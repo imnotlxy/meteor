@@ -45,6 +45,27 @@ fn pending_read_row(row: &Row<'_>) -> rusqlite::Result<PendingReadRow> {
     })
 }
 
+/// The part of a room's read progress that has not reached the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingReadProgressRow {
+    pub room_id: OwnedRoomId,
+    pub fully_read: Option<OwnedEventId>,
+    pub read: Option<OwnedEventId>,
+    /// The room counts as read once this is sent, if it still is the newest.
+    pub settles_at: Option<OwnedEventId>,
+}
+
+const PENDING_READ_PROGRESS_COLUMNS: &str = "room_id, fully_read, read, settles_at";
+
+fn pending_read_progress_row(row: &Row<'_>) -> rusqlite::Result<PendingReadProgressRow> {
+    Ok(PendingReadProgressRow {
+        room_id: row.get::<_, Parsed<_>>(0)?.0,
+        fully_read: row.get::<_, Option<Parsed<_>>>(1)?.map(|event| event.0),
+        read: row.get::<_, Option<Parsed<_>>>(2)?.map(|event| event.0),
+        settles_at: row.get::<_, Option<Parsed<_>>>(3)?.map(|event| event.0),
+    })
+}
+
 const RECEIPT_COLUMNS: &str = "room_id, thread, receipt_type, user_id, event_id, ts";
 
 fn thread_key(thread: &ReceiptThread) -> &str {
@@ -87,6 +108,28 @@ impl ReadTx<'_> {
             "SELECT {PENDING_READ_COLUMNS} FROM pending_reads ORDER BY room_id"
         ))?;
         let rows = statement.query_map([], pending_read_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn pending_read_progress(
+        &self,
+        room_id: &RoomId,
+    ) -> Result<Option<PendingReadProgressRow>, StoreError> {
+        Ok(self
+            .connection
+            .prepare_cached(&format!(
+                "SELECT {PENDING_READ_PROGRESS_COLUMNS} FROM pending_read_progress
+                 WHERE room_id = ?1"
+            ))?
+            .query_row([room_id.as_str()], pending_read_progress_row)
+            .optional()?)
+    }
+
+    pub fn all_pending_read_progress(&self) -> Result<Vec<PendingReadProgressRow>, StoreError> {
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT {PENDING_READ_PROGRESS_COLUMNS} FROM pending_read_progress ORDER BY room_id"
+        ))?;
+        let rows = statement.query_map([], pending_read_progress_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -156,6 +199,32 @@ impl ReplayableTx<'_> {
     pub fn remove_pending_read(&mut self, room_id: &RoomId) -> Result<(), StoreError> {
         self.connection
             .prepare_cached("DELETE FROM pending_reads WHERE room_id = ?1")?
+            .execute([room_id.as_str()])?;
+        Ok(())
+    }
+
+    pub fn put_pending_read_progress(
+        &mut self,
+        progress: &PendingReadProgressRow,
+    ) -> Result<(), StoreError> {
+        let event = |event: &Option<OwnedEventId>| event.as_ref().map(|id| id.to_string());
+        self.connection
+            .prepare_cached(&format!(
+                "INSERT OR REPLACE INTO pending_read_progress({PENDING_READ_PROGRESS_COLUMNS})
+                 VALUES (?1, ?2, ?3, ?4)"
+            ))?
+            .execute(params![
+                progress.room_id.as_str(),
+                event(&progress.fully_read),
+                event(&progress.read),
+                event(&progress.settles_at),
+            ])?;
+        Ok(())
+    }
+
+    pub fn remove_pending_read_progress(&mut self, room_id: &RoomId) -> Result<(), StoreError> {
+        self.connection
+            .prepare_cached("DELETE FROM pending_read_progress WHERE room_id = ?1")?
             .execute([room_id.as_str()])?;
         Ok(())
     }

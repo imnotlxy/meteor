@@ -164,6 +164,7 @@ class Actor {
     String body, {
     List<Actor> mentioning = const [],
     String? replyingTo,
+    String? inThread,
   }) async {
     final sent = await _request(
       'PUT',
@@ -179,10 +180,32 @@ class Actor {
           'm.relates_to': {
             'm.in_reply_to': {'event_id': replyingTo},
           },
+        if (inThread != null)
+          'm.relates_to': {'rel_type': 'm.thread', 'event_id': inThread},
       },
     );
     return sent['event_id'] as String;
   }
+
+  Future<void> sendImage(
+    String roomId,
+    String url, {
+    required String fileName,
+    required int width,
+    required int height,
+  }) => _request(
+    'PUT',
+    '${_roomPath(roomId)}/send/m.room.message/${_nextTransactionId++}',
+    {
+      'msgtype': 'm.image',
+      'body': fileName,
+      'url': url,
+      'info': {'mimetype': 'image/png', 'w': width, 'h': height},
+    },
+  );
+
+  Future<void> setRoomAvatar(String roomId, String url) =>
+      _request('PUT', '${_roomPath(roomId)}/state/m.room.avatar', {'url': url});
 
   Future<void> sendReaction(String roomId, String eventId, String key) =>
       _request(

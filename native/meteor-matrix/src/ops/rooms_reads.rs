@@ -105,7 +105,14 @@ async fn read_echo_moved(session: &Session, room_id: &RoomId) -> Result<(), HubE
 async fn deliver_read(session: &Session, read: PendingReadRow) -> Result<(), HubError> {
     crash_point!("read.receipt.before");
     let room_id = &read.room_id;
-    if let Some(event_id) = &read.event_id {
+    let unsaid = match &read.event_id {
+        Some(event_id) => {
+            let moves_on = session.timelines.read_receipt_moves_on(room_id, event_id);
+            moves_on.await.map_err(store_failure)?.then_some(event_id)
+        }
+        None => None,
+    };
+    if let Some(event_id) = unsaid {
         let receipt_type = ReceiptType::from(read.receipt_type.as_str());
         let sent = send_receipt(session, room_id, event_id.clone(), receipt_type).await;
         if let Err(error) = sent {
@@ -167,6 +174,10 @@ pub async fn set_room_marked_unread(
             .keep_mark_of_pending_read(&room_id)
             .await
             .map_err(store_failure)?;
+        session
+            .timelines
+            .keep_mark_of_read_progress(&room_id)
+            .await?;
     }
     while_running(account, session.timelines.set_unread_mark(&room_id, unread)).await?
 }
@@ -190,6 +201,7 @@ pub async fn retry_read_receipts(account: Arc<Account>, session: Arc<Session>) {
                     for room_id in rooms {
                         // What fails again stays stored.
                         let _ = resume_read(session, &room_id).await;
+                        let _ = session.timelines.resume_read_progress(&room_id).await;
                     }
                 }
             },

@@ -263,6 +263,8 @@ impl DurableTx<'_> {
             "chunk_events",
             "drafts",
             "pending_reads",
+            "pending_read_progress",
+            "thread_counts",
         ] {
             self.connection
                 .prepare_cached(&format!("DELETE FROM {table} WHERE room_id = ?1"))?

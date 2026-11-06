@@ -72,6 +72,22 @@ const IS_REDACTED: &str = "(redacted OR EXISTS (
     WHERE redaction.room_id = events.room_id AND redaction.relates_to = events.event_id
         AND redaction.type = 'm.room.redaction'))";
 
+/// What the server said of a thread's size. It took in the replies up to
+/// `until`, the time of the latest one it knew of, so those newer come on top,
+/// and those redacted since come off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadCountRow {
+    pub room_id: OwnedRoomId,
+    pub thread_root: OwnedEventId,
+    pub replies: u64,
+    /// `None` as long as the server gave no time, which leaves no telling
+    /// which stored replies it took in.
+    pub until: Option<MilliSecondsSinceUnixEpoch>,
+    /// How many of those up to `until` the store knew as redacted back then:
+    /// they no longer were in `replies`.
+    pub redacted: u64,
+}
+
 pub(crate) fn thread_events_sql() -> String {
     format!("SELECT {EVENT_COLUMNS} FROM events WHERE room_id = ?1 AND thread_root = ?2")
 }
@@ -266,6 +282,28 @@ impl ReadTx<'_> {
             .optional()?)
     }
 
+    pub fn thread_count(
+        &self,
+        room_id: &RoomId,
+        thread_root: &EventId,
+    ) -> Result<Option<ThreadCountRow>, StoreError> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT replies, until, redacted FROM thread_counts
+             WHERE room_id = ?1 AND thread_root = ?2",
+        )?;
+        Ok(statement
+            .query_row(params![room_id.as_str(), thread_root.as_str()], |row| {
+                Ok(ThreadCountRow {
+                    room_id: room_id.to_owned(),
+                    thread_root: thread_root.to_owned(),
+                    replies: row.get(0)?,
+                    until: row.get::<_, Option<Timestamp>>(1)?.map(|until| until.0),
+                    redacted: row.get(2)?,
+                })
+            })
+            .optional()?)
+    }
+
     /// How many redacted replies stored of the thread are no newer than
     /// `until`.
     pub fn thread_redacted_until(
@@ -396,6 +434,22 @@ impl ReplayableTx<'_> {
     /// began before the redaction arrived.
     pub fn put_event(&mut self, event: &StoredEvent) -> Result<(), StoreError> {
         write_event(self, REPLACE_UNLESS_REDACTED, event)?;
+        Ok(())
+    }
+
+    pub fn put_thread_count(&mut self, count: &ThreadCountRow) -> Result<(), StoreError> {
+        self.connection
+            .prepare_cached(
+                "INSERT OR REPLACE INTO thread_counts(room_id, thread_root, replies, until, redacted)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?
+            .execute(params![
+                count.room_id.as_str(),
+                count.thread_root.as_str(),
+                count.replies,
+                count.until.map(stored_timestamp),
+                count.redacted,
+            ])?;
         Ok(())
     }
 

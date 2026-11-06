@@ -26,7 +26,7 @@ use meteor_dto::{
     ThreadEventPreviewData,
 };
 use meteor_rules::highlights::PushEvaluator;
-use meteor_store::{ReadTx, ReceiptRow, StoreError, StoredEvent};
+use meteor_store::{ReadTx, ReceiptRow, StoreError, StoredEvent, ThreadCountRow};
 use meteor_timeline::{
     aggregator::{Aggregator, RoomContext},
     event::{Encryption, StoredEvent as TimelineEvent},
@@ -41,15 +41,13 @@ use ruma::{
     EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedTransactionId,
     OwnedUserId, RoomId, UInt, UserId,
     events::{
-        AnySyncTimelineEvent, StateEventType,
+        StateEventType,
         receipt::ReceiptThread,
         relation::RelationType,
         room::{pinned_events::RoomPinnedEventsEventContent, power_levels::RoomPowerLevels},
     },
     push::PushConditionRoomCtx,
-    serde::Raw,
 };
-use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// As many events as a timeline opens with, read from the store.
@@ -169,9 +167,8 @@ pub(super) struct RoomCore {
     /// Who quotes whom, for a quoted message that changes.
     replies: HashMap<String, BTreeSet<ItemId>>,
     reply_fetches: HashMap<String, ReplyFetch>,
-    /// What the server's bundled summary says of a thread: its size at the
-    /// time, and when its then latest reply was sent.
-    bundled_threads: HashMap<OwnedEventId, BundledThread>,
+    /// Threads whose count waits for the server to say how far it goes.
+    bounds_asked: HashSet<OwnedEventId>,
     summaries: HashMap<OwnedEventId, ChatThreadSummaryData>,
     pub(super) facts: Facts,
     read_facts: Option<ReadFacts>,
@@ -187,12 +184,6 @@ pub(super) struct RoomCore {
     pub(super) views: BTreeMap<String, Entry>,
 }
 
-#[derive(Clone, Copy)]
-struct BundledThread {
-    count: u64,
-    latest: Option<MilliSecondsSinceUnixEpoch>,
-}
-
 impl RoomCore {
     pub(super) fn new(room_id: OwnedRoomId, own_user_id: OwnedUserId) -> Self {
         Self {
@@ -205,7 +196,7 @@ impl RoomCore {
             shields: HashMap::new(),
             replies: HashMap::new(),
             reply_fetches: HashMap::new(),
-            bundled_threads: HashMap::new(),
+            bounds_asked: HashSet::new(),
             summaries: HashMap::new(),
             facts: Facts::default(),
             read_facts: None,
@@ -259,9 +250,6 @@ impl RoomCore {
                 .ok()
                 .and_then(|info| shield_of(&info));
             self.shields.insert(id.clone(), shield);
-        }
-        if let Some(bundled) = bundled_thread_of(&event.raw) {
-            self.bundled_threads.insert(id.clone(), bundled);
         }
     }
 
@@ -839,7 +827,7 @@ impl RoomCore {
         {
             self.largest_refresh = self.largest_refresh.max(dirty.len());
         }
-        self.prepare(tx, &dirty)?;
+        self.prepare(tx, &dirty, sink)?;
         let mut views = std::mem::take(&mut self.views);
         for (key, entry) in &mut views {
             self.refresh_view(tx, key, entry, &dirty, sink);
@@ -867,7 +855,12 @@ impl RoomCore {
     }
 
     /// Loads what projecting `dirty` reads besides the items themselves.
-    fn prepare(&mut self, tx: &ReadTx<'_>, dirty: &DirtySet) -> Result<(), StoreError> {
+    fn prepare(
+        &mut self,
+        tx: &ReadTx<'_>,
+        dirty: &DirtySet,
+        sink: &Sink,
+    ) -> Result<(), StoreError> {
         for id in dirty {
             let item = self
                 .aggregator
@@ -885,21 +878,46 @@ impl RoomCore {
                 }
             }
             if let ItemId::Event(event_id) = id {
-                self.refresh_summary(tx, event_id)?;
+                self.refresh_summary(tx, event_id, sink)?;
             }
         }
         Ok(())
     }
 
-    fn refresh_summary(&mut self, tx: &ReadTx<'_>, root: &EventId) -> Result<(), StoreError> {
-        let bundled = self.bundled_threads.get(root).copied();
-        let after = bundled.and_then(|bundled| bundled.latest);
-        let (latest, newer) = self.thread_as_shown(tx, root, after)?;
-        if bundled.is_none() && latest.is_none() {
+    fn refresh_summary(
+        &mut self,
+        tx: &ReadTx<'_>,
+        root: &EventId,
+        sink: &Sink,
+    ) -> Result<(), StoreError> {
+        let stated = tx.thread_count(&self.room_id, root)?;
+        let until = stated.as_ref().and_then(|stated| stated.until);
+        let (latest, newer) = self.thread_as_shown(tx, root, until)?;
+        let num_replies = match &stated {
+            Some(ThreadCountRow {
+                replies,
+                until: Some(until),
+                redacted,
+                ..
+            }) => {
+                let redacted_since = tx
+                    .thread_redacted_until(&self.room_id, root, *until)?
+                    .saturating_sub(*redacted);
+                (replies + newer).saturating_sub(redacted_since)
+            }
+            Some(stated) => {
+                if self.bounds_asked.insert(root.to_owned()) {
+                    let thread = (self.room_id.clone(), root.to_owned());
+                    let _ = sink.unbounded_threads.send(thread);
+                }
+                stated.replies
+            }
+            None => newer,
+        };
+        if num_replies == 0 {
             self.summaries.remove(root);
             return Ok(());
         }
-        let num_replies = bundled.map_or(0, |bundled| bundled.count) + newer;
         let latest_reply = match latest {
             Some(latest) => {
                 self.take_in(tx, &latest)?;
@@ -928,6 +946,22 @@ impl RoomCore {
             },
         );
         Ok(())
+    }
+
+    /// The next change of the thread asks the server again.
+    pub(super) fn bound_not_found(&mut self, root: &EventId) {
+        self.bounds_asked.remove(root);
+    }
+
+    /// Shows what the store now says of a thread's size.
+    pub(super) fn thread_count_changed(
+        &mut self,
+        tx: &ReadTx<'_>,
+        root: &EventId,
+        sink: &Sink,
+    ) -> Result<(), StoreError> {
+        self.bounds_asked.remove(root);
+        self.refresh(tx, DirtySet::from([ItemId::Event(root.to_owned())]), sink)
     }
 
     /// The latest stored reply of the thread and how many are newer than
@@ -1187,7 +1221,7 @@ impl RoomCore {
             .is_some_and(|entry| entry.view.contains(event_id))
     }
 
-    fn take_in_stored(
+    pub(super) fn take_in_stored(
         &mut self,
         tx: &ReadTx<'_>,
         event_id: &EventId,
@@ -1323,49 +1357,6 @@ fn shield_of(info: &EncryptionInfo) -> Option<MessageShield> {
         ShieldStateCode::MismatchedSender => ShieldCode::MismatchedSender,
     };
     Some(MessageShield { colour, code })
-}
-
-#[derive(Deserialize)]
-struct BundledHead {
-    unsigned: Option<BundledUnsigned>,
-}
-
-#[derive(Deserialize)]
-struct BundledUnsigned {
-    #[serde(rename = "m.relations")]
-    relations: Option<BundledRelations>,
-}
-
-#[derive(Deserialize)]
-struct BundledRelations {
-    #[serde(rename = "m.thread")]
-    thread: Option<BundledSummary>,
-}
-
-#[derive(Deserialize)]
-struct BundledSummary {
-    count: Option<u64>,
-    latest_event: Option<BundledLatest>,
-}
-
-#[derive(Deserialize)]
-struct BundledLatest {
-    origin_server_ts: Option<MilliSecondsSinceUnixEpoch>,
-}
-
-fn bundled_thread_of(raw: &Raw<AnySyncTimelineEvent>) -> Option<BundledThread> {
-    let summary = raw
-        .deserialize_as_unchecked::<BundledHead>()
-        .ok()?
-        .unsigned?
-        .relations?
-        .thread?;
-    Some(BundledThread {
-        count: summary.count.unwrap_or_default(),
-        latest: summary
-            .latest_event
-            .and_then(|latest| latest.origin_server_ts),
-    })
 }
 
 fn thread_root_of_content(content: &serde_json::Value) -> Option<OwnedEventId> {

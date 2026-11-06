@@ -2,7 +2,7 @@
 
 use super::{
     Call, Routed,
-    support::{parse, unit},
+    support::{BytesResultExt, parse, unit},
 };
 use crate::ffi::runtime::CommandOutput;
 use meteor_dto::{
@@ -325,6 +325,18 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             let args: SetRoomTopicArgs = parse(call.args)?;
             ops::set_room_topic(call.account()?, &args.room_id, args.topic.as_deref()).await?;
             unit()
+        })),
+        "room_avatar" => Ok(Box::pin(async move {
+            let a: RoomAvatarArgs = parse(call.args)?;
+            ops::room_avatar(
+                call.account()?,
+                &a.room_id,
+                &a.avatar_url,
+                a.width,
+                a.height,
+            )
+            .await
+            .optional_bytes()
         })),
         "set_room_avatar" => Ok(Box::pin(async move {
             let args: SetRoomAvatarArgs = parse(call.args)?;
@@ -663,6 +675,15 @@ struct SetRoomNameArgs {
 struct SetRoomTopicArgs {
     room_id: String,
     topic: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomAvatarArgs {
+    room_id: String,
+    avatar_url: String,
+    width: u32,
+    height: u32,
 }
 
 #[derive(Deserialize)]

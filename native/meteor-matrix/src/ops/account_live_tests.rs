@@ -19,6 +19,7 @@ use crate::{
         testing::{Heard, Heards, SessionEnder},
     },
     testing::{ScratchDir, scratch_dir},
+    timelines::TimelineTarget,
 };
 use meteor_dto::{
     DeleteDeviceOutcome, ErrorCode, ImagePackData, ImagePackSource, JoinRuleData,
@@ -26,23 +27,30 @@ use meteor_dto::{
 };
 use meteor_net::{AuthFlow, Net, SessionStore};
 use ruma::{
-    OwnedDeviceId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, TransactionId, UserId,
+    EventId, OwnedDeviceId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, TransactionId, UserId,
     api::client::{
         config::set_global_account_data,
         device::get_device,
         membership::join_room_by_id,
+        message::send_message_event,
         presence::get_presence,
         push::{delete_pushrule, get_pushers, set_pushrule},
         redact::redact_event,
         room::create_room,
         state::send_state_event,
+        sync::sync_events,
     },
-    events::{AnyStateEventContent, GlobalAccountDataEventType, StateEventType},
+    events::{
+        AnyStateEventContent, AnySyncEphemeralRoomEvent, GlobalAccountDataEventType,
+        StateEventType,
+        relation::Thread,
+        room::message::{Relation, RoomMessageEventContent},
+    },
     push::{NewPushRule, NewSimplePushRule, RuleKind},
     serde::Raw,
 };
 use serde_json::{Value, json};
-use std::{env, sync::Arc};
+use std::{env, sync::Arc, time::Duration};
 use tokio::sync::broadcast::error::RecvError;
 
 const HOMESERVER: &str = "METEOR_TEST_HOMESERVER";
@@ -117,6 +125,84 @@ impl Peer {
         request.invite = vec![invited.to_owned()];
         must(self.net.send(request).await).room_id
     }
+
+    async fn says(&self, room_id: &RoomId, body: &str) -> OwnedEventId {
+        let request = send_message_event::v3::Request::new(
+            room_id.to_owned(),
+            TransactionId::new(),
+            &RoomMessageEventContent::text_plain(body),
+        );
+        must(self.net.send(must(request)).await).event_id
+    }
+
+    async fn replies(&self, room_id: &RoomId, root: &EventId, body: &str) -> OwnedEventId {
+        let mut content = RoomMessageEventContent::text_plain(body);
+        content.relates_to = Some(Relation::Thread(Thread::plain(
+            root.to_owned(),
+            root.to_owned(),
+        )));
+        let request = send_message_event::v3::Request::new(
+            room_id.to_owned(),
+            TransactionId::new(),
+            &content,
+        );
+        must(self.net.send(must(request)).await).event_id
+    }
+
+    /// Listens to sync until `wanted` is among the receipts of `reader` in
+    /// `room_id`, as (type, event), and returns all it heard of until then.
+    async fn until_receipt(
+        &self,
+        room_id: &RoomId,
+        reader: &UserId,
+        wanted: (&str, &EventId),
+    ) -> Vec<(String, OwnedEventId)> {
+        let mut heard = Vec::new();
+        let mut since = None;
+        loop {
+            let mut request = sync_events::v3::Request::new();
+            request.since = since;
+            request.timeout = Some(Duration::from_secs(5));
+            let answer = must(self.net.send(request).await);
+            since = Some(answer.next_batch);
+            if let Some(room) = answer.rooms.join.get(room_id) {
+                heard.extend(
+                    room.ephemeral
+                        .events
+                        .iter()
+                        .flat_map(|event| receipts_of(event, reader)),
+                );
+            }
+            if heard
+                .iter()
+                .any(|(kind, event)| kind == wanted.0 && event == wanted.1)
+            {
+                return heard;
+            }
+        }
+    }
+}
+
+fn receipts_of(
+    event: &Raw<AnySyncEphemeralRoomEvent>,
+    reader: &UserId,
+) -> Vec<(String, OwnedEventId)> {
+    let event = must(event.deserialize_as_unchecked::<Value>());
+    if event["type"] != "m.receipt" {
+        return Vec::new();
+    }
+    let mut receipts = Vec::new();
+    for (event_id, kinds) in event["content"].as_object().into_iter().flatten() {
+        for (kind, users) in kinds.as_object().into_iter().flatten() {
+            if users.get(reader.as_str()).is_some() {
+                receipts.push((
+                    kind.clone(),
+                    must(OwnedEventId::try_from(event_id.as_str())),
+                ));
+            }
+        }
+    }
+    receipts
 }
 
 /// `tpl1` as the app runs it.
@@ -250,6 +336,98 @@ fn shortcodes(pack: &ImagePackData) -> Vec<&str> {
         .collect();
     shortcodes.sort_unstable();
     shortcodes
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs METEOR_TEST_HOMESERVER"]
+async fn a_private_receipt_reaches_only_own_devices() {
+    const TEST: &str = "live_private_receipt";
+    let app = app(TEST).await;
+    let own_device = peer(TEST, "tpl1").await;
+    let writer = peer(TEST, "tpl2").await;
+    let reader = app.user_id();
+    let room_id = writer.room_with(&reader).await;
+    app.joins(&room_id).await;
+    let unread = |count: u32| move |row: &Value| row.get("unreadCount") == Some(&json!(count));
+
+    let first = writer.says(&room_id, "read privately").await;
+    app.until_row(&room_id, unread(1)).await;
+    app.account.settings().set_send_read_receipts(false);
+    must(mark_room_as_read(&app.account, room_id.as_str()).await);
+    let own = own_device
+        .until_receipt(&room_id, &reader, ("m.read.private", &first))
+        .await;
+    assert!(own.iter().all(|(kind, _)| kind != "m.read"), "{own:?}");
+
+    let second = writer.says(&room_id, "read publicly").await;
+    app.until_row(&room_id, unread(1)).await;
+    app.account.settings().set_send_read_receipts(true);
+    must(mark_room_as_read(&app.account, room_id.as_str()).await);
+    let heard = writer
+        .until_receipt(&room_id, &reader, ("m.read", &second))
+        .await;
+
+    // Receipts arrive in order, so one for the first message would have come
+    // before the public one.
+    assert!(
+        heard.iter().all(|(_, event_id)| *event_id != first),
+        "the writer saw {heard:?}"
+    );
+    assert!(
+        heard.iter().all(|(kind, _)| kind != "m.read.private"),
+        "the writer saw {heard:?}"
+    );
+    app.stops().await;
+}
+
+/// The count the room's timeline shows on `root`.
+fn replies_shown(app: &Live, target: &TimelineTarget, root: &EventId) -> Option<u64> {
+    let snapshot = app.account.timelines().current(&target.key())?;
+    snapshot.items.iter().find_map(|item| {
+        let message: Value = serde_json::from_slice(&item.encoded).ok()?;
+        (message["eventId"] == root.as_str())
+            .then(|| message["threadSummary"]["numReplies"].as_u64())
+            .flatten()
+    })
+}
+
+/// Far enough back for the root to come from `/messages`, with the summary of
+/// the server, and not from sync.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs METEOR_TEST_HOMESERVER"]
+async fn a_thread_paged_in_counts_what_comes_and_goes_after_it() {
+    const TEST: &str = "live_thread_count";
+    let app = app(TEST).await;
+    let writer = peer(TEST, "tpl2").await;
+    let room_id = writer.room_with(&app.user_id()).await;
+    let root = writer.says(&room_id, "root").await;
+    let first = writer.replies(&room_id, &root, "first").await;
+    writer.replies(&room_id, &root, "second").await;
+    writer.replies(&room_id, &root, "third").await;
+    for number in 0..40 {
+        writer.says(&room_id, &format!("filler {number}")).await;
+    }
+    app.joins(&room_id).await;
+
+    let target = TimelineTarget::room(&room_id);
+    must(app.session.timelines.open(&target).await);
+    while replies_shown(&app, &target, &root).is_none() {
+        must(app.session.timelines.load_previous(&target, 20).await);
+    }
+    let shows = |count: u64| {
+        let (app, target, root) = (&app, &target, &root);
+        move |_: &[Heard]| replies_shown(app, target, root) == Some(count)
+    };
+    app.heard.until(shows(3)).await;
+
+    writer.replies(&room_id, &root, "fourth").await;
+    app.heard.until(shows(4)).await;
+
+    let transaction = TransactionId::new();
+    let request = redact_event::v3::Request::new(room_id.clone(), first, transaction);
+    must(writer.net.send(request).await);
+    app.heard.until(shows(3)).await;
+    app.stops().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

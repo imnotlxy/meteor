@@ -3,6 +3,7 @@
 //! levels, and CVE-2025-66622 with a custom join rule.
 
 use crate::{
+    event::read_event,
     project::{RoomMessagePermissions, search_result_to_chat_message},
     testing::{
         ALICE, BOB, DISCLOSED, MALLORY, ME, MODERATOR, Room, edit, event, item_id, message,
@@ -248,4 +249,26 @@ fn a_search_result_of_any_shape_is_no_result() {
             "{event}"
         );
     }
+}
+
+#[test]
+fn a_thread_summary_ruma_refuses_costs_the_root_nothing_but_the_summary() {
+    let mut root = text("$root", ALICE, 1, "still here");
+    root["unsigned"] = json!({
+        "m.relations": {
+            "m.thread": { "latest_event": { "content": {} }, "count": 2 },
+        },
+    });
+    let mut room = Room::new();
+    room.apply(&root);
+
+    assert_eq!(room.message("$root").body, "still here");
+}
+
+#[test]
+fn an_event_that_is_unreadable_itself_stays_so_without_its_summary() {
+    let mut event = text("$bad", ALICE, 1, "x");
+    event["content"]["msgtype"] = json!(5);
+    event["unsigned"] = json!({ "m.relations": { "m.thread": { "count": 2 } } });
+    assert!(read_event(&stored(&event).raw).is_err());
 }

@@ -20,10 +20,12 @@ class HeadlessDevice {
 
   /// Logs [actor] in on a new device, which also sets up cross-signing.
   static Future<HeadlessDevice> logIn(Uri homeserver, Actor actor) async {
-    final process = await Process.start(E2eEnvironment.headlessBinary, const []);
-    final log = File(
-      '${E2eEnvironment.outputDir.path}/headless-device.log',
-    ).openWrite();
+    final process = await Process.start(
+      E2eEnvironment.headlessBinary,
+      const [],
+    );
+    final log = File('${E2eEnvironment.outputDir.path}/headless-device.log')
+        .openWrite();
     process.stderr.listen(log.add);
     final device = HeadlessDevice._(process);
     final ready = device._nextEvent('ready');
@@ -125,13 +127,20 @@ class HeadlessDevice {
   /// Returns once this device has seen the one request for the backup key
   /// every device makes when a verification ends. A backup created before
   /// that would reach the app as the answer to it.
-  Future<void> waitForBackupKeyRequest() =>
-      _run('wait_for_backup_key_request');
+  Future<void> waitForBackupKeyRequest() => _run('wait_for_backup_key_request');
 
   /// Creates the account's key backup without secret storage, so that the
   /// app's recovery state stays the same and nothing makes it ask for the
   /// key: it only gets the key if this device pushes it.
   Future<void> createKeyBackup() => _run('create_key_backup');
+
+  /// Replaces the account's cross-signing identity, for its contacts to see.
+  Future<void> resetIdentity(String password) async {
+    final step = await _run('start_identity_reset') as Map<String, Object?>;
+    if (step['kind'] == 'passwordRequired') {
+      await _run('submit_identity_reset_password', {'password': password});
+    }
+  }
 
   void close() => _process.kill();
 }

@@ -1,7 +1,9 @@
 //! The live end of a room's stored timeline: what the room list reads unread
 //! counts and previews from.
 
-use meteor_store::{ChunkEventPosition, ChunkRow, ReadTx, ReplayableTx, StoreError, StoredEvent};
+use meteor_store::{
+    ChunkEventPosition, ChunkRow, ReadTx, ReplayableTx, StoreError, StoredEvent, ThreadCountRow,
+};
 use ruma::{
     EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, RoomId,
     events::StateEventType,
@@ -183,6 +185,79 @@ pub(super) fn state_head<T>(event: &Raw<T>) -> Option<(StateEventType, String, O
     ))
 }
 
+/// What the server bundled of the thread an event starts.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct BundledThread {
+    pub(crate) count: u64,
+    /// When the latest reply it knew of was sent. Some homeservers only give
+    /// that reply's content.
+    pub(crate) latest: Option<MilliSecondsSinceUnixEpoch>,
+}
+
+#[derive(Deserialize)]
+struct BundledHead {
+    unsigned: Option<BundledUnsigned>,
+}
+
+#[derive(Deserialize)]
+struct BundledUnsigned {
+    #[serde(rename = "m.relations")]
+    relations: Option<BundledRelations>,
+}
+
+#[derive(Deserialize)]
+struct BundledRelations {
+    #[serde(rename = "m.thread")]
+    thread: Option<BundledSummary>,
+}
+
+#[derive(Deserialize)]
+struct BundledSummary {
+    count: Option<u64>,
+    latest_event: Option<BundledLatest>,
+}
+
+#[derive(Deserialize)]
+struct BundledLatest {
+    origin_server_ts: Option<MilliSecondsSinceUnixEpoch>,
+}
+
+pub(crate) fn bundled_thread_of(raw: &Raw<AnySyncTimelineEvent>) -> Option<BundledThread> {
+    let summary = raw
+        .deserialize_as_unchecked::<BundledHead>()
+        .ok()?
+        .unsigned?
+        .relations?
+        .thread?;
+    Some(BundledThread {
+        count: summary.count.unwrap_or_default(),
+        latest: summary
+            .latest_event
+            .and_then(|latest| latest.origin_server_ts),
+    })
+}
+
+/// What `bundled` says as of now, with `until` as how far it goes.
+pub(crate) fn thread_count_of(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    thread_root: &EventId,
+    bundled: BundledThread,
+    until: Option<MilliSecondsSinceUnixEpoch>,
+) -> Result<ThreadCountRow, StoreError> {
+    let redacted = match until {
+        Some(until) => tx.thread_redacted_until(room_id, thread_root, until)?,
+        None => 0,
+    };
+    Ok(ThreadCountRow {
+        room_id: room_id.to_owned(),
+        thread_root: thread_root.to_owned(),
+        replies: bundled.count,
+        until,
+        redacted,
+    })
+}
+
 /// What became of a copy of an event on reaching the store.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Merged {
@@ -200,6 +275,11 @@ enum Merged {
 /// new place, so a repeated event can still carry its redaction.
 fn merge_content(tx: &mut ReplayableTx<'_>, copy: &StoredEvent) -> Result<Merged, StoreError> {
     if tx.insert_event(copy)? {
+        if let Some(bundled) = bundled_thread_of(&copy.raw) {
+            let count =
+                thread_count_of(tx, &copy.room_id, &copy.event_id, bundled, bundled.latest)?;
+            tx.put_thread_count(&count)?;
+        }
         return Ok(Merged::New);
     }
     if copy.redacted && tx.redact_event(copy)? {

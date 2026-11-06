@@ -7,7 +7,14 @@ use meteor_dto::ErrorCode;
 use meteor_net::testing::Route;
 use ruma::{OwnedRoomId, RoomId};
 use serde_json::{Value, json};
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 use tokio::sync::mpsc;
 
 fn message_ids(chat: &Chat, target: &TimelineTarget) -> HashMap<String, String> {
@@ -448,6 +455,261 @@ async fn a_thread_root_shows_its_summary_in_the_room_and_none_in_the_thread() {
 
     let shown = chat.shown(&thread);
     assert!(shown[0]["threadSummary"].is_null(), "{shown:?}");
+}
+
+/// A root whose summary gives only the content of its latest reply.
+fn root_counting(count: u32) -> Value {
+    let mut root = text("$root", "root", 1);
+    root["unsigned"] = json!({
+        "m.relations": {
+            "m.thread": {
+                "latest_event": { "content": { "msgtype": "m.text", "body": "?" } },
+                "count": count,
+                "current_user_participated": false,
+            },
+        },
+    });
+    root
+}
+
+fn summary_says(shown: &[Value], replies: u32) -> bool {
+    shown
+        .first()
+        .is_some_and(|root| root["threadSummary"]["numReplies"] == replies)
+}
+
+#[tokio::test]
+async fn stored_replies_a_summary_may_have_counted_do_not_count_twice() {
+    let chat = Chat::start("thread-summary-count", false).await;
+    answering_as_of(&chat, 2, in_thread(text("$b", "b", 3), "$root"));
+    chat.say(vec![
+        root_counting(2),
+        in_thread(text("$a", "a", 2), "$root"),
+        in_thread(text("$b", "b", 3), "$root"),
+    ])
+    .await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| summary_says(shown, 2))
+        .await;
+
+    chat.say(vec![in_thread(text("$c", "c", 4), "$root")]).await;
+
+    chat.until_shown(&target, |shown| summary_says(shown, 3))
+        .await;
+}
+
+#[tokio::test]
+async fn a_summary_nothing_can_bound_yet_keeps_its_count() {
+    let chat = Chat::start("thread-summary-unstored", false).await;
+    chat.say(vec![
+        root_counting(5),
+        in_thread(text("$a", "a", 2), "$root"),
+    ])
+    .await;
+    let target = chat.open().await;
+
+    chat.until_shown(&target, |shown| summary_says(shown, 5))
+        .await;
+}
+
+/// A homeserver that bundles the content of the latest reply only, and has
+/// `count` replies, `latest` the newest.
+fn answering_as_of(chat: &Chat, count: u32, latest: Value) {
+    chat.answer(move |line, _| {
+        if line.contains("/relations/") {
+            return Some(Route::ok(json!({ "chunk": [latest] })));
+        }
+        line.contains("/event/")
+            .then(|| Route::ok(root_counting(count)))
+    });
+}
+
+fn redaction_of(target: &str, ts: u64) -> Value {
+    let mut redaction = text(&format!("$redaction-{ts}"), "", ts);
+    redaction["type"] = json!("m.room.redaction");
+    redaction["redacts"] = json!(target);
+    redaction["content"] = json!({ "redacts": target });
+    redaction
+}
+
+fn root_counting_until(count: u32, latest: Value) -> Value {
+    let mut root = root_counting(count);
+    root["unsigned"]["m.relations"]["m.thread"]["latest_event"] = latest;
+    root
+}
+
+#[tokio::test]
+async fn a_reply_after_part_of_a_counted_thread_was_stored_adds_to_the_count() {
+    let chat = Chat::start("thread-partly-stored", false).await;
+    let stored = in_thread(text("$e", "e", 6), "$root");
+    answering_as_of(&chat, 5, stored.clone());
+    chat.say(vec![root_counting(5), stored]).await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| summary_says(shown, 5))
+        .await;
+
+    chat.say(vec![in_thread(text("$f", "f", 7), "$root")]).await;
+
+    chat.until_shown(&target, |shown| summary_says(shown, 6))
+        .await;
+}
+
+#[tokio::test]
+async fn replies_that_came_while_no_timeline_was_open_count_once() {
+    let chat = Chat::start("thread-stale-root", false).await;
+    let newest = in_thread(text("$g", "g", 8), "$root");
+    answering_as_of(&chat, 7, newest.clone());
+    chat.say(vec![
+        root_counting(5),
+        in_thread(text("$f", "f", 7), "$root"),
+        newest,
+    ])
+    .await;
+
+    let target = chat.open().await;
+
+    chat.until_shown(&target, |shown| summary_says(shown, 7))
+        .await;
+}
+
+#[tokio::test]
+async fn older_replies_paged_in_later_were_counted_already() {
+    let chat = Chat::start("thread-backfill", false).await;
+    let latest = in_thread(text("$c", "c", 4), "$root");
+    chat.say(vec![root_counting_until(3, latest.clone()), latest])
+        .await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| summary_says(shown, 3))
+        .await;
+
+    chat.say(vec![in_thread(text("$a", "a", 2), "$root")]).await;
+    chat.settled(&target).await;
+
+    assert!(summary_says(&chat.shown(&target), 3));
+}
+
+#[tokio::test]
+async fn redacting_a_counted_reply_takes_it_off_the_count() {
+    let chat = Chat::start("thread-redacted", false).await;
+    let replies: Vec<Value> = (0..5)
+        .map(|n| in_thread(text(&format!("$r{n}"), "reply", n + 2), "$root"))
+        .collect();
+    let mut events = vec![root_counting_until(5, replies[4].clone())];
+    events.extend(replies);
+    chat.say(events).await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| summary_says(shown, 5))
+        .await;
+
+    chat.say(vec![redaction_of("$r1", 20)]).await;
+
+    chat.until_shown(&target, |shown| summary_says(shown, 4))
+        .await;
+}
+
+#[tokio::test]
+async fn a_reply_redacted_before_the_server_counted_is_not_taken_off_again() {
+    let chat = Chat::start("thread-redacted-before", false).await;
+    let replies: Vec<Value> = (0..3)
+        .map(|n| in_thread(text(&format!("$r{n}"), "reply", n + 2), "$root"))
+        .collect();
+    let newest = replies[2].clone();
+    answering_as_of(&chat, 2, newest);
+    let mut events = vec![root_counting(3)];
+    events.extend(replies);
+    events.push(redaction_of("$r1", 20));
+    chat.say(events).await;
+
+    let target = chat.open().await;
+
+    chat.until_shown(&target, |shown| summary_says(shown, 2))
+        .await;
+}
+
+#[tokio::test]
+async fn a_redaction_before_any_timeline_opened_comes_off_the_count_it_followed() {
+    let chat = Chat::start("thread-redacted-closed", false).await;
+    let replies: Vec<Value> = (0..2)
+        .map(|n| in_thread(text(&format!("$r{n}"), "reply", n + 2), "$root"))
+        .collect();
+    let mut events = vec![root_counting_until(4, replies[1].clone())];
+    events.extend(replies);
+    chat.say(events).await;
+    chat.say(vec![redaction_of("$r0", 20)]).await;
+
+    let target = chat.open().await;
+
+    chat.until_shown(&target, |shown| summary_says(shown, 3))
+        .await;
+}
+
+#[tokio::test]
+async fn a_thread_with_all_its_replies_redacted_shows_no_summary() {
+    let chat = Chat::start("thread-emptied", false).await;
+    let reply = in_thread(text("$a", "a", 2), "$root");
+    chat.say(vec![root_counting_until(1, reply.clone()), reply])
+        .await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| summary_says(shown, 1))
+        .await;
+
+    chat.say(vec![redaction_of("$a", 20)]).await;
+
+    chat.until_shown(&target, |shown| {
+        shown
+            .first()
+            .is_some_and(|root| root["threadSummary"].is_null())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_count_the_server_could_not_bound_is_asked_about_at_the_next_reply() {
+    let chat = Chat::start("thread-bound-later", false).await;
+    let asked = Arc::new(AtomicUsize::new(0));
+    let first_asked = asked.clone();
+    let latest = in_thread(text("$f", "f", 7), "$root");
+    chat.answer(move |line, _| {
+        if line.contains("/relations/") {
+            return Some(Route::ok(json!({ "chunk": [latest] })));
+        }
+        if !line.contains("/event/") {
+            return None;
+        }
+        Some(match first_asked.fetch_add(1, Ordering::SeqCst) {
+            0 => Route::with_status(
+                "503 Service Unavailable",
+                json!({ "errcode": "M_UNKNOWN", "error": "no" }),
+            ),
+            _ => Route::ok(root_counting(6)),
+        })
+    });
+    chat.say(vec![root_counting(5)]).await;
+    let target = chat.open().await;
+    while asked.load(Ordering::SeqCst) == 0 {
+        tokio::task::yield_now().await;
+    }
+
+    chat.say(vec![in_thread(text("$f", "f", 7), "$root")]).await;
+
+    chat.until_shown(&target, |shown| summary_says(shown, 6))
+        .await;
+}
+
+#[tokio::test]
+async fn a_root_short_of_what_a_summary_needs_still_shows() {
+    let chat = Chat::start("thread-summary-short", false).await;
+    let mut root = root_counting(2);
+    let summary = &mut root["unsigned"]["m.relations"]["m.thread"];
+    if let Some(summary) = summary.as_object_mut() {
+        summary.remove("current_user_participated");
+    }
+    chat.say(vec![root]).await;
+
+    let target = chat.open().await;
+
+    chat.until_bodies(&target, &["root"]).await;
+    assert!(summary_says(&chat.shown(&target), 2));
 }
 
 #[tokio::test]

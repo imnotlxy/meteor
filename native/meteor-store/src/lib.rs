@@ -31,10 +31,10 @@ pub use error::{StoreError, is_database_damage};
 pub use queries::{
     chunks::{ChunkEventPosition, ChunkRow},
     drafts::{DraftKind, DraftRow},
-    events::{SenderEncryptionInfo, StoredEvent},
+    events::{SenderEncryptionInfo, StoredEvent, ThreadCountRow},
     members::MemberRow,
     meta::{MetaKey, SyncConnection},
-    receipts::{PendingReadRow, ReceiptRow},
+    receipts::{PendingReadProgressRow, PendingReadRow, ReceiptRow},
     rooms::{HeroRow, PreviewStatus, RoomEncryption, RoomRow},
     send_queue::{SendDependencyKind, SendKind, SendRow, SendStage},
     state::{StateRow, StrippedStateRow},

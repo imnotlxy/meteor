@@ -11,3 +11,22 @@ CREATE TABLE pending_reads(
     clears_mark INTEGER NOT NULL,
     echo_before TEXT
 ) STRICT, WITHOUT ROWID;
+
+-- How far the room's open timeline got and the server has yet to hear of.
+CREATE TABLE pending_read_progress(
+    room_id TEXT PRIMARY KEY NOT NULL,
+    fully_read TEXT,
+    read TEXT,
+    settles_at TEXT
+) STRICT, WITHOUT ROWID;
+
+-- What the server last said of a thread's size, which replies stored later
+-- are told apart from.
+CREATE TABLE thread_counts(
+    room_id TEXT NOT NULL,
+    thread_root TEXT NOT NULL,
+    replies INTEGER NOT NULL,
+    until INTEGER,
+    redacted INTEGER NOT NULL,
+    PRIMARY KEY(room_id, thread_root)
+) STRICT, WITHOUT ROWID;

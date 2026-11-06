@@ -29,6 +29,13 @@ pub async fn run(timelines: Timelines) {
     let Some(mut commits) = lock(&timelines.inner.commit_receiver).take() else {
         return;
     };
+    if let Some(unbounded) = lock(&timelines.inner.unbounded_receiver).take() {
+        let counting = timelines.clone();
+        timelines
+            .inner
+            .tasks
+            .spawn(async move { counting.bound_thread_counts(unbounded).await });
+    }
     let crypto = timelines.inner.crypto.clone();
     let mut rebuilds = crypto.rebuilds();
     let mut sync_states = timelines.inner.sync.subscribe_to_states();
@@ -123,7 +130,6 @@ impl Timelines {
         for room_id in commit.left {
             self.forget_left(&room_id);
         }
-        self.resend_failed_reads();
         #[cfg(test)]
         if let Some(taken) = commit.taken {
             let _ = taken.send(());

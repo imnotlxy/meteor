@@ -6,9 +6,10 @@ use super::{
     rooms::{ROOMS_NEEDING_BACKFILL_SQL, ROOMS_UPGRADED_FROM_SQL, ROOMS_UPGRADED_TO_SQL},
 };
 use crate::{
-    ChunkEventPosition, ChunkRow, DraftKind, DraftRow, HeroRow, MemberRow, MetaKey, PendingReadRow,
-    PreviewStatus, ReceiptRow, RoomEncryption, RoomRow, SendDependencyKind, SendKind, SendRow,
-    SendStage, StateRow, Store, StoreError, StoredEvent, StrippedStateRow, SyncConnection,
+    ChunkEventPosition, ChunkRow, DraftKind, DraftRow, HeroRow, MemberRow, MetaKey,
+    PendingReadProgressRow, PendingReadRow, PreviewStatus, ReceiptRow, RoomEncryption, RoomRow,
+    SendDependencyKind, SendKind, SendRow, SendStage, StateRow, Store, StoreError, StoredEvent,
+    StrippedStateRow, SyncConnection,
 };
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedRoomId, OwnedTransactionId, RoomId, TransactionId, UInt,
@@ -1186,6 +1187,117 @@ async fn a_stage_this_build_does_not_know_is_a_decode_failure() -> TestResult {
     let read = fixture.store.read(|tx| tx.queued_send("txn".into())).await;
 
     assert!(matches!(read, Err(StoreError::Decode(_))), "{read:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_thread_count_comes_back_as_written_and_leaves_with_its_room() -> TestResult {
+    let fixture = fixture().await?;
+    let room = owned_room_id!("!counted:localhost");
+    let root = owned_event_id!("$root");
+    let count = crate::ThreadCountRow {
+        room_id: room.clone(),
+        thread_root: root.clone(),
+        replies: 5,
+        until: None,
+        redacted: 0,
+    };
+    let bounded = crate::ThreadCountRow {
+        until: Some(MilliSecondsSinceUnixEpoch(ruma::uint!(7))),
+        redacted: 2,
+        ..count.clone()
+    };
+    let written = count.clone();
+    fixture
+        .store
+        .write_replayable(move |tx| tx.put_thread_count(&written))
+        .await?;
+    let (wanted, thread) = (room.clone(), root.clone());
+    let stated = fixture
+        .store
+        .read(move |tx| tx.thread_count(&wanted, &thread));
+    assert_eq!(stated.await?, Some(count));
+
+    let replacing = bounded.clone();
+    fixture
+        .store
+        .write_replayable(move |tx| tx.put_thread_count(&replacing))
+        .await?;
+    let (wanted, thread) = (room.clone(), root.clone());
+    let stated = fixture
+        .store
+        .read(move |tx| tx.thread_count(&wanted, &thread));
+    assert_eq!(stated.await?, Some(bounded));
+
+    let gone = room.clone();
+    fixture
+        .store
+        .write_durable(move |tx| tx.remove_room(&gone))
+        .await?;
+    let stated = fixture.store.read(move |tx| tx.thread_count(&room, &root));
+    assert_eq!(stated.await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn pending_read_progress_comes_back_as_written_and_leaves_with_its_room() -> TestResult {
+    let fixture = fixture().await?;
+    let mine = owned_room_id!("!a:localhost");
+    let other = owned_room_id!("!b:localhost");
+    let whole = PendingReadProgressRow {
+        room_id: mine.clone(),
+        fully_read: Some(owned_event_id!("$marker")),
+        read: Some(owned_event_id!("$receipt")),
+        settles_at: Some(owned_event_id!("$newest")),
+    };
+    let settling = PendingReadProgressRow {
+        room_id: other.clone(),
+        fully_read: None,
+        read: None,
+        settles_at: Some(owned_event_id!("$newest")),
+    };
+
+    let (row, kept, rest) = (room(mine.clone()), whole.clone(), settling.clone());
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            tx.put_room(&row)?;
+            tx.put_pending_read_progress(&kept)?;
+            tx.put_pending_read_progress(&rest)
+        })
+        .await?;
+
+    let wanted = mine.clone();
+    let found = fixture
+        .store
+        .read(move |tx| tx.pending_read_progress(&wanted))
+        .await?;
+    assert_eq!(found, Some(whole.clone()));
+    let all = fixture
+        .store
+        .read(|tx| tx.all_pending_read_progress())
+        .await?;
+    assert_eq!(all, vec![whole, settling.clone()]);
+
+    fixture
+        .store
+        .write_durable(move |tx| tx.remove_room(&mine))
+        .await?;
+    let all = fixture
+        .store
+        .read(|tx| tx.all_pending_read_progress())
+        .await?;
+    assert_eq!(all, vec![settling]);
+
+    fixture
+        .store
+        .write_replayable(move |tx| tx.remove_pending_read_progress(&other))
+        .await?;
+    let all = fixture
+        .store
+        .read(|tx| tx.all_pending_read_progress())
+        .await?;
+    assert_eq!(all, vec![]);
     Ok(())
 }
 

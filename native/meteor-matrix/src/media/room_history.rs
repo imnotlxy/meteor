@@ -12,6 +12,7 @@ use meteor_rules::{
     content::{media_source_json, visual_media},
     spoilers::media_spoiler_from_event_json,
 };
+use meteor_timeline::event::read_event;
 use ruma::{
     RoomId, UInt,
     api::{
@@ -112,7 +113,7 @@ fn media_event_filter() -> RoomEventFilter {
 fn room_media_item(raw: &Raw<AnySyncTimelineEvent>) -> Option<RoomMediaHistoryItemData> {
     let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
         SyncMessageLikeEvent::Original(event),
-    ))) = raw.deserialize()
+    ))) = read_event(raw)
     else {
         return None;
     };

@@ -241,6 +241,48 @@ async fn a_reply_that_reads_as_one_only_decrypted_moves_into_its_thread() {
 }
 
 #[tokio::test]
+async fn a_counted_reply_that_reads_as_one_only_decrypted_does_not_count_twice() {
+    let chat = Chat::start("late-counted", true).await;
+    let bob = Writer::new(&chat).await;
+    let mut root = text("$root", "root", 1);
+    root["unsigned"] = json!({
+        "m.relations": {
+            "m.thread": {
+                "latest_event": text("$newest", "newest", 5),
+                "count": 3,
+            },
+        },
+    });
+    chat.say(vec![root]).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let in_thread = |body: &str| {
+        json!({
+            "msgtype": "m.text",
+            "body": body,
+            "m.relates_to": { "rel_type": "m.thread", "event_id": "$root" },
+        })
+    };
+    let (mut counted, _) = bob.encrypted("$counted", in_thread("counted"), 3).await;
+    hide_relation(&mut counted);
+    let (mut newer, _) = bob.encrypted("$newer", in_thread("newer"), 9).await;
+    hide_relation(&mut newer);
+    chat.say(vec![counted, newer]).await;
+    let main = chat.open().await;
+    let replies = |shown: &[Value], count: u32| {
+        shown
+            .first()
+            .is_some_and(|root| root["threadSummary"]["numReplies"] == count)
+    };
+    chat.until_shown(&main, |shown| replies(shown, 3)).await;
+
+    release_keys(&chat);
+
+    chat.until_bodies(&main, &["root"]).await;
+    chat.until_shown(&main, |shown| replies(shown, 4)).await;
+}
+
+#[tokio::test]
 async fn a_reply_that_reads_as_one_only_decrypted_counts_in_the_thread_list() {
     let chat = Chat::start("late-thread-list", true).await;
     let bob = Writer::new(&chat).await;

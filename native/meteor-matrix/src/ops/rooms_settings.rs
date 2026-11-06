@@ -350,6 +350,22 @@ pub async fn set_room_topic(
     while_running(account, changed).await?
 }
 
+/// A room's avatar at about `width` by `height`, or `None` if it has none.
+pub async fn room_avatar(
+    account: &Account,
+    room_id: &str,
+    avatar_url: &str,
+    width: u32,
+    height: u32,
+) -> Result<Option<Vec<u8>>, HubError> {
+    let session = session_of(account)?;
+    session.known_room(room_id).await?;
+    let image = session
+        .media
+        .mxc_image(avatar_url, width, height, false, false);
+    while_running(account, image).await?
+}
+
 pub async fn set_room_avatar(
     account: &Account,
     room_id: &str,

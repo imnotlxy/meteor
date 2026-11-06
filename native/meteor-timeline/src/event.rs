@@ -104,3 +104,16 @@ fn relation_of(content: &Value) -> Option<Relation> {
             .map(str::to_owned),
     })
 }
+
+/// Reads an event for what it says itself. What the server bundled with it
+/// may be short of what ruma insists on, such as `current_user_participated`
+/// of a thread, which then costs that summary and not the event.
+pub fn read_event(raw: &Raw<AnySyncTimelineEvent>) -> serde_json::Result<AnySyncTimelineEvent> {
+    raw.deserialize().or_else(|_| {
+        let mut event: Value = raw.deserialize_as_unchecked()?;
+        if let Some(unsigned) = event.get_mut("unsigned").and_then(Value::as_object_mut) {
+            unsigned.remove("m.relations");
+        }
+        Raw::<AnySyncTimelineEvent>::from_json_string(event.to_string())?.deserialize()
+    })
+}

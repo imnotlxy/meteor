@@ -15,7 +15,7 @@
 //! Dart does not remount a bubble when its event comes back.
 
 use crate::{
-    event::{Encryption, EventKey, Header, StoredEvent},
+    event::{Encryption, EventKey, Header, StoredEvent, read_event},
     item::{
         DirtySet, ItemContent, ItemId, ItemModel, LocalSendState, ReactionGroup, ReactionSender,
     },
@@ -630,7 +630,7 @@ impl Aggregator {
         }
         let is_redacted = self.is_redacted(id, entry);
         if header.is_state {
-            let AnySyncTimelineEvent::State(state) = entry.raw.deserialize().ok()? else {
+            let AnySyncTimelineEvent::State(state) = read_event(&entry.raw).ok()? else {
                 return None;
             };
             let draft = if is_redacted {
@@ -651,7 +651,7 @@ impl Aggregator {
                 ..Resolved::new(ItemContent::UnableToDecrypt)
             });
         }
-        let AnySyncTimelineEvent::MessageLike(event) = entry.raw.deserialize().ok()? else {
+        let AnySyncTimelineEvent::MessageLike(event) = read_event(&entry.raw).ok()? else {
             return None;
         };
         match event {
@@ -885,7 +885,7 @@ impl Aggregator {
             if self.is_event_redacted(entry) {
                 continue;
             }
-            let Ok(AnySyncTimelineEvent::MessageLike(event)) = entry.raw.deserialize() else {
+            let Ok(AnySyncTimelineEvent::MessageLike(event)) = read_event(&entry.raw) else {
                 continue;
             };
             match event {
@@ -1031,7 +1031,7 @@ fn reply_to_of(entry: &Entry) -> Option<String> {
 fn new_message_content(edit: &Entry) -> Option<RoomMessageEventContentWithoutRelation> {
     let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
         SyncMessageLikeEvent::Original(event),
-    ))) = edit.raw.deserialize()
+    ))) = read_event(&edit.raw)
     else {
         return None;
     };
