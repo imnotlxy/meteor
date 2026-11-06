@@ -35,6 +35,7 @@ import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/services/system_links.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/linux_header_bar_sync.dart';
+import 'package:meteor/widgets/menu_row.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/verification_flows_dialog.dart';
@@ -464,7 +465,7 @@ class _MainAppState extends State<MainApp> {
                   _settings.hasLoaded && _authState != AppAuthState.checking,
               isRoomListRoot: _authState == AppAuthState.authenticated,
               pageDepth: _pageDepthObserver.depth,
-              child: AppShortcuts(child: child!),
+              child: AppShortcuts(child: MenuRowButtonTheme(child: child!)),
             ),
             home: _AppRoot(
               authState: _authState,

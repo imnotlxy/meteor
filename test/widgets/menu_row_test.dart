@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/anchored_context_menu.dart';
+import 'package:meteor/widgets/menu_icon_button.dart';
 import 'package:meteor/widgets/menu_row.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
 
@@ -17,6 +18,15 @@ typedef _RowLook = ({
 void main() {
   const open = 'open';
 
+  ThemeData appTheme(TargetPlatform platform, Brightness brightness) {
+    return buildAppTheme(
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: Colors.indigo,
+        brightness: brightness,
+      ),
+    ).copyWith(platform: platform);
+  }
+
   Future<void> pumpOpener(
     WidgetTester tester,
     TargetPlatform platform,
@@ -25,12 +35,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       MaterialApp(
-        theme: buildAppTheme(
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: Colors.indigo,
-            brightness: brightness,
-          ),
-        ).copyWith(platform: platform),
+        theme: appTheme(platform, brightness),
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
@@ -52,10 +57,11 @@ void main() {
     );
     final paragraph = tester.renderObject<RenderParagraph>(find.text(label));
     final iconWidget = tester.widget<Icon>(find.byIcon(icon));
+    final iconTheme = IconTheme.of(tester.element(find.byIcon(icon)));
     return (
       height: tester.getSize(row).height,
-      iconSize: iconWidget.size!,
-      iconColor: iconWidget.color,
+      iconSize: iconWidget.size ?? iconTheme.size!,
+      iconColor: iconWidget.color ?? iconTheme.color,
       labelStart:
           tester.getTopLeft(find.text(label)).dx - tester.getTopLeft(row).dx,
       labelStyle: paragraph.text.style,
@@ -112,6 +118,131 @@ void main() {
       });
     }
   }
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.linux]) {
+    for (final brightness in Brightness.values) {
+      testWidgets('a MenuItemButton has the row of the long press menu on '
+          '${platform.name} in ${brightness.name}', (tester) async {
+        const reply = 'Reply';
+        const delete = 'Delete';
+        const waiting = 'Waiting';
+
+        await pumpOpener(tester, platform, brightness, (context) {
+          showPopDialogMenu<String>(
+            context: context,
+            position: const RelativeRect.fromLTRB(10, 10, 10, 10),
+            items: const [
+              PopDialogMenuItem(value: reply, icon: Icons.reply, label: reply),
+              PopDialogMenuItem(
+                value: delete,
+                icon: Icons.delete_outline,
+                label: delete,
+                destructive: true,
+              ),
+              PopDialogMenuItem(
+                value: waiting,
+                icon: Icons.logout,
+                label: waiting,
+                destructive: true,
+                enabled: false,
+              ),
+            ],
+          );
+        });
+        final menuReply = lookOf(tester, reply, Icons.reply);
+        final menuDelete = lookOf(tester, delete, Icons.delete_outline);
+        final menuWaiting = lookOf(tester, waiting, Icons.logout);
+
+        await tester.tapAt(const Offset(790, 590));
+        await tester.pumpAndSettle();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: appTheme(platform, brightness),
+            builder: (context, child) => MenuRowButtonTheme(child: child!),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) {
+                  final destructive = destructiveMenuItemStyle(
+                    Theme.of(context).colorScheme,
+                  );
+                  return MenuIconButton(
+                    menuChildren: [
+                      MenuItemButton(
+                        leadingIcon: const Icon(Icons.reply),
+                        onPressed: () {},
+                        child: const Text(reply),
+                      ),
+                      MenuItemButton(
+                        leadingIcon: const Icon(Icons.delete_outline),
+                        style: destructive,
+                        onPressed: () {},
+                        child: const Text(delete),
+                      ),
+                      MenuItemButton(
+                        leadingIcon: const Icon(Icons.logout),
+                        style: destructive,
+                        child: const Text(waiting),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.byType(IconButton));
+        await tester.pumpAndSettle();
+
+        expect(lookOf(tester, reply, Icons.reply), menuReply);
+        expect(lookOf(tester, delete, Icons.delete_outline), menuDelete);
+        expect(lookOf(tester, waiting, Icons.logout), menuWaiting);
+        expect(
+          tester.getTopLeft(find.text(delete)).dy -
+              tester.getTopLeft(find.text(reply)).dy,
+          menuReply.height,
+          reason: 'rows must not be padded apart beyond their ink',
+        );
+      });
+    }
+  }
+
+  testWidgets('a selectable row lines its label up with an icon row', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme(TargetPlatform.linux, Brightness.light),
+        builder: (context, child) => MenuRowButtonTheme(child: child!),
+        home: Scaffold(
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SelectableMenuItem(
+                selected: true,
+                onPressed: () {},
+                child: const Text('Chosen'),
+              ),
+              MenuItemButton(
+                leadingIcon: const Icon(Icons.reply),
+                onPressed: () {},
+                child: const Text('Reply'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      tester.getTopLeft(find.text('Chosen')).dx,
+      tester.getTopLeft(find.text('Reply')).dx,
+    );
+    expect(
+      tester.getSize(find.byIcon(Icons.check)),
+      const Size.square(MenuRow.iconSize),
+    );
+  });
 
   group('MenuRow', () {
     Future<ColorScheme> pumpRow(WidgetTester tester, MenuRow row) async {

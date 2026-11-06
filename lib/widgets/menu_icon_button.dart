@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'menu_row.dart';
+
 /// An icon button opening a Material 3 menu of [MenuItemButton]s just below
 /// itself, so the menu never covers the button that opened it.
 class MenuIconButton extends StatelessWidget {
@@ -57,7 +59,7 @@ class SelectableMenuItem extends StatelessWidget {
         checked: selected,
         inMutuallyExclusiveGroup: true,
         child: SizedBox.square(
-          dimension: 24,
+          dimension: MenuRow.iconSize,
           child: selected ? const Icon(Icons.check) : null,
         ),
       ),
@@ -72,5 +74,11 @@ ButtonStyle destructiveMenuItemStyle(ColorScheme colorScheme) {
   return MenuItemButton.styleFrom(
     foregroundColor: colorScheme.error,
     iconColor: colorScheme.error,
+    disabledForegroundColor: colorScheme.error.withValues(
+      alpha: MenuRow.disabledOpacity,
+    ),
+    disabledIconColor: colorScheme.onSurface.withValues(
+      alpha: MenuRow.disabledOpacity,
+    ),
   );
 }

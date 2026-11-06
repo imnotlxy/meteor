@@ -57,7 +57,6 @@ class _ChatHeader extends StatelessWidget {
               // The room list shows it beside a two-pane chat.
               if (onBack != null) const TransfersButton(),
               _ChatHeaderMenu(
-                chatFontScale: chatFontScale,
                 onOpenRoomDetails: onOpenRoomDetails,
                 onOpenThreads: onOpenThreads,
                 onOpenChatBackground: onOpenChatBackground,
@@ -189,7 +188,6 @@ class _ChatHeaderPresenceState extends State<_ChatHeaderPresence> {
 }
 
 class _ChatHeaderMenu extends StatelessWidget {
-  final double chatFontScale;
   final VoidCallback onOpenRoomDetails;
   final VoidCallback onOpenThreads;
   final VoidCallback onOpenChatBackground;
@@ -198,7 +196,6 @@ class _ChatHeaderMenu extends StatelessWidget {
   final bool isLeaveRoomPending;
 
   const _ChatHeaderMenu({
-    required this.chatFontScale,
     required this.onOpenRoomDetails,
     required this.onOpenThreads,
     required this.onOpenChatBackground,
@@ -215,26 +212,22 @@ class _ChatHeaderMenu extends StatelessWidget {
     return MenuIconButton(
       menuChildren: [
         _buildMenuItem(
-          context: context,
           icon: Icons.info_outline,
           label: l10n.chatHeaderRoomDetails,
           onPressed: onOpenRoomDetails,
         ),
         _buildMenuItem(
-          context: context,
           icon: Icons.forum_outlined,
           label: l10n.threadListTitle,
           onPressed: onOpenThreads,
         ),
         if (onJumpToDate case final onJumpToDate?)
           _buildMenuItem(
-            context: context,
             icon: Icons.event_outlined,
             label: l10n.chatRoomJumpToDate,
             onPressed: onJumpToDate,
           ),
         _buildMenuItem(
-          context: context,
           icon: Icons.wallpaper_outlined,
           label: l10n.chatBackgroundTitle,
           onPressed: onOpenChatBackground,
@@ -242,7 +235,6 @@ class _ChatHeaderMenu extends StatelessWidget {
         if (onLeaveRoom != null) ...[
           const Divider(),
           _buildMenuItem(
-            context: context,
             icon: Icons.logout,
             label: isLeaveRoomPending
                 ? l10n.chatHeaderLeavingRoom
@@ -256,7 +248,6 @@ class _ChatHeaderMenu extends StatelessWidget {
   }
 
   Widget _buildMenuItem({
-    required BuildContext context,
     required IconData icon,
     required String label,
     required VoidCallback? onPressed,
@@ -266,15 +257,7 @@ class _ChatHeaderMenu extends StatelessWidget {
       leadingIcon: Icon(icon),
       style: style,
       onPressed: onPressed,
-      child: Text(
-        label,
-        // Only the size: the color follows the row's enabled and destructive
-        // states.
-        style: _scaledChatTextStyle(
-          TextStyle(fontSize: Theme.of(context).textTheme.labelLarge?.fontSize),
-          chatFontScale,
-        ),
-      ),
+      child: Text(label),
     );
   }
 }
