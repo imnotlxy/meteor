@@ -1454,9 +1454,15 @@ dependencies = [
 name = "headless"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "futures-util",
  "hub",
+ "libc",
  "meteor-dto",
+ "serde",
  "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

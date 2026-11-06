@@ -12,9 +12,13 @@ use allo_isolate::{
     IntoDart, Isolate, ZeroCopyBuffer, ffi::DartCObject, ffi::DartPostCObjectFnType,
     store_dart_post_cobject,
 };
+#[cfg(feature = "headless")]
+use futures_util::future::BoxFuture;
 use meteor_dto::{AccountId, ErrorCode, HubError};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(feature = "headless")]
+use std::sync::{Arc, OnceLock};
 use tokio::runtime::{Builder, Handle};
 
 const TAG_COMMAND_RESULT: i32 = 0;
@@ -23,6 +27,9 @@ const TAG_EVENT: i32 = 1;
 static RUNTIME: Mutex<Option<Handle>> = Mutex::new(None);
 static DART_PORT: Mutex<Option<Isolate>> = Mutex::new(None);
 static PORT_GENERATION: AtomicU32 = AtomicU32::new(0);
+/// Takes the place of the Dart port in `meteor-headless`.
+#[cfg(feature = "headless")]
+static LISTENER: OnceLock<Arc<dyn super::headless::Listener>> = OnceLock::new();
 
 /// Payload of a successful command: an optional JSON document plus optional
 /// raw bytes (for media), handed to Dart without an extra copy.
@@ -102,6 +109,24 @@ pub(super) async fn run_in_port_generation<F: Future>(generation: u32, command: 
 #[allow(dead_code, reason = "media leases are what read this")]
 pub(crate) fn issuing_port_generation() -> Option<u32> {
     ISSUING_PORT.try_with(|generation| *generation).ok()
+}
+
+/// Starts the runtime for a process without Dart, whose events go to
+/// `listener`.
+#[cfg(feature = "headless")]
+pub(super) fn start_with_listener(listener: Arc<dyn super::headless::Listener>) -> Option<Handle> {
+    LISTENER.set(listener).ok()?;
+    ensure_runtime();
+    handle()
+}
+
+/// Resolves once whoever reads the events can take more of them.
+#[cfg(feature = "headless")]
+pub(super) fn room_for_events() -> BoxFuture<'static, ()> {
+    match LISTENER.get() {
+        Some(listener) => listener.room(),
+        None => Box::pin(std::future::ready(())),
+    }
 }
 
 fn ensure_runtime() {
@@ -192,6 +217,11 @@ pub(super) fn post_event(name: &str, json: String, account: Option<&AccountId>) 
     let account = account.map(|account| account.as_str().to_owned());
     #[cfg(test)]
     lock_ignoring_poison(&POSTED_EVENTS).push((name.to_owned(), json.clone(), account.clone()));
+    #[cfg(feature = "headless")]
+    if let Some(listener) = LISTENER.get() {
+        listener.event(name, json, account);
+        return;
+    }
     post(vec![
         TAG_EVENT.into_dart(),
         name.into_dart(),

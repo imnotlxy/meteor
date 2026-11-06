@@ -118,6 +118,33 @@ pub struct MessageSearchPage {
     pub searched_index: bool,
 }
 
+/// A warning about the authenticity of a message in an encrypted room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageShield {
+    pub colour: ShieldColour,
+    pub code: ShieldCode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShieldColour {
+    Grey,
+    Red,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShieldCode {
+    AuthenticityNotGuaranteed,
+    UnknownDevice,
+    UnsignedDevice,
+    UnverifiedIdentity,
+    VerificationViolation,
+    MismatchedSender,
+    SentInClear,
+}
+
 /// How much of an encrypted room's history its local index covers.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -159,6 +186,10 @@ pub struct ChatMessageData {
     pub body: String,
     pub room_event: Option<RoomEventData>,
     pub is_unable_to_decrypt: bool,
+    /// What speaks against the authenticity of this message. Tools read it;
+    /// the app does not show it yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shield: Option<MessageShield>,
     /// Set on deleted messages, which are system messages without a body.
     /// Dart decides whether to show them, so the setting applies to an open
     /// timeline without rebuilding it.
@@ -493,6 +524,7 @@ pub fn plain_chat_message(
         body,
         room_event: None,
         is_unable_to_decrypt: false,
+        shield: None,
         redaction: None,
         formatted_body: None,
         text_kind: ChatTextKind::Text,

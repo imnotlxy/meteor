@@ -5,6 +5,7 @@
 //! An event knows its wire name and JSON itself, so that every [`EventSink`]
 //! sends the same thing.
 
+use futures_util::future::BoxFuture;
 use meteor_dto::{
     AccountId, ErrorCode, KnockRequestsData, LoginResponse, OwnMembershipData, PinnedMessagesData,
     RoomIdentityWarningsData, RoomKeyDownloadData, RoomSummaryData, SearchIndexCoverageData,
@@ -17,6 +18,13 @@ use serde::Serialize;
 pub trait EventSink: Send + Sync {
     fn emit(&self, account: &AccountId, event: AccountEvent);
     fn emit_app(&self, event: AppEvent);
+
+    /// Resolves once the sink can take more. A background loop awaits this
+    /// between rounds, holding no lock, so that a reader that fell behind
+    /// slows the loop down instead of growing a queue.
+    fn room_for_events(&self) -> BoxFuture<'static, ()> {
+        Box::pin(std::future::ready(()))
+    }
 }
 
 macro_rules! events {

@@ -16,6 +16,8 @@
 mod accounts;
 mod commands;
 mod events;
+#[cfg(feature = "headless")]
+pub mod headless;
 pub(crate) mod runtime;
 #[cfg(test)]
 mod test_fixture;

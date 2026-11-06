@@ -3,6 +3,10 @@
 //! `HubEvents` in `lib/services/native/hub.dart`.
 
 use super::runtime::post_event;
+#[cfg(feature = "headless")]
+use super::runtime::room_for_events;
+#[cfg(feature = "headless")]
+use futures_util::future::BoxFuture;
 use meteor_dto::AccountId;
 use meteor_matrix::accounts::{AccountEvent, AppEvent, EventSink};
 
@@ -16,6 +20,11 @@ impl EventSink for DartEvents {
 
     fn emit_app(&self, event: AppEvent) {
         post(event.name(), event.to_json(), None);
+    }
+
+    #[cfg(feature = "headless")]
+    fn room_for_events(&self) -> BoxFuture<'static, ()> {
+        room_for_events()
     }
 }
 

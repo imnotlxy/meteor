@@ -167,6 +167,12 @@ impl Account {
     }
 
     /// Remembers `status` as the account's sync state, and tells it.
+    /// Resolves once the user interface can take more events. For a
+    /// background loop to await between rounds, without holding a lock.
+    pub async fn room_for_events(&self) {
+        self.sink.room_for_events().await;
+    }
+
     pub fn publish_sync_state(&self, status: SyncStatusData) {
         *self
             .sync_state

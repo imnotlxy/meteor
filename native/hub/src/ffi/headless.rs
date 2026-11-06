@@ -1,0 +1,183 @@
+//! The entry points of `meteor-headless`, the client without a user interface
+//! described in `native/headless/PROTOCOL.md`. It gets what Dart gets: commands
+//! run through the same dispatcher, and events reach a [`Listener`] at the
+//! point where they would be posted to the Dart port.
+
+use super::{accounts::manager, issued_command, runtime};
+use futures_util::future::BoxFuture;
+use meteor_dto::AccountId;
+use std::sync::Arc;
+use tokio::runtime::Handle;
+
+pub use super::runtime::CommandOutput;
+pub use meteor_dto::{ErrorCode, HubError};
+
+/// Takes the place of the Dart port.
+pub trait Listener: Send + Sync + 'static {
+    fn event(&self, name: &str, json: String, account: Option<String>);
+
+    /// Resolves once the listener can take more events.
+    fn room(&self) -> BoxFuture<'static, ()>;
+}
+
+/// A timeline as the app would read it through `meteor_timeline_snapshot`.
+pub struct TimelineView {
+    pub revision: u64,
+    pub read_marker_index: Option<usize>,
+    /// The JSON of each `ChatMessageData`, oldest first.
+    pub items: Vec<Vec<u8>>,
+    /// Whether a download of missing keys or a decryption retry is running
+    /// for this timeline, so that an undecryptable message may still change.
+    pub decrypting: bool,
+}
+
+/// Starts the runtime, once per process. `None` if that failed.
+pub fn start(listener: Arc<dyn Listener>) -> Option<Handle> {
+    runtime::start_with_listener(listener)
+}
+
+/// Issues a command now, as `meteor_account_command` does.
+pub fn command(
+    account: Option<String>,
+    name: String,
+    args: String,
+    payload: Vec<u8>,
+) -> impl Future<Output = Result<CommandOutput, HubError>> + Send + 'static {
+    issued_command(manager(), account.map(AccountId::new), name, args, payload)
+}
+
+pub fn timeline_snapshot(
+    account: Option<String>,
+    timeline_key: &str,
+) -> Result<Option<TimelineView>, HubError> {
+    let issued = manager().issue(account.map(AccountId::new).as_ref());
+    let snapshot = issued.account()?.timelines().current(timeline_key);
+    Ok(snapshot.map(|snapshot| TimelineView {
+        revision: snapshot.revision,
+        read_marker_index: snapshot.read_marker_index,
+        items: snapshot
+            .items
+            .iter()
+            .map(|item| item.encoded.clone())
+            .collect(),
+        decrypting: false,
+    }))
+}
+
+/// The account's access token. Never log it.
+pub fn access_token(_account: Option<String>) -> Result<String, HubError> {
+    Err(not_ported("access_token"))
+}
+
+/// The JSON of a `PushNotificationData`, `None` if the push could not be
+/// resolved. Blocks like `meteor_fetch_notification`.
+pub fn fetch_notification(
+    _data_dir: &str,
+    _account: Option<&str>,
+    _room_id: &str,
+    _event_id: &str,
+) -> Result<Option<String>, HubError> {
+    Err(not_ported("fetch_notification"))
+}
+
+/// Whether the reply was sent. Blocks like `meteor_notification_action`.
+pub fn notification_action(
+    _data_dir: &str,
+    _account: Option<&str>,
+    _room_id: &str,
+    _read_up_to: Option<&str>,
+    _reply: Option<&str>,
+) -> Result<bool, HubError> {
+    Err(not_ported("notification_action"))
+}
+
+/// Stops every account without signing anything out.
+pub async fn shutdown() {
+    manager().shutdown().await;
+}
+
+fn not_ported(name: &str) -> HubError {
+    HubError::new(
+        ErrorCode::NotPorted,
+        format!("Command {name} is not ported"),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Listener, start};
+    use crate::ffi::events::DartEvents;
+    use crate::ffi::runtime::posted_events_for_tests;
+    use futures_util::FutureExt;
+    use futures_util::future::BoxFuture;
+    use meteor_dto::AccountId;
+    use meteor_matrix::accounts::{AccountEvent, AppEvent, EventSink};
+    use serde_json::{Value, json};
+    use std::sync::{Arc, Mutex, PoisonError};
+    use tokio::sync::watch;
+
+    type Heard = Vec<(String, Option<String>, Value)>;
+
+    struct Recorder {
+        heard: Mutex<Heard>,
+        has_room: watch::Sender<bool>,
+    }
+
+    impl Listener for Recorder {
+        fn event(&self, name: &str, json: String, account: Option<String>) {
+            let data = serde_json::from_str(&json).unwrap_or(Value::Null);
+            self.heard
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((name.to_owned(), account, data));
+        }
+
+        fn room(&self) -> BoxFuture<'static, ()> {
+            let mut has_room = self.has_room.subscribe();
+            Box::pin(async move {
+                let _ = has_room.wait_for(|room| *room).await;
+            })
+        }
+    }
+
+    #[test]
+    fn the_listener_hears_what_the_dart_port_would_be_sent_and_the_sink_its_room() {
+        let recorder = Arc::new(Recorder {
+            heard: Mutex::default(),
+            has_room: watch::Sender::new(false),
+        });
+        assert!(start(recorder.clone()).is_some());
+
+        let account = AccountId::new("k3j9");
+        DartEvents.emit(
+            &account,
+            AccountEvent::RoomDetailsChanged("!r:x".to_owned()),
+        );
+        DartEvents.emit_app(AppEvent::SessionRestored(true));
+
+        let heard = recorder
+            .heard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert_eq!(
+            heard,
+            [
+                (
+                    "room_details_changed".to_owned(),
+                    Some("k3j9".to_owned()),
+                    json!("!r:x"),
+                ),
+                ("session_restored".to_owned(), None, json!(true)),
+            ],
+        );
+        assert_eq!(
+            posted_events_for_tests("room_details_changed"),
+            [(Some("k3j9".to_owned()), json!("!r:x"))],
+        );
+
+        assert!(DartEvents.room_for_events().now_or_never().is_none());
+        recorder.has_room.send_replace(true);
+        assert!(DartEvents.room_for_events().now_or_never().is_some());
+    }
+}

@@ -27,12 +27,13 @@ Lines are never dropped, merged or reordered. A client that reads slowly slows t
 - **Writer:** one dedicated thread owns stdout and is the only thing that ever waits on the pipe. Runtime threads never do a blocking write, so a full pipe cannot stop an account's work directly.
 - **Output queue:** lines go through a queue with a fixed limit. Handing a line to the queue never blocks and never fails; the limit takes effect at the gates below.
 - **Commands in flight:** at most a fixed number of commands run at once, and at least 64. The limits are constants of the implementation, not part of the protocol.
-- **Saturation:** when the output queue is at its limit, or the commands in flight are, the process stops reading stdin. When the output queue is at its limit, it also schedules no new work: a command does not start, and each background loop, such as an account's sync, waits before its next round. Reading and scheduling resume when the queue drains. Work already past a gate finishes and its lines are queued, so the queue can exceed the limit by what those units emit, and no further.
+- **Saturation:** when the output queue is at its limit, it schedules no new work: a line read from stdin waits at the gate without being acted on, holding its place among the commands in flight, and each background loop, such as an account's sync, waits before its next round. When the commands in flight are at their limit, the process stops reading stdin, so a full queue stops reading too, at most that many lines later. Reading and scheduling resume when the queue drains. Work already past a gate finishes and its lines are queued, so the queue can exceed the limit by what those units emit, and no further.
+- **Background loops:** a loop awaits `Account::room_for_events` between rounds; that is the gate.
 - **Locks:** a gate is a suspension point between units of work, where the task holds no account, store or crypto lock, including the crypto store lease. Nothing waits for output while holding one, so a stalled client cannot block a notification process on the same data directory.
 
 An implementation whose background work has no such point between rounds gates commands only; its queue then grows while the client does not read.
 
-For the client this means: read stdout on its own thread or task, independently of writing stdin. Writing to stdin may block while the process is saturated, and only reading stdout resolves that. A `shutdown` written at that point waits its turn; SIGTERM does not.
+For the client this means: read stdout on its own thread or task, independently of writing stdin. Writing to stdin may block while the process is saturated, and only reading stdout resolves that. A `shutdown` written at that point waits its turn; SIGTERM and closing stdin do not.
 
 ## Lines
 
@@ -52,7 +53,7 @@ A line from the process is a response if it has an `id` key and an event if it h
 | `args` | object | no | The command's camelCase arguments, `{}` if absent. |
 | `payload` | string | no | Standard padded base64 of the byte payload, for commands that upload bytes. |
 
-Command names and arguments are those of the app, defined by the typed wrappers in `lib/services/native/hub.dart` and the argument structs in `native/hub/src/ffi/commands/`. Commands that exist only in this protocol are listed under [Process commands](#process-commands).
+Command names and arguments are those of the app, defined by the typed wrappers in `lib/services/native/hub.dart` and the argument structs in `native/hub/src/ffi/commands/`. Commands that exist only in this protocol are listed under [Process commands](#process-commands), and two commands differ from the app's, see [Differences from the app](#differences-from-the-app).
 
 ### Response
 
@@ -159,8 +160,30 @@ These are served by the process itself rather than by the app's dispatcher, beca
 | `timeline_snapshot` | `timelineKey`: a room ID or thread timeline key, plus the command's `accountId` | `null` if no snapshot is published, otherwise `{"revision":n,"readMarkerIndex":n or null,"items":[...]}`. Each item is a `ChatMessageData` object, oldest first. This is what the app reads through `meteor_account_timeline_snapshot`. |
 | `fetch_notification` | `dataDir`, `roomId`, `eventId`, optional `accountId` argument | A `PushNotificationData` object, or `null` if it could not be resolved. Same as `meteor_fetch_notification`. |
 | `notification_action` | `dataDir`, `roomId`, optional `accountId`, `readUpTo` and `reply` arguments | `{"replySent":bool}`. Same as `meteor_notification_action`. |
+| `access_token` | none, plus the command's `accountId` | `{"accessToken":"..."}`, the account's current token, for a test proxy to tell clients apart. It exists only in this protocol, and the process never writes it to a log. |
 
 `fetch_notification` and `notification_action` need no `configure_storage`, like the C entry points they stand for, which run in notification extensions. Running them in a separate process on the data directory of a live client is how a tool exercises that case. They block for as long as the entry points do, and other commands keep running meanwhile. In these two commands `accountId` is an argument inside `args`, as in the C entry points, and may be absent.
+
+### Differences from the app
+
+| Command | Difference |
+|---|---|
+| `login` | Takes an optional `deviceId`, the device to sign in as. The app never sends it. |
+| `send_message` | Answers once the homeserver has accepted the message, with `{"eventId":"$..."}`, or with an error if sending failed. The app's command answers when the message is queued, and has no result. |
+
+### Messages in `timeline_snapshot`
+
+An item is a `ChatMessageData` object, which has these keys for tools:
+
+| Key | Meaning |
+|---|---|
+| `shield` | Present if something speaks against the message's authenticity: `{"colour":"grey" or "red","code":...}`, the code being one of `authenticityNotGuaranteed`, `unknownDevice`, `unsignedDevice`, `unverifiedIdentity`, `verificationViolation`, `mismatchedSender` and `sentInClear`. Absent for a message that is fine, a local echo, an undecryptable message and any message of an unencrypted room. Unverified senders count as fine, as in the lax check of the crypto library. |
+| `isUnableToDecrypt` | The message cannot be read at the moment. |
+| `decryption` | Present if and only if `isUnableToDecrypt` is true. `decrypting` while the client downloads missing keys or retries decryption for that room; `failed` once no attempt is running. |
+
+`decryption` is only in this command's result, because it is worked out when the snapshot is read. Each attempt ends with a `room_key_download` event for the room, sent after the state left `decrypting`. A tool that needs a settled state reads the snapshot, and on `decrypting` waits for that event and reads it again.
+
+`failed` says that the client has tried, not that it gave up: if a key arrives later, the message changes and `timeline_changed` follows.
 
 ## Lifecycle
 
@@ -173,7 +196,7 @@ meteor-headless
 The process takes no required arguments and creates no files until told where to. As soon as it reads commands, it writes one line:
 
 ```json
-{"event":"ready","accountId":null,"data":{"protocolVersion":1}}
+{"event":"ready","accountId":null,"data":{"protocolVersion":2}}
 ```
 
 A client waits for `ready`, checks `protocolVersion`, and stops if it differs from the version it was written for. Commands written earlier are not lost, but a client has no reason to send them.
@@ -189,9 +212,20 @@ Either of these ends the process cleanly:
 - The `shutdown` command. Its response is written before the process stops.
 - End of stdin. There is no response to write.
 
-On clean shutdown the process stops all accounts' sync and work, flushes stdout, releases its locks, and exits with status 0. It does not sign out. Commands still in flight are abandoned and get no response; what they had durably queued, such as messages in the send queue, continues at the next start. Nothing is written to stdout after the `shutdown` response.
+On clean shutdown the process, in this order:
+
+1. Stops reading commands and starting them.
+2. Cancels the commands in flight and waits until they are gone, which releases what they hold. They get no response; what they had durably queued, such as messages in the send queue, continues at the next start.
+3. Stops all accounts' sync and work and releases its locks.
+4. Flushes stdout and exits with status 0.
+
+It does not sign out. Nothing is written to stdout after the `shutdown` response. The flush needs the client to go on reading stdout.
+
+A command that blocks a thread, such as `fetch_notification`, can't be interrupted: it is abandoned like the others, nothing waits for it, and its thread ends with the process.
 
 SIGTERM behaves like end of stdin.
+
+The end of stdin does not depend on the gates: a saturated process notices it without reading. On Unix that holds however full the process is; elsewhere it notices only when it reads again. While there are free slots, the lines already in the pipe are read first, but as with any other end, what has no response yet by then is abandoned. So a client that wants its responses keeps stdin open until they came.
 
 ### `kill -9`
 
@@ -216,12 +250,14 @@ Crash tests follow this. After killing a process they start the next one right a
 
 ### Two processes on one data directory
 
-A data directory belongs to one client. Pointing a second process's `configure_storage` at a live client's directory is not supported, and what happens depends on the build. Only `fetch_notification` and `notification_action` are meant to run alongside a live client.
+A data directory belongs to one client. Pointing a second process's `configure_storage` at a live client's directory is not supported, and what happens depends on the build. With account locks, the second process cannot open an account the first has open, and a command that tries gets `accountInUse`. Only `fetch_notification` and `notification_action` are meant to run alongside a live client.
+
+The test suite in `tests/protocol.rs` runs against any build; its header says how to point it at one and at a homeserver.
 
 ## Example
 
 ```text
-←  {"event":"ready","accountId":null,"data":{"protocolVersion":1}}
+←  {"event":"ready","accountId":null,"data":{"protocolVersion":2}}
 →  {"id":1,"cmd":"configure_storage","args":{"dataDir":"/tmp/client-a"}}
 ←  {"id":1,"ok":null}
 ←  {"event":"session_restored","accountId":null,"data":false}
@@ -234,3 +270,33 @@ A data directory belongs to one client. Pointing a second process's `configure_s
 →  {"id":4,"cmd":"shutdown"}
 ←  {"id":4,"ok":null}
 ```
+
+## Testing
+
+`native/headless/tests/protocol.rs` runs this protocol against a build from the outside. Which group runs depends on what the build has; where the homeserver is, is configured apart from that.
+
+| Group | Holds for | Runs |
+| --- | --- | --- |
+| `shell::` | every build | by default |
+| `stub::` | a build that answers `notPorted` for these commands; a command leaves the group when it is ported | by default |
+| `integration::` | a build that signs in | only when asked for; fails without what it needs |
+
+`cargo nextest run --workspace` runs `shell::` and `stub::` on the build of the workspace. The integration group runs like this, on a throwaway homeserver with two users:
+
+```sh
+METEOR_HEADLESS_HOMESERVER=http://localhost:8100 \
+METEOR_HEADLESS_USERS=name:password,name:password \
+cargo nextest run -p headless --test protocol --run-ignored only -E 'test(integration::)'
+```
+
+`METEOR_HEADLESS_BIN` points the suite at another build. A build from before the migration has neither the stubs nor account locks, so that its run says what it left out, as skipped tests:
+
+```sh
+METEOR_HEADLESS_BIN=/path/to/meteor-headless \
+METEOR_HEADLESS_HOMESERVER=http://localhost:8100 \
+METEOR_HEADLESS_USERS=name:password,name:password \
+cargo nextest run -p headless --test protocol --run-ignored all --status-level skip \
+  -E '(test(shell::) + test(integration::)) - test(account_lock)'
+```
+
+Some tests wait for the lines on stderr that tell a saturated process and an abandoned command, because in those states stdout says nothing by design. They are not protocol, and only those tests read them.

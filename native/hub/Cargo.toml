@@ -18,6 +18,9 @@ wildcard_imports = "deny"
 # Counts the Rust heap and exports it with SQLite's for the memory scenarios
 # in tool/perf (see its README). Off in every normal build.
 memdebug = []
+# The entry points of `meteor-headless`. Only that crate turns it on, so the
+# app is built without them.
+headless = []
 
 [dependencies]
 allo-isolate = "0.1.27"

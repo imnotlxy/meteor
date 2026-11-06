@@ -41,6 +41,8 @@ cargo nextest run --workspace
 
 Never use plain `cargo test` for them. `hub` keeps process-wide state (see #377), and tests are only isolated from each other when each runs in its own process, as under nextest. On a shared process they can fail or hang. Nextest skips doctests, so those are the one exception: `cargo test --workspace --doc`.
 
+The tests of the command protocol that need a homeserver are ignored by default and have their own command, see "Testing" in `native/headless/PROTOCOL.md`.
+
 Results by test name are in `target/nextest/default/junit.xml`. Failures are never retried, so a flaky test shows up by name. To chase down a test that turned out flaky, `just stress` repeats the ones matching a [filter](https://nexte.st/docs/filtersets/) under full CPU load (it needs cargo-nextest 0.9.103 or newer for `--stress-count`):
 
 ```sh
