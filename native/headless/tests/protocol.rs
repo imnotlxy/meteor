@@ -814,6 +814,94 @@ mod integration {
         assert_eq!(error_code(&timeline_for_other_account), "notFound");
     }
 
+    /// A second account of `first`'s client, in front and connected.
+    fn add_account(first: &mut SignedIn, user: usize, device: &str) -> String {
+        let server = homeserver();
+        let (username, password) = &server.users[user];
+        first.client.ok(
+            "login",
+            json!({
+                "homeserverUrl": server.url,
+                "username": username,
+                "password": password,
+                "deviceId": unique(device),
+            }),
+        );
+        first
+            .client
+            .event("login_completed", |event| event["data"]["success"] == true);
+        let accounts = first.client.ok("list_accounts", json!({}));
+        let accounts = accounts["accounts"].as_array().cloned().unwrap_or_default();
+        let added = accounts.iter().find(|account| account["isActive"] == true);
+        let Some(id) = added.and_then(|account| account["id"].as_str()) else {
+            panic!("the login is not in front: {accounts:?}");
+        };
+        let id = id.to_owned();
+        let started = first.client.send("start_sync", Some(&id), json!({}));
+        assert!(started.get("ok").is_some(), "{started}");
+        id
+    }
+
+    fn room_of(client: &mut Client, account: &str) -> String {
+        let args = json!({
+            "name": "Two accounts",
+            "inviteUserIds": [],
+            "joinRule": "invite",
+            "publishInDirectory": false,
+            "isEncrypted": false,
+        });
+        let created = client.send("create_room", Some(account), args);
+        let created = &created["ok"];
+        match created.as_str().or(created["roomId"].as_str()) {
+            Some(room) => room.to_owned(),
+            None => panic!("no room in {created}"),
+        }
+    }
+
+    fn lists_room(event: &Value, room: &str) -> bool {
+        event["data"].to_string().contains(room)
+    }
+
+    /// Waits for `account` to hear of `room`, and fails if any other does.
+    fn hears_of_room(client: &mut Client, account: &str, room: &str) {
+        let heard = client.event("room_list", |event| lists_room(event, room));
+        assert_eq!(heard["accountId"], json!(account));
+    }
+
+    #[test]
+    #[ignore = "needs a build that signs in, see \"Testing\" in PROTOCOL.md"]
+    fn two_accounts_of_a_client_stay_online_apart_and_one_ending_leaves_the_other() {
+        let mut first = sign_in("two-accounts", 0, "FIRSTOFTWO");
+        let first_id = first.account.clone();
+        let first_token = access_token(&mut first.client);
+        let second_id = add_account(&mut first, 1, "SECONDOFTWO");
+        let client = &mut first.client;
+
+        let room = room_of(client, &first_id);
+        hears_of_room(client, &first_id, &room);
+        let room = room_of(client, &second_id);
+        hears_of_room(client, &second_id, &room);
+
+        client.ok("switch_account", json!({ "accountId": first_id }));
+        let room = room_of(client, &second_id);
+        hears_of_room(client, &second_id, &room);
+
+        client.ok("switch_account", json!({ "accountId": second_id }));
+        http("POST", "/_matrix/client/v3/logout", &first_token, "{}");
+        client.event("accounts_changed", |_| true);
+        let accounts = client.ok("list_accounts", json!({}));
+        let accounts = accounts["accounts"].as_array().cloned().unwrap_or_default();
+        let ended = accounts
+            .iter()
+            .find(|account| account["id"] == json!(first_id));
+        assert_eq!(
+            ended.map(|account| &account["needsSignIn"]),
+            Some(&json!(true))
+        );
+        let room = room_of(client, &second_id);
+        hears_of_room(client, &second_id, &room);
+    }
+
     #[test]
     #[ignore = "needs a build that signs in, see \"Testing\" in PROTOCOL.md"]
     fn a_turned_down_password_has_its_code() {

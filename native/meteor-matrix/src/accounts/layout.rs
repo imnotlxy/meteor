@@ -49,6 +49,7 @@
 //! at it and locking it. The card's lock is only held for the file access of
 //! one update, and nothing is waited for under it.
 
+use meteor_dto::AccountUnreadData;
 use meteor_net::SessionStore;
 pub use meteor_net::{SESSION_FILE, SESSION_LOCK_FILE};
 use std::{
@@ -79,7 +80,7 @@ pub const REPLACED_STORES_DIR: &str = "replaced-stores";
 const SEARCH_INDEX_DIR: &str = "search-index";
 
 /// The directory of one account: its stored session and its stores.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AccountDir(PathBuf);
 
 /// Why a process could not get an account's `.lock`.
@@ -343,6 +344,14 @@ pub struct AccountCard {
     /// start: a restore that succeeds after all clears it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_sign_in: bool,
+    /// What waited in the account when it last left the front, for a device
+    /// that does not keep it running after that.
+    #[serde(default, skip_serializing_if = "is_nothing_unread")]
+    pub unread: AccountUnreadData,
+}
+
+fn is_nothing_unread(unread: &AccountUnreadData) -> bool {
+    *unread == AccountUnreadData::default()
 }
 
 pub fn now_in_seconds() -> u64 {

@@ -8,6 +8,7 @@
 //! user sees of that comes from [`status`].
 
 mod members;
+mod multi;
 mod room_list;
 mod rooms_sync;
 mod server;

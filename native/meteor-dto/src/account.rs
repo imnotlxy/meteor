@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +18,15 @@ pub struct AccountManagementData {
     pub url: Option<String>,
 }
 
+/// What waits for the user in an account, as the app icon would count it if
+/// the account were in front.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountUnreadData {
+    pub unread_count: u32,
+    pub unread_mentions_count: u32,
+}
+
 /// One signed-in account, as the account switcher shows it. Everything but
 /// the ids is what the account recorded while it last ran.
 #[derive(Serialize)]
@@ -35,6 +44,9 @@ pub struct AccountSummaryData {
     pub is_active: bool,
     /// Its session can't start again: a tap signs in anew, not switches.
     pub needs_sign_in: bool,
+    /// As of now for an account that runs, otherwise as of when it stopped.
+    #[serde(flatten)]
+    pub unread: AccountUnreadData,
 }
 
 #[derive(Serialize, Default)]

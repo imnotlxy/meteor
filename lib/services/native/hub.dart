@@ -2062,6 +2062,21 @@ final class ForegroundEvents extends AccountEventStreams {
     'media_file_progress',
     (payload) => MediaFileProgress.fromJson(payload as JsonMap),
   );
+
+  /// What [Hub.listAccounts] said no longer holds: an account other than the
+  /// one in front started, ended or lost its session.
+  Stream<void> get accountsChanged => _on('accounts_changed', (_) {});
+
+  /// The totals of every account, unlike the other events here: the account
+  /// switcher shows those that are not in front.
+  Stream<AccountUnreadChange> get accountUnread => MeteorNative.instance.events
+      .where((event) => event.name == 'account_unread')
+      .map(
+        (event) => AccountUnreadChange(
+          accountId: event.accountId!,
+          unread: AccountUnread.fromJson(event.payload as JsonMap),
+        ),
+      );
 }
 
 /// The events for the user interface, see [ForegroundEvents].

@@ -1,6 +1,6 @@
 use crate::accounts::Account;
-use crate::accounts::{AccountRuntime, layout};
-use crate::crypto::test_server::ALICE;
+use crate::accounts::{AccountRuntime, PasswordLogin, SyncPolicy, layout};
+use crate::crypto::test_server::{ALICE, TestServer, lease_as_another_process};
 use crate::runtime::MatrixRuntime;
 use crate::runtime::testing::{App, SessionEnder};
 use futures_util::future::BoxFuture;
@@ -8,6 +8,8 @@ use meteor_dto::{ErrorCode, HubError, HubResult};
 use meteor_net::{AuthFlow, LoggedIn, testing::Route};
 use serde_json::json;
 use std::{path::Path, pin::Pin, sync::Arc};
+
+const LONGER_THAN_ANY_TEST_MS: u32 = 600_000;
 
 fn code<T>(result: Result<T, HubError>) -> Option<ErrorCode> {
     result.err().map(|error| error.code)
@@ -242,6 +244,44 @@ async fn signing_in_again_keeps_the_stores_of_the_account_it_replaces() {
 
     assert_ne!(account.dir(), &old_dir);
     assert_eq!(accounts_on_disk(&app), 1);
+    assert!(contains_file(account.dir().path(), "keep-me"));
+}
+
+#[tokio::test]
+async fn signing_in_again_takes_over_from_an_account_still_waiting_for_its_store() {
+    let app = App::start_under("sign-in-over-waiting", SyncPolicy::AllOnline).await;
+    let old_dir = app.login("alice").await.dir().clone();
+    let (server, dir) = app.stop().await;
+    let other = TestServer::start().await;
+    other.state().sync_waits = true;
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+    let app = App::under(SyncPolicy::AllOnline, server, dir, runtime, ender).await;
+    let written = std::fs::write(old_dir.store().join("keep-me"), "keys found nowhere else");
+    assert!(written.is_ok(), "{written:?}");
+    let login = PasswordLogin {
+        homeserver_url: other.url.clone(),
+        username: "bob".to_owned(),
+        password: "bob-pass".to_owned(),
+        device_id: None,
+        expected_user_id: None,
+    };
+    let logged_in = app.manager.password_login(&app.issued(), login).await;
+    assert!(logged_in.is_ok(), "{logged_in:?}");
+    let (server, dir) = app.stop().await;
+    lease_as_another_process(&old_dir.store(), LONGER_THAN_ANY_TEST_MS).await;
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+    let app = App::under(SyncPolicy::AllOnline, server, dir, runtime, ender).await;
+    let marked = old_dir.set_needs_sign_in(true);
+    assert!(marked.is_ok(), "{marked:?}");
+
+    let login = app.try_login("alice").await;
+
+    assert!(login.is_ok(), "{login:?}");
+    let account = app.foreground();
+    assert_ne!(account.dir(), &old_dir);
+    assert!(!old_dir.is_signed_in());
     assert!(contains_file(account.dir().path(), "keep-me"));
 }
 

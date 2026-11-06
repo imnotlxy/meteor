@@ -309,7 +309,7 @@ fn counted_heartbeat(
 }
 
 async fn periods_pass(periods: u32) {
-    tokio::time::sleep(OWN_PRESENCE_HEARTBEAT * periods + Duration::from_secs(1)).await;
+    tokio::time::sleep(OWN_PRESENCE_HEARTBEAT * periods + OWN_PRESENCE_HEARTBEAT / 2).await;
 }
 
 #[tokio::test(start_paused = true)]

@@ -18,6 +18,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
+use tokio::sync::{Notify, watch};
 
 fn replace_card(dir: &AccountDir, replacement: AccountCard) -> std::io::Result<()> {
     dir.update_card(|card| {
@@ -99,11 +100,47 @@ impl EventSink for RecordingSink {
 struct Script {
     failing_restores: Mutex<HashMap<String, ErrorCode>>,
     failing_runs: Mutex<HashMap<String, ErrorCode>>,
+    held_restores: Mutex<HashMap<String, Arc<HeldRestore>>>,
     restores: AtomicUsize,
     live_tasks: Arc<AtomicUsize>,
+    running: watch::Sender<Vec<String>>,
+}
+
+/// A restore that waits, as one does for another process to give up an
+/// account's crypto store.
+#[derive(Default)]
+struct HeldRestore {
+    reached: Notify,
+    released: Notify,
+    returning: Notify,
 }
 
 impl Script {
+    /// Holds the next restore of `id` only.
+    fn hold_restore(&self, id: &str) -> Arc<HeldRestore> {
+        let held = Arc::new(HeldRestore::default());
+        self.held_restores
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.to_owned(), held.clone());
+        held
+    }
+
+    fn take_held_restore(&self, account: &Account) -> Option<Arc<HeldRestore>> {
+        self.held_restores
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(account.id().as_str())
+    }
+
+    async fn until_running(&self, id: &str) {
+        let mut running = self.running.subscribe();
+        let seen = running
+            .wait_for(|running| running.iter().any(|name| name == id))
+            .await;
+        assert!(seen.is_ok());
+    }
+
     fn fail_restore(&self, id: &str, code: ErrorCode) {
         self.failing_restores
             .lock()
@@ -157,6 +194,11 @@ impl AccountRuntime for Script {
     fn restore<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
         Box::pin(async move {
             self.restores.fetch_add(1, Ordering::SeqCst);
+            if let Some(held) = self.take_held_restore(account) {
+                held.reached.notify_one();
+                held.released.notified().await;
+                held.returning.notify_one();
+            }
             Self::outcome(&self.failing_restores, account)
         })
     }
@@ -169,6 +211,8 @@ impl AccountRuntime for Script {
                 std::future::pending::<()>().await;
             });
             account.publish_sync_state(SyncStatusData::without_error(SyncState::Connecting));
+            self.running
+                .send_modify(|running| running.push(account.id().to_string()));
             Self::outcome(&self.failing_runs, account)
         })
     }
@@ -177,7 +221,7 @@ impl AccountRuntime for Script {
 struct Fixture {
     sink: Arc<RecordingSink>,
     script: Arc<Script>,
-    manager: AccountManager,
+    manager: Arc<AccountManager>,
 }
 
 fn fixture(policy: SyncPolicy) -> Fixture {
@@ -242,6 +286,7 @@ fn snapshot(revision: u64) -> Arc<TimelineSnapshot> {
 const RESTORED: &str = "session_restored:true";
 const NOT_RESTORED: &str = "session_restored:false";
 const SWITCHING: &str = "account_switching:{\"signedOut\":false}";
+const ACCOUNTS_CHANGED: &str = "accounts_changed:null";
 
 #[tokio::test]
 async fn a_fresh_data_directory_is_a_client_without_accounts() {
@@ -263,6 +308,7 @@ async fn two_accounts_run_at_once_without_mixing_commands_events_or_snapshots() 
     signed_in(&app, "b", 2);
     let fixture = fixture(SyncPolicy::AllOnline);
     fixture.manager.configure(app.to_path_buf()).await;
+    fixture.manager.background_starts_finished().await;
 
     let a = fixture.manager.issue(Some(&id("a")));
     let b = fixture.manager.issue(Some(&id("b")));
@@ -306,6 +352,7 @@ async fn a_command_without_an_account_runs_on_the_foreground_one() {
     signed_in(&app, "b", 2);
     let fixture = fixture(SyncPolicy::AllOnline);
     fixture.manager.configure(app.to_path_buf()).await;
+    fixture.manager.background_starts_finished().await;
 
     let issued = fixture.manager.issue(None);
     assert_eq!(
@@ -399,6 +446,7 @@ async fn a_switch_between_running_accounts_tells_who_is_in_front_as_well() {
     signed_in(&app, "b", 2);
     let fixture = fixture(SyncPolicy::AllOnline);
     fixture.manager.configure(app.to_path_buf()).await;
+    fixture.manager.background_starts_finished().await;
 
     let switch = fixture.manager.issue(None);
     let switched = fixture.manager.switch_account(&switch, "b").await;
@@ -409,6 +457,7 @@ async fn a_switch_between_running_accounts_tells_who_is_in_front_as_well() {
         [
             "foreground_account:\"a\"",
             RESTORED,
+            ACCOUNTS_CHANGED,
             "foreground_account:null",
             SWITCHING,
             "foreground_account:\"b\"",
@@ -776,6 +825,7 @@ async fn with_all_accounts_online_a_switch_stops_nothing() {
     signed_in(&app, "b", 2);
     let fixture = fixture(SyncPolicy::AllOnline);
     fixture.manager.configure(app.to_path_buf()).await;
+    fixture.manager.background_starts_finished().await;
     let a = account_of(&fixture.manager, "a");
     let b = account_of(&fixture.manager, "b");
     assert_eq!(fixture.script.restores.load(Ordering::SeqCst), 2);
@@ -788,7 +838,10 @@ async fn with_all_accounts_online_a_switch_stops_nothing() {
     assert!(a.is_running() && b.is_running());
     assert_eq!(fixture.script.live_tasks.load(Ordering::SeqCst), 2);
     assert_eq!(fixture.script.restores.load(Ordering::SeqCst), 2);
-    assert_eq!(fixture.sink.app_events(), [RESTORED, SWITCHING, RESTORED]);
+    assert_eq!(
+        fixture.sink.app_events(),
+        [RESTORED, ACCOUNTS_CHANGED, SWITCHING, RESTORED]
+    );
     assert_eq!(
         fixture.sink.of_account("b"),
         ["sync_state", "sync_state"],
@@ -806,11 +859,15 @@ async fn with_all_accounts_online_one_failing_leaves_the_others_alone() {
     fixture.script.fail_restore("b", ErrorCode::Unknown);
 
     fixture.manager.configure(app.to_path_buf()).await;
+    fixture.manager.background_starts_finished().await;
 
     assert!(fixture.manager.account(&id("a")).is_some());
     assert!(fixture.manager.account(&id("b")).is_none());
     assert!(fixture.manager.account(&id("c")).is_some());
-    assert_eq!(fixture.sink.app_events(), [RESTORED]);
+    assert_eq!(
+        fixture.sink.app_events(),
+        [RESTORED, ACCOUNTS_CHANGED, ACCOUNTS_CHANGED]
+    );
 }
 
 #[tokio::test]
@@ -821,6 +878,7 @@ async fn with_all_accounts_online_a_failed_switch_returns_to_the_running_account
     let fixture = fixture(SyncPolicy::AllOnline);
     fixture.script.fail_restore("b", ErrorCode::Unknown);
     fixture.manager.configure(app.to_path_buf()).await;
+    fixture.manager.background_starts_finished().await;
     let a = account_of(&fixture.manager, "a");
 
     let issued = fixture.manager.issue(None);
@@ -1000,6 +1058,7 @@ async fn shutting_down_ends_every_account_and_keeps_them_signed_in() {
     let b = signed_in(&app, "b", 2);
     let fixture = fixture(SyncPolicy::AllOnline);
     fixture.manager.configure(app.to_path_buf()).await;
+    fixture.manager.background_starts_finished().await;
 
     fixture.manager.shutdown().await;
 
@@ -1102,4 +1161,189 @@ async fn each_account_gets_its_own_chat_backgrounds_while_it_runs() {
         code(running.chat_background_dir()),
         Some(ErrorCode::SessionEnded)
     );
+}
+
+#[tokio::test]
+async fn dart_hears_of_each_account_that_came_up_behind_the_one_in_front() {
+    let app = scratch_dir("background-started");
+    signed_in(&app, "a", 1);
+    signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::AllOnline);
+
+    fixture.manager.configure(app.to_path_buf()).await;
+    fixture.manager.background_starts_finished().await;
+
+    assert!(
+        fixture
+            .sink
+            .app_events()
+            .iter()
+            .any(|event| event.starts_with("accounts_changed")),
+        "{:?}",
+        fixture.sink.app_events()
+    );
+}
+
+#[tokio::test]
+async fn an_account_that_signs_out_behind_the_one_in_front_is_heard_of() {
+    let app = scratch_dir("background-logout");
+    signed_in(&app, "a", 1);
+    signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::AllOnline);
+    fixture.manager.configure(app.to_path_buf()).await;
+    fixture.manager.background_starts_finished().await;
+    let before = fixture.sink.app_events().len();
+
+    fixture
+        .manager
+        .logout(&fixture.manager.issue(Some(&id("b"))))
+        .await;
+
+    let events = fixture.sink.app_events();
+    assert!(
+        events[before..]
+            .iter()
+            .any(|event| event.starts_with("accounts_changed")),
+        "{events:?}"
+    );
+    assert!(fixture.manager.foreground().is_some());
+}
+
+#[tokio::test]
+async fn an_account_kept_waiting_holds_up_nothing_else() {
+    let app = scratch_dir("kept-waiting");
+    signed_in(&app, "a", 1);
+    signed_in(&app, "b", 2);
+    signed_in(&app, "c", 3);
+    let fixture = fixture(SyncPolicy::AllOnline);
+    let held = fixture.script.hold_restore("b");
+
+    fixture.manager.configure(app.to_path_buf()).await;
+    held.reached.notified().await;
+    fixture.script.until_running("c").await;
+
+    for account in ["c", "a"] {
+        let issued = fixture.manager.issue(None);
+        let switched = fixture.manager.switch_account(&issued, account).await;
+        assert!(switched.is_ok(), "{switched:?}");
+        assert_eq!(foreground_of(&fixture.manager).as_deref(), Some(account));
+    }
+    fixture.manager.logout(&fixture.manager.issue(None)).await;
+    assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("c"));
+    assert!(fixture.manager.account(&id("b")).is_none());
+
+    let told_before = fixture.sink.app_events().len();
+    held.released.notify_one();
+    fixture.manager.background_starts_finished().await;
+
+    assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("c"));
+    assert!(fixture.manager.account(&id("b")).is_some());
+    assert_eq!(fixture.script.live_tasks.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.sink.app_events()[told_before..], [ACCOUNTS_CHANGED]);
+}
+
+#[tokio::test]
+async fn switching_to_an_account_kept_waiting_takes_over_its_start() {
+    let app = scratch_dir("switch-to-waiting");
+    signed_in(&app, "a", 1);
+    signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::AllOnline);
+    let held = fixture.script.hold_restore("b");
+    fixture.manager.configure(app.to_path_buf()).await;
+    held.reached.notified().await;
+
+    let issued = fixture.manager.issue(None);
+    let switched = fixture.manager.switch_account(&issued, "b").await;
+
+    assert!(switched.is_ok(), "{switched:?}");
+    assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("b"));
+    assert_eq!(fixture.script.live_tasks.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn quitting_does_not_wait_for_an_account_kept_waiting() {
+    let app = scratch_dir("quit-while-waiting");
+    signed_in(&app, "a", 1);
+    signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::AllOnline);
+    let held = fixture.script.hold_restore("b");
+    fixture.manager.configure(app.to_path_buf()).await;
+    held.reached.notified().await;
+
+    fixture.manager.shutdown().await;
+
+    assert!(fixture.manager.accounts().is_empty());
+    assert_eq!(fixture.script.live_tasks.load(Ordering::SeqCst), 0);
+    let waiting_ended = Account::open(
+        AccountDir::at(app.join("accounts").join("b")),
+        fixture.manager.settings.clone(),
+        fixture.sink.clone(),
+    );
+    assert!(waiting_ended.is_ok());
+}
+
+#[tokio::test]
+async fn an_account_signed_out_while_it_waited_does_not_come_up() {
+    let app = scratch_dir("signed-out-waiting");
+    signed_in(&app, "a", 1);
+    let lost = signed_in(&app, "b", 2);
+    let gone = signed_in(&app, "c", 3);
+    let fixture = fixture(SyncPolicy::AllOnline);
+    let held_lost = fixture.script.hold_restore("b");
+    let held_gone = fixture.script.hold_restore("c");
+    fixture.manager.configure(app.to_path_buf()).await;
+    held_lost.reached.notified().await;
+    held_gone.reached.notified().await;
+
+    let marked = lost.set_needs_sign_in(true);
+    assert!(marked.is_ok(), "{marked:?}");
+    let discarded = gone.mark_for_discard();
+    assert!(discarded.is_ok(), "{discarded:?}");
+    held_lost.released.notify_one();
+    held_gone.released.notify_one();
+    fixture.manager.background_starts_finished().await;
+
+    assert!(fixture.manager.account(&id("b")).is_none());
+    assert!(fixture.manager.account(&id("c")).is_none());
+    assert!(lost.waits_for_sign_in(&lost.card()));
+    assert_eq!(fixture.script.live_tasks.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn an_account_kept_waiting_can_be_given_up_on() {
+    let app = scratch_dir("remove-waiting");
+    signed_in(&app, "a", 1);
+    let waiting = signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::AllOnline);
+    let held = fixture.script.hold_restore("b");
+    fixture.manager.configure(app.to_path_buf()).await;
+    held.reached.notified().await;
+    let marked = waiting.set_needs_sign_in(true);
+    assert!(marked.is_ok(), "{marked:?}");
+
+    let issued = fixture.manager.issue(None);
+    let removed = fixture.manager.remove_account(&issued, "b").await;
+
+    assert!(removed.is_ok(), "{removed:?}");
+    assert!(!waiting.is_signed_in());
+}
+
+#[tokio::test]
+async fn a_start_waiting_for_its_turn_can_be_called_off_by_the_move_ahead_of_it() {
+    let app = scratch_dir("call-off-in-line");
+    signed_in(&app, "a", 1);
+    let waiting = signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::AllOnline);
+    let held = fixture.script.hold_restore("b");
+    fixture.manager.configure(app.to_path_buf()).await;
+    held.reached.notified().await;
+
+    let moves = fixture.manager.moves.lock().await;
+    held.released.notify_one();
+    held.returning.notified().await;
+    fixture.manager.call_off_background_start(&waiting).await;
+    drop(moves);
+
+    assert!(fixture.manager.account(&id("b")).is_none());
+    assert_eq!(fixture.script.live_tasks.load(Ordering::SeqCst), 1);
 }

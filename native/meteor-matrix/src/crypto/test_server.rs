@@ -6,7 +6,10 @@
 use super::{CryptoDriver, CryptoError, E2eeSync, Holder, OutgoingHost, OutgoingRequests};
 use crate::testing::scratch_dir;
 use futures_util::future::BoxFuture;
-use matrix_sdk_crypto::{EncryptionSettings, types::requests::RoomMessageRequest};
+use matrix_sdk_crypto::{
+    EncryptionSettings, store::CryptoStore, types::requests::RoomMessageRequest,
+};
+use matrix_sdk_sqlite::SqliteCryptoStore;
 use meteor_net::{
     FileRefreshLock, Net, ProcessRole, SessionMeta, SessionStore, SessionTokens, StoredAuthSession,
     UserSession,
@@ -964,4 +967,18 @@ impl TestDevice {
             Err(error) => panic!("{error}"),
         }
     }
+}
+
+/// Takes the lease of the crypto store in `dir` as another process would, or
+/// shortens it to end at once.
+pub(crate) async fn lease_as_another_process(dir: &Path, duration_ms: u32) {
+    let store = SqliteCryptoStore::open(dir, None).await;
+    let store = match store {
+        Ok(store) => store,
+        Err(error) => panic!("opening the crypto store failed: {error}"),
+    };
+    let taken = store
+        .try_take_leased_lock(duration_ms, super::driver::LOCK_KEY, "another-process")
+        .await;
+    assert!(matches!(taken, Ok(Some(_))), "{taken:?}");
 }

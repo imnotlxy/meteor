@@ -151,6 +151,7 @@ impl AccountManager {
             return Err(error);
         }
         for (replaced, _) in identified.same_user {
+            self.call_off_background_start(&replaced).await;
             retire_replaced_account(replaced, dir.clone()).await;
         }
         Ok(())
@@ -202,9 +203,25 @@ impl AccountManager {
         let Some(account) = self.account(account_id) else {
             return;
         };
-        let was_in_front = self.is_in_front(&account);
+        if !self.is_in_front(&account) {
+            self.end(&account).await;
+            self.wait_for_sign_in(account.dir()).await;
+            return;
+        }
         self.end(&account).await;
-        self.forget_ended_account(account.dir(), was_in_front).await;
+        self.forget_ended_account(account.dir(), true).await;
+    }
+
+    /// The user is busy with another account and did not see this one go, so
+    /// nothing of it is removed: the switcher offers to sign in again, or to
+    /// give up on what it holds.
+    async fn wait_for_sign_in(&self, dir: &AccountDir) {
+        let marking = dir.clone();
+        let marked = tokio::task::spawn_blocking(move || marking.set_needs_sign_in(true)).await;
+        if !matches!(marked, Ok(Ok(()))) {
+            eprintln!("meteor: marking the account as signed out failed");
+        }
+        self.emit_app(AppEvent::AccountsChanged(()));
     }
 
     async fn forget_ended_account(&self, dir: &AccountDir, was_in_front: bool) {
@@ -218,6 +235,7 @@ impl AccountManager {
             Err(error) => eprintln!("meteor: removing a signed-out account failed: {error}"),
         }
         if !was_in_front {
+            self.emit_app(AppEvent::AccountsChanged(()));
             return;
         }
         let others = other_accounts(dir);

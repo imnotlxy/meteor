@@ -167,6 +167,7 @@ class _MainAppState extends State<MainApp> {
     )..start();
     _ownPresenceReporter = OwnPresenceReporter(settings: _settings)..start();
     bindVoicePlaybackSettings(_settings);
+    AccountsStore.instance.start();
     PresenceStore.instance.start();
     TypingStore.instance.start();
     EmojiPreferences.instance.start();

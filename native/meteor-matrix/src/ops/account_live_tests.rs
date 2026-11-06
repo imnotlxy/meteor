@@ -132,11 +132,11 @@ async fn app(test: &str) -> Live {
     let dir = scratch_dir(test);
     let ender = SessionEnder::default();
     let heard = Arc::new(Heards::default());
-    let manager = Arc::new(AccountManager::new(
+    let manager = AccountManager::new(
         heard.clone(),
         Arc::new(MatrixRuntime::new(ender.callback())),
         SyncPolicy::ForegroundOnly,
-    ));
+    );
     manager.configure(dir.to_path_buf()).await;
     let login = PasswordLogin {
         homeserver_url: homeserver(),

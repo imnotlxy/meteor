@@ -45,7 +45,11 @@ const MAX_BACKGROUND_LOOKUPS: usize = 50;
 const BACKGROUND_LOOKUP_CONCURRENCY: usize = 4;
 /// Servers time out `online` after a few minutes without activity; without a
 /// `/sync` carrying `set_presence`, our own presence has to be re-sent.
-const OWN_PRESENCE_HEARTBEAT: Duration = Duration::from_secs(180);
+const OWN_PRESENCE_HEARTBEAT: Duration = if cfg!(test) {
+    Duration::from_millis(50)
+} else {
+    Duration::from_secs(180)
+};
 
 struct CachedPresence {
     presence: UserPresenceData,

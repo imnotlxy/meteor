@@ -1,5 +1,26 @@
 import 'package:meteor/models/json.dart';
 
+/// What waits for the user in an account, counted like the app icon's badge.
+class AccountUnread {
+  final int count;
+  final int mentionsCount;
+
+  const AccountUnread({this.count = 0, this.mentionsCount = 0});
+
+  factory AccountUnread.fromJson(JsonMap json) => AccountUnread(
+    count: json.integer('unreadCount'),
+    mentionsCount: json.integer('unreadMentionsCount'),
+  );
+}
+
+/// The new total of the account [accountId].
+class AccountUnreadChange {
+  final String accountId;
+  final AccountUnread unread;
+
+  const AccountUnreadChange({required this.accountId, required this.unread});
+}
+
 /// One account signed in on this device, as the account switcher shows it.
 ///
 /// Only [id], [userId] and [isActive] are always known: the profile is what
@@ -20,6 +41,9 @@ class AccountSummary {
   /// back, or the user removes it.
   final bool needsSignIn;
 
+  /// As of now for an account that runs, otherwise as of when it stopped.
+  final AccountUnread unread;
+
   const AccountSummary({
     required this.id,
     required this.userId,
@@ -29,6 +53,7 @@ class AccountSummary {
     this.avatarPath,
     this.isActive = false,
     this.needsSignIn = false,
+    this.unread = const AccountUnread(),
   });
 
   factory AccountSummary.fromJson(JsonMap json) {
@@ -41,8 +66,21 @@ class AccountSummary {
       avatarPath: json.stringOrNull('avatarPath'),
       isActive: json.boolean('isActive'),
       needsSignIn: json.boolean('needsSignIn'),
+      unread: AccountUnread.fromJson(json),
     );
   }
+
+  AccountSummary withUnread(AccountUnread unread) => AccountSummary(
+    id: id,
+    userId: userId,
+    homeserverUrl: homeserverUrl,
+    displayName: displayName,
+    avatarUrl: avatarUrl,
+    avatarPath: avatarPath,
+    isActive: isActive,
+    needsSignIn: needsSignIn,
+    unread: unread,
+  );
 
   static List<AccountSummary> listFromJson(JsonMap json) =>
       json.list('accounts', AccountSummary.fromJson);

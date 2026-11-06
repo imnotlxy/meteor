@@ -95,11 +95,11 @@ async fn reader(dir: &Path) -> (TestDevice, OwnedUserId) {
 async fn sender(dir: &Path) -> (Arc<AccountManager>, Arc<Session>) {
     let ender = SessionEnder::default();
     let runtime = MatrixRuntime::new(ender.callback()).with_sync_on_request();
-    let manager = Arc::new(AccountManager::new(
+    let manager = AccountManager::new(
         Arc::new(Heards::default()),
         Arc::new(runtime),
         SyncPolicy::ForegroundOnly,
-    ));
+    );
     manager.configure(dir.to_path_buf()).await;
     let login = PasswordLogin {
         homeserver_url: homeserver(),

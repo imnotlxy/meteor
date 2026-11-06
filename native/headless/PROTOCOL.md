@@ -97,8 +97,8 @@ Event names and payloads are those of `native/hub/src/ffi/events.rs`, decoded in
 
 | Scope | Events |
 |---|---|
-| App (`accountId` null) | `foreground_account`, `session_restored`, `login_completed`, `browser_login_finishing`, `logged_out`, `account_switching`, `media_file_progress` |
-| Account | `sync_state`, `search_index_coverage`, `room_list`, `room_summary`, `room_details_changed`, `image_packs_changed`, `space_list`, `space_room_list`, `presence_changed`, `ignored_users`, `recent_emoji`, `verification_status`, `timeline_changed`, `timeline_reset`, `timeline_replaced`, `timeline_history_gap`, `typing_users`, `room_identity_warnings`, `user_identities_changed`, `knock_requests`, `own_membership_changed`, `pinned_messages`, `room_key_download`, `transfer_updated`, `transfer_removed` |
+| App (`accountId` null) | `foreground_account`, `session_restored`, `login_completed`, `browser_login_finishing`, `logged_out`, `account_switching`, `accounts_changed`, `media_file_progress` |
+| Account | `sync_state`, `search_index_coverage`, `room_list`, `room_summary`, `room_details_changed`, `image_packs_changed`, `space_list`, `space_room_list`, `presence_changed`, `ignored_users`, `recent_emoji`, `verification_status`, `timeline_changed`, `timeline_reset`, `timeline_replaced`, `timeline_history_gap`, `typing_users`, `room_identity_warnings`, `user_identities_changed`, `knock_requests`, `own_membership_changed`, `pinned_messages`, `room_key_download`, `transfer_updated`, `transfer_removed`, `account_unread` |
 
 The one event of this protocol alone is `ready`, see [Startup](#startup).
 
@@ -111,6 +111,7 @@ An `accountId` is the opaque id of a signed-in account on this device: the `id` 
 - A command that needs an account while there is none fails with `sessionEnded`.
 - A command that lets go of something the account holds succeeds with nothing to do once the account has ended or while there is none, because everything the account held went with it: `timeline_close`, `thread_timeline_close`, `focused_timeline_close`, `message_media_file_release`, `message_search_cancel`, `close_space_room_list` and `cancel_identity_reset`. Naming an unknown account still fails.
 - `foreground_account` carries the id of the account now in front, or `null`. It comes before every other event about the change, and again on a repeated `configure_storage`.
+- Every signed-in account runs at once, whichever is in front: a second `login` or a `switch_account` stops none, and an account's events name it in front or not. Its connections wait for `start_sync` naming it. `accounts_changed` says that an account other than the one in front started, ended or lost its session; one that lost its session stays listed with `needsSignIn`. `account_unread` carries an account's totals, which `list_accounts` lists as well.
 - An implementation that runs one account at a time treats the running account as the only known one: naming another fails with `notFound`, and `switch_account` changes which one runs.
 
 ## Error codes

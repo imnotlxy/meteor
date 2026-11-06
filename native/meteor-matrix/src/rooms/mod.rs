@@ -51,6 +51,7 @@ pub(crate) use state::power_levels;
 pub use unread::{UnreadState, unread_mentions};
 
 use account::AccountView;
+use meteor_dto::AccountUnreadData;
 use meteor_store::{ReadTx, ReplayableTx, Store, StoreError, SyncConnection};
 use meteor_sync::SyncBatch;
 use row::RowWork;
@@ -76,6 +77,8 @@ pub struct RoomListRow {
     pub revision: u64,
     /// The encoded `RoomSummaryData`.
     pub encoded: Arc<[u8]>,
+    /// What the room adds to the account's total.
+    pub unread: AccountUnreadData,
 }
 
 /// The room list at one revision. Rows come in the order of their IDs: the
@@ -431,14 +434,14 @@ impl RoomsModel {
             changed: Vec::new(),
             removed: Vec::new(),
         };
-        for (room_id, encoded) in encoded {
+        for (room_id, row) in encoded {
             let newest = rows.newest_ticket.entry(room_id.clone()).or_default();
             if *newest > ticket {
                 continue;
             }
             *newest = ticket;
-            match encoded {
-                Some(encoded) => {
+            match row {
+                Some((encoded, unread)) => {
                     let unchanged = rows
                         .by_room
                         .get(&room_id)
@@ -450,6 +453,7 @@ impl RoomsModel {
                                 room_id: room_id.clone(),
                                 revision,
                                 encoded: encoded.into(),
+                                unread,
                             }),
                         );
                         change.changed.push(room_id);
@@ -475,7 +479,7 @@ impl RoomsModel {
     }
 }
 
-type EncodedRows = Vec<(OwnedRoomId, Option<Vec<u8>>)>;
+type EncodedRows = Vec<(OwnedRoomId, Option<(Vec<u8>, AccountUnreadData)>)>;
 
 fn encode_rows(
     tx: &ReadTx<'_>,
@@ -488,7 +492,9 @@ fn encode_rows(
     for room_id in rooms {
         let row = match tx.room(&room_id)? {
             Some(room) => list::summary(tx, &room, rules, &account)?
-                .map(|summary| row::encoded(&summary))
+                .map(|summary| {
+                    row::encoded(&summary).map(|encoded| (encoded, list::unread_of(&summary)))
+                })
                 .transpose()?,
             None => None,
         };

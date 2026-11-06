@@ -10,9 +10,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-/// `ForegroundOnly` everywhere until accounts can run in the background: Dart
-/// tells their events apart, but nothing shows them yet.
-static MANAGER: LazyLock<AccountManager> = LazyLock::new(|| {
+static MANAGER: LazyLock<Arc<AccountManager>> = LazyLock::new(|| {
     let runtime = MatrixRuntime::new(Arc::new(end_session));
     let runtime = match SYNC_ON_REQUEST.load(Ordering::Relaxed) {
         true => runtime.with_sync_on_request(),
@@ -21,7 +19,7 @@ static MANAGER: LazyLock<AccountManager> = LazyLock::new(|| {
     AccountManager::new(
         Arc::new(DartEvents),
         Arc::new(runtime),
-        SyncPolicy::ForegroundOnly,
+        SyncPolicy::of_this_device(),
     )
 });
 
@@ -39,7 +37,7 @@ pub(super) fn sync_on_request() {
     SYNC_ON_REQUEST.store(true, Ordering::Relaxed);
 }
 
-pub(super) fn manager() -> &'static AccountManager {
+pub(super) fn manager() -> &'static Arc<AccountManager> {
     &MANAGER
 }
 

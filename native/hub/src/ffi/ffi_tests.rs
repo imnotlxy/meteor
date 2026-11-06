@@ -33,6 +33,7 @@ async fn snapshots_are_read_per_account() {
     let fixture = two_accounts("snapshots", SyncPolicy::AllOnline);
     let manager = &fixture.manager;
     manager.configure(fixture.app_dir.to_path_buf()).await;
+    fixture.until_both_run().await;
     let (a, b) = (AccountId::new("a"), AccountId::new("b"));
     let (Some(account_a), Some(account_b)) = (manager.account(&a), manager.account(&b)) else {
         panic!("both accounts run");

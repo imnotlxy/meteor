@@ -197,11 +197,7 @@ async fn send_crash_workload() {
     let heard = Arc::new(Heards::default());
     let ender = SessionEnder::default();
     let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
-    let manager = Arc::new(AccountManager::new(
-        heard.clone(),
-        runtime,
-        SyncPolicy::ForegroundOnly,
-    ));
+    let manager = AccountManager::new(heard.clone(), runtime, SyncPolicy::ForegroundOnly);
     manager.configure(dir.clone()).await;
     let account = match manager.foreground() {
         Some(account) => account,

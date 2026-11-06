@@ -35,6 +35,42 @@ class AccountsStore extends ValueNotifier<List<AccountSummary>> {
 
   Future<List<AccountSummary>>? _refreshing;
   bool _refreshAgain = false;
+  StreamSubscription<void>? _changes;
+  StreamSubscription<AccountUnreadChange>? _unreadChanges;
+
+  /// The last total told of each account, by when. Rust records a total
+  /// before telling it, so a listing asked for after [_unreadRevision] has it
+  /// and one asked for before may not.
+  final Map<String, ({int revision, AccountUnread unread})> _toldUnread = {};
+  int _unreadRevision = 0;
+
+  /// Follows what the accounts that are not in front do by themselves.
+  void start() {
+    _changes ??= HubEvents.accountsChanged.listen((_) => refresh());
+    _unreadChanges ??= HubEvents.accountUnread.listen(_applyUnread);
+  }
+
+  @visibleForTesting
+  Future<void> stop() async {
+    await _changes?.cancel();
+    await _unreadChanges?.cancel();
+    _changes = null;
+    _unreadChanges = null;
+    _toldUnread.clear();
+  }
+
+  void _applyUnread(AccountUnreadChange change) {
+    _toldUnread[change.accountId] = (
+      revision: ++_unreadRevision,
+      unread: change.unread,
+    );
+    value = [
+      for (final account in value)
+        account.id == change.accountId
+            ? account.withUnread(change.unread)
+            : account,
+    ];
+  }
 
   /// The running account, `null` while signed out or not known yet.
   AccountSummary? get active {
@@ -64,14 +100,35 @@ class AccountsStore extends ValueNotifier<List<AccountSummary>> {
   Future<List<AccountSummary>> _load() async {
     do {
       _refreshAgain = false;
+      final askedAt = _unreadRevision;
       try {
-        value = await Hub.listAccounts();
+        value = _withUnreadToldSince(askedAt, await Hub.listAccounts());
       } on HubException catch (error) {
         debugPrint('AccountsStore: listing the accounts failed: $error');
       }
     } while (_refreshAgain);
     return value;
   }
+
+  List<AccountSummary> _withUnreadToldSince(
+    int askedAt,
+    List<AccountSummary> listed,
+  ) {
+    final ids = {for (final account in listed) account.id};
+    _toldUnread.removeWhere(
+      (id, told) => told.revision <= askedAt || !ids.contains(id),
+    );
+    return [
+      for (final account in listed)
+        switch (_toldUnread[account.id]) {
+          final told? => account.withUnread(told.unread),
+          null => account,
+        },
+    ];
+  }
+
+  @visibleForTesting
+  int get toldUnreadCount => _toldUnread.length;
 
   @visibleForTesting
   set accountsForTesting(List<AccountSummary> accounts) => value = accounts;

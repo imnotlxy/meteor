@@ -7,8 +7,8 @@ use super::{
     snapshots::TimelineSnapshots,
     tasks::AccountTasks,
 };
-use crate::runtime::Session;
-use meteor_dto::{AccountId, ErrorCode, HubError, SyncStatusData};
+use crate::runtime::{Session, encoded_room_list};
+use meteor_dto::{AccountId, AccountUnreadData, ErrorCode, HubError, SyncStatusData};
 use ruma::api::client::uiaa::AuthData;
 use std::{
     fmt,
@@ -35,6 +35,8 @@ pub struct Account {
     timelines: TimelineSnapshots,
     /// What hot restart tells a new Dart isolate.
     sync_state: Mutex<Option<SyncStatusData>>,
+    /// `None` until the room list was first looked at.
+    unread: Mutex<Option<AccountUnreadData>>,
     /// `None` until restored, and again once the account has ended.
     session: Mutex<Option<Arc<Session>>>,
     /// The password of the login that just made this account, for setting up
@@ -149,6 +151,7 @@ impl Account {
             tasks: AccountTasks::new(),
             timelines: TimelineSnapshots::default(),
             sync_state: Mutex::new(None),
+            unread: Mutex::new(None),
             session: Mutex::new(None),
             login_auth: Mutex::new(None),
             lock: Mutex::new(Some(lock)),
@@ -255,10 +258,43 @@ impl Account {
             .clone()
     }
 
-    /// Tells the state a new listener has not heard of.
+    /// Remembers `unread` as the account's total, and tells it if it is new.
+    pub fn publish_unread(&self, unread: AccountUnreadData) {
+        let previous = self
+            .unread
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(unread);
+        if previous != Some(unread) {
+            self.emit(AccountEvent::AccountUnread(unread));
+        }
+    }
+
+    pub fn unread(&self) -> Option<AccountUnreadData> {
+        *self.unread.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps the total for the switcher to show once the account has stopped.
+    pub(super) async fn keep_unread_on_card(&self) {
+        if let Some(unread) = self.unread() {
+            self.record_card(move |card| card.unread = unread).await;
+        }
+    }
+
+    /// Tells the state a new listener has not heard of, which is also what
+    /// the user interface missed of an account while another was in front: it
+    /// only listens to the one in front. Whatever an account says once as it
+    /// starts belongs here.
     pub(super) fn report_state(&self) {
         if let Some(status) = self.sync_state() {
             self.emit(AccountEvent::SyncState(status));
+        }
+        if let Some(session) = self.session() {
+            let rows = session.rooms.snapshot().rows;
+            self.emit(AccountEvent::RoomList(encoded_room_list(&rows)));
+        }
+        if let Some(unread) = self.unread() {
+            self.emit(AccountEvent::AccountUnread(unread));
         }
     }
 

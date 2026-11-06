@@ -185,15 +185,15 @@ class MeteorNative {
         );
       case _tagEvent:
         final name = fields[1] as String;
-        final payload = jsonDecode(fields[2] as String);
         final accountId = fields.length > 3 ? fields[3] as String? : null;
+        final event = fields[2] as String;
         if (name == _foregroundAccountEvent) {
-          _foregroundAccountId = payload as String?;
+          _foregroundAccountId = jsonDecode(event) as String?;
         }
         _events.add(
-          NativeEvent(
+          NativeEvent.encoded(
             name: name,
-            payload: payload,
+            json: event,
             accountId: accountId,
             isInForeground:
                 accountId == null || accountId == _foregroundAccountId,
@@ -321,7 +321,11 @@ class NativeCommandResult {
 
 class NativeEvent {
   final String name;
-  final Object? payload;
+
+  /// Decoded when first asked for: nobody asks for most of what an account
+  /// in the background says, and its room list is the largest event there is.
+  late final Object? payload = _decodePayload();
+  final Object? Function() _decodePayload;
 
   /// The account it belongs to, `null` for an event of the app as a whole.
   final String? accountId;
@@ -331,12 +335,19 @@ class NativeEvent {
   /// may have changed already.
   final bool isInForeground;
 
-  const NativeEvent({
+  NativeEvent({
     required this.name,
-    required this.payload,
+    required Object? payload,
     this.accountId,
     this.isInForeground = true,
-  });
+  }) : _decodePayload = (() => payload);
+
+  NativeEvent.encoded({
+    required this.name,
+    required String json,
+    this.accountId,
+    this.isInForeground = true,
+  }) : _decodePayload = (() => jsonDecode(json));
 }
 
 /// A UTF-8 string kept in native memory so hot-path FFI calls do not

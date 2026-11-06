@@ -7,13 +7,16 @@ use super::{
     legacy_layout, removal,
 };
 use futures_util::future::BoxFuture;
-use meteor_dto::{AccountId, AccountSummaryData, AccountsData, ErrorCode, HubError};
+use meteor_dto::{
+    AccountId, AccountSummaryData, AccountUnreadData, AccountsData, ErrorCode, HubError,
+};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock, PoisonError, RwLock},
+    sync::{Arc, Mutex as StdMutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak},
 };
-use tokio::sync::Mutex;
+use tokio::{sync::Mutex, task::JoinHandle};
+use tokio_util::sync::CancellationToken;
 
 /// Which accounts stay online while another one is in front.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +26,21 @@ pub enum SyncPolicy {
     /// Only the foreground account runs; the others hear of news through push
     /// and catch up when they come to the front.
     ForegroundOnly,
+}
+
+impl SyncPolicy {
+    /// Phones hear of other accounts through push, and neither their battery
+    /// nor their background limits leave room for more connections.
+    pub fn for_os(os: &str) -> Self {
+        match os {
+            "android" | "ios" => Self::ForegroundOnly,
+            _ => Self::AllOnline,
+        }
+    }
+
+    pub fn of_this_device() -> Self {
+        Self::for_os(std::env::consts::OS)
+    }
 }
 
 /// What brings an open [`Account`] to life, in the two steps Dart sits
@@ -100,9 +118,24 @@ impl Issued {
     }
 }
 
+/// How a background start ended without failing.
+enum CameUp {
+    Yes,
+    CalledOff,
+}
+
+/// An account coming up behind the one in front, until it did or was called
+/// off.
+struct BackgroundStart {
+    called_off: CancellationToken,
+    finished: JoinHandle<()>,
+}
+
 /// Holds every open account and owns the moves between them. See the
 /// [module documentation](super).
 pub struct AccountManager {
+    /// What a background start keeps running on.
+    this: Weak<Self>,
     pub(super) sink: Arc<dyn EventSink>,
     pub(super) runtime: Arc<dyn AccountRuntime>,
     policy: SyncPolicy,
@@ -114,6 +147,10 @@ pub struct AccountManager {
     /// restore, so a tokio lock, and never by anything an account's task
     /// waits for.
     pub(super) moves: Mutex<()>,
+    /// These hold no [`Self::moves`] while they wait, for as long as that
+    /// takes: another process can keep an account's crypto store to itself,
+    /// and that must hold up neither the account in front nor the others.
+    background_starts: StdMutex<HashMap<AccountDir, BackgroundStart>>,
 }
 
 impl AccountManager {
@@ -121,8 +158,9 @@ impl AccountManager {
         sink: Arc<dyn EventSink>,
         runtime: Arc<dyn AccountRuntime>,
         policy: SyncPolicy,
-    ) -> Self {
-        Self {
+    ) -> Arc<Self> {
+        Arc::new_cyclic(|this| Self {
+            this: this.clone(),
             sink,
             runtime,
             policy,
@@ -130,7 +168,8 @@ impl AccountManager {
             app_dir: OnceLock::new(),
             open: RwLock::default(),
             moves: Mutex::new(()),
-        }
+            background_starts: StdMutex::default(),
+        })
     }
 
     pub fn settings(&self) -> &GlobalSettings {
@@ -217,29 +256,113 @@ impl AccountManager {
             self.emit_app(AppEvent::SessionRestored(false));
         }
         if self.policy == SyncPolicy::AllOnline {
-            self.start_in_background(&app_dir).await;
+            self.start_in_background(&app_dir);
         }
     }
 
-    /// The account in front cannot be held up by these, and one failing says
-    /// nothing about the others.
-    async fn start_in_background(&self, app_dir: &Path) {
-        let accounts = layout::signed_in_account_dirs(app_dir);
-        for (dir, card) in accounts {
+    /// The account in front cannot be held up by these, and one failing or
+    /// waiting says nothing about the others.
+    fn start_in_background(&self, app_dir: &Path) {
+        let Some(this) = self.this.upgrade() else {
+            return;
+        };
+        // Held throughout, so that a start ending at once finds itself listed.
+        let mut starts = self.lock_background_starts();
+        for (dir, card) in layout::signed_in_account_dirs(app_dir) {
             if dir.waits_for_sign_in(&card) || self.is_open(&dir) {
                 continue;
             }
-            match self.open_and_restore(&dir).await {
-                Ok(account) => {
-                    self.install(&account, false);
-                    if let Err(error) = self.run(&account).await {
-                        eprintln!("meteor: starting an account failed: {}", error.message);
-                    }
-                }
-                Err(error) => {
-                    eprintln!("meteor: restoring an account failed: {}", error.message);
-                }
+            let called_off = CancellationToken::new();
+            let finished = tokio::spawn(this.clone().start_behind(dir.clone(), called_off.clone()));
+            starts.insert(
+                dir,
+                BackgroundStart {
+                    called_off,
+                    finished,
+                },
+            );
+        }
+    }
+
+    async fn start_behind(self: Arc<Self>, dir: AccountDir, called_off: CancellationToken) {
+        match self.come_up_behind(&dir, &called_off).await {
+            Ok(CameUp::Yes) => self.emit_app(AppEvent::AccountsChanged(())),
+            Ok(CameUp::CalledOff) => {}
+            Err(error) => {
+                eprintln!("meteor: starting an account failed: {}", error.message);
+                self.emit_app(AppEvent::AccountsChanged(()));
             }
+        }
+        self.lock_background_starts().remove(&dir);
+    }
+
+    /// Ends soon once `called_off`: whoever does that holds [`Self::moves`]
+    /// and waits. Opening is not cut short, as it may be taking the account's
+    /// lock, which the caller is about to need.
+    async fn come_up_behind(
+        &self,
+        dir: &AccountDir,
+        called_off: &CancellationToken,
+    ) -> Result<CameUp, HubError> {
+        let account = self.open_account(dir).await?;
+        let restored = tokio::select! {
+            biased;
+            () = called_off.cancelled() => None,
+            restored = self.restore(&account) => Some(restored),
+        };
+        match restored {
+            Some(restored) => restored?,
+            None => {
+                account.end().await;
+                return Ok(CameUp::CalledOff);
+            }
+        }
+        let moves = tokio::select! {
+            biased;
+            () = called_off.cancelled() => None,
+            moves = self.moves.lock() => Some(moves),
+        };
+        let Some(_moves) = moves else {
+            account.end().await;
+            return Ok(CameUp::CalledOff);
+        };
+        if called_off.is_cancelled() || self.is_open(dir) || !still_signed_in(dir).await {
+            account.end().await;
+            return Ok(CameUp::CalledOff);
+        }
+        account.record_card(|card| card.needs_sign_in = false).await;
+        self.install(&account, false);
+        self.run(&account).await.map(|()| CameUp::Yes)
+    }
+
+    /// For a caller holding [`Self::moves`] that needs the files of `dir`:
+    /// nothing of a background start is left of it afterwards.
+    pub(super) async fn call_off_background_start(&self, dir: &AccountDir) {
+        let start = self.lock_background_starts().remove(dir);
+        if let Some(start) = start {
+            start.called_off.cancel();
+            if let Err(error) = start.finished.await {
+                eprintln!("meteor: starting an account failed: {error}");
+            }
+        }
+    }
+
+    fn lock_background_starts(&self) -> MutexGuard<'_, HashMap<AccountDir, BackgroundStart>> {
+        self.background_starts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Returns once no background start is left, however each one ended.
+    #[cfg(test)]
+    pub(crate) async fn background_starts_finished(&self) {
+        let starts: Vec<BackgroundStart> = self
+            .lock_background_starts()
+            .drain()
+            .map(|(_, start)| start)
+            .collect();
+        for start in starts {
+            assert!(start.finished.await.is_ok());
         }
     }
 
@@ -303,10 +426,18 @@ impl AccountManager {
             return AccountsData::default();
         };
         let foreground = self.foreground().map(|account| account.dir().clone());
+        let unread: HashMap<AccountDir, AccountUnreadData> = self
+            .accounts()
+            .iter()
+            .filter_map(|account| Some((account.dir().clone(), account.unread()?)))
+            .collect();
         tokio::task::spawn_blocking(move || {
             let accounts = layout::signed_in_account_dirs(&app_dir)
                 .into_iter()
-                .filter_map(|(dir, card)| account_summary(&dir, card, foreground.as_ref()))
+                .filter_map(|(dir, card)| {
+                    let unread = unread.get(&dir).copied();
+                    account_summary(&dir, card, foreground.as_ref(), unread)
+                })
                 .collect();
             AccountsData { accounts }
         })
@@ -350,6 +481,7 @@ impl AccountManager {
         if !dir.waits_for_sign_in(&card) {
             return Err(not_waiting_for_sign_in());
         }
+        self.call_off_background_start(&dir).await;
         let removed = tokio::task::spawn_blocking(move || {
             // Again under the locks: another process may have just signed it
             // back in.
@@ -364,6 +496,10 @@ impl AccountManager {
     /// next start finds them all again.
     pub async fn shutdown(&self) {
         let _moves = self.moves.lock().await;
+        let starting: Vec<AccountDir> = self.lock_background_starts().keys().cloned().collect();
+        for dir in starting {
+            self.call_off_background_start(&dir).await;
+        }
         for account in self.accounts() {
             self.end(&account).await;
         }
@@ -412,7 +548,10 @@ impl AccountManager {
         };
         match self.policy {
             SyncPolicy::AllOnline => self.set_foreground(None),
-            SyncPolicy::ForegroundOnly => self.end(&left).await,
+            SyncPolicy::ForegroundOnly => {
+                left.keep_unread_on_card().await;
+                self.end(&left).await;
+            }
         }
     }
 
@@ -437,10 +576,12 @@ impl AccountManager {
         }
     }
 
-    /// Brings the first of `accounts` that can start to the front. Nothing is
-    /// in front and Dart heard that the last account left. Returns whether
-    /// one started.
-    pub(super) async fn continue_with_any_of(&self, accounts: Vec<AccountDir>) -> bool {
+    /// Brings the first of `accounts` that can start to the front, one that
+    /// runs before any that would have to come up, which can take as long as
+    /// another process keeps it waiting. Nothing is in front and Dart heard
+    /// that the last account left. Returns whether one started.
+    pub(super) async fn continue_with_any_of(&self, mut accounts: Vec<AccountDir>) -> bool {
+        accounts.sort_by_key(|account| !self.is_open(account));
         for account in accounts {
             // Nothing here is left to stop for: the marker only tells the next
             // launch which account to start, and any is better than none.
@@ -470,7 +611,10 @@ impl AccountManager {
             account.report_state();
             return Ok(());
         }
-        let account = self.open_and_restore(dir).await?;
+        self.call_off_background_start(dir).await;
+        let account = self.open_account(dir).await?;
+        self.restore(&account).await?;
+        account.record_card(|card| card.needs_sign_in = false).await;
         // Installed before Dart hears of it, so the commands Dart sends in
         // response are issued for this account rather than the one it
         // replaces.
@@ -479,17 +623,21 @@ impl AccountManager {
         self.run(&account).await
     }
 
-    async fn open_and_restore(&self, dir: &AccountDir) -> Result<Arc<Account>, HubError> {
+    async fn open_account(&self, dir: &AccountDir) -> Result<Arc<Account>, HubError> {
         let (dir, settings, sink) = (dir.clone(), self.settings.clone(), self.sink.clone());
         let account = tokio::task::spawn_blocking(move || Account::open(dir, settings, sink))
             .await
             .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))??;
-        if let Err(error) = self.runtime.restore(&account).await {
+        Ok(account)
+    }
+
+    /// Leaves nothing of `account` running if it fails.
+    async fn restore(&self, account: &Arc<Account>) -> Result<(), HubError> {
+        if let Err(error) = self.runtime.restore(account).await {
             account.end().await;
             return Err(error);
         }
-        account.record_card(|card| card.needs_sign_in = false).await;
-        Ok(account)
+        Ok(())
     }
 
     pub(super) async fn run(&self, account: &Arc<Account>) -> Result<(), HubError> {
@@ -558,6 +706,13 @@ impl AccountManager {
     }
 }
 
+async fn still_signed_in(dir: &AccountDir) -> bool {
+    let dir = dir.clone();
+    tokio::task::spawn_blocking(move || dir.is_signed_in() && !dir.waits_for_sign_in(&dir.card()))
+        .await
+        .unwrap_or(false)
+}
+
 fn not_waiting_for_sign_in() -> HubError {
     HubError::invalid("Only an account that lost its session")
 }
@@ -582,6 +737,7 @@ fn account_summary(
     dir: &AccountDir,
     card: AccountCard,
     foreground: Option<&AccountDir>,
+    live_unread: Option<AccountUnreadData>,
 ) -> Option<AccountSummaryData> {
     let (user_id, homeserver_url) = dir
         .session_store()
@@ -594,6 +750,7 @@ fn account_summary(
         })
         .or_else(|| Some((card.user_id.clone()?, card.homeserver_url.clone()?)))?;
     let needs_sign_in = dir.waits_for_sign_in(&card);
+    let unread = live_unread.unwrap_or(card.unread);
     let avatar_file = dir.avatar_file();
     let avatar_path = (card.avatar_url.is_some()
         && card.avatar_file_url == card.avatar_url
@@ -608,6 +765,7 @@ fn account_summary(
         avatar_path,
         is_active: foreground == Some(dir),
         needs_sign_in,
+        unread,
     })
 }
 

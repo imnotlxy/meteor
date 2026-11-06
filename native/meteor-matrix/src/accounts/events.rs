@@ -7,10 +7,10 @@
 
 use futures_util::future::BoxFuture;
 use meteor_dto::{
-    AccountId, ErrorCode, KnockRequestsData, LoginResponse, OwnMembershipData, PinnedMessagesData,
-    RoomIdentityWarningsData, RoomKeyDownloadData, SearchIndexCoverageData, SpaceRoomData,
-    SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData, UserIdentitiesChangedData,
-    UserPresenceData, VerificationStatusResponse,
+    AccountId, AccountUnreadData, ErrorCode, KnockRequestsData, LoginResponse, OwnMembershipData,
+    PinnedMessagesData, RoomIdentityWarningsData, RoomKeyDownloadData, SearchIndexCoverageData,
+    SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData,
+    UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
 };
 use serde::Serialize;
 
@@ -145,6 +145,8 @@ events! {
         /// The transfer with this ID is gone: dismissed, replaced by a new
         /// upload of the same file, or dropped with its account.
         TransferRemoved(String) = "transfer_removed",
+        /// The account's total changed, also while it is not in front.
+        AccountUnread(AccountUnreadData) = "account_unread",
     }
 }
 
@@ -169,6 +171,9 @@ events! {
         /// `session_restored` or `login_completed`. Everything Dart holds of
         /// the account that was in front must go now.
         AccountSwitching(AccountSwitching) = "account_switching",
+        /// An account other than the one in front started, ended or lost its
+        /// session, so what `list_accounts` said no longer holds.
+        AccountsChanged(()) = "accounts_changed",
         MediaFileProgress(MediaFileProgress) = "media_file_progress",
     }
 }
@@ -268,8 +273,8 @@ mod tests {
         for name in names {
             assert!(PROTOCOL.contains(&format!("`{name}`")), "{name}");
         }
-        assert_eq!(AccountEvent::NAMES.len(), 25);
-        assert_eq!(AppEvent::NAMES.len(), 7);
+        assert_eq!(AccountEvent::NAMES.len(), 26);
+        assert_eq!(AppEvent::NAMES.len(), 8);
     }
 
     #[test]

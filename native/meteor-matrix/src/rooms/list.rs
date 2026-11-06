@@ -9,7 +9,7 @@ use super::{
     state::RoomStateView,
     upgrades,
 };
-use meteor_dto::{InviterData, RoomSummaryData};
+use meteor_dto::{AccountUnreadData, InviterData, RoomNotificationModeData, RoomSummaryData};
 use meteor_store::{DraftKind, MemberRow, ReadTx, RoomRow as StoredRoom, StoreError};
 use ruma::{
     OwnedUserId,
@@ -179,4 +179,67 @@ pub(crate) fn summary(
         predecessor: links.predecessor,
         is_outdated_version: links.is_outdated_version,
     }))
+}
+
+/// What a room adds to its account's total: what is unread and would notify.
+/// A room's mark as unread is a note to self and counts for nothing, and a
+/// room the user followed to its new version is not listed.
+pub(super) fn unread_of(room: &RoomSummaryData) -> AccountUnreadData {
+    counted(
+        room.is_outdated_version,
+        room.notification_mode,
+        room.unread_count,
+        room.unread_mentions_count,
+    )
+}
+
+fn counted(
+    is_outdated: bool,
+    mode: RoomNotificationModeData,
+    unread: u32,
+    mentions: u32,
+) -> AccountUnreadData {
+    if is_outdated {
+        return AccountUnreadData::default();
+    }
+    match mode {
+        RoomNotificationModeData::Mute => AccountUnreadData::default(),
+        RoomNotificationModeData::MentionsOnly => AccountUnreadData {
+            unread_count: mentions,
+            unread_mentions_count: mentions,
+        },
+        RoomNotificationModeData::AllMessages => AccountUnreadData {
+            unread_count: unread.max(mentions),
+            unread_mentions_count: mentions,
+        },
+    }
+}
+
+#[cfg(test)]
+mod unread_tests {
+    use super::{AccountUnreadData, RoomNotificationModeData as Mode, counted};
+
+    fn unread(unread_count: u32, unread_mentions_count: u32) -> AccountUnreadData {
+        AccountUnreadData {
+            unread_count,
+            unread_mentions_count,
+        }
+    }
+
+    #[test]
+    fn a_room_counts_as_far_as_it_would_notify() {
+        assert_eq!(counted(false, Mode::Mute, 5, 2), unread(0, 0));
+        assert_eq!(counted(false, Mode::MentionsOnly, 5, 2), unread(2, 2));
+        assert_eq!(counted(false, Mode::AllMessages, 5, 2), unread(5, 2));
+    }
+
+    #[test]
+    fn a_mention_counts_even_when_it_is_not_counted_as_unread() {
+        assert_eq!(counted(false, Mode::AllMessages, 1, 3), unread(3, 3));
+    }
+
+    #[test]
+    fn a_room_that_was_replaced_counts_for_nothing() {
+        assert_eq!(counted(true, Mode::AllMessages, 5, 2), unread(0, 0));
+    }
 }

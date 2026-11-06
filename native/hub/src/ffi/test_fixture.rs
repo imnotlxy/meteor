@@ -8,8 +8,10 @@ use meteor_dto::{HubError, SyncState, SyncStatusData};
 use meteor_matrix::accounts::{Account, AccountManager, AccountRuntime, SyncPolicy};
 use serde_json::json;
 use std::sync::Arc;
+use tokio::sync::Semaphore;
 
-struct StartsAnything;
+/// Gives [`Fixture::ran`] a permit for every account it runs.
+struct StartsAnything(Arc<Semaphore>);
 
 impl AccountRuntime for StartsAnything {
     fn restore<'a>(&'a self, _account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
@@ -18,13 +20,22 @@ impl AccountRuntime for StartsAnything {
 
     fn run<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
         account.publish_sync_state(SyncStatusData::without_error(SyncState::Idle));
+        self.0.add_permits(1);
         Box::pin(std::future::ready(Ok(())))
     }
 }
 
 pub(super) struct Fixture {
     pub(super) app_dir: ScratchDir,
-    pub(super) manager: AccountManager,
+    pub(super) manager: Arc<AccountManager>,
+    ran: Arc<Semaphore>,
+}
+
+impl Fixture {
+    /// Returns once `a` and `b` both run, the one behind coming up on its own.
+    pub(super) async fn until_both_run(&self) {
+        assert!(self.ran.acquire_many(2).await.is_ok());
+    }
 }
 
 /// A data directory with accounts `a` and `b`, both of which run under
@@ -49,6 +60,12 @@ pub(super) fn two_accounts(name: &str, policy: SyncPolicy) -> Fixture {
             });
         assert!(written.is_ok(), "{written:?}");
     }
-    let manager = AccountManager::new(Arc::new(DartEvents), Arc::new(StartsAnything), policy);
-    Fixture { app_dir, manager }
+    let ran = Arc::new(Semaphore::new(0));
+    let runtime = Arc::new(StartsAnything(ran.clone()));
+    let manager = AccountManager::new(Arc::new(DartEvents), runtime, policy);
+    Fixture {
+        app_dir,
+        manager,
+        ran,
+    }
 }

@@ -52,6 +52,7 @@ fn chat_backgrounds_of(app_dir: &Path, account: &str) -> Value {
 async fn a_command_runs_on_the_account_it_names_or_else_the_one_in_front() {
     let fixture = two_accounts("route", SyncPolicy::AllOnline);
     configure(&fixture).await;
+    fixture.until_both_run().await;
     let manager = &fixture.manager;
 
     let named = run(manager, Some("b"), "chat_background_dir", json!({})).await;
@@ -71,6 +72,7 @@ async fn a_command_runs_on_the_account_it_names_or_else_the_one_in_front() {
 async fn a_command_naming_an_unknown_account_fails_with_not_found() {
     let fixture = two_accounts("route-unknown", SyncPolicy::AllOnline);
     configure(&fixture).await;
+    fixture.until_both_run().await;
 
     let result = run(
         &fixture.manager,

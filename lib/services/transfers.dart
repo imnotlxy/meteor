@@ -33,28 +33,58 @@ class TransferStore extends ChangeNotifier {
   final Map<String, Set<_TransferWatcher>> _watched = {};
   StreamSubscription<Transfer>? _updates;
   StreamSubscription<String>? _removals;
+  StreamSubscription<bool>? _sessionStarts;
+
+  /// For each listing on its way, the transfers heard of since it was asked
+  /// for: what it says of them may be older.
+  final List<Set<String>> _heardDuringListing = [];
 
   void start() {
     _updates ??= HubEvents.transferUpdated.listen(apply);
     _removals ??= HubEvents.transferRemoved.listen(remove);
+    _sessionStarts ??= HubEvents.sessionRestored.listen((started) {
+      if (started) {
+        unawaited(reload());
+      }
+    });
     unawaited(reload());
   }
 
-  /// Picks up transfers that started before this isolate, e.g. after a hot
-  /// restart. Rust can answer just before a logout and Dart hear of the
-  /// logout first, so an answer for an account that has signed out since is
-  /// dropped.
+  @override
+  void dispose() {
+    unawaited(_updates?.cancel());
+    unawaited(_removals?.cancel());
+    unawaited(_sessionStarts?.cancel());
+    super.dispose();
+  }
+
+  /// Picks up the transfers of the account in front, which ran on without
+  /// this store while another one was in front or before a hot restart. Rust
+  /// can answer just before a logout and Dart hear of the logout first, so an
+  /// answer for an account that has signed out since is dropped.
   Future<void> reload() async {
     final session = AccountSession.current;
+    final heard = <String>{};
+    _heardDuringListing.add(heard);
     final List<Transfer> transfers;
     try {
       transfers = await Hub.transfers();
     } on HubException {
       // Signed out: there is nothing to list.
       return;
+    } finally {
+      _heardDuringListing.remove(heard);
     }
     if (session.isCurrent) {
-      transfers.forEach(apply);
+      transfers
+          .where((transfer) => !heard.contains(transfer.id))
+          .forEach(apply);
+    }
+  }
+
+  void _noteHeard(String id) {
+    for (final heard in _heardDuringListing) {
+      heard.add(id);
     }
   }
 
@@ -89,12 +119,14 @@ class TransferStore extends ChangeNotifier {
       .lastOrNull;
 
   void apply(Transfer transfer) {
+    _noteHeard(transfer.id);
     _transfers[transfer.id] = transfer;
     _publish(_keyOf(transfer), _present(transfer));
     notifyListeners();
   }
 
   void remove(String id) {
+    _noteHeard(id);
     final removed = _transfers.remove(id);
     _exports.remove(id);
     if (removed == null) {

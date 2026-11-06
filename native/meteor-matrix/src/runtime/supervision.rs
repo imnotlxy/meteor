@@ -5,7 +5,7 @@
 //! user says to try now.
 
 use super::{
-    OnSessionOver, Session, members, room_list,
+    OnSessionOver, Session, members, multi, room_list,
     rooms_sync::{self, RoomSubscriptions, SubscriptionRequest},
     server::ServerApi,
     status::{Cause, Link, Report, SyncHealth},
@@ -310,6 +310,10 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
     let running = Arc::new(Running::new(account, session, on_session_over));
     running.report(|health| health.on_unsupported(false));
     tasks.spawn(room_list::forward_room_list(
+        account.clone(),
+        running.session.rooms.clone(),
+    ));
+    tasks.spawn(multi::follow_unread(
         account.clone(),
         running.session.rooms.clone(),
     ));

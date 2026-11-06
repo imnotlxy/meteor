@@ -35,6 +35,8 @@ Map<String, Object?> _account(
   'avatarUrl': null,
   'avatarPath': null,
   'isActive': isActive,
+  'unreadCount': 0,
+  'unreadMentionsCount': 0,
   'needsSignIn': false,
 };
 

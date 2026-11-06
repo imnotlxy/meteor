@@ -29,6 +29,8 @@ Map<String, Object?> _account(
   'avatarPath': null,
   'isActive': isActive,
   'needsSignIn': needsSignIn,
+  'unreadCount': 0,
+  'unreadMentionsCount': 0,
 };
 
 void main() {

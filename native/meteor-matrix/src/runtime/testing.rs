@@ -21,6 +21,8 @@ use tokio::sync::watch;
 pub(crate) struct Heard {
     pub(crate) name: &'static str,
     pub(crate) data: Value,
+    /// `None` for an event of the app as a whole.
+    pub(crate) account: Option<AccountId>,
 }
 
 /// What the app told so far, to wait for a condition on.
@@ -33,10 +35,14 @@ impl Default for Heards {
 }
 
 impl Heards {
-    fn add(&self, name: &'static str, json: &str) {
+    fn add(&self, name: &'static str, json: &str, account: Option<AccountId>) {
         let data = serde_json::from_str(json).unwrap_or(Value::Null);
         self.0.send_modify(|heard| {
-            heard.push(Heard { name, data });
+            heard.push(Heard {
+                name,
+                data,
+                account,
+            });
         });
     }
 
@@ -91,12 +97,13 @@ impl Heards {
 }
 
 impl EventSink for Heards {
-    fn emit(&self, _account: &AccountId, event: AccountEvent) {
-        self.add(event.name(), &event.to_json().unwrap_or_default());
+    fn emit(&self, account: &AccountId, event: AccountEvent) {
+        let json = event.to_json().unwrap_or_default();
+        self.add(event.name(), &json, Some(account.clone()));
     }
 
     fn emit_app(&self, event: AppEvent) {
-        self.add(event.name(), &event.to_json().unwrap_or_default());
+        self.add(event.name(), &event.to_json().unwrap_or_default(), None);
     }
 }
 
@@ -129,9 +136,15 @@ pub(crate) struct App {
 
 impl App {
     pub(crate) async fn start(name: &str) -> Self {
+        Self::start_under(name, SyncPolicy::ForegroundOnly).await
+    }
+
+    pub(crate) async fn start_under(name: &str, policy: SyncPolicy) -> Self {
         let ender = SessionEnder::default();
-        let runtime = MatrixRuntime::new(ender.callback());
-        Self::with_runtime(name, Arc::new(runtime), ender).await
+        let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+        let server = TestServer::start().await;
+        server.state().sync_waits = true;
+        Self::under(policy, server, scratch_dir(name), runtime, ender).await
     }
 
     pub(crate) async fn with_runtime(
@@ -151,12 +164,18 @@ impl App {
         runtime: Arc<dyn AccountRuntime>,
         ender: SessionEnder,
     ) -> Self {
+        Self::under(SyncPolicy::ForegroundOnly, server, dir, runtime, ender).await
+    }
+
+    pub(crate) async fn under(
+        policy: SyncPolicy,
+        server: TestServer,
+        dir: ScratchDir,
+        runtime: Arc<dyn AccountRuntime>,
+        ender: SessionEnder,
+    ) -> Self {
         let heard = Arc::new(Heards::default());
-        let manager = Arc::new(AccountManager::new(
-            heard.clone(),
-            runtime,
-            SyncPolicy::ForegroundOnly,
-        ));
+        let manager = AccountManager::new(heard.clone(), runtime, policy);
         let set = ender.0.set(Arc::downgrade(&manager));
         assert!(set.is_ok(), "a manager already took this one");
         manager.configure(dir.to_path_buf()).await;
