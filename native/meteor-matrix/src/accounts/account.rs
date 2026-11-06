@@ -7,6 +7,7 @@ use super::{
     tasks::AccountTasks,
 };
 use crate::runtime::{Session, encoded_room_list};
+use crate::search::BackfillTurns;
 use meteor_dto::{AccountId, AccountUnreadData, ErrorCode, HubError, SyncStatusData};
 use meteor_timeline::snapshot::SnapshotStore;
 use ruma::api::client::uiaa::AuthData;
@@ -26,6 +27,7 @@ pub struct Account {
     id: AccountId,
     dir: AccountDir,
     settings: Arc<GlobalSettings>,
+    backfill_turns: Arc<BackfillTurns>,
     sink: Arc<dyn EventSink>,
     /// `true` until the account ends. A lock rather than an atomic: closing
     /// it waits for an event on its way out, so that once the account has
@@ -102,6 +104,7 @@ impl Account {
     pub(super) fn open(
         dir: AccountDir,
         settings: Arc<GlobalSettings>,
+        backfill_turns: Arc<BackfillTurns>,
         sink: Arc<dyn EventSink>,
     ) -> Result<Arc<Self>, AccountOpenError> {
         let id = dir
@@ -117,7 +120,14 @@ impl Account {
             return Err(AccountOpenError::NotSignedIn);
         }
         let lock = dir.lock()?;
-        Ok(Self::with_lock(id, dir, lock, settings, sink))
+        Ok(Self::with_lock(
+            id,
+            dir,
+            lock,
+            settings,
+            backfill_turns,
+            sink,
+        ))
     }
 
     /// Opens the account a login just stored, whose lock it has held since
@@ -126,13 +136,21 @@ impl Account {
         dir: AccountDir,
         lock: File,
         settings: Arc<GlobalSettings>,
+        backfill_turns: Arc<BackfillTurns>,
         sink: Arc<dyn EventSink>,
     ) -> Result<Arc<Self>, AccountOpenError> {
         let id = dir
             .id()
             .map(AccountId::new)
             .ok_or(AccountOpenError::NotAnAccount)?;
-        Ok(Self::with_lock(id, dir, lock, settings, sink))
+        Ok(Self::with_lock(
+            id,
+            dir,
+            lock,
+            settings,
+            backfill_turns,
+            sink,
+        ))
     }
 
     fn with_lock(
@@ -140,12 +158,14 @@ impl Account {
         dir: AccountDir,
         lock: File,
         settings: Arc<GlobalSettings>,
+        backfill_turns: Arc<BackfillTurns>,
         sink: Arc<dyn EventSink>,
     ) -> Arc<Self> {
         Arc::new(Self {
             id,
             dir,
             settings,
+            backfill_turns,
             sink,
             outlet: RwLock::new(true),
             tasks: AccountTasks::new(),
@@ -168,6 +188,10 @@ impl Account {
 
     pub fn settings(&self) -> &GlobalSettings {
         &self.settings
+    }
+
+    pub(crate) fn backfill_turns(&self) -> Arc<BackfillTurns> {
+        self.backfill_turns.clone()
     }
 
     pub(crate) fn global_settings(&self) -> Arc<GlobalSettings> {
@@ -387,7 +411,7 @@ impl Account {
 mod tests {
     use super::{Account, AccountLockError, AccountOpenError};
     use crate::accounts::{
-        AccountEvent, AppEvent, EventSink, GlobalSettings,
+        AccountEvent, AppEvent, EventSink,
         layout::{self, AccountDir},
     };
     use crate::testing::scratch_dir;
@@ -431,7 +455,7 @@ mod tests {
     }
 
     fn open(dir: AccountDir, sink: Arc<OutletProbe>) -> Result<Arc<Account>, AccountOpenError> {
-        Account::open(dir, Arc::new(GlobalSettings::default()), sink)
+        Account::open(dir, Arc::default(), Arc::default(), sink)
     }
 
     fn opened(dir: AccountDir, sink: Arc<OutletProbe>) -> Arc<Account> {
@@ -459,7 +483,8 @@ mod tests {
     fn a_directory_without_a_name_is_no_account() {
         let opened = Account::open(
             AccountDir::at("/".into()),
-            Arc::new(GlobalSettings::default()),
+            Arc::default(),
+            Arc::default(),
             Arc::new(OutletProbe::default()),
         );
         assert!(matches!(opened, Err(AccountOpenError::NotAnAccount)));

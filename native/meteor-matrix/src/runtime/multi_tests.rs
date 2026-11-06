@@ -169,6 +169,34 @@ async fn two_accounts_sync_at_once_and_keep_to_their_own_rooms() {
 }
 
 #[tokio::test]
+async fn the_backfill_of_the_account_in_front_goes_first_after_a_switch_too() {
+    let two = two_accounts("switch-backfill", SyncPolicy::AllOnline).await;
+    let turns = two.bob.backfill_turns();
+    assert!(Arc::ptr_eq(&turns, &two.alice.backfill_turns()));
+    assert_eq!(turns.foreground_account().as_ref(), Some(two.bob.id()));
+
+    two.switch_to(two.alice.id()).await;
+
+    assert_eq!(turns.foreground_account().as_ref(), Some(two.alice.id()));
+}
+
+#[tokio::test]
+async fn accounts_opened_at_a_start_share_the_turns_of_the_backfill() {
+    let two = two_accounts("restored-backfill", SyncPolicy::AllOnline).await;
+    let (alice, bob) = (two.alice.id().clone(), two.bob.id().clone());
+    let _bobs_server = two.other;
+
+    let app = started_on(two.app.stop().await).await;
+    app.manager.background_starts_finished().await;
+
+    let accounts = [alice, bob].map(|id| app.manager.account(&id));
+    let [Some(alice), Some(bob)] = accounts else {
+        panic!("both accounts come back");
+    };
+    assert!(Arc::ptr_eq(&alice.backfill_turns(), &bob.backfill_turns()));
+}
+
+#[tokio::test]
 async fn a_switch_stops_no_account_and_tells_the_list_of_the_one_it_brings_up() {
     let two = two_accounts("switch-keeps-sync", SyncPolicy::AllOnline).await;
     push_rooms(

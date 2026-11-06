@@ -501,7 +501,7 @@ pub struct FocusedTimelineData {
     pub thread_root_event_id: Option<String>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub fn test_chat_message(event_id: &str, body: &str) -> ChatMessageData {
     ChatMessageData {
         id: format!("id-{event_id}"),

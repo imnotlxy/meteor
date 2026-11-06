@@ -177,10 +177,10 @@ fn search_request(request: ServerSearchRequest) -> Request {
 /// own member event, then the bare user id. Not every server returns profiles
 /// and member lists load lazily, so the member event is often all there is.
 #[derive(Default)]
-struct SenderProfiles(HashMap<OwnedUserId, (String, Option<String>)>);
+pub(super) struct SenderProfiles(HashMap<OwnedUserId, (String, Option<String>)>);
 
 impl SenderProfiles {
-    async fn resolve(
+    pub(super) async fn resolve(
         &mut self,
         timelines: &Timelines,
         room_id: &RoomId,

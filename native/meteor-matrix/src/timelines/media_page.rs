@@ -147,7 +147,7 @@ impl Timelines {
         })
     }
 
-    fn snapshot_of(&self, target: &TimelineTarget) -> Option<Arc<TimelineSnapshot>> {
+    pub(super) fn snapshot_of(&self, target: &TimelineTarget) -> Option<Arc<TimelineSnapshot>> {
         self.inner.sink.snapshots.current(&target.key())
     }
 

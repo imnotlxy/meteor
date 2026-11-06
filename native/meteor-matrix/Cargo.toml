@@ -27,15 +27,20 @@ reqwest = { workspace = true }
 ruma = { workspace = true }
 futures-util = "0.3.34"
 mime = "0.3.17"
+parking_lot = "0.13.0"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.11.1"
+tantivy = { version = "0.27.0", default-features = false, features = ["mmap", "lz4-compression"] }
 thiserror = "2.0.21"
 tokio = { version = "1.53.1", features = ["rt", "macros", "sync", "time", "fs", "io-util"] }
 tokio-util = { version = "0.7.19", features = ["rt"] }
+unicode-normalization = "0.1.25"
+unicode-segmentation = "1.13.3"
 zeroize = "1"
 
 [dev-dependencies]
+meteor-dto = { path = "../meteor-dto", features = ["testing"] }
 meteor-faults = { path = "../meteor-faults", features = ["crash-points"] }
 meteor-net = { path = "../meteor-net", features = ["testing"] }
 meteor-store = { path = "../meteor-store", features = ["query-stats"] }

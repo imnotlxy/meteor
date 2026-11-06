@@ -346,6 +346,8 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
     tasks.spawn(follow_settings(running.clone()));
     tasks.spawn(settle_previews(running.clone()));
     tasks.spawn(timelines::run(running.session.timelines.clone()));
+    let (search, sync) = (running.session.search.clone(), running.session.sync.clone());
+    tasks.spawn(async move { search.run(sync).await });
     tasks.spawn(run_crypto(running.clone()));
     tasks.spawn(send::follow_uploads(RoomMessages::new(
         running.session.clone(),

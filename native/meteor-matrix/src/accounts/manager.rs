@@ -6,6 +6,7 @@ use super::{
     layout::{self, AccountCard, AccountDir},
     legacy_layout, removal,
 };
+use crate::search::BackfillTurns;
 use futures_util::future::BoxFuture;
 use meteor_dto::{
     AccountId, AccountSummaryData, AccountUnreadData, AccountsData, ErrorCode, HubError,
@@ -140,6 +141,7 @@ pub struct AccountManager {
     pub(super) runtime: Arc<dyn AccountRuntime>,
     policy: SyncPolicy,
     pub(super) settings: Arc<GlobalSettings>,
+    pub(super) backfill_turns: Arc<BackfillTurns>,
     /// Where every account's data lives, set once by Dart.
     app_dir: OnceLock<PathBuf>,
     open: RwLock<Open>,
@@ -165,6 +167,7 @@ impl AccountManager {
             runtime,
             policy,
             settings: Arc::default(),
+            backfill_turns: Arc::default(),
             app_dir: OnceLock::new(),
             open: RwLock::default(),
             moves: Mutex::new(()),
@@ -625,9 +628,11 @@ impl AccountManager {
 
     async fn open_account(&self, dir: &AccountDir) -> Result<Arc<Account>, HubError> {
         let (dir, settings, sink) = (dir.clone(), self.settings.clone(), self.sink.clone());
-        let account = tokio::task::spawn_blocking(move || Account::open(dir, settings, sink))
-            .await
-            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))??;
+        let turns = self.backfill_turns.clone();
+        let account =
+            tokio::task::spawn_blocking(move || Account::open(dir, settings, turns, sink))
+                .await
+                .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))??;
         Ok(account)
     }
 
@@ -667,6 +672,8 @@ impl AccountManager {
             open.foreground = foreground.clone();
             open.generation += 1;
         }
+        self.backfill_turns
+            .set_foreground_account(foreground.clone());
         self.emit_app(AppEvent::ForegroundAccount(foreground));
     }
 

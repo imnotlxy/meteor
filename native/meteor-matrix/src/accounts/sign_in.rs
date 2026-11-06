@@ -159,7 +159,8 @@ impl AccountManager {
 
     async fn start_new_login(&self, new: LockedDir, auth: Option<AuthData>) -> HubResult<()> {
         let (settings, sink) = (self.settings.clone(), self.sink.clone());
-        let account = Account::open_new_login(new.dir, new.lock, settings, sink)?;
+        let turns = self.backfill_turns.clone();
+        let account = Account::open_new_login(new.dir, new.lock, settings, turns, sink)?;
         account.set_login_auth(auth);
         if let Err(error) = self.runtime.restore(&account).await {
             account.end().await;

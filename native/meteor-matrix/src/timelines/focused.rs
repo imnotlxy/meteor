@@ -35,12 +35,42 @@ impl Timelines {
         room_id: &RoomId,
         events: &[Raw<AnySyncTimelineEvent>],
     ) -> HubResult<()> {
+        let redacted = self.store_unplaced(room_id, events).await?;
+        self.decrypt_page(room_id, events).await;
+        self.note_page(room_id, events, &redacted);
+        if !redacted.is_empty() {
+            self.show_rewritten(room_id, redacted).await;
+        }
+        Ok(())
+    }
+
+    /// Stores a page that only the index wants, which hears of it from its
+    /// caller: nothing that shows changes, and history is no reason to look
+    /// at the room list again.
+    pub(super) async fn store_history(
+        &self,
+        room_id: &RoomId,
+        events: &[Raw<AnySyncTimelineEvent>],
+    ) -> HubResult<()> {
+        let redacted = self.store_unplaced(room_id, events).await?;
+        let ids = super::pagination::ids_of(room_id, events);
+        self.decrypt_ids_unnoted(room_id, ids).await;
+        if !redacted.is_empty() {
+            self.show_rewritten(room_id, redacted).await;
+        }
+        Ok(())
+    }
+
+    async fn store_unplaced(
+        &self,
+        room_id: &RoomId,
+        events: &[Raw<AnySyncTimelineEvent>],
+    ) -> HubResult<Vec<OwnedEventId>> {
         let stored: Vec<_> = events
             .iter()
             .filter_map(|raw| event_log::stored_event(room_id, raw))
             .collect();
-        let redacted = self
-            .inner
+        self.inner
             .store
             .write_replayable(move |tx| {
                 let mut redacted = Vec::new();
@@ -52,12 +82,7 @@ impl Timelines {
                 Ok(redacted)
             })
             .await
-            .map_err(store_error)?;
-        self.decrypt_page(room_id, events).await;
-        if !redacted.is_empty() {
-            self.show_rewritten(room_id, redacted).await;
-        }
-        Ok(())
+            .map_err(store_error)
     }
 
     /// Fetches an event the store doesn't hold. Not getting it is no failure

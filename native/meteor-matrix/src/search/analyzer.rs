@@ -23,7 +23,7 @@ const MAX_TERM_BYTES: usize = 255;
 /// The terms a query has to find: all groups, each a term or a phrase of
 /// adjacent terms. Empty for a query of only symbols, which the index cannot
 /// answer.
-pub(in crate::client) fn query_groups(query: &str) -> Vec<Vec<String>> {
+pub(super) fn query_groups(query: &str) -> Vec<Vec<String>> {
     pieces(&normalize(query))
         .into_iter()
         .map(|piece| match piece {

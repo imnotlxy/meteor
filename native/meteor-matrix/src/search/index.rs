@@ -157,16 +157,16 @@ impl IndexChange {
 
 /// One result, in the order of the search.
 #[derive(Debug, PartialEq)]
-pub(in crate::client) struct IndexHit {
-    pub(in crate::client) event_id: String,
-    pub(in crate::client) timestamp: i64,
+pub(super) struct IndexHit {
+    pub(super) event_id: String,
+    pub(super) timestamp: i64,
 }
 
 /// Where a search goes on: at this time, past the results already handed out.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub(in crate::client) struct HitPosition {
-    pub(in crate::client) timestamp: i64,
-    pub(in crate::client) seen_at_timestamp: Vec<String>,
+pub(super) struct HitPosition {
+    pub(super) timestamp: i64,
+    pub(super) seen_at_timestamp: Vec<String>,
 }
 
 #[derive(Clone, Copy)]

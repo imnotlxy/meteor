@@ -8,6 +8,8 @@ mod date_jumps;
 mod decrypt;
 mod edit_history;
 mod focused;
+mod index_source;
+mod local_search;
 mod media_page;
 mod pagination;
 mod pinned;
@@ -26,6 +28,7 @@ use crate::accounts::{Account, AccountEvent, AccountTasks, GlobalSettings, Timel
 use crate::crypto::{CryptoDriver, Security};
 use crate::rooms::{ApplyOutcome, RoomsModel, is_known_encrypted};
 use crate::runtime::SyncControl;
+use crate::search::{BackfillTurns, ForegroundWork, IndexInbox};
 use crate::send::{SendQueue, SendUpdate};
 use meteor_dto::{ErrorCode, HubError, HubResult};
 use meteor_net::Net;
@@ -47,6 +50,7 @@ use tokio_util::sync::CancellationToken;
 
 pub use decrypt::run;
 pub use focused::FocusedOpening;
+pub(crate) use local_search::{HitLoader, WindowSearch};
 pub(crate) use room::RoomChange;
 use room::RoomCore;
 pub use server_search::{ServerSearchPage, ServerSearchRequest, ServerSearchVerdict};
@@ -208,6 +212,9 @@ struct Inner {
     thread_lists: Mutex<threads::ThreadLists>,
     settings: Arc<GlobalSettings>,
     send: Arc<SendQueue>,
+    search_inbox: Arc<IndexInbox>,
+    /// How many commands the user is waiting for are at work.
+    backfill_turns: Arc<BackfillTurns>,
     #[cfg(test)]
     decrypt_attempts: std::sync::atomic::AtomicUsize,
     commits: mpsc::UnboundedSender<Commit>,
@@ -283,6 +290,7 @@ pub(crate) struct TimelineParts {
     pub(crate) net: Net,
     pub(crate) sync: Arc<SyncControl>,
     pub(crate) send: Arc<SendQueue>,
+    pub(crate) search_inbox: Arc<IndexInbox>,
 }
 
 impl Timelines {
@@ -296,6 +304,7 @@ impl Timelines {
             net,
             sync,
             send,
+            search_inbox,
         } = parts;
         let (commits, commit_receiver) = mpsc::unbounded_channel();
         let (unbounded_threads, unbounded_receiver) = mpsc::unbounded_channel();
@@ -331,6 +340,8 @@ impl Timelines {
                 thread_lists: Mutex::default(),
                 settings: account.global_settings(),
                 send,
+                search_inbox,
+                backfill_turns: account.backfill_turns(),
                 #[cfg(test)]
                 decrypt_attempts: Default::default(),
                 commits,
@@ -338,6 +349,12 @@ impl Timelines {
                 unbounded_receiver: Mutex::new(Some(unbounded_receiver)),
             }),
         }
+    }
+
+    /// Marks a command the user waits for as at work until this is dropped:
+    /// every account's backfill holds off until then.
+    pub(crate) fn foreground_work(&self) -> ForegroundWork {
+        self.inner.backfill_turns.foreground_work()
     }
 
     /// Hands over what a commit did. Never waits: sync goes on meanwhile.
@@ -440,6 +457,7 @@ impl Timelines {
     /// Opens the live timeline of a room or thread and publishes what the
     /// store holds of it. Waits for nothing else.
     pub async fn open(&self, target: &TimelineTarget) -> HubResult<()> {
+        let _foreground = self.foreground_work();
         let live = target.clone();
         if live.is_live_main() {
             lock(&self.inner.retained).open(&target.room_id);

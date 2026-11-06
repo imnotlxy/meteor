@@ -1281,6 +1281,7 @@ async fn quitting_does_not_wait_for_an_account_kept_waiting() {
     let waiting_ended = Account::open(
         AccountDir::at(app.join("accounts").join("b")),
         fixture.manager.settings.clone(),
+        fixture.manager.backfill_turns.clone(),
         fixture.sink.clone(),
     );
     assert!(waiting_ended.is_ok());

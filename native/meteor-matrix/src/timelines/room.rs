@@ -592,14 +592,15 @@ impl RoomCore {
             if !entry.is_live() {
                 continue;
             }
+            let after_shown = newer_than_shown(tx, &self.room_id, &entry.view, &fresh)?;
             match &entry.target.thread_root {
                 None => {
-                    for id in &fresh {
+                    for id in after_shown {
                         entry.view.push_newest(id.clone());
                     }
                 }
                 Some(root) => {
-                    for id in &fresh {
+                    for id in after_shown {
                         if self.thread_roots.get(id) == Some(root) {
                             entry.view.push_newest(id.clone());
                         }
@@ -1305,6 +1306,55 @@ impl RoomCore {
             messages,
         })
     }
+}
+
+/// What of `fresh`, oldest first, the store holds after all the view shows. A
+/// view that opened once the store held a commit may have read past it, and
+/// what lies before the view's end is its past, where going back finds it.
+/// The events of a thread may have no place in the store, which then has
+/// nothing to say about them.
+fn newer_than_shown<'a>(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    view: &View,
+    fresh: &'a [OwnedEventId],
+) -> Result<Vec<&'a OwnedEventId>, StoreError> {
+    let mut end = None;
+    for id in view.order().iter().rev() {
+        end = tx.event_position(room_id, id)?;
+        if end.is_some() {
+            break;
+        }
+    }
+    let Some(end) = end else {
+        return Ok(fresh.iter().collect());
+    };
+    let later_chunks = chunks_after(tx, room_id, end.chunk_id)?;
+    let mut newer = Vec::with_capacity(fresh.len());
+    for id in fresh {
+        let is_newer = tx.event_position(room_id, id)?.is_none_or(|at| {
+            later_chunks.contains(&at.chunk_id)
+                || (at.chunk_id == end.chunk_id && at.position > end.position)
+        });
+        if is_newer {
+            newer.push(id);
+        }
+    }
+    Ok(newer)
+}
+
+fn chunks_after(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    chunk_id: i64,
+) -> Result<HashSet<i64>, StoreError> {
+    let mut later = HashSet::new();
+    let mut next = tx.chunk(room_id, chunk_id)?.and_then(|chunk| chunk.next);
+    while let Some(chunk_id) = next {
+        later.insert(chunk_id);
+        next = tx.chunk(room_id, chunk_id)?.and_then(|chunk| chunk.next);
+    }
+    Ok(later)
 }
 
 fn applies_to(row: &ReceiptRow, thread_root: Option<&EventId>) -> bool {

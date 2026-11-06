@@ -4,6 +4,7 @@
 use super::{Timelines, room::Revealed, target::TimelineTarget};
 use crate::rooms::event_log;
 use meteor_dto::{HubError, HubResult};
+use meteor_net::NetError;
 use meteor_store::{ChunkRow, ReadTx, StoreError, StoredEvent};
 use ruma::{
     EventId, OwnedEventId, RoomId,
@@ -17,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 const MAX_PAGE_EVENTS: usize = 100;
 /// Pages to close a gap in the middle of a timeline with, which no one waits
 /// for page by page.
-const CARRIED_HISTORY_BATCH: u32 = 100;
+pub(super) const CARRIED_HISTORY_BATCH: u32 = 100;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) enum OlderEnd {
@@ -172,18 +173,25 @@ impl Timelines {
         direction: Direction,
         limit: u32,
     ) -> HubResult<Page> {
+        self.messages_answer(room_id, from, direction, limit)
+            .await
+            .map_err(|error| error.to_hub("Failed to load messages"))
+    }
+
+    pub(super) async fn messages_answer(
+        &self,
+        room_id: &RoomId,
+        from: Option<&str>,
+        direction: Direction,
+        limit: u32,
+    ) -> Result<Page, NetError> {
         let mut request = match direction {
             Direction::Backward => get_message_events::v3::Request::backward(room_id.to_owned()),
             Direction::Forward => get_message_events::v3::Request::forward(room_id.to_owned()),
         };
         request.from = from.map(str::to_owned);
         request.limit = limit.into();
-        let response = self
-            .inner
-            .net
-            .send(request)
-            .await
-            .map_err(|error| error.to_hub("Failed to load messages"))?;
+        let response = self.inner.net.send(request).await?;
         // A server that has nothing further answers with where it started.
         let end = response.end.filter(|end| Some(end.as_str()) != from);
         Ok(Page {
@@ -200,7 +208,12 @@ impl Timelines {
     /// have closed it by the time it is this one's turn, and sync may change
     /// what is around it during the request: the page is then left unused,
     /// and those going on read the chain anew.
-    async fn fill(&self, room_id: &RoomId, gap: Option<ChunkRow>, limit: u32) -> HubResult<()> {
+    pub(super) async fn fill(
+        &self,
+        room_id: &RoomId,
+        gap: Option<ChunkRow>,
+        limit: u32,
+    ) -> HubResult<()> {
         let turn = self.inner.rooms.gap_turn(room_id).await;
         let (read_room, read_gap) = (room_id.to_owned(), gap.clone());
         let stands = self
@@ -236,14 +249,29 @@ impl Timelines {
             .map_err(store_error)?;
         drop(turn);
         self.decrypt_page(room_id, &page.events).await;
+        self.note_page(room_id, &page.events, &filled.redacted);
         if !filled.redacted.is_empty() {
             self.show_rewritten(room_id, filled.redacted).await;
         }
         Ok(())
     }
 
+    /// Tells the index of a stored page: `redacted` are the events of the
+    /// store that its copies showed to be redacted.
+    pub(super) fn note_page(
+        &self,
+        room_id: &RoomId,
+        events: &[Raw<AnySyncTimelineEvent>],
+        redacted: &[OwnedEventId],
+    ) {
+        let inbox = &self.inner.search_inbox;
+        inbox.note_events(room_id, ids_of(room_id, events));
+        inbox.note_events(room_id, redacted.iter().cloned());
+    }
+
     /// Goes back further in a timeline. Returns whether its start is reached.
     pub async fn load_previous(&self, target: &TimelineTarget, limit: u32) -> HubResult<bool> {
+        let _foreground = self.foreground_work();
         let limit = usize::try_from(limit)
             .unwrap_or(MAX_PAGE_EVENTS)
             .clamp(1, MAX_PAGE_EVENTS);
@@ -281,7 +309,11 @@ impl Timelines {
         }
     }
 
-    async fn reveal(&self, target: &TimelineTarget, limit: usize) -> HubResult<Revealed> {
+    pub(super) async fn reveal(
+        &self,
+        target: &TimelineTarget,
+        limit: usize,
+    ) -> HubResult<Revealed> {
         let key = target.key();
         self.with_core(&target.room_id, move |core, tx, sink| {
             core.reveal_older(tx, &key, limit, sink)

@@ -5,6 +5,7 @@ use super::{
     pagination::{ids_of, store_error},
 };
 use crate::accounts::AccountEvent;
+use crate::crypto::Security;
 use crate::rooms::event_log::{is_undecrypted, with_decrypted};
 use futures_util::StreamExt;
 use matrix_sdk_crypto::{
@@ -113,6 +114,7 @@ impl Timelines {
             self.account_data_changed().await;
         }
         for (room_id, room) in commit.rooms {
+            self.tell_index(&room_id, &room.change);
             self.take_room_change(&room_id, room.change).await;
             self.pins_may_have_changed(&room_id);
             let typing = self
@@ -133,6 +135,14 @@ impl Timelines {
         #[cfg(test)]
         if let Some(taken) = commit.taken {
             let _ = taken.send(());
+        }
+    }
+
+    fn tell_index(&self, room_id: &RoomId, change: &RoomChange) {
+        let changed = change.fresh.iter().chain(&change.redacted).cloned();
+        self.inner.search_inbox.note_events(room_id, changed);
+        if change.gap_added {
+            self.inner.search_inbox.note_gap(room_id);
         }
     }
 
@@ -325,6 +335,17 @@ impl Timelines {
     }
 
     async fn decrypt_ids(&self, room_id: &RoomId, ids: Vec<OwnedEventId>) -> Vec<OwnedEventId> {
+        let events = self.stored_events(room_id, ids).await;
+        self.decrypt(room_id, events).await
+    }
+
+    /// For a page of the index's, see [`Self::decrypt_unnoted`].
+    pub(super) async fn decrypt_ids_unnoted(&self, room_id: &RoomId, ids: Vec<OwnedEventId>) {
+        let events = self.stored_events(room_id, ids).await;
+        self.decrypt_unnoted(room_id, events).await;
+    }
+
+    async fn stored_events(&self, room_id: &RoomId, ids: Vec<OwnedEventId>) -> Vec<StoredEvent> {
         let owned_room = room_id.to_owned();
         let events = self
             .inner
@@ -337,13 +358,10 @@ impl Timelines {
                 Ok(events)
             })
             .await;
-        match events {
-            Ok(events) => self.decrypt(room_id, events).await,
-            Err(error) => {
-                eprintln!("meteor: reading events to decrypt failed: {error}");
-                Vec::new()
-            }
-        }
+        events.unwrap_or_else(|error| {
+            eprintln!("meteor: reading events to decrypt failed: {error}");
+            Vec::new()
+        })
     }
 
     /// Decrypts what a request brought, before anyone reads it.
@@ -360,8 +378,21 @@ impl Timelines {
     }
 
     /// Decrypts what it can of `events` and stores that. Returns the events
-    /// that read differently now.
+    /// that read differently now, which the index hears of too.
     pub(super) async fn decrypt(
+        &self,
+        room_id: &RoomId,
+        events: Vec<StoredEvent>,
+    ) -> Vec<OwnedEventId> {
+        let decrypted = self.decrypt_unnoted(room_id, events).await;
+        self.inner
+            .search_inbox
+            .note_events(room_id, decrypted.iter().cloned());
+        decrypted
+    }
+
+    /// [`Self::decrypt`] for who takes the outcome to the index itself.
+    pub(super) async fn decrypt_unnoted(
         &self,
         room_id: &RoomId,
         events: Vec<StoredEvent>,
@@ -373,7 +404,8 @@ impl Timelines {
             self.inner
                 .decrypt_attempts
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            if let Some(clear) = decrypt_event(&machine, room_id, event).await {
+            if let Some(clear) = decrypt_event(&machine, &self.inner.security, room_id, event).await
+            {
                 decrypted.push(clear);
             }
         }
@@ -415,6 +447,7 @@ fn write_decrypted(
 
 async fn decrypt_event(
     machine: &OlmMachine,
+    security: &Security,
     room_id: &RoomId,
     event: &StoredEvent,
 ) -> Option<StoredEvent> {
@@ -427,7 +460,12 @@ async fn decrypt_event(
             let info = serde_json::to_vec(&clear.encryption_info).ok()?;
             Some(with_decrypted(event, clear.event.cast_unchecked(), info))
         }
-        Ok(RoomEventDecryptionResult::UnableToDecrypt(_)) => None,
+        Ok(RoomEventDecryptionResult::UnableToDecrypt(info)) => {
+            if info.reason.is_missing_room_key() {
+                security.want_room_key(room_id, &wire);
+            }
+            None
+        }
         Err(error) => {
             eprintln!("meteor: decrypting an event failed: {error}");
             None

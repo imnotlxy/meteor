@@ -2,10 +2,11 @@
 
 use super::{Chat, ROOM, event, focused_on, must, room, text, thread_of};
 use crate::crypto::test_server::ALICE;
-use crate::timelines::{Retention, TimelineTarget};
+use crate::timelines::room::RoomChange;
+use crate::timelines::{Commit, Retention, RoomCommit, TimelineTarget};
 use meteor_dto::ErrorCode;
 use meteor_net::testing::Route;
-use ruma::{OwnedRoomId, RoomId};
+use ruma::{OwnedEventId, OwnedRoomId, RoomId};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -795,4 +796,88 @@ mod retention {
         retention.close(room);
         assert!(retention.open_views.is_empty());
     }
+}
+
+/// The commit of what a view already read from the store comes after it
+/// opened: of a batch longer than a view opens on, the part it did not show
+/// is older than all it shows.
+#[tokio::test]
+async fn a_view_opened_before_the_commit_of_what_it_shows_keeps_the_order() {
+    let chat = Chat::start("view-before-commit", false).await;
+    let batch: Vec<Value> = (0..600)
+        .map(|index| text(&format!("$e{index}"), &format!("{index}"), 1_000 + index))
+        .collect();
+    chat.say(batch).await;
+    let target = chat.open().await;
+    chat.all_taken().await;
+    let shown = chat.bodies(&target);
+    assert!(shown.len() < 600);
+
+    let fresh = (0..600).map(|index| format!("$e{index}"));
+    let fresh = fresh.map(|id| must(OwnedEventId::try_from(id))).collect();
+    let change = RoomChange {
+        fresh,
+        ..RoomChange::default()
+    };
+    let room_commit = RoomCommit {
+        change,
+        ..RoomCommit::default()
+    };
+    chat.session.timelines.committed(Commit {
+        rooms: [(room().to_owned(), room_commit)].into(),
+        ..Commit::default()
+    });
+    chat.all_taken().await;
+
+    assert_eq!(chat.bodies(&target), shown);
+}
+
+/// Two commits, of which sync wrote the second before the first got here. The
+/// view opened on the second alone, so nothing of the first is in it to tell
+/// where that belongs.
+#[tokio::test]
+async fn a_view_opened_on_a_later_batch_keeps_a_commit_from_before_it_out() {
+    let chat = Chat::start("view-before-older-commit", false).await;
+    let older: Vec<Value> = (0..50)
+        .map(|index| {
+            text(
+                &format!("$old{index}"),
+                &format!("old {index}"),
+                1_000 + index,
+            )
+        })
+        .collect();
+    let newer: Vec<Value> = (0..600)
+        .map(|index| {
+            text(
+                &format!("$new{index}"),
+                &format!("new {index}"),
+                2_000 + index,
+            )
+        })
+        .collect();
+    chat.say(older).await;
+    chat.say(newer).await;
+    let target = chat.open().await;
+    chat.all_taken().await;
+    let shown = chat.bodies(&target);
+    assert!(shown.iter().all(|body| body.starts_with("new")));
+
+    let fresh = (0..50).map(|index| format!("$old{index}"));
+    let fresh = fresh.map(|id| must(OwnedEventId::try_from(id))).collect();
+    let change = RoomChange {
+        fresh,
+        ..RoomChange::default()
+    };
+    let room_commit = RoomCommit {
+        change,
+        ..RoomCommit::default()
+    };
+    chat.session.timelines.committed(Commit {
+        rooms: [(room().to_owned(), room_commit)].into(),
+        ..Commit::default()
+    });
+    chat.all_taken().await;
+
+    assert_eq!(chat.bodies(&target), shown);
 }

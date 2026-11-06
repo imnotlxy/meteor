@@ -12,9 +12,11 @@ mod media_page;
 mod paging;
 mod reading;
 mod search;
+mod search_index;
 mod sending;
 mod typing;
 mod views;
+mod window_search;
 
 use super::{Commit, TimelineTarget};
 use crate::accounts::Account;

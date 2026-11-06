@@ -1,0 +1,455 @@
+//! The index against a source held in memory, which every test shapes as it
+//! needs. How the real source reads a room is tested with the timelines, in
+//! `timelines/tests/search_index.rs`.
+
+mod backfill;
+mod criteria;
+mod indexing;
+mod progress_fixture;
+
+use super::indexer::AccountSearchIndex;
+use super::source::{
+    ChunkContent, EncryptedRoom, EventEffect, IndexSource, MessageState, SourceChunk, SourceError,
+    SourceEvent, SourcePage,
+};
+use super::{IndexInbox, index::MessageIndex};
+use async_trait::async_trait;
+use meteor_net::NetError;
+use parking_lot::Mutex;
+use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId, room_id};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::Path,
+    sync::Arc,
+};
+use tokio::sync::{Notify, watch};
+
+const ROOM_ID: &str = "!room:localhost";
+
+fn room() -> &'static RoomId {
+    room_id!("!room:localhost")
+}
+
+fn other_room() -> &'static RoomId {
+    room_id!("!other:localhost")
+}
+
+fn event_id(id: &str) -> OwnedEventId {
+    match EventId::parse(id) {
+        Ok(id) => id,
+        Err(error) => panic!("{id} should be an event ID: {error}"),
+    }
+}
+
+fn message(id: &str, text: &str, timestamp: i64) -> FakeEvent {
+    FakeEvent {
+        event: SourceEvent {
+            event_id: event_id(id),
+            effect: EventEffect::Message,
+        },
+        state: Some(MessageState::Readable {
+            timestamp,
+            texts: vec![text.to_owned()],
+            edits: Vec::new(),
+        }),
+    }
+}
+
+/// An event that says nothing before its key arrives.
+fn undecrypted(id: &str) -> FakeEvent {
+    FakeEvent {
+        event: SourceEvent {
+            event_id: event_id(id),
+            effect: EventEffect::Undecrypted,
+        },
+        state: Some(MessageState::Undecrypted),
+    }
+}
+
+fn redaction_of(target: &str, id: &str) -> FakeEvent {
+    FakeEvent {
+        event: SourceEvent {
+            event_id: event_id(id),
+            effect: EventEffect::Redacts(event_id(target)),
+        },
+        state: None,
+    }
+}
+
+#[derive(Clone)]
+struct FakeEvent {
+    event: SourceEvent,
+    state: Option<MessageState>,
+}
+
+struct FakePage {
+    /// Newest first, as the server sends them.
+    events: Vec<FakeEvent>,
+    next: Option<String>,
+}
+
+#[derive(Default)]
+struct FakeRoom {
+    recency: Option<i64>,
+    /// Oldest first.
+    chunks: Vec<SourceChunk>,
+    /// All that it holds, in order or not.
+    events: BTreeMap<OwnedEventId, FakeEvent>,
+}
+
+/// A source whose rooms are what the test made of them, and whose server
+/// answers from `pages` by token.
+#[derive(Default)]
+struct FakeSource {
+    rooms: Mutex<BTreeMap<OwnedRoomId, FakeRoom>>,
+    pages: Mutex<HashMap<String, FakePage>>,
+    fetched: Mutex<Vec<String>>,
+    fetch_seen: Notify,
+    /// Pages that are not answered until the test says so.
+    held: watch::Sender<HashSet<String>>,
+    /// Pages the server refuses.
+    refused: Mutex<HashSet<String>>,
+    /// Pages that fail like this until the test says otherwise.
+    failing: Mutex<HashMap<String, NetError>>,
+    /// What a test of several sources wants to see the order of.
+    journal: Mutex<Option<Journal>>,
+    hung_up: Notify,
+}
+
+type Journal = Arc<Mutex<Vec<String>>>;
+
+/// Tells the test that a request held back went away unanswered.
+struct HangUpWatch<'a> {
+    source: &'a FakeSource,
+    answered: bool,
+}
+
+impl Drop for HangUpWatch<'_> {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.source.hung_up.notify_one();
+        }
+    }
+}
+
+impl FakeSource {
+    /// A room whose history before `$latest` starts at the page `p0`.
+    fn with_room_and_pages(pages: Vec<(&str, FakeEvent, Option<&str>)>) -> Arc<Self> {
+        let source = Arc::new(Self::default());
+        source.add_room(room(), "p0");
+        source.add_pages(pages);
+        source
+    }
+
+    /// `p0` to `p2`, oldest last, each with a word only it has.
+    fn of_three_pages() -> Arc<Self> {
+        Self::with_room_and_pages(vec![
+            ("p0", message("$p0", "newer page", 30), Some("p1")),
+            ("p1", message("$p1", "middle page", 20), Some("p2")),
+            ("p2", message("$p2", "oldest page", 10), None),
+        ])
+    }
+
+    fn add_room(&self, room_id: &RoomId, first_page: &str) {
+        let latest = message(
+            &format!("$latest-{}", room_id.as_str().trim_start_matches('!')),
+            "latest message",
+            40,
+        );
+        let mut fake = FakeRoom {
+            chunks: vec![SourceChunk {
+                id: 0,
+                content: ChunkContent::Gap(first_page.to_owned()),
+            }],
+            ..FakeRoom::default()
+        };
+        fake.push_chunk(vec![latest]);
+        self.rooms.lock().insert(room_id.to_owned(), fake);
+    }
+
+    fn add_pages(&self, pages: Vec<(&str, FakeEvent, Option<&str>)>) {
+        let mut all = self.pages.lock();
+        for (token, event, next) in pages {
+            all.insert(
+                token.to_owned(),
+                FakePage {
+                    events: vec![event],
+                    next: next.map(str::to_owned),
+                },
+            );
+        }
+    }
+
+    /// A room of one chunk per entry, numbered from 0, oldest first.
+    fn with_chunks(chunks: Vec<Vec<FakeEvent>>) -> Arc<Self> {
+        let source = Arc::new(Self::default());
+        let mut fake = FakeRoom::default();
+        for events in chunks {
+            fake.push_chunk(events);
+        }
+        source.rooms.lock().insert(room().to_owned(), fake);
+        source
+    }
+
+    /// Delivers events as sync does, without telling anyone.
+    fn deliver(&self, events: Vec<FakeEvent>) {
+        if let Some(fake) = self.rooms.lock().get_mut(room()) {
+            fake.push_chunk(events);
+        }
+    }
+
+    /// The state of an event changed, such as by a key arriving.
+    fn replace(&self, event: FakeEvent) {
+        if let Some(fake) = self.rooms.lock().get_mut(room()) {
+            let id = event.event.event_id.clone();
+            for chunk in &mut fake.chunks {
+                if let ChunkContent::Events(events) = &mut chunk.content {
+                    for held in events.iter_mut().filter(|held| held.event_id == id) {
+                        *held = event.event.clone();
+                    }
+                }
+            }
+            fake.events.insert(id, event);
+        }
+    }
+
+    /// What a timeline going back through the pages leaves in the chain:
+    /// their events in order, and the gap on at `token`.
+    fn timeline_loaded(&self, pages: &[&str], token: &str) {
+        let pages_held = self.pages.lock();
+        let mut rooms = self.rooms.lock();
+        let Some(fake) = rooms.get_mut(room()) else {
+            return;
+        };
+        let newer = fake.chunks.split_off(1);
+        fake.chunks[0].content = ChunkContent::Gap(token.to_owned());
+        for page in pages.iter().rev() {
+            if let Some(page) = pages_held.get(*page) {
+                fake.push_chunk(page.events.clone());
+            }
+        }
+        fake.chunks.extend(newer);
+    }
+
+    fn fetched(&self) -> Vec<String> {
+        self.fetched.lock().clone()
+    }
+
+    async fn until_fetched(&self, token: &str) {
+        loop {
+            let seen = self.fetch_seen.notified();
+            if self.fetched.lock().iter().any(|fetched| fetched == token) {
+                return;
+            }
+            seen.await;
+        }
+    }
+
+    fn hold(&self, token: &str) {
+        self.held.send_modify(|held| {
+            held.insert(token.to_owned());
+        });
+    }
+
+    fn release(&self, token: &str) {
+        self.held.send_modify(|held| {
+            held.remove(token);
+        });
+    }
+
+    async fn until_hung_up(&self) {
+        self.hung_up.notified().await;
+    }
+}
+
+impl FakeRoom {
+    fn push_chunk(&mut self, events: Vec<FakeEvent>) {
+        let id = self.chunks.iter().map(|chunk| chunk.id + 1).max();
+        let listed = events.iter().map(|event| event.event.clone()).collect();
+        for event in events {
+            self.events.insert(event.event.event_id.clone(), event);
+        }
+        self.chunks.push(SourceChunk {
+            id: id.unwrap_or_default(),
+            content: ChunkContent::Events(listed),
+        });
+    }
+}
+
+#[async_trait]
+impl IndexSource for FakeSource {
+    async fn encrypted_rooms(&self) -> Result<Vec<EncryptedRoom>, SourceError> {
+        Ok(self
+            .rooms
+            .lock()
+            .iter()
+            .map(|(room_id, fake)| EncryptedRoom {
+                room_id: room_id.clone(),
+                recency: fake.recency,
+            })
+            .collect())
+    }
+
+    async fn is_encrypted(&self, room_id: &RoomId) -> Result<bool, SourceError> {
+        Ok(self.rooms.lock().contains_key(room_id))
+    }
+
+    async fn newest_chunk(&self, room_id: &RoomId) -> Result<Option<SourceChunk>, SourceError> {
+        let rooms = self.rooms.lock();
+        Ok(rooms
+            .get(room_id)
+            .and_then(|fake| fake.chunks.last().cloned()))
+    }
+
+    async fn chunk_before(
+        &self,
+        room_id: &RoomId,
+        chunk: u64,
+    ) -> Result<Option<SourceChunk>, SourceError> {
+        let rooms = self.rooms.lock();
+        let chunks = rooms.get(room_id).map(|fake| fake.chunks.as_slice());
+        let chunks = chunks.unwrap_or_default();
+        let at = chunks.iter().position(|held| held.id == chunk);
+        Ok(at
+            .and_then(|at| at.checked_sub(1))
+            .and_then(|before| chunks.get(before).cloned()))
+    }
+
+    async fn chunk_of(
+        &self,
+        room_id: &RoomId,
+        event_id: OwnedEventId,
+    ) -> Result<Option<u64>, SourceError> {
+        let rooms = self.rooms.lock();
+        let chunks = rooms.get(room_id).map(|fake| fake.chunks.as_slice());
+        let holds = |chunk: &&SourceChunk| match &chunk.content {
+            ChunkContent::Events(events) => events.iter().any(|held| held.event_id == event_id),
+            ChunkContent::Gap(_) => false,
+        };
+        Ok(chunks
+            .unwrap_or_default()
+            .iter()
+            .find(holds)
+            .map(|chunk| chunk.id))
+    }
+
+    async fn any_in_order(
+        &self,
+        room_id: &RoomId,
+        events: Vec<OwnedEventId>,
+    ) -> Result<bool, SourceError> {
+        for event_id in events {
+            if self.chunk_of(room_id, event_id).await?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn events(
+        &self,
+        room_id: &RoomId,
+        events: Vec<OwnedEventId>,
+    ) -> Result<Vec<SourceEvent>, SourceError> {
+        let rooms = self.rooms.lock();
+        let Some(fake) = rooms.get(room_id) else {
+            return Ok(Vec::new());
+        };
+        Ok(events
+            .iter()
+            .filter_map(|event_id| fake.events.get(event_id))
+            .map(|held| held.event.clone())
+            .collect())
+    }
+
+    async fn messages(
+        &self,
+        room_id: &RoomId,
+        messages: Vec<OwnedEventId>,
+    ) -> Result<Vec<(OwnedEventId, MessageState)>, SourceError> {
+        let rooms = self.rooms.lock();
+        let Some(fake) = rooms.get(room_id) else {
+            return Ok(Vec::new());
+        };
+        Ok(messages
+            .into_iter()
+            .filter_map(|id| {
+                let state = fake.events.get(&id)?.state.clone()?;
+                Some((id, state))
+            })
+            .collect())
+    }
+
+    async fn history_page(
+        &self,
+        room_id: &RoomId,
+        from: Option<&str>,
+        _limit: u16,
+    ) -> Result<SourcePage, SourceError> {
+        let token = from.unwrap_or_default().to_owned();
+        self.fetched.lock().push(token.clone());
+        if let Some(journal) = &*self.journal.lock() {
+            journal.lock().push(token.clone());
+        }
+        self.fetch_seen.notify_waiters();
+        if self.refused.lock().contains(&token) {
+            return Err(NetError::NotSignedIn.into());
+        }
+        if let Some(failure) = self.failing.lock().get(&token) {
+            return Err(failure.clone().into());
+        }
+        let mut hang_up = HangUpWatch {
+            source: self,
+            answered: false,
+        };
+        let mut held = self.held.subscribe();
+        let _ = held.wait_for(|held| !held.contains(&token)).await;
+        hang_up.answered = true;
+        let pages = self.pages.lock();
+        let Some(page) = pages.get(&token) else {
+            return Ok(SourcePage::default());
+        };
+        let mut rooms = self.rooms.lock();
+        if let Some(fake) = rooms.get_mut(room_id) {
+            for event in &page.events {
+                fake.events
+                    .insert(event.event.event_id.clone(), event.clone());
+            }
+        }
+        Ok(SourcePage {
+            events: page
+                .events
+                .iter()
+                .rev()
+                .map(|event| event.event.clone())
+                .collect(),
+            end: page.next.clone(),
+        })
+    }
+}
+
+/// An index over `source` and the inbox that tells it what changed.
+fn account_search_index(
+    path: &Path,
+    source: &Arc<FakeSource>,
+) -> (Arc<AccountSearchIndex>, Arc<IndexInbox>) {
+    let inbox = Arc::<IndexInbox>::default();
+    let source: Arc<dyn IndexSource> = source.clone();
+    match AccountSearchIndex::open(path, source, inbox.clone()) {
+        Ok(index) => (Arc::new(index), inbox),
+        Err(error) => panic!("the index should open: {error}"),
+    }
+}
+
+async fn indexed(index: &AccountSearchIndex) {
+    if let Err(error) = index.catch_up(room()).await {
+        panic!("indexing should work: {error}");
+    }
+}
+
+fn hits(index: &MessageIndex, room_id: &str, query: &str) -> Vec<String> {
+    match index.search(room_id, &super::analyzer::query_groups(query), None, 50) {
+        Ok(hits) => hits.into_iter().map(|hit| hit.event_id).collect(),
+        Err(error) => panic!("the search should run: {error}"),
+    }
+}

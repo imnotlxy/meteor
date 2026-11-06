@@ -10,6 +10,7 @@ use crate::ops::{
     WatchedKnocks,
 };
 use crate::rooms::{RoomRules, RoomsModel};
+use crate::search::{IndexInbox, Search};
 use crate::send::{MachineMessages, RoomGates, SendQueue, draft_wording};
 use crate::timelines::{TimelineParts, Timelines};
 use matrix_sdk_crypto::store::CryptoStoreError;
@@ -31,6 +32,7 @@ pub struct Session {
     pub sync: Arc<SyncControl>,
     pub direct_chats: DirectChatLocks,
     pub timelines: Timelines,
+    pub search: Arc<Search>,
     pub send: Arc<SendQueue>,
     pub media: Media,
     pub account: AccountOps,
@@ -98,6 +100,7 @@ impl Session {
             Arc::new(media.clone()),
             gates,
         ));
+        let search_inbox = Arc::<IndexInbox>::default();
         let timelines = Timelines::new(
             account,
             TimelineParts {
@@ -109,8 +112,10 @@ impl Session {
                 net: net.clone(),
                 sync: sync.clone(),
                 send: send.clone(),
+                search_inbox: search_inbox.clone(),
             },
         );
+        let search = Arc::new(Search::new(account, timelines.clone(), search_inbox));
         Ok(Self {
             net,
             crypto,
@@ -120,6 +125,7 @@ impl Session {
             sync,
             direct_chats: DirectChatLocks::default(),
             timelines,
+            search,
             send,
             media,
             account: AccountOps::default(),
@@ -150,6 +156,7 @@ impl Session {
     /// Everything of the account is done by now. When this returns, nothing
     /// holds its databases any more and they can be opened again.
     pub(crate) async fn close(&self) {
+        self.search.close().await;
         if let Err(error) = self.store.close().await {
             eprintln!("meteor: closing the store failed: {error}");
         }
