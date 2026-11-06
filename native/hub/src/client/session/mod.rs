@@ -6,6 +6,7 @@ pub(super) mod legacy_layout;
 mod legacy_password_refresh;
 pub(super) mod lifecycle;
 mod login_callback;
+pub(super) mod notification_actions;
 #[cfg(test)]
 mod probe_tests;
 pub(super) mod push;

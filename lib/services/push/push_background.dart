@@ -1,6 +1,7 @@
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/app_data_directory.dart';
+import 'package:meteor/services/notification_conversation.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/push/push_notification_content.dart';
 import 'package:meteor/services/push/push_notification_fetcher.dart';
@@ -45,9 +46,21 @@ Future<void> handleBackgroundPush(Map<String, Object?> data) async {
   final l10n = appLocalizationsFor(settings.language);
   await NotificationService.instance.setLocalizations(l10n);
   await NotificationService.instance.showMessage(
-    roomId: content.roomId,
-    roomName: content.displayTitle,
-    body: content.displayBody(l10n),
-    isMention: content.isMention,
+    RoomNotification(
+      accountId: push.accountId,
+      roomId: content.roomId,
+      roomName: content.displayTitle,
+      isDirect: content.isDirect,
+      isMention: content.isMention,
+      eventId: content.eventId,
+      line: NotificationLine(
+        senderId: content.senderId ?? content.roomId,
+        senderName:
+            content.senderName ?? content.senderId ?? content.displayTitle,
+        text: content.displayText(l10n),
+        body: content.displayBody(l10n),
+        timestamp: DateTime.now(),
+      ),
+    ),
   );
 }

@@ -5,10 +5,13 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/services/app_icon_badge.dart';
 import 'package:meteor/services/notification_avatar.dart';
+import 'package:meteor/services/notification_conversation.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/notification_tap_router.dart';
+import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/notification_text.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/unread_badge.dart';
@@ -42,13 +45,19 @@ class NotificationCoordinator {
 
   StreamSubscription<List<RoomSummary>>? _roomListSubscription;
   StreamSubscription<RoomSummary>? _roomSummarySubscription;
-  StreamSubscription<String>? _tapSubscription;
+  StreamSubscription<SyncStatus>? _syncSubscription;
+  StreamSubscription<NotificationTarget>? _tapSubscription;
 
   AppLifecycleState _lifecycle = AppLifecycleState.resumed;
   String? _activeRoomId;
   bool _isAuthenticated = false;
   bool _baselineReady = false;
   bool _started = false;
+
+  /// Whether sync has caught up. Until then a room's state is what was cached
+  /// when the app last ran, which says nothing about a notification that a
+  /// push put up since.
+  bool _roomsAreFresh = false;
 
   /// Moves on when the session ends, so a room list requested during it is
   /// not taken for the next account's: without a client the answer is empty.
@@ -70,6 +79,8 @@ class NotificationCoordinator {
     _applyNotificationLanguage();
     _roomListSubscription = HubEvents.roomList.listen(_handleRoomList);
     _roomSummarySubscription = HubEvents.roomSummary.listen(_handleRoomSummary);
+    _syncSubscription = HubEvents.syncState.listen(_handleSyncStatus);
+    _notifications.watchBackgroundReplies();
     await _notifications.init();
   }
 
@@ -79,6 +90,7 @@ class NotificationCoordinator {
     _isAuthenticated = false;
     _session++;
     _baselineReady = false;
+    _roomsAreFresh = false;
     _activeRoomId = null;
     _snapshots.clear();
     _pendingReadRoomIds.clear();
@@ -89,10 +101,12 @@ class NotificationCoordinator {
     final subscriptions = [
       _roomListSubscription,
       _roomSummarySubscription,
+      _syncSubscription,
       _tapSubscription,
     ];
     _roomListSubscription = null;
     _roomSummarySubscription = null;
+    _syncSubscription = null;
     _tapSubscription = null;
     await Future.wait([
       for (final subscription in subscriptions)
@@ -106,6 +120,7 @@ class NotificationCoordinator {
       return;
     }
     _isAuthenticated = authenticated;
+    _roomsAreFresh = false;
     if (!authenticated) {
       _session++;
       _baselineReady = false;
@@ -142,6 +157,10 @@ class NotificationCoordinator {
         state == AppLifecycleState.resumed &&
         _lifecycle != AppLifecycleState.resumed;
     _lifecycle = state;
+    final openRoomId = _activeRoomId;
+    if (cameBack && openRoomId != null) {
+      unawaited(_notifications.cancelRoom(openRoomId));
+    }
     if (cameBack && _isAuthenticated && _appIconBadge.isSetByPushes) {
       unawaited(_reclaimBadge());
     }
@@ -201,6 +220,11 @@ class NotificationCoordinator {
         ..clear()
         ..addAll(nextSnapshots);
       _baselineReady = true;
+      if (_roomsAreFresh) {
+        _clearNotificationsOfReadRooms();
+      } else {
+        unawaited(_catchUpWithSync());
+      }
       return;
     }
 
@@ -214,6 +238,43 @@ class NotificationCoordinator {
     for (final roomId in removedRoomIds) {
       _forgetRoom(roomId);
     }
+  }
+
+  /// Sync may have caught up before this session's first room list.
+  Future<void> _catchUpWithSync() async {
+    final session = _session;
+    final SyncStatus status;
+    try {
+      status = await Hub.syncState();
+    } on HubException {
+      // The next sync state event says the same.
+      return;
+    }
+    if (session == _session) {
+      _handleSyncStatus(status);
+    }
+  }
+
+  void _handleSyncStatus(SyncStatus status) {
+    final caughtUp = status.state == SyncState.idle;
+    final hadCaughtUp = _roomsAreFresh;
+    _roomsAreFresh = caughtUp && _isAuthenticated;
+    if (_roomsAreFresh && !hadCaughtUp && _baselineReady) {
+      _clearNotificationsOfReadRooms();
+    }
+  }
+
+  /// What was read while nothing here watched left its notification up.
+  void _clearNotificationsOfReadRooms() {
+    final readRooms = {
+      for (final MapEntry(key: roomId, value: room) in _snapshots.entries)
+        if (room.unreadCount == 0)
+          roomId: ReadRoom(
+            latestEventId: room.lastMessageEventId,
+            latestTimestamp: room.lastMessageTimestamp,
+          ),
+    };
+    unawaited(_notifications.cancelReadRooms(readRooms));
   }
 
   void _forgetRoom(String roomId) {
@@ -258,7 +319,9 @@ class NotificationCoordinator {
 
     if (room.unreadCount == 0) {
       _pendingReadRoomIds.remove(room.id);
-      unawaited(_notifications.cancelRoom(room.id));
+      if (_roomsAreFresh || !_notifications.keepsNotificationsUp) {
+        unawaited(_notifications.cancelReadRoom(room.id));
+      }
       return;
     }
 
@@ -338,23 +401,34 @@ class NotificationCoordinator {
 
     _snapshots[room.id] = next.withNotified(lastMessage.eventId);
 
-    final body = notificationBody(
+    final sender = lastMessage.isSystem ? null : lastMessage.senderName;
+    String wordedFor({required bool isDirect}) => notificationBody(
       _l10n,
       preview: lastMessage.preview,
-      sender: lastMessage.isSystem ? null : lastMessage.senderName,
+      sender: sender,
       roomName: room.name,
-      isDirect: room.isDirect,
+      isDirect: isDirect,
       isMention: isMention,
     );
 
     unawaited(
       _notifications.showMessage(
-        roomId: room.id,
-        roomName: room.name,
-        body: body,
-        isMention: isMention,
-        avatarUrl: room.avatarUrl,
-        senderAvatarUrl: lastMessage.senderAvatarUrl,
+        RoomNotification(
+          roomId: room.id,
+          roomName: room.name,
+          isDirect: room.isDirect,
+          isMention: isMention,
+          eventId: lastMessage.eventId,
+          avatarUrl: room.avatarUrl,
+          senderAvatarUrl: lastMessage.senderAvatarUrl,
+          line: NotificationLine(
+            senderId: lastMessage.senderId,
+            senderName: lastMessage.senderName,
+            text: wordedFor(isDirect: true),
+            body: wordedFor(isDirect: room.isDirect),
+            timestamp: lastMessage.timestamp,
+          ),
+        ),
       ),
     );
   }

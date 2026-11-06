@@ -8,15 +8,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/linux_notifications.dart';
+import 'package:meteor/services/notification_actions.dart';
 import 'package:meteor/services/notification_avatar.dart';
+import 'package:meteor/services/notification_conversation.dart';
 import 'package:meteor/services/notification_service.dart';
+import 'package:meteor/services/notification_target.dart';
 
 import '../support/fake_notification_server.dart';
+import '../support/room_notifications.dart';
 
 /// Like the Linux plugin, a notification only becomes cancellable once
 /// `show` has returned with its system ID.
 class _FakePlugin implements FlutterLocalNotificationsPlugin {
   final List<String?> shownBodies = [];
+  final List<String?> shownPayloads = [];
+  final List<NotificationDetails?> shownDetails = [];
+  final Map<int, String?> payloads = {};
   final Set<int> visibleIds = {};
 
   /// Holds `show` back while set, like a `Notify` D-Bus call in flight.
@@ -45,6 +52,9 @@ class _FakePlugin implements FlutterLocalNotificationsPlugin {
   }) async {
     await showGate?.future;
     shownBodies.add(body);
+    shownPayloads.add(payload);
+    shownDetails.add(notificationDetails);
+    payloads[id] = payload;
     visibleIds.add(id);
   }
 
@@ -57,6 +67,12 @@ class _FakePlugin implements FlutterLocalNotificationsPlugin {
   Future<void> cancelAll() async {
     visibleIds.clear();
   }
+
+  @override
+  Future<List<ActiveNotification>> getActiveNotifications() async => [
+    for (final id in visibleIds)
+      ActiveNotification(id: id, payload: payloads[id]),
+  ];
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -76,6 +92,12 @@ class _SlowAvatars implements NotificationAvatarLoader {
     pending.add(completer);
     return completer.future;
   }
+
+  @override
+  Future<PreparedNotificationAvatar?> prepareLoaded({
+    required String roomId,
+    required String? avatarUrl,
+  }) async => null;
 
   void releaseAll() {
     for (final completer in pending) {
@@ -128,6 +150,12 @@ class _KnownAvatars implements NotificationAvatarLoader {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+AndroidNotificationDetails _android(_FakePlugin plugin) =>
+    plugin.shownDetails.last!.android!;
+
+MessagingStyleInformation _style(_FakePlugin plugin) =>
+    _android(plugin).styleInformation! as MessagingStyleInformation;
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -151,7 +179,9 @@ void main() {
     );
     await clickable.init();
     final opened = <String>[];
-    final subscription = clickable.onNotificationTapped.listen(opened.add);
+    final subscription = clickable.onNotificationTapped.listen(
+      (target) => opened.add(target.roomId),
+    );
     addTearDown(subscription.cancel);
 
     plugin.onResponse!(
@@ -168,11 +198,13 @@ void main() {
 
   Future<void> show(String roomId, String body) {
     return service.showMessage(
-      roomId: roomId,
-      roomName: 'Room',
-      body: body,
-      isMention: false,
-      avatarUrl: 'mxc://localhost/avatar',
+      roomNotification(
+        roomId: roomId,
+        roomName: 'Room',
+        body: body,
+        isMention: false,
+        avatarUrl: 'mxc://localhost/avatar',
+      ),
     );
   }
 
@@ -282,18 +314,20 @@ void main() {
         linux: linux,
       );
       // In the app, the launch's connection is up long before any message.
-      await linux.start(onOpened: (_) {});
+      await linux.start(LinuxNotificationHandlers(onOpened: (_) {}));
       await service.init();
       return service;
     }
 
     Future<void> showFrom(NotificationService service) => service.showMessage(
-      roomId: '!a:localhost',
-      roomName: 'Room',
-      body: 'hello',
-      isMention: false,
-      avatarUrl: roomUrl,
-      senderAvatarUrl: senderUrl,
+      roomNotification(
+        roomId: '!a:localhost',
+        roomName: 'Room',
+        body: 'hello',
+        isMention: false,
+        avatarUrl: roomUrl,
+        senderAvatarUrl: senderUrl,
+      ),
     );
 
     int? imageWidth() {
@@ -325,7 +359,12 @@ void main() {
       );
       await showFrom(service);
 
-      expect(server.received.last.actions, ['default', '打开']);
+      expect(server.received.last.actions.take(4), [
+        'default',
+        '打开',
+        'mark-read',
+        '标为已读',
+      ]);
     });
 
     test('a message right after the launch is not lost', () async {
@@ -369,13 +408,15 @@ void main() {
 
       await server.click(server.received.single.id);
 
-      expect(await tapped, '!a:localhost');
+      expect((await tapped).roomId, '!a:localhost');
     });
 
     test('clicks on the last account\'s notification are ignored', () async {
       final service = await startService(_KnownAvatars());
       final taps = <String>[];
-      final subscription = service.onNotificationTapped.listen(taps.add);
+      final subscription = service.onNotificationTapped.listen(
+        (target) => taps.add(target.roomId),
+      );
       addTearDown(subscription.cancel);
       server.replyGate = Completer();
       final shown = showFrom(service);
@@ -391,10 +432,12 @@ void main() {
 
       server.replyGate = null;
       await service.showMessage(
-        roomId: '!next:localhost',
-        roomName: 'Next account',
-        body: 'hello',
-        isMention: false,
+        roomNotification(
+          roomId: '!next:localhost',
+          roomName: 'Next account',
+          body: 'hello',
+          isMention: false,
+        ),
       );
       final tapped = service.onNotificationTapped.first;
       await server.click(server.received.last.id);
@@ -419,6 +462,784 @@ void main() {
       await service.cancelRoom('!a:localhost');
       await nextClosed;
       expect(server.closedIds, [id, nextId]);
+    });
+  });
+
+  group('as a conversation on Android', () {
+    const room = '!a:localhost';
+    final id = NotificationService.notificationIdFor('account', room);
+    late List<(NotificationTarget, String?)> actions;
+    late NotificationActionOutcome outcome;
+    late NotificationService android;
+
+    /// What the system would answer: the style of the latest post, while
+    /// the notification is up.
+    Future<MessagingStyleInformation?> activeStyle(int id) async =>
+        plugin.visibleIds.contains(id) ? _style(plugin) : null;
+
+    setUp(() async {
+      actions = [];
+      outcome = NotificationActionOutcome.done;
+      android = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: _KnownAvatars(),
+        isAndroid: true,
+        activeStyle: activeStyle,
+        runningAccountId: () => 'account',
+        runAction: (target, reply) async {
+          actions.add((target, reply));
+          return outcome;
+        },
+      );
+      await android.init();
+      addTearDown(() => NotificationService.forgetRepliesForTesting(id));
+    });
+
+    test('messages of a room stack up under their senders', () async {
+      await android.showMessage(
+        roomNotification(roomId: room, body: 'one', senderName: 'Ann'),
+      );
+      await android.showMessage(
+        roomNotification(
+          roomId: room,
+          body: 'two',
+          senderId: '@bob:localhost',
+          senderName: 'Bob',
+        ),
+      );
+
+      final style = _style(plugin);
+      expect(style.messages!.map((message) => message.text), ['one', 'two']);
+      expect(style.messages!.map((message) => message.person!.name), [
+        'Ann',
+        'Bob',
+      ]);
+      expect(style.conversationTitle, 'Room');
+      expect(style.groupConversation, isTrue);
+      expect(plugin.visibleIds, {id});
+    });
+
+    test('a direct chat is no group conversation', () async {
+      await android.showMessage(
+        roomNotification(roomId: room, body: 'one', isDirect: true),
+      );
+
+      expect(_style(plugin).groupConversation, isFalse);
+    });
+
+    test('offers a reply field and marking as read', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+
+      final [reply, markRead] = _android(plugin).actions!;
+      expect(reply.inputs, hasLength(1));
+      expect(reply.cancelNotification, isFalse);
+      expect(reply.showsUserInterface, isFalse);
+      expect(markRead.inputs, isEmpty);
+      expect(markRead.cancelNotification, isTrue);
+    });
+
+    test('a message overtaken while loading its avatar still shows', () async {
+      final slow = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: avatars,
+        isAndroid: true,
+        activeStyle: activeStyle,
+      );
+      await slow.init();
+      final first = slow.showMessage(
+        roomNotification(roomId: room, body: 'one', avatarUrl: 'mxc://a/b'),
+      );
+      final second = slow.showMessage(
+        roomNotification(roomId: room, body: 'two', avatarUrl: 'mxc://a/b'),
+      );
+      await pumpEventQueue();
+      avatars.releaseAll();
+      await Future.wait([first, second]);
+
+      expect(_style(plugin).messages!.map((message) => message.text), [
+        'one',
+        'two',
+      ]);
+    });
+
+    test('starts over once the user swiped the notification away', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+      plugin.visibleIds.clear();
+
+      await android.showMessage(roomNotification(roomId: room, body: 'two'));
+
+      expect(_style(plugin).messages!.map((message) => message.text), ['two']);
+    });
+
+    test('joins what an earlier process left up', () async {
+      final earlier = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: _KnownAvatars(),
+        isAndroid: true,
+        activeStyle: activeStyle,
+        runningAccountId: () => 'account',
+      );
+      await earlier.init();
+      await earlier.showMessage(roomNotification(roomId: room, body: 'one'));
+
+      await android.showMessage(roomNotification(roomId: room, body: 'two'));
+
+      expect(_style(plugin).messages!.map((message) => message.text), [
+        'one',
+        'two',
+      ]);
+    });
+
+    test('the payload names the account and the newest message', () async {
+      await android.showMessage(
+        roomNotification(roomId: room, body: 'one', eventId: r'$one'),
+      );
+      final at = DateTime.fromMillisecondsSinceEpoch(1000);
+      await android.showMessage(
+        roomNotification(roomId: room, body: 'two', eventId: r'$two', at: at),
+      );
+
+      expect(
+        NotificationTarget.decode(plugin.shownPayloads.last),
+        NotificationTarget(
+          accountId: 'account',
+          roomId: room,
+          eventId: r'$two',
+          timestamp: at,
+        ),
+      );
+    });
+
+    test('two accounts in a room do not share a notification', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+      await android.showMessage(
+        roomNotification(roomId: room, body: 'two', accountId: 'other'),
+      );
+
+      expect(plugin.visibleIds, hasLength(2));
+      expect(_style(plugin).messages!.map((message) => message.text), ['two']);
+    });
+
+    const target = NotificationTarget(
+      accountId: 'account',
+      roomId: room,
+      eventId: r'$one',
+    );
+
+    /// Carries out buttons the way Android does, on an isolate of their own
+    /// that answers once [sending] completes.
+    Future<NotificationService> backgroundIsolate(
+      Completer<NotificationActionOutcome> sending, {
+      Future<MessagingStyleInformation?> Function(int id)? style,
+    }) async {
+      final background = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: _KnownAvatars(),
+        isAndroid: true,
+        activeStyle: style ?? activeStyle,
+        runAction: (_, _) => sending.future,
+      );
+      await background.init();
+      return background;
+    }
+
+    Iterable<String> shownTexts() =>
+        _style(plugin).messages!.map((message) => message.text);
+
+    NotificationTarget? shownTarget() =>
+        NotificationTarget.decode(plugin.payloads[id]);
+
+    test('a sent reply stays on show, silently and without expiring', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+
+      await android.performAction(target, reply: 'On my way');
+
+      expect(actions, [(target, 'On my way')]);
+      expect(shownTexts(), ['one', 'On my way']);
+      expect(_android(plugin).timeoutAfter, isNull);
+      expect(_android(plugin).onlyAlertOnce, isTrue);
+      expect(plugin.visibleIds, {id});
+    });
+
+    test('the read that comes of a sent reply leaves it up, until the room '
+        'is opened', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+      await android.performAction(target, reply: 'On my way');
+
+      await android.cancelReadRoom(room);
+      await android.cancelReadRooms({room: const ReadRoom()});
+
+      expect(plugin.visibleIds, {id});
+
+      await android.cancelRoom(room);
+
+      expect(plugin.visibleIds, isEmpty);
+    });
+
+    test('a new message after a sent reply goes when read as usual', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+      await android.performAction(target, reply: 'On my way');
+
+      await android.showMessage(roomNotification(roomId: room, body: 'two'));
+      await android.cancelReadRoom(room);
+
+      expect(plugin.visibleIds, isEmpty);
+    });
+
+    test('a message arriving during a reply stays what the notification '
+        'leads to', () async {
+      await android.showMessage(
+        roomNotification(roomId: room, body: 'one', eventId: r'$one'),
+      );
+      final replied = shownTarget()!;
+      final sending = Completer<NotificationActionOutcome>();
+      final background = await backgroundIsolate(sending);
+
+      final replying = background.performAction(replied, reply: 'On my way');
+      await pumpEventQueue();
+      await android.showMessage(
+        roomNotification(roomId: room, body: 'two', eventId: r'$two'),
+      );
+      sending.complete(NotificationActionOutcome.done);
+      await replying;
+
+      expect(shownTarget()?.eventId, r'$two');
+      expect(shownTexts(), ['one', 'two', 'On my way']);
+      expect(_android(plugin).timeoutAfter, isNull);
+      expect(plugin.visibleIds, {id});
+    });
+
+    test('a message shown by the app while a reply is being posted comes '
+        'back', () async {
+      android.watchBackgroundReplies();
+      await android.showMessage(
+        roomNotification(roomId: room, body: 'one', eventId: r'$one'),
+      );
+      final replied = shownTarget()!;
+      final styleBeforeTwo = _style(plugin);
+      final styleRead = Completer<void>();
+      final posting = Completer<void>();
+      final background = await backgroundIsolate(
+        Completer()..complete(NotificationActionOutcome.done),
+        style: (_) async {
+          if (!styleRead.isCompleted) {
+            styleRead.complete();
+          }
+          await posting.future;
+          return styleBeforeTwo;
+        },
+      );
+
+      final replying = background.performAction(replied, reply: 'On my way');
+      await styleRead.future;
+      await android.showMessage(
+        roomNotification(roomId: room, body: 'two', eventId: r'$two'),
+      );
+      posting.complete();
+      await replying;
+      await pumpEventQueue();
+
+      expect(shownTarget()?.eventId, r'$two');
+      expect(shownTexts(), containsAll(['one', 'two', 'On my way']));
+    });
+
+    test('a notification swiped away during a sent reply stays away', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+      final sending = Completer<NotificationActionOutcome>();
+      final background = await backgroundIsolate(sending);
+
+      final replying = background.performAction(target, reply: 'On my way');
+      await pumpEventQueue();
+      plugin.visibleIds.remove(id);
+      sending.complete(NotificationActionOutcome.done);
+      await replying;
+
+      expect(plugin.visibleIds, isEmpty);
+    });
+
+    test(
+      'nothing automatic takes away a reply underway, until it failed',
+      () async {
+        await android.showMessage(roomNotification(roomId: room, body: 'one'));
+        final sending = Completer<NotificationActionOutcome>();
+        final background = await backgroundIsolate(sending);
+
+        final replying = background.performAction(target, reply: 'On my way');
+        await pumpEventQueue();
+        await android.cancelRoom(room);
+        await android.cancelReadRoom(room);
+        await android.cancelReadRooms({room: const ReadRoom()});
+
+        expect(plugin.visibleIds, {id});
+
+        sending.complete(NotificationActionOutcome.replyNotSent);
+        await replying;
+        await android.cancelReadRoom(room);
+
+        expect(plugin.visibleIds, isEmpty);
+      },
+    );
+
+    test('a reply that starts while a cancel waits its turn is safe', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+      plugin.showGate = Completer();
+      final show = android.showMessage(
+        roomNotification(roomId: room, body: 'two'),
+      );
+      await pumpEventQueue();
+      final cancel = android.cancelRoom(room);
+      final sending = Completer<NotificationActionOutcome>();
+      final background = await backgroundIsolate(sending);
+
+      final replying = background.performAction(target, reply: 'On my way');
+      await pumpEventQueue();
+      plugin.showGate!.complete();
+      plugin.showGate = null;
+      await show;
+      await cancel;
+
+      expect(plugin.visibleIds, {id});
+
+      sending.complete(NotificationActionOutcome.done);
+      await replying;
+    });
+
+    test('a reply started before the app listens is protected all the '
+        'same', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+      final sending = Completer<NotificationActionOutcome>();
+      final background = await backgroundIsolate(sending);
+      final replying = background.performAction(target, reply: 'On my way');
+      await pumpEventQueue();
+
+      final launched = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: _KnownAvatars(),
+        isAndroid: true,
+        activeStyle: activeStyle,
+        runningAccountId: () => 'account',
+      );
+      await launched.init();
+      launched.watchBackgroundReplies();
+      await launched.cancelReadRooms({room: const ReadRoom()});
+
+      expect(plugin.visibleIds, {id});
+
+      sending.complete(NotificationActionOutcome.done);
+      await replying;
+    });
+
+    test('a reply not sent shows in the notification, silently', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+      outcome = NotificationActionOutcome.replyNotSent;
+
+      await android.performAction(target, reply: 'On my way');
+
+      final messages = _style(plugin).messages!;
+      expect(messages.map((message) => message.text), [
+        'one',
+        contains('On my way'),
+      ]);
+      expect(messages.last.person, isNull);
+      expect(_android(plugin).onlyAlertOnce, isTrue);
+      expect(_style(plugin).conversationTitle, 'Room');
+      expect(plugin.visibleIds, {id});
+    });
+
+    test('marking as read takes the notification away first', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+      var visibleWhileRunning = true;
+      final marking = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: _KnownAvatars(),
+        isAndroid: true,
+        activeStyle: activeStyle,
+        runAction: (_, _) async {
+          visibleWhileRunning = plugin.visibleIds.isNotEmpty;
+          return NotificationActionOutcome.done;
+        },
+      );
+      await marking.init();
+
+      await marking.performAction(target);
+
+      expect(visibleWhileRunning, isFalse);
+    });
+
+    test('an empty reply sends nothing', () async {
+      await android.performAction(target, reply: '  ');
+
+      expect(actions, isEmpty);
+    });
+
+    test('what was read while the app was gone is taken away', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+      await android.showMessage(
+        roomNotification(roomId: '!b:localhost', body: 'two'),
+      );
+      await android.showMessage(
+        roomNotification(roomId: room, body: 'three', accountId: 'other'),
+      );
+
+      await android.cancelReadRooms({room: const ReadRoom()});
+
+      expect(plugin.visibleIds, {
+        NotificationService.notificationIdFor('account', '!b:localhost'),
+        NotificationService.notificationIdFor('other', room),
+      });
+    });
+
+    group('of a room found read', () {
+      final morning = DateTime.utc(2026, 11, 6, 8);
+      final noon = DateTime.utc(2026, 11, 6, 12);
+
+      Future<void> notifyOf(String eventId, DateTime at) => android.showMessage(
+        roomNotification(roomId: room, body: 'one', eventId: eventId, at: at),
+      );
+
+      test('the notification of its latest message goes', () async {
+        await notifyOf(r'$latest', noon);
+
+        await android.cancelReadRooms({
+          room: ReadRoom(latestEventId: r'$latest', latestTimestamp: noon),
+        });
+
+        expect(plugin.visibleIds, isEmpty);
+      });
+
+      test('that of an older message goes', () async {
+        await notifyOf(r'$older', morning);
+
+        await android.cancelReadRooms({
+          room: ReadRoom(latestEventId: r'$latest', latestTimestamp: noon),
+        });
+
+        expect(plugin.visibleIds, isEmpty);
+      });
+
+      test(
+        'that of a message pushed since the room was cached stays',
+        () async {
+          await notifyOf(r'$pushed', noon);
+
+          await android.cancelReadRooms({
+            room: ReadRoom(latestEventId: r'$cached', latestTimestamp: morning),
+          });
+
+          expect(plugin.visibleIds, {id});
+        },
+      );
+
+      test('one a show is about to update stays', () async {
+        final avatars = _SlowAvatars();
+        final showing = NotificationService.forTesting(
+          plugin: plugin,
+          avatars: avatars,
+          isAndroid: true,
+          activeStyle: activeStyle,
+          runningAccountId: () => 'account',
+        );
+        await showing.init();
+        await notifyOf(r'$first', morning);
+
+        final show = showing.showMessage(
+          roomNotification(roomId: room, body: 'two', at: noon),
+        );
+        await pumpEventQueue();
+        await showing.cancelReadRooms({
+          room: const ReadRoom(latestEventId: r'$first'),
+        });
+
+        expect(plugin.visibleIds, {id});
+
+        avatars.releaseAll();
+        await show;
+      });
+    });
+
+    test('a show after a cancel does not bring back old messages', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+      await android.cancelRoom(room);
+
+      await android.showMessage(roomNotification(roomId: room, body: 'two'));
+
+      expect(_style(plugin).messages!.map((message) => message.text), ['two']);
+    });
+
+    test('a notification from before the account was known goes too', () async {
+      var accountId = null as String?;
+      final late = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: _KnownAvatars(),
+        isAndroid: true,
+        activeStyle: activeStyle,
+        runningAccountId: () => accountId,
+      );
+      await late.init();
+      await late.showMessage(roomNotification(roomId: room, body: 'one'));
+      accountId = 'account';
+
+      await late.cancelRoom(room);
+
+      expect(plugin.visibleIds, isEmpty);
+    });
+  });
+
+  test('other platforms keep showing the latest message alone', () async {
+    final windows = NotificationService.forTesting(
+      plugin: plugin,
+      avatars: _KnownAvatars(downloadedUrl: 'mxc://localhost/other'),
+      isAndroid: false,
+      runningAccountId: () => null,
+    );
+    await windows.init();
+
+    await windows.showMessage(
+      roomNotification(roomId: '!a:localhost', body: 'one', eventId: r'$one'),
+    );
+    await windows.showMessage(
+      roomNotification(roomId: '!a:localhost', body: 'two', eventId: r'$two'),
+    );
+
+    expect(plugin.shownBodies, ['one', 'two']);
+    expect(plugin.shownDetails.last!.android, isNull);
+    expect(
+      NotificationTarget.decode(plugin.shownPayloads.last)!.eventId,
+      r'$two',
+    );
+  });
+
+  group('as a conversation on Linux', () {
+    const room = '!a:localhost';
+    const replyLabel = 'inline-reply';
+    late DBusServer bus;
+    late DBusAddress address;
+    late FakeNotificationServer server;
+    late NotificationService linux;
+    late List<(NotificationTarget, String?)> actions;
+    late NotificationActionOutcome outcome;
+    Completer<void>? replyGate;
+
+    Future<NotificationService> connectedService() async {
+      final notifications = LinuxNotifications(
+        connect: () => DBusClient(address),
+      );
+      final service = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: _KnownAvatars(),
+        linux: notifications,
+        runningAccountId: () => 'account',
+        runAction: (target, reply) async {
+          actions.add((target, reply));
+          await replyGate?.future;
+          return outcome;
+        },
+      );
+      await notifications.start(const LinuxNotificationHandlers());
+      await service.init();
+      addTearDown(service.cancelAll);
+      return service;
+    }
+
+    setUp(() async {
+      bus = DBusServer();
+      address = await bus.listenAddress(
+        DBusAddress.unix(dir: Directory.systemTemp),
+      );
+      addTearDown(bus.close);
+      server = await FakeNotificationServer.start(DBusClient(address));
+      addTearDown(server.stop);
+      actions = [];
+      outcome = NotificationActionOutcome.done;
+      replyGate = null;
+      linux = await connectedService();
+      addTearDown(
+        () => NotificationService.forgetRepliesForTesting(
+          NotificationService.notificationIdFor('account', room),
+        ),
+      );
+    });
+
+    Future<ReceivedNotification> send(String body, {String? eventId}) async {
+      final count = server.received.length;
+      await linux.showMessage(
+        roomNotification(roomId: room, body: body, eventId: eventId),
+      );
+      while (server.received.length == count) {
+        await pumpEventQueue();
+      }
+      return server.received.last;
+    }
+
+    Future<void> untilClosed(int id) async {
+      while (!server.closedIds.contains(id)) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    test('replaces the room\'s notification with the latest lines', () async {
+      final first = await send('one');
+      final second = await send('two');
+
+      expect(second.replacesId, first.id);
+      expect(second.body, 'one\ntwo');
+
+      for (var line = 3; line <= maxConversationLines + 1; line++) {
+        await send('line $line');
+      }
+
+      expect(
+        server.received.last.body.split('\n'),
+        hasLength(maxConversationLines),
+      );
+      expect(server.received.last.body, isNot(contains('one')));
+    });
+
+    test('a click carries the newest message', () async {
+      await send('one', eventId: r'$one');
+      final shown = await send('two', eventId: r'$two');
+      final tapped = linux.onNotificationTapped.first;
+
+      await server.click(shown.id);
+
+      final target = await tapped;
+      expect(target.accountId, 'account');
+      expect(target.roomId, room);
+      expect(target.eventId, r'$two');
+    });
+
+    test('marking as read runs and closes the notification', () async {
+      final shown = await send('one', eventId: r'$one');
+
+      await server.invoke(shown.id, 'mark-read');
+      await untilClosed(shown.id);
+      while (actions.isEmpty) {
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      expect(actions.single.$1.eventId, r'$one');
+      expect(actions.single.$2, isNull);
+    });
+
+    test('a server without inline replies offers none', () async {
+      final shown = await send('one');
+
+      expect(shown.actions, ['default', 'Open', 'mark-read', 'Mark as read']);
+      expect(shown.hints, isNot(contains('x-kde-reply-placeholder-text')));
+    });
+
+    test('a server with inline replies offers one', () async {
+      server.capabilities = const ['actions', replyLabel];
+      final restarted = await connectedService();
+
+      await restarted.showMessage(roomNotification(roomId: room, body: 'one'));
+      while (server.received.isEmpty) {
+        await pumpEventQueue();
+      }
+
+      final shown = server.received.single;
+      expect(shown.actions, containsAllInOrder([replyLabel, 'Reply']));
+      expect(
+        shown.hints['x-kde-reply-placeholder-text'],
+        const DBusString('Write a reply'),
+      );
+    });
+
+    Future<void> untilReceived(int count) async {
+      while (server.received.length < count) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    test(
+      'a sent reply stays on show, also through the read it caused',
+      () async {
+        final shown = await send('one', eventId: r'$one');
+
+        await server.reply(shown.id, 'On my way');
+        await untilReceived(2);
+        await linux.cancelReadRoom(room);
+        await pumpEventQueue();
+
+        expect(actions.single.$2, 'On my way');
+        expect(actions.single.$1.eventId, r'$one');
+        expect(server.received.last.replacesId, shown.id);
+        expect(server.received.last.body, startsWith('one\n'));
+        expect(server.received.last.body, contains('On my way'));
+        expect(server.closedIds, isEmpty);
+      },
+    );
+
+    test('a message arriving during a reply keeps the notification and '
+        'where it leads', () async {
+      replyGate = Completer();
+      final shown = await send('one', eventId: r'$one');
+
+      await server.reply(shown.id, 'On my way');
+      while (actions.isEmpty) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      await send('two', eventId: r'$two');
+      replyGate!.complete();
+      await untilReceived(3);
+
+      expect(server.received.last.body, contains('two'));
+      expect(server.received.last.body, contains('On my way'));
+      expect(server.closedIds, isEmpty);
+
+      final tapped = linux.onNotificationTapped.first;
+      await server.invoke(shown.id, 'default');
+
+      expect((await tapped).eventId, r'$two');
+    });
+
+    test('a reply not sent shows in the notification', () async {
+      outcome = NotificationActionOutcome.replyNotSent;
+      final shown = await send('one');
+
+      await server.reply(shown.id, 'On my way');
+      while (server.received.length == 1) {
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      final updated = server.received.last;
+      expect(updated.replacesId, shown.id);
+      expect(updated.body, startsWith('one\n'));
+      expect(updated.body, contains('On my way'));
+    });
+
+    /// Signals arrive in order, so once a click on another room's
+    /// notification got through, so did everything before it.
+    Future<void> settleSignals() async {
+      await linux.showMessage(
+        roomNotification(roomId: '!other:localhost', body: 'sync'),
+      );
+      while (!server.received.last.body.contains('sync')) {
+        await pumpEventQueue();
+      }
+      final tapped = linux.onNotificationTapped.first;
+      await server.click(server.received.last.id);
+      await tapped;
+    }
+
+    test('starts over once the user closed the notification', () async {
+      final shown = await send('one');
+
+      await server.dismiss(shown.id);
+      await settleSignals();
+
+      final next = await send('two');
+      expect(next.replacesId, 0);
+      expect(next.body, 'two');
+    });
+
+    test('keeps counting after the popup merely expired', () async {
+      final shown = await send('one');
+
+      await server.expire(shown.id);
+      await settleSignals();
+
+      expect((await send('two')).body, 'one\ntwo');
     });
   });
 }

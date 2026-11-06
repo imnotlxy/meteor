@@ -4,7 +4,9 @@ import 'package:dbus/dbus.dart';
 import 'package:meteor/services/linux_session_bus.dart';
 import 'package:meteor/services/notification_avatar.dart';
 
-/// Desktop notifications over `org.freedesktop.Notifications`, one per room.
+/// Desktop notifications over `org.freedesktop.Notifications`, one per room,
+/// each with a button to mark the room as read and, on a server declaring
+/// `inline-reply`, a field to reply to it.
 ///
 /// Speaks D-Bus itself rather than through flutter_local_notifications, whose
 /// Linux side reports a missing session bus as an uncaught error of its signal
@@ -39,10 +41,14 @@ class LinuxNotifications {
   static const _appId = 'cc.lxy.meteor';
   static const _category = 'im.received';
   static const _openAction = 'default';
+  static const _markReadAction = 'mark-read';
+  static const _inlineReplyCapability = 'inline-reply';
+  static const _inlineReplyAction = 'inline-reply';
+  static const _closedByUser = 2;
   static const _serverDefaultTimeout = -1;
 
   late final LinuxSessionBus _bus;
-  void Function(String roomId) _onOpened = _ignoreOpened;
+  LinuxNotificationHandlers _handlers = const LinuxNotificationHandlers();
 
   /// The bus name of the running server, the only one whose signals count.
   String? _serverOwner;
@@ -50,6 +56,9 @@ class LinuxNotifications {
   /// Advanced whenever the server changes: IDs are only unique per server, so
   /// a restarted one hands out the same IDs for other notifications.
   int _serverGeneration = 0;
+
+  /// What the running server declared it can do, asked once per server.
+  Future<Set<String>>? _capabilities;
 
   /// The server's ID of each room's visible notification. Lives only as long
   /// as the process: a notification left by an earlier run is not replaced.
@@ -63,15 +72,13 @@ class LinuxNotifications {
   /// disowned, so its answer can no longer become a room's notification.
   final Map<String, _NotifyCall> _callsByRoom = {};
 
-  static void _ignoreOpened(String roomId) {}
-
-  /// [onOpened] receives the room of a notification the user clicked.
+  /// [handlers] receive what the user does with a notification.
   ///
   /// Connects ahead of the first notification. The returned future covers
   /// that attempt, which a peer that never answers keeps from ending, so the
   /// app must not wait for it to come up.
-  Future<void> start({required void Function(String roomId) onOpened}) {
-    _onOpened = onOpened;
+  Future<void> start(LinuxNotificationHandlers handlers) {
+    _handlers = handlers;
     return _bus.open();
   }
 
@@ -86,13 +93,29 @@ class LinuxNotifications {
       )
       ..listen(_serverSignals(client, 'ActionInvoked', 'us'), (signal) {
         final roomId = _roomOf(signal.values[0].asUint32());
-        if (roomId != null && signal.values[1].asString() == _openAction) {
-          _onOpened(roomId);
+        if (roomId == null) {
+          return;
+        }
+        switch (signal.values[1].asString()) {
+          case _openAction:
+            _handlers.onOpened?.call(roomId);
+          case _markReadAction:
+            _handlers.onMarkedRead?.call(roomId);
+        }
+      })
+      ..listen(_serverSignals(client, 'NotificationReplied', 'us'), (signal) {
+        final roomId = _roomOf(signal.values[0].asUint32());
+        if (roomId != null) {
+          _handlers.onReplied?.call(roomId, signal.values[1].asString());
         }
       })
       ..listen(_serverSignals(client, 'NotificationClosed', 'uu'), (signal) {
         final closedId = signal.values[0].asUint32();
+        final roomId = _roomOf(closedId);
         _idsByRoom.removeWhere((_, id) => id == closedId);
+        if (roomId != null && signal.values[1].asUint32() == _closedByUser) {
+          _handlers.onDismissed?.call(roomId);
+        }
       });
     _serverOwner = await client.getNameOwner(_serverName);
     _sendWaiting();
@@ -144,6 +167,25 @@ class LinuxNotifications {
   void _forgetIds() {
     _serverGeneration++;
     _idsByRoom.clear();
+    _capabilities = null;
+  }
+
+  /// A server that does not answer declares nothing. That is not remembered:
+  /// most often none is running yet.
+  Future<Set<String>> _capabilitiesOf(DBusClient client) {
+    return _capabilities ??= () async {
+      final reply = await _call(
+        client,
+        'GetCapabilities',
+        const [],
+        replySignature: DBusSignature('as'),
+      );
+      if (reply == null) {
+        _capabilities = null;
+        return const <String>{};
+      }
+      return reply.values.first.asStringArray().toSet();
+    }();
   }
 
   String? _roomOf(int id) {
@@ -168,14 +210,14 @@ class LinuxNotifications {
     required String roomId,
     required String title,
     required String body,
-    required String openActionLabel,
+    required LinuxNotificationLabels labels,
     PreparedNotificationAvatar? image,
   }) async {
     final notification = _RoomNotification(
       roomId: roomId,
       title: title,
       body: body,
-      openActionLabel: openActionLabel,
+      labels: labels,
       image: image,
     );
     final call = _callsByRoom[roomId];
@@ -205,6 +247,12 @@ class LinuxNotifications {
       if (!identical(_callsByRoom[roomId], call)) {
         return null;
       }
+      final capabilities = await _capabilitiesOf(client);
+      if (!identical(_callsByRoom[roomId], call)) {
+        return null;
+      }
+      final canReply = capabilities.contains(_inlineReplyCapability);
+      final labels = notification.labels;
       // Worked out per attempt: a new connection means the old ID is void.
       call.serverGeneration = _serverGeneration;
       return _call(client, 'Notify', [
@@ -213,10 +261,20 @@ class LinuxNotifications {
         const DBusString(_appId),
         DBusString(notification.title),
         DBusString(notification.body),
-        DBusArray.string([_openAction, notification.openActionLabel]),
+        DBusArray.string([
+          _openAction,
+          labels.open,
+          _markReadAction,
+          labels.markRead,
+          if (canReply) ...[_inlineReplyAction, labels.reply],
+        ]),
         DBusDict.stringVariant({
           'desktop-entry': const DBusString(_appId),
           'category': const DBusString(_category),
+          if (canReply) ...{
+            'x-kde-reply-placeholder-text': DBusString(labels.replyPlaceholder),
+            'x-kde-reply-submit-button-text': DBusString(labels.reply),
+          },
           if (notification.image case final image?)
             'image-data': _imageData(image),
         }),
@@ -309,20 +367,53 @@ class LinuxNotifications {
   }
 }
 
+/// What the user can do with a notification, each given the notification's
+/// room.
+class LinuxNotificationHandlers {
+  const LinuxNotificationHandlers({
+    this.onOpened,
+    this.onMarkedRead,
+    this.onReplied,
+    this.onDismissed,
+  });
+
+  final void Function(String roomId)? onOpened;
+  final void Function(String roomId)? onMarkedRead;
+  final void Function(String roomId, String text)? onReplied;
+
+  /// The user closed the notification without doing anything with it.
+  final void Function(String roomId)? onDismissed;
+}
+
+/// The words on a notification's buttons.
+class LinuxNotificationLabels {
+  const LinuxNotificationLabels({
+    required this.open,
+    required this.markRead,
+    required this.reply,
+    required this.replyPlaceholder,
+  });
+
+  final String open;
+  final String markRead;
+  final String reply;
+  final String replyPlaceholder;
+}
+
 /// What [LinuxNotifications.show] was asked to show.
 class _RoomNotification {
   const _RoomNotification({
     required this.roomId,
     required this.title,
     required this.body,
-    required this.openActionLabel,
+    required this.labels,
     required this.image,
   });
 
   final String roomId;
   final String title;
   final String body;
-  final String openActionLabel;
+  final LinuxNotificationLabels labels;
   final PreparedNotificationAvatar? image;
 }
 

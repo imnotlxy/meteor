@@ -87,7 +87,12 @@ void main() {
     roomId: roomId,
     title: 'Room',
     body: body,
-    openActionLabel: '打开',
+    labels: const LinuxNotificationLabels(
+      open: '打开',
+      markRead: 'Mark as read',
+      reply: 'Reply',
+      replyPlaceholder: 'Write a reply',
+    ),
     image: image,
   );
 
@@ -96,7 +101,9 @@ void main() {
 
     setUp(() async {
       server = await startServer();
-      await notifications.start(onOpened: openedRooms.add);
+      await notifications.start(
+        LinuxNotificationHandlers(onOpened: openedRooms.add),
+      );
     });
 
     test('identifies the app and the kind of notification', () async {
@@ -107,7 +114,7 @@ void main() {
       expect(sent.appIcon, 'cc.lxy.meteor');
       expect(sent.summary, 'Room');
       expect(sent.body, 'hi there');
-      expect(sent.actions, ['default', '打开']);
+      expect(sent.actions, ['default', '打开', 'mark-read', 'Mark as read']);
       expect(sent.expireTimeout, -1);
       expect(sent.hints, {
         'desktop-entry': const DBusString('cc.lxy.meteor'),
@@ -277,7 +284,11 @@ void main() {
   });
 
   group('on a bus without a notification server', () {
-    setUp(() => notifications.start(onOpened: openedRooms.add));
+    setUp(
+      () => notifications.start(
+        LinuxNotificationHandlers(onOpened: openedRooms.add),
+      ),
+    );
 
     test('drops notifications without an error', () async {
       await show(_roomA);
@@ -305,12 +316,19 @@ void main() {
 
   group('without a session bus', () {
     Future<void> expectNothingToHappen(LinuxNotifications notifications) async {
-      await notifications.start(onOpened: openedRooms.add);
+      await notifications.start(
+        LinuxNotificationHandlers(onOpened: openedRooms.add),
+      );
       await notifications.show(
         roomId: _roomA,
         title: 'Room',
         body: 'hello',
-        openActionLabel: 'Open',
+        labels: const LinuxNotificationLabels(
+          open: 'Open',
+          markRead: 'Mark as read',
+          reply: 'Reply',
+          replyPlaceholder: 'Write a reply',
+        ),
       );
       await notifications.close(_roomA);
       await notifications.closeAll();
@@ -343,7 +361,9 @@ void main() {
 
   test('drops notifications quietly while the session bus is away', () async {
     final server = await startServer();
-    await notifications.start(onOpened: openedRooms.add);
+    await notifications.start(
+      LinuxNotificationHandlers(onOpened: openedRooms.add),
+    );
     await show(_roomA);
 
     await bus.close();
@@ -356,7 +376,9 @@ void main() {
 
   test('a call the bus took down with it does not block anything', () async {
     final server = await startServer();
-    await notifications.start(onOpened: openedRooms.add);
+    await notifications.start(
+      LinuxNotificationHandlers(onOpened: openedRooms.add),
+    );
     server.replyGate = Completer();
     final unanswered = show(_roomA);
     await server.arrivals.first;

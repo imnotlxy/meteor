@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/notification_tap_router.dart';
+import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/push/disabled_push_provider.dart';
 import 'package:meteor/services/push/fcm_registration.dart';
 import 'package:meteor/services/push/push_provider.dart';
@@ -203,7 +204,7 @@ class PushManager {
     _launchTapTaken = true;
     final roomId = await _provider.takeLaunchRoomId();
     if (roomId != null) {
-      _taps.openLaunchTap(roomId);
+      _taps.openLaunchTap(NotificationTarget(roomId: roomId));
     }
   }
 
@@ -240,7 +241,9 @@ class PushManager {
     _endpointSubscription ??= _provider.endpointChanges.listen((endpoint) {
       _enqueue(() => _register(endpoint));
     });
-    _openedSubscription ??= _provider.openedRoomIds.listen(_taps.open);
+    _openedSubscription ??= _provider.openedRoomIds.listen(
+      (roomId) => _taps.open(NotificationTarget(roomId: roomId)),
+    );
   }
 
   Future<void> _register(PushEndpoint endpoint) async {

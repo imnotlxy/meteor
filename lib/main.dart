@@ -23,6 +23,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/notification_tap_router.dart';
+import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/own_presence_reporter.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/emoji_preferences.dart';
@@ -114,7 +115,13 @@ class _MainAppState extends State<MainApp> {
   late final AppSettingsController _settings;
   late final NotificationCoordinator _notificationCoordinator;
   late final PushManager _pushManager;
-  final _notificationTaps = NotificationTapRouter();
+  final _notificationTaps = NotificationTapRouter(
+    runningAccountId: () async {
+      await AccountsStore.instance.refresh();
+      return AccountsStore.instance.active?.id;
+    },
+    switchToAccount: switchToAccount,
+  );
   late final SignOutController _signOut;
   late final OwnPresenceReporter _ownPresenceReporter;
   late ThemeMode _themeMode;
@@ -126,7 +133,7 @@ class _MainAppState extends State<MainApp> {
   late AppFonts _fonts;
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _pageDepthObserver = PageDepthObserver();
-  final _pendingOpenRoomIdNotifier = ValueNotifier<String?>(null);
+  final _pendingNotificationTarget = ValueNotifier<NotificationTarget?>(null);
   final _verificationFlowsNotifier = ValueNotifier<List<VerificationFlow>>(
     const [],
   );
@@ -142,7 +149,7 @@ class _MainAppState extends State<MainApp> {
   void initState() {
     super.initState();
     _settings = widget.settings;
-    _notificationTaps.onOpenRoom = _handleNotificationOpenRoom;
+    _notificationTaps.onOpen = _handleNotificationOpen;
     _notificationCoordinator = NotificationCoordinator(
       settings: _settings,
       taps: _notificationTaps,
@@ -233,7 +240,7 @@ class _MainAppState extends State<MainApp> {
     _signOut.dispose();
     _pushManager.dispose();
     _ownPresenceReporter.dispose();
-    _pendingOpenRoomIdNotifier.dispose();
+    _pendingNotificationTarget.dispose();
     _verificationFlowsNotifier.dispose();
     _pageDepthObserver.depth.dispose();
     _settings.removeListener(_handleAppearanceSettingsChanged);
@@ -349,17 +356,17 @@ class _MainAppState extends State<MainApp> {
     if (state == AppAuthState.authenticated) {
       unawaited(_refreshVerificationStatus());
     } else {
-      _pendingOpenRoomIdNotifier.value = null;
+      _pendingNotificationTarget.value = null;
       _verificationFlowsNotifier.value = const [];
       _notificationCoordinator.setActiveRoom(null);
     }
   }
 
-  void _handleNotificationOpenRoom(String roomId) {
+  void _handleNotificationOpen(NotificationTarget target) {
     if (_authState != AppAuthState.authenticated) {
       return;
     }
-    _pendingOpenRoomIdNotifier.value = roomId;
+    _pendingNotificationTarget.value = target;
   }
 
   Future<void> _refreshVerificationStatus() async {
@@ -471,7 +478,7 @@ class _MainAppState extends State<MainApp> {
               authState: _authState,
               sessionCount: _sessionCount,
               isSwitchingAccount: _isSwitchingAccount,
-              pendingOpenRoomIdListenable: _pendingOpenRoomIdNotifier,
+              pendingNotificationTarget: _pendingNotificationTarget,
             ),
             theme: _buildAppTheme(
               colorSchemeSeed: colorSchemeSeed,
@@ -518,13 +525,13 @@ class _AppRoot extends StatelessWidget {
     required this.authState,
     required this.sessionCount,
     required this.isSwitchingAccount,
-    required this.pendingOpenRoomIdListenable,
+    required this.pendingNotificationTarget,
   });
 
   final AppAuthState authState;
   final int sessionCount;
   final bool isSwitchingAccount;
-  final ValueNotifier<String?> pendingOpenRoomIdListenable;
+  final ValueNotifier<NotificationTarget?> pendingNotificationTarget;
 
   @override
   Widget build(BuildContext context) {
@@ -534,7 +541,7 @@ class _AppRoot extends StatelessWidget {
       ),
       AppAuthState.authenticated => RoomListPage(
         key: ValueKey(sessionCount),
-        pendingOpenRoomIdListenable: pendingOpenRoomIdListenable,
+        pendingNotificationTarget: pendingNotificationTarget,
       ),
       AppAuthState.unauthenticated => const LoginPage(),
     };

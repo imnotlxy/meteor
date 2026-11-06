@@ -2087,6 +2087,18 @@
   "@notificationChannelDescription": {
     "description": "Description of the Android notification channel for chat messages."
   },
+  "notificationReplyAction": "Reply",
+  "notificationReplyHint": "Write a reply",
+  "notificationMarkReadAction": "Mark as read",
+  "notificationYou": "You",
+  "notificationReplyNotSent": "Not sent yet, open the chat to check: {text}",
+  "@notificationReplyNotSent": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
   "notificationOpenAction": "Open",
   "@notificationOpenAction": {
     "description": "Default action of a desktop notification, opening its room."

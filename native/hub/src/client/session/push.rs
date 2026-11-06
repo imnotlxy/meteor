@@ -196,7 +196,7 @@ pub fn fetch_push_notification_blocking(
 
 /// The client of `session` if it runs `account`. A push of any other account
 /// must not be read with it, which could not decrypt it anyway.
-fn client_of_account(session: &Session, account: &AccountDir) -> Option<Arc<Client>> {
+pub(super) fn client_of_account(session: &Session, account: &AccountDir) -> Option<Arc<Client>> {
     session
         .account_dir()
         .is_some_and(|running| running.id() == account.id())
@@ -246,7 +246,7 @@ fn fetch_in_process(
 /// Runs `task` on the hub runtime and blocks this thread until it finishes or
 /// `limit` elapses. A task given up on is aborted, so pushes that keep
 /// arriving while the homeserver is unreachable do not pile up fetches.
-fn wait_on_runtime<T: Send + 'static>(
+pub(super) fn wait_on_runtime<T: Send + 'static>(
     handle: &tokio::runtime::Handle,
     limit: Duration,
     task: impl Future<Output = T> + Send + 'static,

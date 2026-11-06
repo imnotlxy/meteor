@@ -101,6 +101,9 @@ pub use session::lifecycle::{
     oauth_abort_login, oauth_complete_from_redirect, oauth_login, probe_login_types,
     remove_account, sso_login, sso_provider_icon, switch_account,
 };
+pub use session::notification_actions::{
+    NotificationAction, NotificationActionOutcome, perform_notification_action_blocking,
+};
 pub use session::push::{
     SetPusherRequest, delete_pusher, fetch_push_notification_blocking, set_pusher,
 };

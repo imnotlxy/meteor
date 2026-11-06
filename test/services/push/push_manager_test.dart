@@ -161,7 +161,8 @@ void main() {
 
   PushManager launchedManager() {
     openedRoomIds = [];
-    taps = NotificationTapRouter()..onOpenRoom = openedRoomIds.add;
+    taps = NotificationTapRouter()
+      ..onOpen = (target) => openedRoomIds.add(target.roomId);
     final manager = PushManager.forTesting(
       settings: settings,
       taps: taps,
@@ -214,7 +215,8 @@ void main() {
     'drops a launch push read only after another account signs in',
     () async {
       openedRoomIds = [];
-      taps = NotificationTapRouter()..onOpenRoom = openedRoomIds.add;
+      taps = NotificationTapRouter()
+        ..onOpen = (target) => openedRoomIds.add(target.roomId);
       final provider = _SlowLaunchProvider();
       final manager = PushManager.forTesting(
         settings: settings,

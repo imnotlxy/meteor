@@ -3255,6 +3255,23 @@ class AppLocalizationsZh extends AppLocalizations {
   String get notificationChannelDescription => 'New chat messages';
 
   @override
+  String get notificationReplyAction => 'Reply';
+
+  @override
+  String get notificationReplyHint => 'Write a reply';
+
+  @override
+  String get notificationMarkReadAction => 'Mark as read';
+
+  @override
+  String get notificationYou => 'You';
+
+  @override
+  String notificationReplyNotSent(String text) {
+    return 'Not sent yet, open the chat to check: $text';
+  }
+
+  @override
   String get notificationOpenAction => 'Open';
 
   @override
@@ -8988,6 +9005,23 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get notificationChannelDescription => '新的聊天消息';
+
+  @override
+  String get notificationReplyAction => '回复';
+
+  @override
+  String get notificationReplyHint => '输入回复';
+
+  @override
+  String get notificationMarkReadAction => '标为已读';
+
+  @override
+  String get notificationYou => '你';
+
+  @override
+  String notificationReplyNotSent(String text) {
+    return '尚未发送，打开聊天查看：$text';
+  }
 
   @override
   String get notificationOpenAction => '打开';

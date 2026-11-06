@@ -92,7 +92,9 @@ void main() {
       notifications = LinuxNotifications(connect: connect);
     });
 
-    Future<void> start() => notifications.start(onOpened: openedRooms.add);
+    Future<void> start() => notifications.start(
+      LinuxNotificationHandlers(onOpened: openedRooms.add),
+    );
 
     Future<FakeNotificationServer> startServer() =>
         FakeNotificationServer.start(DBusClient(daemon.address));
@@ -102,7 +104,12 @@ void main() {
           roomId: roomId,
           title: 'Room',
           body: body,
-          openActionLabel: 'Open',
+          labels: const LinuxNotificationLabels(
+            open: 'Open',
+            markRead: 'Mark as read',
+            reply: 'Reply',
+            replyPlaceholder: 'Write a reply',
+          ),
         );
 
     Future<void> expectClickOpens(
@@ -349,13 +356,20 @@ void main() {
         connect: () => DBusClient(DBusAddress.unix(path: socketPath)),
       );
 
-      unawaited(silent.start(onOpened: openedRooms.add));
+      unawaited(
+        silent.start(LinuxNotificationHandlers(onOpened: openedRooms.add)),
+      );
       await accepted;
       await silent.show(
         roomId: _roomA,
         title: 'Room',
         body: 'dropped',
-        openActionLabel: 'Open',
+        labels: const LinuxNotificationLabels(
+          open: 'Open',
+          markRead: 'Mark as read',
+          reply: 'Reply',
+          replyPlaceholder: 'Write a reply',
+        ),
       );
       await silent.close(_roomA);
       await silent.closeAll();

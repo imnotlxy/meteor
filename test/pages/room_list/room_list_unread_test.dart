@@ -16,6 +16,7 @@ import '../../support/fake_timeline.dart';
 
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_tap_router.dart';
+import 'package:meteor/services/notification_target.dart';
 
 import '../../support/test_settings.dart';
 
@@ -129,7 +130,7 @@ void main() {
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   late NotificationCoordinator coordinator;
-  final pendingOpenRoomId = ValueNotifier<String?>(null);
+  final pendingOpenRoomId = ValueNotifier<NotificationTarget?>(null);
 
   Future<void> pumpPage(WidgetTester tester, {double width = 500}) async {
     tester.view.physicalSize = Size(width, 800);
@@ -152,7 +153,7 @@ void main() {
           home: NotificationCoordinatorScope(
             coordinator: coordinator,
             child: RoomListPage(
-              pendingOpenRoomIdListenable: pendingOpenRoomId,
+              pendingNotificationTarget: pendingOpenRoomId,
               timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
                   FakeTimeline(),
             ),
@@ -567,7 +568,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(shownRoomId(tester), '!general:localhost');
 
-    pendingOpenRoomId.value = '!design:localhost';
+    pendingOpenRoomId.value = const NotificationTarget(
+      roomId: '!design:localhost',
+    );
     await tester.pumpAndSettle();
     expect(shownRoomId(tester), '!design:localhost');
     expect(coordinator.activeRoomId, '!design:localhost');
@@ -587,13 +590,30 @@ void main() {
     );
   });
 
+  testWidgets('a notification opens its room at the message it is about', (
+    tester,
+  ) async {
+    await pumpPage(tester);
+
+    pendingOpenRoomId.value = const NotificationTarget(
+      roomId: '!design:localhost',
+      eventId: r'$news',
+    );
+    await tester.pumpAndSettle();
+
+    final page = tester.widget<ChatRoomPage>(find.byType(ChatRoomPage));
+    expect(page.initialJumpEventId, r'$news');
+  });
+
   testWidgets('a notification of an invite stays with the list, where it is '
       'answered, as nothing can be sent from it', (tester) async {
     await pumpPage(tester);
     native.emitSummary({..._room('Invite'), 'isInvited': true});
     await tester.pumpAndSettle();
 
-    pendingOpenRoomId.value = '!invite:localhost';
+    pendingOpenRoomId.value = const NotificationTarget(
+      roomId: '!invite:localhost',
+    );
     await tester.pumpAndSettle();
 
     expect(shownRoomId(tester), isNull);
@@ -605,7 +625,9 @@ void main() {
   ) async {
     await pumpPage(tester);
 
-    pendingOpenRoomId.value = '!late:localhost';
+    pendingOpenRoomId.value = const NotificationTarget(
+      roomId: '!late:localhost',
+    );
     await tester.pumpAndSettle();
     expect(shownRoomId(tester), isNull);
 
@@ -620,7 +642,9 @@ void main() {
   ) async {
     await pumpPage(tester);
 
-    pendingOpenRoomId.value = '!late:localhost';
+    pendingOpenRoomId.value = const NotificationTarget(
+      roomId: '!late:localhost',
+    );
     await tester.pumpAndSettle();
     native.emitSummary({..._room('Late'), 'isInvited': true});
     await tester.pumpAndSettle();
@@ -634,7 +658,9 @@ void main() {
       'for its room', (tester) async {
     await pumpPage(tester);
 
-    pendingOpenRoomId.value = '!late:localhost';
+    pendingOpenRoomId.value = const NotificationTarget(
+      roomId: '!late:localhost',
+    );
     await tester.pumpAndSettle();
     await tester.tap(listedRoom('General'));
     await tester.pumpAndSettle();
@@ -660,7 +686,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    pendingOpenRoomId.value = '!design:localhost';
+    pendingOpenRoomId.value = const NotificationTarget(
+      roomId: '!design:localhost',
+    );
     await tester.pumpAndSettle();
     expect(find.text('Room details'), findsNothing);
     expect(shownRoomId(tester), '!design:localhost');
@@ -689,7 +717,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    pendingOpenRoomId.value = '!design:localhost';
+    pendingOpenRoomId.value = const NotificationTarget(
+      roomId: '!design:localhost',
+    );
     await tester.pumpAndSettle();
     expect(closeAttempts, 1);
     expect(find.text('Unsaved edit'), findsOneWidget);

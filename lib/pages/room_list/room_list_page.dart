@@ -19,6 +19,7 @@ import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/pages/spaces/spaces_pane.dart';
 import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/services/notification_coordinator.dart';
+import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
@@ -56,12 +57,12 @@ import 'package:meteor/widgets/transfers_button.dart';
 /// While shown, it opens the links [MatrixLinkRouter] routes.
 class RoomListPage extends StatefulWidget {
   const RoomListPage({
-    this.pendingOpenRoomIdListenable,
+    this.pendingNotificationTarget,
     this.timelineFactory = NativeTimeline.new,
     super.key,
   });
 
-  final ValueNotifier<String?>? pendingOpenRoomIdListenable;
+  final ValueNotifier<NotificationTarget?>? pendingNotificationTarget;
   final ChatTimelineFactory timelineFactory;
 
   @override
@@ -200,7 +201,7 @@ class _RoomListPageState extends State<RoomListPage>
   void initState() {
     super.initState();
     _roomListScrollController = ScrollController();
-    widget.pendingOpenRoomIdListenable?.addListener(_handlePendingOpenRoom);
+    widget.pendingNotificationTarget?.addListener(_handlePendingOpenRoom);
     _searchController.addListener(_onSearchTextChanged);
     _roomListSubscription = HubEvents.roomList.listen(_applyPushedRoomList);
     _roomSummaryUpdateSubscription = HubEvents.roomSummary.listen((room) {
@@ -313,7 +314,7 @@ class _RoomListPageState extends State<RoomListPage>
   @override
   void dispose() {
     MatrixLinkRouter.instance.detach(this);
-    widget.pendingOpenRoomIdListenable?.removeListener(_handlePendingOpenRoom);
+    widget.pendingNotificationTarget?.removeListener(_handlePendingOpenRoom);
     _notificationCoordinator?.setActiveRoom(null);
     _roomSummaryUpdateSubscription.cancel();
     _ownMembershipSubscription.cancel();
@@ -1042,7 +1043,7 @@ class _RoomListPageState extends State<RoomListPage>
   void _openRoom(RoomSummary room, {required bool isTwoPane}) {
     // Whatever was still waiting for its room must not pull the user away
     // from the one chosen now.
-    widget.pendingOpenRoomIdListenable?.value = null;
+    widget.pendingNotificationTarget?.value = null;
     _recentRoomIds
       ..remove(room.id)
       ..insert(0, room.id);
@@ -1285,10 +1286,11 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   void _handlePendingOpenRoom() {
-    final roomId = widget.pendingOpenRoomIdListenable?.value;
-    if (roomId == null || roomId.isEmpty || !mounted) {
+    final target = widget.pendingNotificationTarget?.value;
+    if (target == null || !mounted) {
       return;
     }
+    final roomId = target.roomId;
 
     // A push can arrive before sync tells about the room. Until then it is
     // unknown whether this is a chat or an invite, so the request stays, and
@@ -1300,7 +1302,7 @@ class _RoomListPageState extends State<RoomListPage>
       return;
     }
 
-    widget.pendingOpenRoomIdListenable?.value = null;
+    widget.pendingNotificationTarget?.value = null;
 
     if (room.isInvited) {
       // An invite has no chat to show and nothing could be sent from it: it
@@ -1310,10 +1312,15 @@ class _RoomListPageState extends State<RoomListPage>
     }
 
     final isTwoPane = MediaQuery.widthOf(context) >= kTwoPaneBreakpoint;
+    final eventId = target.eventId;
+    _linkedEvent = eventId == null ? null : (roomId: roomId, eventId: eventId);
     if (_selectedRoomId == roomId) {
       _notificationCoordinator?.setActiveRoom(roomId);
       if (!isTwoPane && _activeRoomRouteId == null) {
         _pushRoomRoute(room);
+      } else if (eventId != null) {
+        _linkedEvent = null;
+        _shownChatRoomPage(roomId)?.showEvent(eventId);
       }
       return;
     }
@@ -1543,7 +1550,7 @@ class _RoomListPageState extends State<RoomListPage>
       _removeSyncedOverrides(_serverRooms);
       _reapplyRoomOverrides();
     });
-    if (widget.pendingOpenRoomIdListenable?.value == updatedRoom.id) {
+    if (widget.pendingNotificationTarget?.value?.roomId == updatedRoom.id) {
       _handlePendingOpenRoomAfterFrame();
     }
   }

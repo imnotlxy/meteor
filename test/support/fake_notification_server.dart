@@ -54,6 +54,9 @@ class FakeNotificationServer extends DBusObject {
   final StreamController<int> _closes = StreamController.broadcast(sync: true);
   int _lastId = 0;
 
+  /// What `GetCapabilities` answers.
+  List<String> capabilities = const [];
+
   /// While set, `Notify` calls are received but not answered.
   Completer<void>? replyGate;
 
@@ -75,6 +78,24 @@ class FakeNotificationServer extends DBusObject {
     await expire(id);
   }
 
+  /// Presses a button of the notification, which closes it like real servers
+  /// do unless they keep it around.
+  Future<void> invoke(int id, String action) =>
+      emitSignal(_name, 'ActionInvoked', [DBusUint32(id), DBusString(action)]);
+
+  /// Submits the notification's reply field.
+  Future<void> reply(int id, String text) => emitSignal(
+    _name,
+    'NotificationReplied',
+    [DBusUint32(id), DBusString(text)],
+  );
+
+  /// Closes the notification on the user's request.
+  Future<void> dismiss(int id) => emitSignal(_name, 'NotificationClosed', [
+    DBusUint32(id),
+    const DBusUint32(2),
+  ]);
+
   Future<void> expire(int id) => emitSignal(_name, 'NotificationClosed', [
     DBusUint32(id),
     const DBusUint32(1),
@@ -91,6 +112,8 @@ class FakeNotificationServer extends DBusObject {
         _arrivals.add(notification);
         await replyGate?.future;
         return DBusMethodSuccessResponse([DBusUint32(id)]);
+      case 'GetCapabilities':
+        return DBusMethodSuccessResponse([DBusArray.string(capabilities)]);
       case 'CloseNotification':
         final id = methodCall.values[0].asUint32();
         closedIds.add(id);

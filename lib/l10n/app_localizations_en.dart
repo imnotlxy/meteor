@@ -3255,6 +3255,23 @@ class AppLocalizationsEn extends AppLocalizations {
   String get notificationChannelDescription => 'New chat messages';
 
   @override
+  String get notificationReplyAction => 'Reply';
+
+  @override
+  String get notificationReplyHint => 'Write a reply';
+
+  @override
+  String get notificationMarkReadAction => 'Mark as read';
+
+  @override
+  String get notificationYou => 'You';
+
+  @override
+  String notificationReplyNotSent(String text) {
+    return 'Not sent yet, open the chat to check: $text';
+  }
+
+  @override
   String get notificationOpenAction => 'Open';
 
   @override

@@ -1,14 +1,21 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:ui' show IsolateNameServer;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/services/accounts.dart';
+import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/darwin_platform.dart';
 import 'package:meteor/services/linux_notifications.dart';
+import 'package:meteor/services/notification_actions.dart';
 import 'package:meteor/services/notification_avatar.dart';
+import 'package:meteor/services/notification_conversation.dart';
+import 'package:meteor/services/notification_target.dart';
 
 /// Thin wrapper around [FlutterLocalNotificationsPlugin], or on Linux
 /// [LinuxNotifications], for Meteor.
@@ -16,15 +23,31 @@ import 'package:meteor/services/notification_avatar.dart';
 /// Handles platform initialization, permission prompts, and room-scoped
 /// notification show/cancel. Higher-level filtering belongs in
 /// [NotificationCoordinator].
+///
+/// On Android and Linux a room's notification is a conversation: new messages
+/// join the ones it shows, and it offers to reply and to mark the room as
+/// read. What an Android notification shows is read back from the system,
+/// which also covers notifications of an earlier process or of the background
+/// isolate, and ones the user swiped away, which start over. Elsewhere the
+/// latest message replaces the one before.
 class NotificationService {
   NotificationService._({
     FlutterLocalNotificationsPlugin? plugin,
     NotificationAvatarLoader? avatars,
     this._linux,
     Future<void> Function()? raiseWindow,
+    bool? isAndroid,
+    Future<MessagingStyleInformation?> Function(int id)? activeStyle,
+    String? Function()? runningAccountId,
+    _ActionRunner? runAction,
   }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
        _avatars = avatars ?? NotificationAvatarLoader.instance,
-       _raiseWindow = raiseWindow ?? _raiseWindowsWindow;
+       _raiseWindow = raiseWindow ?? _raiseWindowsWindow,
+       _isAndroid = isAndroid ?? (!kIsWeb && Platform.isAndroid),
+       _runningAccountId = runningAccountId ?? _accountRunningNow,
+       _runAction = runAction ?? _runActionInHub {
+    _activeStyle = activeStyle ?? _activeAndroidStyle;
+  }
 
   @visibleForTesting
   NotificationService.forTesting({
@@ -32,11 +55,23 @@ class NotificationService {
     required NotificationAvatarLoader avatars,
     LinuxNotifications? linux,
     Future<void> Function()? raiseWindow,
+    bool? isAndroid,
+    Future<MessagingStyleInformation?> Function(int id)? activeStyle,
+    String? Function()? runningAccountId,
+    Future<NotificationActionOutcome> Function(
+      NotificationTarget target,
+      String? reply,
+    )?
+    runAction,
   }) : this._(
          plugin: plugin,
          avatars: avatars,
          linux: linux,
          raiseWindow: raiseWindow,
+         isAndroid: isAndroid,
+         activeStyle: activeStyle,
+         runningAccountId: runningAccountId,
+         runAction: runAction,
        );
 
   static final NotificationService instance = NotificationService._(
@@ -45,6 +80,11 @@ class NotificationService {
 
   static const _windowChannel = MethodChannel('cc.lxy.meteor/window');
   static const _androidChannelId = 'messages';
+  static const _replyActionId = 'reply';
+  static const _markReadActionId = 'mark_read';
+  static const _ownPersonKey = 'me';
+
+  static const _replyReportsPortName = 'meteor_notification_replies';
   static const _windowsAppUserModelId = 'cc.lxy.meteor';
   // Stable GUID used by Windows toast activation callbacks.
   static const _windowsGuid = 'a7f3c2e1-9b4d-4e8a-b2c6-1d5f8a9e0b3c';
@@ -61,17 +101,26 @@ class NotificationService {
   /// Set on Linux, where it stands in for [_plugin].
   final LinuxNotifications? _linux;
   final Future<void> Function() _raiseWindow;
-  late final StreamController<String> _tappedRoomIds =
-      StreamController<String>.broadcast(onListen: _deliverUnclaimedTap);
+  final bool _isAndroid;
+  late final Future<MessagingStyleInformation?> Function(int id) _activeStyle;
+  final String? Function() _runningAccountId;
+  final _ActionRunner _runAction;
+  late final StreamController<NotificationTarget> _tappedTargets =
+      StreamController<NotificationTarget>.broadcast(
+        onListen: _deliverUnclaimedTap,
+      );
 
   /// `main()` initializes the service, which reports the launch tap, before
   /// the app subscribes; a broadcast stream would drop that tap.
-  String? _unclaimedTapRoomId;
+  NotificationTarget? _unclaimedTap;
 
   /// Advanced by every show and cancel. A show still awaiting its avatar
   /// compares them before presenting, so it neither revives a cancelled
   /// notification nor replaces a newer one for the same room.
-  final Map<String, int> _roomGenerations = {};
+  final Map<int, int> _roomGenerations = {};
+
+  /// The conversations this process added to, by notification ID.
+  final Map<int, _Conversation> _conversations = {};
   int _cancelAllGeneration = 0;
 
   /// Plugin shows and cancels run one at a time, so a cancel cannot overtake
@@ -86,7 +135,95 @@ class NotificationService {
   /// the app settings are loaded.
   AppLocalizations _l10n = appLocalizationsFor(AppLanguage.system);
 
-  Stream<String> get onNotificationTapped => _tappedRoomIds.stream;
+  Stream<NotificationTarget> get onNotificationTapped => _tappedTargets.stream;
+
+  bool get _keepsConversations => _linux != null || _isAndroid;
+
+  /// What is known about replies is kept in the [IsolateNameServer], the one
+  /// thing the isolates of a process share: the button of an Android
+  /// notification runs on its own isolate, which may well have started before
+  /// the app's, so a message to the app could arrive before anyone listens.
+  /// The name being taken is what counts, whichever port it maps to.
+  static final SendPort _replyMark = (ReceivePort()..close()).sendPort;
+
+  static void _setReplyMark(String name) {
+    IsolateNameServer.removePortNameMapping(name);
+    IsolateNameServer.registerPortWithName(_replyMark, name);
+  }
+
+  static bool _hasReplyMark(String name) =>
+      IsolateNameServer.lookupPortByName(name) != null;
+
+  static String _replyUnderwayMark(int id) => 'meteor_reply_underway_$id';
+  static String _repliedMark(int id) => 'meteor_replied_$id';
+
+  /// Android keeps a notification on screen for good when it is cancelled
+  /// while its inline reply spins, and the reply may yet fail, which the
+  /// notification has to tell.
+  static bool _isReplyUnderway(int id) => _hasReplyMark(_replyUnderwayMark(id));
+
+  /// A sent reply stays on show, and sending it read the room, which must not
+  /// take it away. Whatever comes next does, like the room being opened.
+  static bool _staysThoughRead(int id) =>
+      _isReplyUnderway(id) || _hasReplyMark(_repliedMark(id));
+
+  @visibleForTesting
+  static void forgetRepliesForTesting(int id) {
+    IsolateNameServer.removePortNameMapping(_replyUnderwayMark(id));
+    IsolateNameServer.removePortNameMapping(_repliedMark(id));
+  }
+
+  ReceivePort? _replyReports;
+
+  /// Has the app's isolate check on the replies of the background isolate.
+  /// Called once more than needed does no harm.
+  void watchBackgroundReplies() {
+    if (!_isAndroid || _replyReports != null) {
+      return;
+    }
+    final reports = _replyReports = ReceivePort()
+      ..listen((id) => unawaited(_restoreNewerMessage(id as int)));
+    IsolateNameServer.removePortNameMapping(_replyReportsPortName);
+    IsolateNameServer.registerPortWithName(
+      reports.sendPort,
+      _replyReportsPortName,
+    );
+  }
+
+  /// Puts back the message this isolate showed while the background isolate
+  /// was about to add a reply to what it had just read from the system.
+  Future<void> _restoreNewerMessage(int id) => _serializePluginCall(() async {
+    final conversation = _conversations[id];
+    final latestLine = conversation?.latestLine;
+    if (conversation == null || latestLine == null) {
+      return;
+    }
+    final shown = await _shownTarget(id, ifUnknown: conversation.target);
+    if (shown != null && conversation.target.isNewerThan(shown)) {
+      conversation.addLine(latestLine);
+      await _postConversation(id, conversation, silently: true);
+    }
+  });
+
+  /// What the notification [id] leads to right now, which any isolate may
+  /// have changed. `null` once it is gone.
+  Future<NotificationTarget?> _shownTarget(
+    int id, {
+    required NotificationTarget ifUnknown,
+  }) async {
+    final List<ActiveNotification> active;
+    try {
+      active = await _plugin.getActiveNotifications();
+    } on PlatformException {
+      return ifUnknown;
+    }
+    for (final notification in active) {
+      if (notification.id == id) {
+        return NotificationTarget.decode(notification.payload) ?? ifUnknown;
+      }
+    }
+    return null;
+  }
 
   Future<void> init() async {
     if (_initialized) {
@@ -103,7 +240,18 @@ class NotificationService {
       final linux = _linux;
       if (linux != null) {
         // A bus that never answers must not hold up the launch.
-        unawaited(linux.start(onOpened: _openRoom));
+        unawaited(
+          linux.start(
+            LinuxNotificationHandlers(
+              onOpened: (roomId) => _open(_linuxTarget(roomId)),
+              onMarkedRead: (roomId) =>
+                  unawaited(performAction(_linuxTarget(roomId))),
+              onReplied: (roomId, text) =>
+                  unawaited(performAction(_linuxTarget(roomId), reply: text)),
+              onDismissed: _forgetLinuxConversation,
+            ),
+          ),
+        );
       } else {
         await _initializePlugin();
       }
@@ -146,6 +294,9 @@ class NotificationService {
     await _plugin.initialize(
       settings: settings,
       onDidReceiveNotificationResponse: _handleNotificationResponse,
+      onDidReceiveBackgroundNotificationResponse: _isAndroid
+          ? handleNotificationActionInBackground
+          : null,
     );
 
     await _createAndroidChannel();
@@ -237,19 +388,26 @@ class NotificationService {
     return true;
   }
 
-  Future<void> showMessage({
-    required String roomId,
-    required String roomName,
-    required String body,
-    required bool isMention,
-    String? avatarUrl,
-    String? senderAvatarUrl,
-  }) async {
-    final roomGeneration = _advanceRoomGeneration(roomId);
+  Future<void> showMessage(RoomNotification notification) async {
+    final roomId = notification.roomId;
+    final target = NotificationTarget(
+      accountId: notification.accountId ?? _runningAccountId(),
+      roomId: roomId,
+      eventId: notification.eventId,
+      timestamp: notification.line.timestamp,
+    );
+    final id = notificationIdFor(target.accountId, roomId);
+    IsolateNameServer.removePortNameMapping(_repliedMark(id));
+    final roomGeneration = _advanceRoomGeneration(id);
     final cancelAllGeneration = _cancelAllGeneration;
     bool superseded() =>
-        _roomGenerations[roomId] != roomGeneration ||
+        _roomGenerations[id] != roomGeneration ||
         _cancelAllGeneration != cancelAllGeneration;
+
+    // Right away: the next message may overtake this one, and then shows it.
+    final conversation = _keepsConversations
+        ? (_conversations[id] ??= _Conversation()).add(notification, target)
+        : null;
 
     await init();
 
@@ -258,44 +416,52 @@ class NotificationService {
       final image =
           await _avatars.prepareLoaded(
             roomId: roomId,
-            avatarUrl: senderAvatarUrl,
+            avatarUrl: notification.senderAvatarUrl,
           ) ??
-          await _avatars.prepare(roomId: roomId, avatarUrl: avatarUrl);
+          await _avatars.prepare(
+            roomId: roomId,
+            avatarUrl: notification.avatarUrl,
+          );
       if (!superseded()) {
-        await linux.show(
-          roomId: roomId,
-          title: roomName,
-          body: body,
-          openActionLabel: _l10n.notificationOpenAction,
-          image: image,
-        );
+        conversation!.image = image;
+        await _showOnLinux(linux, conversation);
       }
       return;
     }
 
+    final avatarUrl = notification.avatarUrl;
     final avatar = await _avatars.prepare(roomId: roomId, avatarUrl: avatarUrl);
+
+    if (conversation != null) {
+      final senderAvatar =
+          await _avatars.prepareLoaded(
+            roomId: roomId,
+            avatarUrl: notification.senderAvatarUrl,
+          ) ??
+          (notification.isDirect ? avatar : null);
+      if (senderAvatar != null) {
+        conversation.senderIcons[notification.line.senderId!] =
+            senderAvatar.pngBytes;
+      }
+      await _serializePluginCall(() async {
+        if (superseded()) {
+          return;
+        }
+        await _postConversation(id, conversation, largeIcon: avatar?.pngBytes);
+      });
+      return;
+    }
+
     final avatarPath = avatar == null
         ? null
         : await _avatars.writeTempPng(avatarUrl: avatarUrl!, avatar: avatar);
 
     final details = NotificationDetails(
-      android: AndroidNotificationDetails(
-        _androidChannelId,
-        _l10n.notificationChannelName,
-        channelDescription: _l10n.notificationChannelDescription,
-        importance: Importance.high,
-        priority: Priority.high,
-        category: AndroidNotificationCategory.message,
-        styleInformation: BigTextStyleInformation(body),
-        largeIcon: avatar == null
-            ? null
-            : ByteArrayAndroidBitmap(avatar.pngBytes),
-      ),
       iOS: DarwinNotificationDetails(
         presentAlert: true,
         presentBadge: true,
         presentSound: true,
-        interruptionLevel: isMention
+        interruptionLevel: notification.isMention
             ? InterruptionLevel.timeSensitive
             : InterruptionLevel.active,
         attachments: _darwinAttachments(avatarPath),
@@ -304,7 +470,7 @@ class NotificationService {
         presentAlert: true,
         presentBadge: true,
         presentSound: true,
-        interruptionLevel: isMention
+        interruptionLevel: notification.isMention
             ? InterruptionLevel.timeSensitive
             : InterruptionLevel.active,
         attachments: _darwinAttachments(avatarPath),
@@ -315,7 +481,7 @@ class NotificationService {
             : <WindowsImage>[
                 WindowsImage(
                   Uri.file(avatarPath),
-                  altText: roomName,
+                  altText: notification.roomName,
                   placement: WindowsImagePlacement.appLogoOverride,
                   crop: WindowsImageCrop.circle,
                 ),
@@ -328,36 +494,333 @@ class NotificationService {
         return;
       }
       await _plugin.show(
-        id: notificationIdForRoom(roomId),
-        title: roomName,
-        body: body,
+        id: id,
+        title: notification.roomName,
+        body: notification.line.body,
         notificationDetails: details,
-        payload: roomId,
+        payload: target.encode(),
       );
     });
   }
 
-  Future<void> cancelRoom(String roomId) async {
-    _advanceRoomGeneration(roomId);
+  Future<void> _showOnLinux(
+    LinuxNotifications linux,
+    _Conversation conversation,
+  ) => linux.show(
+    roomId: conversation.target.roomId,
+    title: conversation.roomName,
+    body: conversation.lines.map((line) => line.body).join('\n'),
+    labels: LinuxNotificationLabels(
+      open: _l10n.notificationOpenAction,
+      markRead: _l10n.notificationMarkReadAction,
+      reply: _l10n.notificationReplyAction,
+      replyPlaceholder: _l10n.notificationReplyHint,
+    ),
+    image: conversation.image,
+  );
+
+  /// Adds what [conversation] has not shown yet to what the system shows.
+  /// Must run as a plugin call, for a show not to read what another one is
+  /// about to replace.
+  Future<void> _postConversation(
+    int id,
+    _Conversation conversation, {
+    Uint8List? largeIcon,
+    bool silently = false,
+  }) async {
+    final shown = await _activeStyle(id);
+    final lines = mergeConversation([
+      for (final message in shown?.messages ?? const <Message>[])
+        _lineOf(message),
+    ], conversation.takeUnshown());
+    final me = Person(key: _ownPersonKey, name: _l10n.notificationYou);
+    await _plugin.show(
+      id: id,
+      title: conversation.roomName,
+      body: lines.last.text,
+      payload: conversation.target.encode(),
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          _androidChannelId,
+          _l10n.notificationChannelName,
+          channelDescription: _l10n.notificationChannelDescription,
+          importance: Importance.high,
+          priority: Priority.high,
+          category: AndroidNotificationCategory.message,
+          onlyAlertOnce: silently,
+          largeIcon: largeIcon == null
+              ? null
+              : ByteArrayAndroidBitmap(largeIcon),
+          styleInformation: MessagingStyleInformation(
+            me,
+            conversationTitle: conversation.roomName,
+            groupConversation: !conversation.isDirect,
+            messages: [
+              for (final line in lines) _messageOf(line, conversation),
+            ],
+          ),
+          actions: [
+            AndroidNotificationAction(
+              _replyActionId,
+              _l10n.notificationReplyAction,
+              cancelNotification: false,
+              allowGeneratedReplies: true,
+              semanticAction: SemanticAction.reply,
+              inputs: [
+                AndroidNotificationActionInput(
+                  label: _l10n.notificationReplyHint,
+                ),
+              ],
+            ),
+            AndroidNotificationAction(
+              _markReadActionId,
+              _l10n.notificationMarkReadAction,
+              semanticAction: SemanticAction.markAsRead,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  NotificationLine _lineOf(Message message) {
+    final person = message.person;
+    return NotificationLine(
+      senderId: person?.key,
+      senderName: person?.name,
+      text: message.text,
+      body: message.text,
+      timestamp: message.timestamp,
+    );
+  }
+
+  /// The system hands back no pictures of the people it shows, so whoever
+  /// this process has none of goes without.
+  Message _messageOf(NotificationLine line, _Conversation conversation) {
+    final senderId = line.senderId;
+    if (senderId == null) {
+      return Message(line.text, line.timestamp, null);
+    }
+    final icon = conversation.senderIcons[senderId];
+    return Message(
+      line.text,
+      line.timestamp,
+      Person(
+        key: senderId,
+        name: line.senderName,
+        icon: icon == null ? null : ByteArrayAndroidIcon(icon),
+      ),
+    );
+  }
+
+  Future<MessagingStyleInformation?> _activeAndroidStyle(int id) async {
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    try {
+      return await android?.getActiveNotificationMessagingStyle(id: id);
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// Carries out a button of the notification of [target]: replying with
+  /// [reply] if given, and marking the room as read either way. Marking it
+  /// read takes the notification away; replying adds the reply to it, or that
+  /// it is not sent, and leaves it up.
+  Future<void> performAction(NotificationTarget target, {String? reply}) async {
+    await init();
+    if (reply == null) {
+      await _cancelTarget(target);
+      await _runAction(target, null);
+      return;
+    }
+    if (reply.trim().isEmpty) {
+      return;
+    }
+    final id = notificationIdFor(target.accountId, target.roomId);
+    _setReplyMark(_replyUnderwayMark(id));
+    var outcome = NotificationActionOutcome.replyNotSent;
+    try {
+      outcome = await _runAction(target, reply);
+      if (outcome == NotificationActionOutcome.done) {
+        _setReplyMark(_repliedMark(id));
+        await _showOwnLine(target, reply, evenIfGone: false);
+      } else {
+        await _showOwnLine(
+          target,
+          _l10n.notificationReplyNotSent(reply),
+          evenIfGone: true,
+        );
+      }
+    } finally {
+      IsolateNameServer.removePortNameMapping(_replyUnderwayMark(id));
+      IsolateNameServer.lookupPortByName(_replyReportsPortName)?.send(id);
+    }
+  }
+
+  /// Adds [text] to what the notification of [target] shows by now, which may
+  /// be a message that came in during the reply: that one stays what the
+  /// notification leads to. Only [evenIfGone] brings back a notification that
+  /// was taken away in the meantime.
+  Future<void> _showOwnLine(
+    NotificationTarget target,
+    String text, {
+    required bool evenIfGone,
+  }) async {
+    final id = notificationIdFor(target.accountId, target.roomId);
+    final line = NotificationLine.own(text, timestamp: DateTime.now());
+    final linux = _linux;
+    if (linux != null) {
+      final conversation = _conversations[id];
+      if (conversation != null) {
+        await _showOnLinux(linux, conversation.addLine(line));
+      }
+      return;
+    }
+    await _serializePluginCall(() async {
+      final latest = await _shownTarget(id, ifUnknown: target);
+      if (latest == null && !evenIfGone) {
+        return;
+      }
+      final conversation = _conversations[id] ??= _Conversation();
+      final shown = await _activeStyle(id);
+      conversation
+        ..target = latest ?? target
+        ..roomName = shown?.conversationTitle ?? conversation.roomName
+        ..isDirect = !(shown?.groupConversation ?? !conversation.isDirect)
+        ..addLine(line);
+      await _postConversation(id, conversation, silently: true);
+    });
+  }
+
+  NotificationTarget _linuxTarget(String roomId) {
+    for (final conversation in _conversations.values) {
+      if (conversation.target.roomId == roomId) {
+        return conversation.target;
+      }
+    }
+    return NotificationTarget(roomId: roomId);
+  }
+
+  void _forgetLinuxConversation(String roomId) {
+    _conversations.removeWhere(
+      (_, conversation) => conversation.target.roomId == roomId,
+    );
+  }
+
+  Future<void> _cancelTarget(NotificationTarget target) => _cancelIds(
+    target.roomId,
+    [notificationIdFor(target.accountId, target.roomId)],
+  );
+
+  /// The IDs the notification of [roomId] of the running account may have:
+  /// also the one from before that account was known.
+  Set<int> _idsOfRunningAccount(String roomId) => {
+    notificationIdFor(_runningAccountId(), roomId),
+    notificationIdFor(null, roomId),
+  };
+
+  /// Takes the notification of [roomId] of the running account away, unless
+  /// the reply it carries is still on its way.
+  Future<void> cancelRoom(String roomId) => _cancelIds(
+    roomId,
+    _idsOfRunningAccount(roomId),
+    unless: _isReplyUnderway,
+  );
+
+  /// As [cancelRoom], for having seen the room read: not a reason to take
+  /// away a reply the user just sent, which is what read the room.
+  Future<void> cancelReadRoom(String roomId) => _cancelIds(
+    roomId,
+    _idsOfRunningAccount(roomId),
+    unless: _staysThoughRead,
+  );
+
+  /// [unless] is asked again right before cancelling, as a reply may have
+  /// started while the calls before this one ran.
+  Future<void> _cancelIds(
+    String roomId,
+    Iterable<int> ids, {
+    bool Function(int id)? unless,
+  }) async {
+    bool cancels(int id) => !(unless?.call(id) ?? false);
+    final cancelled = ids.where(cancels).toList(growable: false);
+    if (cancelled.isEmpty) {
+      return;
+    }
+    cancelled.forEach(_forgetNotification);
     if (!_initialized) {
       return;
     }
     final linux = _linux;
     if (linux != null) {
-      unawaited(linux.close(roomId));
+      // Goes by room, which would take the kept IDs along.
+      if (cancelled.length == ids.length) {
+        unawaited(linux.close(roomId));
+      }
       return;
     }
     await _serializePluginCall(
       () => Future.wait([
-        _plugin.cancel(id: notificationIdForRoom(roomId)),
+        for (final id in cancelled)
+          if (cancels(id)) _plugin.cancel(id: id),
         DarwinPlatform.removeDeliveredNotifications(roomId),
       ]),
     );
   }
 
+  void _forgetNotification(int id) {
+    _advanceRoomGeneration(id);
+    _conversations.remove(id);
+    IsolateNameServer.removePortNameMapping(_repliedMark(id));
+  }
+
+  /// Whether the system outlives this process with what it shows, leaving
+  /// notifications up that only a look at the rooms can clear.
+  bool get keepsNotificationsUp => _isAndroid;
+
+  /// Takes the notifications of the running account's [readRooms] away that
+  /// are still up from when the app did not run. A notification of a message
+  /// these rooms have not caught up with stays, as does one that a show is
+  /// about to update.
+  Future<void> cancelReadRooms(Map<String, ReadRoom> readRooms) async {
+    if (!_isAndroid) {
+      return;
+    }
+    await init();
+    await _serializePluginCall(() async {
+      final List<ActiveNotification> active;
+      try {
+        active = await _plugin.getActiveNotifications();
+      } on PlatformException {
+        return;
+      }
+      final runningAccountId = _runningAccountId();
+      for (final notification in active) {
+        final id = notification.id;
+        final target = NotificationTarget.decode(notification.payload);
+        final room = readRooms[target?.roomId];
+        if (id != null &&
+            target != null &&
+            room != null &&
+            (target.accountId == null ||
+                target.accountId == runningAccountId) &&
+            target.isCoveredBy(room) &&
+            !_staysThoughRead(id) &&
+            !(_conversations[id]?.hasUnshownLines ?? false)) {
+          _forgetNotification(id);
+          await _plugin.cancel(id: id);
+        }
+      }
+    });
+  }
+
   Future<void> cancelAll() async {
     _cancelAllGeneration++;
     _roomGenerations.clear();
+    _conversations.clear();
     if (!_initialized) {
       return;
     }
@@ -375,17 +838,30 @@ class NotificationService {
     return result;
   }
 
-  int _advanceRoomGeneration(String roomId) {
-    final generation = (_roomGenerations[roomId] ?? 0) + 1;
-    _roomGenerations[roomId] = generation;
+  int _advanceRoomGeneration(int id) {
+    final generation = (_roomGenerations[id] ?? 0) + 1;
+    _roomGenerations[id] = generation;
     return generation;
   }
 
-  static int notificationIdForRoom(String roomId) {
-    // Keep IDs positive and stable across process restarts so room
-    // notifications replace each other instead of stacking endlessly.
-    return roomId.hashCode & 0x7fffffff;
+  /// Keeps IDs positive and stable across process restarts, so a room's
+  /// notification is found again. Includes the account, as two accounts in
+  /// one room must not share a conversation that replies through either.
+  static int notificationIdFor(String? accountId, String roomId) {
+    final key = accountId == null ? roomId : '$accountId|$roomId';
+    return key.hashCode & 0x7fffffff;
   }
+
+  static String? _accountRunningNow() => AccountsStore.instance.active?.id;
+
+  static Future<NotificationActionOutcome> _runActionInHub(
+    NotificationTarget target,
+    String? reply,
+  ) async => runNotificationAction(
+    dataDir: await AppDataDirectory.resolve(),
+    target: target,
+    reply: reply,
+  );
 
   static bool get _supportsLaunchDetails {
     if (kIsWeb) {
@@ -409,9 +885,9 @@ class NotificationService {
   }
 
   void _handleNotificationResponse(NotificationResponse response) {
-    final roomId = response.payload;
-    if (roomId != null && roomId.isNotEmpty) {
-      _openRoom(roomId);
+    final target = NotificationTarget.decode(response.payload);
+    if (target != null) {
+      _open(target);
       unawaited(_raiseWindow());
     }
   }
@@ -424,19 +900,86 @@ class NotificationService {
     }
   }
 
-  void _openRoom(String roomId) {
-    if (_tappedRoomIds.hasListener) {
-      _tappedRoomIds.add(roomId);
+  void _open(NotificationTarget target) {
+    if (_tappedTargets.hasListener) {
+      _tappedTargets.add(target);
     } else {
-      _unclaimedTapRoomId = roomId;
+      _unclaimedTap = target;
     }
   }
 
   void _deliverUnclaimedTap() {
-    final roomId = _unclaimedTapRoomId;
-    _unclaimedTapRoomId = null;
-    if (roomId != null) {
-      _tappedRoomIds.add(roomId);
+    final target = _unclaimedTap;
+    _unclaimedTap = null;
+    if (target != null) {
+      _tappedTargets.add(target);
     }
   }
+}
+
+typedef _ActionRunner = Future<NotificationActionOutcome> Function(
+  NotificationTarget target,
+  String? reply,
+);
+
+/// A room's notification as this process knows it.
+class _Conversation {
+  NotificationTarget target = const NotificationTarget(roomId: '');
+  String roomName = 'Meteor';
+  bool isDirect = false;
+  PreparedNotificationAvatar? image;
+
+  /// The conversation so far on Linux, which keeps it here. On Android, the
+  /// lines the system does not show yet.
+  List<NotificationLine> lines = [];
+  final Map<String, Uint8List> senderIcons = {};
+
+  /// The last line handed to the system, for when it has to be shown again.
+  NotificationLine? latestLine;
+
+  _Conversation add(RoomNotification notification, NotificationTarget target) {
+    this.target = target;
+    roomName = notification.roomName;
+    isDirect = notification.isDirect;
+    return addLine(notification.line);
+  }
+
+  _Conversation addLine(NotificationLine line) {
+    lines = mergeConversation(lines, [line]);
+    return this;
+  }
+
+  List<NotificationLine> takeUnshown() {
+    final unshown = lines;
+    if (unshown.isNotEmpty) {
+      latestLine = unshown.last;
+    }
+    lines = [];
+    return unshown;
+  }
+
+  bool get hasUnshownLines => lines.isNotEmpty;
+}
+
+/// Runs a button of an Android notification, on the background isolate the
+/// plugin starts for them: the app may not be running at all.
+@pragma('vm:entry-point')
+Future<void> handleNotificationActionInBackground(
+  NotificationResponse response,
+) async {
+  final target = NotificationTarget.decode(response.payload);
+  if (target == null) {
+    return;
+  }
+  final dataDir = await AppDataDirectory.resolve();
+  final settings = AppSettingsController(dataDir: dataDir);
+  await settings.load();
+  final service = NotificationService.instance;
+  await service.setLocalizations(appLocalizationsFor(settings.language));
+  await service.performAction(
+    target,
+    reply: response.actionId == NotificationService._replyActionId
+        ? response.input ?? ''
+        : null,
+  );
 }

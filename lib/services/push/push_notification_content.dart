@@ -89,7 +89,13 @@ class PushNotificationContent {
     return 'Meteor';
   }
 
-  String displayBody(AppLocalizations l10n) {
+  String displayBody(AppLocalizations l10n) => _worded(l10n, isDirect);
+
+  /// [displayBody] without naming the sender, for a platform that shows the
+  /// sender separately.
+  String displayText(AppLocalizations l10n) => _worded(l10n, true);
+
+  String _worded(AppLocalizations l10n, bool omitSender) {
     if (status != PushNotificationStatus.event) {
       return l10n.notificationGenericBody;
     }
@@ -98,7 +104,7 @@ class PushNotificationContent {
       preview: preview,
       sender: senderName ?? senderId,
       roomName: roomName ?? '',
-      isDirect: isDirect,
+      isDirect: omitSender,
       isMention: isMention,
     );
   }

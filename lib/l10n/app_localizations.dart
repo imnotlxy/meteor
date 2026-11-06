@@ -5391,6 +5391,36 @@ abstract class AppLocalizations {
   /// **'New chat messages'**
   String get notificationChannelDescription;
 
+  /// No description provided for @notificationReplyAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Reply'**
+  String get notificationReplyAction;
+
+  /// No description provided for @notificationReplyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Write a reply'**
+  String get notificationReplyHint;
+
+  /// No description provided for @notificationMarkReadAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark as read'**
+  String get notificationMarkReadAction;
+
+  /// No description provided for @notificationYou.
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get notificationYou;
+
+  /// No description provided for @notificationReplyNotSent.
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent yet, open the chat to check: {text}'**
+  String notificationReplyNotSent(String text);
+
   /// Default action of a desktop notification, opening its room.
   ///
   /// In en, this message translates to:

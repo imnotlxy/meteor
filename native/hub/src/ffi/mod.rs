@@ -230,6 +230,45 @@ pub unsafe extern "C" fn meteor_fetch_notification(
     CString::new(json).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
+/// Runs a button of a message notification, blocking the calling thread for
+/// up to ~25 s. Like `meteor_fetch_notification` it needs no `meteor_init`.
+/// Returns a `NotificationActionOutcome`.
+///
+/// `account_id`, `read_up_to` and `reply` may be null; `account_id` is the
+/// account the notification belongs to, `read_up_to` the event to mark as
+/// read up to, and `reply` the message to send to the room first.
+///
+/// # Safety
+/// Every argument must be null or a valid NUL-terminated UTF-8 string, and
+/// `data_dir` and `room_id` must not be null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_notification_action(
+    data_dir: *const c_char,
+    account_id: *const c_char,
+    room_id: *const c_char,
+    read_up_to: *const c_char,
+    reply: *const c_char,
+) -> i32 {
+    use crate::client::{
+        NotificationAction, NotificationActionOutcome, perform_notification_action_blocking,
+    };
+
+    let reply_text = unsafe { c_str_arg(reply) };
+    let (Some(data_dir), Some(room_id)) = (unsafe { c_str_arg(data_dir) }, unsafe {
+        c_str_arg(room_id)
+    }) else {
+        return NotificationActionOutcome::ReplyNotSent as i32;
+    };
+    let account = unsafe { c_str_arg(account_id) };
+    let read_up_to = unsafe { c_str_arg(read_up_to) };
+    let action = NotificationAction {
+        room_id: &room_id,
+        read_up_to: read_up_to.as_deref(),
+        reply: reply_text.as_deref(),
+    };
+    perform_notification_action_blocking(&data_dir, account.as_deref(), &action) as i32
+}
+
 /// # Safety
 /// `s` must come from `meteor_fetch_notification` and be freed exactly once.
 #[unsafe(no_mangle)]

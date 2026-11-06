@@ -11,12 +11,15 @@ import 'package:meteor/services/app_icon_badge.dart';
 import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_avatar.dart';
+import 'package:meteor/services/notification_conversation.dart';
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_service.dart';
+import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 
 import '../support/fake_native.dart';
 import '../support/fake_notification_server.dart';
+import '../support/room_notifications.dart';
 
 class _FakeAppIconBadge implements AppIconBadge {
   final List<int> counts = [];
@@ -46,19 +49,37 @@ class _FakeNotificationService implements NotificationService {
   /// Holds `init()` back, like a slow plugin initialization.
   final Future<void>? initGate;
   final List<_ShownMessage> shown = [];
-  final List<String> cancelledRoomIds = [];
-  final List<String> localeNames = [];
-  final StreamController<String> _tappedRoomIds = StreamController.broadcast();
+  final List<RoomNotification> shownNotifications = [];
+  final List<Map<String, ReadRoom>> cancelledReadRooms = [];
 
   @override
-  Stream<String> get onNotificationTapped => _tappedRoomIds.stream;
+  void watchBackgroundReplies() {}
+
+  @override
+  Future<void> cancelReadRooms(Map<String, ReadRoom> readRooms) async {
+    cancelledReadRooms.add(readRooms);
+  }
+
+  @override
+  bool keepsNotificationsUp = true;
+
+  @override
+  Future<void> cancelReadRoom(String roomId) => cancelRoom(roomId);
+
+  final List<String> cancelledRoomIds = [];
+  final List<String> localeNames = [];
+  final StreamController<NotificationTarget> _tappedTargets =
+      StreamController.broadcast();
+
+  @override
+  Stream<NotificationTarget> get onNotificationTapped => _tappedTargets.stream;
 
   @override
   Future<void> init() async {
     await initGate;
     final roomId = launchRoomId;
     if (roomId != null) {
-      _tappedRoomIds.add(roomId);
+      _tappedTargets.add(NotificationTarget(roomId: roomId));
     }
   }
 
@@ -71,15 +92,14 @@ class _FakeNotificationService implements NotificationService {
   }
 
   @override
-  Future<void> showMessage({
-    required String roomId,
-    required String roomName,
-    required String body,
-    required bool isMention,
-    String? avatarUrl,
-    String? senderAvatarUrl,
-  }) async {
-    shown.add(_ShownMessage(body: body, isMention: isMention));
+  Future<void> showMessage(RoomNotification notification) async {
+    shown.add(
+      _ShownMessage(
+        body: notification.line.body,
+        isMention: notification.isMention,
+      ),
+    );
+    shownNotifications.add(notification);
   }
 
   @override
@@ -178,6 +198,8 @@ Map<String, Object?> _room({
   };
 }
 
+const _syncIdle = {'state': 'idle'};
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -191,7 +213,7 @@ void main() {
   setUp(() async {
     dataDir = await Directory.systemTemp.createTemp('meteor_notif_test');
     settings = AppSettingsController(dataDir: dataDir.path);
-    native = FakeNative();
+    native = FakeNative(responses: {'sync_state': _syncIdle});
     MeteorNative.instanceForTesting = native;
     notifications = _FakeNotificationService();
     badge = _FakeAppIconBadge();
@@ -220,6 +242,129 @@ void main() {
     native.emit('room_summary', room);
     await pumpEventQueue();
   }
+
+  group('what a message notification carries', () {
+    test(
+      'its event, sender and the words with and without the sender',
+      () async {
+        await receive(_room(unread: 0, mentions: 0));
+        await receive(
+          _room(
+            unread: 1,
+            mentions: 0,
+            body: 'hello',
+            eventId: r'$new',
+            senderName: 'Ann',
+            timestamp: 5,
+          ),
+        );
+
+        final notification = notifications.shownNotifications.single;
+        expect(notification.eventId, r'$new');
+        expect(notification.isDirect, isFalse);
+        expect(notification.line.senderName, 'Ann');
+        expect(notification.line.text, 'hello');
+        expect(notification.line.body, contains('Ann'));
+        expect(notification.line.body, contains('hello'));
+        expect(notification.line.timestamp.millisecondsSinceEpoch, 5);
+      },
+    );
+
+    test('of the open room goes when the app comes back to it', () async {
+      coordinator.setActiveRoom('!room:localhost');
+      await pumpEventQueue();
+      notifications.cancelledRoomIds.clear();
+
+      coordinator.setLifecycle(AppLifecycleState.resumed);
+
+      expect(notifications.cancelledRoomIds, ['!room:localhost']);
+    });
+
+    group('of rooms found read at launch', () {
+      Future<void> launchWithCachedRooms() async {
+        native.responses['sync_state'] = {'state': 'updating'};
+        coordinator.setAuthenticated(false);
+        coordinator.setAuthenticated(true);
+        notifications.cancelledReadRooms.clear();
+        notifications.cancelledRoomIds.clear();
+        native.emit('room_list', [
+          _room(
+            unread: 0,
+            mentions: 0,
+            body: 'read',
+            eventId: r'$latest',
+            timestamp: 7,
+          ),
+          _room(id: '!unread:localhost', unread: 2, mentions: 0),
+        ]);
+        await pumpEventQueue();
+      }
+
+      test('stay while sync has not caught up, as a push may have put them '
+          'up since the rooms were cached', () async {
+        await launchWithCachedRooms();
+        await receive(_room(unread: 0, mentions: 0));
+
+        expect(notifications.cancelledReadRooms, isEmpty);
+        expect(notifications.cancelledRoomIds, isEmpty);
+      });
+
+      test(
+        'go once sync caught up, with what the rooms are read up to',
+        () async {
+          await launchWithCachedRooms();
+
+          native.emit('sync_state', _syncIdle);
+          await pumpEventQueue();
+
+          final readRooms = notifications.cancelledReadRooms.single;
+          expect(readRooms.keys, ['!room:localhost']);
+          expect(readRooms['!room:localhost']!.latestEventId, r'$latest');
+          expect(
+            readRooms['!room:localhost']!.latestTimestamp,
+            DateTime.fromMillisecondsSinceEpoch(7),
+          );
+        },
+      );
+
+      test('go when sync caught up before the first room list', () async {
+        coordinator.setAuthenticated(false);
+        native.emit('sync_state', _syncIdle);
+        await pumpEventQueue();
+        coordinator.setAuthenticated(true);
+        notifications.cancelledReadRooms.clear();
+
+        native.emit('room_list', [_room(unread: 0, mentions: 0)]);
+        await pumpEventQueue();
+
+        expect(notifications.cancelledReadRooms, hasLength(1));
+      });
+
+      test('are looked at again once sync has reconnected', () async {
+        notifications.cancelledReadRooms.clear();
+
+        native.emit('sync_state', {'state': 'updating'});
+        await pumpEventQueue();
+        native.emit('sync_state', _syncIdle);
+        native.emit('sync_state', _syncIdle);
+        await pumpEventQueue();
+
+        expect(notifications.cancelledReadRooms, hasLength(1));
+      });
+
+      test(
+        'where nothing outlives the app, a read room needs no sync',
+        () async {
+          notifications.keepsNotificationsUp = false;
+          await launchWithCachedRooms();
+
+          await receive(_room(unread: 0, mentions: 0));
+
+          expect(notifications.cancelledRoomIds, ['!room:localhost']);
+        },
+      );
+    });
+  });
 
   group('app icon badge', () {
     const other = '!other:localhost';
@@ -798,7 +943,7 @@ void main() {
     final client = DBusClient(address);
     final linux = LinuxNotifications(connect: () => client);
     // In the app, the launch's connection is up long before any message.
-    await linux.start(onOpened: (_) {});
+    await linux.start(LinuxNotificationHandlers(onOpened: (_) {}));
     final service = NotificationService.forTesting(
       plugin: _TapReportingPlugin(),
       avatars: NotificationAvatarLoader.instance,
@@ -834,10 +979,12 @@ void main() {
       await pumpEventQueue();
     }
     await service.showMessage(
-      roomId: '!later:localhost',
-      roomName: 'Later',
-      body: 'hello',
-      isMention: false,
+      roomNotification(
+        roomId: '!later:localhost',
+        roomName: 'Later',
+        body: 'hello',
+        isMention: false,
+      ),
     );
     await service.cancelRoom('!later:localhost');
     await service.cancelAll();
@@ -871,7 +1018,8 @@ void main() {
 
     setUp(() async {
       openedRoomIds = [];
-      taps = NotificationTapRouter()..onOpenRoom = openedRoomIds.add;
+      taps = NotificationTapRouter()
+        ..onOpen = (target) => openedRoomIds.add(target.roomId);
       launched = NotificationCoordinator(
         settings: settings,
         taps: taps,
@@ -906,7 +1054,8 @@ void main() {
       () async {
         final initGate = Completer<void>();
         final openedRoomIds = <String>[];
-        final taps = NotificationTapRouter()..onOpenRoom = openedRoomIds.add;
+        final taps = NotificationTapRouter()
+          ..onOpen = (target) => openedRoomIds.add(target.roomId);
         final coordinator = NotificationCoordinator(
           settings: settings,
           taps: taps,
@@ -947,7 +1096,8 @@ void main() {
       await pumpEventQueue();
 
       openedRoomIds = [];
-      taps = NotificationTapRouter()..onOpenRoom = openedRoomIds.add;
+      taps = NotificationTapRouter()
+        ..onOpen = (target) => openedRoomIds.add(target.roomId);
       launched = NotificationCoordinator(
         settings: settings,
         taps: taps,

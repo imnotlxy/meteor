@@ -79,7 +79,7 @@ void main() {
     expect(first.replacesId, 0);
     expect(first.summary, 'Launch window');
     expect(first.body, contains('T minus ten'));
-    expect(first.actions, ['default', 'Open']);
+    expect(first.actions.take(2), ['default', 'Open']);
     expect(first.hints['desktop-entry'], const DBusString('cc.lxy.meteor'));
     expect(first.hints['category'], const DBusString('im.received'));
 
