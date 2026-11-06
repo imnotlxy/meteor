@@ -12,19 +12,14 @@ use super::{
 };
 use crate::accounts::Account;
 use crate::crypto::{
-    CryptoError, E2eeChanges, E2eeHost, E2eeSync, OutgoingHost, OutgoingRequests, SyncEnd,
-    earliest_of,
+    CryptoError, E2eeChanges, E2eeHost, E2eeSync, OutgoingRequests, SyncEnd, earliest_of,
 };
 use crate::rooms::{LeftElsewhereChecks, backfill_previews, mark_rooms_left_elsewhere};
-use futures_util::future::BoxFuture;
-use matrix_sdk_crypto::types::requests::RoomMessageRequest;
+use crate::send::{self, RoomMessages};
 use meteor_dto::{ErrorCode, SyncState};
-use meteor_net::{NetError, SendOptions, SessionEvent, describe_error};
+use meteor_net::{Net, NetError, SendOptions, SessionEvent, describe_error};
 use meteor_sync::{Backoff, Connection, Generation};
-use ruma::{
-    OwnedRoomId, RoomId,
-    api::client::{message::send_message_event, uiaa::AuthData},
-};
+use ruma::{OwnedRoomId, RoomId, api::client::uiaa::AuthData};
 use std::{
     collections::BTreeSet,
     sync::{Arc, Mutex, PoisonError},
@@ -117,6 +112,37 @@ impl SyncControl {
         let _ = tried.wait_for(|tried| *tried).await;
     }
 
+    /// Looks at the server until it answers, whoever else is waiting for that:
+    /// one look goes for all of them. `on_probed` hears each look's outcome.
+    pub(crate) async fn until_reachable(&self, net: &Net, on_probed: impl Fn(Option<Cause>)) {
+        let mut attempt = 0;
+        loop {
+            let seen = *self.reachable.borrow();
+            let probing = self.probing.lock().await;
+            if *self.reachable.borrow() != seen {
+                return;
+            }
+            let answered = net.probe(PROBE_TIMEOUT).await;
+            let found = answered.as_ref().err().map(cause_of);
+            drop(probing);
+            let is_up = found.is_none();
+            on_probed(found);
+            if is_up {
+                self.reachable.send_modify(|count| *count += 1);
+                return;
+            }
+            let mut retry_now = self.retry_now.subscribe();
+            let wait = probe_backoff(attempt);
+            until_told_otherwise(&mut retry_now, wait).await;
+            attempt += 1;
+        }
+    }
+
+    /// Changes with every sign of life from the server.
+    pub(crate) fn subscribe_to_reachable(&self) -> watch::Receiver<u64> {
+        self.reachable.subscribe()
+    }
+
     /// Changes whenever sync is up to date again after failing, e.g. once the
     /// network is back.
     pub fn subscribe_to_recoveries(&self) -> watch::Receiver<u64> {
@@ -203,11 +229,6 @@ impl Running {
         self.control().change_health(&self.account, change);
     }
 
-    async fn wait_unless_told_otherwise(&self, wait: Duration) {
-        let mut retry_now = self.control().retry_now.subscribe();
-        until_told_otherwise(&mut retry_now, wait).await;
-    }
-
     /// Waits out a failure as `backoff` says, showing that sync is not getting
     /// through meanwhile. What the server demands can't be cut short; only
     /// the end of the account does that, which drops this.
@@ -226,30 +247,11 @@ impl Running {
     pub(super) async fn until_reachable(&self, link: Link, connection: &Connection) {
         let keeps_failing = connection.keeps_failing();
         self.report(|health| health.on_offline(link, keeps_failing));
-        let mut attempt = 0;
-        loop {
-            let seen = *self.control().reachable.borrow();
-            let probing = self.control().probing.lock().await;
-            if *self.control().reachable.borrow() != seen {
-                return;
-            }
-            let answered = self.session.net.probe(PROBE_TIMEOUT).await;
-            let found = answered.as_ref().err().map(cause_of);
-            drop(probing);
-            let is_up = found.is_none();
-            self.report(|health| health.on_probed(found));
-            if is_up {
-                self.control().reachable.send_modify(|count| *count += 1);
-                return;
-            }
-            self.wait_unless_told_otherwise(exponential(
-                attempt,
-                PROBE_BASE_DELAY,
-                PROBE_MAX_DELAY,
-            ))
+        self.control()
+            .until_reachable(&self.session.net, |found| {
+                self.report(|health| health.on_probed(found));
+            })
             .await;
-            attempt += 1;
-        }
     }
 
     pub(super) fn resuming(&self, link: Link, connection: &Connection) {
@@ -259,6 +261,7 @@ impl Running {
 
     pub(super) fn progressed(&self, link: Link, rooms_running: bool) {
         self.report(|health| health.on_progress(link, rooms_running));
+        self.control().reachable.send_modify(|count| *count += 1);
     }
 }
 
@@ -280,6 +283,11 @@ fn cause_of(error: &NetError) -> Cause {
     (error.code(), describe_error(error))
 }
 
+/// How long to leave the server alone after `attempt` looks at it failed.
+pub(crate) fn probe_backoff(attempt: u32) -> Duration {
+    exponential(attempt, PROBE_BASE_DELAY, PROBE_MAX_DELAY)
+}
+
 fn exponential(attempt: u32, base: Duration, longest: Duration) -> Duration {
     base.saturating_mul(1u32.checked_shl(attempt).unwrap_or(u32::MAX))
         .min(longest)
@@ -299,6 +307,10 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
     tasks.spawn(follow_settings(running.clone()));
     tasks.spawn(settle_previews(running.clone()));
     tasks.spawn(run_crypto(running.clone()));
+    tasks.spawn(send::run(
+        RoomMessages::new(running.session.clone()),
+        running.left_elsewhere.clone(),
+    ));
     tasks.spawn(keep_connected(running));
 }
 
@@ -347,29 +359,12 @@ async fn settle_previews(running: Arc<Running>) {
     }
 }
 
-/// Room messages of verifications go through the send queue, which isn't
-/// there yet.
-struct NoRoomMessages;
-
-impl OutgoingHost for NoRoomMessages {
-    fn send_room_message<'a>(
-        &'a self,
-        _request: &'a RoomMessageRequest,
-    ) -> BoxFuture<'a, Result<send_message_event::v3::Response, CryptoError>> {
-        Box::pin(std::future::ready(Err(CryptoError::NoRoomMessages)))
-    }
-}
-
 /// Sends what the machine wants sent, starting with the keys of a new device.
 /// A failure of the setup is no reason to keep the rooms from syncing, and it
 /// gets its next chance when the server is back.
 async fn run_crypto(running: Arc<Running>) {
     let session = &running.session;
-    let outgoing = OutgoingRequests::new(
-        session.crypto.clone(),
-        session.net.clone(),
-        Arc::new(NoRoomMessages),
-    );
+    let outgoing = RoomMessages::new(session.clone()).outgoing();
     let auth = running.account.take_login_auth();
     let setting_up = async {
         let mut recoveries = running.control().subscribe_to_recoveries();
@@ -554,7 +549,8 @@ async fn keep_pairs_running(running: &Arc<Running>, mut pair: impl Pair) {
         restarts = restarts.saturating_add(1);
         let at = SystemTime::now() + delay;
         running.report(|health| health.on_restart_due(at, (ErrorCode::Unknown, reason)));
-        running.wait_unless_told_otherwise(delay).await;
+        let mut retry_now = running.control().retry_now.subscribe();
+        until_told_otherwise(&mut retry_now, delay).await;
     }
 }
 

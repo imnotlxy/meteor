@@ -250,6 +250,11 @@ async fn run(command: Command) -> String {
             };
             lines::response(Some(id), result)
         }
+        "send_message" => {
+            let accepted = "send_message_accepted".to_owned();
+            let result = headless::command(account, accepted, args.to_string(), payload).await;
+            lines::response(Some(id), result)
+        }
         _ => {
             let result = headless::command(account, cmd, args.to_string(), payload).await;
             lines::response(Some(id), result)

@@ -1,0 +1,933 @@
+//! The queue at work in a running account, judged by what reaches the server
+//! and what another device makes of it.
+
+use super::{
+    OutgoingText, PollDraft, RoomMessages, SendFailure, SendOutcome, SendTarget, SendUpdate,
+};
+use crate::{
+    crypto::{
+        OutgoingHost, Round,
+        test_server::{ALICE, BOB, RoomEvent, TestDevice},
+    },
+    ops::{NewRoom, create_room},
+    runtime::{
+        Session,
+        testing::{App, member, new_room, state_event},
+    },
+};
+use matrix_sdk_crypto::{
+    DecryptionSettings, MegolmError, TrustRequirement,
+    types::events::room::encrypted::EncryptedEvent, types::requests::RoomMessageRequest,
+};
+use meteor_dto::{ImagePackImageData, JoinRuleData, NewRoomAccessData};
+use meteor_net::testing::Route;
+use ruma::{
+    EventId, OwnedEventId, RoomId, TransactionId,
+    events::{AnyMessageLikeEventContent, room::message::RoomMessageEventContent},
+    room_id,
+    serde::Raw,
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use tokio::sync::broadcast::Receiver;
+
+pub(super) const ROOM: &str = "!room:localhost";
+
+pub(super) fn room() -> &'static RoomId {
+    room_id!("!room:localhost")
+}
+
+pub(super) fn target() -> SendTarget {
+    SendTarget::room(room().to_owned())
+}
+
+pub(super) fn text(body: &str) -> OutgoingText {
+    OutgoingText {
+        body: body.to_owned(),
+        formatted_body: None,
+        mentions: Vec::new(),
+        is_emote: false,
+    }
+}
+
+pub(super) fn forbidden() -> Route {
+    Route::with_status(
+        "403 Forbidden",
+        json!({ "errcode": "M_FORBIDDEN", "error": "no" }),
+    )
+}
+
+/// Alice in the room, with Bob in it as far as the server's member list goes.
+pub(super) struct Chat {
+    pub(super) app: App,
+    pub(super) session: Arc<Session>,
+    pub(super) messages: RoomMessages,
+}
+
+impl Chat {
+    pub(super) async fn signed_in(name: &str) -> Self {
+        let app = App::start(name).await;
+        let account = app.login("alice").await;
+        let Some(session) = account.session() else {
+            panic!("the account has no session");
+        };
+        let messages = RoomMessages::new(session.clone());
+        Self {
+            app,
+            session,
+            messages,
+        }
+    }
+
+    pub(super) async fn in_room(name: &str, encrypted: bool) -> Self {
+        let chat = Self::signed_in(name).await;
+        chat.server_members(vec![
+            member(ALICE, "join", None),
+            member(BOB, "join", Some("Bob")),
+        ]);
+        let synced = vec![member(ALICE, "join", None)];
+        chat.app
+            .sync_rooms(json!({ ROOM: new_room(synced, encrypted) }))
+            .await;
+        chat
+    }
+
+    pub(super) fn server_members(&self, members: Vec<Value>) {
+        let mut state = self.app.server.state();
+        state.members.insert(ROOM.to_owned(), members);
+    }
+
+    pub(super) async fn bob(&self) -> TestDevice {
+        let bob = TestDevice::new(&self.app.server, BOB, "BOB").await;
+        let sent = bob.outgoing.send_pending().await;
+        assert!(sent.is_ok(), "{sent:?}");
+        bob
+    }
+
+    async fn send(&self, body: &str) -> SendOutcome {
+        let sent = self
+            .messages
+            .send_text_and_wait(&target(), text(body), None)
+            .await;
+        match sent {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("{error:?}"),
+        }
+    }
+
+    pub(super) async fn sent(&self, body: &str) -> OwnedEventId {
+        match self.send(body).await {
+            SendOutcome::Sent(event_id) => event_id,
+            other => panic!("{body} wasn't sent: {other:?}"),
+        }
+    }
+
+    pub(super) fn events(&self) -> Vec<RoomEvent> {
+        self.app.server.state().room_events.clone()
+    }
+
+    pub(super) fn event(&self, event_id: &OwnedEventId) -> RoomEvent {
+        let events = self.events();
+        let found = events.into_iter().find(|e| e.event_id == event_id.as_str());
+        match found {
+            Some(event) => event,
+            None => panic!("the server has no {event_id}"),
+        }
+    }
+
+    fn session_of(&self, event_id: &OwnedEventId) -> String {
+        let event = self.event(event_id);
+        assert_eq!(event.event_type, "m.room.encrypted");
+        let id = event.content["session_id"].as_str();
+        id.unwrap_or_default().to_owned()
+    }
+
+    /// Syncs a change of the room's state, committed when this returns.
+    async fn sync_state(&self, events: Vec<Value>) {
+        let update = json!({ "required_state": events, "timeline": [] });
+        self.app.sync_rooms(json!({ ROOM: update })).await;
+    }
+}
+
+/// What `reader` reads of `event`, with all that was sent to it taken in.
+async fn decrypted_as(reader: &TestDevice, event: &RoomEvent) -> Result<Value, MegolmError> {
+    match reader.e2ee_sync().await.round().await {
+        Ok(Round::Applied(_)) => {}
+        other => panic!("the round was not applied: {other:?}"),
+    }
+    let raw = match Raw::new(&event.as_synced()) {
+        Ok(raw) => raw.cast_unchecked::<EncryptedEvent>(),
+        Err(error) => panic!("{error}"),
+    };
+    let settings = DecryptionSettings {
+        sender_device_trust_requirement: TrustRequirement::Untrusted,
+    };
+    let machine = reader.driver.machine();
+    let decrypted = machine.decrypt_room_event(&raw, room(), &settings).await?;
+    match decrypted.event.deserialize_as_unchecked() {
+        Ok(event) => Ok(event),
+        Err(error) => panic!("{error}"),
+    }
+}
+
+pub(super) async fn decrypts(reader: &TestDevice, event: &RoomEvent) -> bool {
+    decrypted_as(reader, event).await.is_ok()
+}
+
+pub(super) async fn read_as(reader: &TestDevice, event: &RoomEvent) -> Value {
+    match decrypted_as(reader, event).await {
+        Ok(event) => event,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[tokio::test]
+async fn a_message_reaches_the_room_as_it_is() {
+    let chat = Chat::in_room("send-clear", false).await;
+
+    let event_id = chat.sent("hello").await;
+
+    let event = chat.event(&event_id);
+    assert_eq!(event.event_type, "m.room.message");
+    assert_eq!(event.content["body"], "hello");
+    assert_eq!(chat.events().len(), 1);
+}
+
+#[tokio::test]
+async fn an_answer_lost_on_the_way_changes_nothing_for_the_room() {
+    let chat = Chat::in_room("send-lost-answer", false).await;
+    chat.app.server.state().answers_lost = 1;
+
+    let event_id = chat.sent("once").await;
+
+    assert_eq!(chat.events().len(), 1);
+    assert_eq!(chat.events()[0].event_id, event_id.as_str());
+    assert_eq!(chat.app.server.requests.count("/send/m.room.message"), 2);
+}
+
+#[tokio::test]
+async fn a_message_in_an_encrypted_room_only_its_members_can_read() {
+    let chat = Chat::in_room("send-encrypted", true).await;
+    let bob = chat.bob().await;
+
+    let event_id = chat.sent("secret").await;
+
+    let event = chat.event(&event_id);
+    assert_eq!(event.event_type, "m.room.encrypted");
+    assert!(!event.content.to_string().contains("secret"));
+    let read = read_as(&bob, &event).await;
+    assert_eq!(read["content"]["body"], "secret");
+}
+
+#[tokio::test]
+async fn the_members_are_loaded_before_the_key_goes_to_them() {
+    let chat = Chat::in_room("send-members-first", true).await;
+    let bob = chat.bob().await;
+
+    let event_id = chat.sent("for bob too").await;
+
+    assert_eq!(chat.app.server.requests.count("/members"), 1);
+    let read = read_as(&bob, &chat.event(&event_id)).await;
+    assert_eq!(read["content"]["body"], "for bob too");
+}
+
+#[tokio::test]
+async fn a_key_that_reached_only_some_is_given_up() {
+    let chat = Chat::in_room("send-share-fails", true).await;
+    let bob = chat.bob().await;
+    let mut updates = chat.session.send.subscribe();
+    chat.app
+        .server
+        .state()
+        .failures
+        .push(("/sendToDevice/", forbidden()));
+
+    let txn_id = chat.messages.send_text(&target(), text("late"), None).await;
+    let txn_id = match txn_id {
+        Ok(txn_id) => txn_id,
+        Err(error) => panic!("{error:?}"),
+    };
+    let outcome = chat.session.send.outcome(&mut updates, &txn_id).await;
+    assert!(
+        matches!(outcome, Ok(SendOutcome::Failed(SendFailure::Forbidden))),
+        "{outcome:?}"
+    );
+    assert!(chat.events().is_empty());
+    let machine = chat.session.crypto.machine();
+    let kept = machine.store().get_outbound_group_session(room()).await;
+    assert!(
+        matches!(kept, Ok(None)) || kept.is_ok_and(|kept| kept.is_none_or(|k| k.invalidated()))
+    );
+
+    let retried = chat.messages.retry(&txn_id).await;
+    assert!(retried.is_ok(), "{retried:?}");
+    let outcome = chat.session.send.outcome(&mut updates, &txn_id).await;
+    let Ok(SendOutcome::Sent(event_id)) = outcome else {
+        panic!("{outcome:?}");
+    };
+    let read = read_as(&bob, &chat.event(&event_id)).await;
+    assert_eq!(read["content"]["body"], "late");
+}
+
+#[tokio::test]
+async fn a_new_display_name_keeps_the_room_key() {
+    let chat = Chat::in_room("send-rename", true).await;
+    let _bob = chat.bob().await;
+    let first = chat.sent("one").await;
+
+    chat.sync_state(vec![member(BOB, "join", Some("Robert"))])
+        .await;
+    let second = chat.sent("two").await;
+
+    assert_eq!(chat.session_of(&first), chat.session_of(&second));
+}
+
+#[tokio::test]
+async fn a_member_leaving_ends_the_room_key() {
+    let chat = Chat::in_room("send-leave", true).await;
+    let _bob = chat.bob().await;
+    let first = chat.sent("one").await;
+
+    chat.sync_state(vec![member(BOB, "leave", None)]).await;
+    let second = chat.sent("two").await;
+
+    assert_ne!(chat.session_of(&first), chat.session_of(&second));
+}
+
+/// Nothing tells of the keys of someone who uploaded them before sharing a
+/// room, so joining has to be what gets them looked up.
+#[tokio::test]
+async fn keys_uploaded_before_the_invite_are_found() {
+    let chat = Chat::signed_in("send-keys-first").await;
+    let bob = chat.bob().await;
+    let alone = vec![member(ALICE, "join", None)];
+    chat.server_members(alone.clone());
+    chat.app
+        .sync_rooms(json!({ ROOM: new_room(alone, true) }))
+        .await;
+    chat.sent("before bob").await;
+
+    chat.server_members(vec![
+        member(ALICE, "join", None),
+        member(BOB, "invite", None),
+    ]);
+    chat.sync_state(vec![member(BOB, "invite", None)]).await;
+    let event_id = chat.sent("hello bob").await;
+
+    let read = read_as(&bob, &chat.event(&event_id)).await;
+    assert_eq!(read["content"]["body"], "hello bob");
+}
+
+/// Creates the encrypted room with Bob invited. Sync hasn't brought it, so
+/// what `create_room` left behind is all there is to go by.
+pub(super) async fn created_before_any_sync(chat: &Chat) {
+    chat.app.server.state().next_room_id = Some(ROOM.to_owned());
+    let new = NewRoom {
+        name: "Created".to_owned(),
+        topic: None,
+        alias: None,
+        invitees: vec![BOB.to_owned()],
+        access: NewRoomAccessData {
+            join_rule: JoinRuleData::Invite,
+            publish_in_directory: false,
+        },
+        is_encrypted: true,
+        parent_space: None,
+    };
+    let created = create_room(&chat.app.foreground(), new).await;
+    assert!(created.is_ok(), "{:?}", created.err());
+}
+
+pub(super) fn encryption() -> Value {
+    json!({ "algorithm": "m.megolm.v1.aes-sha2" })
+}
+
+/// The test server only hands out what the test queued, so the first sync of
+/// the room is held back for exactly as long as these tests say.
+#[tokio::test]
+async fn sending_before_the_first_sync_of_a_created_room_stays_encrypted() {
+    let chat = Chat::signed_in("send-before-sync").await;
+    let bob = chat.bob().await;
+    let members = vec![member(ALICE, "join", None), member(BOB, "invite", None)];
+    chat.server_members(members);
+    created_before_any_sync(&chat).await;
+
+    let first = chat.sent("right away").await;
+
+    let events = chat.events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_type, "m.room.encrypted");
+    assert!(!events[0].content.to_string().contains("right away"));
+    assert_eq!(chat.app.server.requests.count("/members"), 1);
+
+    let mut joined = vec![
+        member(ALICE, "join", None),
+        member(BOB, "join", Some("Bob")),
+    ];
+    chat.server_members(joined.clone());
+    joined.push(state_event("m.room.encryption", "", encryption()));
+    chat.app
+        .sync_rooms(json!({ ROOM: { "initial": true, "required_state": joined, "timeline": [] } }))
+        .await;
+    let second = chat.sent("after the sync").await;
+
+    assert_eq!(chat.session_of(&first), chat.session_of(&second));
+    let read = read_as(&bob, &chat.event(&first)).await;
+    assert_eq!(read["content"]["body"], "right away");
+    let read = read_as(&bob, &chat.event(&second)).await;
+    assert_eq!(read["content"]["body"], "after the sync");
+}
+
+#[tokio::test]
+async fn an_encrypted_room_the_server_has_no_details_of_gets_nothing_in_the_clear() {
+    let chat = Chat::signed_in("send-no-details").await;
+    chat.server_members(vec![member(ALICE, "join", None)]);
+    created_before_any_sync(&chat).await;
+    chat.app.server.state().room_state.clear();
+
+    let outcome = chat.send("kept back").await;
+
+    assert!(matches!(outcome, SendOutcome::Failed(_)), "{outcome:?}");
+    assert!(chat.events().is_empty());
+}
+
+pub(super) fn rate_limited() -> Route {
+    Route::with_status(
+        "429 Too Many Requests",
+        json!({ "errcode": "M_LIMIT_EXCEEDED", "error": "slow", "retry_after_ms": 1 }),
+    )
+}
+
+/// Waiting out the limit happens within the attempt. A lane that paused
+/// instead would go again at the next sign of life, whatever the server asked.
+pub(super) fn assert_no_pause(updates: &mut Receiver<SendUpdate>) {
+    while let Ok(update) = updates.try_recv() {
+        assert!(!matches!(update, SendUpdate::Paused { .. }), "{update:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_rate_limit_is_waited_out_by_a_message() {
+    let chat = Chat::in_room("send-limited", false).await;
+    chat.app
+        .server
+        .state()
+        .failures
+        .push(("/send/", rate_limited()));
+    let mut updates = chat.session.send.subscribe();
+
+    chat.sent("patient").await;
+
+    assert_eq!(chat.events().len(), 1);
+    assert!(chat.app.server.state().failures.is_empty());
+    assert_no_pause(&mut updates);
+}
+
+#[tokio::test]
+async fn a_rate_limit_is_waited_out_by_a_redaction() {
+    let chat = Chat::in_room("send-limited-redaction", false).await;
+    let event_id = chat.sent("taken back").await;
+    chat.app
+        .server
+        .state()
+        .failures
+        .push(("/redact/", rate_limited()));
+    let mut updates = chat.session.send.subscribe();
+
+    let deleted = chat.messages.delete_message(&target(), &event_id).await;
+
+    assert!(deleted.is_ok(), "{deleted:?}");
+    assert!(chat.app.server.state().failures.is_empty());
+    assert_no_pause(&mut updates);
+}
+
+#[tokio::test]
+async fn a_rate_limit_is_waited_out_when_asking_for_members_and_encryption() {
+    let chat = Chat::signed_in("send-limited-state").await;
+    chat.server_members(vec![member(ALICE, "join", None)]);
+    created_before_any_sync(&chat).await;
+    {
+        let mut server = chat.app.server.state();
+        server.failures.push(("/members", rate_limited()));
+        server
+            .failures
+            .push(("/state/m.room.encryption", rate_limited()));
+    }
+    let mut updates = chat.session.send.subscribe();
+
+    chat.sent("still encrypted").await;
+
+    assert_eq!(chat.events()[0].event_type, "m.room.encrypted");
+    assert!(chat.app.server.state().failures.is_empty());
+    assert_no_pause(&mut updates);
+}
+
+#[tokio::test]
+async fn a_refused_reaction_holds_up_no_message() {
+    let chat = Chat::in_room("send-reaction-fails", false).await;
+    let event_id = chat.sent("react to me").await;
+    chat.app
+        .server
+        .state()
+        .failures
+        .push(("/send/m.reaction", forbidden()));
+
+    let reacted = chat
+        .messages
+        .toggle_reaction(&target(), &event_id, "👍", None)
+        .await;
+    assert!(matches!(reacted, Ok(true)), "{reacted:?}");
+    chat.sent("still going").await;
+
+    let events = chat.events();
+    assert_eq!(
+        events.last().map(|e| e.content["body"].clone()),
+        Some(json!("still going"))
+    );
+    assert!(!events.iter().any(|event| event.event_type == "m.reaction"));
+}
+
+#[tokio::test]
+async fn a_refused_message_holds_up_the_ones_behind_it_until_it_is_discarded() {
+    let chat = Chat::in_room("send-holds-up", false).await;
+    chat.app
+        .server
+        .state()
+        .failures
+        .push(("/send/m.room.message", forbidden()));
+    let mut updates = chat.session.send.subscribe();
+    let first = chat
+        .messages
+        .send_text(&target(), text("first"), None)
+        .await;
+    let Ok(first) = first else {
+        panic!("{first:?}");
+    };
+    let outcome = chat.session.send.outcome(&mut updates, &first).await;
+    assert!(matches!(outcome, Ok(SendOutcome::Failed(_))), "{outcome:?}");
+    let second = chat
+        .messages
+        .send_text(&target(), text("second"), None)
+        .await;
+    let Ok(second) = second else {
+        panic!("{second:?}");
+    };
+
+    let discarded = chat.messages.discard(&first).await;
+    assert!(discarded.is_ok(), "{discarded:?}");
+    let outcome = chat.session.send.outcome(&mut updates, &second).await;
+
+    assert!(matches!(outcome, Ok(SendOutcome::Sent(_))), "{outcome:?}");
+    let bodies: Vec<_> = chat
+        .events()
+        .iter()
+        .map(|e| e.content["body"].clone())
+        .collect();
+    assert_eq!(bodies, [json!("second")]);
+}
+
+#[tokio::test]
+async fn a_failed_message_goes_out_first_when_retried() {
+    let chat = Chat::in_room("send-retry-order", false).await;
+    chat.app
+        .server
+        .state()
+        .failures
+        .push(("/send/m.room.message", forbidden()));
+    let mut updates = chat.session.send.subscribe();
+    let first = chat
+        .messages
+        .send_text(&target(), text("first"), None)
+        .await;
+    let Ok(first) = first else {
+        panic!("{first:?}");
+    };
+    let outcome = chat.session.send.outcome(&mut updates, &first).await;
+    assert!(matches!(outcome, Ok(SendOutcome::Failed(_))), "{outcome:?}");
+    let second = chat
+        .messages
+        .send_text(&target(), text("second"), None)
+        .await;
+    let Ok(second) = second else {
+        panic!("{second:?}");
+    };
+
+    let retried = chat.messages.retry(&first).await;
+    assert!(retried.is_ok(), "{retried:?}");
+    let outcome = chat.session.send.outcome(&mut updates, &second).await;
+
+    assert!(matches!(outcome, Ok(SendOutcome::Sent(_))), "{outcome:?}");
+    let bodies: Vec<_> = chat
+        .events()
+        .iter()
+        .map(|e| e.content["body"].clone())
+        .collect();
+    assert_eq!(bodies, [json!("first"), json!("second")]);
+}
+
+#[tokio::test]
+async fn an_edit_a_reaction_and_a_deletion_reach_their_event() {
+    let chat = Chat::in_room("send-actions", false).await;
+    let event_id = chat.sent("orignal").await;
+
+    let edited = chat
+        .messages
+        .edit_message(&target(), &event_id, text("original"))
+        .await;
+    assert!(edited.is_ok(), "{edited:?}");
+    let reacted = chat
+        .messages
+        .toggle_reaction(&target(), &event_id, "👍", None)
+        .await;
+    assert!(matches!(reacted, Ok(true)), "{reacted:?}");
+    let deleted = chat.messages.delete_message(&target(), &event_id).await;
+    assert!(deleted.is_ok(), "{deleted:?}");
+    let mut updates = chat.session.send.subscribe();
+    while chat.events().len() < 4 {
+        let updated = updates.recv().await;
+        assert!(updated.is_ok(), "{updated:?}");
+    }
+
+    let events = chat.events();
+    let of_type = |event_type: &str| {
+        let found = events
+            .iter()
+            .find(|e| e.event_type == event_type && e.event_id != event_id.as_str());
+        match found {
+            Some(event) => event.content.clone(),
+            None => panic!("no {event_type} in {events:?}"),
+        }
+    };
+    let edit = of_type("m.room.message");
+    assert_eq!(edit["m.relates_to"]["rel_type"], "m.replace");
+    assert_eq!(edit["m.relates_to"]["event_id"], event_id.as_str());
+    assert_eq!(edit["m.new_content"]["body"], "original");
+    let reaction = of_type("m.reaction");
+    assert_eq!(reaction["m.relates_to"]["event_id"], event_id.as_str());
+    assert_eq!(reaction["m.relates_to"]["key"], "👍");
+    assert_eq!(of_type("m.room.redaction")["redacts"], event_id.as_str());
+}
+
+#[tokio::test]
+async fn an_event_for_the_machine_goes_out_under_its_transaction_id() {
+    let chat = Chat::in_room("send-machine", true).await;
+    let _bob = chat.bob().await;
+    let content = RoomMessageEventContent::text_plain("verification");
+    let request = RoomMessageRequest {
+        room_id: room().to_owned(),
+        txn_id: TransactionId::new(),
+        content: Box::new(AnyMessageLikeEventContent::RoomMessage(content)),
+    };
+
+    let sent = chat.messages.send_room_message(&request).await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+    let events = chat.events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].txn_id, request.txn_id.as_str());
+    assert_eq!(events[0].event_type, "m.room.encrypted");
+}
+
+#[tokio::test]
+async fn a_message_the_last_run_left_goes_out_on_the_next() {
+    let chat = Chat::in_room("send-restart", false).await;
+    let Chat {
+        app,
+        session,
+        messages,
+    } = chat;
+    app.server
+        .state()
+        .failures
+        .push(("/send/m.room.message", forbidden()));
+    let mut updates = session.send.subscribe();
+    let txn_id = messages.send_text(&target(), text("again"), None).await;
+    let Ok(txn_id) = txn_id else {
+        panic!("{txn_id:?}");
+    };
+    let outcome = session.send.outcome(&mut updates, &txn_id).await;
+    assert!(matches!(outcome, Ok(SendOutcome::Failed(_))), "{outcome:?}");
+    drop((messages, session));
+
+    let (server, dir) = app.stop().await;
+    let echoes = {
+        let ender = crate::runtime::testing::SessionEnder::default();
+        let runtime = crate::runtime::MatrixRuntime::new(ender.callback());
+        let app = App::on(server, dir, Arc::new(runtime), ender).await;
+        let account = app.foreground();
+        let session = account.session();
+        let Some(session) = session else {
+            panic!("the account did not come back");
+        };
+        session.send.local_echoes(room()).await
+    };
+
+    let echoes = match echoes {
+        Ok(echoes) => echoes,
+        Err(error) => panic!("{error}"),
+    };
+    assert_eq!(echoes.len(), 1);
+    assert_eq!(echoes[0].transaction_id, txn_id);
+    assert_eq!(echoes[0].content["body"], "again");
+}
+
+#[tokio::test]
+async fn a_sent_row_goes_when_its_event_comes_back() {
+    let chat = Chat::in_room("send-settles", false).await;
+    let event_id = chat.sent("echo").await;
+    let echoes = chat.session.send.local_echoes(room()).await;
+    assert!(echoes.is_ok_and(|echoes| echoes.len() == 1));
+
+    let mut updates = chat.session.send.subscribe();
+    let echo = chat.event(&event_id).as_synced();
+    let update = json!({ "required_state": [], "timeline": [echo] });
+    chat.app.sync_rooms(json!({ ROOM: update })).await;
+    loop {
+        match updates.recv().await {
+            Ok(SendUpdate::Gone { .. }) => break,
+            Ok(_) => {}
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    let echoes = chat.session.send.local_echoes(room()).await;
+    assert!(echoes.is_ok_and(|echoes| echoes.is_empty()));
+}
+
+#[tokio::test]
+async fn a_report_goes_to_the_event() {
+    let chat = Chat::in_room("send-report", false).await;
+    let event_id = chat.sent("rude").await;
+
+    let reported = chat
+        .messages
+        .report_message(room(), &event_id, Some("spam".to_owned()))
+        .await;
+
+    assert!(reported.is_ok(), "{reported:?}");
+    let reports = chat.app.server.state().reports.clone();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].1["reason"], "spam");
+}
+
+#[tokio::test]
+async fn a_reply_says_what_it_answers() {
+    let chat = Chat::in_room("send-reply", false).await;
+    let question = chat.sent("question").await;
+
+    let reply = chat
+        .messages
+        .send_text_and_wait(&target(), text("answer"), Some(&question))
+        .await;
+
+    let Ok(SendOutcome::Sent(reply)) = reply else {
+        panic!("{reply:?}");
+    };
+    let content = chat.event(&reply).content;
+    assert_eq!(
+        content["m.relates_to"]["m.in_reply_to"]["event_id"],
+        question.as_str()
+    );
+}
+
+#[tokio::test]
+async fn a_message_in_a_thread_belongs_to_its_root() {
+    let chat = Chat::in_room("send-thread", false).await;
+    let root = chat.sent("root").await;
+    let thread = SendTarget {
+        room_id: room().to_owned(),
+        thread_root: Some(root.clone()),
+    };
+
+    let sent = chat
+        .messages
+        .send_text_and_wait(&thread, text("in the thread"), None)
+        .await;
+
+    let Ok(SendOutcome::Sent(event_id)) = sent else {
+        panic!("{sent:?}");
+    };
+    let content = chat.event(&event_id).content;
+    assert_eq!(content["m.relates_to"]["rel_type"], "m.thread");
+    assert_eq!(content["m.relates_to"]["event_id"], root.as_str());
+}
+
+/// Until a row settles the queue knows the clear content, and after that only
+/// the ciphertext sync stored is left to go by.
+#[tokio::test]
+async fn an_encrypted_message_sync_brought_back_can_still_be_edited() {
+    let chat = Chat::in_room("send-edit-synced", true).await;
+    let bob = chat.bob().await;
+    let event_id = chat.sent("orignal").await;
+    let mut updates = chat.session.send.subscribe();
+    let echo = chat.event(&event_id).as_synced();
+    let update = json!({ "required_state": [], "timeline": [echo] });
+    chat.app.sync_rooms(json!({ ROOM: update })).await;
+    loop {
+        match updates.recv().await {
+            Ok(SendUpdate::Gone { .. }) => break,
+            Ok(_) => {}
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    let edited = chat
+        .messages
+        .edit_message(&target(), &event_id, text("original"))
+        .await;
+
+    assert!(edited.is_ok(), "{edited:?}");
+    while chat.events().len() < 2 {
+        let updated = updates.recv().await;
+        assert!(updated.is_ok(), "{updated:?}");
+    }
+    let read = read_as(&bob, &chat.events()[1]).await;
+    assert_eq!(read["content"]["m.new_content"]["body"], "original");
+}
+
+#[tokio::test]
+async fn only_ones_own_messages_can_be_edited() {
+    let chat = Chat::in_room("send-edit-foreign", false).await;
+    let foreign = crate::runtime::testing::state_event("m.room.message", "", json!({}));
+    let foreign_id = foreign["event_id"].as_str().unwrap_or_default().to_owned();
+    let mut message = foreign;
+    message["sender"] = json!(BOB);
+    message["content"] = json!({ "msgtype": "m.text", "body": "bob's" });
+    if let Some(event) = message.as_object_mut() {
+        event.remove("state_key");
+    }
+    let update = json!({ "required_state": [], "timeline": [message] });
+    chat.app.sync_rooms(json!({ ROOM: update })).await;
+    let Ok(event_id) = EventId::parse(&foreign_id) else {
+        panic!("{foreign_id}");
+    };
+
+    let edited = chat
+        .messages
+        .edit_message(&target(), &event_id, text("mine now"))
+        .await;
+
+    assert!(edited.is_err());
+    assert!(chat.events().is_empty());
+}
+
+/// Waits for the server to have `count` events.
+async fn until_events(chat: &Chat, updates: &mut Receiver<SendUpdate>, count: usize) {
+    while chat.events().len() < count {
+        let updated = updates.recv().await;
+        assert!(updated.is_ok(), "{updated:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_poll_goes_out_and_takes_votes_and_its_end() {
+    let chat = Chat::in_room("send-poll", false).await;
+    let mut updates = chat.session.send.subscribe();
+    let draft = PollDraft {
+        question: "Tea?".to_owned(),
+        answers: vec!["Yes".to_owned(), "No".to_owned()],
+        hide_results_until_closed: false,
+        max_selections: 1,
+    };
+
+    let polled = chat.messages.send_poll(&target(), draft).await;
+    assert!(polled.is_ok(), "{polled:?}");
+    until_events(&chat, &mut updates, 1).await;
+    let poll = chat.events()[0].clone();
+    assert_eq!(poll.event_type, "org.matrix.msc3381.poll.start");
+    let Ok(poll_id) = EventId::parse(&poll.event_id) else {
+        panic!("{poll:?}");
+    };
+    let answers = poll.content["org.matrix.msc3381.poll.start"]["answers"].clone();
+    let first_answer = answers[0]["id"].as_str().unwrap_or_default().to_owned();
+
+    let voted = chat
+        .messages
+        .send_poll_vote(&target(), &poll_id, vec![first_answer.clone()])
+        .await;
+    assert!(voted.is_ok(), "{voted:?}");
+    let ended = chat.messages.end_poll(&target(), &poll_id).await;
+    assert!(ended.is_ok(), "{ended:?}");
+    until_events(&chat, &mut updates, 3).await;
+
+    let events = chat.events();
+    let of_type = |event_type: &str| events.iter().find(|e| e.event_type == event_type);
+    let vote = of_type("org.matrix.msc3381.poll.response").map(|e| e.content.clone());
+    let vote = vote.unwrap_or_default();
+    assert_eq!(vote["m.relates_to"]["event_id"], poll.event_id);
+    assert_eq!(
+        vote["org.matrix.msc3381.poll.response"]["answers"],
+        json!([first_answer])
+    );
+    let end = of_type("org.matrix.msc3381.poll.end").map(|e| e.content.clone());
+    assert_eq!(
+        end.unwrap_or_default()["m.relates_to"]["event_id"],
+        poll.event_id
+    );
+}
+
+#[tokio::test]
+async fn a_sticker_goes_out_with_what_the_pack_says() {
+    let chat = Chat::in_room("send-sticker", false).await;
+    let mut updates = chat.session.send.subscribe();
+    let image = ImagePackImageData {
+        shortcode: "wave".to_owned(),
+        url: "mxc://localhost/wave".to_owned(),
+        body: None,
+        width: Some(64),
+        height: None,
+        mime_type: Some("image/png".to_owned()),
+        size: None,
+        is_sticker: true,
+        is_emoticon: false,
+    };
+
+    let sent = chat.messages.send_sticker(&target(), &image, None).await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+    until_events(&chat, &mut updates, 1).await;
+    let event = chat.events()[0].clone();
+    assert_eq!(event.event_type, "m.sticker");
+    assert_eq!(event.content["body"], "wave");
+    assert_eq!(event.content["url"], "mxc://localhost/wave");
+    assert_eq!(event.content["info"]["mimetype"], "image/png");
+}
+
+#[tokio::test]
+async fn a_forward_is_a_new_message_that_pings_nobody() {
+    let chat = Chat::in_room("send-forward", false).await;
+    let mut updates = chat.session.send.subscribe();
+    let question = chat.sent("question").await;
+    let mentioning = OutgoingText {
+        mentions: vec![BOB.to_owned()],
+        ..text("answer for bob")
+    };
+    let reply = chat
+        .messages
+        .send_text_and_wait(&target(), mentioning, Some(&question))
+        .await;
+    let Ok(SendOutcome::Sent(reply)) = reply else {
+        panic!("{reply:?}");
+    };
+
+    let forwarded = chat
+        .messages
+        .forward_messages(
+            room(),
+            &[reply.to_string(), "$unknown".to_owned()],
+            &[ROOM.to_owned()],
+        )
+        .await;
+
+    let forwarded = match forwarded {
+        Ok(forwarded) => forwarded,
+        Err(error) => panic!("{error:?}"),
+    };
+    assert_eq!(forwarded.skipped_event_ids, ["$unknown"]);
+    assert_eq!(forwarded.targets[0].forwarded_count, 1);
+    until_events(&chat, &mut updates, 3).await;
+    let copy = chat.events()[2].content.clone();
+    assert_eq!(copy["body"], chat.event(&reply).content["body"]);
+    assert!(copy.get("m.relates_to").is_none(), "{copy}");
+    assert_eq!(copy["m.mentions"], json!({}));
+}

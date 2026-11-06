@@ -6,6 +6,7 @@ use crate::accounts::Account;
 use crate::crypto::{CryptoDriver, CryptoError, Holder};
 use crate::ops::DirectChatLocks;
 use crate::rooms::{RoomRules, RoomsModel};
+use crate::send::{NoUploader, SendQueue, draft_wording};
 use matrix_sdk_crypto::store::CryptoStoreError;
 use meteor_dto::{ErrorCode, HubError};
 use meteor_net::{Net, ProcessRole, SessionStore, StoredSession};
@@ -22,6 +23,7 @@ pub struct Session {
     pub rooms: Arc<RoomsModel>,
     pub sync: Arc<SyncControl>,
     pub direct_chats: DirectChatLocks,
+    pub send: Arc<SendQueue>,
 }
 
 impl Session {
@@ -36,6 +38,7 @@ impl Session {
             Err(error) => return Err(needs_sign_in_if_so(account, error).await),
         };
         let meta = stored.session.meta().clone();
+        let user_id = meta.user_id.clone();
         let crypto = CryptoDriver::open(
             &dir.store(),
             meta.user_id.clone(),
@@ -52,6 +55,7 @@ impl Session {
             crypto.close().await;
         }
         let (net, store, rooms) = opened?;
+        let send = SendQueue::new(store.clone(), rooms.clone(), user_id, Arc::new(NoUploader));
         Ok(Self {
             net,
             crypto,
@@ -59,6 +63,7 @@ impl Session {
             rooms,
             sync: Arc::default(),
             direct_chats: DirectChatLocks::default(),
+            send: Arc::new(send),
         })
     }
 
@@ -80,7 +85,7 @@ async fn open_rest(
 ) -> Result<(Net, Arc<Store>, Arc<RoomsModel>), HubError> {
     let store = Arc::new(open_state_store(&account.dir().native()).await?);
     let user_id = stored.session.meta().user_id.clone();
-    let rules = RoomRules::new(account.settings().hide_unknown_events(), no_draft_wording);
+    let rules = RoomRules::new(account.settings().hide_unknown_events(), draft_wording);
     let rooms = RoomsModel::open(store.clone(), user_id, Arc::new(rules))
         .await
         .map_err(store_failure)?;
@@ -92,11 +97,6 @@ async fn open_rest(
     )
     .map_err(|error| error.to_hub("Failed to restore the session"))?;
     Ok((net, store, Arc::new(rooms)))
-}
-
-/// The composer that gives drafts their wording isn't there yet.
-fn no_draft_wording(_draft: &[u8]) -> Option<String> {
-    None
 }
 
 /// What the file says, off the runtime's threads.

@@ -42,6 +42,31 @@ struct Device {
     changed_users: Vec<String>,
 }
 
+/// An event the server took into a room.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RoomEvent {
+    pub(crate) room_id: String,
+    pub(crate) event_id: String,
+    pub(crate) event_type: String,
+    pub(crate) sender: String,
+    pub(crate) txn_id: String,
+    pub(crate) content: Value,
+}
+
+impl RoomEvent {
+    /// As a sync brings it.
+    pub(crate) fn as_synced(&self) -> Value {
+        json!({
+            "type": self.event_type,
+            "sender": self.sender,
+            "event_id": self.event_id,
+            "origin_server_ts": 1,
+            "content": self.content,
+            "unsigned": { "transaction_id": self.txn_id },
+        })
+    }
+}
+
 /// What a sync request carried.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SyncSeen {
@@ -64,6 +89,9 @@ pub(crate) struct ServerState {
     pub(crate) requires_auth_for_signing_keys: bool,
     /// Answers for requests containing a text, taken one at a time.
     pub(crate) failures: Vec<(&'static str, Route)>,
+    /// Answers for requests containing a text in their line or body, for as
+    /// long as they stay here.
+    pub(crate) outages: Vec<(String, Route)>,
     /// Makes sync wait a moment when it has nothing, as a real server waits
     /// for news: a running account would ask without end otherwise.
     pub(crate) sync_waits: bool,
@@ -71,6 +99,14 @@ pub(crate) struct ServerState {
     pub(crate) room_responses: VecDeque<Value>,
     /// All members of a room, for those who ask.
     pub(crate) members: BTreeMap<String, Vec<Value>>,
+    /// Each event once, however often its transaction came in.
+    pub(crate) room_events: Vec<RoomEvent>,
+    /// The state of rooms by room, type and state key, for those who ask.
+    pub(crate) room_state: BTreeMap<(String, String, String), Value>,
+    /// How many of the next events go in with their answer lost on the way.
+    pub(crate) answers_lost: usize,
+    /// The bodies of the reports that came in, with the path they came to.
+    pub(crate) reports: Vec<(String, Value)>,
     /// The devices that logged in and out, in that order.
     pub(crate) logins: u32,
     pub(crate) logouts: Vec<String>,
@@ -79,8 +115,26 @@ pub(crate) struct ServerState {
     /// Every request but syncs: its request line and body.
     pub(crate) requests: Vec<(String, Value)>,
     pub(crate) rooms_created: u32,
+    /// The id the next created room gets instead of a counted one.
+    pub(crate) next_room_id: Option<String>,
     /// The account's global account data, by type.
     pub(crate) account_data: BTreeMap<String, Value>,
+}
+
+/// The segments of the path in a request line.
+fn path_segments(line: &str) -> Vec<&str> {
+    let path = line.split_whitespace().nth(1).unwrap_or_default();
+    let path = path.split('?').next().unwrap_or_default();
+    path.split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect()
+}
+
+fn decoded(segment: &str) -> String {
+    segment
+        .replace("%21", "!")
+        .replace("%24", "$")
+        .replace("%3A", ":")
 }
 
 fn identity_of(token: Option<&str>) -> Option<(String, String)> {
@@ -189,6 +243,14 @@ impl ServerState {
         {
             return self.failures.remove(index).1;
         }
+        let text = String::from_utf8_lossy(body);
+        let outage = self
+            .outages
+            .iter()
+            .find(|(needle, _)| line.contains(needle.as_str()) || text.contains(needle.as_str()));
+        if let Some((_, route)) = outage {
+            return route.clone();
+        }
         let body: Value = serde_json::from_slice(body).unwrap_or_default();
         if line.contains("/versions") {
             return Route::ok(json!({
@@ -225,12 +287,20 @@ impl ServerState {
         } else if line.contains("/members") {
             self.members_of(line)
         } else if line.contains("/createRoom") {
-            self.rooms_created += 1;
-            Route::ok(json!({ "room_id": format!("!created{}:localhost", self.rooms_created) }))
+            self.create_room(&body)
         } else if line.contains("/account_data/") {
             self.global_account_data(line, body)
         } else if line.starts_with("PUT") && line.contains("/state/") {
             Route::ok(json!({ "event_id": "$state" }))
+        } else if line.contains("/send/") || line.contains("/redact/") {
+            self.take_room_event(&identity.0, line, &body)
+        } else if line.contains("/report/") {
+            self.reports.push((line.to_owned(), body));
+            Route::ok(json!({}))
+        } else if line.contains("/event/") {
+            self.room_event(line)
+        } else if line.contains("/state/") {
+            self.state_of(line)
         } else {
             Route::with_status("404 Not Found", json!({ "errcode": "M_UNRECOGNIZED" }))
         }
@@ -288,6 +358,98 @@ impl ServerState {
             .map(|(_, members)| members.clone())
             .unwrap_or_default();
         Route::ok(json!({ "chunk": chunk }))
+    }
+
+    /// A transaction that came in before answers with the first event, and
+    /// what it carries this time goes nowhere, as the specification has it.
+    fn create_room(&mut self, body: &Value) -> Route {
+        self.rooms_created += 1;
+        let counted = format!("!created{}:localhost", self.rooms_created);
+        let room_id = self.next_room_id.take().unwrap_or(counted);
+        let initial_state = body["initial_state"].as_array().into_iter().flatten();
+        for event in initial_state {
+            let event_type = event["type"].as_str().unwrap_or_default().to_owned();
+            let state_key = event["state_key"].as_str().unwrap_or_default().to_owned();
+            self.room_state.insert(
+                (room_id.clone(), event_type, state_key),
+                event["content"].clone(),
+            );
+        }
+        Route::ok(json!({ "room_id": room_id }))
+    }
+
+    fn take_room_event(&mut self, sender: &str, line: &str, body: &Value) -> Route {
+        let segments = path_segments(line);
+        let (room_id, event_type, target, txn_id) = match segments.as_slice() {
+            [.., "rooms", room, "send", event_type, txn] => {
+                (decoded(room), decoded(event_type), None, decoded(txn))
+            }
+            [.., "rooms", room, "redact", target, txn] => (
+                decoded(room),
+                "m.room.redaction".to_owned(),
+                Some(decoded(target)),
+                decoded(txn),
+            ),
+            _ => return Route::with_status("400 Bad Request", json!({})),
+        };
+        let known = self
+            .room_events
+            .iter()
+            .find(|event| event.sender == sender && event.txn_id == txn_id);
+        if let Some(known) = known {
+            return Route::ok(json!({ "event_id": known.event_id }));
+        }
+        let mut content = body.clone();
+        if let Some(target) = target {
+            content["redacts"] = json!(target);
+        }
+        let event_id = format!("$sent{}", self.room_events.len());
+        self.room_events.push(RoomEvent {
+            room_id,
+            event_id: event_id.clone(),
+            event_type,
+            sender: sender.to_owned(),
+            txn_id,
+            content,
+        });
+        if self.answers_lost > 0 {
+            self.answers_lost -= 1;
+            return Route::with_status("502 Bad Gateway", json!({}));
+        }
+        Route::ok(json!({ "event_id": event_id }))
+    }
+
+    fn room_event(&self, line: &str) -> Route {
+        let segments = path_segments(line);
+        let event = segments.last().map(|event_id| decoded(event_id));
+        let found = self
+            .room_events
+            .iter()
+            .find(|known| Some(&known.event_id) == event.as_ref());
+        match found {
+            Some(event) => Route::ok(event.as_synced()),
+            None => Route::with_status("404 Not Found", json!({ "errcode": "M_NOT_FOUND" })),
+        }
+    }
+
+    fn state_of(&self, line: &str) -> Route {
+        let segments = path_segments(line);
+        let key = match segments.as_slice() {
+            [.., "rooms", room, "state", event_type] => {
+                (decoded(room), decoded(event_type), String::new())
+            }
+            [.., "rooms", room, "state", event_type, state_key] => {
+                (decoded(room), decoded(event_type), decoded(state_key))
+            }
+            _ => return Route::with_status("400 Bad Request", json!({})),
+        };
+        match self.room_state.get(&key) {
+            Some(content) => Route::ok(content.clone()),
+            None => Route::with_status(
+                "404 Not Found",
+                json!({ "errcode": "M_NOT_FOUND", "error": "no such state" }),
+            ),
+        }
     }
 
     fn upload_keys(&mut self, identity: &(String, String), body: &Value) -> Route {

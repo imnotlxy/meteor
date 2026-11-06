@@ -44,6 +44,11 @@ pub enum StoreError {
 }
 
 impl StoreError {
+    /// For a value only its owner knows how to read.
+    pub fn undecodable(error: impl std::error::Error + Send + Sync + 'static) -> Self {
+        Self::Decode(rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+    }
+
     /// Corruption is permanent, while a busy or full database may recover.
     pub fn is_corrupt(&self) -> bool {
         matches!(self, Self::Corrupt(_))

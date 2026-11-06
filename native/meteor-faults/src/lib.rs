@@ -21,6 +21,13 @@ pub use armed::passing;
 /// here at compile time, so this list can't fall behind the code, and a crash
 /// test that doesn't reach a listed point finds a hole in its workload.
 pub const POINTS: &[&str] = &[
+    "send.enqueue.after",
+    "send.key_share.after",
+    "send.put.before",
+    "send.put.after",
+    "send.sent.before",
+    "send.sent.after",
+    "send.discard.after",
     "store.commit.before",
     "store.commit.after",
     "store.migrate.commit.before",

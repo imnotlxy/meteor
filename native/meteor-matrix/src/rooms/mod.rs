@@ -35,12 +35,14 @@ pub use backfill::{
     BackfillError, HistoryPage, HistoryUnavailable, RoomHistory, backfill_previews,
 };
 pub use created::{CreatedRoom, DirectChat};
+pub(crate) use event_log::effective_raw;
 pub use left_elsewhere::{
     CheckOutcome, INVITE_CHECK_LIST, InvitePage, InvitesUnknown, JoinedRoomsUnknown,
     LeftElsewhereChecks, RoomCountWatch, ServerRooms, invite_check_body, mark_rooms_left_elsewhere,
 };
 pub use marks::{MarkRequests, MarkWrite, UnreadMarkWrites, mark_requests, unstable_mark_is_set};
 pub use rules::{DraftWording, RoomRules};
+pub(crate) use state::power_levels;
 pub use unread::{UnreadState, unread_mentions};
 
 use account::AccountView;

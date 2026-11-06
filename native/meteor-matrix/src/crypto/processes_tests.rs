@@ -3,7 +3,7 @@
 //! wrote to disk, which threads sharing a machine could not show.
 
 use super::{
-    CryptoDriver, Holder, pause,
+    CryptoDriver, CryptoError, Holder, pause,
     test_server::{ALICE, BOB, TestDevice, TestServer},
 };
 use crate::testing::scratch_dir;
@@ -11,20 +11,25 @@ use matrix_sdk_crypto::{
     DecryptionSettings, EncryptionSettings, EncryptionSyncChanges, TrustRequirement,
     vodozemac::{megolm::MegolmMessage, olm::Account},
 };
-use meteor_net::RefreshLock;
+use meteor_net::{RefreshLock, testing::Route};
 use ruma::{
-    api::client::sync::sync_events::DeviceLists, events::AnyToDeviceEvent,
-    events::room::message::RoomMessageEventContent, owned_device_id, owned_user_id, room_id,
+    api::client::sync::sync_events::DeviceLists,
+    events::room::message::RoomMessageEventContent,
+    events::{AnyMessageLikeEventContent, AnyToDeviceEvent},
+    owned_device_id, owned_user_id, room_id,
     serde::Raw,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     env, fs,
     io::{BufRead, BufReader, Write},
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
-    sync::mpsc::{self, Receiver},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver},
+    },
     thread,
     time::Duration,
 };
@@ -430,4 +435,43 @@ fn a_token_refresh_keeps_other_processes_waiting() {
 
     assert_eq!(main.ask("end refresh"), OK);
     assert_eq!(push.ask("try refresh"), HELD);
+}
+
+/// A key that can't get out for a while must not keep a notification from
+/// reading what arrived meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rate_limited_key_share_leaves_the_store_to_other_processes() {
+    let dir = scratch_dir("two-processes-limited-share");
+    let server = TestServer::start().await;
+    let bob = TestDevice::new(&server, BOB, "BOB").await;
+    must(bob.outgoing.send_pending().await);
+    let main = Arc::new(TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::MainApp).await);
+    must(main.outgoing.send_pending().await);
+    let mut push = StoreProcess::start(&dir, "push");
+    let limited = Route::with_status(
+        "429 Too Many Requests",
+        json!({ "errcode": "M_LIMIT_EXCEEDED", "error": "slow", "retry_after_ms": 60_000 }),
+    );
+    server.state().failures.push(("/sendToDevice/", limited));
+
+    let sharing = main.clone();
+    let share = tokio::spawn(async move {
+        let users = [ALICE, BOB].into_iter().map(|user| must(user.try_into()));
+        let content = must(Raw::new(&AnyMessageLikeEventContent::RoomMessage(
+            RoomMessageEventContent::text_plain("limited"),
+        )));
+        let room = room_id!("!room:localhost");
+        let settings = EncryptionSettings::default();
+        let outgoing = &sharing.outgoing;
+        let users = users.collect();
+        let shared = outgoing.encrypt_for(room, &users, settings, "m.room.message", &content);
+        shared.await.map(|_| ())
+    });
+    while server.requests.count("/sendToDevice/") == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    assert_eq!(push.ask("try hold"), HELD);
+    assert_eq!(push.ask("release"), OK);
+    assert!(matches!(must(share.await), Err(CryptoError::Net(_))));
 }

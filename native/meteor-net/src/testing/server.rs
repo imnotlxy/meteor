@@ -24,6 +24,8 @@ pub struct Route {
     /// Keeps this one answer back, for what [`Requests::hold`] can't tell
     /// from the request line.
     pub held: Option<HeldAnswers>,
+    /// Closes the connection instead of answering.
+    pub hangs_up: bool,
 }
 
 impl Route {
@@ -40,6 +42,15 @@ impl Route {
             headers: Vec::new(),
             delay: Duration::ZERO,
             held: None,
+            hangs_up: false,
+        }
+    }
+
+    /// No answer at all, as when the connection breaks.
+    pub fn hang_up() -> Self {
+        Self {
+            hangs_up: true,
+            ..Self::with_status("500 Internal Server Error", Value::Null)
         }
     }
 
@@ -253,6 +264,9 @@ pub async fn scripted_server(
                         return;
                     }
                     tokio::time::sleep(route.delay).await;
+                    if route.hangs_up {
+                        return;
+                    }
                     let headers: String = route
                         .headers
                         .iter()

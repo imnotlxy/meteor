@@ -48,7 +48,7 @@ macro_rules! stored_enum {
         }
     ) => {
         $(#[$attributes])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum $name {
             $($(#[$variant_attributes])* $variant = $code,)+
         }

@@ -18,7 +18,7 @@ use ruma::api::{
     path_builder::{PathBuilder, SinglePath, VersionHistory},
 };
 use std::{borrow::Cow, sync::Arc, time::Duration};
-use tokio::sync::{Mutex, broadcast};
+use tokio::sync::{Mutex, broadcast, watch};
 use url::Url;
 
 /// The default for a request without a timeout of its own.
@@ -102,6 +102,8 @@ struct Inner {
     /// Async so that requests starting together ask the server once.
     versions: Mutex<Option<Arc<SupportedVersions>>>,
     session: Option<Arc<ActiveSession>>,
+    /// Moves on with every answer of the server, whatever it says.
+    answers: watch::Sender<u64>,
 }
 
 impl Net {
@@ -134,6 +136,7 @@ impl Net {
                 homeserver,
                 versions: Mutex::new(None),
                 session,
+                answers: watch::Sender::new(0),
             }),
         })
     }
@@ -162,6 +165,10 @@ impl Net {
     }
 
     /// The token in use, which is the newest one that reached the disk.
+    pub fn subscribe_to_answers(&self) -> watch::Receiver<u64> {
+        self.inner.answers.subscribe()
+    }
+
     pub fn access_token(&self) -> Option<String> {
         Some(self.tokens()?.access_token)
     }
@@ -365,6 +372,7 @@ impl Net {
             Method::GET | Method::HEAD => self.inner.http.execute(request).await?,
             _ => self.execute_undirected(request).await?,
         };
+        self.inner.answers.send_modify(|count| *count += 1);
 
         let mut answer = http::Response::builder()
             .status(response.status())

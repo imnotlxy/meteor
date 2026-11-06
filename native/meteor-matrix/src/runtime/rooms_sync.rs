@@ -217,11 +217,15 @@ async fn store_batch(
     members::follow_batch(session, &batch)
         .await
         .map_err(|error| error.to_string())?;
-    session
+    let outcome = session
         .rooms
-        .apply(batch, received_at)
+        .apply(batch.clone(), received_at)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    if let Err(error) = session.send.settle(&batch).await {
+        eprintln!("meteor: taking sent rows off the queue failed: {error}");
+    }
+    Ok(outcome)
 }
 
 fn after_commit(

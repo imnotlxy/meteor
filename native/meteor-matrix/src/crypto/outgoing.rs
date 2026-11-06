@@ -4,20 +4,29 @@
 //! the machine, which offers it again: [`CryptoDriver::wake_outgoing`] comes
 //! with every sync round, so being back online is what gets it out.
 
-use super::driver::{CryptoDriver, CryptoError};
-use futures_util::future::BoxFuture;
-use matrix_sdk_crypto::types::requests::{AnyOutgoingRequest, OutgoingRequest, RoomMessageRequest};
+use super::driver::{CryptoDriver, CryptoError, CryptoGuard};
+use futures_util::{StreamExt, TryStreamExt, future::BoxFuture, stream};
+use matrix_sdk_crypto::{
+    EncryptionSettings,
+    types::{
+        events::room::encrypted::RoomEncryptedEventContent as SdkEncryptedContent,
+        requests::{AnyOutgoingRequest, OutgoingRequest, RoomMessageRequest, ToDeviceRequest},
+    },
+};
+use meteor_faults::crash_point;
 use meteor_net::{Net, SendOptions};
 use ruma::{
-    OwnedDeviceId, OwnedTransactionId, OwnedUserId, TransactionId, UserId,
+    OwnedDeviceId, OwnedTransactionId, OwnedUserId, RoomId, TransactionId, UserId,
     api::client::{
         keys::{claim_keys, get_keys},
         message::send_message_event,
         to_device::send_event_to_device,
     },
+    events::AnyMessageLikeEventContent,
+    serde::Raw,
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     iter, panic,
     sync::Arc,
 };
@@ -233,6 +242,95 @@ impl OutgoingRequests {
         Ok(())
     }
 
+    /// Asks the server for the devices of those of `users` the machine knows
+    /// nothing certain about, however they came up: a server need not tell of
+    /// keys uploaded before it had a room in common with us, and sending has
+    /// to know of every device all the same.
+    async fn query_unknown_devices(
+        &self,
+        users: &BTreeSet<OwnedUserId>,
+    ) -> Result<(), CryptoError> {
+        let guard = self.driver.guard().await?;
+        guard
+            .update_tracked_users(users.iter().map(AsRef::as_ref))
+            .await?;
+        let tracked = guard.store().load_tracked_users().await?;
+        let stale = tracked
+            .iter()
+            .filter(|tracked| tracked.dirty && users.contains(&tracked.user_id))
+            .map(|tracked| tracked.user_id.as_ref());
+        let (id, request) = guard.query_keys_for_users(stale);
+        drop(guard);
+        if !request.device_keys.is_empty() {
+            let host = Some(&*self.host);
+            query_keys(&self.driver, &self.net, &id, request.device_keys, host).await?;
+        }
+        Ok(())
+    }
+
+    async fn deliver_room_key(
+        &self,
+        guard: &CryptoGuard,
+        requests: Vec<Arc<ToDeviceRequest>>,
+    ) -> Result<(), CryptoError> {
+        stream::iter(requests)
+            .map(|request| async move {
+                let response = self.send_to_device(&request, SendOptions::default());
+                guard
+                    .mark_request_as_sent(&request.txn_id, &response.await?)
+                    .await?;
+                Ok::<_, CryptoError>(())
+            })
+            .buffer_unordered(MAX_CONCURRENT_REQUESTS)
+            .try_collect()
+            .await
+    }
+
+    /// Encrypts an event for the devices of `users`, which get the room's key
+    /// first if they miss it. Who may read a message is settled here, so
+    /// `users` has to be everyone: the caller has to hold off other events of
+    /// the room, and has to know all its members.
+    ///
+    /// The lease stays with this across the sending of the key, unlike for
+    /// other requests: what the machine knows of a key being shared doesn't
+    /// outlive it, and a rebuilt machine would take the key to have reached
+    /// nobody and leave the recipients with what they can't read. So that it
+    /// is only for one try: whatever fails gives up the key and the lease, and
+    /// it is on the caller to wait and call this again, with other processes
+    /// free to use the store meanwhile.
+    pub async fn encrypt_for(
+        &self,
+        room_id: &RoomId,
+        users: &BTreeSet<OwnedUserId>,
+        settings: EncryptionSettings,
+        event_type: &str,
+        content: &Raw<AnyMessageLikeEventContent>,
+    ) -> Result<Raw<SdkEncryptedContent>, CryptoError> {
+        self.query_unknown_devices(users).await?;
+        self.establish_sessions(users.iter().map(AsRef::as_ref))
+            .await?;
+        let guard = self.driver.guard().await?;
+        let shared = guard
+            .share_room_key(room_id, users.iter().map(AsRef::as_ref), settings)
+            .await;
+        crash_point!("send.key_share.after");
+        let delivered = match shared {
+            Ok(requests) => self.deliver_room_key(&guard, requests).await,
+            Err(error) => Err(error.into()),
+        };
+        if let Err(error) = delivered {
+            // A key that reached some of them is no key to go on with: what
+            // comes of the next attempt has to reach all.
+            guard.discard_room_key(room_id).await?;
+            return Err(error);
+        }
+        let encrypted = guard
+            .encrypt_room_event_raw(room_id, event_type, content)
+            .await
+            .map_err(|error| CryptoError::Encrypting(Box::new(error)))?;
+        Ok(encrypted.content)
+    }
+
     async fn claim(
         &self,
         _claiming: OwnedMutexGuard<()>,
@@ -246,6 +344,19 @@ impl OutgoingRequests {
         let guard = self.driver.guard().await?;
         guard.mark_request_as_sent(&id, &response).await?;
         Ok(())
+    }
+
+    async fn send_to_device(
+        &self,
+        request: &ToDeviceRequest,
+        options: SendOptions,
+    ) -> Result<send_event_to_device::v3::Response, CryptoError> {
+        let to_device = send_event_to_device::v3::Request::new_raw(
+            request.event_type.clone(),
+            request.txn_id.clone(),
+            request.messages.clone(),
+        );
+        Ok(self.net.send_with(to_device, options).await?)
     }
 
     pub(super) async fn send(&self, outgoing: OutgoingRequest) -> Result<(), CryptoError> {
@@ -264,12 +375,7 @@ impl OutgoingRequests {
             }
             AnyOutgoingRequest::KeysClaim(_) => {}
             AnyOutgoingRequest::ToDeviceRequest(request) => {
-                let to_device = send_event_to_device::v3::Request::new_raw(
-                    request.event_type.clone(),
-                    request.txn_id.clone(),
-                    request.messages.clone(),
-                );
-                let response = self.net.send_with(to_device, persistent).await?;
+                let response = self.send_to_device(request, persistent).await?;
                 let guard = self.driver.guard().await?;
                 guard.mark_request_as_sent(id, &response).await?;
             }

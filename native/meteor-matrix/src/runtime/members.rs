@@ -89,6 +89,9 @@ fn members_of<T>(required_state: &[Raw<T>], timeline: &[Raw<impl Sized>]) -> Roo
             continue;
         };
         if let (Ok(user_id), Some(membership)) = (UserId::parse(&state_key), membership_in(raw)) {
+            if is_active(Some(&membership)) {
+                members.changed.insert(user_id.clone());
+            }
             members.transitions.push((user_id, membership));
         }
     }

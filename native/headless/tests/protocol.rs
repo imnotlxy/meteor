@@ -716,14 +716,6 @@ mod stub {
     }
 
     #[test]
-    fn send_message_is_not_ported() {
-        is_not_ported(
-            "send_message",
-            json!({ "roomId": "!r:s", "body": "hello", "mentions": [] }),
-        );
-    }
-
-    #[test]
     fn fetch_notification_is_not_ported() {
         is_not_ported(
             "fetch_notification",
@@ -931,6 +923,33 @@ mod integration {
                     && summary["lastMessage"].is_object()
             })
         });
+    }
+
+    /// Not starting sync is what keeps the message ahead of the room's state.
+    #[test]
+    #[ignore = "needs a build that signs in, see \"Testing\" in PROTOCOL.md"]
+    fn a_message_ahead_of_the_first_sync_of_a_created_room_is_encrypted() {
+        let mut alice = sign_in_without_sync("send-early-a", 0, "EARLYA");
+        let bob = sign_in("send-early-b", 1, "EARLYB");
+        let created = alice.client.ok(
+            "create_room",
+            json!({
+                "name": "Early",
+                "inviteUserIds": [bob.user_id],
+                "joinRule": "invite",
+                "publishInDirectory": false,
+                "isEncrypted": true,
+            }),
+        );
+        let room = room_id_in(&created);
+
+        let event_id = send_text(&mut alice.client, &room, "ahead of sync");
+
+        let token = access_token(&mut alice.client);
+        let path = format!("/_matrix/client/v3/rooms/{room}/event/{event_id}");
+        let event = http("GET", &path, &token, "");
+        assert_eq!(event["type"], "m.room.encrypted", "{event}");
+        assert!(!event.to_string().contains("ahead of sync"), "{event}");
     }
 
     #[test]

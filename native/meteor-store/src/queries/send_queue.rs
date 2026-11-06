@@ -39,6 +39,8 @@ stored_enum! {
         Event = 0,
         /// The URI of the media the parent uploaded.
         Upload = 1,
+        /// Nothing of the parent, only that it is through.
+        After = 2,
     }
 }
 
@@ -243,6 +245,17 @@ impl DurableTx<'_> {
                 "INSERT OR REPLACE INTO send_dependencies(parent, child, kind) VALUES (?1, ?2, ?3)",
             )?
             .execute(params![parent.as_str(), child.as_str(), kind])?;
+        Ok(())
+    }
+
+    pub fn remove_send_dependency(
+        &mut self,
+        parent: &TransactionId,
+        child: &TransactionId,
+    ) -> Result<(), StoreError> {
+        self.connection
+            .prepare_cached("DELETE FROM send_dependencies WHERE parent = ?1 AND child = ?2")?
+            .execute([parent.as_str(), child.as_str()])?;
         Ok(())
     }
 

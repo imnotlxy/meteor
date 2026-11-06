@@ -76,13 +76,13 @@ impl SendOptions {
 
 /// The retries of one request.
 #[derive(Debug)]
-pub(crate) struct RetryState {
+pub struct RetryState {
     policy: Retry,
     backoff: Duration,
 }
 
 impl RetryState {
-    pub(crate) fn new(policy: Retry) -> Self {
+    pub fn new(policy: Retry) -> Self {
         Self {
             policy,
             backoff: FIRST_BACKOFF,
@@ -91,7 +91,7 @@ impl RetryState {
 
     /// How long to wait before sending the request again, or `None` to give
     /// up with `error`.
-    pub(crate) fn delay_after(&mut self, error: &NetError) -> Option<Duration> {
+    pub fn delay_after(&mut self, error: &NetError) -> Option<Duration> {
         let waits = match self.policy {
             Retry::Once => false,
             Retry::UntilCancelled => is_waited_out(error),
@@ -103,6 +103,14 @@ impl RetryState {
         let delay = error.retry_after().unwrap_or(self.backoff);
         self.backoff = (self.backoff * 2).min(LONGEST_BACKOFF);
         Some(delay)
+    }
+}
+
+impl NetError {
+    /// Whether the server said to slow down, which goes for more than this
+    /// one request.
+    pub fn is_rate_limit(&self) -> bool {
+        is_rate_limit(self)
     }
 }
 

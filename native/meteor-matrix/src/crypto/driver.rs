@@ -84,6 +84,11 @@ pub enum CryptoError {
     /// The server turned down signatures, by user and signed key.
     #[error("the server turned down signatures: {0:?}")]
     SignaturesRefused(BTreeMap<OwnedUserId, BTreeMap<String, Failure>>),
+    #[error(transparent)]
+    Encrypting(Box<matrix_sdk_crypto::MegolmError>),
+    /// A room message of the machine didn't get through. It offers it again.
+    #[error("a room message of a verification was not sent")]
+    RoomMessageNotSent,
     /// A verification message has no way out in this process.
     #[error("this process can not send room messages")]
     NoRoomMessages,

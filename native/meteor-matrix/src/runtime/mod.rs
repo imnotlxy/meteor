@@ -21,6 +21,7 @@ pub(crate) use members::{MembersError, reload_members};
 pub use room_list::encoded_room_list;
 pub use session::Session;
 pub use supervision::SyncControl;
+pub(crate) use supervision::probe_backoff;
 
 use crate::accounts::{Account, AccountRuntime};
 use futures_util::future::BoxFuture;

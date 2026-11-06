@@ -32,5 +32,6 @@ zeroize = "1"
 meteor-faults = { path = "../meteor-faults", features = ["crash-points"] }
 meteor-net = { path = "../meteor-net", features = ["testing"] }
 meteor-store = { path = "../meteor-store", features = ["query-stats"] }
+rusqlite = { workspace = true }
 tempfile = "3.27.0"
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "test-util"] }
