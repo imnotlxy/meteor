@@ -31,6 +31,9 @@ pub(crate) struct AccountView {
     pub(crate) ruleset: Ruleset,
     pub(crate) ignored: BTreeSet<OwnedUserId>,
     direct_targets: BTreeMap<OwnedRoomId, BTreeSet<OwnedUserId>>,
+    /// Rooms `m.direct` also lists under something else than a user, such as
+    /// the address of an email invite.
+    shared_beyond_users: BTreeSet<OwnedRoomId>,
 }
 
 impl AccountView {
@@ -51,8 +54,10 @@ impl AccountView {
         let direct = tx
             .account_data(&GlobalAccountDataEventType::Direct)?
             .and_then(|raw| content_of::<_, DirectEventContent>(&raw));
+        let mut shared_beyond_users = BTreeSet::new();
         for (target, rooms) in direct.into_iter().flat_map(|content| content.0) {
             let Some(user) = target.into_user_id() else {
+                shared_beyond_users.extend(rooms);
                 continue;
             };
             for room in rooms {
@@ -64,7 +69,16 @@ impl AccountView {
             ruleset,
             ignored,
             direct_targets,
+            shared_beyond_users,
         })
+    }
+
+    /// Whether `m.direct` has the room as a chat with `user_id` and nobody else.
+    pub(crate) fn is_direct_with_only(&self, room_id: &RoomId, user_id: &UserId) -> bool {
+        !self.shared_beyond_users.contains(room_id)
+            && self
+                .direct_targets(room_id)
+                .is_some_and(|targets| targets.len() == 1 && targets.contains(user_id))
     }
 
     pub(crate) fn direct_targets(&self, room_id: &RoomId) -> Option<&BTreeSet<OwnedUserId>> {

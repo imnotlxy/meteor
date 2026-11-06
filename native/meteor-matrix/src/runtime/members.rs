@@ -19,7 +19,7 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, thiserror::Error)]
-pub(super) enum MembersError {
+pub(crate) enum MembersError {
     #[error(transparent)]
     Crypto(#[from] CryptoError),
     #[error(transparent)]
@@ -207,13 +207,13 @@ async fn active_members(
 /// Fetches all members of a room. What sync brings is never all of them, so
 /// this is also how anyone who joined and left unseen comes up. Reloading says
 /// nothing by itself: the room key stays unless who gets it changed.
-pub(super) async fn reload_members(
+pub(crate) async fn reload_members(
     session: &Session,
     room_id: &RoomId,
+    options: SendOptions,
 ) -> Result<(), MembersError> {
     let asked = session.rooms.members_asked(room_id).await?;
     let request = get_member_events::v3::Request::new(room_id.to_owned());
-    let options = SendOptions::until_cancelled();
     let response = session.net.send_with(request, options).await?;
     let changed = session
         .rooms

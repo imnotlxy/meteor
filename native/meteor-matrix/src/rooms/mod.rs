@@ -13,6 +13,7 @@
 mod account;
 mod apply;
 mod backfill;
+mod created;
 mod event_log;
 mod left_elsewhere;
 mod list;
@@ -33,6 +34,7 @@ pub use apply::{AllMembers, ApplyContext, ApplyOutcome, MembersAsked, apply_batc
 pub use backfill::{
     BackfillError, HistoryPage, HistoryUnavailable, RoomHistory, backfill_previews,
 };
+pub use created::{CreatedRoom, DirectChat};
 pub use left_elsewhere::{
     CheckOutcome, INVITE_CHECK_LIST, InvitePage, InvitesUnknown, JoinedRoomsUnknown,
     LeftElsewhereChecks, RoomCountWatch, ServerRooms, invite_check_body, mark_rooms_left_elsewhere,

@@ -24,6 +24,10 @@ pub enum Retry {
     /// lives, as the server asks or else with a backoff. A dropped connection
     /// goes to the caller, so being offline doesn't loop.
     UntilCancelled,
+    /// Only rate limits are waited out, for as long as the future lives: they
+    /// alone say that the server did nothing, so this is for what must not
+    /// happen twice, and for what a person is waiting on.
+    RateLimits,
 }
 
 /// What sets one request apart from the usual ones.
@@ -42,6 +46,15 @@ impl SendOptions {
     pub fn until_cancelled() -> Self {
         Self {
             retry: Retry::UntilCancelled,
+            ..Self::default()
+        }
+    }
+
+    /// For a request whose answer someone is waiting for. The owner ends it
+    /// by dropping the future.
+    pub fn waiting_out_rate_limits() -> Self {
+        Self {
+            retry: Retry::RateLimits,
             ..Self::default()
         }
     }
@@ -79,7 +92,12 @@ impl RetryState {
     /// How long to wait before sending the request again, or `None` to give
     /// up with `error`.
     pub(crate) fn delay_after(&mut self, error: &NetError) -> Option<Duration> {
-        if self.policy == Retry::Once || !is_waited_out(error) {
+        let waits = match self.policy {
+            Retry::Once => false,
+            Retry::UntilCancelled => is_waited_out(error),
+            Retry::RateLimits => is_rate_limit(error),
+        };
+        if !waits {
             return None;
         }
         let delay = error.retry_after().unwrap_or(self.backoff);
@@ -97,6 +115,15 @@ fn is_waited_out(error: &NetError) -> bool {
             _ => is_passing_status(api.status_code),
         },
         NetError::Refresh(RefreshError::Failed(failure)) => is_waited_out(failure),
+        _ => false,
+    }
+}
+
+fn is_rate_limit(error: &NetError) -> bool {
+    match error {
+        NetError::Throttled(throttled) => throttled.status == StatusCode::TOO_MANY_REQUESTS,
+        NetError::Api(api) => matches!(api.error_kind(), Some(ErrorKind::LimitExceeded(_))),
+        NetError::Refresh(RefreshError::Failed(failure)) => is_rate_limit(failure),
         _ => false,
     }
 }

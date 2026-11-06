@@ -840,6 +840,180 @@ mod integration {
         assert_eq!(error_code(&response), "incorrectPassword");
     }
 
+    fn state_of(token: &str, room: &str, event_type: &str, state_key: &str) -> Value {
+        let path = format!("/_matrix/client/v3/rooms/{room}/state/{event_type}/{state_key}");
+        http("GET", &path, token, "")
+    }
+
+    fn room_id_in(created: &Value) -> String {
+        let room = created.as_str().or(created["roomId"].as_str());
+        match room {
+            Some(room) => room.to_owned(),
+            None => panic!("no room in {created}"),
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a build that signs in, see \"Testing\" in PROTOCOL.md"]
+    fn a_created_room_is_on_the_server_as_described_and_listed_at_once() {
+        let mut alice = sign_in("create-a", 0, "CREATOR");
+        let bob = sign_in("create-b", 1, "INVITEE");
+        let alias = unique("created-room");
+
+        let created = alice.client.ok(
+            "create_room",
+            json!({
+                "name": " Described ",
+                "topic": "On the server",
+                "roomAliasName": alias,
+                "inviteUserIds": [bob.user_id],
+                "joinRule": "invite",
+                "publishInDirectory": false,
+                "isEncrypted": true,
+            }),
+        );
+        let room = room_id_in(&created);
+
+        assert_eq!(created["addedToSpace"], true);
+        assert!(is_listed(&mut alice.client, &room));
+        let token = access_token(&mut alice.client);
+        let name = state_of(&token, &room, "m.room.name", "");
+        assert_eq!(name["name"], "Described");
+        let topic = state_of(&token, &room, "m.room.topic", "");
+        assert_eq!(topic["topic"], "On the server");
+        let encryption = state_of(&token, &room, "m.room.encryption", "");
+        assert_eq!(encryption["algorithm"], "m.megolm.v1.aes-sha2");
+        let join_rules = state_of(&token, &room, "m.room.join_rules", "");
+        assert_eq!(join_rules["join_rule"], "invite");
+        let invitee = state_of(&token, &room, "m.room.member", &bob.user_id);
+        assert_eq!(invitee["membership"], "invite");
+    }
+
+    #[test]
+    #[ignore = "needs a build that signs in, see \"Testing\" in PROTOCOL.md"]
+    fn the_invitee_of_a_created_room_hears_of_it() {
+        let mut alice = sign_in("invited-a", 0, "INVITER");
+        let mut bob = sign_in("invited-b", 1, "INVITED");
+
+        let created = alice.client.ok(
+            "create_room",
+            json!({
+                "name": "Come in",
+                "inviteUserIds": [bob.user_id],
+                "joinRule": "invite",
+                "publishInDirectory": false,
+                "isEncrypted": false,
+            }),
+        );
+        let room = room_id_in(&created);
+
+        bob.client.event("room_list", |event| {
+            event["data"].to_string().contains(&room)
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a build that signs in, see \"Testing\" in PROTOCOL.md"]
+    fn sync_takes_a_created_room_over_from_the_row_the_command_left() {
+        let mut alice = sign_in("create-sync", 0, "SYNCCREATOR");
+
+        let room = create_room(&mut alice.client, true);
+
+        alice.client.event("room_list", |event| {
+            let rooms = event["data"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            rooms.iter().any(|summary| {
+                summary["id"] == json!(room)
+                    && summary["isEncrypted"] == true
+                    && summary["name"] == "Protocol test"
+                    && summary["lastMessage"].is_object()
+            })
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a build that signs in, see \"Testing\" in PROTOCOL.md"]
+    fn a_taken_alias_has_its_own_error() {
+        let mut alice = sign_in("alias-taken", 0, "ALIASOWNER");
+        let args = json!({
+            "name": "Taken",
+            "roomAliasName": unique("taken-alias"),
+            "inviteUserIds": [],
+            "joinRule": "public",
+            "publishInDirectory": false,
+            "isEncrypted": false,
+        });
+        alice.client.ok("create_room", args.clone());
+
+        let second = alice.client.send("create_room", None, args);
+
+        assert_eq!(error_code(&second), "addressInUse");
+    }
+
+    #[test]
+    #[ignore = "needs a build that signs in, see \"Testing\" in PROTOCOL.md"]
+    fn a_direct_chat_is_marked_on_the_server_and_found_again() {
+        let mut alice = sign_in("direct-a", 0, "DIRECTA");
+        let bob = sign_in("direct-b", 1, "DIRECTB");
+
+        let args = json!({ "userId": bob.user_id });
+        let created = alice.client.ok("create_direct_chat", args.clone());
+        let room = room_id_in(&created);
+
+        let token = access_token(&mut alice.client);
+        let encryption = state_of(&token, &room, "m.room.encryption", "");
+        assert_eq!(encryption["algorithm"], "m.megolm.v1.aes-sha2");
+        let invitee = state_of(&token, &room, "m.room.member", &bob.user_id);
+        assert_eq!(invitee["membership"], "invite");
+        assert_eq!(invitee["is_direct"], true);
+        let path = format!(
+            "/_matrix/client/v3/user/{}/account_data/m.direct",
+            alice.user_id
+        );
+        let direct = http("GET", &path, &token, "");
+        let chats = direct[&bob.user_id].as_array().map(Vec::as_slice);
+        assert!(chats.unwrap_or_default().contains(&json!(room)), "{direct}");
+
+        let again = alice.client.ok("create_direct_chat", args);
+        assert_eq!(room_id_in(&again), room);
+    }
+
+    #[test]
+    #[ignore = "needs a build that signs in, see \"Testing\" in PROTOCOL.md"]
+    fn a_room_of_a_space_is_linked_from_it() {
+        let mut alice = sign_in("space-a", 0, "SPACEOWNER");
+        let token = access_token(&mut alice.client);
+        let body = json!({ "creation_content": { "type": "m.space" } }).to_string();
+        let space = http("POST", "/_matrix/client/v3/createRoom", &token, &body);
+        let Some(space) = space["room_id"].as_str() else {
+            panic!("no space: {space}");
+        };
+        alice.client.event("room_list", |event| {
+            event["data"].to_string().contains(space)
+        });
+
+        let created = alice.client.ok(
+            "create_room",
+            json!({
+                "name": "Child",
+                "inviteUserIds": [],
+                "joinRule": "invite",
+                "publishInDirectory": false,
+                "isEncrypted": false,
+                "parentSpaceId": space,
+            }),
+        );
+        let room = room_id_in(&created);
+
+        assert_eq!(created["addedToSpace"], true);
+        let parent = state_of(&token, &room, "m.space.parent", space);
+        assert_eq!(parent["canonical"], true);
+        let child = state_of(&token, space, "m.space.child", &room);
+        assert!(child["via"].is_array(), "{child}");
+    }
+
     #[test]
     #[ignore = "needs a build that signs in, see \"Testing\" in PROTOCOL.md"]
     fn a_message_reaches_the_other_client_under_the_id_the_sender_got() {

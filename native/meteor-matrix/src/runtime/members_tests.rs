@@ -3,6 +3,7 @@ use crate::crypto::test_server::{ALICE, BOB};
 use crate::runtime::Session;
 use crate::runtime::testing::{App, member, new_room};
 use matrix_sdk_crypto::EncryptionSettings;
+use meteor_net::SendOptions;
 use ruma::{
     OwnedUserId, RoomId, UserId, events::room::member::MembershipState, owned_user_id, room_id,
     serde::Raw,
@@ -162,7 +163,7 @@ async fn members_the_sync_brings_up_are_tracked_before_it_is_stored() {
 
 async fn reload_answering(app: &App, session: &Session, members: Vec<Value>) {
     app.server.state().members.insert(ROOM.to_owned(), members);
-    let reloaded = reload_members(session, room()).await;
+    let reloaded = reload_members(session, room(), SendOptions::until_cancelled()).await;
     assert!(reloaded.is_ok(), "{reloaded:?}");
 }
 
@@ -189,7 +190,7 @@ async fn reload_overtaken_by(app: &App, session: &Session, update: Value) {
     ];
     app.server.state().members.insert(ROOM.to_owned(), stale);
     let held = app.server.requests.hold("/members");
-    let reloading = reload_members(session, room());
+    let reloading = reload_members(session, room(), SendOptions::until_cancelled());
     let overtaking = async {
         held.until_arrived().await;
         app.sync_rooms(update).await;
@@ -264,7 +265,7 @@ async fn an_overtaken_answer_still_counts_for_the_members_sync_left_alone() {
     ];
     app.server.state().members.insert(ROOM.to_owned(), stale);
     let held = app.server.requests.hold("/members");
-    let reloading = reload_members(&session, room());
+    let reloading = reload_members(&session, room(), SendOptions::until_cancelled());
     let overtaking = async {
         held.until_arrived().await;
         app.sync_rooms(state_update(vec![gone("leave")])).await;

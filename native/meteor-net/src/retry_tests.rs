@@ -1,7 +1,7 @@
 //! When a failed request goes out again.
 
 use super::{Retry, RetryState};
-use crate::error::{NetError, RefreshError};
+use crate::error::{NetError, RefreshError, Throttled};
 use http::StatusCode;
 use ruma::api::error::{
     Error as ApiError, ErrorBody, ErrorKind, LimitExceededErrorData, RetryAfter, StandardErrorBody,
@@ -146,4 +146,46 @@ fn one_attempt_is_all_a_request_gets_by_default() {
     let mut retries = RetryState::new(Retry::default());
     assert_eq!(retries.delay_after(&server_error()), None);
     assert_eq!(retries.delay_after(&rate_limit(None)), None);
+}
+
+fn throttled(status: StatusCode, retry_after: Option<RetryAfter>) -> NetError {
+    NetError::Throttled(Throttled {
+        status,
+        retry_after,
+        matrix: None,
+    })
+}
+
+#[test]
+fn only_a_rate_limit_waits_when_a_repeat_could_do_harm() {
+    let mut retries = RetryState::new(Retry::RateLimits);
+    let asked = Duration::from_secs(7);
+    let waited = Some(RetryAfter::Delay(asked));
+
+    assert_eq!(retries.delay_after(&rate_limit(waited)), Some(asked));
+    assert_eq!(
+        retries.delay_after(&throttled(StatusCode::TOO_MANY_REQUESTS, waited)),
+        Some(asked)
+    );
+    assert_eq!(retries.delay_after(&server_error()), None);
+    assert_eq!(
+        retries.delay_after(&throttled(StatusCode::SERVICE_UNAVAILABLE, waited)),
+        None
+    );
+}
+
+#[test]
+fn a_rate_limit_that_names_no_time_backs_off_without_end() {
+    let mut retries = RetryState::new(Retry::RateLimits);
+    for _ in 0..1000 {
+        assert!(retries.delay_after(&rate_limit(None)).is_some());
+    }
+}
+
+#[test]
+fn a_rate_limit_behind_a_failed_refresh_counts_as_one() {
+    let mut retries = RetryState::new(Retry::RateLimits);
+    let refresh = |failure| NetError::Refresh(RefreshError::Failed(Box::new(failure)));
+    assert!(retries.delay_after(&refresh(rate_limit(None))).is_some());
+    assert_eq!(retries.delay_after(&refresh(server_error())), None);
 }

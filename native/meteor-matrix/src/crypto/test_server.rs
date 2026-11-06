@@ -76,6 +76,11 @@ pub(crate) struct ServerState {
     pub(crate) logouts: Vec<String>,
     /// The sync connections requests came in on, in order.
     pub(crate) connections: Vec<String>,
+    /// Every request but syncs: its request line and body.
+    pub(crate) requests: Vec<(String, Value)>,
+    pub(crate) rooms_created: u32,
+    /// The account's global account data, by type.
+    pub(crate) account_data: BTreeMap<String, Value>,
 }
 
 fn identity_of(token: Option<&str>) -> Option<(String, String)> {
@@ -173,6 +178,10 @@ impl ServerState {
     }
 
     fn answer(&mut self, line: &str, token: Option<&str>, body: &[u8]) -> Route {
+        if !line.contains("/sync") {
+            let body = serde_json::from_slice(body).unwrap_or_default();
+            self.requests.push((line.to_owned(), body));
+        }
         if let Some(index) = self
             .failures
             .iter()
@@ -215,6 +224,13 @@ impl ServerState {
             Route::ok(json!({}))
         } else if line.contains("/members") {
             self.members_of(line)
+        } else if line.contains("/createRoom") {
+            self.rooms_created += 1;
+            Route::ok(json!({ "room_id": format!("!created{}:localhost", self.rooms_created) }))
+        } else if line.contains("/account_data/") {
+            self.global_account_data(line, body)
+        } else if line.starts_with("PUT") && line.contains("/state/") {
+            Route::ok(json!({ "event_id": "$state" }))
         } else {
             Route::with_status("404 Not Found", json!({ "errcode": "M_UNRECOGNIZED" }))
         }
@@ -246,6 +262,19 @@ impl ServerState {
             "device_id": device,
             "access_token": access_token(&user, &device),
         }))
+    }
+
+    fn global_account_data(&mut self, line: &str, body: Value) -> Route {
+        let path = line.split_whitespace().nth(1).unwrap_or_default();
+        let event_type = path.rsplit('/').next().unwrap_or_default().to_owned();
+        if line.starts_with("PUT") {
+            self.account_data.insert(event_type, body);
+            return Route::ok(json!({}));
+        }
+        match self.account_data.get(&event_type) {
+            Some(content) => Route::ok(content.clone()),
+            None => Route::with_status("404 Not Found", json!({ "errcode": "M_NOT_FOUND" })),
+        }
     }
 
     fn members_of(&self, line: &str) -> Route {

@@ -19,7 +19,7 @@ use crate::rooms::{LeftElsewhereChecks, backfill_previews, mark_rooms_left_elsew
 use futures_util::future::BoxFuture;
 use matrix_sdk_crypto::types::requests::RoomMessageRequest;
 use meteor_dto::{ErrorCode, SyncState};
-use meteor_net::{NetError, SessionEvent, describe_error};
+use meteor_net::{NetError, SendOptions, SessionEvent, describe_error};
 use meteor_sync::{Backoff, Connection, Generation};
 use ruma::{
     OwnedRoomId, RoomId,
@@ -563,7 +563,10 @@ pub(super) fn reload_members_of(running: &Arc<Running>, rooms: Vec<OwnedRoomId>)
     for room_id in rooms {
         let running = running.clone();
         running.account.tasks().clone().spawn(async move {
-            if let Err(error) = members::reload_members(&running.session, &room_id).await {
+            if let Err(error) =
+                members::reload_members(&running.session, &room_id, SendOptions::until_cancelled())
+                    .await
+            {
                 eprintln!("meteor: fetching the members of {room_id} failed: {error}");
             }
         });

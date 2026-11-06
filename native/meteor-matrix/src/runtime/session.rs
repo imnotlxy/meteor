@@ -4,6 +4,7 @@
 use super::supervision::SyncControl;
 use crate::accounts::Account;
 use crate::crypto::{CryptoDriver, CryptoError, Holder};
+use crate::ops::DirectChatLocks;
 use crate::rooms::{RoomRules, RoomsModel};
 use matrix_sdk_crypto::store::CryptoStoreError;
 use meteor_dto::{ErrorCode, HubError};
@@ -20,6 +21,7 @@ pub struct Session {
     pub store: Arc<Store>,
     pub rooms: Arc<RoomsModel>,
     pub sync: Arc<SyncControl>,
+    pub direct_chats: DirectChatLocks,
 }
 
 impl Session {
@@ -56,6 +58,7 @@ impl Session {
             store,
             rooms,
             sync: Arc::default(),
+            direct_chats: DirectChatLocks::default(),
         })
     }
 
