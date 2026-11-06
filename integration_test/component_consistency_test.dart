@@ -55,7 +55,7 @@ void main() {
     await app.tap(find.text('Cancel'));
     await app.waitUntil('the dialog to close', () => !confirm.tryEvaluate());
 
-    await _useTheme(app, ThemeMode.dark, Brightness.dark);
+    await app.useTheme(ThemeMode.dark, Brightness.dark);
     await app.resize(const Size(412, 915));
 
     await pickAttachment(app);
@@ -75,28 +75,10 @@ Future<void> _routeOpened(MeteorApp app, Finder inRoute) => app.waitUntil(
   () => ModalRoute.of(inRoute.evaluate().first)?.animation?.isCompleted ?? true,
 );
 
-/// Waits out the theme animation, which never ends for [MeteorApp.settle] on
-/// a page with a blinking cursor.
-Future<void> _useTheme(
-  MeteorApp app,
-  ThemeMode mode,
-  Brightness brightness,
-) async {
-  await app.settings.setThemeMode(mode);
-  final anywhere = find.byType(Scaffold).first;
-  Color? lastSurface;
-  await app.waitUntil('the theme to arrive', () {
-    final theme = Theme.of(anywhere.evaluate().first);
-    final isSteady = theme.colorScheme.surface == lastSurface;
-    lastSurface = theme.colorScheme.surface;
-    return isSteady && theme.brightness == brightness;
-  });
-}
-
 Future<void> _shootThemes(MeteorApp app, String name) async {
-  await _useTheme(app, ThemeMode.light, Brightness.light);
+  await app.useTheme(ThemeMode.light, Brightness.light);
   await app.shot('$name-light');
-  await _useTheme(app, ThemeMode.dark, Brightness.dark);
+  await app.useTheme(ThemeMode.dark, Brightness.dark);
   await app.shot('$name-dark');
-  await _useTheme(app, ThemeMode.light, Brightness.light);
+  await app.useTheme(ThemeMode.light, Brightness.light);
 }

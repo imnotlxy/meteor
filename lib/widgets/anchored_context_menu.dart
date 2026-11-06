@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/theme/app_theme.dart';
 
 import 'anchored_overlay_layout.dart';
+import 'menu_row.dart';
 
 /// One row of an [showAnchoredContextMenu] menu.
 class AnchoredMenuAction<T> {
@@ -487,8 +488,6 @@ class _ActionMenuState<T> extends State<_ActionMenu<T>> {
 }
 
 class _MenuRow extends StatelessWidget {
-  static const _minHeight = 44.0;
-
   final IconData icon;
   final String label;
   final IconData? trailing;
@@ -507,33 +506,14 @@ class _MenuRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final foreground = destructive ? colorScheme.error : colorScheme.onSurface;
-    final iconColor = destructive
-        ? colorScheme.error
-        : colorScheme.onSurfaceVariant;
-    final textStyle = theme.textTheme.bodyMedium?.copyWith(color: foreground);
-
     return InkWell(
       focusNode: focusNode,
       onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: _minHeight),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: [
-              Icon(icon, size: 20, color: iconColor),
-              const SizedBox(width: 12),
-              Expanded(child: Text(label, style: textStyle)),
-              if (trailing != null) ...[
-                const SizedBox(width: 8),
-                Icon(trailing, size: 20, color: colorScheme.onSurfaceVariant),
-              ],
-            ],
-          ),
-        ),
+      child: MenuRow(
+        icon: icon,
+        label: label,
+        trailing: trailing,
+        destructive: destructive,
       ),
     );
   }

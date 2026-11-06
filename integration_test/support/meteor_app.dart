@@ -12,7 +12,14 @@ import 'package:flutter/widgets.dart'
     show Navigator, Offset, Size, SizedBox, Widget;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
-    show FilledButton, ListTile, TextFormField;
+    show
+        Brightness,
+        FilledButton,
+        ListTile,
+        Scaffold,
+        TextFormField,
+        Theme,
+        ThemeMode;
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/main.dart' as meteor;
 import 'package:meteor/services/app_data_directory.dart';
@@ -284,6 +291,20 @@ class MeteorApp {
       _tester.view.physicalSize = size * _tester.view.devicePixelRatio;
     }
     await _tester.pump();
+  }
+
+  /// Switches the theme, waiting out the animation, which never ends for
+  /// [settle] on a page with a blinking cursor.
+  Future<void> useTheme(ThemeMode mode, Brightness brightness) async {
+    await settings.setThemeMode(mode);
+    final anywhere = find.byType(Scaffold).first;
+    Color? lastSurface;
+    await waitUntil('the theme to arrive', () {
+      final theme = Theme.of(anywhere.evaluate().first);
+      final isSteady = theme.colorScheme.surface == lastSurface;
+      lastSurface = theme.colorScheme.surface;
+      return isSteady && theme.brightness == brightness;
+    });
   }
 
   Future<void> pressKey(LogicalKeyboardKey key) async {

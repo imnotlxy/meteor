@@ -6,13 +6,12 @@ void main() {
   Future<void> openMenu(
     WidgetTester tester,
     List<PopupMenuEntry<String>> items, {
-    VisualDensity visualDensity = VisualDensity.standard,
     TargetPlatform platform = TargetPlatform.android,
     ValueChanged<String?>? onResult,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
-        theme: ThemeData(visualDensity: visualDensity, platform: platform),
+        theme: ThemeData(platform: platform),
         home: Builder(
           builder: (context) => TextButton(
             onPressed: () async {
@@ -32,24 +31,19 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('items are 48dp tall on touch platforms and dense on desktop', (
+  testWidgets('items are 44dp tall on touch platforms and on desktop', (
     tester,
   ) async {
     const items = [
       PopDialogMenuItem(value: 'a', icon: Icons.reply, label: 'Reply'),
     ];
     await openMenu(tester, items);
-    expect(tester.getSize(find.byType(PopDialogMenuItem<String>)).height, 48);
-
-    await tester.tapAt(const Offset(500, 500));
-    await tester.pumpAndSettle();
-    await openMenu(tester, items, visualDensity: VisualDensity.compact);
-    expect(tester.getSize(find.byType(PopDialogMenuItem<String>)).height, 40);
+    expect(tester.getSize(find.byType(PopDialogMenuItem<String>)).height, 44);
 
     await tester.tapAt(const Offset(500, 500));
     await tester.pumpAndSettle();
     await openMenu(tester, items, platform: TargetPlatform.linux);
-    expect(tester.getSize(find.byType(PopDialogMenuItem<String>)).height, 40);
+    expect(tester.getSize(find.byType(PopDialogMenuItem<String>)).height, 44);
   });
 
   testWidgets('destructive items use the error color', (tester) async {

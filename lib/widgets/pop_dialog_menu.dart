@@ -2,9 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/shortcuts/app_shortcuts.dart';
 
 import 'anchored_overlay_layout.dart';
+import 'menu_row.dart';
 
 /// Shows a popup menu through `showGeneralDialog` with a fade-only transition
 /// instead of the default top-down menu expansion.
@@ -71,11 +71,8 @@ List<PopupMenuEntry<T>> popDialogMenuGroups<T>(
   return entries;
 }
 
-/// A Material 3 menu row: a leading icon and a label, 48dp tall on touch
-/// platforms and 40dp on desktop. [destructive] tints the row with the error color.
+/// A [MenuRow] in a [showPopDialogMenu] menu.
 class PopDialogMenuItem<T> extends PopupMenuItem<T> {
-  static const _baseHeight = 48.0;
-
   final IconData icon;
   final String label;
   final bool destructive;
@@ -87,11 +84,7 @@ class PopDialogMenuItem<T> extends PopupMenuItem<T> {
     required this.label,
     this.destructive = false,
     super.enabled,
-  }) : super(
-         height: 0,
-         padding: const EdgeInsets.symmetric(horizontal: 12),
-         child: null,
-       );
+  }) : super(height: 0, padding: EdgeInsets.zero, child: null);
 
   @override
   PopupMenuItemState<T, PopDialogMenuItem<T>> createState() =>
@@ -100,53 +93,14 @@ class PopDialogMenuItem<T> extends PopupMenuItem<T> {
 
 class _PopDialogMenuItemState<T>
     extends PopupMenuItemState<T, PopDialogMenuItem<T>> {
-  static const _disabledOpacity = 0.38;
-
   @override
-  Widget? buildChild() {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final foreground = widget.destructive
-        ? colorScheme.error
-        : colorScheme.onSurfaceVariant;
-    final iconColor = widget.enabled
-        ? foreground
-        : colorScheme.onSurface.withValues(alpha: _disabledOpacity);
-    final destructiveColor = widget.enabled
-        ? colorScheme.error
-        : colorScheme.error.withValues(alpha: _disabledOpacity);
-    final minHeight =
-        PopDialogMenuItem._baseHeight +
-        _menuDensity(theme).baseSizeAdjustment.dy;
-
-    return ConstrainedBox(
-      constraints: BoxConstraints(minHeight: minHeight),
-      child: Row(
-        children: [
-          Icon(widget.icon, size: 24, color: iconColor),
-          const SizedBox(width: 12),
-          Flexible(
-            child: Text(
-              widget.label,
-              style: widget.destructive
-                  ? theme.textTheme.labelLarge?.copyWith(
-                      color: destructiveColor,
-                    )
-                  : null,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget? buildChild() => MenuRow(
+    icon: widget.icon,
+    label: widget.label,
+    destructive: widget.destructive,
+    enabled: widget.enabled,
+  );
 }
-
-/// The app theme pins standard density so buttons and fields keep their
-/// Material 3 size on desktop, but pointer-driven menus should stay dense
-/// like native desktop menus.
-VisualDensity _menuDensity(ThemeData theme) => isDesktopPlatform(theme.platform)
-    ? VisualDensity.compact
-    : theme.visualDensity;
 
 class _PopDialogMenuRoute<T> extends StatelessWidget {
   static const _edgePadding = 8.0;
