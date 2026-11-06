@@ -300,6 +300,8 @@ class MediaByteCache {
     HubErrorCode.unknown => true,
     HubErrorCode.forbidden ||
     HubErrorCode.incorrectPassword ||
+    HubErrorCode.userDeactivated ||
+    HubErrorCode.userLocked ||
     HubErrorCode.accountExists ||
     HubErrorCode.refreshTokensRequired ||
     HubErrorCode.needsSignIn ||

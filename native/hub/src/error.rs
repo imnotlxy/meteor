@@ -65,6 +65,10 @@ pub enum ErrorCode {
     Invalid,
     /// The homeserver turned down the account password a request carried.
     IncorrectPassword,
+    /// A login was turned down because the server deactivated the account.
+    UserDeactivated,
+    /// A login was turned down because the server locked the account.
+    UserLocked,
     /// A login signed in to an account the app is already signed in to.
     AccountExists,
     /// The homeserver issued a refresh token for a password login, which
@@ -95,7 +99,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 23] = [
+    pub(crate) const ALL: [Self; 25] = [
         Self::Network,
         Self::Timeout,
         Self::RateLimited,
@@ -107,6 +111,8 @@ impl ErrorCode {
         Self::Server,
         Self::Invalid,
         Self::IncorrectPassword,
+        Self::UserDeactivated,
+        Self::UserLocked,
         Self::AccountExists,
         Self::RefreshTokensRequired,
         Self::NeedsSignIn,
@@ -208,6 +214,18 @@ pub fn categorize_server_address(error: &(dyn StdError + 'static)) -> ErrorCode 
         | ErrorCode::Forbidden
         | ErrorCode::Unsupported => ErrorCode::NotMatrixServer,
         code => code,
+    }
+}
+
+/// Like [`categorize`], for the answer to a login request. Only there does a
+/// refusal mean that the credentials were wrong; anything else the server
+/// refuses, such as a login on a server over its user limit, stays `Forbidden`.
+pub fn categorize_login(error: &matrix_sdk::Error) -> ErrorCode {
+    match error.client_api_error_kind() {
+        Some(ErrorKind::Forbidden | ErrorKind::Unauthorized) => ErrorCode::IncorrectPassword,
+        Some(ErrorKind::UserDeactivated) => ErrorCode::UserDeactivated,
+        Some(ErrorKind::UserLocked) => ErrorCode::UserLocked,
+        _ => categorize(error),
     }
 }
 
@@ -866,6 +884,8 @@ mod tests {
                 "server",
                 "invalid",
                 "incorrectPassword",
+                "userDeactivated",
+                "userLocked",
                 "accountExists",
                 "refreshTokensRequired",
                 "needsSignIn",

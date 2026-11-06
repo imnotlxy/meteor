@@ -1,10 +1,12 @@
 //! What the login page learns about addresses that hold no usable homeserver.
 
 use matrix_sdk::ClientBuildError;
+use serde_json::json;
+use std::time::Duration;
 
 use crate::client::{
     session::lifecycle::{probe_login_types, probed_homeserver_url},
-    testing::homeserver::plain_http_server,
+    testing::homeserver::{Route, plain_http_server, scripted_server},
 };
 use crate::error::ErrorCode;
 
@@ -131,4 +133,24 @@ fn a_name_is_probed_where_the_sdk_probed_it() {
         probed("example.org/path", &ClientBuildError::InvalidServerName),
         None
     );
+}
+
+#[tokio::test]
+async fn a_server_refusing_to_name_its_login_types_is_no_matter_of_credentials() {
+    let (homeserver, _) = scripted_server(|line, _| {
+        if line.contains("/_matrix/client/versions") {
+            return Route::ok(json!({
+                "versions": ["v1.11"],
+                "unstable_features": { "org.matrix.simplified_msc3575": true },
+            }));
+        }
+        Route {
+            status: "403 Forbidden",
+            body: json!({ "errcode": "M_FORBIDDEN", "error": "no" }).to_string(),
+            delay: Duration::ZERO,
+        }
+    })
+    .await;
+
+    assert_eq!(probe_error(&homeserver).await, Some(ErrorCode::Forbidden));
 }

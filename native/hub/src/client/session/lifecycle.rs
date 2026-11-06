@@ -46,7 +46,7 @@ use crate::dto::{
     AccountSummaryData, AccountsData, LoginResponse, OAuthLoginUrlResponse,
     ProbeLoginTypesResponse, SsoIdentityProvider,
 };
-use crate::error::{ErrorCode, HubError, HubResult};
+use crate::error::{ErrorCode, HubError, HubResult, categorize_login};
 use crate::ffi::events;
 use matrix_sdk::{
     Client, ClientBuildError, ClientBuilder, SessionChange, SessionMeta, SessionTokens,
@@ -1668,11 +1668,10 @@ async fn password_login(
     if let Some(device_id) = device_id {
         login = login.device_id(device_id);
     }
-    login
-        .send()
-        .await
-        .map(|_| ())
-        .map_err(|e| HubError::sdk("Login failed", &e))
+    login.send().await.map(|_| ()).map_err(|e| HubError {
+        code: categorize_login(&e),
+        ..HubError::sdk("Login failed", &e)
+    })
 }
 
 /// Always succeeds: once the user chose to leave this device, being signed out
@@ -3126,14 +3125,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_wrong_password_is_reported_as_forbidden() {
+    async fn a_wrong_password_is_reported_as_incorrect() {
         let (homeserver, _identifiers) = delegated_homeserver().await;
         let client = client_for(&homeserver).await;
 
         let login = password_login(&client, "me", "wrong password", None).await;
 
         match login {
-            Err(error) => assert_eq!(error.code, ErrorCode::Forbidden),
+            Err(error) => assert_eq!(error.code, ErrorCode::IncorrectPassword),
             Ok(()) => panic!("a wrong password logged in"),
         }
         assert!(client.user_id().is_none());

@@ -31,6 +31,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorForbidden => 'Not allowed';
 
   @override
+  String get errorUserDeactivated => 'This account has been deactivated';
+
+  @override
+  String get errorUserLocked => 'This account has been locked by the server';
+
+  @override
   String get errorNotFound => 'Not found';
 
   @override
@@ -3172,6 +3178,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get loginIncorrectCredentials => 'Incorrect username or password';
+
+  @override
+  String get loginServerRefused =>
+      'The server refused this sign-in. Contact its administrator if this keeps happening.';
 
   @override
   String get loginSlidingSyncUnsupported =>

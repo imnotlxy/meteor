@@ -860,7 +860,10 @@ String describeLoginError(
     HubErrorCode.wrongAccount when signInAgainAs != null =>
       l10n.loginWrongAccount(signInAgainAs),
     HubErrorCode.wrongAccount => l10n.errorWrongAccount,
-    HubErrorCode.forbidden => l10n.loginIncorrectCredentials,
+    HubErrorCode.incorrectPassword => l10n.loginIncorrectCredentials,
+    HubErrorCode.forbidden => l10n.loginServerRefused,
+    HubErrorCode.userDeactivated => l10n.errorUserDeactivated,
+    HubErrorCode.userLocked => l10n.errorUserLocked,
     HubErrorCode.unsupported => l10n.loginSlidingSyncUnsupported,
     HubErrorCode.accountExists => l10n.errorAccountExists,
     HubErrorCode.refreshTokensRequired => l10n.errorRefreshTokensRequired,

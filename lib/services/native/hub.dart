@@ -2038,6 +2038,8 @@ enum HubErrorCode {
   server,
   invalid,
   incorrectPassword,
+  userDeactivated,
+  userLocked,
   accountExists,
   refreshTokensRequired,
   needsSignIn,

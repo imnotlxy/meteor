@@ -162,3 +162,61 @@ async fn a_refused_login_refreshes_nothing_and_leaves_no_session_behind() {
     );
     assert!(layout::signed_in_account_dirs(&app).is_empty());
 }
+
+async fn login_refused_with(status: &'static str, errcode: &str) -> Option<ErrorCode> {
+    let refusal = json!({ "errcode": errcode, "error": "free text the app must not read" });
+    let (homeserver, _) = scripted_server(move |line, _| {
+        if line.starts_with("POST") && line.contains("/login") {
+            return Route {
+                status,
+                body: refusal.to_string(),
+                delay: std::time::Duration::ZERO,
+            };
+        }
+        login_server_answer(line, &successful_login())
+    })
+    .await;
+    let client = match Client::builder().homeserver_url(&homeserver).build().await {
+        Ok(client) => client,
+        Err(error) => panic!("building the client failed: {error:?}"),
+    };
+
+    password_login(&client, "me", "password", None)
+        .await
+        .err()
+        .map(|error| error.code)
+}
+
+#[tokio::test]
+async fn a_refused_login_is_told_apart_by_its_error_code() {
+    for (status, errcode, expected) in [
+        ("403 Forbidden", "M_FORBIDDEN", ErrorCode::IncorrectPassword),
+        (
+            "401 Unauthorized",
+            "M_UNAUTHORIZED",
+            ErrorCode::IncorrectPassword,
+        ),
+        (
+            "403 Forbidden",
+            "M_USER_DEACTIVATED",
+            ErrorCode::UserDeactivated,
+        ),
+        ("401 Unauthorized", "M_USER_LOCKED", ErrorCode::UserLocked),
+        (
+            "429 Too Many Requests",
+            "M_LIMIT_EXCEEDED",
+            ErrorCode::RateLimited,
+        ),
+        (
+            "403 Forbidden",
+            "M_RESOURCE_LIMIT_EXCEEDED",
+            ErrorCode::Forbidden,
+        ),
+    ] {
+        assert_eq!(
+            login_refused_with(status, errcode).await,
+            Some(expected),
+            "{errcode}"
+        );
+    }
+}

@@ -69,6 +69,8 @@ impl From<ErrorCode> for TransferFailure {
             ErrorCode::SessionEnded => Self::SignedOut,
             ErrorCode::Unsupported => Self::Unsupported,
             ErrorCode::Invalid
+            | ErrorCode::UserDeactivated
+            | ErrorCode::UserLocked
             | ErrorCode::AccountExists
             | ErrorCode::RefreshTokensRequired
             | ErrorCode::NeedsSignIn
@@ -1321,7 +1323,9 @@ mod tests {
             let kept = ErrorCode::from(TransferFailure::from(code));
             let expected = match code {
                 ErrorCode::IncorrectPassword => ErrorCode::Forbidden,
-                ErrorCode::AccountExists
+                ErrorCode::UserDeactivated
+                | ErrorCode::UserLocked
+                | ErrorCode::AccountExists
                 | ErrorCode::RefreshTokensRequired
                 | ErrorCode::NeedsSignIn
                 | ErrorCode::WrongAccount

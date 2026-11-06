@@ -85,10 +85,23 @@ void main() {
         describeLoginError(
           english,
           english.loginFailed,
-          HubErrorCode.forbidden,
+          HubErrorCode.incorrectPassword,
         ),
         english.loginIncorrectCredentials,
       );
+    });
+
+    test('does not blame the credentials for what else a server refuses', () {
+      for (final (code, wording) in [
+        (HubErrorCode.forbidden, english.loginServerRefused),
+        (HubErrorCode.userDeactivated, english.errorUserDeactivated),
+        (HubErrorCode.userLocked, english.errorUserLocked),
+      ]) {
+        expect(
+          describeLoginError(english, english.loginServerUnreachable, code),
+          wording,
+        );
+      }
     });
 
     test('explains missing sliding sync support', () {

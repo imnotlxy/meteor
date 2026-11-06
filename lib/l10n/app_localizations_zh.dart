@@ -31,6 +31,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorForbidden => 'Not allowed';
 
   @override
+  String get errorUserDeactivated => 'This account has been deactivated';
+
+  @override
+  String get errorUserLocked => 'This account has been locked by the server';
+
+  @override
   String get errorNotFound => 'Not found';
 
   @override
@@ -3174,6 +3180,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loginIncorrectCredentials => 'Incorrect username or password';
 
   @override
+  String get loginServerRefused =>
+      'The server refused this sign-in. Contact its administrator if this keeps happening.';
+
+  @override
   String get loginSlidingSyncUnsupported =>
       'This server doesn\'t support sliding sync, which Meteor requires. Ask the server admin to enable it, or use another server.';
 
@@ -5833,6 +5843,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get errorForbidden => '没有权限';
+
+  @override
+  String get errorUserDeactivated => '此账号已被停用';
+
+  @override
+  String get errorUserLocked => '此账号已被服务器锁定';
 
   @override
   String get errorNotFound => '找不到对应的内容';
@@ -8839,6 +8855,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get loginIncorrectCredentials => '用户名或密码不正确';
+
+  @override
+  String get loginServerRefused => '服务器拒绝了此次登录。如果一直这样，请联系服务器管理员。';
 
   @override
   String get loginSlidingSyncUnsupported =>

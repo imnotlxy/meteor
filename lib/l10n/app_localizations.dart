@@ -141,6 +141,18 @@ abstract class AppLocalizations {
   /// **'Not allowed'**
   String get errorForbidden;
 
+  /// No description provided for @errorUserDeactivated.
+  ///
+  /// In en, this message translates to:
+  /// **'This account has been deactivated'**
+  String get errorUserDeactivated;
+
+  /// No description provided for @errorUserLocked.
+  ///
+  /// In en, this message translates to:
+  /// **'This account has been locked by the server'**
+  String get errorUserLocked;
+
   /// No description provided for @errorNotFound.
   ///
   /// In en, this message translates to:
@@ -5252,6 +5264,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Incorrect username or password'**
   String get loginIncorrectCredentials;
+
+  /// No description provided for @loginServerRefused.
+  ///
+  /// In en, this message translates to:
+  /// **'The server refused this sign-in. Contact its administrator if this keeps happening.'**
+  String get loginServerRefused;
 
   /// No description provided for @loginSlidingSyncUnsupported.
   ///
