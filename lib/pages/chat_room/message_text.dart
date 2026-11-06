@@ -3,7 +3,8 @@ part of 'chat_room_page.dart';
 /// Renders Matrix formatted text, including horizontally scrollable tables.
 ///
 /// On desktop, [selectable] wraps the content in a [SelectionArea] so the user
-/// can drag-select; mobile keeps the long-press "Select text" sheet instead.
+/// can drag-select with the mouse; touch, like mobile, keeps the long-press
+/// "Select text" sheet instead.
 class _MessageText extends StatelessWidget {
   final String text;
   final String? formattedText;
@@ -129,8 +130,20 @@ abstract final class _MessageTextSelection {
   }
 }
 
+/// Asks the message bubble around the text to open its menu at [position].
+class _MessageMenuRequest extends Notification {
+  final Offset position;
+
+  const _MessageMenuRequest(this.position);
+}
+
 /// A [SelectionArea] without a context menu of its own: the message's menu
 /// opens instead, and offers to reply with a quote of the selection.
+///
+/// A long press that isn't the mouse's opens that menu too. The selection
+/// area would otherwise claim it to select a word, because the recognizer
+/// nearest the text wins and the bubble's is further out; so one sits inside
+/// the area, and selecting by touch stays with the menu's "Select text".
 class _QuotableSelectionArea extends StatefulWidget {
   final String? messageId;
   final Widget child;
@@ -142,6 +155,10 @@ class _QuotableSelectionArea extends StatefulWidget {
 }
 
 class _QuotableSelectionAreaState extends State<_QuotableSelectionArea> {
+  static final Set<PointerDeviceKind> _menuLongPressDevices = {
+    ...PointerDeviceKind.values,
+  }..remove(PointerDeviceKind.mouse);
+
   void _handleSelectionChanged(SelectedContent? content) {
     final messageId = widget.messageId;
     if (messageId == null) {
@@ -169,7 +186,18 @@ class _QuotableSelectionAreaState extends State<_QuotableSelectionArea> {
     return SelectionArea(
       contextMenuBuilder: (_, _) => const SizedBox.shrink(),
       onSelectionChanged: _handleSelectionChanged,
-      child: widget.child,
+      child: widget.messageId == null
+          ? widget.child
+          : GestureDetector(
+              // Opaque because the area also selects from the gaps between
+              // the blocks of a message, where no text is hit.
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              supportedDevices: _menuLongPressDevices,
+              onLongPressStart: (details) =>
+                  _MessageMenuRequest(details.globalPosition).dispatch(context),
+              child: widget.child,
+            ),
     );
   }
 }

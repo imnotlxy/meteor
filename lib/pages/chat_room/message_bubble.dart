@@ -602,49 +602,65 @@ class _MessageBubble extends StatelessWidget {
                         // gesture: on desktop the selectable message text
                         // claims secondary taps in the gesture arena, so a
                         // right click there never reached the bubble.
-                        builder: (bubbleContext) => Listener(
-                          onPointerDown: (event) {
-                            if (event.buttons & kSecondaryButton != 0) {
-                              _showContextMenu(bubbleContext, event.position);
-                            }
-                          },
-                          child: GestureDetector(
-                            onTap: message.hasUnsentActions
-                                ? () => _showUnsentMessageActions(context)
-                                : null,
-                            onLongPressStart: (details) => _showContextMenu(
-                              bubbleContext,
-                              details.globalPosition,
-                            ),
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth: maxBubbleWidth,
-                              ),
-                              child: Container(
-                                padding: bubblePadding,
-                                decoration: isBareSticker
-                                    ? null
-                                    : BoxDecoration(
-                                        color: bubbleColor,
-                                        borderRadius: _bubbleRadius(),
+                        builder: (bubbleContext) =>
+                            NotificationListener<_MessageMenuRequest>(
+                              onNotification: (request) {
+                                unawaited(
+                                  _showContextMenu(
+                                    bubbleContext,
+                                    request.position,
+                                  ),
+                                );
+                                return true;
+                              },
+                              child: Listener(
+                                onPointerDown: (event) {
+                                  if (event.buttons & kSecondaryButton != 0) {
+                                    _showContextMenu(
+                                      bubbleContext,
+                                      event.position,
+                                    );
+                                  }
+                                },
+                                child: GestureDetector(
+                                  onTap: message.hasUnsentActions
+                                      ? () => _showUnsentMessageActions(context)
+                                      : null,
+                                  onLongPressStart: (details) =>
+                                      _showContextMenu(
+                                        bubbleContext,
+                                        details.globalPosition,
                                       ),
-                                clipBehavior: isBareSticker
-                                    ? Clip.none
-                                    : Clip.antiAlias,
-                                // Inside the gesture detector, so menus the
-                                // bubble opens keep the page's colours.
-                                child: isHighlighted
-                                    ? Theme(
-                                        data: Theme.of(context).copyWith(
-                                          colorScheme: contentColorScheme,
-                                        ),
-                                        child: bubbleContent,
-                                      )
-                                    : bubbleContent,
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth: maxBubbleWidth,
+                                    ),
+                                    child: Container(
+                                      padding: bubblePadding,
+                                      decoration: isBareSticker
+                                          ? null
+                                          : BoxDecoration(
+                                              color: bubbleColor,
+                                              borderRadius: _bubbleRadius(),
+                                            ),
+                                      clipBehavior: isBareSticker
+                                          ? Clip.none
+                                          : Clip.antiAlias,
+                                      // Inside the gesture detector, so menus the
+                                      // bubble opens keep the page's colours.
+                                      child: isHighlighted
+                                          ? Theme(
+                                              data: Theme.of(context).copyWith(
+                                                colorScheme: contentColorScheme,
+                                              ),
+                                              child: bubbleContent,
+                                            )
+                                          : bubbleContent,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        ),
                       ),
                     ),
                   ],

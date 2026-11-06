@@ -18,12 +18,19 @@ import '../../support/fake_timeline.dart';
 
 const _roomId = '!secondary:localhost';
 
-ChatMessage _message({String body = '', String? imageSource}) => ChatMessage(
+const _twoBlocks = '<p>First</p><table><tr><td>Cell</td></tr></table>';
+
+ChatMessage _message({
+  String body = '',
+  String? formattedBody,
+  String? imageSource,
+}) => ChatMessage(
   id: 'target',
   eventId: r'$target',
   senderId: '@erin:localhost',
   senderName: 'Erin',
   body: body,
+  formattedBody: formattedBody,
   imageSource: imageSource,
   imageWidth: imageSource == null ? null : 200,
   imageHeight: imageSource == null ? null : 150,
@@ -118,7 +125,52 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
 
     expect(find.text('More'), findsOneWidget);
-  });
+  }, variant: TargetPlatformVariant.all());
+
+  testWidgets('a stylus long press on selectable text opens the message menu', (
+    tester,
+  ) async {
+    await openRoom(tester, _message(body: 'Hold me'));
+
+    final stylus = await tester.startGesture(
+      tester.getCenter(find.textContaining('Hold me')),
+      kind: PointerDeviceKind.stylus,
+    );
+    await tester.pump(kLongPressTimeout + const Duration(milliseconds: 1));
+    await stylus.up();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.text('More'), findsOneWidget);
+  }, variant: _desktop);
+
+  testWidgets('a long press on an image caption opens the message menu', (
+    tester,
+  ) async {
+    await openRoom(
+      tester,
+      _message(body: 'Holiday photo', imageSource: 'mxc://localhost/photo'),
+    );
+
+    await tester.longPress(find.textContaining('Holiday photo'));
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.text('More'), findsOneWidget);
+  }, variant: _desktop);
+
+  testWidgets('a long press between the blocks of a message opens its menu', (
+    tester,
+  ) async {
+    await openRoom(
+      tester,
+      _message(body: 'First\n\nCell', formattedBody: _twoBlocks),
+    );
+    final gap = tester.getBottomLeft(find.textContaining('First'));
+
+    await tester.longPressAt(gap + const Offset(0, 2));
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.text('More'), findsOneWidget);
+  }, variant: _desktop);
 
   testWidgets('a right click anywhere on a message opens the menu of a long '
       'press', (tester) async {
