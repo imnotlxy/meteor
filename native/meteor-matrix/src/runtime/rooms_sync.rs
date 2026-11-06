@@ -8,6 +8,7 @@ use super::{
     status::Link,
     supervision::{PairEnd, Running, reload_members_of},
 };
+use crate::crypto::RoomTimeline;
 use crate::ops::publish_account_changes;
 use crate::rooms::{ApplyOutcome, RoomCountWatch};
 use meteor_dto::{OwnMembershipData, SpaceRoomMembershipData};
@@ -16,7 +17,9 @@ use meteor_store::SyncConnection;
 use meteor_sync::{
     Connection, Generation, Recovery, RequestInput, RequestToken, SubscriptionChange, SyncBatch,
 };
-use ruma::{MilliSecondsSinceUnixEpoch, OwnedRoomId, events::room::member::MembershipState};
+use ruma::{
+    MilliSecondsSinceUnixEpoch, OwnedRoomId, events::room::member::MembershipState, serde::Raw,
+};
 use std::{
     collections::{BTreeSet, VecDeque},
     sync::Arc,
@@ -25,6 +28,9 @@ use std::{
 use tokio::sync::mpsc;
 
 use crate::accounts::AccountEvent;
+
+const DEFAULT_KEY: &str = "m.secret_storage.default_key";
+const MEMBER_EVENT: &str = "m.room.member";
 
 /// What the rooms connection is asked to subscribe to.
 pub(super) enum SubscriptionRequest {
@@ -143,6 +149,7 @@ pub(super) async fn run(
                         }
                         publish_account_changes(&running.account, session, &batch, &outcome).await;
                         after_commit(running, &batch, outcome, &mut count_watch);
+                        follow_security(running, &batch).await;
                         running.progressed(Link::Rooms, connection.is_running());
                         continue;
                     }
@@ -248,6 +255,41 @@ fn after_commit(
     if count_watch.on_sync(batch.list_count, known) {
         running.left_elsewhere.request();
     }
+}
+
+/// Waits for what comes of the batch, as the next one may continue a
+/// verification this one started.
+async fn follow_security(running: &Running, batch: &SyncBatch) {
+    let security = &running.session.security;
+    let default_key_changed = batch
+        .account_data
+        .iter()
+        .filter_map(|event| event.get_field::<String>("type").ok().flatten())
+        .any(|event_type| event_type == DEFAULT_KEY);
+    if default_key_changed {
+        security.recheck_recovery();
+    }
+    for (room_id, room) in &batch.rooms {
+        let Some(room) = &room.room else {
+            continue;
+        };
+        security
+            .on_room_timeline(RoomTimeline {
+                room_id,
+                events: &room.timeline,
+                gap_before: room.prev_batch.as_deref().filter(|_| room.limited),
+            })
+            .await;
+        if has_member_event(&room.required_state) || has_member_event(&room.timeline) {
+            security.on_members_changed(room_id).await;
+        }
+    }
+}
+
+fn has_member_event<T>(events: &[Raw<T>]) -> bool {
+    events.iter().any(|event| {
+        event.get_field::<String>("type").ok().flatten().as_deref() == Some(MEMBER_EVENT)
+    })
 }
 
 fn membership_data(membership: &MembershipState) -> SpaceRoomMembershipData {

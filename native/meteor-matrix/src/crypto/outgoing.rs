@@ -346,6 +346,33 @@ impl OutgoingRequests {
         Ok(())
     }
 
+    /// Fetches the device keys of `users` the machine has no current ones of,
+    /// taking on tracking them.
+    pub async fn query_users(
+        &self,
+        users: impl Iterator<Item = &UserId>,
+    ) -> Result<(), CryptoError> {
+        let (id, request) = self.driver.guard().await?.query_keys_for_users(users);
+        let host = Some(&*self.host);
+        query_keys(&self.driver, &self.net, &id, request.device_keys, host).await?;
+        Ok(())
+    }
+
+    /// Gets `request` through, however long that takes.
+    pub(super) async fn deliver_to_device(
+        &self,
+        request: &ToDeviceRequest,
+    ) -> Result<(), CryptoError> {
+        let response = self
+            .send_to_device(request, SendOptions::until_cancelled())
+            .await?;
+        let guard = self.driver.guard().await?;
+        guard
+            .mark_request_as_sent(&request.txn_id, &response)
+            .await?;
+        Ok(())
+    }
+
     async fn send_to_device(
         &self,
         request: &ToDeviceRequest,
@@ -375,9 +402,7 @@ impl OutgoingRequests {
             }
             AnyOutgoingRequest::KeysClaim(_) => {}
             AnyOutgoingRequest::ToDeviceRequest(request) => {
-                let response = self.send_to_device(request, persistent).await?;
-                let guard = self.driver.guard().await?;
-                guard.mark_request_as_sent(id, &response).await?;
+                self.deliver_to_device(request).await?;
             }
             AnyOutgoingRequest::SignatureUpload(request) => {
                 let response = self.net.send_with(request.clone(), persistent).await?;

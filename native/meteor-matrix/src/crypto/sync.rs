@@ -62,7 +62,9 @@ pub trait E2eeHost: Send + Sync {
     /// A wait after a failure is over and the next request goes out.
     fn resuming(&self, _connection: &Connection) {}
 
-    fn deliver(&self, changes: E2eeChanges);
+    /// Runs before the next round starts, which is the point of this for what
+    /// has to happen before the next response is taken in.
+    fn deliver(&self, changes: E2eeChanges) -> impl Future<Output = ()> + Send;
 }
 
 /// One e2ee connection. Dropping a round ends its usefulness: the connection
@@ -102,7 +104,7 @@ impl E2eeSync {
         self.driver.wake_outgoing();
         loop {
             match self.round().await {
-                Ok(Round::Applied(changes)) => host.deliver(changes),
+                Ok(Round::Applied(changes)) => host.deliver(changes).await,
                 Ok(Round::Failed(Recovery::ResetConnection)) => {}
                 Ok(Round::Failed(Recovery::Retry(backoff) | Recovery::Rejected(backoff))) => {
                     host.wait(&self.connection, backoff).await;
@@ -165,6 +167,7 @@ impl E2eeSync {
         batch: &SyncBatch,
     ) -> Result<E2eeChanges, CryptoError> {
         let encryption = &batch.encryption;
+        let flow_steps = self.driver.inner.flow_steps.lock().await;
         let (to_device_events, room_keys) = machine
             .receive_sync_changes_msc4186(
                 EncryptionSyncChanges {
@@ -179,6 +182,7 @@ impl E2eeSync {
                 },
             )
             .await?;
+        drop(flow_steps);
 
         crash_point!("crypto.sync.pos.before");
         let pos = batch.pos.clone();

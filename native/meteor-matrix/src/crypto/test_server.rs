@@ -84,6 +84,8 @@ pub(crate) struct ServerState {
     pub(crate) syncs: Vec<SyncSeen>,
     /// One-time keys that came back with other contents: Olm state was lost.
     pub(crate) key_conflicts: Vec<String>,
+    /// The current version of the key backup, as the server tells of it.
+    pub(crate) backup: Option<Value>,
     /// The most events one response carries.
     pub(crate) to_device_limit: Option<usize>,
     pub(crate) requires_auth_for_signing_keys: bool,
@@ -298,6 +300,8 @@ impl ServerState {
             self.members_of(line)
         } else if line.contains("/createRoom") {
             self.create_room(&body)
+        } else if line.contains("/room_keys/version") {
+            self.backup_version(line, body)
         } else if line.contains("/account_data/") {
             self.global_account_data(line, body)
         } else if line.starts_with("PUT") && line.contains("/state/") {
@@ -313,6 +317,27 @@ impl ServerState {
             self.state_of(line)
         } else {
             Route::with_status("404 Not Found", json!({ "errcode": "M_UNRECOGNIZED" }))
+        }
+    }
+
+    fn backup_version(&mut self, line: &str, mut body: Value) -> Route {
+        if line.starts_with("POST") {
+            body["version"] = json!("1");
+            body["count"] = json!(0);
+            body["etag"] = json!("0");
+            self.backup = Some(body);
+            return Route::ok(json!({ "version": "1" }));
+        }
+        if line.starts_with("DELETE") {
+            self.backup = None;
+            return Route::ok(json!({}));
+        }
+        match &self.backup {
+            Some(backup) => Route::ok(backup.clone()),
+            None => Route::with_status(
+                "404 Not Found",
+                json!({ "errcode": "M_NOT_FOUND", "error": "No current backup version" }),
+            ),
         }
     }
 
@@ -353,7 +378,10 @@ impl ServerState {
         }
         match self.account_data.get(&event_type) {
             Some(content) => Route::ok(content.clone()),
-            None => Route::with_status("404 Not Found", json!({ "errcode": "M_NOT_FOUND" })),
+            None => Route::with_status(
+                "404 Not Found",
+                json!({ "errcode": "M_NOT_FOUND", "error": "No current backup version" }),
+            ),
         }
     }
 
@@ -576,10 +604,13 @@ impl ServerState {
     fn upload_signatures(&mut self, body: &Value) -> Route {
         for (user, signed) in body.as_object().into_iter().flatten() {
             for (id, object) in signed.as_object().into_iter().flatten() {
-                let Some(device) = self.devices.get_mut(&(user.clone(), id.clone())) else {
-                    continue;
-                };
-                let Some(keys) = &mut device.keys else {
+                let device = self.devices.get_mut(&(user.clone(), id.clone()));
+                let master = self
+                    .signing_keys
+                    .get_mut(user)
+                    .and_then(|keys| keys.get_mut("master_key"))
+                    .filter(|key| key["keys"].get(format!("ed25519:{id}")).is_some());
+                let Some(keys) = device.and_then(|device| device.keys.as_mut()).or(master) else {
                     continue;
                 };
                 for (signer, signatures) in object["signatures"].as_object().into_iter().flatten() {
@@ -590,6 +621,17 @@ impl ServerState {
             }
         }
         Route::ok(json!({ "failures": {} }))
+    }
+
+    fn recipients(&self, user: &str, device: &str, sender: &(String, String)) -> Vec<String> {
+        if device != "*" {
+            return vec![device.to_owned()];
+        }
+        self.devices
+            .keys()
+            .filter(|known| known.0 == user && **known != *sender)
+            .map(|known| known.1.clone())
+            .collect()
     }
 
     fn send_to_device(&mut self, sender: &(String, String), line: &str, body: &Value) -> Route {
@@ -605,15 +647,17 @@ impl ServerState {
         }
         for (user, devices) in body["messages"].as_object().into_iter().flatten() {
             for (id, content) in devices.as_object().into_iter().flatten() {
-                let device = self.device(&(user.clone(), id.clone()));
-                device.last_event += 1;
-                let event = json!({
-                    "type": event_type,
-                    "sender": sender.0,
-                    "content": content,
-                });
-                let number = device.last_event;
-                device.inbox.push((number, event));
+                for id in self.recipients(user, id, sender) {
+                    let device = self.device(&(user.clone(), id));
+                    device.last_event += 1;
+                    let event = json!({
+                        "type": event_type,
+                        "sender": sender.0,
+                        "content": content,
+                    });
+                    let number = device.last_event;
+                    device.inbox.push((number, event));
+                }
             }
         }
         Route::ok(json!({}))

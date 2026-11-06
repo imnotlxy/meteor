@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/headless_device.dart';
 import 'support/scenario.dart';
-import 'support/sdk_device.dart';
 
 const _sessionId = 'session-only-the-backup-could-open';
 const _backupUnavailable =
@@ -20,7 +20,7 @@ void main() {
     final room = await me.createRoom('Vault');
     await me.enableEncryption(room);
     await me.sendUndecryptable(room, _sessionId);
-    final otherDevice = await SdkDevice.logIn(homeserver.url, me);
+    final otherDevice = await HeadlessDevice.logIn(homeserver.url, me);
     addTearDown(otherDevice.close);
 
     final app = await scenario.launchApp();

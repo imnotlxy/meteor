@@ -44,6 +44,8 @@ pub use left_elsewhere::{
 pub use marks::{MarkRequests, MarkWrite, UnreadMarkWrites, mark_requests, unstable_mark_is_set};
 pub use packs::{PackRevisions, ROOM_EMOTES};
 pub(crate) use push::user_defined_mode;
+#[cfg(test)]
+pub(crate) use row::new_room;
 pub use rules::{DraftWording, RoomRules};
 pub(crate) use state::power_levels;
 pub use unread::{UnreadState, unread_mentions};

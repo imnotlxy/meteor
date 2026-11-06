@@ -48,7 +48,11 @@ ATTACHMENTS = "attachments"
 OFFLINE = "offlineRecovery"
 NOTIFICATIONS = "notificationMode"
 PUSH_RULES = "pushRulesAndKeywords"
-# In the order they run.
+KEY_BACKUP = "keyBackup"
+BACKUP_RESTORE = "backupRestore"
+IDENTITY_CHANGE = "identityChange"
+IDENTITY_RESET = "identityReset"
+# In the order they run. The last two change identities for good.
 REQUIRED_SURFACES = (
     CONVERSATION,
     DRAFTS,
@@ -60,17 +64,23 @@ REQUIRED_SURFACES = (
     OFFLINE,
     NOTIFICATIONS,
     PUSH_RULES,
+    KEY_BACKUP,
+    BACKUP_RESTORE,
+    IDENTITY_CHANGE,
+    IDENTITY_RESET,
 )
 # The room a surface works in comes from another one.
 BUILDS_ON = {
-    DRAFTS: CONVERSATION,
-    SHIELDS: CONVERSATION,
-    SAS: CONVERSATION,
-    MEDIA: CONVERSATION,
-    ATTACHMENTS: CONVERSATION,
-    OFFLINE: CONVERSATION,
-    NOTIFICATIONS: MEMBERS,
-    PUSH_RULES: NOTIFICATIONS,
+    DRAFTS: (CONVERSATION,),
+    SHIELDS: (CONVERSATION,),
+    SAS: (CONVERSATION,),
+    MEDIA: (CONVERSATION,),
+    ATTACHMENTS: (CONVERSATION,),
+    OFFLINE: (CONVERSATION,),
+    NOTIFICATIONS: (MEMBERS,),
+    PUSH_RULES: (NOTIFICATIONS,),
+    BACKUP_RESTORE: (CONVERSATION, KEY_BACKUP),
+    IDENTITY_CHANGE: (SAS,),
 }
 
 SECRET_ROOM = "e2ee"
@@ -81,6 +91,7 @@ MODERATOR_LEVEL = 50
 ATTACHMENT_SIZE = 300_000
 # More than any homeserver allows. The file stays sparse: nothing may read it.
 SIZE_NO_SERVER_ALLOWS = 1 << 40
+NOT_A_RECOVERY_KEY = "EsTc not a key"
 
 
 def tiny_png(red: int) -> bytes:
@@ -121,6 +132,26 @@ def keyword_counts(before: dict, plain: dict, keyword: dict) -> dict:
     return {**added, "notificationMode": keyword["notificationMode"]}
 
 
+def own_status(client: Client) -> dict:
+    return client.command("verification_status")
+
+
+def other_device_trusted(status: dict, trusted: bool) -> bool:
+    others = [device for device in status["devices"] if not device["isCurrentDevice"]]
+    return bool(others) and all(device["isCrossSigned"] == trusted for device in others)
+
+
+def own_device_trusted(status: dict) -> bool:
+    return any(device["isCurrentDevice"] and device["isCrossSigned"] for device in status["devices"])
+
+
+def identity_reset(client: Client) -> dict:
+    """Runs a reset through its password prompt, and tells what it asked for."""
+    asked = client.command("start_identity_reset")
+    done = client.command("submit_identity_reset_password", {"password": PASSWORD})
+    return {"asked": asked, "done": done}
+
+
 def rooms_of(client: Client) -> list[dict]:
     listed = client.command("room_list")
     return listed["rooms"] if isinstance(listed, dict) else listed
@@ -154,6 +185,8 @@ class Surfaces:
         self.peer = peer
         self.results: dict[str, dict] = {}
         self.marks = 0
+        self.said_before_the_new_device: str | None = None
+        self.restored: Client | None = None
 
     @property
     def tested(self) -> Client:
@@ -167,14 +200,18 @@ class Surfaces:
     # Running them.
 
     def perform(self) -> dict[str, dict]:
-        for name in REQUIRED_SURFACES:
-            self.results[name] = self.outcome(name, partial(STEPS[name], self))
+        try:
+            for name in REQUIRED_SURFACES:
+                self.results[name] = self.outcome(name, partial(STEPS[name], self))
+        finally:
+            if self.restored:
+                self.restored.close()
         return self.results
 
     def outcome(self, name: str, step: Callable[[], dict]) -> dict:
-        base = BUILDS_ON.get(name)
-        if base and self.results[base]["state"] != EXERCISED:
-            return {"state": UNCOVERED, "why": f"needs {base}"}
+        for base in BUILDS_ON.get(name, ()):
+            if self.results[base]["state"] != EXERCISED:
+                return {"state": UNCOVERED, "why": f"needs {base}"}
         try:
             return {"state": EXERCISED, "export": step()}
         except CommandFailed as failure:
@@ -653,6 +690,112 @@ class Surfaces:
             "syncState": self.tested.command("sync_state")["state"],
         }
 
+    def uploaded_keys(self) -> int:
+        """Asked of the server, as the app has no point that says so: a build
+        uploads in the background, or on `upload_room_keys`."""
+        user = self.run.users[TESTED]
+        version = user.call("GET", "/room_keys/version")["version"]
+        rooms = user.call("GET", f"/room_keys/keys?version={version}")["rooms"]
+        return sum(len(room["sessions"]) for room in rooms.values())
+
+    def key_backup(self) -> dict:
+        """The tested client makes a backup; a new device of the same user is
+        turned down with a wrong recovery key and let in with the right one."""
+        key = self.tested.command("enable_backup")
+        enabled = self.tested.until(
+            lambda: (status := own_status(self.tested))["recoveryState"] == "enabled"
+            and status["keyBackupState"] == "active"
+            and status,
+            "waiting for the backup",
+        )
+        if self.results[CONVERSATION]["state"] == EXERCISED:
+            self.said_before_the_new_device = self.tested_says(
+                "said before the new device", "e2ee.beforeNewDevice"
+            )
+            self.tested.until(self.uploaded_keys, "waiting for the room keys in the backup")
+        data = self.run.options.directory / "restored"
+        data.mkdir(exist_ok=True)
+        launch = Launch(self.run.options.binary, stall_limit=self.run.options.stall_limit)
+        self.restored = Client(launch, data, self.run.options.directory / "restored.log")
+        self.restored.configure()
+        self.restored.login(self.run.url, TESTED, PASSWORD, None)
+        restored = self.restored
+        locked = restored.until(
+            lambda: (status := own_status(restored))["recoveryState"] == "incomplete"
+            and all(device["displayName"] for device in status["devices"])
+            and status,
+            "waiting for the new device to see the recovery and its own name",
+        )
+        try:
+            restored.command("recover_with_key", {"recoveryKey": NOT_A_RECOVERY_KEY})
+            refused = None
+        except CommandFailed as failure:
+            refused = failure.code
+        restored.command("recover_with_key", {"recoveryKey": key})
+        opened = restored.until(
+            lambda: (status := own_status(restored))["recoveryState"] == "enabled"
+            and status["keyBackupState"] == "active"
+            and status["ownDeviceStatus"] == "verified"
+            and status,
+            "waiting for the new device to open the backup",
+        )
+        self.tested.until(
+            lambda: other_device_trusted(own_status(self.tested), True),
+            "waiting for the signed new device",
+        )
+        return {
+            "enabled": normalize_verification(enabled),
+            "beforeTheKey": normalize_verification(locked),
+            "wrongKey": refused,
+            "afterTheKey": normalize_verification(opened),
+        }
+
+    def backup_restore(self) -> dict:
+        """The new device reads what was said before it existed, whose room key
+        only the backup can give it."""
+        restored = self.restored
+        event_id = self.said_before_the_new_device
+        assert restored and event_id
+        restored.command("timeline_open", {"roomId": self.secret})
+        item = restored.until(
+            lambda: (found := item_by_event(restored, self.secret, event_id))
+            and not found["isUnableToDecrypt"]
+            and found,
+            "waiting for the new device to read the message",
+        )
+        return {"body": item["body"], "shield": self.exported(item.get("shield"))}
+
+    def identity_change(self) -> dict:
+        """A verified contact gets a new identity, which stands out until the
+        verification is withdrawn."""
+        user = self.run.users[PEER].user_id
+
+        def status() -> str:
+            answer = self.tested.command("user_verification_status", {"userId": user})
+            return answer["status"]
+
+        reset = identity_reset(self.peer)
+        self.tested.until(
+            lambda: status() == "verificationViolation", "waiting for the changed identity"
+        )
+        changed = self.trust()
+        self.tested.command("acknowledge_identity_change", {"userId": user})
+        self.tested.until(lambda: status() == "unverified", "waiting for the withdrawal")
+        return {"peerReset": reset, "changed": changed, "acknowledged": self.trust()}
+
+    def own_identity_reset(self) -> dict:
+        """The tested client starts over, which takes its backup with it."""
+        reset = identity_reset(self.tested)
+        after = self.tested.until(
+            lambda: (status := own_status(self.tested))["keyBackupState"] == "notSetUp"
+            and status["ownDeviceStatus"] == "verified"
+            and own_device_trusted(status)
+            and other_device_trusted(status, False)
+            and status,
+            "waiting for the backup and the old signatures to go",
+        )
+        return {"reset": reset, "status": normalize_verification(after)}
+
     def notifications(self) -> dict:
         room = self.run.room_ids[OWN_ROOM]
         mode = "mentionsOnly"
@@ -734,4 +877,8 @@ STEPS: dict[str, Callable[[Surfaces], dict]] = {
     OFFLINE: Surfaces.offline,
     NOTIFICATIONS: Surfaces.notifications,
     PUSH_RULES: Surfaces.push_rules,
+    KEY_BACKUP: Surfaces.key_backup,
+    BACKUP_RESTORE: Surfaces.backup_restore,
+    IDENTITY_CHANGE: Surfaces.identity_change,
+    IDENTITY_RESET: Surfaces.own_identity_reset,
 }

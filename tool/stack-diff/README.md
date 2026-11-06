@@ -95,10 +95,13 @@ when that line is gone and the comparison against the baseline passes.
 | `offlineRecovery` | The connection goes; the client writes a message and the peer two. Afterwards the written one arrives once, the missed ones show up without pagination and are readable. | T13, T14 |
 | `notificationMode` | The tested client changes the mode of its room. What `RoomDetailsData` then says. | T18 |
 | `pushRulesAndKeywords` | Another device sets a keyword; the peer writes a message without it and one with it in that room, once a change that shows proved the rules arrived. What each message added to the counts, which must be nothing and one each. Both are in the room list. | T18 |
+| `keyBackup` | The tested client makes a backup. A new device of the same user: its status, what a wrong recovery key is answered, and its status after the right one. | T15 |
+| `backupRestore` | That device reads a message from before it existed. | T14, T15 |
+| `identityChange` | The verified peer resets its identity. The trust export while that stands out, and after the verification is withdrawn. | T15 |
+| `identityReset` | The tested client resets its identity, and what its status says afterwards. | T15 |
 
 Not asked for yet, so a build that lacks them still passes: threads as their own
-timeline, edit history, pins, server search (T14); key backup and recovery,
-identity reset, the warning of an identity that changed (T15); spaces, knocking,
+timeline, edit history, pins, server search (T14); spaces, knocking,
 favourites, room folders (T17). The task that ports one of these adds its surface here.
 
 ## Barriers

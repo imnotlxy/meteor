@@ -242,6 +242,27 @@ async fn run(command: Command) -> String {
             let stopped = headless::stop_sync(account).await;
             lines::value_response(id, stopped.map(|()| Value::Null))
         }
+        "create_key_backup" => {
+            let created = headless::create_key_backup(account).await;
+            lines::value_response(id, created.map(|()| Value::Null))
+        }
+        "upload_room_keys" => {
+            let uploaded = headless::upload_room_keys(account).await;
+            lines::value_response(id, uploaded.map(|()| Value::Null))
+        }
+        "download_room_keys" => {
+            let downloaded = match required(&args, "roomId") {
+                Ok(room_id) => headless::download_room_keys(account, room_id)
+                    .await
+                    .map(|imported| json!(imported)),
+                Err(error) => Err(error),
+            };
+            lines::value_response(id, downloaded)
+        }
+        "wait_for_backup_key_request" => {
+            let requested = headless::wait_for_backup_key_request(account).await;
+            lines::value_response(id, requested.map(|()| Value::Null))
+        }
         "login" => {
             let result = headless::command(account, cmd, args.to_string(), payload).await;
             let result = match result {

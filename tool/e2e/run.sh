@@ -94,8 +94,16 @@ export E2E_OUT
     echo "the build failed, see $E2E_OUT/build.log" >&2
     exit 1
   }
+  if [ -z "${METEOR_E2E_HEADLESS:-}" ]; then
+    cargo build -p headless --bin meteor-headless >>"$E2E_OUT/build.log" 2>&1 || {
+      echo "the build failed, see $E2E_OUT/build.log" >&2
+      exit 1
+    }
+    METEOR_E2E_HEADLESS=$(cargo metadata --no-deps --format-version 1 |
+      sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/debug/meteor-headless
+  fi
 } 9<&-
-export METEOR_E2E_CONTINUWUITY
+export METEOR_E2E_CONTINUWUITY METEOR_E2E_HEADLESS
 
 # What the sessions share. A reused E2E_OUT must not bring back the state of
 # an earlier run.

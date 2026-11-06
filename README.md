@@ -161,7 +161,7 @@ void main() {
 ```
 
 - `Actor` (`support/actor.dart`) is anyone but the app: it seeds rooms and history over the client-server API and plays the other side. Add a method when a scenario needs a new action.
-- `SdkDevice` (`support/sdk_device.dart`) is another device of an actor's account with real encryption keys, for verification and key sharing. It runs `native/hub/examples/e2e_device.rs`; add a command there when a scenario needs a new action.
+- `HeadlessDevice` (`support/headless_device.dart`) is another device of an actor's account with real encryption keys, for verification and key sharing. It runs `meteor-headless`, or the build `METEOR_E2E_HEADLESS` names; add a process command in `native/headless` when a scenario needs a new action.
 - `MeteorApp` (`support/meteor_app.dart`) drives the app by text, tooltip, Key or semantics label. `waitFor` and `waitUntil` pump frames until the condition holds. Never add sleeps, and do not use `pumpAndSettle`, which never returns while a progress indicator spins. The limit in `MeteorApp.scenarioLimit` only guards against hangs.
 - `homeserver.requests` is the log of the proxy in front of the server. To assert that a request did not happen, first wait for something in the app that proves the moment for it has passed.
 

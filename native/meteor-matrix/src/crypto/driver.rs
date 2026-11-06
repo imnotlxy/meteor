@@ -10,14 +10,16 @@ use matrix_sdk_base::cross_process_lock::{
     FIRST_CROSS_PROCESS_LOCK_GENERATION, LEASE_DURATION_MS, TryLock,
 };
 use matrix_sdk_crypto::{
-    BootstrapCrossSigningError, OlmError, OlmMachine, OlmMachineBuilder,
+    BootstrapCrossSigningError, MegolmError, OlmError, OlmMachine, OlmMachineBuilder,
     store::{CryptoStoreError, DynCryptoStore, IntoCryptoStore},
 };
 use matrix_sdk_sqlite::{OpenStoreError, SqliteCryptoStore};
 use meteor_net::NetError;
 use meteor_store::StoreError;
 use meteor_sync::{Busy, Stale};
-use ruma::{OwnedDeviceId, OwnedUserId, api::client::keys::upload_signatures::v3::Failure};
+use ruma::{
+    OwnedDeviceId, OwnedRoomId, OwnedUserId, api::client::keys::upload_signatures::v3::Failure,
+};
 use std::{
     collections::BTreeMap,
     ops::Deref,
@@ -63,6 +65,10 @@ pub enum CryptoError {
     #[error(transparent)]
     Olm(#[from] OlmError),
     #[error(transparent)]
+    Megolm(#[from] MegolmError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
     Bootstrap(#[from] BootstrapCrossSigningError),
     #[error(transparent)]
     Net(#[from] NetError),
@@ -89,6 +95,10 @@ pub enum CryptoError {
     /// A room message of the machine didn't get through. It offers it again.
     #[error("a room message of a verification was not sent")]
     RoomMessageNotSent,
+    /// A room this device knows as encrypted lost its encryption state on the
+    /// server. Sending in the clear is no answer to that.
+    #[error("the server no longer tells how the encrypted room {0} is encrypted")]
+    RoomEncryptionLost(OwnedRoomId),
     /// A verification message has no way out in this process.
     #[error("this process can not send room messages")]
     NoRoomMessages,
@@ -174,6 +184,10 @@ pub(super) struct Inner {
     rebuilds: watch::Sender<u64>,
     pub(super) wake: Notify,
     pub(super) key_claim: Arc<Mutex<()>>,
+    /// Held while events go into the machine and while a SAS is started. The
+    /// lease does not do this, everyone in this process shares it, and the
+    /// machine would start a second SAS next to a start it is taking in.
+    pub(super) flow_steps: Mutex<()>,
     pub(super) verification: watch::Sender<OwnVerification>,
 }
 
@@ -252,6 +266,7 @@ impl CryptoDriver {
                 rebuilds: watch::Sender::new(0),
                 wake: Notify::new(),
                 key_claim: Arc::default(),
+                flow_steps: Mutex::default(),
                 verification: watch::Sender::new(OwnVerification::Unknown),
             }),
         })

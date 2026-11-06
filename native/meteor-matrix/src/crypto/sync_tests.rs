@@ -257,7 +257,7 @@ impl E2eeHost for CountingHost {
         self.outages.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn deliver(&self, _changes: E2eeChanges) {
+    async fn deliver(&self, _changes: E2eeChanges) {
         self.delivered.fetch_add(1, Ordering::Relaxed);
     }
 }

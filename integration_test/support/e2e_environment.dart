@@ -11,7 +11,7 @@ abstract final class E2eEnvironment {
 
   static String get continuwuityBinary => _require('METEOR_E2E_CONTINUWUITY');
 
-  static String get sdkDeviceBinary => _require('METEOR_E2E_SDK_DEVICE');
+  static String get headlessBinary => _require('METEOR_E2E_HEADLESS');
 
   static String _require(String name) {
     final value = Platform.environment[name];

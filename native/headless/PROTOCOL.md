@@ -163,6 +163,10 @@ These are served by the process itself rather than by the app's dispatcher, beca
 | `start_sync` | none, plus the command's `accountId` | `null`, see [Sync](#sync). |
 | `stop_sync` | none, plus the command's `accountId` | `null`, once nothing of the account is connected any more. See [Sync](#sync). |
 | `access_token` | none, plus the command's `accountId` | `{"accessToken":"..."}`, the account's current token, for a test proxy to tell clients apart. It exists only in this protocol, and the process never writes it to a log. |
+| `create_key_backup` | none, plus the command's `accountId` | `null`, once a new key backup exists on the server, without secret storage, so that only devices this one tells know its key. The app's commands always pair a backup with secret storage. |
+| `upload_room_keys` | none, plus the command's `accountId` | `null`, once every room key the device holds is in the enabled backup. The app uploads in the background and has no such point to wait for. |
+| `download_room_keys` | `roomId`, plus the command's `accountId` | The number of the room's keys in the backup that the device did not have, or `null` if it has no access to a backup. |
+| `wait_for_backup_key_request` | none, plus the command's `accountId` | `null`, once another device of the account has asked this one for the backup key, right away if it already has. Holds one of the commands in flight until then. |
 
 `fetch_notification` and `notification_action` need no `configure_storage`, like the C entry points they stand for, which run in notification extensions. Running them in a separate process on the data directory of a live client is how a tool exercises that case. They block for as long as the entry points do, and other commands keep running meanwhile. In these two commands `accountId` is an argument inside `args`, as in the C entry points, and may be absent.
 
@@ -314,6 +318,14 @@ METEOR_HEADLESS_HOMESERVER=http://localhost:8100 \
 METEOR_HEADLESS_USERS=name:password,name:password \
 cargo nextest run -p headless --test protocol --run-ignored all --status-level skip \
   -E '(test(shell::) + test(integration::)) - test(account_lock)'
+```
+
+`tests/security.rs` runs verification, key backup and recovery between real clients, one process per device. Each test registers users of its own, with a registration token:
+
+```sh
+METEOR_HEADLESS_HOMESERVER=http://localhost:8100 \
+METEOR_HEADLESS_REGISTRATION_TOKEN=token \
+cargo nextest run -p headless --test security --run-ignored only
 ```
 
 Some tests wait for the lines on stderr that tell a saturated process and an abandoned command, because in those states stdout says nothing by design. They are not protocol, and only those tests read them.

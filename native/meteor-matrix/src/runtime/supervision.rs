@@ -10,14 +10,14 @@ use super::{
     server::ServerApi,
     status::{Cause, Link, Report, SyncHealth},
 };
-use crate::accounts::Account;
+use crate::accounts::{Account, AccountEvent};
 use crate::crypto::{
     CryptoError, E2eeChanges, E2eeHost, E2eeSync, OutgoingRequests, SyncEnd, earliest_of,
 };
 use crate::ops::{keep_own_presence_alive, push_presence_changes};
 use crate::rooms::{LeftElsewhereChecks, backfill_previews, mark_rooms_left_elsewhere};
 use crate::send::{self, RoomMessages};
-use meteor_dto::{ErrorCode, SyncState};
+use meteor_dto::{ErrorCode, SyncState, UserIdentitiesChangedData};
 use meteor_net::{Net, NetError, SendOptions, SessionEvent, describe_error};
 use meteor_sync::{Backoff, Connection, Generation};
 use ruma::{OwnedRoomId, RoomId, api::client::uiaa::AuthData};
@@ -395,13 +395,17 @@ async fn settle_previews(running: Arc<Running>) {
 /// gets its next chance when the server is back.
 async fn run_crypto(running: Arc<Running>) {
     let session = &running.session;
-    let outgoing = RoomMessages::new(session.clone()).outgoing();
+    let outgoing = session.security.outgoing();
     let auth = running.account.take_login_auth();
     let setting_up = async {
         let mut recoveries = running.control().subscribe_to_recoveries();
         loop {
-            let set_up = set_up_crypto(session, &outgoing, auth.clone()).await;
+            let set_up = set_up_crypto(session, outgoing, auth.clone()).await;
             running.control().set_up_tried.send_replace(true);
+            let set_up = match set_up {
+                Ok(()) => session.security.set_up().await.map_err(|e| e.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
             let Err(error) = set_up else {
                 return;
             };
@@ -411,7 +415,65 @@ async fn run_crypto(running: Arc<Running>) {
             }
         }
     };
-    tokio::join!(outgoing.run(), setting_up);
+    let recoveries = running.control().subscribe_to_recoveries();
+    tokio::join!(
+        outgoing.run(),
+        setting_up,
+        session.security.clone().run(recoveries),
+        publish_security(&running),
+    );
+}
+
+/// What the user sees of encryption, whenever it changes. A status is read
+/// when its turn comes, so a burst of changes makes few of them.
+async fn publish_security(running: &Running) {
+    let security = &running.session.security;
+    let account = &running.account;
+    let mut status = security.status_changes();
+    let mut identities = security.identity_changes();
+    let mut warnings = security.identity_warning_changes();
+    let mut flow_rooms = security.verification_rooms();
+    loop {
+        tokio::select! {
+            changed = status.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                status.mark_unchanged();
+                account.emit(AccountEvent::VerificationStatus(security.status().await));
+            }
+            changed = identities.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                identities.mark_unchanged();
+                if let Some(change) = security.take_identity_changes() {
+                    account.emit(AccountEvent::UserIdentitiesChanged(
+                        UserIdentitiesChangedData {
+                            user_ids: change.user_ids.iter().map(ToString::to_string).collect(),
+                            own_identity_changed: change.own_identity_changed,
+                        },
+                    ));
+                }
+            }
+            changed = warnings.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                warnings.mark_unchanged();
+                for change in security.take_identity_warning_changes() {
+                    account.emit(AccountEvent::RoomIdentityWarnings(change));
+                }
+            }
+            changed = flow_rooms.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                let rooms = flow_rooms.borrow_and_update().clone();
+                running.control().set_pinned_rooms(rooms);
+            }
+        }
+    }
 }
 
 async fn set_up_crypto(
@@ -473,7 +535,11 @@ impl E2eeHost for E2eeLink<'_> {
         self.0.resuming(Link::E2ee, connection);
     }
 
-    fn deliver(&self, _changes: E2eeChanges) {
+    async fn deliver(&self, changes: E2eeChanges) {
+        let security = &self.0.session.security;
+        security
+            .on_to_device_events(&changes.to_device_events)
+            .await;
         self.0.progressed(Link::E2ee, false);
     }
 }
@@ -590,11 +656,14 @@ pub(super) fn reload_members_of(running: &Arc<Running>, rooms: Vec<OwnedRoomId>)
     for room_id in rooms {
         let running = running.clone();
         running.account.tasks().clone().spawn(async move {
-            if let Err(error) =
+            let reloaded =
                 members::reload_members(&running.session, &room_id, SendOptions::until_cancelled())
-                    .await
-            {
-                eprintln!("meteor: fetching the members of {room_id} failed: {error}");
+                    .await;
+            match reloaded {
+                Ok(_) => running.session.security.on_members_changed(&room_id).await,
+                Err(error) => {
+                    eprintln!("meteor: fetching the members of {room_id} failed: {error}")
+                }
             }
         });
     }

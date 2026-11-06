@@ -9,7 +9,7 @@ use super::{
 };
 use futures_util::future::BoxFuture;
 use meteor_dto::AccountId;
-use meteor_matrix::runtime::SyncControl;
+use meteor_matrix::{crypto::Security, runtime::SyncControl};
 use std::sync::Arc;
 use tokio::runtime::Handle;
 
@@ -100,6 +100,50 @@ pub fn start_sync(account: Option<String>) -> Result<(), HubError> {
 /// Returns once the account is no longer connected.
 pub async fn stop_sync(account: Option<String>) -> Result<(), HubError> {
     sync_control(account)?.stop_syncing().await;
+    Ok(())
+}
+
+fn security(account: Option<String>) -> Result<Arc<Security>, HubError> {
+    let issued = manager().issue(account.map(AccountId::new).as_ref());
+    issued
+        .account()?
+        .session()
+        .map(|session| session.security.clone())
+        .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "Not logged in"))
+}
+
+/// Makes a key backup without secret storage, which no command of the app
+/// does, so that nothing but this device holds its key.
+pub async fn create_key_backup(account: Option<String>) -> Result<(), HubError> {
+    security(account)?
+        .create_backup()
+        .await
+        .map_err(|error| error.to_hub("Creating the key backup failed"))
+}
+
+/// Returns once every room key the device holds is in the backup.
+pub async fn upload_room_keys(account: Option<String>) -> Result<(), HubError> {
+    security(account)?
+        .upload_room_keys()
+        .await
+        .map_err(|error| error.to_hub("Uploading room keys failed"))
+}
+
+/// Fetches the room's keys from the backup, and tells how many this device
+/// did not have. `None` means that it has no access to a backup.
+pub async fn download_room_keys(
+    account: Option<String>,
+    room_id: &str,
+) -> Result<Option<usize>, HubError> {
+    security(account)?
+        .download_room_keys(room_id)
+        .await
+        .map_err(|error| error.to_hub("Downloading room keys failed"))
+}
+
+/// Returns once another device has asked this one for the backup key.
+pub async fn wait_for_backup_key_request(account: Option<String>) -> Result<(), HubError> {
+    security(account)?.backup_key_requested().await;
     Ok(())
 }
 

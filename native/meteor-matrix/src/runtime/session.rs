@@ -3,7 +3,7 @@
 
 use super::supervision::SyncControl;
 use crate::accounts::Account;
-use crate::crypto::{CryptoDriver, CryptoError, Holder};
+use crate::crypto::{CryptoDriver, CryptoError, Holder, Security};
 use crate::media::Media;
 use crate::ops::{AccountOps, DirectChatLocks};
 use crate::rooms::{RoomRules, RoomsModel};
@@ -21,6 +21,7 @@ const STATE_DATABASE: &str = "meteor.sqlite3";
 pub struct Session {
     pub net: Net,
     pub crypto: CryptoDriver,
+    pub security: Arc<Security>,
     pub store: Arc<Store>,
     pub rooms: Arc<RoomsModel>,
     pub sync: Arc<SyncControl>,
@@ -59,6 +60,12 @@ impl Session {
             crypto.close().await;
         }
         let (net, store, rooms) = opened?;
+        let security = Security::new(
+            crypto.clone(),
+            net.clone(),
+            store.clone(),
+            account.tasks().clone(),
+        );
         let media = Media::open(
             account,
             net.clone(),
@@ -75,6 +82,7 @@ impl Session {
         Ok(Self {
             net,
             crypto,
+            security,
             store,
             rooms,
             sync: Arc::default(),

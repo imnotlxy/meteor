@@ -149,6 +149,8 @@ const RELEASES: [&str; 7] = [
     "cancel_identity_reset",
 ];
 
+const PORTED_RELEASE: &str = "cancel_identity_reset";
+
 fn issue(
     manager: &AccountManager,
     account: Option<&str>,
@@ -191,13 +193,14 @@ async fn letting_go_on_a_running_account_is_left_to_its_domain() {
     let manager = &fixture.manager;
     manager.configure(fixture.app_dir.to_path_buf()).await;
 
-    for name in RELEASES {
+    for name in RELEASES.iter().filter(|name| **name != PORTED_RELEASE) {
         let answer = issue(manager, Some("a"), name).await;
         assert!(
             matches!(answer, Some(ErrorCode::NotPorted | ErrorCode::Invalid)),
             "{name}: {answer:?}"
         );
     }
+    assert_eq!(issue(manager, Some("a"), PORTED_RELEASE).await, None);
 }
 
 #[tokio::test]

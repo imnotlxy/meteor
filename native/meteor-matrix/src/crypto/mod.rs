@@ -6,23 +6,38 @@
 //! machine that another process has outdated gets replaced. [`OutgoingRequests`]
 //! and [`E2eeSync`] are the two loops of a running account.
 
+mod account_data;
+mod backup;
 mod bootstrap;
 mod driver;
+mod identity_reset;
+mod identity_warnings;
 mod outgoing;
 pub(crate) mod pause;
+mod recovery;
 mod refresh_lock;
+mod room_messages;
+mod secret_storage;
+mod security;
+mod security_error;
 mod store;
 mod sync;
 #[cfg(test)]
 pub(crate) mod test_server;
 mod tracking;
+mod verification;
 
+pub use backup::BackupPhase;
 pub use bootstrap::OwnVerification;
 pub use driver::{CryptoDriver, CryptoError, CryptoGuard, Holder};
 pub use outgoing::{OutgoingHost, OutgoingRequests};
+pub use recovery::RecoveryState;
 pub use refresh_lock::LeaseRefreshLock;
+pub use security::{IdentitiesChanged, Security};
+pub use security_error::SecurityError;
 pub use sync::{E2eeChanges, E2eeHost, E2eeSync, Round, SyncEnd, earliest_of, sync_failure};
 pub use tracking::{RoomMembersChange, changes_key_recipients};
+pub use verification::RoomTimeline;
 
 #[cfg(test)]
 mod bootstrap_tests;
@@ -31,11 +46,15 @@ mod crash_tests;
 #[cfg(test)]
 mod driver_tests;
 #[cfg(test)]
+mod identity_reset_tests;
+#[cfg(test)]
 mod live_tests;
 #[cfg(test)]
 mod outgoing_tests;
 #[cfg(test)]
 mod processes_tests;
+#[cfg(test)]
+mod security_tests;
 #[cfg(test)]
 mod sync_tests;
 #[cfg(test)]
