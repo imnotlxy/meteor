@@ -1,0 +1,201 @@
+# stack-diff
+
+Runs the same seeded workload against two builds of the headless client, each
+on its own new homeserver, and compares what the client showed, field by field
+and barrier by barrier. It answers one question: does a user see anything
+different with this build? Every difference has to be explained by an entry in
+[`allowlist.toml`](allowlist.toml), or the comparison fails.
+
+It needs Python 3.11 or newer and no packages. Clients speak versions 2 and 3 of
+the protocol in [`native/headless/PROTOCOL.md`](../../native/headless/PROTOCOL.md).
+
+```sh
+cargo build -p headless
+python3 tool/stack-diff/stack_diff.py both --seed 1 --length 80 \
+    --left target/debug/meteor-headless --right /path/to/other/meteor-headless
+```
+
+`run --build … --out a.json` runs one build and `compare a.json b.json` compares
+two saved runs, so a slow baseline only has to run once per seed.
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | Nothing unexplained. |
+| 1 | At least one difference no allowlist entry explains. |
+| 2 | A run did not finish, or a [required surface](#required-surfaces) was not covered, for example because the build can't sign in yet. This is never a pass, whatever the finished part looked like. |
+
+A wait that goes on for `--stall-limit` seconds ends the run as unfinished. It is
+a watchdog: no result depends on how fast something was.
+
+`--strict` ignores the allowlist, for two runs of one build.
+
+`--peer-build` picks the build of the encrypted peer, by default the one under
+test. While a build can't do all a peer has to, compare with a peer of the
+baseline on both sides, so that only the tested client differs.
+
+## Homeservers
+
+`--server continuwuity` (the default) starts the release pinned for the end-to-end
+tests, or the binary given with `--continuwuity`. `--server synapse` starts the
+Complement image of Synapse with
+Podman; there is no public image of it, so build one from Synapse's
+`docker/complement` and pass it with `--synapse-image`. The Synapse in that
+image runs on SQLite, with a certificate authority made up for the run.
+
+Both start from an empty database on a private port, and are gone afterwards. A
+template of an already set up server would start faster, but the point is that
+both sides of a comparison begin from the same nothing.
+
+Use Synapse for a verdict, see [Limits](#limits).
+
+The tested client reaches its server through a small proxy in
+[`harness/proxy.py`](harness/proxy.py), which can take the connection away and
+sees how far the client got with its to-device messages.
+
+## The workload
+
+`workload.py` turns a seed and a length into a list of steps, so that a seed
+alone decides what happens. Other users act through the Matrix API directly,
+and the tested account only through protocol commands: messages, replies,
+threads, edits, reactions, redactions, polls, joins, leaves, and messages it has
+no key for on one side; sends, read markers, opening and closing timelines,
+pagination and accepting invites on the other.
+
+Messages from others to encrypted rooms are always ones the tested client can't
+decrypt here, because they come from plain API calls. Decryption that works
+comes after the workload, in the [surfaces](#required-surfaces).
+
+What the client does with a read marker, a pagination or opening and closing a
+timeline depends on how far sync got, so these steps wait for a barrier after
+anything a peer did in that room.
+
+## Required surfaces
+
+After the workload, `surfaces.py` runs a fixed series of steps, the same for each
+seed, with `peer`: a second client with a crypto stack of its own. Each surface
+exports what the tested client shows, normalized like the barriers, under
+`surfaces/<name>/export`.
+
+Every surface in this list has to be exercised by both runs. One that a build
+can't do, because a command answers `notPorted`, because a surface it builds on
+was not covered or because the run stopped before it, ends the comparison with
+exit status 2 and a `NOT COVERED` line, even if both runs agree. A workload step
+that answers `notPorted` counts the same. A migration task is done with a surface
+when that line is gone and the comparison against the baseline passes.
+
+| Surface | What it does and exports | Task |
+| --- | --- | --- |
+| `encryptedConversation` | Peer creates an encrypted room and invites; both write and read each other. The timeline, and what became of the tested client's message at the peer. | T13, T14 |
+| `drafts` | A message draft with a reply target and HTML, and an edit draft, read back after a clean restart. | T13 |
+| `membersAndPowerLevels` | The tested client creates a room, invites the peer and makes it a moderator. `RoomMembersData`, profiles, `RoomDetailsData`, `RoomPowerLevelSettingsData`. | T17 |
+| `verificationShields` | Before verification: own device and devices without their IDs, the peer's status, identity warnings, the shields of an encrypted message and of one sent in the clear. | T15 |
+| `sasVerification` | A real emoji verification of the peer in a direct room, and the same export after it. | T15 |
+| `media` | An encrypted image each way, compared by SHA-256 with what was sent, and the timeline with both. | T13, T16 |
+| `offlineRecovery` | The connection goes; the client writes a message and the peer two. Afterwards the written one arrives once, the missed ones show up without pagination and are readable. | T13, T14 |
+| `notificationMode` | The tested client changes the mode of its room. What `RoomDetailsData` then says. | T18 |
+
+Not asked for yet, so a build that lacks them still passes: threads as their own
+timeline, edit history, pins, server search (T14); key backup and recovery,
+identity reset, the warning of an identity that changed (T15); video, audio, files,
+upload limits (T16); spaces, knocking, favourites, room folders (T17); push rules
+and keywords (T18). The task that ports one of these adds its surface here.
+
+## Barriers
+
+A barrier is the point where both runs have to be in the same state, reached
+without any sleep:
+
+1. The tested user tags each joined room with the barrier's number, which the
+   room list shows. It is not a timeline event, because a timeline event would
+   push the one under test out of the short timeline a closed room syncs with.
+2. A message goes to a dedicated clock room, and the barrier waits for it to
+   become that room's last message. Room updates arrive in order, so what was
+   sent earlier has arrived too.
+3. Each open timeline gets a reaction on its newest item, and the barrier waits
+   for it in the snapshot. The reaction is left out of the comparison.
+
+The generator allows one event per closed room between barriers, because that
+is all that a client is certain to have by then.
+
+The surfaces have their own waits, all on state: an event in a snapshot, a
+to-device marker the client went past, a flow state, `sync_state`. A readable
+message means that the sync with the event and the to-device messages before the
+marker were both handled, and that a last decryption attempt ended.
+
+## Normalization
+
+At every barrier the run exports `RoomSummaryData`, `ChatMessageData` and unread
+counts. IDs become the workload's labels, so that `$abc` reads `quiet.2` in both
+runs. Timestamps become their rank among those of the same field, from the
+newest. A transaction ID and the source of an image only count as being there
+or not, since the source holds a random key; the image itself is compared by its
+bytes. Device IDs and verification flow IDs are dropped. The order of `room_list`
+is dropped, because it is the order of a hash map and the app sorts it itself;
+the order of a timeline is compared.
+
+Nothing is merged. A timeline is a dictionary by item with its order next to it,
+and an event shown twice stays twice, the second time as `label#2`, so `[A]`
+against `[A, A]` differs in `order` and in the fields of `A#2`. The same goes for
+a room listed twice.
+
+## The allowlist
+
+An entry in [`allowlist.toml`](allowlist.toml) explains one field going from one
+value to another:
+
+```toml
+[[allow]]
+path = "barriers/*/rooms/*/unreadCount"
+left = 1
+right = 0
+why = "What changed and why it is fine."
+```
+
+All four keys are required. `*` stands for exactly one whole path segment, such as
+a barrier or a room, and the path starts at a part of the run (`barriers`,
+`surfaces`, `steps`, `blocked`) and ends in a field, spelled out. `barriers/*`,
+`**`, `barriers/1*/unreadCount` and the like are refused when the file is loaded,
+which is exit status 2. Several values take several entries. `"<missing>"` is a
+field only one side has, `"<null>"` one that is null.
+
+## The self-test
+
+The self-test needs a commit that can sign in, which is the last one before the
+migration replaced login. `selftest/build.sh` builds it clean and once for each
+plant:
+
+| Build | Patch | Has to show up at |
+| --- | --- | --- |
+| `planted` | [one unread message too few](selftest/planted-difference.patch) | `barriers/…/unreadCount` |
+| `duplicate` | [the newest event of a timeline twice](selftest/planted-duplicate.patch) | the `order` of a timeline |
+| `surface` | [a draft loses its HTML](selftest/planted-surface.patch) | `surfaces/drafts/…/htmlText` |
+
+`selftest/check.sh` then requires that the same build and seed show nothing, that
+each plant fails where it should, and that entries with exact values explain the
+first one and nothing else.
+
+```sh
+git worktree add /tmp/baseline <commit>
+tool/stack-diff/selftest/build.sh /tmp/baseline /tmp/built
+tool/stack-diff/selftest/check.sh /tmp/built --seed 1 --length 80
+```
+
+`python3 -m unittest discover tool/stack-diff/tests` covers the parts that need
+no homeserver.
+
+## Limits
+
+- A debug build of the Matrix SDK 0.18 stops at a `debug_assert!` in
+  `linked_chunk/order_tracker.rs` for some workloads. That run reports exit
+  status 2. Release builds don't have the assertion.
+- Differences in what the client sends to the server are only seen as far as
+  they come back to it.
+- Continuwuity is noisy with the baseline build. A timeline opened right after
+  the first barrier, as seed 6 does, sometimes shows a different window or unread
+  count, although the same answers reached the client; and an in-room verification
+  sometimes stays at `requested` on the side that asked, which ends as unfinished.
+  Seeds 1 to 4 and 7 to 12 agreed. Synapse agreed in all 12 runs of seeds 1 to 4
+  and 6 to 9, so a verdict is Synapse's.
+- A plant only shows where the workload gives it something to change: seed 2 at
+  length 60 on Continuwuity has no unread message at any barrier, and `planted`
+  goes unnoticed there. Seeds 1, 3, 4, 7 and 8 at length 80 show it.

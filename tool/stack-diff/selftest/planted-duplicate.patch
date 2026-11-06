@@ -1,0 +1,21 @@
+diff --git a/native/headless/src/process.rs b/native/headless/src/process.rs
+index 5c646b00..093f3e0e 100644
+--- a/native/headless/src/process.rs
++++ b/native/headless/src/process.rs
+@@ -245,7 +245,15 @@ async fn run(command: Command) -> String {
+ fn timeline_snapshot(account: Option<String>, args: &Value) -> Result<Value, HubError> {
+     let key = required(args, "timelineKey")?;
+     match headless::timeline_snapshot(account, key)? {
+-        Some(view) => lines::timeline(view),
++        Some(view) => {
++            let mut timeline = lines::timeline(view)?;
++            if let Some(items) = timeline["items"].as_array_mut()
++                && let Some(newest) = items.iter().rfind(|item| item["eventId"].is_string())
++            {
++                items.push(newest.clone());
++            }
++            Ok(timeline)
++        }
+         None => Ok(Value::Null),
+     }
+ }

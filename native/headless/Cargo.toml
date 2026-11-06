@@ -10,12 +10,16 @@ workspace = true
 name = "meteor-headless"
 path = "src/main.rs"
 
+[features]
+crash-points = ["dep:meteor-faults", "meteor-faults/crash-points"]
+
 [dependencies]
 base64 = "0.22.1"
 futures-util = "0.3.34"
 hub = { path = "../hub", features = ["headless"] }
 libc = "0.2"
 meteor-dto = { path = "../meteor-dto" }
+meteor-faults = { path = "../meteor-faults", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { workspace = true }
 tokio = { version = "1.53.1", features = ["macros", "rt", "sync"] }

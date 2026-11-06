@@ -1459,6 +1459,7 @@ dependencies = [
  "hub",
  "libc",
  "meteor-dto",
+ "meteor-faults",
  "serde",
  "serde_json",
  "tempfile",

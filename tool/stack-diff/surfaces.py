@@ -1,0 +1,516 @@
+"""What a build has to get through besides the seeded workload.
+
+Each surface is a fixed series of steps that the same seed-independent script
+runs against the tested client, together with a real encrypted peer: a second
+client with a crypto stack of its own, which the Matrix API users of the
+workload are not. A surface ends with what the tested client shows, normalized
+as everything else, so that it takes part in the comparison.
+
+A surface a build can't do yet is not a pass: `REQUIRED_SURFACES` is what a
+comparison asks for, and `compare.gaps` turns all that isn't `EXERCISED` into
+exit status 2. See the README for which migration task lights up which surface.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import struct
+import zlib
+from typing import TYPE_CHECKING, Any, Callable
+
+from harness.fences import item_by_event, settled_item, to_device_fence
+from harness.headless import Client, CommandFailed, Launch
+from harness.matrix import PASSWORD
+from normalize import (
+    keyed_by,
+    normalize_timeline,
+    normalize_verification,
+    rewrite_ids,
+    strip_run_specifics,
+)
+from workload import PEER, TESTED
+
+if TYPE_CHECKING:
+    from run import Run
+
+NOT_PORTED = "notPorted"
+EXERCISED, UNCOVERED = "exercised", "uncovered"
+
+CONVERSATION = "encryptedConversation"
+DRAFTS = "drafts"
+MEMBERS = "membersAndPowerLevels"
+SHIELDS = "verificationShields"
+SAS = "sasVerification"
+MEDIA = "media"
+OFFLINE = "offlineRecovery"
+NOTIFICATIONS = "notificationMode"
+# In the order they run.
+REQUIRED_SURFACES = (CONVERSATION, DRAFTS, MEMBERS, SHIELDS, SAS, MEDIA, OFFLINE, NOTIFICATIONS)
+# The room a surface works in comes from another one.
+BUILDS_ON = {
+    DRAFTS: CONVERSATION,
+    SHIELDS: CONVERSATION,
+    SAS: CONVERSATION,
+    MEDIA: CONVERSATION,
+    OFFLINE: CONVERSATION,
+    NOTIFICATIONS: MEMBERS,
+}
+
+SECRET_ROOM = "e2ee"
+OWN_ROOM = "own"
+IMAGE_SIDE = 2
+MODERATOR_LEVEL = 50
+
+
+def tiny_png(red: int) -> bytes:
+    """A real image of `IMAGE_SIDE` pixels a side, the same in every run."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        checked = kind + data
+        return struct.pack(">I", len(data)) + checked + struct.pack(">I", zlib.crc32(checked))
+
+    header = struct.pack(">IIBBBBB", IMAGE_SIDE, IMAGE_SIDE, 8, 2, 0, 0, 0)
+    row = b"\0" + bytes((red, 0, 0)) * IMAGE_SIDE
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(row * IMAGE_SIDE))
+        + chunk(b"IEND", b"")
+    )
+
+
+def digest(data: bytes | None) -> str | None:
+    return hashlib.sha256(data).hexdigest() if data is not None else None
+
+
+def rooms_of(client: Client) -> list[dict]:
+    listed = client.command("room_list")
+    return listed["rooms"] if isinstance(listed, dict) else listed
+
+
+def join_when_invited(client: Client, room: str, who: str) -> None:
+    def summary() -> dict | None:
+        return next((entry for entry in rooms_of(client) if entry["id"] == room), None)
+
+    client.until(summary, f"waiting for {who} to be invited")
+    client.command("accept_room_invite", {"roomId": room})
+    client.until(
+        lambda: (entry := summary()) and not entry["isInvited"], f"waiting for {who} to join"
+    )
+
+
+class Surfaces:
+    def __init__(self, run: "Run", peer: Client):
+        self.run = run
+        self.peer = peer
+        self.results: dict[str, dict] = {}
+        self.marks = 0
+
+    @property
+    def tested(self) -> Client:
+        assert self.run.client
+        return self.run.client
+
+    @property
+    def secret(self) -> str:
+        return self.run.room_ids[SECRET_ROOM]
+
+    # Running them.
+
+    def perform(self) -> dict[str, dict]:
+        steps: dict[str, Callable[[], dict]] = {
+            CONVERSATION: self.conversation,
+            DRAFTS: self.drafts,
+            MEMBERS: self.members,
+            SHIELDS: self.shields,
+            SAS: self.sas,
+            MEDIA: self.media,
+            OFFLINE: self.offline,
+            NOTIFICATIONS: self.notifications,
+        }
+        for name in REQUIRED_SURFACES:
+            self.results[name] = self.outcome(name, steps[name])
+        return self.results
+
+    def outcome(self, name: str, step: Callable[[], dict]) -> dict:
+        base = BUILDS_ON.get(name)
+        if base and self.results[base]["state"] != EXERCISED:
+            return {"state": UNCOVERED, "why": f"needs {base}"}
+        try:
+            return {"state": EXERCISED, "export": step()}
+        except CommandFailed as failure:
+            if failure.code != NOT_PORTED:
+                raise
+            return {"state": UNCOVERED, "why": f"{failure.cmd} is not ported"}
+
+    # What the surfaces build on.
+
+    def label(self, event_id: str, label: str) -> str:
+        self.run.remember(label, event_id)
+        return event_id
+
+    def peer_says(self, body: str, label: str) -> str:
+        answer = self.peer.command(
+            "send_message", {"roomId": self.secret, "body": body, "mentions": []}
+        )
+        return self.label(answer["eventId"], label)
+
+    def tested_says(self, body: str, label: str) -> str:
+        answer = self.tested.command(
+            "send_message", {"roomId": self.secret, "body": body, "mentions": []}
+        )
+        event_id = self.label(answer["eventId"], label)
+        self.await_item(self.peer, event_id, f"{label} at the peer")
+        return event_id
+
+    def await_item(self, client: Client, event_id: str, what: str) -> None:
+        client.until(lambda: item_by_event(client, self.secret, event_id), f"waiting for {what}")
+
+    def await_readable(self, event_id: str, what: str) -> dict:
+        """The item `event_id` once both its ways in have passed it: the sync
+        that brings the event, and the to-device messages that bring its key."""
+        self.await_item(self.tested, event_id, what)
+        self.marks += 1
+        to_device_fence(
+            self.tested,
+            self.run.proxy,
+            self.run.users["peer1"],
+            self.run.users[TESTED].user_id,
+            f"surface mark {self.marks}",
+        )
+        return settled_item(self.tested, self.secret, event_id)
+
+    def timeline(self) -> dict | None:
+        return normalize_timeline(self.tested.snapshot(self.secret), self.run.labels)
+
+    def at_peer(self, event_id: str) -> dict:
+        """What became of a message of the tested client at the other end. Only
+        that: the peer is not what is being compared."""
+        snapshot = self.peer.snapshot(self.secret) or {"items": []}
+        shown = [item for item in snapshot["items"] if item.get("eventId") == event_id]
+        return {
+            "times": len(shown),
+            "readable": [not item["isUnableToDecrypt"] for item in shown],
+        }
+
+    def exported(self, value: Any) -> Any:
+        return strip_run_specifics(rewrite_ids(value, self.run.labels))
+
+    # The surfaces.
+
+    def conversation(self) -> dict:
+        """Two real crypto stacks in one room, and each reads the other. The
+        invite waits for the keys of the tested device, because a server may
+        never mention keys uploaded before two users shared a room."""
+        run = self.run
+        self.tested.until(lambda: run.proxy.device_keys_uploaded, "waiting for the device keys")
+        created = self.peer.command(
+            "create_room",
+            {
+                "name": "Encrypted",
+                "inviteUserIds": [],
+                "joinRule": "invite",
+                "publishInDirectory": False,
+                "isEncrypted": True,
+            },
+        )
+        room = created if isinstance(created, str) else created["roomId"]
+        run.room_ids[SECRET_ROOM] = room
+        run.labels.name(room, f"room:{SECRET_ROOM}")
+        self.peer.command("timeline_open", {"roomId": room})
+        self.peer.command(
+            "invite_user_to_room", {"roomId": room, "userId": run.users[TESTED].user_id}
+        )
+        join_when_invited(self.tested, room, "the tested client")
+        run.joined.add(SECRET_ROOM)
+        self.tested.command("timeline_open", {"roomId": room})
+        # The peer shares keys with the devices its sync told it about, and the
+        # sync that brings this message brought those.
+        hello = self.tested_says("hello from the tested client", "e2ee.hello")
+        incoming = self.peer_says("hello from the peer", "e2ee.answer")
+        self.await_readable(incoming, "the answer of the peer")
+        return {"timeline": self.timeline(), "atPeer": self.at_peer(hello)}
+
+    def drafts(self) -> dict:
+        """Saved, and read back after a restart, which is what they are for."""
+        target = self.run.event_ids["e2ee.answer"]
+        own = self.run.event_ids["e2ee.hello"]
+        room = self.secret
+        drafts = {
+            "message": {
+                "plainText": "a draft",
+                "htmlText": "<b>a</b> draft",
+                "target": {"kind": "reply", "eventId": target},
+            },
+            "edit": {
+                "plainText": "an edit",
+                "htmlText": None,
+                "target": {"kind": "edit", "eventId": own},
+            },
+        }
+        for slot, draft in drafts.items():
+            args = {"roomId": room, "slot": slot, "draft": draft}
+            self.tested.command("save_composer_draft", args)
+        self.run.restart_tested()
+        self.tested.command("timeline_open", {"roomId": room})
+        return {
+            slot: self.exported(
+                self.tested.command("load_composer_draft", {"roomId": room, "slot": slot})
+            )
+            for slot in drafts
+        }
+
+    def members(self) -> dict:
+        """A room of the tested client, where its own commands decide."""
+        run = self.run
+        created = self.tested.command(
+            "create_room",
+            {
+                "name": "Own",
+                "inviteUserIds": [],
+                "joinRule": "invite",
+                "publishInDirectory": False,
+                "isEncrypted": False,
+            },
+        )
+        room = created if isinstance(created, str) else created["roomId"]
+        run.room_ids[OWN_ROOM] = room
+        run.labels.name(room, f"room:{OWN_ROOM}")
+        run.joined.add(OWN_ROOM)
+        peer_id = run.users[PEER].user_id
+        self.tested.command("invite_user_to_room", {"roomId": room, "userId": peer_id})
+        join_when_invited(self.peer, room, "the peer")
+
+        def member() -> dict | None:
+            listed = self.tested.command("room_members", {"roomId": room})["members"]
+            return next(
+                (m for m in listed if m["userId"] == peer_id and m["membership"] == "joined"),
+                None,
+            )
+
+        self.tested.until(member, "waiting for the peer to be a member")
+        self.tested.command(
+            "set_room_member_power_level",
+            {"roomId": room, "userId": peer_id, "powerLevel": MODERATOR_LEVEL},
+        )
+        self.tested.until(
+            lambda: (found := member()) and found["powerLevel"] == MODERATOR_LEVEL,
+            "waiting for the new power level",
+        )
+
+        def levelled() -> bool:
+            settings = self.peer.command("room_power_level_settings", {"roomId": room})
+            return settings["ownLevel"] == MODERATOR_LEVEL
+
+        self.peer.until(levelled, "waiting for the peer to see its power level")
+        ids = [run.users[TESTED].user_id, peer_id]
+        profiles = self.tested.command("room_member_profiles", {"roomId": room, "userIds": ids})
+        return {
+            "members": self.members_of(room),
+            "profiles": self.exported(profiles),
+            "details": self.exported(self.tested.command("room_details", {"roomId": room})),
+            "powerLevels": self.exported(
+                self.tested.command("room_power_level_settings", {"roomId": room})
+            ),
+        }
+
+    def members_of(self, room: str) -> dict:
+        listed = self.exported(self.tested.command("room_members", {"roomId": room}))
+        return listed | {"members": keyed_by(listed["members"], lambda m: m["userId"])}
+
+    def trust(self) -> dict:
+        user = self.run.users[PEER].user_id
+        return {
+            "own": normalize_verification(self.tested.command("verification_status")),
+            "peer": self.exported(
+                self.tested.command("user_verification_status", {"userId": user})
+            ),
+            "warnings": self.exported(
+                self.tested.command("room_identity_warnings", {"roomId": self.secret})
+            ),
+            "members": self.members_of(self.secret),
+        }
+
+    def shields(self) -> dict:
+        """What an unverified peer looks like, in the room and on its messages."""
+        event_id = self.peer_says("said while unverified", "e2ee.unverified")
+        item = self.await_readable(event_id, "the unverified message")
+        # The Matrix API has no crypto, which is what this shield is about.
+        clear = self.run.users[PEER].send(
+            self.secret, "m.room.message", {"msgtype": "m.text", "body": "said in the clear"}
+        )
+        self.label(clear, "e2ee.clear")
+        self.await_item(self.tested, clear, "the message in the clear")
+        in_clear = item_by_event(self.tested, self.secret, clear)
+        return {
+            **self.trust(),
+            "shield": self.exported(item.get("shield")),
+            "clearShield": self.exported(in_clear.get("shield")),
+        }
+
+    def sas(self) -> dict:
+        """The tested client verifies the peer, and what that changes."""
+        user = self.run.users[PEER].user_id
+        tested_id = self.run.users[TESTED].user_id
+        # A user is verified in a direct room, and one made by the request would
+        # carry it before the peer is there to get it.
+        created = self.tested.command("create_direct_chat", {"userId": user})
+        direct = created if isinstance(created, str) else created["roomId"]
+        self.run.labels.name(direct, "room:verification")
+        join_when_invited(self.peer, direct, "the peer")
+        self.tested.command("timeline_open", {"roomId": direct})
+        self.peer.command("timeline_open", {"roomId": direct})
+        self.tested.until(
+            lambda: any(
+                m["userId"] == user and m["membership"] == "joined"
+                for m in self.tested.command("room_members", {"roomId": direct})["members"]
+            ),
+            "waiting for the peer in the direct room",
+        )
+        flow = self.tested.command("start_user_verification", {"userId": user})
+
+        def flows_of(client: Client) -> list[dict]:
+            return client.command("verification_status")["flows"]
+
+        def flow_at(client: Client, state: str | None) -> dict | None:
+            return next(
+                (
+                    found
+                    for found in flows_of(client)
+                    if found["flowId"] == flow and state in (None, found["state"])
+                ),
+                None,
+            )
+
+        self.peer.until(lambda: flow_at(self.peer, None), "waiting for the request at the peer")
+        at_peer = {"userId": tested_id, "flowId": flow}
+        at_tested = {"userId": user, "flowId": flow}
+        self.peer.command("accept_sas_verification", at_peer)
+        # The side that asked starts the comparison by itself, see `sas.rs`.
+        compare = "readyToCompare"
+        self.tested.until(lambda: flow_at(self.tested, compare), "waiting for the emoji")
+        self.peer.until(lambda: flow_at(self.peer, compare), "waiting for the emoji at the peer")
+        emoji = [flow_at(client, compare)["emojis"] for client in (self.tested, self.peer)]
+        self.tested.command("confirm_sas_verification", at_tested)
+        self.peer.command("confirm_sas_verification", at_peer)
+        self.tested.until(lambda: flow_at(self.tested, "done"), "waiting for the verification")
+        self.peer.until(lambda: flow_at(self.peer, "done"), "waiting for it at the peer")
+        event_id = self.peer_says("said once verified", "e2ee.verified")
+        item = self.await_readable(event_id, "the verified message")
+        return {
+            **self.trust(),
+            "sameEmoji": emoji[0] == emoji[1],
+            "shield": self.exported(item.get("shield")),
+        }
+
+    def send_image(self, client: Client, name: str, data: bytes) -> None:
+        args = {
+            "roomId": self.secret,
+            "fileName": name,
+            "mimeType": "image/png",
+            "width": IMAGE_SIDE,
+            "height": IMAGE_SIDE,
+            "isSpoiler": False,
+            "sendOriginal": True,
+        }
+        client.response(client.start("send_image", args, payload=data))
+
+    def image_item(self, client: Client, name: str) -> dict:
+        def sent() -> dict | None:
+            snapshot = client.snapshot(self.secret) or {"items": []}
+            return next(
+                (
+                    item
+                    for item in snapshot["items"]
+                    if item.get("imageFileName") == name and item.get("eventId")
+                ),
+                None,
+            )
+
+        return client.until(sent, f"waiting for {name}")
+
+    def fetched_image(self, client: Client, item: dict) -> bytes | None:
+        return client.fetch_bytes(
+            "message_image",
+            {
+                "roomId": self.secret,
+                "imageSource": item["imageSource"],
+                "imageThumbnailSource": item.get("imageThumbnailSource"),
+                "width": IMAGE_SIDE,
+                "height": IMAGE_SIDE,
+                "original": True,
+            },
+        )
+
+    def media(self) -> dict:
+        """An encrypted image each way, down to its bytes."""
+        outgoing, incoming = tiny_png(200), tiny_png(100)
+        self.send_image(self.tested, "from-tested.png", outgoing)
+        seen_at_peer = self.image_item(self.peer, "from-tested.png")
+        self.label(seen_at_peer["eventId"], "e2ee.outgoing-image")
+        self.send_image(self.peer, "from-peer.png", incoming)
+        sent_by_peer = self.image_item(self.peer, "from-peer.png")
+        self.label(sent_by_peer["eventId"], "e2ee.incoming-image")
+        item = self.await_readable(sent_by_peer["eventId"], "the image of the peer")
+        return {
+            "outgoingIntact": digest(self.fetched_image(self.peer, seen_at_peer))
+            == digest(outgoing),
+            "incomingIntact": digest(self.fetched_image(self.tested, item)) == digest(incoming),
+            "timeline": self.timeline(),
+        }
+
+    def offline(self) -> dict:
+        """The connection goes, things happen on both sides, and it comes back:
+        a message written meanwhile arrives once, and what was missed shows up
+        by itself, without anybody paginating."""
+        run = self.run
+        run.proxy.set_offline(True)
+        # Sync sits in a long poll, which only finds out when it ends.
+        clock = run.room_ids["clock"]
+        run.users["peer1"].send(clock, "m.room.message", {"msgtype": "m.text", "body": "wake"})
+        self.tested.until(
+            lambda: self.tested.command("sync_state")["state"] == "connecting",
+            "waiting for the client to notice",
+        )
+        body = "written while offline"
+        writing = self.tested.start(
+            "send_message", {"roomId": self.secret, "body": body, "mentions": []}
+        )
+
+        def echoed() -> bool:
+            snapshot = self.tested.snapshot(self.secret) or {"items": []}
+            return any(item.get("body") == body for item in snapshot["items"])
+
+        self.tested.until(echoed, "waiting for the local echo")
+        missed = [self.peer_says(f"missed {n}", f"e2ee.missed.{n}") for n in (1, 2)]
+        run.proxy.set_offline(False)
+        sent = self.label(self.tested.response(writing)["ok"]["eventId"], "e2ee.offline")
+        self.await_item(self.peer, sent, "the message written offline")
+        readable = [self.await_readable(event, "a missed message") for event in missed]
+        return {
+            "timeline": self.timeline(),
+            "missedReadable": [not item["isUnableToDecrypt"] for item in readable],
+            "atPeer": self.at_peer(sent),
+            "syncState": self.tested.command("sync_state")["state"],
+        }
+
+    def notifications(self) -> dict:
+        room = self.run.room_ids[OWN_ROOM]
+        mode = "mentionsOnly"
+        self.tested.command("set_room_notification_mode", {"roomId": room, "mode": mode})
+
+        def details() -> dict | None:
+            found = self.tested.command("room_details", {"roomId": room})
+            return found if found["notificationMode"] == mode else None
+
+        return {"details": self.exported(self.tested.until(details, "waiting for the new mode"))}
+
+
+def start_peer(run: "Run", options: Any) -> Client:
+    data = options.directory / "peer"
+    data.mkdir(exist_ok=True)
+    launch = Launch(options.peer_binary, stall_limit=options.stall_limit)
+    peer = Client(launch, data, options.directory / "peer.log")
+    peer.configure()
+    peer.login(run.url, PEER, PASSWORD, None)
+    return peer

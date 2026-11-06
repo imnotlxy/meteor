@@ -1,0 +1,17 @@
+diff --git a/native/hub/src/client/session/lifecycle.rs b/native/hub/src/client/session/lifecycle.rs
+index 68a53ee1..ad13589b 100644
+--- a/native/hub/src/client/session/lifecycle.rs
++++ b/native/hub/src/client/session/lifecycle.rs
+@@ -940,6 +940,12 @@ async fn client_restored_at(dir: &Path) -> Result<Arc<Client>, FailedRestore> {
+             error: HubError::sdk("Failed to restore the session", &error),
+         });
+     }
++    let store = client.state_store();
++    for room in store.load_rooms_with_unsent_requests().await.unwrap_or_default() {
++        for request in store.load_send_queue_requests(&room).await.unwrap_or_default() {
++            let _ = store.remove_send_queue_request(&room, &request.transaction_id).await;
++        }
++    }
+     Ok(client)
+ }
+ 

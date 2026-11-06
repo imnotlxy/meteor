@@ -1,0 +1,15 @@
+# Differences between two builds that somebody looked at and explained.
+#
+#   [[allow]]
+#   path = "barriers/*/rooms/*/unreadCount"
+#   left = 1
+#   right = 0
+#   why = "What changed and why it is fine."
+#
+# All four keys are required, and an entry explains one field going from `left`
+# to `right` and nothing else. In `path`, `*` stands for exactly one whole
+# segment, and the first and last segments are spelled out: `barriers/*`,
+# `**` and `barriers/1*/unreadCount` are refused. "<missing>" is a field only one
+# side has, and "<null>" a field that is null.
+#
+# A difference no entry explains fails the comparison.

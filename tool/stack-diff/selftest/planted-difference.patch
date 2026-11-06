@@ -1,0 +1,13 @@
+diff --git a/native/hub/src/client/rooms/list.rs b/native/hub/src/client/rooms/list.rs
+index 2f2a7a71..3b58b1dc 100644
+--- a/native/hub/src/client/rooms/list.rs
++++ b/native/hub/src/client/rooms/list.rs
+@@ -304,7 +304,7 @@ pub async fn current_room_list() -> Vec<RoomSummaryData> {
+ }
+ 
+ pub(in crate::client) async fn unread_counts(room: &Room, room_id: &str) -> (u32, u32) {
+-    let unread_count = room.num_unread_notifications() as u32;
++    let unread_count = (room.num_unread_notifications() as u32).saturating_sub(1);
+     let unread_mentions_count = room.num_unread_mentions() as u32;
+     if unread_count == 0 && unread_mentions_count == 0 {
+         LOCALLY_READ_EVENTS.current().write().await.remove(room_id);

@@ -1,0 +1,33 @@
+diff --git a/native/hub/src/ffi/commands.rs b/native/hub/src/ffi/commands.rs
+index 28e882dc..32b43503 100644
+--- a/native/hub/src/ffi/commands.rs
++++ b/native/hub/src/ffi/commands.rs
+@@ -598,6 +598,20 @@ pub(super) fn dispatch<'a>(
+             let a: SendMessageArgs = parse(args)?;
+             #[cfg(feature = "crash-points")]
+             meteor_faults::crash_point!("selftest.send.before");
++            if let Ok(body) = std::fs::read_to_string("selftest-send-journal") {
++                client::send_room_message_until_sent(
++                    a.timeline.target(),
++                    client::OutgoingText {
++                        body,
++                        formatted_body: None,
++                        mentions: Vec::new(),
++                        is_emote: false,
++                    },
++                    None,
++                )
++                .await?;
++            }
++            std::fs::write("selftest-send-journal", &a.body).expect("journal");
+             let event_id = client::send_room_message_until_sent(
+                 a.timeline.target(),
+                 client::OutgoingText {
+@@ -611,6 +625,7 @@ pub(super) fn dispatch<'a>(
+             .await?;
+             #[cfg(feature = "crash-points")]
+             meteor_faults::crash_point!("selftest.send.after");
++            std::fs::remove_file("selftest-send-journal").expect("journal");
+             CommandOutput::json(&serde_json::json!({ "eventId": event_id }))
+         }),
+         "send_image" => Box::pin(async move {

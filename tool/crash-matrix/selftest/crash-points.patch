@@ -1,0 +1,64 @@
+diff --git a/native/headless/Cargo.toml b/native/headless/Cargo.toml
+index c908666d..c4ba51be 100644
+--- a/native/headless/Cargo.toml
++++ b/native/headless/Cargo.toml
+@@ -8,6 +8,9 @@ edition = "2024"
+ name = "meteor-headless"
+ path = "src/main.rs"
+ 
++[features]
++crash-points = ["hub/crash-points"]
++
+ [dependencies]
+ base64 = "0.22.1"
+ futures-util = "0.3.34"
+diff --git a/native/hub/Cargo.toml b/native/hub/Cargo.toml
+index ba32844d..267d09d5 100644
+--- a/native/hub/Cargo.toml
++++ b/native/hub/Cargo.toml
+@@ -21,8 +21,10 @@ memdebug = []
+ # The entry points of `meteor-headless`. Only that crate turns it on, so the
+ # app is built without them.
+ headless = []
++crash-points = ["dep:meteor-faults", "meteor-faults/crash-points"]
+ 
+ [dependencies]
++meteor-faults = { path = "../meteor-faults", optional = true }
+ allo-isolate = "0.1.27"
+ serde = { version = "1.0.229", features = ["derive"] }
+ serde_json = "1.0.151"
+diff --git a/native/hub/src/ffi/commands.rs b/native/hub/src/ffi/commands.rs
+index b1f67355..28e882dc 100644
+--- a/native/hub/src/ffi/commands.rs
++++ b/native/hub/src/ffi/commands.rs
+@@ -596,6 +596,8 @@ pub(super) fn dispatch<'a>(
+         #[cfg(feature = "headless")]
+         "headless_send_message" => Box::pin(async move {
+             let a: SendMessageArgs = parse(args)?;
++            #[cfg(feature = "crash-points")]
++            meteor_faults::crash_point!("selftest.send.before");
+             let event_id = client::send_room_message_until_sent(
+                 a.timeline.target(),
+                 client::OutgoingText {
+@@ -607,6 +609,8 @@ pub(super) fn dispatch<'a>(
+                 a.reply_to_event_id,
+             )
+             .await?;
++            #[cfg(feature = "crash-points")]
++            meteor_faults::crash_point!("selftest.send.after");
+             CommandOutput::json(&serde_json::json!({ "eventId": event_id }))
+         }),
+         "send_image" => Box::pin(async move {
+diff --git a/native/hub/src/ffi/runtime.rs b/native/hub/src/ffi/runtime.rs
+index 880bbf88..ffb045ca 100644
+--- a/native/hub/src/ffi/runtime.rs
++++ b/native/hub/src/ffi/runtime.rs
+@@ -206,6 +206,8 @@ pub(super) fn post_event(name: &str, json: String, account: Option<String>) {
+     #[cfg(feature = "headless")]
+     if let Some(listener) = LISTENER.get() {
+         listener.event(name, json, account);
++        #[cfg(feature = "crash-points")]
++        meteor_faults::crash_point!("selftest.event");
+         return;
+     }
+     post(vec![

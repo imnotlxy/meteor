@@ -1,0 +1,16 @@
+diff --git a/native/hub/src/client/messages/drafts.rs b/native/hub/src/client/messages/drafts.rs
+index bb019bfa..04df4857 100644
+--- a/native/hub/src/client/messages/drafts.rs
++++ b/native/hub/src/client/messages/drafts.rs
+@@ -37,7 +37,10 @@ pub async fn load_composer_draft(
+                 .load_composer_draft(thread_root.as_deref())
+                 .await
+                 .map_err(|error| HubError::sdk("Failed to load draft", &error))?;
+-            Ok(draft.and_then(message_draft_data))
++            Ok(draft.and_then(message_draft_data).map(|draft| ComposerDraftData {
++                html_text: None,
++                ..draft
++            }))
+         }
+         ComposerDraftSlotData::Edit => {
+             load_edit_draft(
