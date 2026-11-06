@@ -69,13 +69,12 @@ class ChatBackgroundStore extends ChangeNotifier {
 
   /// Loads the backgrounds of the account that just started.
   Future<void> reload({
-    @visibleForTesting
-    Future<String> Function() directory = Hub.chatBackgroundDir,
+    @visibleForTesting Future<String> Function()? directory,
   }) async {
     final session = AccountSession.current;
     final String resolved;
     try {
-      resolved = await directory();
+      resolved = await (directory ?? Hub.chatBackgroundDir)();
     } on HubException catch (error) {
       debugPrint('ChatBackgroundStore: no directory: $error');
       return;

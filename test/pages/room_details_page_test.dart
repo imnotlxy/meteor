@@ -81,6 +81,7 @@ class _FakeNative extends MeteorNative {
     String name, [
     Map<String, Object?> args = const {},
     Uint8List? payload,
+    String? accountId,
   ]) async {
     if (name == 'set_room_notification_mode') {
       savedModes.add(args['mode'] as String);

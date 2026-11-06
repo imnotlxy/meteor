@@ -1,4 +1,4 @@
-//! Command dispatcher behind `meteor_command`.
+//! Command dispatcher behind `meteor_account_command`.
 //!
 //! Each command is identified by a snake_case name, takes a camelCase JSON
 //! argument object (plus an optional raw byte payload for uploads) and resolves
@@ -62,7 +62,23 @@ impl Call<'_> {
 /// under the deepest call of each command on the hub thread's stack.
 type Routed<'a> = Result<BoxFuture<'a, CommandResult>, Call<'a>>;
 
+/// Commands that let go of something the account holds. Everything an account
+/// holds went with it, so once it has ended they are done, and a page closing
+/// after a switch has nothing to fail at.
+const RELEASES: &[&str] = &[
+    "timeline_close",
+    "thread_timeline_close",
+    "focused_timeline_close",
+    "message_media_file_release",
+    "message_search_cancel",
+    "close_space_room_list",
+    "cancel_identity_reset",
+];
+
 pub(super) fn dispatch(call: Call<'_>) -> BoxFuture<'_, CommandResult> {
+    if RELEASES.contains(&call.name) && call.issued.has_no_account_left() {
+        return Box::pin(std::future::ready(support::unit()));
+    }
     session::dispatch(call)
         .or_else(rooms::dispatch)
         .or_else(messages::dispatch)

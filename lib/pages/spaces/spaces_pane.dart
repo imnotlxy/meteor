@@ -106,7 +106,7 @@ class SpacesPaneState extends State<SpacesPane> {
       case _AddSpaceAction.create:
         await _openSpaceFrom(const NewSpacePage());
       case _AddSpaceAction.join:
-        await _openSpaceFrom(const DiscoverPage(spacesOnly: true));
+        await _openSpaceFrom(DiscoverPage(spacesOnly: true));
     }
   }
 

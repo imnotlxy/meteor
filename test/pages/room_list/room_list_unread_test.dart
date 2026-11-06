@@ -164,6 +164,29 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('a background account never shows in the room list', (
+    tester,
+  ) async {
+    native.emit('foreground_account', 'a');
+    await pumpPage(tester);
+    final other = _room('Other account');
+
+    native.emit('room_list', [other], 'b');
+    native.emit('room_summary', {..._room('General'), 'name': 'Leaked'}, 'b');
+    await tester.pumpAndSettle();
+
+    expect(find.text('General'), findsOneWidget);
+    expect(find.text('Other account'), findsNothing);
+    expect(find.text('Leaked'), findsNothing);
+
+    native.emit('foreground_account', 'b');
+    native.emit('room_list', [other], 'b');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Other account'), findsOneWidget);
+    expect(find.text('General'), findsNothing);
+  });
+
   Finder chip(RoomListFilter filter) => find.byKey(ValueKey(filter));
 
   String chipText(WidgetTester tester, RoomListFilter filter) {

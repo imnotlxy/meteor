@@ -17,10 +17,17 @@ class _FakeNative extends FakeNative {
 
   final Map<String, List<int>> revisionsByKey = {};
   final List<int> decodedRevisions = [];
+  final List<String> snapshotAccounts = [];
   final List<String> _openSnapshots = [];
   final List<Pointer<NativeType>> _allocations = [];
   @override
-  Pointer<Void> timelineSnapshot(Pointer<Uint8> key, int keyLength) {
+  Pointer<Void> timelineSnapshot(
+    Pointer<Uint8> account,
+    int accountLength,
+    Pointer<Uint8> key,
+    int keyLength,
+  ) {
+    snapshotAccounts.add(utf8.decode(account.asTypedList(accountLength)));
     final timelineKey = utf8.decode(key.asTypedList(keyLength));
     if (!revisionsByKey.containsKey(timelineKey)) {
       return nullptr;
@@ -70,7 +77,6 @@ class _FakeNative extends FakeNative {
     for (final allocation in _allocations) {
       malloc.free(allocation);
     }
-    close();
   }
 }
 
@@ -128,6 +134,111 @@ void main() {
     NativeTimeline.clearSessionState();
     MeteorNative.instanceForTesting = null;
     native.dispose();
+  });
+
+  group('across accounts', () {
+    test('reads the snapshots of the account it was made for', () {
+      native.emit('foreground_account', 'a');
+      native.revisionsByKey['!a'] = [1];
+      final ofA = timeline('!a');
+
+      native.emit('foreground_account', 'b');
+      read(ofA);
+      read(timeline('!a'));
+
+      expect(native.snapshotAccounts, ['a', 'b']);
+    });
+
+    test('does not take the messages of the same room of another', () {
+      native.emit('foreground_account', 'a');
+      native.revisionsByKey['!a'] = [1];
+      final ofA = read(timeline('!a'));
+
+      native.emit('foreground_account', 'b');
+      final ofB = read(timeline('!a'));
+
+      expect(native.decodedRevisions, [1, 1]);
+      expect(ofB[0], isNot(same(ofA[0])));
+    });
+
+    test('hears only of its own account, also of the same room', () async {
+      native.emit('foreground_account', 'a');
+      final ofA = timeline('!a');
+      final revisions = <int>[];
+      final lifecycle = <TimelineLifecycle>[];
+      final subscriptions = [
+        ofA.changes.listen(revisions.add),
+        ofA.lifecycle.listen(lifecycle.add),
+      ];
+
+      native.emit('foreground_account', 'b');
+      native.emit('timeline_changed', {
+        'timelineKey': '!a',
+        'revision': 2,
+      }, 'b');
+      native.emit('timeline_reset', {'timelineKey': '!a'}, 'b');
+      native.emit('timeline_changed', {
+        'timelineKey': '!a',
+        'revision': 3,
+      }, 'a');
+      await pumpEventQueue();
+      await Future.wait(subscriptions.map((s) => s.cancel()));
+
+      expect(revisions, [3]);
+      expect(lifecycle, isEmpty);
+    });
+
+    for (final code in ['sessionEnded', 'network']) {
+      test('leaves no error behind when closing fails with $code', () async {
+        final failure = NativeCommandResult(
+          ok: false,
+          error: 'failed',
+          json: null,
+          bytes: null,
+          errorCode: code,
+        );
+        native.responses
+          ..['focused_timeline_open'] = <String, Object?>{}
+          ..['timeline_close'] = failure
+          ..['thread_timeline_close'] = failure
+          ..['focused_timeline_close'] = failure;
+        final views = [
+          NativeTimeline('!a'),
+          NativeTimeline('!a', threadRootEventId: r'$root'),
+          NativeTimeline('!a', focusedEventId: r'$event'),
+        ];
+        await Future.wait(views.map((view) => view.open()));
+
+        for (final view in views) {
+          view.dispose();
+        }
+        await pumpEventQueue();
+
+        expect(
+          native.commands.map((command) => command.name),
+          containsAll([
+            'timeline_close',
+            'thread_timeline_close',
+            'focused_timeline_close',
+          ]),
+        );
+      });
+    }
+
+    test('closes on its own account after a switch', () async {
+      native.emit('foreground_account', 'a');
+      final ofA = timeline('!a');
+      await ofA.open();
+
+      native.emit('foreground_account', 'b');
+      timelines.removeLast().dispose();
+      await pumpEventQueue();
+
+      final close = native.commands.lastWhere(
+        (command) => command.name == 'timeline_close',
+      );
+      expect(close.accountId, 'a');
+    });
   });
 
   test('a reopened room reuses the messages it decoded before', () {

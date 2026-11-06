@@ -30,6 +30,7 @@ class _MediaCacheNative extends MeteorNative {
     String name, [
     Map<String, Object?> args = const {},
     Uint8List? payload,
+    String? accountId,
   ]) async => NativeCommandResult(
     ok: true,
     error: null,

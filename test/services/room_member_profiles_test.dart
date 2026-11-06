@@ -22,6 +22,7 @@ class _LookupNative extends MeteorNative {
     String name, [
     Map<String, Object?> args = const {},
     Uint8List? payload,
+    String? accountId,
   ]) async {
     expect(name, 'room_member_profiles');
     lookups.add((args['userIds']! as List).cast<String>());

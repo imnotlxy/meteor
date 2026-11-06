@@ -39,6 +39,7 @@ class _FakeNative extends MeteorNative {
     String name, [
     Map<String, Object?> args = const {},
     Uint8List? payload,
+    String? accountId,
   ]) async {
     final json = switch (name) {
       'room_power_level_settings' => _settings(),

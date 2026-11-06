@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 
+import 'package:flutter/foundation.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/models/json.dart';
@@ -54,6 +55,9 @@ abstract interface class ChatTimelineSource {
 /// With [focusedEventId] it reads the timeline loaded around that event by
 /// [Hub.focusedTimelineOpen] instead of the live one.
 ///
+/// It stays with the account in front when it was made: after a switch it
+/// neither shows nor touches the room of the same id of the next account.
+///
 /// - [readMessages] is a synchronous pull of the current Rust-side snapshot.
 ///   Decoded [ChatMessage] objects are cached by item revision, so unchanged
 ///   messages keep their identity across reads (the list widget relies on
@@ -64,7 +68,8 @@ abstract interface class ChatTimelineSource {
 ///   the payload is deliberately not included, callers pull it instead.
 class NativeTimeline implements ChatTimelineSource {
   NativeTimeline(this.roomId, {this.threadRootEventId, this.focusedEventId})
-    : _keyUtf8 = NativeUtf8(_key(roomId, threadRootEventId, focusedEventId));
+    : _accountUtf8 = NativeUtf8(Hub.accountId ?? ''),
+      _keyUtf8 = NativeUtf8(_key(roomId, threadRootEventId, focusedEventId));
 
   static final _jsonUtf8 = const Utf8Decoder().fuse(const JsonDecoder());
 
@@ -78,13 +83,15 @@ class NativeTimeline implements ChatTimelineSource {
   /// the live end; it then gets no new messages from sync.
   @override
   final String? focusedEventId;
+  final AccountHub _hub = Hub.current;
+  final NativeUtf8 _accountUtf8;
   final NativeUtf8 _keyUtf8;
   bool _opened = false;
 
   @override
   String? readMarkerMessageId;
 
-  /// Decoded messages by item revision per timeline key, least recently read
+  /// Decoded messages by item revision per view key, least recently read
   /// first. Rust keeps a room's main timeline after its view closes, and
   /// revisions are global, so reopening a room reuses the unchanged messages
   /// instead of decoding the whole snapshot again.
@@ -96,7 +103,7 @@ class NativeTimeline implements ChatTimelineSource {
   /// decode of the snapshot, which does not justify mirroring Rust's policy.
   static const _maxRetainedDecodes = 10;
 
-  /// Open views of thread and focused timelines per timeline key. Rust drops
+  /// Open views of thread and focused timelines per view key. Rust drops
   /// those on the first close, while a voice message playing on can keep one
   /// open next to a page showing it.
   static final _openViewsByKey = <String, int>{};
@@ -108,7 +115,9 @@ class NativeTimeline implements ChatTimelineSource {
     _openViewsByKey.clear();
   }
 
-  String get _timelineKey => _key(roomId, threadRootEventId, focusedEventId);
+  /// Timeline keys only say which room, which two accounts can share.
+  String get _viewKey =>
+      '${_hub.accountId}|${_key(roomId, threadRootEventId, focusedEventId)}';
 
   /// Mirrors `TimelineTarget::key` in `native/hub/src/client/timeline/mod.rs`.
   static String _key(
@@ -124,7 +133,7 @@ class NativeTimeline implements ChatTimelineSource {
   @override
   Stream<int> get changes {
     final key = _key(roomId, threadRootEventId, focusedEventId);
-    return HubEvents.timelineChanged
+    return _hub.events.timelineChanged
         .where((event) => event.timelineKey == key)
         .map((event) => event.revision);
   }
@@ -132,7 +141,7 @@ class NativeTimeline implements ChatTimelineSource {
   @override
   Stream<TimelineLifecycle> get lifecycle {
     final key = _key(roomId, threadRootEventId, focusedEventId);
-    return HubEvents.timelineLifecycle.where(
+    return _hub.events.timelineLifecycle.where(
       (event) => event.timelineKey == key,
     );
   }
@@ -141,18 +150,14 @@ class NativeTimeline implements ChatTimelineSource {
   Future<FocusedTimelineOpening> open() async {
     final focusedEventId = this.focusedEventId;
     if (!_opened && _isDroppedOnClose) {
-      _openViewsByKey.update(
-        _timelineKey,
-        (views) => views + 1,
-        ifAbsent: () => 1,
-      );
+      _openViewsByKey.update(_viewKey, (views) => views + 1, ifAbsent: () => 1);
     }
     _opened = true;
     if (focusedEventId == null) {
-      await Hub.timelineOpen(roomId, threadRootEventId: threadRootEventId);
+      await _hub.timelineOpen(roomId, threadRootEventId: threadRootEventId);
       return const FocusedTimelineOpening();
     }
-    return Hub.focusedTimelineOpen(
+    return _hub.focusedTimelineOpen(
       roomId,
       focusedEventId,
       threadRootEventId: threadRootEventId,
@@ -162,7 +167,7 @@ class NativeTimeline implements ChatTimelineSource {
   /// Returns whether the start of the room (or thread) history has been
   /// reached.
   @override
-  Future<bool> loadPrevious(int limit) => Hub.timelineLoadPrevious(
+  Future<bool> loadPrevious(int limit) => _hub.timelineLoadPrevious(
     roomId,
     limit,
     threadRootEventId: threadRootEventId,
@@ -172,7 +177,7 @@ class NativeTimeline implements ChatTimelineSource {
   /// Returns whether the newest message has been reached, which a live
   /// timeline always has.
   @override
-  Future<bool> loadNext(int limit) => Hub.timelineLoadNext(
+  Future<bool> loadNext(int limit) => _hub.timelineLoadNext(
     roomId,
     limit,
     threadRootEventId: threadRootEventId,
@@ -181,7 +186,7 @@ class NativeTimeline implements ChatTimelineSource {
 
   @override
   Future<bool> fetchReplyDetails(String replyEventId) =>
-      Hub.timelineFetchReplyDetails(
+      _hub.timelineFetchReplyDetails(
         roomId,
         replyEventId,
         threadRootEventId: threadRootEventId,
@@ -192,14 +197,19 @@ class NativeTimeline implements ChatTimelineSource {
   @override
   List<ChatMessage>? readMessages() {
     final native = MeteorNative.instance;
-    final snapshot = native.timelineSnapshot(_keyUtf8.pointer, _keyUtf8.length);
+    final snapshot = native.timelineSnapshot(
+      _accountUtf8.pointer,
+      _accountUtf8.length,
+      _keyUtf8.pointer,
+      _keyUtf8.length,
+    );
     if (snapshot == nullptr) {
       return null;
     }
 
     try {
       final length = native.snapshotLen(snapshot);
-      final key = _timelineKey;
+      final key = _viewKey;
       final decodedByRevision = _decodedByKey.remove(key) ?? const {};
       final messages = <ChatMessage>[];
       final retained = <int, ChatMessage>{};
@@ -238,7 +248,7 @@ class NativeTimeline implements ChatTimelineSource {
   /// Counts this view out and tells whether another one still shows the
   /// timeline.
   bool _leavesOtherViews() {
-    final key = _timelineKey;
+    final key = _viewKey;
     final remaining = (_openViewsByKey[key] ?? 0) - 1;
     if (remaining > 0) {
       _openViewsByKey[key] = remaining;
@@ -248,31 +258,43 @@ class NativeTimeline implements ChatTimelineSource {
     return false;
   }
 
+  /// Nobody is left to tell of a close that failed: the view is gone.
+  static Future<void> _closing(Future<void> close) async {
+    try {
+      await close;
+    } on HubException catch (error) {
+      debugPrint('NativeTimeline: closing failed: $error');
+    }
+  }
+
   @override
   void dispose() {
+    _accountUtf8.dispose();
     _keyUtf8.dispose();
     if (_isDroppedOnClose) {
       if (_opened && _leavesOtherViews()) {
         return;
       }
-      _decodedByKey.remove(_timelineKey);
+      _decodedByKey.remove(_viewKey);
     }
     final threadRootEventId = this.threadRootEventId;
     final focusedEventId = this.focusedEventId;
     if (focusedEventId != null) {
       unawaited(
-        Hub.focusedTimelineClose(
-          roomId,
-          focusedEventId,
-          threadRootEventId: threadRootEventId,
+        _closing(
+          _hub.focusedTimelineClose(
+            roomId,
+            focusedEventId,
+            threadRootEventId: threadRootEventId,
+          ),
         ),
       );
     } else if (threadRootEventId != null) {
-      unawaited(Hub.threadTimelineClose(roomId, threadRootEventId));
+      unawaited(_closing(_hub.threadTimelineClose(roomId, threadRootEventId)));
     } else if (_opened) {
       // Rust balances every close against an open, so a view that never
       // opened must not close.
-      unawaited(Hub.timelineClose(roomId));
+      unawaited(_closing(_hub.timelineClose(roomId)));
     }
   }
 }

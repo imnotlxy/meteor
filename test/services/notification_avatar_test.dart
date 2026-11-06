@@ -26,6 +26,7 @@ class _AvatarNative extends MeteorNative {
     String name, [
     Map<String, Object?> args = const {},
     Uint8List? payload,
+    String? accountId,
   ]) async {
     commands++;
     await answer.future;

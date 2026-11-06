@@ -12,6 +12,7 @@ typedef FakeCommand = ({
   String name,
   Map<String, Object?> args,
   Uint8List? payload,
+  String? accountId,
 });
 
 /// Stands in for Rust in tests: answers commands from [responses], holds them
@@ -38,8 +39,6 @@ class FakeNative extends MeteorNative {
   final bool failUnanswered;
   final bool logsOut;
 
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
-
   static const ok = NativeCommandResult(
     ok: true,
     error: null,
@@ -54,11 +53,9 @@ class FakeNative extends MeteorNative {
     bytes: null,
   );
 
-  @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  void emit(String name, [Object? payload]) =>
-      _events.add(NativeEvent(name: name, payload: payload));
+  /// Delivers an event the way Rust does, for [accountId] or the whole app.
+  void emit(String name, [Object? payload, String? accountId]) =>
+      dispatch([1, name, jsonEncode(payload), accountId]);
 
   List<String> get commandNames => [for (final c in commands) c.name];
 
@@ -72,8 +69,14 @@ class FakeNative extends MeteorNative {
     String name, [
     Map<String, Object?> args = const {},
     Uint8List? payload,
+    String? accountId,
   ]) {
-    commands.add((name: name, args: args, payload: payload));
+    commands.add((
+      name: name,
+      args: args,
+      payload: payload,
+      accountId: accountId,
+    ));
     return onCommand(name, args, payload);
   }
 
@@ -107,8 +110,6 @@ class FakeNative extends MeteorNative {
       ),
     };
   }
-
-  Future<void> close() => _events.close();
 }
 
 /// Answers for the commands every open chat room issues besides its

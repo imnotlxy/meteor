@@ -18,6 +18,7 @@ class _RecordingNative extends MeteorNative {
     String name, [
     Map<String, Object?> args = const {},
     Uint8List? payload,
+    String? accountId,
   ]) async {
     this.args = args;
     this.payload = payload;

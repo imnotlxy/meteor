@@ -47,6 +47,7 @@ class _FakeNative extends MeteorNative {
     String name, [
     Map<String, Object?> args = const {},
     Uint8List? payload,
+    String? accountId,
   ]) async {
     commands.add(name);
     if (name == 'submit_identity_reset_password') {

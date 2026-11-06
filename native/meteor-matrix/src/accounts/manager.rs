@@ -10,7 +10,7 @@ use super::{
 use futures_util::future::BoxFuture;
 use meteor_dto::{AccountId, AccountSummaryData, AccountsData, ErrorCode, HubError};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock, PoisonError, RwLock},
 };
@@ -46,6 +46,10 @@ pub trait AccountRuntime: Send + Sync {
 struct Open {
     accounts: HashMap<AccountId, Arc<Account>>,
     foreground: Option<AccountId>,
+    /// Those that ran in this process and no longer do. A command still on
+    /// its way to one of them outlived its session, which is not the same as
+    /// naming an account nobody ever heard of.
+    ended: HashSet<AccountId>,
     /// Changes with every change of the foreground account, so that a switch
     /// can tell that the user was looking at something else when asking.
     generation: u64,
@@ -61,15 +65,31 @@ pub struct Issued {
 enum Target {
     Account(Arc<Account>),
     NoAccount,
+    EndedAccount,
     UnknownAccount,
 }
 
 impl Issued {
+    /// Whether the command has no running account to act on, because the
+    /// account ended or none was named. An account nobody knows does not
+    /// count: that is a wrong id rather than a late command.
+    pub fn has_no_account_left(&self) -> bool {
+        match &self.target {
+            Target::Account(account) => !account.is_running(),
+            Target::NoAccount | Target::EndedAccount => true,
+            Target::UnknownAccount => false,
+        }
+    }
+
     /// The account the command was issued for, as long as it has not ended.
     pub fn account(&self) -> Result<&Arc<Account>, HubError> {
         match &self.target {
             Target::Account(account) => account.ensure_running().map(|()| account),
             Target::NoAccount => Err(HubError::new(ErrorCode::SessionEnded, "Not logged in")),
+            Target::EndedAccount => Err(HubError::new(
+                ErrorCode::SessionEnded,
+                "The account the command was issued for has ended",
+            )),
             Target::UnknownAccount => Err(HubError::new(ErrorCode::NotFound, "No such account")),
         }
     }
@@ -142,8 +162,10 @@ impl AccountManager {
     fn report_state(&self) {
         let open = self.read_open();
         let restored = open.foreground.is_some();
+        let foreground = open.foreground.clone();
         let accounts: Vec<Arc<Account>> = open.accounts.values().cloned().collect();
         drop(open);
+        self.emit_app(AppEvent::ForegroundAccount(foreground));
         self.emit_app(AppEvent::SessionRestored(restored));
         for account in accounts {
             account.report_state();
@@ -221,12 +243,11 @@ impl AccountManager {
     pub fn issue(&self, named: Option<&AccountId>) -> Issued {
         let open = self.read_open();
         let target = match named {
-            Some(id) => open
-                .accounts
-                .get(id)
-                .map_or(Target::UnknownAccount, |account| {
-                    Target::Account(account.clone())
-                }),
+            Some(id) => match open.accounts.get(id) {
+                Some(account) => Target::Account(account.clone()),
+                None if open.ended.contains(id) => Target::EndedAccount,
+                None => Target::UnknownAccount,
+            },
             None => open
                 .foreground
                 .as_ref()
@@ -238,6 +259,17 @@ impl AccountManager {
         Issued {
             target,
             generation: open.generation,
+        }
+    }
+
+    /// Fixes what a command that names no account runs on: none, whichever
+    /// is in front. Such a command is either about the app as a whole, or
+    /// comes from a user interface that has nothing in front, and it must not
+    /// reach an account it has not heard of yet.
+    pub fn issue_without_account(&self) -> Issued {
+        Issued {
+            target: Target::NoAccount,
+            generation: self.read_open().generation,
         }
     }
 
@@ -458,30 +490,35 @@ impl AccountManager {
     }
 
     fn install(&self, account: &Arc<Account>, to_front: bool) {
-        let mut open = self.write_open();
-        open.accounts.insert(account.id().clone(), account.clone());
+        {
+            let mut open = self.write_open();
+            open.accounts.insert(account.id().clone(), account.clone());
+        }
         if to_front {
-            open.foreground = Some(account.id().clone());
-            open.generation += 1;
+            self.set_foreground(Some(account.id().clone()));
         }
     }
 
     fn set_foreground(&self, foreground: Option<AccountId>) {
-        let mut open = self.write_open();
-        open.foreground = foreground;
-        open.generation += 1;
+        {
+            let mut open = self.write_open();
+            open.foreground = foreground.clone();
+            open.generation += 1;
+        }
+        self.emit_app(AppEvent::ForegroundAccount(foreground));
     }
 
     /// Takes the account out before ending it, so that commands issued from
     /// here on find it gone rather than ending.
     async fn end(&self, account: &Arc<Account>) {
-        {
+        let was_in_front = {
             let mut open = self.write_open();
             open.accounts.remove(account.id());
-            if open.foreground.as_ref() == Some(account.id()) {
-                open.foreground = None;
-                open.generation += 1;
-            }
+            open.ended.insert(account.id().clone());
+            open.foreground.as_ref() == Some(account.id())
+        };
+        if was_in_front {
+            self.set_foreground(None);
         }
         account.end().await;
     }

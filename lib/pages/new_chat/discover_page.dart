@@ -48,15 +48,23 @@ class DiscoverPage extends StatefulWidget {
   @visibleForTesting
   final OwnKnocks Function() ownKnocks;
 
-  const DiscoverPage({
+  DiscoverPage({
     super.key,
     this.spacesOnly = false,
-    this.discoverRooms = Hub.discoverRooms,
-    this.lookupRoomAddress = Hub.lookupRoomAddress,
-    this.joinRoom = Hub.joinDiscoveredRoom,
-    this.knockRoom = Hub.knockRoom,
+    Future<List<DiscoverRoomEntry>> Function({
+      required String homeserver,
+      required String query,
+      required bool spacesOnly,
+    })?
+    discoverRooms,
+    Future<DiscoverRoomEntry?> Function(String query)? lookupRoomAddress,
+    RoomLinkJoin? joinRoom,
+    KnockRoom? knockRoom,
     this.ownKnocks = OwnKnocks.new,
-  });
+  }) : discoverRooms = discoverRooms ?? Hub.discoverRooms,
+       lookupRoomAddress = lookupRoomAddress ?? Hub.lookupRoomAddress,
+       joinRoom = joinRoom ?? Hub.joinDiscoveredRoom,
+       knockRoom = knockRoom ?? Hub.knockRoom;
 
   @override
   State<DiscoverPage> createState() => _DiscoverPageState();

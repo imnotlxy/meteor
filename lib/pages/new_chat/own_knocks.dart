@@ -51,8 +51,8 @@ class OwnKnocks extends ChangeNotifier {
 
   OwnKnocks({
     Stream<OwnMembershipChange>? changes,
-    this.retract = Hub.retractKnock,
-  }) {
+    Future<void> Function(String roomId)? retract,
+  }) : retract = retract ?? Hub.retractKnock {
     _subscription = (changes ?? HubEvents.ownMembershipChanged).listen((
       change,
     ) {
@@ -158,7 +158,7 @@ Future<KnockOutcome?> showKnockDialog(
   required DiscoverRoomEntry room,
   required String roomIdOrAlias,
   List<String> via = const [],
-  KnockRoom knock = Hub.knockRoom,
+  KnockRoom? knock,
 }) {
   return showDialog<KnockOutcome>(
     context: context,
@@ -167,7 +167,7 @@ Future<KnockOutcome?> showKnockDialog(
       room: room,
       roomIdOrAlias: roomIdOrAlias,
       via: via,
-      knock: knock,
+      knock: knock ?? Hub.knockRoom,
     ),
   );
 }

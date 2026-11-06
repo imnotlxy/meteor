@@ -4,11 +4,11 @@ use super::{
     accounts::manager, acquire_snapshot, issued_command, meteor_account_timeline_snapshot,
     meteor_snapshot_item_bytes, meteor_snapshot_item_revision, meteor_snapshot_len,
     meteor_snapshot_read_marker_index, meteor_snapshot_release, meteor_snapshot_revision,
-    meteor_timeline_snapshot, test_fixture::two_accounts,
+    test_fixture::two_accounts,
 };
 use meteor_dto::{AccountId, ErrorCode};
 use meteor_matrix::accounts::{
-    SyncPolicy,
+    AccountManager, SyncPolicy,
     snapshots::{SnapshotItem, TimelineSnapshot},
 };
 use serde_json::json;
@@ -31,7 +31,7 @@ fn release(snapshot: *const TimelineSnapshot) {
 }
 
 #[tokio::test]
-async fn snapshots_are_read_per_account_with_the_foreground_as_default() {
+async fn snapshots_are_read_per_account() {
     let fixture = two_accounts("snapshots", SyncPolicy::AllOnline);
     let manager = &fixture.manager;
     manager.configure(fixture.app_dir.to_path_buf()).await;
@@ -46,12 +46,12 @@ async fn snapshots_are_read_per_account_with_the_foreground_as_default() {
         .timelines()
         .publish("!r:x".to_owned(), snapshot(20, b"from b"));
 
-    let of_b = acquire_snapshot(manager, Some(&b), "!r:x");
-    let in_front = acquire_snapshot(manager, None, "!r:x");
+    let of_a = acquire_snapshot(manager, &a, "!r:x");
+    let of_b = acquire_snapshot(manager, &b, "!r:x");
 
     unsafe {
         assert_eq!(meteor_snapshot_revision(of_b), 20);
-        assert_eq!(meteor_snapshot_revision(in_front), 10);
+        assert_eq!(meteor_snapshot_revision(of_a), 10);
         assert_eq!(meteor_snapshot_len(of_b), 1);
         assert_eq!(meteor_snapshot_read_marker_index(of_b), 0);
         assert_eq!(meteor_snapshot_item_revision(of_b, 0), 21);
@@ -60,8 +60,8 @@ async fn snapshots_are_read_per_account_with_the_foreground_as_default() {
         let bytes = std::slice::from_raw_parts(bytes.ptr, bytes.len as usize);
         assert_eq!(bytes, b"from b");
     }
+    release(of_a);
     release(of_b);
-    release(in_front);
 }
 
 #[tokio::test]
@@ -75,12 +75,12 @@ async fn a_snapshot_held_by_dart_outlives_the_account_that_published_it() {
     account
         .timelines()
         .publish("!r:x".to_owned(), snapshot(10, b"kept"));
-    let held = acquire_snapshot(manager, None, "!r:x");
+    let held = acquire_snapshot(manager, account.id(), "!r:x");
 
     manager.shutdown().await;
 
     assert_eq!(unsafe { meteor_snapshot_revision(held) }, 10);
-    assert!(acquire_snapshot(manager, None, "!r:x").is_null());
+    assert!(acquire_snapshot(manager, account.id(), "!r:x").is_null());
     release(held);
 }
 
@@ -89,18 +89,17 @@ fn no_snapshot_reads_as_null_and_its_accessors_as_empty() {
     let key = b"!r:x";
     let account = b"a";
     unsafe {
-        let in_front = meteor_timeline_snapshot(key.as_ptr(), key.len());
-        let named = meteor_account_timeline_snapshot(
+        let snapshot = meteor_account_timeline_snapshot(
             account.as_ptr(),
             account.len(),
             key.as_ptr(),
             key.len(),
         );
-        assert!(in_front.is_null() && named.is_null());
-        assert_eq!(meteor_snapshot_revision(in_front), 0);
-        assert_eq!(meteor_snapshot_len(in_front), 0);
-        assert_eq!(meteor_snapshot_read_marker_index(in_front), -1);
-        assert_eq!(meteor_snapshot_item_bytes(in_front, 0).len, 0);
+        assert!(snapshot.is_null());
+        assert_eq!(meteor_snapshot_revision(snapshot), 0);
+        assert_eq!(meteor_snapshot_len(snapshot), 0);
+        assert_eq!(meteor_snapshot_read_marker_index(snapshot), -1);
+        assert_eq!(meteor_snapshot_item_bytes(snapshot, 0).len, 0);
     }
 }
 
@@ -111,13 +110,138 @@ async fn an_issued_command_is_bound_to_the_account_before_it_runs() {
     manager.configure(fixture.app_dir.to_path_buf()).await;
     let issued = issued_command(
         manager,
-        None,
+        Some(AccountId::new("a")),
         "chat_background_dir".to_owned(),
         String::new(),
         Vec::new(),
     );
 
     manager.shutdown().await;
+
+    let code = issued.await.err().map(|error| error.code);
+    assert_eq!(code, Some(ErrorCode::SessionEnded));
+}
+
+#[tokio::test]
+async fn a_command_for_an_account_that_just_ended_outlived_its_session() {
+    let fixture = two_accounts("just-ended", SyncPolicy::ForegroundOnly);
+    let manager = &fixture.manager;
+    manager.configure(fixture.app_dir.to_path_buf()).await;
+    manager.shutdown().await;
+
+    let issued = issued_command(
+        manager,
+        Some(AccountId::new("a")),
+        "chat_background_dir".to_owned(),
+        String::new(),
+        Vec::new(),
+    );
+
+    let code = issued.await.err().map(|error| error.code);
+    assert_eq!(code, Some(ErrorCode::SessionEnded));
+}
+
+const RELEASES: [&str; 7] = [
+    "timeline_close",
+    "thread_timeline_close",
+    "focused_timeline_close",
+    "message_media_file_release",
+    "message_search_cancel",
+    "close_space_room_list",
+    "cancel_identity_reset",
+];
+
+fn issue(
+    manager: &AccountManager,
+    account: Option<&str>,
+    name: &str,
+) -> impl Future<Output = Option<ErrorCode>> {
+    let issued = issued_command(
+        manager,
+        account.map(AccountId::new),
+        name.to_owned(),
+        String::new(),
+        Vec::new(),
+    );
+    async move { issued.await.err().map(|error| error.code) }
+}
+
+#[tokio::test]
+async fn letting_go_of_what_an_ended_account_held_is_already_done() {
+    let fixture = two_accounts("releases-ended", SyncPolicy::ForegroundOnly);
+    let manager = &fixture.manager;
+    manager.configure(fixture.app_dir.to_path_buf()).await;
+    let issued_before_the_end: Vec<_> = RELEASES
+        .iter()
+        .map(|name| issue(manager, Some("a"), name))
+        .collect();
+
+    manager.shutdown().await;
+
+    for issued in issued_before_the_end {
+        assert_eq!(issued.await, None);
+    }
+    for name in RELEASES {
+        assert_eq!(issue(manager, Some("a"), name).await, None, "{name}");
+        assert_eq!(issue(manager, None, name).await, None, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn letting_go_on_a_running_account_is_left_to_its_domain() {
+    let fixture = two_accounts("releases-running", SyncPolicy::ForegroundOnly);
+    let manager = &fixture.manager;
+    manager.configure(fixture.app_dir.to_path_buf()).await;
+
+    for name in RELEASES {
+        assert_eq!(
+            issue(manager, Some("a"), name).await,
+            Some(ErrorCode::NotPorted),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn letting_go_on_an_account_nobody_knows_is_not_excused() {
+    let fixture = two_accounts("releases-unknown", SyncPolicy::ForegroundOnly);
+    let manager = &fixture.manager;
+    manager.configure(fixture.app_dir.to_path_buf()).await;
+
+    assert!(
+        issue(manager, Some("gone"), "timeline_close")
+            .await
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn only_commands_that_let_go_are_excused_once_the_account_ended() {
+    let fixture = two_accounts("releases-others", SyncPolicy::ForegroundOnly);
+    let manager = &fixture.manager;
+    manager.configure(fixture.app_dir.to_path_buf()).await;
+    manager.shutdown().await;
+
+    assert_eq!(
+        issue(manager, Some("a"), "chat_background_dir").await,
+        Some(ErrorCode::SessionEnded)
+    );
+}
+
+#[tokio::test]
+async fn a_command_that_names_no_account_never_reaches_the_one_in_front() {
+    let fixture = two_accounts("no-account", SyncPolicy::ForegroundOnly);
+    let manager = &fixture.manager;
+    manager.configure(fixture.app_dir.to_path_buf()).await;
+    assert!(manager.foreground().is_some());
+
+    let issued = issued_command(
+        manager,
+        None,
+        "chat_background_dir".to_owned(),
+        String::new(),
+        Vec::new(),
+    );
 
     let code = issued.await.err().map(|error| error.code);
     assert_eq!(code, Some(ErrorCode::SessionEnded));

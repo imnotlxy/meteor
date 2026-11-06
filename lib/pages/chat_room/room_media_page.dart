@@ -17,11 +17,11 @@ class RoomMediaGridPage extends StatefulWidget {
   /// Replaceable so widget tests can run without Rust.
   final RoomMediaHistoryLoader loadHistory;
 
-  const RoomMediaGridPage({
+  RoomMediaGridPage({
     super.key,
     required this.roomId,
-    this.loadHistory = Hub.roomMediaHistory,
-  });
+    RoomMediaHistoryLoader? loadHistory,
+  }) : loadHistory = loadHistory ?? Hub.roomMediaHistory;
 
   @override
   State<RoomMediaGridPage> createState() => _RoomMediaGridPageState();

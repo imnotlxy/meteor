@@ -24,7 +24,7 @@ import 'package:meta/meta.dart';
 /// directly.
 class MeteorNative {
   MeteorNative._() {
-    _port.listen(_dispatch);
+    _port.listen(dispatch);
     final generation = _meteorInit(
       NativeApi.postCObject,
       _port.sendPort.nativePort,
@@ -63,10 +63,18 @@ class MeteorNative {
   static const int _tagCommandResult = 0;
   static const int _tagEvent = 1;
 
+  static const _foregroundAccountEvent = 'foreground_account';
+
   final ReceivePort _port = ReceivePort('meteor_native');
   final Map<int, Completer<NativeCommandResult>> _pendingCommands = {};
   final StreamController<NativeEvent> _events = StreamController.broadcast();
   int _nextRequestId = 1;
+  String? _foregroundAccountId;
+
+  /// The account the user interface shows, `null` while there is none. It
+  /// comes with the events rather than from a command, so that it changes
+  /// exactly between the events of one account and those of the next.
+  String? get foregroundAccountId => _foregroundAccountId;
 
   /// After a hot restart the Rust runtime still finishes commands sent by the
   /// previous isolate and posts their results to the new port. Prefixing ids
@@ -75,8 +83,12 @@ class MeteorNative {
   @visibleForTesting
   static int firstRequestId(int portGeneration) => (portGeneration << 32) + 1;
 
-  Pointer<Void> timelineSnapshot(Pointer<Uint8> key, int keyLength) =>
-      _meteorTimelineSnapshot(key, keyLength);
+  Pointer<Void> timelineSnapshot(
+    Pointer<Uint8> account,
+    int accountLength,
+    Pointer<Uint8> key,
+    int keyLength,
+  ) => _meteorAccountTimelineSnapshot(account, accountLength, key, keyLength);
 
   int snapshotRevision(Pointer<Void> snapshot) =>
       _meteorSnapshotRevision(snapshot);
@@ -99,33 +111,47 @@ class MeteorNative {
   /// All Rust-initiated events; filter by [NativeEvent.name] at the call site.
   Stream<NativeEvent> get events => _events.stream;
 
-  /// Sends [name] with camelCase JSON [args] and an optional raw [payload].
-  /// Completes with the Rust result; never throws for command failures.
+  /// Sends [name] with camelCase JSON [args] and an optional raw [payload],
+  /// for [accountId] or for no account at all. Completes with the Rust
+  /// result; never throws for command failures.
   Future<NativeCommandResult> command(
     String name, [
     Map<String, Object?> args = const {},
     Uint8List? payload,
+    String? accountId,
   ]) {
     final requestId = _nextRequestId++;
     final completer = Completer<NativeCommandResult>();
     _pendingCommands[requestId] = completer;
 
+    final accountBytes = utf8.encode(accountId ?? '');
     final nameBytes = utf8.encode(name);
     final argsBytes = utf8.encode(args.isEmpty ? '' : jsonEncode(args));
     final payloadLength = payload?.length ?? 0;
-    final totalLength = nameBytes.length + argsBytes.length + payloadLength;
+    final totalLength =
+        accountBytes.length +
+        nameBytes.length +
+        argsBytes.length +
+        payloadLength;
     final buffer = malloc.allocate<Uint8>(totalLength);
     try {
       final view = buffer.asTypedList(totalLength);
-      view.setAll(0, nameBytes);
-      view.setAll(nameBytes.length, argsBytes);
-      if (payload != null) {
-        view.setAll(nameBytes.length + argsBytes.length, payload);
-      }
-      final argsPointer = buffer + nameBytes.length;
+      view.setAll(0, accountBytes);
+      final namePointer = buffer + accountBytes.length;
+      final argsPointer = namePointer + nameBytes.length;
       final payloadPointer = argsPointer + argsBytes.length;
-      _meteorCommand(
+      view.setAll(accountBytes.length, nameBytes);
+      view.setAll(accountBytes.length + nameBytes.length, argsBytes);
+      if (payload != null) {
+        view.setAll(
+          accountBytes.length + nameBytes.length + argsBytes.length,
+          payload,
+        );
+      }
+      _meteorAccountCommand(
         buffer,
+        accountBytes.length,
+        namePointer,
         nameBytes.length,
         argsPointer,
         argsBytes.length,
@@ -134,13 +160,16 @@ class MeteorNative {
         requestId,
       );
     } finally {
-      // Rust copies every argument before `meteor_command` returns.
+      // Rust copies every argument before `meteor_account_command` returns.
       malloc.free(buffer);
     }
     return completer.future;
   }
 
-  void _dispatch(dynamic raw) {
+  /// Takes in one message of the wire format of
+  /// `native/hub/src/ffi/runtime.rs`.
+  @visibleForTesting
+  void dispatch(dynamic raw) {
     final fields = raw as List<Object?>;
     switch (fields[0] as int) {
       case _tagCommandResult:
@@ -155,10 +184,19 @@ class MeteorNative {
           ),
         );
       case _tagEvent:
+        final name = fields[1] as String;
+        final payload = jsonDecode(fields[2] as String);
+        final accountId = fields.length > 3 ? fields[3] as String? : null;
+        if (name == _foregroundAccountEvent) {
+          _foregroundAccountId = payload as String?;
+        }
         _events.add(
           NativeEvent(
-            name: fields[1] as String,
-            payload: jsonDecode(fields[2] as String),
+            name: name,
+            payload: payload,
+            accountId: accountId,
+            isInForeground:
+                accountId == null || accountId == _foregroundAccountId,
           ),
         );
     }
@@ -184,10 +222,14 @@ external int _meteorInit(
     Size,
     Pointer<Uint8>,
     Size,
+    Pointer<Uint8>,
+    Size,
     Uint64,
   )
->(symbol: 'meteor_command', isLeaf: true)
-external void _meteorCommand(
+>(symbol: 'meteor_account_command', isLeaf: true)
+external void _meteorAccountCommand(
+  Pointer<Uint8> account,
+  int accountLength,
   Pointer<Uint8> name,
   int nameLength,
   Pointer<Uint8> args,
@@ -197,11 +239,13 @@ external void _meteorCommand(
   int requestId,
 );
 
-@Native<Pointer<Void> Function(Pointer<Uint8>, Size)>(
-  symbol: 'meteor_timeline_snapshot',
+@Native<Pointer<Void> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size)>(
+  symbol: 'meteor_account_timeline_snapshot',
   isLeaf: true,
 )
-external Pointer<Void> _meteorTimelineSnapshot(
+external Pointer<Void> _meteorAccountTimelineSnapshot(
+  Pointer<Uint8> account,
+  int accountLength,
   Pointer<Uint8> key,
   int keyLength,
 );
@@ -279,7 +323,20 @@ class NativeEvent {
   final String name;
   final Object? payload;
 
-  const NativeEvent({required this.name, required this.payload});
+  /// The account it belongs to, `null` for an event of the app as a whole.
+  final String? accountId;
+
+  /// Whether it belongs to what the user interface showed when it arrived.
+  /// Decided on arrival, as listeners get it later, when the account in front
+  /// may have changed already.
+  final bool isInForeground;
+
+  const NativeEvent({
+    required this.name,
+    required this.payload,
+    this.accountId,
+    this.isInForeground = true,
+  });
 }
 
 /// A UTF-8 string kept in native memory so hot-path FFI calls do not

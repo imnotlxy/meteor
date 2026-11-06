@@ -113,6 +113,10 @@ events! {
     /// An event of the app as a whole, such as the foreground account coming
     /// or going, or the media cache that every account shares.
     AppEvent {
+        /// The account now in front, if any. Sent before anything else about
+        /// the change, and before the first command that needs it, so that
+        /// Dart can tell in the order of the events which of them to show.
+        ForegroundAccount(Option<AccountId>) = "foreground_account",
         SessionRestored(bool) = "session_restored",
         /// Sent for every login attempt that reached the network. A successful
         /// one is the navigation trigger for Dart.
@@ -210,7 +214,7 @@ mod tests {
         AccountEvent, AccountSwitching, AppEvent, LoginCompleted, MediaFileProgress,
         TimelineChanged, TimelineHistoryGap, TimelineKey,
     };
-    use meteor_dto::{ErrorCode, HubError, LoginResponse};
+    use meteor_dto::{AccountId, ErrorCode, HubError, LoginResponse};
     use serde_json::{Value, json};
 
     const PROTOCOL: &str = include_str!("../../../headless/PROTOCOL.md");
@@ -226,7 +230,7 @@ mod tests {
             assert!(PROTOCOL.contains(&format!("`{name}`")), "{name}");
         }
         assert_eq!(AccountEvent::NAMES.len(), 25);
-        assert_eq!(AppEvent::NAMES.len(), 6);
+        assert_eq!(AppEvent::NAMES.len(), 7);
     }
 
     #[test]
@@ -301,6 +305,10 @@ mod tests {
             payload(switching.to_json()),
             Some(json!({"signedOut": true}))
         );
+        let in_front = AppEvent::ForegroundAccount(Some(AccountId::new("k3j9")));
+        assert_eq!(payload(in_front.to_json()), Some(json!("k3j9")));
+        let none_in_front = AppEvent::ForegroundAccount(None);
+        assert_eq!(payload(none_in_front.to_json()), Some(Value::Null));
         let progress = AppEvent::MediaFileProgress(MediaFileProgress {
             source: "mxc://x/y".to_owned(),
             transferred: 1,

@@ -55,12 +55,21 @@ impl RecordingSink {
             .clone()
     }
 
-    /// The app's events only, as `name:payload`.
-    fn app_events(&self) -> Vec<String> {
+    /// The app's events as `name:payload`, in the order they were emitted.
+    fn app_events_and_foreground(&self) -> Vec<String> {
         self.all()
             .into_iter()
             .filter(|event| event.account.is_none())
             .map(|event| format!("{}:{}", event.name, event.json))
+            .collect()
+    }
+
+    /// Like [`Self::app_events_and_foreground`], for the tests about what
+    /// else the app hears.
+    fn app_events(&self) -> Vec<String> {
+        self.app_events_and_foreground()
+            .into_iter()
+            .filter(|event| !event.starts_with("foreground_account:"))
             .collect()
     }
 
@@ -320,6 +329,111 @@ async fn a_command_finds_no_account_the_way_the_protocol_says() {
     assert_eq!(
         code(fixture.manager.issue(Some(&id("gone"))).account()),
         Some(ErrorCode::NotFound)
+    );
+}
+
+#[tokio::test]
+async fn a_command_without_an_account_does_not_go_to_the_one_in_front() {
+    let app = scratch_dir("without-account");
+    signed_in(&app, "a", 1);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    fixture.manager.configure(app.to_path_buf()).await;
+
+    assert_eq!(
+        code(fixture.manager.issue_without_account().account()),
+        Some(ErrorCode::SessionEnded)
+    );
+}
+
+#[tokio::test]
+async fn a_command_naming_an_account_that_ended_is_late_rather_than_wrong() {
+    let app = scratch_dir("named-ended");
+    signed_in(&app, "a", 1);
+    signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    fixture.manager.configure(app.to_path_buf()).await;
+    let switch = fixture.manager.issue(None);
+    let switched = fixture.manager.switch_account(&switch, "b").await;
+    assert!(switched.is_ok());
+
+    assert_eq!(
+        code(fixture.manager.issue(Some(&id("a"))).account()),
+        Some(ErrorCode::SessionEnded)
+    );
+
+    let switch = fixture.manager.issue(None);
+    let switched = fixture.manager.switch_account(&switch, "a").await;
+    assert!(switched.is_ok());
+    assert!(fixture.manager.issue(Some(&id("a"))).account().is_ok());
+}
+
+#[tokio::test]
+async fn dart_hears_who_is_in_front_before_anything_else_about_a_switch() {
+    let app = scratch_dir("foreground-order");
+    signed_in(&app, "a", 1);
+    signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    fixture.manager.configure(app.to_path_buf()).await;
+
+    let switch = fixture.manager.issue(None);
+    let switched = fixture.manager.switch_account(&switch, "b").await;
+
+    assert!(switched.is_ok());
+    assert_eq!(
+        fixture.sink.app_events_and_foreground(),
+        [
+            "foreground_account:\"a\"",
+            RESTORED,
+            "foreground_account:null",
+            SWITCHING,
+            "foreground_account:\"b\"",
+            RESTORED,
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_switch_between_running_accounts_tells_who_is_in_front_as_well() {
+    let app = scratch_dir("foreground-online");
+    signed_in(&app, "a", 1);
+    signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::AllOnline);
+    fixture.manager.configure(app.to_path_buf()).await;
+
+    let switch = fixture.manager.issue(None);
+    let switched = fixture.manager.switch_account(&switch, "b").await;
+
+    assert!(switched.is_ok());
+    assert_eq!(
+        fixture.sink.app_events_and_foreground(),
+        [
+            "foreground_account:\"a\"",
+            RESTORED,
+            "foreground_account:null",
+            SWITCHING,
+            "foreground_account:\"b\"",
+            RESTORED,
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_hot_restart_hears_who_is_in_front_before_the_session_is_reported() {
+    let app = scratch_dir("foreground-restart");
+    signed_in(&app, "a", 1);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    fixture.manager.configure(app.to_path_buf()).await;
+
+    fixture.manager.configure(app.to_path_buf()).await;
+
+    assert_eq!(
+        fixture.sink.app_events_and_foreground(),
+        [
+            "foreground_account:\"a\"",
+            RESTORED,
+            "foreground_account:\"a\"",
+            RESTORED,
+        ]
     );
 }
 

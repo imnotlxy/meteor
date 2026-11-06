@@ -1,16 +1,17 @@
 //! Hand-written C ABI exposed to Dart.
 //!
 //! Three interaction styles are supported:
-//! - **Sync query**: `meteor_timeline_snapshot` + `meteor_snapshot_*` read an
+//! - **Sync query**: `meteor_account_timeline_snapshot` + `meteor_snapshot_*` read an
 //!   immutable, reference-counted snapshot without touching any tokio lock, so
 //!   Dart can call them from `build()`.
-//! - **Async command**: `meteor_command` spawns work on the hub's tokio runtime
+//! - **Async command**: `meteor_account_command` spawns work on the hub's tokio runtime
 //!   and posts a command-result message tagged with the caller's `request_id`.
 //! - **Event**: Rust pushes named JSON events, tagged with their account,
 //!   through the Dart native port registered by `meteor_init`.
 //!
-//! A command and a snapshot read name their account through the
-//! `meteor_account_*` entry points; the others stand for the foreground account.
+//! Commands and snapshot reads always say whose they are. Dart knows which
+//! account it shows; going by the one in front here instead would let a page
+//! that has not heard of a switch yet act on the account that replaced its own.
 
 mod accounts;
 mod commands;
@@ -51,30 +52,12 @@ pub unsafe extern "C" fn meteor_init(post_cobject: DartPostCObjectFnType, port: 
     unsafe { runtime::initialize(post_cobject, port) }
 }
 
-/// Runs a named command asynchronously on the foreground account. `args` is a
-/// UTF-8 JSON object and `payload` an optional byte buffer; both are copied
-/// before returning, so the caller may free them immediately. The result is
-/// posted to the Dart port with `request_id`.
-///
-/// # Safety
-/// Each pointer must be valid for its length (or null when the length is 0).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn meteor_command(
-    name: *const u8,
-    name_len: usize,
-    args: *const u8,
-    args_len: usize,
-    payload: *const u8,
-    payload_len: usize,
-    request_id: u64,
-) {
-    let name = unsafe { utf8_arg(name, name_len) };
-    let args = unsafe { utf8_arg(args, args_len) };
-    let payload = unsafe { bytes_arg(payload, payload_len) };
-    run_command(None, name, args, payload, request_id);
-}
-
-/// [`meteor_command`] on the account `account_id` names.
+/// Runs a named command asynchronously on the account `account_id` names, or
+/// on none for an empty `account_id`: a command of the app as a whole, or one
+/// from a user interface with no account in front. `args` is a UTF-8 JSON
+/// object and `payload` an optional byte buffer; all are copied before
+/// returning, so the caller may free them immediately. The result is posted
+/// to the Dart port with `request_id`.
 ///
 /// # Safety
 /// Each pointer must be valid for its length (or null when the length is 0).
@@ -97,13 +80,8 @@ pub unsafe extern "C" fn meteor_account_command(
     let name = unsafe { utf8_arg(name, name_len) };
     let args = unsafe { utf8_arg(args, args_len) };
     let payload = unsafe { bytes_arg(payload, payload_len) };
-    run_command(
-        Some(AccountId::new(account)),
-        name,
-        args,
-        payload,
-        request_id,
-    );
+    let account = (!account.is_empty()).then(|| AccountId::new(account));
+    run_command(account, name, args, payload, request_id);
 }
 
 fn run_command(
@@ -130,8 +108,7 @@ fn run_command(
     });
 }
 
-/// Runs a command as issued now, by the current isolate, on `account` or on
-/// the account in front now.
+/// Runs a command as issued now, by the current isolate, on `account`.
 fn issued_command(
     manager: &AccountManager,
     account: Option<AccountId>,
@@ -140,7 +117,10 @@ fn issued_command(
     payload: Vec<u8>,
 ) -> impl Future<Output = Result<runtime::CommandOutput, HubError>> + Send + use<'_> {
     let port = runtime::port_generation();
-    let issued = manager.issue(account.as_ref());
+    let issued = match &account {
+        Some(account) => manager.issue(Some(account)),
+        None => manager.issue_without_account(),
+    };
     runtime::run_in_port_generation(port, async move {
         let call = commands::Call {
             name: &name,
@@ -158,38 +138,20 @@ fn issued_command(
 /// `build()`.
 fn acquire_snapshot(
     manager: &AccountManager,
-    account: Option<&AccountId>,
+    account: &AccountId,
     timeline_key: &str,
 ) -> *const TimelineSnapshot {
-    let account = match account {
-        Some(account) => manager.account(account),
-        None => manager.foreground(),
-    };
-    account
+    manager
+        .account(account)
         .and_then(|account| account.timelines().current(timeline_key))
         .map_or(std::ptr::null(), Arc::into_raw)
 }
 
-/// Acquires the foreground account's current snapshot for a timeline, or null
-/// if none is published. The caller owns one reference and must call
-/// `meteor_snapshot_release`.
+/// Acquires the current snapshot of a timeline of the account `account_id`
+/// names, or null if none is published. The caller owns one reference and
+/// must call `meteor_snapshot_release`.
 ///
 /// `timeline_key` is a room ID, or the key of a thread timeline.
-///
-/// # Safety
-/// `timeline_key` must point to `timeline_key_len` valid UTF-8 bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn meteor_timeline_snapshot(
-    timeline_key: *const u8,
-    timeline_key_len: usize,
-) -> *const TimelineSnapshot {
-    match unsafe { utf8_arg(timeline_key, timeline_key_len) } {
-        Some(timeline_key) => acquire_snapshot(manager(), None, &timeline_key),
-        None => std::ptr::null(),
-    }
-}
-
-/// [`meteor_timeline_snapshot`] of the account `account_id` names.
 ///
 /// # Safety
 /// Both strings must point to as many valid UTF-8 bytes as their length says.
@@ -205,18 +167,18 @@ pub unsafe extern "C" fn meteor_account_timeline_snapshot(
     let (Some(account), Some(timeline_key)) = (account, timeline_key) else {
         return std::ptr::null();
     };
-    acquire_snapshot(manager(), Some(&AccountId::new(account)), &timeline_key)
+    acquire_snapshot(manager(), &AccountId::new(account), &timeline_key)
 }
 
 /// # Safety
-/// `snapshot` must come from `meteor_timeline_snapshot` and not yet be released.
+/// `snapshot` must come from `meteor_account_timeline_snapshot` and not yet be released.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn meteor_snapshot_revision(snapshot: *const TimelineSnapshot) -> u64 {
     unsafe { snapshot.as_ref() }.map_or(0, |snapshot| snapshot.revision)
 }
 
 /// # Safety
-/// `snapshot` must come from `meteor_timeline_snapshot` and not yet be released.
+/// `snapshot` must come from `meteor_account_timeline_snapshot` and not yet be released.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn meteor_snapshot_len(snapshot: *const TimelineSnapshot) -> u32 {
     unsafe { snapshot.as_ref() }.map_or(0, |snapshot| snapshot.items.len() as u32)
@@ -226,7 +188,7 @@ pub unsafe extern "C" fn meteor_snapshot_len(snapshot: *const TimelineSnapshot) 
 /// `m.fully_read` marker, or -1 when the snapshot has no marker.
 ///
 /// # Safety
-/// `snapshot` must come from `meteor_timeline_snapshot` and not yet be released.
+/// `snapshot` must come from `meteor_account_timeline_snapshot` and not yet be released.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn meteor_snapshot_read_marker_index(
     snapshot: *const TimelineSnapshot,
@@ -240,7 +202,7 @@ pub unsafe extern "C" fn meteor_snapshot_read_marker_index(
 /// stamps guarantee byte-identical payloads, which lets Dart skip decoding.
 ///
 /// # Safety
-/// `snapshot` must come from `meteor_timeline_snapshot` and not yet be released.
+/// `snapshot` must come from `meteor_account_timeline_snapshot` and not yet be released.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn meteor_snapshot_item_revision(
     snapshot: *const TimelineSnapshot,
@@ -255,7 +217,7 @@ pub unsafe extern "C" fn meteor_snapshot_item_revision(
 /// valid until the snapshot is released.
 ///
 /// # Safety
-/// `snapshot` must come from `meteor_timeline_snapshot` and not yet be released.
+/// `snapshot` must come from `meteor_account_timeline_snapshot` and not yet be released.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn meteor_snapshot_item_bytes(
     snapshot: *const TimelineSnapshot,
@@ -270,7 +232,7 @@ pub unsafe extern "C" fn meteor_snapshot_item_bytes(
 }
 
 /// # Safety
-/// `snapshot` must come from `meteor_timeline_snapshot` and be released once.
+/// `snapshot` must come from `meteor_account_timeline_snapshot` and be released once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn meteor_snapshot_release(snapshot: *const TimelineSnapshot) {
     if !snapshot.is_null() {

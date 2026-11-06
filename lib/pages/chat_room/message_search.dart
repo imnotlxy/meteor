@@ -65,18 +65,19 @@ class RoomMessageSearchPage extends StatefulWidget {
   /// not closing with.
   final VoidCallback? discardPreparedResult;
 
-  const RoomMessageSearchPage({
+  RoomMessageSearchPage({
     super.key,
     required this.roomId,
-    this.searchMessages = Hub.searchMessages,
-    this.cancelSearch = Hub.cancelMessageSearch,
+    MessageSearchLoader? searchMessages,
+    Future<void> Function(String roomId)? cancelSearch,
     this.loadMembers = _loadRoomMembers,
     this.isRoomEncrypted,
     this.loadIndexCoverage,
     this.indexCoverageChanges,
     this.prepareResult,
     this.discardPreparedResult,
-  });
+  }) : searchMessages = searchMessages ?? Hub.searchMessages,
+       cancelSearch = cancelSearch ?? Hub.cancelMessageSearch;
 
   @override
   State<RoomMessageSearchPage> createState() => _RoomMessageSearchPageState();

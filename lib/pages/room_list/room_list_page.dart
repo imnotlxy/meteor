@@ -1637,9 +1637,9 @@ class _RoomListPageState extends State<RoomListPage>
 
     switch (action) {
       case _NewChatAction.discover:
-        final opened = await Navigator.of(context).push<Object>(
-          MaterialPageRoute(builder: (context) => const DiscoverPage()),
-        );
+        final opened = await Navigator.of(
+          context,
+        ).push<Object>(MaterialPageRoute(builder: (context) => DiscoverPage()));
         if (!mounted) {
           return;
         }
@@ -1651,9 +1651,7 @@ class _RoomListPageState extends State<RoomListPage>
             await _openJoinedRoom(roomId);
         }
       case _NewChatAction.newDirectChat:
-        await _openRoomCreationPage(
-          builder: (context) => const NewDirectChatPage(),
-        );
+        await _openRoomCreationPage(builder: (context) => NewDirectChatPage());
       case _NewChatAction.newRoom:
         await _openRoomCreationPage(builder: (context) => const NewRoomPage());
     }

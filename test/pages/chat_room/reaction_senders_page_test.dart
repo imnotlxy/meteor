@@ -34,6 +34,7 @@ class _ProfilesNative extends MeteorNative {
     String name, [
     Map<String, Object?> args = const {},
     Uint8List? payload,
+    String? accountId,
   ]) async {
     commands.add(name);
     if (name == 'room_member_profiles') {

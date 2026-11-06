@@ -37,25 +37,37 @@ import 'package:meteor/models/user_presence.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
-/// Typed request/response API over the Rust hub.
+/// The typed commands of an account, over the Rust hub.
 ///
 /// Every method maps 1:1 to a command handled in
-/// `native/hub/src/ffi/commands.rs`. Failures surface as [HubException]; the
+/// `native/hub/src/ffi/commands/`. Failures surface as [HubException]; the
 /// message list itself is read synchronously through `NativeTimeline`.
-abstract final class Hub {
-  static Future<NativeCommandResult> _run(
+abstract base class AccountCommands {
+  const AccountCommands();
+
+  /// The account these commands run on. Rust answers commands without one as
+  /// it does while signed out, so that they can't reach an account their
+  /// caller has not heard of yet.
+  String? get accountId;
+
+  Future<NativeCommandResult> _run(
     String name, [
     Map<String, Object?> args = const {},
     Uint8List? payload,
   ]) async {
-    final result = await MeteorNative.instance.command(name, args, payload);
+    final result = await MeteorNative.instance.command(
+      name,
+      args,
+      payload,
+      accountId,
+    );
     if (!result.ok) {
       throw HubException.fromResult(name, result);
     }
     return result;
   }
 
-  static Future<void> _call(
+  Future<void> _call(
     String name, [
     Map<String, Object?> args = const {},
     Uint8List? payload,
@@ -63,7 +75,7 @@ abstract final class Hub {
     await _run(name, args, payload);
   }
 
-  static Future<T> _decode<T>(
+  Future<T> _decode<T>(
     String name,
     Map<String, Object?> args,
     T Function(JsonMap) decode,
@@ -72,7 +84,7 @@ abstract final class Hub {
     return decode(result.value as JsonMap);
   }
 
-  static Future<List<T>> _decodeList<T>(
+  Future<List<T>> _decodeList<T>(
     String name,
     Map<String, Object?> args,
     T Function(JsonMap) decode,
@@ -84,10 +96,7 @@ abstract final class Hub {
   }
 
   /// Media commands answer with raw bytes; an empty buffer means "no media".
-  static Future<Uint8List?> _bytes(
-    String name,
-    Map<String, Object?> args,
-  ) async {
+  Future<Uint8List?> _bytes(String name, Map<String, Object?> args) async {
     final result = await _run(name, args);
     final bytes = result.bytes;
     return bytes == null || bytes.isEmpty ? null : bytes;
@@ -95,121 +104,21 @@ abstract final class Hub {
 
   // Session
 
-  /// Also applies [hideUnknownEvents] and [sendReadReceipts] before the
-  /// session is restored, so the first timelines, previews and receipts
-  /// already follow them.
-  static Future<void> configureStorage(
-    String dataDir, {
-    required bool hideUnknownEvents,
-    required bool sendReadReceipts,
-  }) => _call('configure_storage', {
-    'dataDir': dataDir,
-    'hideUnknownEvents': hideUnknownEvents,
-    'sendReadReceipts': sendReadReceipts,
-  });
-
-  /// Rebuilds open timelines and refreshes room previews to follow the
-  /// "Hide unknown events" setting.
-  static Future<void> setHideUnknownEvents(bool hide) =>
-      _call('set_hide_unknown_events', {'hide': hide});
-
-  /// Whether reading a room sends public `m.read` receipts rather than
-  /// `m.read.private` ones.
-  static Future<void> setSendReadReceipts(bool send) =>
-      _call('set_send_read_receipts', {'send': send});
-
-  static Future<LoginTypes> probeLoginTypes(String serverNameOrUrl) => _decode(
-    'probe_login_types',
-    {'serverNameOrUrl': serverNameOrUrl},
-    LoginTypes.fromJson,
-  );
-
-  static Future<void> login({
-    required String homeserverUrl,
-    required String username,
-    required String password,
-    String? expectedUserId,
-  }) => _call('login', {
-    'homeserverUrl': homeserverUrl,
-    'username': username,
-    'password': password,
-    'expectedUserId': ?expectedUserId,
-  });
-
-  static Future<void> logout() => _call('logout');
-
-  /// Every account signed in on this device, in the order they were added.
-  static Future<List<AccountSummary>> listAccounts() async {
-    final result = await _run('list_accounts');
-    final json = result.value as JsonMap?;
-    return json == null ? const [] : AccountSummary.listFromJson(json);
-  }
+  Future<void> logout() => _call('logout');
 
   /// Where the running account's chat backgrounds belong; it may not exist
   /// yet. Rust removes it along with the account.
-  static Future<String> chatBackgroundDir() async {
+  Future<String> chatBackgroundDir() async {
     final result = await _run('chat_background_dir');
     return result.value! as String;
   }
 
-  /// Ends the running account's session and restores [accountId]'s.
-  /// [HubEvents.accountSwitching] and then [HubEvents.sessionRestored]
-  /// follow, like a launch.
-  static Future<void> switchAccount(String accountId) =>
-      _call('switch_account', {'accountId': accountId});
-
-  /// Removes [accountId], an account that needs a new login, with everything
-  /// stored of it on this device.
-  static Future<void> removeAccount(String accountId) =>
-      _call('remove_account', {'accountId': accountId});
-
-  /// [expectedUserId] is the account the login has to end up in, for signing
-  /// in again to one that lost its session.
-  static Future<BrowserLoginUrl> oauthLogin(
-    String serverNameOrUrl, {
-    String? expectedUserId,
-    required BrowserLoginPage callbackPage,
-  }) => _decode('oauth_login', {
-    'serverNameOrUrl': serverNameOrUrl,
-    'expectedUserId': ?expectedUserId,
-    'callbackPage': callbackPage.toJson(),
-  }, BrowserLoginUrl.fromJson);
-
-  /// Like [oauthLogin], for a server with only `m.login.sso`. [idpId] is the
-  /// identity provider the user chose, if the server names any.
-  static Future<BrowserLoginUrl> ssoLogin(
-    String serverNameOrUrl, {
-    String? idpId,
-    String? expectedUserId,
-    required BrowserLoginPage callbackPage,
-  }) => _decode('sso_login', {
-    'serverNameOrUrl': serverNameOrUrl,
-    'idpId': ?idpId,
-    'expectedUserId': ?expectedUserId,
-    'callbackPage': callbackPage.toJson(),
-  }, BrowserLoginUrl.fromJson);
-
-  /// Null when the server has no icon to give before signing in.
-  static Future<Uint8List?> ssoProviderIcon({
-    required String homeserverUrl,
-    required String mxcUri,
-  }) => _bytes('sso_provider_icon', {
-    'homeserverUrl': homeserverUrl,
-    'mxcUri': mxcUri,
-  });
-
-  static Future<void> oauthAbortLogin(int attempt) =>
-      _call('oauth_abort_login', {'attempt': attempt});
-
-  static Future<void> oauthRedirect(int attempt, String redirectUrl) =>
-      _call('oauth_redirect', {'attempt': attempt, 'redirectUrl': redirectUrl});
-
   // Rooms
 
-  static Future<List<RoomSummary>> roomList() =>
+  Future<List<RoomSummary>> roomList() =>
       _decodeList('room_list', const {}, RoomSummary.fromJson);
 
-  static Future<Uint8List?> roomAvatar({
+  Future<Uint8List?> roomAvatar({
     required String roomId,
     required String avatarUrl,
     required int width,
@@ -221,7 +130,7 @@ abstract final class Hub {
     'height': height,
   });
 
-  static Future<Uint8List?> accountAvatar({
+  Future<Uint8List?> accountAvatar({
     required String avatarUrl,
     required int width,
     required int height,
@@ -231,21 +140,21 @@ abstract final class Hub {
     'height': height,
   });
 
-  static Future<void> acceptRoomInvite(String roomId) =>
+  Future<void> acceptRoomInvite(String roomId) =>
       _call('accept_room_invite', {'roomId': roomId});
 
-  static Future<void> rejectRoomInvite(String roomId) =>
+  Future<void> rejectRoomInvite(String roomId) =>
       _call('reject_room_invite', {'roomId': roomId});
 
-  static Future<void> leaveRoom(String roomId) =>
+  Future<void> leaveRoom(String roomId) =>
       _call('leave_room', {'roomId': roomId});
 
-  static Future<void> setRoomPinned(String roomId, bool isPinned) =>
+  Future<void> setRoomPinned(String roomId, bool isPinned) =>
       _call('set_room_pinned', {'roomId': roomId, 'isPinned': isPinned});
 
   /// Writes each room's place among the favourites, [orders] mapping room
   /// IDs to their new `m.favourite` tag order.
-  static Future<void> setRoomFavouriteOrders(Map<String, double> orders) =>
+  Future<void> setRoomFavouriteOrders(Map<String, double> orders) =>
       _call('set_room_favourite_orders', {
         'orders': [
           for (final MapEntry(key: roomId, value: order) in orders.entries)
@@ -255,7 +164,7 @@ abstract final class Hub {
 
   /// Puts the room in the custom folders [added] and takes it out of
   /// [removed], kept as its `u.*` tags. Its other folders stay.
-  static Future<void> setRoomFolders(
+  Future<void> setRoomFolders(
     String roomId, {
     required List<String> added,
     required List<String> removed,
@@ -269,7 +178,7 @@ abstract final class Hub {
   /// [name] on every room it is on, even those the user was not offered:
   /// [addedRoomIds] go in and [removedRoomIds] go out, the rest stay. Fails
   /// with [HubErrorCode.folderExists] when another folder has the name.
-  static Future<void> saveRoomFolder({
+  Future<void> saveRoomFolder({
     String? previousName,
     required String name,
     required List<String> addedRoomIds,
@@ -284,7 +193,7 @@ abstract final class Hub {
   /// What is left of a rename of folder [previousName] that stopped part way
   /// in this session, or null when there is none. Saving it finishes the
   /// rename.
-  static Future<InterruptedRoomFolderSave?> interruptedRoomFolderSave(
+  Future<InterruptedRoomFolderSave?> interruptedRoomFolderSave(
     String previousName,
   ) async {
     final result = await _run('interrupted_room_folder_save', {
@@ -295,10 +204,10 @@ abstract final class Hub {
   }
 
   /// Takes folder [name] off every room. The rooms themselves stay.
-  static Future<void> deleteRoomFolder(String name) =>
+  Future<void> deleteRoomFolder(String name) =>
       _call('delete_room_folder', {'name': name});
 
-  static Future<void> setRoomNotificationMode(
+  Future<void> setRoomNotificationMode(
     String roomId,
     RoomNotificationMode mode,
   ) => _call('set_room_notification_mode', {
@@ -306,13 +215,13 @@ abstract final class Hub {
     'mode': mode.name,
   });
 
-  static Future<void> setRoomMarkedUnread(String roomId, bool unread) =>
+  Future<void> setRoomMarkedUnread(String roomId, bool unread) =>
       _call('set_room_marked_unread', {'roomId': roomId, 'unread': unread});
 
-  static Future<void> setRoomDirect(String roomId, bool isDirect) =>
+  Future<void> setRoomDirect(String roomId, bool isDirect) =>
       _call('set_room_direct', {'roomId': roomId, 'isDirect': isDirect});
 
-  static Future<CreatedRoom> createRoom({
+  Future<CreatedRoom> createRoom({
     required String name,
     String? topic,
     String? roomAliasName,
@@ -333,21 +242,21 @@ abstract final class Hub {
   }, CreatedRoom.fromJson);
 
   /// Returns the direct chat room id.
-  static Future<String> createDirectChat(String userId) async {
+  Future<String> createDirectChat(String userId) async {
     final result = await _run('create_direct_chat', {'userId': userId});
     return result.value as String;
   }
 
-  static Future<void> inviteUserToRoom(String roomId, String userId) =>
+  Future<void> inviteUserToRoom(String roomId, String userId) =>
       _call('invite_user_to_room', {'roomId': roomId, 'userId': userId});
 
-  static Future<RoomMembers> roomMembers(String roomId) =>
+  Future<RoomMembers> roomMembers(String roomId) =>
       _decode('room_members', {'roomId': roomId}, RoomMembers.fromJson);
 
   /// The profiles of just [userIds], from the local member store or, for
   /// those it lacks, their member events; far cheaper than [roomMembers]
   /// in a big room.
-  static Future<RoomMemberProfiles> roomMemberProfiles(
+  Future<RoomMemberProfiles> roomMemberProfiles(
     String roomId,
     List<String> userIds,
   ) => _decode('room_member_profiles', {
@@ -359,32 +268,26 @@ abstract final class Hub {
   /// the caller's power level does not allow it, checked against the latest
   /// synced power levels before anything is sent, and resolves once sync has
   /// delivered the change. A null or blank [reason] sends none.
-  static Future<void> kickRoomMember(
-    String roomId,
-    String userId, {
-    String? reason,
-  }) => _call('kick_room_member', {
-    'roomId': roomId,
-    'userId': userId,
-    'reason': reason,
-  });
+  Future<void> kickRoomMember(String roomId, String userId, {String? reason}) =>
+      _call('kick_room_member', {
+        'roomId': roomId,
+        'userId': userId,
+        'reason': reason,
+      });
 
-  static Future<void> banRoomMember(
-    String roomId,
-    String userId, {
-    String? reason,
-  }) => _call('ban_room_member', {
-    'roomId': roomId,
-    'userId': userId,
-    'reason': reason,
-  });
+  Future<void> banRoomMember(String roomId, String userId, {String? reason}) =>
+      _call('ban_room_member', {
+        'roomId': roomId,
+        'userId': userId,
+        'reason': reason,
+      });
 
-  static Future<void> unbanRoomMember(String roomId, String userId) =>
+  Future<void> unbanRoomMember(String roomId, String userId) =>
       _call('unban_room_member', {'roomId': roomId, 'userId': userId});
 
   /// Lowering the caller's own level is allowed; raising anyone above it is
   /// not.
-  static Future<void> setRoomMemberPowerLevel(
+  Future<void> setRoomMemberPowerLevel(
     String roomId,
     String userId,
     int powerLevel,
@@ -396,7 +299,7 @@ abstract final class Hub {
 
   /// Reads the power level each room action needs from the synced power
   /// levels.
-  static Future<RoomPowerLevelSettings> roomPowerLevelSettings(String roomId) =>
+  Future<RoomPowerLevelSettings> roomPowerLevelSettings(String roomId) =>
       _decode('room_power_level_settings', {
         'roomId': roomId,
       }, RoomPowerLevelSettings.fromJson);
@@ -405,7 +308,7 @@ abstract final class Hub {
   /// power levels, or when the current or the new [powerLevel] is above
   /// their own; resolves once sync has delivered the change, or after a
   /// short wait if sync is slow.
-  static Future<void> setRoomPowerLevelThreshold(
+  Future<void> setRoomPowerLevelThreshold(
     String roomId,
     PowerLevelAction action,
     int powerLevel,
@@ -415,12 +318,12 @@ abstract final class Hub {
     'powerLevel': powerLevel,
   });
 
-  static Future<RoomDetails> roomDetails(String roomId) =>
+  Future<RoomDetails> roomDetails(String roomId) =>
       _decode('room_details', {'roomId': roomId}, RoomDetails.fromJson);
 
   /// Sets the caller's display name within a single room. A null or blank
   /// [nickname] reverts to the account-wide display name.
-  static Future<void> setMyRoomNickname(String roomId, String? nickname) =>
+  Future<void> setMyRoomNickname(String roomId, String? nickname) =>
       _call('set_my_room_nickname', {'roomId': roomId, 'nickname': nickname});
 
   /// Throws a [HubErrorCode.forbidden] error when the caller's power level no
@@ -429,14 +332,14 @@ abstract final class Hub {
   ///
   /// An empty [name] removes the room's own name, leaving one computed from
   /// its members.
-  static Future<void> setRoomName(String roomId, String name) =>
+  Future<void> setRoomName(String roomId, String name) =>
       _call('set_room_name', {'roomId': roomId, 'name': name});
 
   /// A null or blank [topic] removes it.
-  static Future<void> setRoomTopic(String roomId, String? topic) =>
+  Future<void> setRoomTopic(String roomId, String? topic) =>
       _call('set_room_topic', {'roomId': roomId, 'topic': topic});
 
-  static Future<void> setRoomAvatar(
+  Future<void> setRoomAvatar(
     String roomId, {
     required String contentType,
     required Uint8List bytes,
@@ -445,7 +348,7 @@ abstract final class Hub {
     'contentType': contentType,
   }, bytes);
 
-  static Future<void> removeRoomAvatar(String roomId) =>
+  Future<void> removeRoomAvatar(String roomId) =>
       _call('remove_room_avatar', {'roomId': roomId});
 
   /// Reads the room's access, history, encryption and address settings;
@@ -453,17 +356,17 @@ abstract final class Hub {
   /// are `null` when it could not be asked.
   /// The room's pending requests to join, as last published; changes arrive
   /// through [HubEvents.knockRequests] while its live timeline is open.
-  static Future<KnockRequests> knockRequests(String roomId) =>
+  Future<KnockRequests> knockRequests(String roomId) =>
       _decode('knock_requests', {'roomId': roomId}, KnockRequests.fromJson);
 
   /// Invites the user; fails with [HubErrorCode.notFound] once the request
   /// is no longer pending.
-  static Future<void> acceptKnockRequest(String roomId, String userId) =>
+  Future<void> acceptKnockRequest(String roomId, String userId) =>
       _call('accept_knock_request', {'roomId': roomId, 'userId': userId});
 
   /// Declines by removing the user from the room, or banning them with
   /// [ban], so they cannot ask again.
-  static Future<void> declineKnockRequest(
+  Future<void> declineKnockRequest(
     String roomId,
     String userId, {
     String? reason,
@@ -475,16 +378,14 @@ abstract final class Hub {
     'ban': ban,
   });
 
-  static Future<void> markKnockRequestsSeen(
-    String roomId,
-    List<String> userIds,
-  ) =>
+  Future<void> markKnockRequestsSeen(String roomId, List<String> userIds) =>
       _call('mark_knock_requests_seen', {'roomId': roomId, 'userIds': userIds});
 
-  static Future<RoomSecuritySettings> roomSecuritySettings(String roomId) =>
-      _decode('room_security_settings', {
-        'roomId': roomId,
-      }, RoomSecuritySettings.fromJson);
+  Future<RoomSecuritySettings> roomSecuritySettings(String roomId) => _decode(
+    'room_security_settings',
+    {'roomId': roomId},
+    RoomSecuritySettings.fromJson,
+  );
 
   /// Like [setRoomName], these throw a [HubErrorCode.forbidden] error when
   /// the caller's power level does not allow the change, and resolve once
@@ -492,7 +393,7 @@ abstract final class Hub {
   ///
   /// [allowedSpaceIds] names the spaces whose members may join a restricted
   /// room and must not be empty for one.
-  static Future<void> setRoomJoinRule(
+  Future<void> setRoomJoinRule(
     String roomId,
     RoomJoinRule joinRule, {
     List<String> allowedSpaceIds = const [],
@@ -502,7 +403,7 @@ abstract final class Hub {
     'allowedSpaceIds': allowedSpaceIds,
   });
 
-  static Future<void> setRoomHistoryVisibility(
+  Future<void> setRoomHistoryVisibility(
     String roomId,
     RoomHistoryVisibility visibility,
   ) => _call('set_room_history_visibility', {
@@ -511,10 +412,10 @@ abstract final class Hub {
   });
 
   /// Encryption can never be turned off again.
-  static Future<void> enableRoomEncryption(String roomId) =>
+  Future<void> enableRoomEncryption(String roomId) =>
       _call('enable_room_encryption', {'roomId': roomId});
 
-  static Future<void> setRoomDirectoryVisibility(
+  Future<void> setRoomDirectoryVisibility(
     String roomId, {
     required bool published,
   }) => _call('set_room_directory_visibility', {
@@ -525,7 +426,7 @@ abstract final class Hub {
   /// Publishes `#[localpart]:` the user's homeserver for the room; a room
   /// without a main address gets it as one when the user may set it. Throws
   /// a [HubErrorCode.invalid] error for a malformed [localpart].
-  static Future<AddedRoomAlias> addRoomAlias(String roomId, String localpart) =>
+  Future<AddedRoomAlias> addRoomAlias(String roomId, String localpart) =>
       _decode('add_room_alias', {
         'roomId': roomId,
         'localpart': localpart,
@@ -534,22 +435,22 @@ abstract final class Hub {
   /// Also drops [alias] from the room's main and alternative addresses,
   /// which needs [RoomSecurityPermissions.canChangeMainAddress]; deleting
   /// the address itself is up to the homeserver.
-  static Future<void> removeRoomAlias(String roomId, String alias) =>
+  Future<void> removeRoomAlias(String roomId, String alias) =>
       _call('remove_room_alias', {'roomId': roomId, 'alias': alias});
 
   /// [alias] must already be published; `null` removes the main address.
-  static Future<void> setRoomCanonicalAlias(String roomId, String? alias) =>
+  Future<void> setRoomCanonicalAlias(String roomId, String? alias) =>
       _call('set_room_canonical_alias', {'roomId': roomId, 'alias': alias});
 
   /// Throws when the read receipt could not be sent; Rust then retries it
   /// once sync recovers from a failure.
-  static Future<void> markRoomAsRead(String roomId) =>
+  Future<void> markRoomAsRead(String roomId) =>
       _call('mark_room_as_read', {'roomId': roomId});
 
   /// Moves the room's read marker and read receipt up to [eventId], the
   /// newest message the user has seen; with [reachedLatest] the whole room
   /// counts as read, as with [markRoomAsRead]. Neither ever moves back.
-  static Future<void> markRoomReadUpTo(
+  Future<void> markRoomReadUpTo(
     String roomId,
     String eventId, {
     required bool reachedLatest,
@@ -562,9 +463,7 @@ abstract final class Hub {
   /// The event to load a focused timeline around to show where the room's
   /// unread messages start, when the live timeline has not loaded that far
   /// back; `null` when it has, or nothing is unread.
-  static Future<String?> timelineUnloadedOldestUnreadEvent(
-    String roomId,
-  ) async {
+  Future<String?> timelineUnloadedOldestUnreadEvent(String roomId) async {
     final result = await _run('timeline_unloaded_oldest_unread_event', {
       'roomId': roomId,
     });
@@ -573,14 +472,14 @@ abstract final class Hub {
 
   /// The event IDs of the room's unread mentions of the user, oldest first:
   /// the messages that make up the room's unread mention count.
-  static Future<List<String>> roomUnreadMentions(String roomId) async {
+  Future<List<String>> roomUnreadMentions(String roomId) async {
     final result = await _run('room_unread_mentions', {'roomId': roomId});
     return (result.value as List<Object?>).cast<String>();
   }
 
   /// Whether the homeserver can find a room's event by date
   /// (`timestamp_to_event`).
-  static Future<bool> jumpToDateSupported() async {
+  Future<bool> jumpToDateSupported() async {
     final result = await _run('jump_to_date_supported', const {});
     return result.value as bool;
   }
@@ -588,7 +487,7 @@ abstract final class Hub {
   /// The first event at or after [time] that the room's main view can be
   /// focused on, or null when the room has nothing from then on. Throws with
   /// [HubErrorCode.unsupported] when the homeserver cannot look it up.
-  static Future<String?> roomEventAt(String roomId, DateTime time) async {
+  Future<String?> roomEventAt(String roomId, DateTime time) async {
     final result = await _run('room_event_at', {
       'roomId': roomId,
       'timestampMs': time.millisecondsSinceEpoch,
@@ -599,7 +498,7 @@ abstract final class Hub {
   /// Downloads the keys of the room's undecryptable messages from key backup
   /// and retries decrypting them. Throws with the reason when some keys could
   /// not be obtained.
-  static Future<void> retryRoomDecryption(String roomId) =>
+  Future<void> retryRoomDecryption(String roomId) =>
       _call('retry_room_decryption', {'roomId': roomId});
 
   // Timeline
@@ -609,17 +508,15 @@ abstract final class Hub {
   // that act on shown messages also accept `focusedEventId`, the event a
   // focused timeline opened with [focusedTimelineOpen] was loaded around.
 
-  static Future<void> timelineOpen(
-    String roomId, {
-    String? threadRootEventId,
-  }) => _call('timeline_open', {
-    'roomId': roomId,
-    'threadRootEventId': threadRootEventId,
-  });
+  Future<void> timelineOpen(String roomId, {String? threadRootEventId}) =>
+      _call('timeline_open', {
+        'roomId': roomId,
+        'threadRootEventId': threadRootEventId,
+      });
 
   /// Returns whether the start of the room (or thread) history has been
   /// reached.
-  static Future<bool> timelineLoadPrevious(
+  Future<bool> timelineLoadPrevious(
     String roomId,
     int limit, {
     String? threadRootEventId,
@@ -636,7 +533,7 @@ abstract final class Hub {
 
   /// Returns whether the newest message has been reached, which a live
   /// timeline always has.
-  static Future<bool> timelineLoadNext(
+  Future<bool> timelineLoadNext(
     String roomId,
     int limit, {
     String? threadRootEventId,
@@ -656,7 +553,7 @@ abstract final class Hub {
   ///
   /// Returns `false` when the timeline does not hold the reply yet, e.g. one
   /// carried over from the timeline a rebuilt one replaced.
-  static Future<bool> timelineFetchReplyDetails(
+  Future<bool> timelineFetchReplyDetails(
     String roomId,
     String eventId, {
     String? threadRootEventId,
@@ -674,7 +571,7 @@ abstract final class Hub {
   /// Loads the timeline around [eventId] with a single request, however old
   /// the event is. Fails when the event cannot be loaded (offline, no access,
   /// deleted).
-  static Future<FocusedTimelineOpening> focusedTimelineOpen(
+  Future<FocusedTimelineOpening> focusedTimelineOpen(
     String roomId,
     String eventId, {
     String? threadRootEventId,
@@ -685,7 +582,7 @@ abstract final class Hub {
   }, FocusedTimelineOpening.fromJson);
 
   /// Releases a timeline opened with [focusedTimelineOpen].
-  static Future<void> focusedTimelineClose(
+  Future<void> focusedTimelineClose(
     String roomId,
     String eventId, {
     String? threadRootEventId,
@@ -697,29 +594,25 @@ abstract final class Hub {
 
   /// Releases a room's main timeline opened with [timelineOpen]. Rust keeps
   /// it for a while for the room list, but may drop it once released.
-  static Future<void> timelineClose(String roomId) =>
+  Future<void> timelineClose(String roomId) =>
       _call('timeline_close', {'roomId': roomId});
 
   /// Releases a thread timeline opened with [timelineOpen].
-  static Future<void> threadTimelineClose(
-    String roomId,
-    String threadRootEventId,
-  ) => _call('thread_timeline_close', {
-    'roomId': roomId,
-    'threadRootEventId': threadRootEventId,
-  });
+  Future<void> threadTimelineClose(String roomId, String threadRootEventId) =>
+      _call('thread_timeline_close', {
+        'roomId': roomId,
+        'threadRootEventId': threadRootEventId,
+      });
 
   /// Without [loadMore] the list is reloaded from the first page.
-  static Future<RoomThreadsPage> roomThreads(
-    String roomId, {
-    bool loadMore = false,
-  }) => _decode('room_threads', {
-    'roomId': roomId,
-    'loadMore': loadMore,
-  }, RoomThreadsPage.fromJson);
+  Future<RoomThreadsPage> roomThreads(String roomId, {bool loadMore = false}) =>
+      _decode('room_threads', {
+        'roomId': roomId,
+        'loadMore': loadMore,
+      }, RoomThreadsPage.fromJson);
 
   /// Fetches the latest reply of a thread whose summary arrived without one.
-  static Future<ThreadEventPreview?> threadLatestReply(
+  Future<ThreadEventPreview?> threadLatestReply(
     String roomId,
     String threadRootEventId,
   ) async {
@@ -733,7 +626,7 @@ abstract final class Hub {
 
   // Drafts
 
-  static Future<ComposerDraft?> loadComposerDraft(
+  Future<ComposerDraft?> loadComposerDraft(
     String roomId,
     ComposerDraftSlot slot, {
     String? threadRootEventId,
@@ -748,7 +641,7 @@ abstract final class Hub {
   }
 
   /// Stores [draft] in [slot], or removes the stored draft when it is empty.
-  static Future<void> saveComposerDraft(
+  Future<void> saveComposerDraft(
     String roomId,
     ComposerDraftSlot slot,
     ComposerDraft draft, {
@@ -762,7 +655,7 @@ abstract final class Hub {
 
   /// Loads one event outside any timeline, e.g. the reply target of a
   /// restored draft that the timeline has not paginated to.
-  static Future<ThreadEventPreview?> roomEventPreview(
+  Future<ThreadEventPreview?> roomEventPreview(
     String roomId,
     String eventId,
   ) async {
@@ -780,7 +673,7 @@ abstract final class Hub {
   /// With [useServerSearch], a query in an unencrypted room is searched on
   /// the homeserver instead, across all of its history; its pages continue
   /// from [serverNextBatch] rather than [anchorMessageId].
-  static Future<MessageSearchPage> searchMessages({
+  Future<MessageSearchPage> searchMessages({
     required String roomId,
     required String query,
     MessageSearchFilter filter = MessageSearchFilter.none,
@@ -803,10 +696,10 @@ abstract final class Hub {
   }, MessageSearchPage.fromJson);
 
   /// Stops the room's in-flight search from backfilling further history.
-  static Future<void> cancelMessageSearch(String roomId) =>
+  Future<void> cancelMessageSearch(String roomId) =>
       _call('message_search_cancel', {'roomId': roomId});
 
-  static Future<RoomMediaPage> roomMediaPage({
+  Future<RoomMediaPage> roomMediaPage({
     required String roomId,
     String? anchorMessageId,
     required RoomMediaPageDirection direction,
@@ -820,7 +713,7 @@ abstract final class Hub {
 
   /// Room images and videos older than [from] (the newest when omitted),
   /// paged through the room's history without touching the open timeline.
-  static Future<RoomMediaHistoryPage> roomMediaHistory({
+  Future<RoomMediaHistoryPage> roomMediaHistory({
     required String roomId,
     String? from,
     required int limit,
@@ -832,7 +725,7 @@ abstract final class Hub {
 
   // Media
 
-  static Future<Uint8List?> messageImage({
+  Future<Uint8List?> messageImage({
     required String roomId,
     required String imageSource,
     String? imageThumbnailSource,
@@ -856,7 +749,7 @@ abstract final class Hub {
   /// emoticon; [original] skips thumbnailing so animations survive. With
   /// [refetch] (and in [messageImage]), copies in the SDK's media store are
   /// dropped first, for when the stored copy did not decode.
-  static Future<Uint8List?> mxcImage({
+  Future<Uint8List?> mxcImage({
     required String url,
     required int width,
     required int height,
@@ -877,7 +770,7 @@ abstract final class Hub {
   /// and [mimeType] give the copy the extension some players go by. A file
   /// turning out larger than [maxBytes], whatever [declaredSize] said, is
   /// not fetched further and throws [HubErrorCode.tooLarge].
-  static Future<MediaFileLease> mediaFile({
+  Future<MediaFileLease> mediaFile({
     required String roomId,
     required String mediaSource,
     String? fileName,
@@ -885,7 +778,10 @@ abstract final class Hub {
     int? declaredSize,
     int? maxBytes,
   }) async {
-    final result = await _run('message_media_file', {
+    // The lease outlives the switch that ends the player holding it, and it
+    // is only the account that gave it out that can take it back.
+    final account = AccountHub(accountId);
+    final result = await account._run('message_media_file', {
       'roomId': roomId,
       'mediaSource': mediaSource,
       'fileName': ?fileName,
@@ -898,9 +794,9 @@ abstract final class Hub {
     return MediaFileLease(
       json.string('path'),
       () => unawaited(
-        _call('message_media_file_release', {
-          'lease': lease,
-        }).then<void>((_) {}, onError: (_) {}),
+        account
+            ._call('message_media_file_release', {'lease': lease})
+            .then<void>((_) {}, onError: (_) {}),
       ),
     );
   }
@@ -908,7 +804,7 @@ abstract final class Hub {
   /// Starts saving a message's file to [destinationPath] and returns the id
   /// of the [Transfer] that reports its progress. [declaredSize], the size
   /// the message states, is the total shown when the server sends no length.
-  static Future<String> startFileDownload({
+  Future<String> startFileDownload({
     required String roomId,
     required String fileSource,
     required String destinationPath,
@@ -927,7 +823,7 @@ abstract final class Hub {
 
   // Transfers
 
-  static Future<List<Transfer>> transfers() async {
+  Future<List<Transfer>> transfers() async {
     final result = await _run('transfer_list');
     return (result.value as List<Object?>)
         .map((item) => Transfer.fromJson(item as JsonMap))
@@ -935,21 +831,21 @@ abstract final class Hub {
   }
 
   /// Returns `false` when the transfer finished before it could be stopped.
-  static Future<bool> cancelTransfer(String transferId) async {
+  Future<bool> cancelTransfer(String transferId) async {
     final result = await _run('transfer_cancel', {'transferId': transferId});
     return result.value as bool;
   }
 
-  static Future<void> retryTransfer(String transferId) =>
+  Future<void> retryTransfer(String transferId) =>
       _call('transfer_retry', {'transferId': transferId});
 
-  static Future<void> dismissTransfer(String transferId) =>
+  Future<void> dismissTransfer(String transferId) =>
       _call('transfer_dismiss', {'transferId': transferId});
 
   // Messages
 
   /// Sends an `m.text`, or an `m.emote` when [isEmote].
-  static Future<void> sendMessage({
+  Future<void> sendMessage({
     required String roomId,
     String? threadRootEventId,
     required String body,
@@ -970,7 +866,7 @@ abstract final class Hub {
   /// Sends the image at [sourcePath], which Rust reads itself, or [bytes] for
   /// an image that only exists in memory. Rust compresses it and removes its
   /// metadata, unless [sendOriginal] asks for the file as it is.
-  static Future<void> sendImage({
+  Future<void> sendImage({
     required String roomId,
     String? threadRootEventId,
     required String fileName,
@@ -1002,7 +898,7 @@ abstract final class Hub {
     }, bytes);
   }
 
-  static Future<void> sendAudio({
+  Future<void> sendAudio({
     required String roomId,
     String? threadRootEventId,
     required String fileName,
@@ -1020,7 +916,7 @@ abstract final class Hub {
     'replyToEventId': replyToEventId,
   });
 
-  static Future<void> sendFile({
+  Future<void> sendFile({
     required String roomId,
     String? threadRootEventId,
     required String fileName,
@@ -1042,7 +938,7 @@ abstract final class Hub {
 
   /// Sends a video with the size, length and still frame the platform read
   /// of it. Without a [thumbnail] it is sent without a still frame.
-  static Future<void> sendVideo({
+  Future<void> sendVideo({
     required String roomId,
     String? threadRootEventId,
     required String fileName,
@@ -1070,7 +966,7 @@ abstract final class Hub {
     'replyToEventId': replyToEventId,
   });
 
-  static Future<void> editMessage({
+  Future<void> editMessage({
     required String roomId,
     String? threadRootEventId,
     String? focusedEventId,
@@ -1088,7 +984,7 @@ abstract final class Hub {
     'mentions': mentions,
   });
 
-  static Future<void> deleteMessage(
+  Future<void> deleteMessage(
     String roomId,
     String eventId, {
     String? threadRootEventId,
@@ -1101,10 +997,10 @@ abstract final class Hub {
   });
 
   /// Fails with a readable reason when the user may not change the pins.
-  static Future<void> pinMessage(String roomId, String eventId) =>
+  Future<void> pinMessage(String roomId, String eventId) =>
       _call('pin_message', {'roomId': roomId, 'eventId': eventId});
 
-  static Future<void> unpinMessage(String roomId, String eventId) =>
+  Future<void> unpinMessage(String roomId, String eventId) =>
       _call('unpin_message', {'roomId': roomId, 'eventId': eventId});
 
   /// Fetched from the homeserver on every call, since edits of a message
@@ -1112,7 +1008,7 @@ abstract final class Hub {
   ///
   /// [shownEditEventId] is the edit the timeline item shows, which the
   /// history marks as current.
-  static Future<MessageEditHistory> messageEditHistory(
+  Future<MessageEditHistory> messageEditHistory(
     String roomId,
     String eventId, {
     String? shownEditEventId,
@@ -1124,24 +1020,24 @@ abstract final class Hub {
 
   /// Updates arrive through [HubEvents.pinnedMessages] while the room's
   /// timeline is open.
-  static Future<PinnedMessages> pinnedMessages(String roomId) =>
+  Future<PinnedMessages> pinnedMessages(String roomId) =>
       _decode('pinned_messages', {'roomId': roomId}, PinnedMessages.fromJson);
 
   /// Updates arrive through [HubEvents.typingUsers].
-  static Future<TypingUsers> typingUsers(String roomId) =>
+  Future<TypingUsers> typingUsers(String roomId) =>
       _decode('typing_users', {'roomId': roomId}, TypingUsers.fromJson);
 
   /// The rooms where someone is typing now; updates arrive through
   /// [HubEvents.typingUsers].
-  static Future<List<TypingUsers>> allTypingUsers() =>
+  Future<List<TypingUsers>> allTypingUsers() =>
       _decodeList('all_typing_users', const {}, TypingUsers.fromJson);
 
   /// Each notice that the user is typing lasts a few seconds; see
   /// `TypingNoticeSender` for how they are renewed and throttled.
-  static Future<void> sendTypingNotice(String roomId, {required bool typing}) =>
+  Future<void> sendTypingNotice(String roomId, {required bool typing}) =>
       _call('send_typing_notice', {'roomId': roomId, 'typing': typing});
 
-  static Future<void> retryMessage(
+  Future<void> retryMessage(
     String roomId,
     String transactionId, {
     String? threadRootEventId,
@@ -1151,7 +1047,7 @@ abstract final class Hub {
     'transactionId': transactionId,
   });
 
-  static Future<void> discardUnsentMessage(
+  Future<void> discardUnsentMessage(
     String roomId,
     String transactionId, {
     String? threadRootEventId,
@@ -1161,7 +1057,7 @@ abstract final class Hub {
     'transactionId': transactionId,
   });
 
-  static Future<void> reportMessage({
+  Future<void> reportMessage({
     required String roomId,
     required String eventId,
     String? reason,
@@ -1173,12 +1069,10 @@ abstract final class Hub {
 
   /// Reports the room itself, not a message in it, to the homeserver
   /// administrators. The reason may be empty.
-  static Future<void> reportRoom({
-    required String roomId,
-    required String reason,
-  }) => _call('report_room', {'roomId': roomId, 'reason': reason});
+  Future<void> reportRoom({required String roomId, required String reason}) =>
+      _call('report_room', {'roomId': roomId, 'reason': reason});
 
-  static Future<ForwardMessagesResult> forwardMessages({
+  Future<ForwardMessagesResult> forwardMessages({
     required String sourceRoomId,
     String? sourceThreadRootEventId,
     String? sourceFocusedEventId,
@@ -1195,7 +1089,7 @@ abstract final class Hub {
   /// Returns whether the reaction was added (true) or removed (false).
   /// [shortcode] names a custom image reaction whose [key] is an mxc URI
   /// (MSC4027); it is sent when the reaction is added.
-  static Future<bool> toggleReaction({
+  Future<bool> toggleReaction({
     required String roomId,
     String? threadRootEventId,
     String? focusedEventId,
@@ -1218,20 +1112,20 @@ abstract final class Hub {
 
   /// The user's personal pack first, then packs of [roomId], then room packs
   /// enabled in every room.
-  static Future<List<ImagePack>> imagePacks({String? roomId}) =>
+  Future<List<ImagePack>> imagePacks({String? roomId}) =>
       _decodeList('image_packs', {'roomId': roomId}, ImagePack.fromJson);
 
   // Recent emoji (account data)
 
   /// The account's recently used emoji, most used first.
-  static Future<List<String>> recentEmoji() => _stringList('recent_emoji');
+  Future<List<String>> recentEmoji() => _stringList('recent_emoji');
 
   /// Counts one use of each of [emoji]; Rust writes them in the background
   /// and reports the new list through [HubEvents.recentEmoji].
-  static Future<void> recordRecentEmoji(Iterable<String> emoji) =>
+  Future<void> recordRecentEmoji(Iterable<String> emoji) =>
       _call('record_recent_emoji', {'emoji': emoji.toList()});
 
-  static Future<List<String>> _stringList(
+  Future<List<String>> _stringList(
     String command, [
     Map<String, Object?> args = const {},
   ]) async {
@@ -1239,7 +1133,7 @@ abstract final class Hub {
     return List.unmodifiable((result.value as List<Object?>).cast<String>());
   }
 
-  static Future<void> sendSticker({
+  Future<void> sendSticker({
     required String roomId,
     String? threadRootEventId,
     required ImagePackImage image,
@@ -1252,7 +1146,7 @@ abstract final class Hub {
   });
 
   /// Pack edits answer with the refreshed pack list for [roomId].
-  static Future<List<ImagePack>> addImageToUserPack({
+  Future<List<ImagePack>> addImageToUserPack({
     required ImagePackImage image,
     String? roomId,
   }) => _decodeList('add_image_to_user_pack', {
@@ -1262,7 +1156,7 @@ abstract final class Hub {
 
   /// Uploads [bytes] and adds them to the personal pack; the `url` of [image]
   /// is replaced by the uploaded content URI.
-  static Future<List<ImagePack>> uploadImageToUserPack({
+  Future<List<ImagePack>> uploadImageToUserPack({
     required ImagePackImage image,
     required Uint8List bytes,
     String? roomId,
@@ -1276,7 +1170,7 @@ abstract final class Hub {
         .toList();
   }
 
-  static Future<List<ImagePack>> removeImageFromUserPack({
+  Future<List<ImagePack>> removeImageFromUserPack({
     required String shortcode,
     String? roomId,
   }) => _decodeList('remove_image_from_user_pack', {
@@ -1284,7 +1178,7 @@ abstract final class Hub {
     'roomId': roomId,
   }, ImagePack.fromJson);
 
-  static Future<List<ImagePack>> setImagePackEnabledGlobally({
+  Future<List<ImagePack>> setImagePackEnabledGlobally({
     required String packRoomId,
     required String stateKey,
     required bool enabled,
@@ -1296,7 +1190,7 @@ abstract final class Hub {
     'roomId': roomId,
   }, ImagePack.fromJson);
 
-  static Future<void> sendPoll({
+  Future<void> sendPoll({
     required String roomId,
     String? threadRootEventId,
     required String question,
@@ -1314,7 +1208,7 @@ abstract final class Hub {
 
   /// Replaces the user's own poll while it is open and nobody has voted;
   /// otherwise nothing is sent and the outcome says why.
-  static Future<PollEditOutcome> editPoll({
+  Future<PollEditOutcome> editPoll({
     required String roomId,
     String? threadRootEventId,
     String? focusedEventId,
@@ -1337,7 +1231,7 @@ abstract final class Hub {
     return enumFromJson(PollEditOutcome.values, result.value as String);
   }
 
-  static Future<void> endPoll(
+  Future<void> endPoll(
     String roomId,
     String pollEventId, {
     String? threadRootEventId,
@@ -1349,7 +1243,7 @@ abstract final class Hub {
     'pollEventId': pollEventId,
   });
 
-  static Future<void> sendPollVote({
+  Future<void> sendPollVote({
     required String roomId,
     String? threadRootEventId,
     String? focusedEventId,
@@ -1365,7 +1259,7 @@ abstract final class Hub {
 
   // Discovery
 
-  static Future<List<DiscoverRoomEntry>> discoverRooms({
+  Future<List<DiscoverRoomEntry>> discoverRooms({
     required String homeserver,
     required String query,
     bool spacesOnly = false,
@@ -1378,7 +1272,7 @@ abstract final class Hub {
   /// The room an entered address or ID points to, or `null` when [query] is
   /// neither. Offered even when the room cannot be previewed. [via] names
   /// servers that know the room, as a link to it does.
-  static Future<DiscoverRoomEntry?> lookupRoomAddress(
+  Future<DiscoverRoomEntry?> lookupRoomAddress(
     String query, {
     List<String> via = const [],
   }) async {
@@ -1392,20 +1286,20 @@ abstract final class Hub {
 
   /// Upgrades [roomId] to the version its details offered, and returns the
   /// id of the new room, which the user is already in.
-  static Future<String> upgradeRoom(String roomId) async {
+  Future<String> upgradeRoom(String roomId) async {
     final result = await _run('upgrade_room', {'roomId': roomId});
     return result.value as String;
   }
 
   /// Joins the room that replaced the upgraded [roomId], unless the user is
   /// in it already, and returns its id.
-  static Future<String> joinSuccessorRoom(String roomId) async {
+  Future<String> joinSuccessorRoom(String roomId) async {
     final result = await _run('join_successor_room', {'roomId': roomId});
     return result.value as String;
   }
 
   /// Returns the joined room id.
-  static Future<String> joinDiscoveredRoom(
+  Future<String> joinDiscoveredRoom(
     String roomIdOrAlias, {
     List<String> via = const [],
   }) async {
@@ -1419,7 +1313,7 @@ abstract final class Hub {
   /// Asks to join a room that lets people in on request. A room that also
   /// lets space members in ([SpaceJoinAction.joinOrKnock]) is joined right
   /// away when the user is one of them.
-  static Future<KnockOutcome> knockRoom(
+  Future<KnockOutcome> knockRoom(
     String roomIdOrAlias, {
     List<String> via = const [],
     String? reason,
@@ -1433,32 +1327,31 @@ abstract final class Hub {
 
   /// The user's own membership of the room now, which
   /// [HubEvents.ownMembershipChanged] keeps current from then on.
-  static Future<OwnMembershipChange> ownMembership(String roomId) => _decode(
+  Future<OwnMembershipChange> ownMembership(String roomId) => _decode(
     'own_membership',
     {'roomId': roomId},
     OwnMembershipChange.fromJson,
   );
 
   /// Withdraws a pending request to join.
-  static Future<void> retractKnock(String roomId) =>
+  Future<void> retractKnock(String roomId) =>
       _call('retract_knock', {'roomId': roomId});
 
   /// May load the room's members first, to pick the servers that route it.
-  static Future<RoomPermalinkTarget> roomPermalink(String roomId) => _decode(
+  Future<RoomPermalinkTarget> roomPermalink(String roomId) => _decode(
     'room_permalink',
     {'roomId': roomId},
     RoomPermalinkTarget.fromJson,
   );
 
-  static Future<List<DirectChatUserEntry>> searchDirectChatUsers(
-    String query,
-  ) => _decodeList('search_direct_chat_users', {
-    'query': query,
-  }, DirectChatUserEntry.fromJson);
+  Future<List<DirectChatUserEntry>> searchDirectChatUsers(String query) =>
+      _decodeList('search_direct_chat_users', {
+        'query': query,
+      }, DirectChatUserEntry.fromJson);
 
   /// The user an entered full user ID names, or `null` when [query] is not
   /// one. Offered even when the profile cannot be fetched.
-  static Future<DirectChatUserEntry?> lookupDirectChatUser(String query) async {
+  Future<DirectChatUserEntry?> lookupDirectChatUser(String query) async {
     final result = await _run('lookup_direct_chat_user', {'query': query});
     final json = result.value as JsonMap?;
     return json == null ? null : DirectChatUserEntry.fromJson(json);
@@ -1467,26 +1360,27 @@ abstract final class Hub {
   // Spaces
 
   /// The joined spaces that are not a child of another joined space.
-  static Future<List<SpaceRoom>> spaceList() =>
+  Future<List<SpaceRoom>> spaceList() =>
       _decodeList('space_list', const {}, SpaceRoom.fromJson);
 
   /// Starts loading the space's hierarchy; later changes arrive through
   /// [HubEvents.spaceRoomList]. Balance every call with [closeSpaceRoomList].
-  static Future<SpaceRoomListSnapshot> openSpaceRoomList(String spaceId) =>
-      _decode('open_space_room_list', {
-        'spaceId': spaceId,
-      }, SpaceRoomListSnapshot.fromJson);
+  Future<SpaceRoomListSnapshot> openSpaceRoomList(String spaceId) => _decode(
+    'open_space_room_list',
+    {'spaceId': spaceId},
+    SpaceRoomListSnapshot.fromJson,
+  );
 
-  static Future<void> paginateSpaceRoomList(String spaceId) =>
+  Future<void> paginateSpaceRoomList(String spaceId) =>
       _call('paginate_space_room_list', {'spaceId': spaceId});
 
-  static Future<void> reloadSpaceRoomList(String spaceId) =>
+  Future<void> reloadSpaceRoomList(String spaceId) =>
       _call('reload_space_room_list', {'spaceId': spaceId});
 
-  static Future<void> closeSpaceRoomList(String spaceId) =>
+  Future<void> closeSpaceRoomList(String spaceId) =>
       _call('close_space_room_list', {'spaceId': spaceId});
 
-  static Future<JoinSpaceRoomOutcome> joinSpaceRoom(SpaceRoom room) async {
+  Future<JoinSpaceRoomOutcome> joinSpaceRoom(SpaceRoom room) async {
     final result = await _run('join_space_room', {
       'roomId': room.roomId,
       'via': room.via,
@@ -1497,7 +1391,7 @@ abstract final class Hub {
 
   /// Returns the new space's room id. [aliasLocalpart] is only used for
   /// public spaces.
-  static Future<String> createSpace({
+  Future<String> createSpace({
     required String name,
     String? topic,
     String? aliasLocalpart,
@@ -1516,7 +1410,7 @@ abstract final class Hub {
   }
 
   /// Adds joined rooms or subspaces to a space as its children.
-  static Future<AddRoomsToSpaceResult> addRoomsToSpace(
+  Future<AddRoomsToSpaceResult> addRoomsToSpace(
     String spaceId,
     List<String> roomIds,
   ) => _decode('add_rooms_to_space', {
@@ -1525,73 +1419,76 @@ abstract final class Hub {
   }, AddRoomsToSpaceResult.fromJson);
 
   /// The space itself and the joined rooms below it that leaving can include.
-  static Future<List<LeaveSpaceRoom>> leaveSpacePreview(String spaceId) =>
-      _decodeList('leave_space_preview', {
-        'spaceId': spaceId,
-      }, LeaveSpaceRoom.fromJson);
+  Future<List<LeaveSpaceRoom>> leaveSpacePreview(String spaceId) => _decodeList(
+    'leave_space_preview',
+    {'spaceId': spaceId},
+    LeaveSpaceRoom.fromJson,
+  );
 
   /// Leaves the space along with the given rooms below it.
-  static Future<void> leaveSpace(String spaceId, List<String> roomIds) =>
+  Future<void> leaveSpace(String spaceId, List<String> roomIds) =>
       _call('leave_space', {'spaceId': spaceId, 'roomIds': roomIds});
 
   // Account
 
   /// `null` when no session is active.
-  static Future<AccountProfile?> accountInfo() async {
+  Future<AccountProfile?> accountInfo() async {
     final result = await _run('account_info');
     final json = result.value as JsonMap?;
     return json == null ? null : AccountProfile.fromJson(json);
   }
 
-  static Future<AccountManagement> accountManagement() =>
+  Future<AccountManagement> accountManagement() =>
       _decode('account_management', const {}, AccountManagement.fromJson);
 
   /// The profile from the local store only; `null` before the first
   /// successful [accountInfo] fetch of this session.
-  static Future<AccountProfile?> cachedAccountInfo() async {
+  Future<AccountProfile?> cachedAccountInfo() async {
     final result = await _run('cached_account_info');
     final json = result.value as JsonMap?;
     return json == null ? null : AccountProfile.fromJson(json);
   }
 
-  static Future<SyncStatus> syncState() =>
+  Future<SyncStatus> syncState() =>
       _decode('sync_state', const {}, SyncStatus.fromJson);
 
-  static Future<SearchIndexCoverage> searchIndexCoverage(String roomId) =>
-      _decode('search_index_coverage', {
-        'roomId': roomId,
-      }, SearchIndexCoverage.fromJson);
+  Future<SearchIndexCoverage> searchIndexCoverage(String roomId) => _decode(
+    'search_index_coverage',
+    {'roomId': roomId},
+    SearchIndexCoverage.fromJson,
+  );
 
   /// Skips the remaining backoff delay after a failed sync.
-  static Future<void> retrySyncNow() => _call('retry_sync_now');
+  Future<void> retrySyncNow() => _call('retry_sync_now');
 
-  static Future<List<String>> ignoredUsers() async {
+  Future<List<String>> ignoredUsers() async {
     final result = await _run('ignored_users');
     return (result.value as List<Object?>).cast<String>();
   }
 
-  static Future<void> setUserIgnored(String userId, bool ignored) =>
+  Future<void> setUserIgnored(String userId, bool ignored) =>
       _call('set_user_ignored', {'userId': userId, 'ignored': ignored});
 
   // Presence
 
   /// Asks the server when sync has not delivered this user's presence yet.
-  static Future<UserPresence> userPresence(String userId) =>
+  Future<UserPresence> userPresence(String userId) =>
       _decode('user_presence', {'userId': userId}, UserPresence.fromJson);
 
   /// Locally known presence only; never touches the network.
-  static Future<List<UserPresence>> userPresences(List<String> userIds) =>
-      _decodeList('user_presences', {
-        'userIds': userIds,
-      }, UserPresence.fromJson);
+  Future<List<UserPresence>> userPresences(List<String> userIds) => _decodeList(
+    'user_presences',
+    {'userIds': userIds},
+    UserPresence.fromJson,
+  );
 
   /// Sets our presence on the server and announces it with every sync.
-  static Future<void> setOwnPresence(PresenceState presence) {
+  Future<void> setOwnPresence(PresenceState presence) {
     assert(presence != PresenceState.unknown);
     return _call('set_own_presence', {'presence': presence.name});
   }
 
-  static Future<AccountProfile> updateAccountProfile({
+  Future<AccountProfile> updateAccountProfile({
     String? displayName,
     AvatarChange avatar = const KeepAvatar(),
   }) async {
@@ -1606,7 +1503,7 @@ abstract final class Hub {
     return AccountProfile.fromJson(result.value as JsonMap);
   }
 
-  static Future<void> changePassword({
+  Future<void> changePassword({
     required String currentPassword,
     required String newPassword,
   }) => _call('change_password', {
@@ -1616,7 +1513,7 @@ abstract final class Hub {
 
   /// Permanently deactivates the account. On success Rust drops the local
   /// session and emits `HubEvents.loggedOut`, exactly like a logout.
-  static Future<void> deactivateAccount({required String password}) =>
+  Future<void> deactivateAccount({required String password}) =>
       _call('deactivate_account', {'password': password});
 
   // Push
@@ -1625,7 +1522,7 @@ abstract final class Hub {
   /// homeserver. [dataMessage] selects the gateway's payload flavour
   /// (`android` / `ios` for hedwig). An empty [deviceDisplayName] lets Rust
   /// fall back to the device name known to the homeserver.
-  static Future<void> setPusher({
+  Future<void> setPusher({
     required String pushkey,
     required String appId,
     required String gatewayUrl,
@@ -1641,17 +1538,15 @@ abstract final class Hub {
     'lang': lang,
   });
 
-  static Future<void> deletePusher({
-    required String pushkey,
-    required String appId,
-  }) => _call('delete_pusher', {'pushkey': pushkey, 'appId': appId});
+  Future<void> deletePusher({required String pushkey, required String appId}) =>
+      _call('delete_pusher', {'pushkey': pushkey, 'appId': appId});
 
   // Devices
 
-  static Future<List<DeviceInfo>> listDevices() =>
+  Future<List<DeviceInfo>> listDevices() =>
       _decodeList('list_devices', const {}, DeviceInfo.fromJson);
 
-  static Future<void> renameDevice({
+  Future<void> renameDevice({
     required String deviceId,
     required String displayName,
   }) => _call('rename_device', {
@@ -1661,7 +1556,7 @@ abstract final class Hub {
 
   /// Logs out another session. Pass [password] to answer a
   /// [DevicePasswordRequired] outcome from a previous attempt.
-  static Future<DeleteDeviceOutcome> deleteDevice({
+  Future<DeleteDeviceOutcome> deleteDevice({
     required String deviceId,
     String? password,
   }) => _decode('delete_device', {
@@ -1671,57 +1566,56 @@ abstract final class Hub {
 
   // Verification
 
-  static Future<VerificationStatus> verificationStatus() =>
+  Future<VerificationStatus> verificationStatus() =>
       _decode('verification_status', const {}, VerificationStatus.fromJson);
 
-  static Future<UserVerificationStatusResult> userVerificationStatus(
-    String userId,
-  ) => _decode('user_verification_status', {
-    'userId': userId,
-  }, UserVerificationStatusResult.fromJson);
+  Future<UserVerificationStatusResult> userVerificationStatus(String userId) =>
+      _decode('user_verification_status', {
+        'userId': userId,
+      }, UserVerificationStatusResult.fromJson);
 
   /// Updates arrive through [HubEvents.roomIdentityWarnings] while a chat
   /// view shows the room.
-  static Future<RoomIdentityWarnings> roomIdentityWarnings(String roomId) =>
-      _decode('room_identity_warnings', {
-        'roomId': roomId,
-      }, RoomIdentityWarnings.fromJson);
+  Future<RoomIdentityWarnings> roomIdentityWarnings(String roomId) => _decode(
+    'room_identity_warnings',
+    {'roomId': roomId},
+    RoomIdentityWarnings.fromJson,
+  );
 
   /// Accepts the user's changed identity so it no longer raises a warning: a
   /// verification the identity no longer satisfies is withdrawn, an
   /// unverified one is pinned.
-  static Future<void> acknowledgeIdentityChange(String userId) =>
+  Future<void> acknowledgeIdentityChange(String userId) =>
       _call('acknowledge_identity_change', {'userId': userId});
 
-  static Future<void> recoverWithKey(String recoveryKey) =>
+  Future<void> recoverWithKey(String recoveryKey) =>
       _call('recover_with_key', {'recoveryKey': recoveryKey});
 
   /// Returns the new recovery key when the server issued one.
-  static Future<String?> enableBackup() async {
+  Future<String?> enableBackup() async {
     final result = await _run('enable_backup');
     return result.value as String?;
   }
 
   /// Returns the new recovery key when the server issued one.
-  static Future<String?> resetBackup() async {
+  Future<String?> resetBackup() async {
     final result = await _run('reset_backup');
     return result.value as String?;
   }
 
   /// Deletes the key backup and secret storage and replaces the
   /// cross-signing identity; the homeserver usually asks to authenticate.
-  static Future<IdentityResetStep> startIdentityReset() =>
+  Future<IdentityResetStep> startIdentityReset() =>
       _decode('start_identity_reset', const {}, IdentityResetStep.fromJson);
 
-  static Future<IdentityResetStep> submitIdentityResetPassword(
-    String password,
-  ) => _decode('submit_identity_reset_password', {
-    'password': password,
-  }, IdentityResetStep.fromJson);
+  Future<IdentityResetStep> submitIdentityResetPassword(String password) =>
+      _decode('submit_identity_reset_password', {
+        'password': password,
+      }, IdentityResetStep.fromJson);
 
   /// Completes once the user approved the reset in the browser, or with
   /// [IdentityResetCancelled] after [cancelIdentityReset].
-  static Future<IdentityResetStep> awaitIdentityResetApproval() => _decode(
+  Future<IdentityResetStep> awaitIdentityResetApproval() => _decode(
     'await_identity_reset_approval',
     const {},
     IdentityResetStep.fromJson,
@@ -1729,72 +1623,211 @@ abstract final class Hub {
 
   /// Makes [awaitIdentityResetApproval] ask the homeserver again at once,
   /// as when the user is back from the browser.
-  static Future<void> retryIdentityResetApproval() =>
+  Future<void> retryIdentityResetApproval() =>
       _call('retry_identity_reset_approval');
 
-  static Future<void> cancelIdentityReset() => _call('cancel_identity_reset');
+  Future<void> cancelIdentityReset() => _call('cancel_identity_reset');
 
   /// Returns the flow ID; the flow shows up in [VerificationStatus.flows].
-  static Future<String> startSasVerification(String deviceId) async {
+  Future<String> startSasVerification(String deviceId) async {
     final result = await _run('start_sas_verification', {'deviceId': deviceId});
     return result.value as String;
   }
 
   /// Returns the flow ID; the flow shows up in [VerificationStatus.flows].
-  static Future<String> startUserVerification(String userId) async {
+  Future<String> startUserVerification(String userId) async {
     final result = await _run('start_user_verification', {'userId': userId});
     return result.value as String;
   }
 
-  static Future<void> acceptSasVerification({
+  Future<void> acceptSasVerification({
     required String userId,
     required String flowId,
   }) => _call('accept_sas_verification', {'userId': userId, 'flowId': flowId});
 
   /// Starts the emoji comparison of an accepted request whose other side
   /// has not started it, see [VerificationFlow.canStart].
-  static Future<void> startSasComparison({
+  Future<void> startSasComparison({
     required String userId,
     required String flowId,
   }) => _call('start_sas_comparison', {'userId': userId, 'flowId': flowId});
 
   /// Declines or withdraws a request, or stops a running comparison.
-  static Future<void> cancelSasVerification({
+  Future<void> cancelSasVerification({
     required String userId,
     required String flowId,
   }) => _call('cancel_sas_verification', {'userId': userId, 'flowId': flowId});
 
-  static Future<void> confirmSasVerification({
+  Future<void> confirmSasVerification({
     required String userId,
     required String flowId,
   }) => _call('confirm_sas_verification', {'userId': userId, 'flowId': flowId});
 
   /// Cancels the emoji comparison with the mismatched-SAS code.
-  static Future<void> mismatchSasVerification({
+  Future<void> mismatchSasVerification({
     required String userId,
     required String flowId,
   }) =>
       _call('mismatch_sas_verification', {'userId': userId, 'flowId': flowId});
 
   /// Forgets a finished flow once its outcome has been shown.
-  static Future<void> dismissSasVerification({
+  Future<void> dismissSasVerification({
     required String userId,
     required String flowId,
   }) => _call('dismiss_sas_verification', {'userId': userId, 'flowId': flowId});
 }
 
-/// Rust-initiated notifications, decoded into models. Names match
-/// `native/hub/src/ffi/events.rs`.
-abstract final class HubEvents {
+/// One account's commands, whichever account is in front. A caller that must
+/// stay with its account across a switch holds on to one of these.
+final class AccountHub extends AccountCommands {
+  const AccountHub(this.accountId);
+
+  @override
+  final String? accountId;
+
+  /// Everything this account emits.
+  AccountEvents get events => AccountEvents(accountId);
+}
+
+const _noAccount = AccountHub(null);
+
+/// The commands of whichever account is in front when they are called, and
+/// those of the app as a whole, which belong to no account.
+final class ForegroundHub extends AccountCommands {
+  const ForegroundHub._();
+
+  @override
+  String? get accountId => MeteorNative.instance.foregroundAccountId;
+
+  /// The account in front now, also after it stopped being in front.
+  AccountHub get current => AccountHub(accountId);
+
+  /// Also applies [hideUnknownEvents] and [sendReadReceipts] before the
+  /// session is restored, so the first timelines, previews and receipts
+  /// already follow them.
+  Future<void> configureStorage(
+    String dataDir, {
+    required bool hideUnknownEvents,
+    required bool sendReadReceipts,
+  }) => _noAccount._call('configure_storage', {
+    'dataDir': dataDir,
+    'hideUnknownEvents': hideUnknownEvents,
+    'sendReadReceipts': sendReadReceipts,
+  });
+
+  /// Rebuilds open timelines and refreshes room previews to follow the
+  /// "Hide unknown events" setting.
+  Future<void> setHideUnknownEvents(bool hide) =>
+      _noAccount._call('set_hide_unknown_events', {'hide': hide});
+
+  /// Whether reading a room sends public `m.read` receipts rather than
+  /// `m.read.private` ones.
+  Future<void> setSendReadReceipts(bool send) =>
+      _noAccount._call('set_send_read_receipts', {'send': send});
+
+  Future<LoginTypes> probeLoginTypes(String serverNameOrUrl) =>
+      _noAccount._decode('probe_login_types', {
+        'serverNameOrUrl': serverNameOrUrl,
+      }, LoginTypes.fromJson);
+
+  Future<void> login({
+    required String homeserverUrl,
+    required String username,
+    required String password,
+    String? expectedUserId,
+  }) => _noAccount._call('login', {
+    'homeserverUrl': homeserverUrl,
+    'username': username,
+    'password': password,
+    'expectedUserId': ?expectedUserId,
+  });
+
+  /// Every account signed in on this device, in the order they were added.
+  Future<List<AccountSummary>> listAccounts() async {
+    final result = await _noAccount._run('list_accounts');
+    final json = result.value as JsonMap?;
+    return json == null ? const [] : AccountSummary.listFromJson(json);
+  }
+
+  /// Ends the running account's session and restores [accountId]'s.
+  /// [HubEvents.accountSwitching] and then [HubEvents.sessionRestored]
+  /// follow, like a launch.
+  Future<void> switchAccount(String accountId) =>
+      _noAccount._call('switch_account', {'accountId': accountId});
+
+  /// Removes [accountId], an account that needs a new login, with everything
+  /// stored of it on this device.
+  Future<void> removeAccount(String accountId) =>
+      _noAccount._call('remove_account', {'accountId': accountId});
+
+  /// [expectedUserId] is the account the login has to end up in, for signing
+  /// in again to one that lost its session.
+  Future<BrowserLoginUrl> oauthLogin(
+    String serverNameOrUrl, {
+    String? expectedUserId,
+    required BrowserLoginPage callbackPage,
+  }) => _noAccount._decode('oauth_login', {
+    'serverNameOrUrl': serverNameOrUrl,
+    'expectedUserId': ?expectedUserId,
+    'callbackPage': callbackPage.toJson(),
+  }, BrowserLoginUrl.fromJson);
+
+  /// Like [oauthLogin], for a server with only `m.login.sso`. [idpId] is the
+  /// identity provider the user chose, if the server names any.
+  Future<BrowserLoginUrl> ssoLogin(
+    String serverNameOrUrl, {
+    String? idpId,
+    String? expectedUserId,
+    required BrowserLoginPage callbackPage,
+  }) => _noAccount._decode('sso_login', {
+    'serverNameOrUrl': serverNameOrUrl,
+    'idpId': ?idpId,
+    'expectedUserId': ?expectedUserId,
+    'callbackPage': callbackPage.toJson(),
+  }, BrowserLoginUrl.fromJson);
+
+  /// Null when the server has no icon to give before signing in.
+  Future<Uint8List?> ssoProviderIcon({
+    required String homeserverUrl,
+    required String mxcUri,
+  }) => _noAccount._bytes('sso_provider_icon', {
+    'homeserverUrl': homeserverUrl,
+    'mxcUri': mxcUri,
+  });
+
+  Future<void> oauthAbortLogin(int attempt) =>
+      _noAccount._call('oauth_abort_login', {'attempt': attempt});
+
+  Future<void> oauthRedirect(int attempt, String redirectUrl) =>
+      _noAccount._call('oauth_redirect', {
+        'attempt': attempt,
+        'redirectUrl': redirectUrl,
+      });
+}
+
+/// The entry point for the user interface, which shows one account at a time.
+///
+/// An instance rather than a class of static methods, so that [AccountHub]
+/// shares every command with it.
+// ignore: constant_identifier_names
+const Hub = ForegroundHub._();
+
+/// Rust-initiated notifications of an account, decoded into models. Names
+/// match `AccountEvent` in `native/meteor-matrix/src/accounts/events.rs`.
+abstract base class AccountEventStreams {
+  const AccountEventStreams();
+
   /// Each event's model, decoded by its first subscriber and shared with the
   /// others: the room list alone has several at once, which would otherwise
   /// each decode every room again.
   static final _decodedByName = <String, Expando<Object>>{};
 
-  static Stream<T> _on<T>(String name, T Function(Object? payload) decode) {
+  bool _carries(NativeEvent event);
+
+  Stream<T> _on<T>(String name, T Function(Object? payload) decode) {
     final decoded = _decodedByName[name] ??= Expando<Object>(name);
     return MeteorNative.instance.events
-        .where((event) => event.name == name)
+        .where((event) => event.name == name && _carries(event))
         .map((event) {
           final cached = decoded[event];
           if (cached != null) {
@@ -1808,57 +1841,19 @@ abstract final class HubEvents {
         });
   }
 
-  static Stream<bool> get sessionRestored =>
-      _on('session_restored', (payload) => payload as bool);
-
-  /// Emitted for every login attempt that reached the network, including
-  /// browser logins that finish after `Hub.oauthLogin` returned the URL.
-  static Stream<LoginCompleted> get loginCompleted => _on('login_completed', (
-    payload,
-  ) {
-    final json = payload as JsonMap;
-    final errorCode = json.stringOrNull('errorCode');
-    return LoginCompleted(
-      attempt: json.integerOrNull('attempt'),
-      success: json.boolean('success'),
-      error: json.stringOrNull('error'),
-      errorCode: errorCode == null ? null : HubErrorCode.fromWire(errorCode),
-    );
-  });
-
-  /// The attempt of a browser login that came back and is being exchanged for
-  /// a session: it can't be cancelled any more and ends with [loginCompleted].
-  static Stream<int> get browserLoginFinishing =>
-      _on('browser_login_finishing', (payload) => payload as int);
-
-  static Stream<void> get loggedOut => _on('logged_out', (_) {});
-
-  /// The running account's session ended and another signed-in account's
-  /// starts next. Carries whether the one that ended was signed out, rather
-  /// than switched away from.
-  static Stream<bool> get accountSwitching => _on(
-    'account_switching',
-    (payload) => (payload as JsonMap).boolean('signedOut'),
-  );
-
   /// Progress alone arrives at most about ten times a second per transfer.
-  static Stream<Transfer> get transferUpdated => _on(
+  Stream<Transfer> get transferUpdated => _on(
     'transfer_updated',
     (payload) => Transfer.fromJson(payload as JsonMap),
   );
 
-  static Stream<MediaFileProgress> get mediaFileProgress => _on(
-    'media_file_progress',
-    (payload) => MediaFileProgress.fromJson(payload as JsonMap),
-  );
-
-  static Stream<String> get transferRemoved =>
+  Stream<String> get transferRemoved =>
       _on('transfer_removed', (payload) => payload as String);
 
-  static Stream<SyncStatus> get syncState =>
+  Stream<SyncStatus> get syncState =>
       _on('sync_state', (payload) => SyncStatus.fromJson(payload as JsonMap));
 
-  static Stream<({String roomId, SearchIndexCoverage coverage})>
+  Stream<({String roomId, SearchIndexCoverage coverage})>
   get searchIndexCoverage => _on('search_index_coverage', (payload) {
     final json = payload as JsonMap;
     return (
@@ -1867,7 +1862,7 @@ abstract final class HubEvents {
     );
   });
 
-  static Stream<List<RoomSummary>> get roomList => _on(
+  Stream<List<RoomSummary>> get roomList => _on(
     'room_list',
     (payload) => List.unmodifiable(
       (payload as List<Object?>).map(
@@ -1876,14 +1871,14 @@ abstract final class HubEvents {
     ),
   );
 
-  static Stream<RoomSummary> get roomSummary => _on(
+  Stream<RoomSummary> get roomSummary => _on(
     'room_summary',
     (payload) => RoomSummary.fromJson(payload as JsonMap),
   );
 
   /// [roomId]'s summary each time the hub re-emits it, alone or within the
   /// whole room list.
-  static Stream<RoomSummary> roomUpdates(String roomId) {
+  Stream<RoomSummary> roomUpdates(String roomId) {
     final subscriptions = <StreamSubscription<RoomSummary>>[];
     late final StreamController<RoomSummary> controller;
     controller = StreamController(
@@ -1905,49 +1900,49 @@ abstract final class HubEvents {
 
   /// The id of a room whose image packs sync changed, or `null` when the
   /// packs offered in every room may have changed.
-  static Stream<String?> get imagePacksChanged =>
+  Stream<String?> get imagePacksChanged =>
       _on('image_packs_changed', (payload) => payload as String?);
 
   /// The id of a room whose state sync changed, so its details may be stale.
-  static Stream<String> get roomDetailsChanged =>
+  Stream<String> get roomDetailsChanged =>
       _on('room_details_changed', (payload) => payload as String);
 
-  static Stream<List<SpaceRoom>> get spaceList => _on(
+  Stream<List<SpaceRoom>> get spaceList => _on(
     'space_list',
     (payload) => (payload as List<Object?>)
         .map((item) => SpaceRoom.fromJson(item as JsonMap))
         .toList(),
   );
 
-  static Stream<SpaceRoomListSnapshot> get spaceRoomList => _on(
+  Stream<SpaceRoomListSnapshot> get spaceRoomList => _on(
     'space_room_list',
     (payload) => SpaceRoomListSnapshot.fromJson(payload as JsonMap),
   );
 
   /// Batches of presence changes; Rust coalesces bursts from one sync.
-  static Stream<List<UserPresence>> get presenceChanged => _on(
+  Stream<List<UserPresence>> get presenceChanged => _on(
     'presence_changed',
     (payload) => (payload as List<Object?>)
         .map((item) => UserPresence.fromJson(item as JsonMap))
         .toList(),
   );
 
-  static Stream<List<String>> get ignoredUsers => _on(
+  Stream<List<String>> get ignoredUsers => _on(
     'ignored_users',
     (payload) => List.unmodifiable((payload as List<Object?>).cast<String>()),
   );
 
-  static Stream<List<String>> get recentEmoji => _on(
+  Stream<List<String>> get recentEmoji => _on(
     'recent_emoji',
     (payload) => List.unmodifiable((payload as List<Object?>).cast<String>()),
   );
 
-  static Stream<VerificationStatus> get verificationStatus => _on(
+  Stream<VerificationStatus> get verificationStatus => _on(
     'verification_status',
     (payload) => VerificationStatus.fromJson(payload as JsonMap),
   );
 
-  static Stream<TimelineChanged> get timelineChanged =>
+  Stream<TimelineChanged> get timelineChanged =>
       _on('timeline_changed', (payload) {
         final json = payload as JsonMap;
         return TimelineChanged(
@@ -1957,55 +1952,121 @@ abstract final class HubEvents {
       });
 
   /// In the order Rust emitted them, across their kinds.
-  static Stream<TimelineLifecycle> get timelineLifecycle => MeteorNative
+  Stream<TimelineLifecycle> get timelineLifecycle => MeteorNative
       .instance
       .events
-      .where((event) => TimelineLifecycle.eventNames.contains(event.name))
+      .where(
+        (event) =>
+            _carries(event) &&
+            TimelineLifecycle.eventNames.contains(event.name),
+      )
       .map(
         (event) =>
             TimelineLifecycle.fromEvent(event.name, event.payload as JsonMap),
       );
 
-  static Stream<KnockRequests> get knockRequests => _on(
+  Stream<KnockRequests> get knockRequests => _on(
     'knock_requests',
     (payload) => KnockRequests.fromJson(payload as JsonMap),
   );
 
-  static Stream<OwnMembershipChange> get ownMembershipChanged => _on(
+  Stream<OwnMembershipChange> get ownMembershipChanged => _on(
     'own_membership_changed',
     (payload) => OwnMembershipChange.fromJson(payload as JsonMap),
   );
 
-  static Stream<PinnedMessages> get pinnedMessages => _on(
+  Stream<PinnedMessages> get pinnedMessages => _on(
     'pinned_messages',
     (payload) => PinnedMessages.fromJson(payload as JsonMap),
   );
 
   /// An empty list clears the room's indicator, e.g. while sync reconnects.
-  static Stream<TypingUsers> get typingUsers => _on(
+  Stream<TypingUsers> get typingUsers => _on(
     'typing_users',
     (payload) => TypingUsers.fromJson(payload as JsonMap),
   );
 
   /// The full list for a room each time it changes; an empty list clears
   /// the warning.
-  static Stream<RoomIdentityWarnings> get roomIdentityWarnings => _on(
+  Stream<RoomIdentityWarnings> get roomIdentityWarnings => _on(
     'room_identity_warnings',
     (payload) => RoomIdentityWarnings.fromJson(payload as JsonMap),
   );
 
   /// Statuses shown for these users, e.g. from [Hub.userVerificationStatus]
   /// or [Hub.roomMembers], are stale.
-  static Stream<UserIdentitiesChanged> get userIdentitiesChanged => _on(
+  Stream<UserIdentitiesChanged> get userIdentitiesChanged => _on(
     'user_identities_changed',
     (payload) => UserIdentitiesChanged.fromJson(payload as JsonMap),
   );
 
-  static Stream<RoomKeyDownload> get roomKeyDownload => _on(
+  Stream<RoomKeyDownload> get roomKeyDownload => _on(
     'room_key_download',
     (payload) => RoomKeyDownload.fromJson(payload as JsonMap),
   );
 }
+
+/// Everything one account emits, whether it is in front or not.
+final class AccountEvents extends AccountEventStreams {
+  const AccountEvents(this.accountId);
+
+  final String? accountId;
+
+  @override
+  bool _carries(NativeEvent event) => event.accountId == accountId;
+}
+
+/// What the user interface shows: the events of the account in front, whose
+/// streams go on with the next account after a switch, and those of the app
+/// as a whole. Events of other accounts never come through here.
+final class ForegroundEvents extends AccountEventStreams {
+  const ForegroundEvents._();
+
+  @override
+  bool _carries(NativeEvent event) => event.isInForeground;
+
+  Stream<bool> get sessionRestored =>
+      _on('session_restored', (payload) => payload as bool);
+
+  /// Emitted for every login attempt that reached the network, including
+  /// browser logins that finish after `Hub.oauthLogin` returned the URL.
+  Stream<LoginCompleted> get loginCompleted => _on('login_completed', (
+    payload,
+  ) {
+    final json = payload as JsonMap;
+    final errorCode = json.stringOrNull('errorCode');
+    return LoginCompleted(
+      attempt: json.integerOrNull('attempt'),
+      success: json.boolean('success'),
+      error: json.stringOrNull('error'),
+      errorCode: errorCode == null ? null : HubErrorCode.fromWire(errorCode),
+    );
+  });
+
+  /// The attempt of a browser login that came back and is being exchanged for
+  /// a session: it can't be cancelled any more and ends with [loginCompleted].
+  Stream<int> get browserLoginFinishing =>
+      _on('browser_login_finishing', (payload) => payload as int);
+
+  Stream<void> get loggedOut => _on('logged_out', (_) {});
+
+  /// The running account's session ended and another signed-in account's
+  /// starts next. Carries whether the one that ended was signed out, rather
+  /// than switched away from.
+  Stream<bool> get accountSwitching => _on(
+    'account_switching',
+    (payload) => (payload as JsonMap).boolean('signedOut'),
+  );
+
+  Stream<MediaFileProgress> get mediaFileProgress => _on(
+    'media_file_progress',
+    (payload) => MediaFileProgress.fromJson(payload as JsonMap),
+  );
+}
+
+/// The events for the user interface, see [ForegroundEvents].
+// ignore: constant_identifier_names
+const HubEvents = ForegroundEvents._();
 
 class LoginCompleted {
   /// The browser login this is the outcome of, as in

@@ -17,11 +17,12 @@ class NewDirectChatPage extends StatefulWidget {
   @visibleForTesting
   final Future<DirectChatUserEntry?> Function(String query) lookupUser;
 
-  const NewDirectChatPage({
+  NewDirectChatPage({
     super.key,
-    this.searchUsers = Hub.searchDirectChatUsers,
-    this.lookupUser = Hub.lookupDirectChatUser,
-  });
+    Future<List<DirectChatUserEntry>> Function(String query)? searchUsers,
+    Future<DirectChatUserEntry?> Function(String query)? lookupUser,
+  }) : searchUsers = searchUsers ?? Hub.searchDirectChatUsers,
+       lookupUser = lookupUser ?? Hub.lookupDirectChatUser;
 
   @override
   State<NewDirectChatPage> createState() => _NewDirectChatPageState();

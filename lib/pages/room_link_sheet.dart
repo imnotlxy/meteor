@@ -31,9 +31,9 @@ typedef RoomLinkJoin = Future<String> Function(
 Future<DiscoverRoomEntry?> showRoomLinkSheet(
   BuildContext context,
   MatrixRoomLink link, {
-  RoomLinkLookup lookup = Hub.lookupRoomAddress,
-  RoomLinkJoin join = Hub.joinDiscoveredRoom,
-  KnockRoom knock = Hub.knockRoom,
+  RoomLinkLookup? lookup,
+  RoomLinkJoin? join,
+  KnockRoom? knock,
   OwnKnocks Function() ownKnocks = OwnKnocks.new,
 }) {
   return showModalBottomSheet<DiscoverRoomEntry>(
@@ -42,9 +42,9 @@ Future<DiscoverRoomEntry?> showRoomLinkSheet(
     isScrollControlled: true,
     builder: (context) => _RoomLinkSheet(
       link: link,
-      lookup: lookup,
-      join: join,
-      knock: knock,
+      lookup: lookup ?? Hub.lookupRoomAddress,
+      join: join ?? Hub.joinDiscoveredRoom,
+      knock: knock ?? Hub.knockRoom,
       ownKnocks: ownKnocks,
     ),
   );

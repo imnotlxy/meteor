@@ -1,6 +1,6 @@
 # Headless command protocol
 
-`meteor-headless` is a Meteor client without a user interface, for tests and tools. It runs the same commands and emits the same events as the app: a command goes through the dispatcher behind `meteor_command`, and an event is what the Dart port would have received. A tool driving it therefore sees what the app's Dart side sees.
+`meteor-headless` is a Meteor client without a user interface, for tests and tools. It runs the same commands and emits the same events as the app: a command goes through the dispatcher behind `meteor_account_command`, and an event is what the Dart port would have received. A tool driving it therefore sees what the app's Dart side sees.
 
 The envelope types are `CommandEnvelope`, `ResponseEnvelope` and `EventEnvelope` in `native/meteor-dto/src/envelope.rs`. This document and those types change together, and `PROTOCOL_VERSION` is raised with any change a client has to follow.
 
@@ -96,7 +96,7 @@ Event names and payloads are those of `native/hub/src/ffi/events.rs`, decoded in
 
 | Scope | Events |
 |---|---|
-| App (`accountId` null) | `session_restored`, `login_completed`, `browser_login_finishing`, `logged_out`, `account_switching`, `media_file_progress` |
+| App (`accountId` null) | `foreground_account`, `session_restored`, `login_completed`, `browser_login_finishing`, `logged_out`, `account_switching`, `media_file_progress` |
 | Account | `sync_state`, `search_index_coverage`, `room_list`, `room_summary`, `room_details_changed`, `image_packs_changed`, `space_list`, `space_room_list`, `presence_changed`, `ignored_users`, `recent_emoji`, `verification_status`, `timeline_changed`, `timeline_reset`, `timeline_replaced`, `timeline_history_gap`, `typing_users`, `room_identity_warnings`, `user_identities_changed`, `knock_requests`, `own_membership_changed`, `pinned_messages`, `room_key_download`, `transfer_updated`, `transfer_removed` |
 
 The one event of this protocol alone is `ready`, see [Startup](#startup).
@@ -106,8 +106,10 @@ The one event of this protocol alone is `ready`, see [Startup](#startup).
 An `accountId` is the opaque id of a signed-in account on this device: the `id` in the result of `list_accounts`. It is not the Matrix user ID, and tools must not derive anything from it. It stays the same across restarts on one data directory.
 
 - A command without `accountId` runs on the foreground account. Commands of the app as a whole, such as `configure_storage`, `login` and `list_accounts`, take none.
-- A command naming an account this client does not know fails with `notFound`.
+- A command naming an account this client does not know fails with `notFound`. One naming an account that ran in this process and has ended fails with `sessionEnded`.
 - A command that needs an account while there is none fails with `sessionEnded`.
+- A command that lets go of something the account holds succeeds with nothing to do once the account has ended or while there is none, because everything the account held went with it: `timeline_close`, `thread_timeline_close`, `focused_timeline_close`, `message_media_file_release`, `message_search_cancel`, `close_space_room_list` and `cancel_identity_reset`. Naming an unknown account still fails.
+- `foreground_account` carries the id of the account now in front, or `null`. It comes before every other event about the change, and again on a repeated `configure_storage`.
 - An implementation that runs one account at a time treats the running account as the only known one: naming another fails with `notFound`, and `switch_account` changes which one runs.
 
 ## Error codes
@@ -149,12 +151,12 @@ An `accountId` is the opaque id of a signed-in account on this device: the `id` 
 
 ## Process commands
 
-These are served by the process itself rather than by the app's dispatcher, because the app reaches them through something other than `meteor_command`.
+These are served by the process itself rather than by the app's dispatcher, because the app reaches them through something other than `meteor_account_command`.
 
 | Command | Arguments | Result |
 |---|---|---|
 | `shutdown` | none | `null`, see [Shutdown](#shutdown). |
-| `timeline_snapshot` | `timelineKey`: a room ID or thread timeline key, plus the command's `accountId` | `null` if no snapshot is published, otherwise `{"revision":n,"readMarkerIndex":n or null,"items":[...]}`. Each item is a `ChatMessageData` object, oldest first. This is what the app reads through `meteor_timeline_snapshot`. |
+| `timeline_snapshot` | `timelineKey`: a room ID or thread timeline key, plus the command's `accountId` | `null` if no snapshot is published, otherwise `{"revision":n,"readMarkerIndex":n or null,"items":[...]}`. Each item is a `ChatMessageData` object, oldest first. This is what the app reads through `meteor_account_timeline_snapshot`. |
 | `fetch_notification` | `dataDir`, `roomId`, `eventId`, optional `accountId` argument | A `PushNotificationData` object, or `null` if it could not be resolved. Same as `meteor_fetch_notification`. |
 | `notification_action` | `dataDir`, `roomId`, optional `accountId`, `readUpTo` and `reply` arguments | `{"replySent":bool}`. Same as `meteor_notification_action`. |
 

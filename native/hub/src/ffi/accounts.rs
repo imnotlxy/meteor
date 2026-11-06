@@ -6,8 +6,8 @@ use meteor_dto::{ErrorCode, HubError};
 use meteor_matrix::accounts::{Account, AccountManager, AccountRuntime, SyncPolicy};
 use std::sync::{Arc, LazyLock};
 
-/// `ForegroundOnly` everywhere until Dart can tell the events of several
-/// running accounts apart.
+/// `ForegroundOnly` everywhere until accounts can run in the background: Dart
+/// tells their events apart, but nothing shows them yet.
 static MANAGER: LazyLock<AccountManager> = LazyLock::new(|| {
     AccountManager::new(
         Arc::new(DartEvents),

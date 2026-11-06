@@ -24,6 +24,7 @@ class _PresenceNative extends MeteorNative {
     String name, [
     Map<String, Object?> args = const {},
     Uint8List? payload,
+    String? accountId,
   ]) async {
     final userIds = (args['userIds'] as List<Object?>).cast<String>();
     lookups.add(userIds);

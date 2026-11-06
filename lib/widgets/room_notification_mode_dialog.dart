@@ -26,14 +26,14 @@ Future<RoomNotificationMode?> showRoomNotificationModeDialog(
   BuildContext context, {
   required String roomId,
   required RoomNotificationMode currentMode,
-  RoomNotificationModeSaver save = Hub.setRoomNotificationMode,
+  RoomNotificationModeSaver? save,
 }) {
   return showDialog<RoomNotificationMode>(
     context: context,
     builder: (context) => RoomNotificationModeDialog(
       roomId: roomId,
       currentMode: currentMode,
-      save: save,
+      save: save ?? Hub.setRoomNotificationMode,
     ),
   );
 }
