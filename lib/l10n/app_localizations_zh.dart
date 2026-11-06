@@ -1723,6 +1723,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get accountsSwitch => 'Switch account';
 
   @override
+  String get accountsSwitchOthersUnread =>
+      'Switch account, other accounts have unread messages';
+
+  @override
   String get accountsOtherAccounts => 'Other accounts';
 
   @override
@@ -7561,6 +7565,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get accountsSwitch => '切换账号';
+
+  @override
+  String get accountsSwitchOthersUnread => '切换账号，其他账号有未读消息';
 
   @override
   String get accountsOtherAccounts => '其他账号';

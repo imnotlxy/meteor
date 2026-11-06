@@ -1317,6 +1317,7 @@
     "description": "Title of the account switcher, which lists the accounts signed in on this device."
   },
   "accountsSwitch": "Switch account",
+  "accountsSwitchOthersUnread": "Switch account, other accounts have unread messages",
   "accountsOtherAccounts": "Other accounts",
   "accountsSignedIn": "Signed-in accounts",
   "@accountsSignedIn": {

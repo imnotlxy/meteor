@@ -20,6 +20,7 @@ import 'package:material_ui/material_ui.dart'
         TextFormField,
         Theme,
         ThemeMode;
+import 'package:meteor/widgets/account_switcher.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/main.dart' as meteor;
 import 'package:meteor/services/app_data_directory.dart';
@@ -130,7 +131,7 @@ class MeteorApp {
 
   /// Opens the account switcher and picks [actor]'s account.
   Future<void> switchTo(Actor actor) async {
-    await tap(find.byTooltip('Switch account'));
+    await tap(find.byType(AccountSwitcherButton));
     await tap(find.widgetWithText(ListTile, actor.userId).first);
   }
 

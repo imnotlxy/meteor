@@ -442,6 +442,7 @@
   "settingsLogoutFailed": "退出登录失败",
   "accountsTitle": "账号",
   "accountsSwitch": "切换账号",
+  "accountsSwitchOthersUnread": "切换账号，其他账号有未读消息",
   "accountsOtherAccounts": "其他账号",
   "accountsSignedIn": "已登录的账号",
   "accountsAddAccount": "添加账号",

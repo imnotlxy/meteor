@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/pages/room_list/room_unread_badge.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
@@ -338,6 +339,11 @@ class _AccountTile extends StatelessWidget {
               icon: const Icon(Icons.delete_outline),
               onPressed: onRemove,
             )
+          : account.unread.count > 0
+          ? UnreadCountBadge(
+              count: account.unread.count,
+              mentionsCount: account.unread.mentionsCount,
+            )
           : null,
       onTap: onTap,
     );
@@ -548,16 +554,31 @@ class _AccountSwitcherButtonState extends State<AccountSwitcherButton> {
         final active = AccountsStore.instance.active;
         final profile = _profile;
         final name = profile?.displayName ?? active?.name;
+        final avatar = name == null
+            ? const AvatarPlaceholder(radius: 14)
+            : Avatar(
+                name: name,
+                avatarUrl: profile?.avatarUrl ?? active?.avatarUrl,
+                radius: 14,
+              );
+        final othersHaveUnread = accounts.any(
+          (account) =>
+              !account.isActive &&
+              !account.needsSignIn &&
+              account.unread.count > 0,
+        );
         return IconButton(
-          tooltip: context.l10n.accountsSwitch,
+          tooltip: othersHaveUnread
+              ? context.l10n.accountsSwitchOthersUnread
+              : context.l10n.accountsSwitch,
           onPressed: () => showAccountSwitcher(context),
-          icon: name == null
-              ? const AvatarPlaceholder(radius: 14)
-              : Avatar(
-                  name: name,
-                  avatarUrl: profile?.avatarUrl ?? active?.avatarUrl,
-                  radius: 14,
-                ),
+          icon: othersHaveUnread
+              ? Badge(
+                  key: const ValueKey('accountSwitcherUnreadDot'),
+                  backgroundColor: Theme.of(context).colorScheme.primary,
+                  child: avatar,
+                )
+              : avatar,
         );
       },
     );

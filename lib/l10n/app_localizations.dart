@@ -2763,6 +2763,12 @@ abstract class AppLocalizations {
   /// **'Switch account'**
   String get accountsSwitch;
 
+  /// No description provided for @accountsSwitchOthersUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch account, other accounts have unread messages'**
+  String get accountsSwitchOthersUnread;
+
   /// No description provided for @accountsOtherAccounts.
   ///
   /// In en, this message translates to:

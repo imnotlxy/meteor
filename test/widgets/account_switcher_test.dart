@@ -20,6 +20,8 @@ Map<String, Object?> _account(
   String? displayName, {
   bool isActive = false,
   bool needsSignIn = false,
+  int unreadCount = 0,
+  int unreadMentionsCount = 0,
 }) => {
   'id': id,
   'userId': userId,
@@ -29,9 +31,11 @@ Map<String, Object?> _account(
   'avatarPath': null,
   'isActive': isActive,
   'needsSignIn': needsSignIn,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
+  'unreadCount': unreadCount,
+  'unreadMentionsCount': unreadMentionsCount,
 };
+
+const _unreadDot = ValueKey('accountSwitcherUnreadDot');
 
 void main() {
   late FakeNative native;
@@ -101,6 +105,103 @@ void main() {
     expect(find.widgetWithText(ListTile, 'Bob'), findsOneWidget);
     // An account that never recorded a name goes by its user ID.
     expect(find.widgetWithText(ListTile, '@carol:example.com'), findsWidgets);
+  });
+
+  testWidgets('shows what waits in another account, on the button and in the '
+      'list', (tester) async {
+    await pumpSwitcherButton(tester);
+    expect(find.byKey(_unreadDot), findsNothing);
+
+    native.responses['list_accounts'] = {
+      'accounts': [
+        _account(
+          'first',
+          '@alice:example.org',
+          'Alice',
+          isActive: true,
+          unreadCount: 9,
+        ),
+        _account('second', '@bob:example.net', 'Bob', unreadCount: 120),
+      ],
+    };
+    await AccountsStore.instance.refresh();
+    await tester.pump();
+
+    expect(find.byKey(_unreadDot), findsOneWidget);
+    await tester.tap(find.byType(AccountSwitcherButton));
+    await tester.pumpAndSettle();
+    expect(find.text('99+'), findsOneWidget);
+    expect(find.text('9'), findsNothing, reason: 'the room list shows those');
+  });
+
+  testWidgets('a mention in another account shows as such', (tester) async {
+    native.responses['list_accounts'] = {
+      'accounts': [
+        _account('first', '@alice:example.org', 'Alice', isActive: true),
+        _account(
+          'second',
+          '@bob:example.net',
+          'Bob',
+          unreadCount: 3,
+          unreadMentionsCount: 1,
+        ),
+      ],
+    };
+    await pumpSwitcherButton(tester);
+
+    await tester.tap(find.byType(AccountSwitcherButton));
+    await tester.pumpAndSettle();
+
+    expect(find.text('@'), findsOneWidget);
+    expect(find.text('3'), findsNothing);
+  });
+
+  testWidgets('an account that needs a login shows no count', (tester) async {
+    native.responses['list_accounts'] = {
+      'accounts': [
+        _account('first', '@alice:example.org', 'Alice', isActive: true),
+        _account(
+          'second',
+          '@bob:example.net',
+          'Bob',
+          needsSignIn: true,
+          unreadCount: 3,
+        ),
+      ],
+    };
+    await pumpSwitcherButton(tester);
+    await AccountsStore.instance.refresh();
+    await tester.pump();
+    expect(AccountsStore.instance.value, hasLength(2));
+    expect(find.byKey(_unreadDot), findsNothing);
+
+    await tester.tap(find.byType(AccountSwitcherButton));
+    await tester.pumpAndSettle();
+
+    expect(find.text('3'), findsNothing);
+  });
+
+  testWidgets('what waits in the account in front is no reason for the dot', (
+    tester,
+  ) async {
+    native.responses['list_accounts'] = {
+      'accounts': [
+        _account(
+          'first',
+          '@alice:example.org',
+          'Alice',
+          isActive: true,
+          unreadCount: 4,
+        ),
+        _account('second', '@bob:example.net', 'Bob'),
+      ],
+    };
+    await pumpSwitcherButton(tester);
+    await AccountsStore.instance.refresh();
+    await tester.pump();
+
+    expect(AccountsStore.instance.value, hasLength(2));
+    expect(find.byKey(_unreadDot), findsNothing);
   });
 
   testWidgets('opens as a dialog in a wide window', (tester) async {

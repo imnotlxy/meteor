@@ -1723,6 +1723,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get accountsSwitch => 'Switch account';
 
   @override
+  String get accountsSwitchOthersUnread =>
+      'Switch account, other accounts have unread messages';
+
+  @override
   String get accountsOtherAccounts => 'Other accounts';
 
   @override

@@ -6,8 +6,6 @@ import 'package:meteor/models/room_summary.dart';
 /// otherwise the count up to 99+, and a plain dot for a room only marked as
 /// unread, which has no count to show.
 class RoomUnreadBadge extends StatelessWidget {
-  static const _maxCount = 99;
-
   final RoomSummary room;
 
   const RoomUnreadBadge({super.key, required this.room});
@@ -20,10 +18,9 @@ class RoomUnreadBadge extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
 
     if (room.unreadCount > 0) {
-      return Badge(
-        label: Text(room.unreadMentionsCount > 0 ? '@' : _countLabel),
-        backgroundColor: colorScheme.primary,
-        textColor: colorScheme.onPrimary,
+      return UnreadCountBadge(
+        count: room.unreadCount,
+        mentionsCount: room.unreadMentionsCount,
       );
     }
     if (room.isMarkedUnread) {
@@ -37,7 +34,30 @@ class RoomUnreadBadge extends StatelessWidget {
     }
     return const SizedBox.shrink();
   }
+}
 
-  String get _countLabel =>
-      room.unreadCount > _maxCount ? '$_maxCount+' : '${room.unreadCount}';
+/// '@' when a mention waits, otherwise the count up to 99+.
+class UnreadCountBadge extends StatelessWidget {
+  static const _maxCount = 99;
+
+  final int count;
+  final int mentionsCount;
+
+  const UnreadCountBadge({
+    super.key,
+    required this.count,
+    required this.mentionsCount,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Badge(
+      label: Text(mentionsCount > 0 ? '@' : _countLabel),
+      backgroundColor: colorScheme.primary,
+      textColor: colorScheme.onPrimary,
+    );
+  }
+
+  String get _countLabel => count > _maxCount ? '$_maxCount+' : '$count';
 }
