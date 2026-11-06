@@ -644,44 +644,49 @@ class _AudioPlayButton extends StatelessWidget {
       message:
           errorMessage ??
           (isPlaying ? l10n.voicePlayerPause : l10n.voicePlayerPlay),
-      child: Material(
-        color: background,
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: hasError ? null : onToggle,
-          child: SizedBox.square(
-            dimension: size,
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 160),
-              // Loading can flip back to an icon that has not faded out yet;
-              // two children with one key would break the stack, so only the
-              // newest of each is kept.
-              layoutBuilder: (current, previous) => Stack(
-                alignment: Alignment.center,
-                children: {
-                  for (final child in [...previous, ?current]) child.key: child,
-                }.values.toList(),
-              ),
-              child: isLoading
-                  ? Padding(
-                      key: const ValueKey('loading'),
-                      padding: const EdgeInsets.all(11),
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.4,
+      child: Semantics(
+        button: true,
+        enabled: !hasError,
+        child: Material(
+          color: background,
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: hasError ? null : onToggle,
+            child: SizedBox.square(
+              dimension: size,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 160),
+                // Loading can flip back to an icon that has not faded out yet;
+                // two children with one key would break the stack, so only the
+                // newest of each is kept.
+                layoutBuilder: (current, previous) => Stack(
+                  alignment: Alignment.center,
+                  children: {
+                    for (final child in [...previous, ?current])
+                      child.key: child,
+                  }.values.toList(),
+                ),
+                child: isLoading
+                    ? Padding(
+                        key: const ValueKey('loading'),
+                        padding: const EdgeInsets.all(11),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.4,
+                          color: foreground,
+                        ),
+                      )
+                    : Icon(
+                        key: ValueKey(hasError ? 'error' : isPlaying),
+                        hasError
+                            ? Icons.error_outline_rounded
+                            : isPlaying
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
                         color: foreground,
+                        size: 26,
                       ),
-                    )
-                  : Icon(
-                      key: ValueKey(hasError ? 'error' : isPlaying),
-                      hasError
-                          ? Icons.error_outline_rounded
-                          : isPlaying
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
-                      color: foreground,
-                      size: 26,
-                    ),
+              ),
             ),
           ),
         ),

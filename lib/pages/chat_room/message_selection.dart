@@ -12,9 +12,10 @@ part of 'chat_room_page.dart';
 /// makes room for the indicator is paint-only, so entering selection mode
 /// neither remounts bubbles (audio players, images) nor invalidates the
 /// message list's measured row extents.
-class _SelectableMessageRow extends StatelessWidget {
-  static const double _indicatorSlotWidth = 40;
-
+///
+/// In selection mode a row also takes the keyboard focus in place of what is
+/// inside it, and Space or Enter toggle it.
+class _SelectableMessageRow extends StatefulWidget {
   final ChatMessage message;
   final MessageSelectionController selection;
   final _JumpHighlightController? jumpHighlight;
@@ -35,25 +36,47 @@ class _SelectableMessageRow extends StatelessWidget {
     required this.child,
   });
 
+  @override
+  State<_SelectableMessageRow> createState() => _SelectableMessageRowState();
+}
+
+class _SelectableMessageRowState extends State<_SelectableMessageRow> {
+  static const double _indicatorSlotWidth = 40;
+
+  bool _showFocusHighlight = false;
+
+  late final Map<Type, Action<Intent>> _toggleActions = {
+    ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => _toggle()),
+    ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+      onInvoke: (_) => _toggle(),
+    ),
+  };
+
+  void _toggle() => widget.selection.toggle(widget.message);
+
+  void _onShowFocusHighlight(bool showFocusHighlight) {
+    setState(() => _showFocusHighlight = showFocusHighlight);
+  }
+
   bool _isSelected(String? messageId) =>
-      messageId != null && selection.isSelected(messageId);
+      messageId != null && widget.selection.isSelected(messageId);
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: selection,
+      listenable: widget.selection,
       builder: (context, child) {
-        final isSelected = selection.isSelected(message.id);
+        final isSelected = widget.selection.isSelected(widget.message.id);
         return _buildRow(
           context,
-          isActive: selection.isActive,
+          isActive: widget.selection.isActive,
           isSelected: isSelected,
-          joinsPrevious: isSelected && _isSelected(previousRowMessageId),
-          joinsNext: isSelected && _isSelected(nextRowMessageId),
+          joinsPrevious: isSelected && _isSelected(widget.previousRowMessageId),
+          joinsNext: isSelected && _isSelected(widget.nextRowMessageId),
           child: child!,
         );
       },
-      child: child,
+      child: widget.child,
     );
   }
 
@@ -69,7 +92,7 @@ class _SelectableMessageRow extends StatelessWidget {
     final direction = Directionality.of(context) == TextDirection.rtl ? -1 : 1;
     // Outgoing bubbles sit at the trailing edge and leave the leading space
     // free; incoming ones start there, so they slide over to make room.
-    final shift = message.isMe ? 0.0 : _indicatorSlotWidth * direction;
+    final shift = widget.message.isMe ? 0.0 : _indicatorSlotWidth * direction;
     // Opaque so that merged highlights can overlap at their shared edge
     // without a darker or anti-aliased seam showing where rows meet.
     final highlightColor = Color.alphaBlend(
@@ -79,67 +102,79 @@ class _SelectableMessageRow extends StatelessWidget {
 
     return Semantics(
       checked: isActive ? isSelected : null,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: isActive ? () => selection.toggle(message) : null,
-        onLongPress: isActive ? () => selection.toggle(message) : null,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            if (jumpHighlight case final jumpHighlight?)
+      child: FocusableActionDetector(
+        enabled:
+            isActive && MessageSelectionController.isSelectable(widget.message),
+        actions: _toggleActions,
+        onShowFocusHighlight: _onShowFocusHighlight,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: isActive ? _toggle : null,
+          onLongPress: isActive ? _toggle : null,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              if (widget.jumpHighlight case final jumpHighlight?)
+                Positioned.fill(
+                  left: -8,
+                  right: -8,
+                  top: 1,
+                  bottom: -1,
+                  child: _JumpHighlightBackground(
+                    controller: jumpHighlight,
+                    messageId: widget.message.id,
+                  ),
+                ),
               Positioned.fill(
                 left: -8,
                 right: -8,
-                top: 1,
+                top: joinsPrevious ? 0 : 1,
                 bottom: -1,
-                child: _JumpHighlightBackground(
-                  controller: jumpHighlight,
-                  messageId: message.id,
-                ),
-              ),
-            Positioned.fill(
-              left: -8,
-              right: -8,
-              top: joinsPrevious ? 0 : 1,
-              bottom: -1,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                curve: Curves.easeOutCubic,
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? highlightColor
-                      : highlightColor.withValues(alpha: 0),
-                  borderRadius: selectionHighlightRadius(
-                    joinsPrevious: joinsPrevious,
-                    joinsNext: joinsNext,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.easeOutCubic,
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? highlightColor
+                        : highlightColor.withValues(alpha: 0),
+                    border: _showFocusHighlight
+                        ? Border.all(color: colorScheme.primary, width: 2)
+                        : null,
+                    borderRadius: selectionHighlightRadius(
+                      joinsPrevious: joinsPrevious,
+                      joinsNext: joinsNext,
+                    ),
                   ),
                 ),
               ),
-            ),
-            TweenAnimationBuilder<double>(
-              tween: Tween(end: isActive ? 1 : 0),
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              builder: (context, progress, child) => Transform.translate(
-                offset: Offset(shift * progress, 0),
-                child: child,
-              ),
-              child: AbsorbPointer(absorbing: isActive, child: child),
-            ),
-            PositionedDirectional(
-              start: 4,
-              top: 0,
-              bottom: 0,
-              child: Center(
-                child: AnimatedScale(
-                  scale: isActive ? 1 : 0,
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOutBack,
-                  child: _SelectionCheck(isSelected: isSelected),
+              TweenAnimationBuilder<double>(
+                tween: Tween(end: isActive ? 1 : 0),
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                builder: (context, progress, child) => Transform.translate(
+                  offset: Offset(shift * progress, 0),
+                  child: child,
+                ),
+                child: AbsorbPointer(
+                  absorbing: isActive,
+                  child: ExcludeFocus(excluding: isActive, child: child),
                 ),
               ),
-            ),
-          ],
+              PositionedDirectional(
+                start: 4,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: AnimatedScale(
+                    scale: isActive ? 1 : 0,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutBack,
+                    child: _SelectionCheck(isSelected: isSelected),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

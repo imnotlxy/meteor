@@ -130,7 +130,6 @@ class _ComposeBar extends StatelessWidget {
               if (onResumePendingEdit case final onResume?
                   when editingMessage == null) ...[
                 _PendingEditBanner(onPressed: onResume),
-                const SizedBox(height: 8),
               ],
               if (editingMessage != null) ...[
                 _ComposeModePreview(
@@ -244,7 +243,50 @@ class _ComposeFormattingToolbar extends StatelessWidget {
 
 enum _ComposeMode { reply, edit }
 
+@visibleForTesting
+Widget composeReplyPreviewForTesting({
+  required ChatMessage message,
+  required VoidCallback onCancel,
+}) => _ComposeModePreview(
+  message: message,
+  mode: _ComposeMode.reply,
+  chatFontScale: 1,
+  onCancel: onCancel,
+);
+
+@visibleForTesting
+Widget pendingEditBannerForTesting({required VoidCallback onPressed}) =>
+    _PendingEditBanner(onPressed: onPressed);
+
+@visibleForTesting
+Widget pendingVoiceControlsForTesting({
+  required Color color,
+  required VoidCallback onTogglePlayback,
+  required VoidCallback onClear,
+}) => _PendingVoiceRecordingControls(
+  state: const _PendingVoicePlaybackState(
+    isActive: false,
+    isPlaying: false,
+    isLoading: false,
+    hasError: false,
+    position: Duration.zero,
+    bufferedPosition: Duration.zero,
+    duration: Duration(seconds: 3),
+  ),
+  foreground: color,
+  subtleForeground: color,
+  buttonBackground: color,
+  buttonForeground: color,
+  clearButtonForeground: color,
+  onTogglePlayback: onTogglePlayback,
+  onSeek: (_) {},
+  onClear: onClear,
+);
+
 class _ComposeModePreview extends StatelessWidget {
+  static const double _cancelButtonWidth = 34;
+  static const double _cancelButtonEndInset = 6;
+
   final ChatMessage message;
   final _ComposeMode mode;
   final double chatFontScale;
@@ -280,63 +322,89 @@ class _ComposeModePreview extends StatelessWidget {
         color: colorScheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(18),
       ),
-      padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
-      child: Row(
+      child: Stack(
         children: [
-          Container(
-            width: 3,
-            height: 38,
-            decoration: BoxDecoration(
-              color: accentColor,
-              borderRadius: BorderRadius.circular(2),
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(
+              12,
+              10,
+              _cancelButtonEndInset + _cancelButtonWidth,
+              10,
             ),
-          ),
-          const SizedBox(width: 10),
-          Icon(icon, size: 18, color: accentColor),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
+            child: Row(
               children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: _scaledChatTextStyleOrNull(
-                    textTheme.labelMedium?.copyWith(
-                      color: accentColor,
-                      fontWeight: FontWeight.w700,
-                    ),
-                    chatFontScale,
+                Container(
+                  width: 3,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: accentColor,
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  message.previewText(context.l10n),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: _scaledChatTextStyleOrNull(
-                    textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                      height: 1.25,
-                    ),
-                    chatFontScale,
+                const SizedBox(width: 10),
+                Icon(icon, size: 18, color: accentColor),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: _scaledChatTextStyleOrNull(
+                          textTheme.labelMedium?.copyWith(
+                            color: accentColor,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          chatFontScale,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        message.previewText(context.l10n),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: _scaledChatTextStyleOrNull(
+                          textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                            height: 1.25,
+                          ),
+                          chatFontScale,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
-          IconButton(
-            onPressed: onCancel,
-            icon: const Icon(Icons.close_rounded),
-            iconSize: 18,
-            tooltip: tooltip,
-            visualDensity: VisualDensity.compact,
-            style: IconButton.styleFrom(
-              foregroundColor: colorScheme.onSurfaceVariant,
-              minimumSize: const Size(32, 32),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          // Over the text rather than beside it, which keeps the text as wide
+          // as it was; nothing in there reacts to a press.
+          PositionedDirectional(
+            top: 0,
+            bottom: 0,
+            end: 0,
+            child: MinTapTarget(
+              alignment: AlignmentDirectional.centerEnd,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(
+                  end: _cancelButtonEndInset,
+                ),
+                child: IconButton(
+                  onPressed: onCancel,
+                  icon: const Icon(Icons.close_rounded),
+                  iconSize: 18,
+                  tooltip: tooltip,
+                  visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    foregroundColor: colorScheme.onSurfaceVariant,
+                    minimumSize: const Size(32, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ),
             ),
           ),
         ],
@@ -358,45 +426,59 @@ class _PendingEditBanner extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final l10n = context.l10n;
 
-    return Material(
-      color: colorScheme.surfaceContainerHigh,
-      borderRadius: BorderRadius.circular(14),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onPressed,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          child: Row(
-            children: [
-              Icon(
-                Icons.edit_note_rounded,
-                size: 18,
-                color: colorScheme.tertiary,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(text: l10n.composePendingEdit),
-                      const TextSpan(text: ' · '),
-                      TextSpan(
-                        text: l10n.composeContinueEdit,
-                        style: TextStyle(
-                          color: colorScheme.tertiary,
-                          fontWeight: FontWeight.w600,
+    // The gap below the banner counts towards its touch area, so that the
+    // composer moves as little as it can.
+    return MinTapTarget(
+      alignment: Alignment.bottomCenter,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Material(
+          color: colorScheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(14),
+          clipBehavior: Clip.antiAlias,
+          child: Semantics(
+            button: true,
+            child: InkWell(
+              onTap: onPressed,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.edit_note_rounded,
+                      size: 18,
+                      color: colorScheme.tertiary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(text: l10n.composePendingEdit),
+                            const TextSpan(text: ' · '),
+                            TextSpan(
+                              text: l10n.composeContinueEdit,
+                              style: TextStyle(
+                                color: colorScheme.tertiary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
                         ),
                       ),
-                    ],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -895,7 +977,7 @@ class _PendingVoiceRecordingControls extends StatelessWidget {
     return SizedBox(
       height: 48,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(6, 5, 0, 5),
+        padding: const EdgeInsets.only(left: 1),
         child: Row(
           children: [
             Expanded(
@@ -909,15 +991,18 @@ class _PendingVoiceRecordingControls extends StatelessWidget {
                 onSeek: onSeek,
               ),
             ),
-            IconButton(
-              onPressed: onClear,
-              icon: const Icon(Icons.close_rounded),
-              tooltip: context.l10n.composeClearRecording,
-              visualDensity: VisualDensity.compact,
-              style: IconButton.styleFrom(
-                foregroundColor: clearButtonForeground,
-                minimumSize: const Size(36, 36),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            MinTapTarget(
+              alignment: AlignmentDirectional.centerEnd,
+              child: IconButton(
+                onPressed: onClear,
+                icon: const Icon(Icons.close_rounded),
+                tooltip: context.l10n.composeClearRecording,
+                visualDensity: VisualDensity.compact,
+                style: IconButton.styleFrom(
+                  foregroundColor: clearButtonForeground,
+                  minimumSize: const Size(36, 36),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
               ),
             ),
           ],
@@ -952,18 +1037,20 @@ class _PendingVoiceTimeline extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 180, maxWidth: 320),
       child: Row(
         children: [
-          _AudioPlayButton(
-            size: 38,
-            background: buttonBackground,
-            foreground: buttonForeground,
-            isPlaying: state.isPlaying,
-            isLoading: state.isLoading,
-            errorMessage: state.hasError
-                ? context.l10n.composeUnableToPlay
-                : null,
-            onToggle: onTogglePlayback,
+          MinTapTarget(
+            child: _AudioPlayButton(
+              size: 38,
+              background: buttonBackground,
+              foreground: buttonForeground,
+              isPlaying: state.isPlaying,
+              isLoading: state.isLoading,
+              errorMessage: state.hasError
+                  ? context.l10n.composeUnableToPlay
+                  : null,
+              onToggle: onTogglePlayback,
+            ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 5),
           Expanded(
             child: _PendingVoiceProgress(
               state: state,

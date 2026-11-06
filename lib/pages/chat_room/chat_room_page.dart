@@ -123,6 +123,7 @@ import 'package:meteor/widgets/report_message_dialog.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/video_thumbnail.dart';
 import 'package:meteor/widgets/viewport_visibility.dart';
+import 'package:meteor/widgets/min_tap_target.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 import 'package:meteor/widgets/playback_problem_view.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';

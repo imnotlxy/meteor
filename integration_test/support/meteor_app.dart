@@ -182,6 +182,14 @@ class MeteorApp {
     return finger;
   }
 
+  /// Touches the screen at [position], for what only counts as hit by where
+  /// exactly the finger lands.
+  Future<void> touchAt(Offset position) async {
+    final finger = TestPointer(++_lastFinger);
+    await _touch(finger.down(position));
+    await _touch(finger.up());
+  }
+
   /// Slides [finger] by [offset].
   Future<void> slide(TestPointer finger, Offset offset) =>
       _touch(finger.move(finger.location! + offset));

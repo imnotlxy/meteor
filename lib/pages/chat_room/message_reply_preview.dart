@@ -1,5 +1,17 @@
 part of 'chat_room_page.dart';
 
+@visibleForTesting
+Widget bubbleReplyPreviewForTesting({
+  required ChatMessage message,
+  required VoidCallback onTap,
+}) => _BubbleReplyPreview(
+  message: message,
+  details: null,
+  isMe: false,
+  chatFontScale: 1,
+  onTap: onTap,
+);
+
 class _BubbleReplyPreview extends StatelessWidget {
   final ChatMessage? message;
   final ChatReplyDetails? details;
@@ -39,6 +51,7 @@ class _BubbleReplyPreview extends StatelessWidget {
     final background = isMe
         ? colorScheme.onPrimary.withValues(alpha: 0.14)
         : colorScheme.primary.withValues(alpha: 0.08);
+    final borderRadius = BorderRadius.circular(10);
     final previewColor = isMe
         ? colorScheme.onPrimary.withValues(alpha: 0.82)
         : colorScheme.onSurfaceVariant;
@@ -46,17 +59,19 @@ class _BubbleReplyPreview extends StatelessWidget {
     return Semantics(
       button: true,
       label: l10n.messageJumpToReplied,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: background,
-              borderRadius: BorderRadius.circular(10),
+      child: Material(
+        color: background,
+        borderRadius: borderRadius,
+        child: InkWell(
+          borderRadius: borderRadius,
+          mouseCursor: SystemMouseCursors.click,
+          overlayColor: WidgetStateProperty.resolveWith(
+            (states) => foreground.withValues(
+              alpha: states.contains(WidgetState.hovered) ? 0.08 : 0.1,
             ),
+          ),
+          onTap: onTap,
+          child: Padding(
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
             child: Row(
               children: [

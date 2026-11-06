@@ -510,4 +510,31 @@ void main() {
       expect(replyPreviewBody(tester), 'older');
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
   });
+
+  testWidgets('Tab reaches the rows of the room in selection mode, and Space '
+      'adds to the selection', (tester) async {
+    await pumpRoom(tester);
+    await tester.longPress(find.textContaining('newest', findRichText: true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOne);
+
+    final page = tester.getRect(find.byType(ChatRoomPage));
+    bool isOnARow() {
+      final focused = FocusManager.instance.primaryFocus!.rect;
+      return focused.top > kToolbarHeight && focused.width > page.width / 2;
+    }
+
+    for (var i = 0; i < 12 && !isOnARow(); i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+
+    expect(find.text('2 selected'), findsOne);
+  });
 }

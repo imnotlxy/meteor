@@ -309,10 +309,11 @@ class _VoiceSlideOutcomeHint extends StatelessWidget {
 /// Records a voice message: a touch records while pressed, sliding away
 /// cancels on release and sliding up locks the recording. A mouse click,
 /// the keyboard and assistive technology go straight to the locked recording,
-/// since they have no press to slide.
+/// since they have no press to slide, and work the button like any other.
 ///
-/// It follows raw pointer events rather than taking part in the gesture
-/// arena, where any movement past the tap slop would lose the press.
+/// A touch follows raw pointer events instead, because in the gesture arena
+/// any movement past the tap slop would lose the press. It claims the arena
+/// at once, which keeps the button from seeing it as a tap as well.
 class _VoiceRecordButton extends StatefulWidget {
   final bool isHolding;
   final ValueNotifier<Offset> slide;
@@ -333,24 +334,25 @@ class _VoiceRecordButton extends StatefulWidget {
 }
 
 class _VoiceRecordButtonState extends State<_VoiceRecordButton> {
-  bool _showFocusHighlight = false;
+  static const _pressedDevices = {
+    PointerDeviceKind.touch,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.invertedStylus,
+    PointerDeviceKind.unknown,
+  };
+
+  final WidgetStatesController _buttonStates = WidgetStatesController();
 
   /// The touch that holds the recording.
   int? _holdingPointer;
   Offset _holdOrigin = Offset.zero;
   bool _hasLocked = false;
 
-  /// The mouse press that becomes a click if it ends on the button.
-  int? _clickingPointer;
-
-  late final Map<Type, Action<Intent>> _activationActions = {
-    ActivateIntent: CallbackAction<ActivateIntent>(
-      onInvoke: (_) => _activate(),
-    ),
-    ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
-      onInvoke: (_) => _activate(),
-    ),
-  };
+  @override
+  void dispose() {
+    _buttonStates.dispose();
+    super.dispose();
+  }
 
   void _activate() {
     if (widget.isHolding) {
@@ -366,21 +368,14 @@ class _VoiceRecordButtonState extends State<_VoiceRecordButton> {
   }
 
   void _onPointerDown(PointerDownEvent event) {
-    if (_holdingPointer != null || _clickingPointer != null) {
+    if (_holdingPointer != null || !_pressedDevices.contains(event.kind)) {
       return;
     }
-    switch (event.kind) {
-      case PointerDeviceKind.mouse:
-      case PointerDeviceKind.trackpad:
-        if (event.buttons == kPrimaryButton) {
-          _clickingPointer = event.pointer;
-        }
-      default:
-        _holdingPointer = event.pointer;
-        _holdOrigin = event.position;
-        _hasLocked = false;
-        _start(locked: false);
-    }
+    _holdingPointer = event.pointer;
+    _holdOrigin = event.position;
+    _hasLocked = false;
+    _buttonStates.update(WidgetState.pressed, true);
+    _start(locked: false);
   }
 
   /// How far [position] is from where the press began: toward the start of
@@ -409,18 +404,10 @@ class _VoiceRecordButtonState extends State<_VoiceRecordButton> {
   }
 
   void _onPointerUp(PointerUpEvent event) {
-    if (event.pointer == _clickingPointer) {
-      _clickingPointer = null;
-      final box = context.findRenderObject() as RenderBox?;
-      if (box != null && box.size.contains(box.globalToLocal(event.position))) {
-        _start(locked: true);
-      }
-      return;
-    }
     if (event.pointer != _holdingPointer) {
       return;
     }
-    _holdingPointer = null;
+    _endHold();
     if (_hasLocked) {
       return;
     }
@@ -435,21 +422,22 @@ class _VoiceRecordButtonState extends State<_VoiceRecordButton> {
   /// The system took the press away, for a call for instance. That is no
   /// decision of the user's, so nothing recorded goes away.
   void _onPointerCancel(PointerCancelEvent event) {
-    if (event.pointer == _clickingPointer) {
-      _clickingPointer = null;
+    if (event.pointer != _holdingPointer) {
+      return;
     }
-    if (event.pointer == _holdingPointer) {
-      _holdingPointer = null;
-      if (!_hasLocked) {
-        widget.onLock();
-      }
+    _endHold();
+    if (!_hasLocked) {
+      widget.onLock();
     }
   }
 
-  void _onShowFocusHighlight(bool showFocusHighlight) {
-    setState(() {
-      _showFocusHighlight = showFocusHighlight;
-    });
+  /// A lock swaps this button for the send button under the finger, so the
+  /// press may well end after it is gone.
+  void _endHold() {
+    _holdingPointer = null;
+    if (mounted) {
+      _buttonStates.update(WidgetState.pressed, false);
+    }
   }
 
   @override
@@ -462,33 +450,44 @@ class _VoiceRecordButtonState extends State<_VoiceRecordButton> {
       child: Semantics(
         button: true,
         enabled: true,
+        focusable: true,
         label: l10n.voiceRecordLabel,
         value: isHolding
             ? l10n.voiceRecordValueRecording
             : l10n.voiceRecordValueNotRecording,
         hint: l10n.voiceRecordHintStart,
         onTap: _activate,
-        child: FocusableActionDetector(
-          actions: _activationActions,
-          mouseCursor: SystemMouseCursors.click,
-          onShowFocusHighlight: _onShowFocusHighlight,
-          child: Tooltip(
-            message: l10n.voiceRecordTooltipStart,
-            // Long-press tooltips would steal the press-and-hold gesture.
-            triggerMode: TooltipTriggerMode.manual,
-            excludeFromSemantics: true,
-            child: Listener(
-              onPointerDown: _onPointerDown,
-              onPointerMove: _onPointerMove,
-              onPointerUp: _onPointerUp,
-              onPointerCancel: _onPointerCancel,
+        child: Tooltip(
+          message: l10n.voiceRecordTooltipStart,
+          // Long-press tooltips would steal the press-and-hold gesture.
+          triggerMode: TooltipTriggerMode.manual,
+          excludeFromSemantics: true,
+          child: Listener(
+            onPointerDown: _onPointerDown,
+            onPointerMove: _onPointerMove,
+            onPointerUp: _onPointerUp,
+            onPointerCancel: _onPointerCancel,
+            child: RawGestureDetector(
+              excludeFromSemantics: true,
+              gestures: {
+                EagerGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<
+                      EagerGestureRecognizer
+                    >(
+                      () => EagerGestureRecognizer(
+                        supportedDevices: _pressedDevices,
+                      ),
+                      (_) {},
+                    ),
+              },
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
                   _VoiceRecordButtonFace(
                     isHolding: isHolding,
                     slide: widget.slide,
-                    showFocusHighlight: _showFocusHighlight,
+                    states: _buttonStates,
+                    onPressed: _activate,
                   ),
                   if (isHolding)
                     PositionedDirectional(
@@ -513,12 +512,14 @@ class _VoiceRecordButtonState extends State<_VoiceRecordButton> {
 class _VoiceRecordButtonFace extends StatelessWidget {
   final bool isHolding;
   final ValueListenable<Offset> slide;
-  final bool showFocusHighlight;
+  final WidgetStatesController states;
+  final VoidCallback onPressed;
 
   const _VoiceRecordButtonFace({
     required this.isHolding,
     required this.slide,
-    required this.showFocusHighlight,
+    required this.states,
+    required this.onPressed,
   });
 
   @override
@@ -540,27 +541,25 @@ class _VoiceRecordButtonFace extends StatelessWidget {
           ),
           child: ExcludeSemantics(
             child: IconButton(
-              onPressed: null,
+              onPressed: onPressed,
+              statesController: states,
               icon: Icon(
                 willCancel
                     ? Icons.delete_outline_rounded
                     : Icons.mic_none_rounded,
               ),
               style: IconButton.styleFrom(
-                disabledBackgroundColor: willCancel
+                backgroundColor: willCancel
                     ? colorScheme.errorContainer
                     : isHolding
                     ? colorScheme.primary
                     : Colors.transparent,
-                disabledForegroundColor: willCancel
+                foregroundColor: willCancel
                     ? colorScheme.onErrorContainer
                     : isHolding
                     ? colorScheme.onPrimary
                     : colorScheme.onSurfaceVariant,
                 minimumSize: const Size(40, 40),
-                side: showFocusHighlight
-                    ? BorderSide(color: colorScheme.primary, width: 2)
-                    : null,
               ),
             ),
           ),

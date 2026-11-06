@@ -198,6 +198,19 @@ log = "warn"
     }
   }
 
+  /// Refuses every message sent for as long as [refuses] holds.
+  void refuseMessagesWhile(bool Function() refuses) {
+    _proxy.standIns[''] = (_, url) =>
+        refuses() && url.path.contains('/send/m.room.message/')
+        ? (
+            status: HttpStatus.forbidden,
+            json: {'errcode': 'M_FORBIDDEN', 'error': 'Refused'},
+            bytes: null,
+            location: null,
+          )
+        : null;
+  }
+
   /// Makes every login of the app answer with [additions] on top of what the
   /// server answers.
   void addToLoginResponses(Map<String, Object?> additions) =>

@@ -256,6 +256,107 @@ void main() {
       expect(calls, isEmpty);
     });
 
+    Set<WidgetState> buttonStates(WidgetTester tester) => tester
+        .widget<IconButton>(find.byType(IconButton))
+        .statesController!
+        .value;
+
+    testWidgets('is a real button that a mouse hovers over and presses', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildButton());
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(buttonCenter(tester));
+      await tester.pump();
+      expect(buttonStates(tester), contains(WidgetState.hovered));
+
+      await mouse.down(buttonCenter(tester));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(buttonStates(tester), contains(WidgetState.pressed));
+
+      await mouse.up();
+      await tester.pump();
+      expect(buttonStates(tester), isNot(contains(WidgetState.pressed)));
+      expect(calls, ['start locked']);
+    });
+
+    testWidgets('shows that a touch presses it, until it lets go', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildButton());
+
+      final finger = await tester.startGesture(buttonCenter(tester));
+      await tester.pump();
+      expect(buttonStates(tester), contains(WidgetState.pressed));
+
+      await finger.moveBy(const Offset(-30, 0));
+      await tester.pump();
+      expect(buttonStates(tester), contains(WidgetState.pressed));
+
+      await finger.up();
+      await tester.pump();
+      expect(buttonStates(tester), isNot(contains(WidgetState.pressed)));
+    });
+
+    testWidgets('a short touch is no click on top of the press', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildButton());
+
+      await tester.tapAt(buttonCenter(tester));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(calls, ['start held', 'finish']);
+    });
+
+    testWidgets('shows the keyboard focus like any other button', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildButton());
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+
+      expect(buttonStates(tester), contains(WidgetState.focused));
+    });
+
+    testWidgets('has a touch target of 48', (tester) async {
+      await tester.pumpWidget(buildButton());
+
+      final button = tester.getSize(find.byType(IconButton));
+      expect(button.width, greaterThanOrEqualTo(48));
+      expect(button.height, greaterThanOrEqualTo(48));
+    });
+
+    testWidgets('holds a recording from every corner of its touch target', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildButton());
+
+      final inner = tester.getRect(find.byType(IconButton)).deflate(1);
+      for (final corner in [
+        inner.topLeft,
+        inner.topRight,
+        inner.bottomLeft,
+        inner.bottomRight,
+      ]) {
+        calls.clear();
+
+        final finger = await tester.startGesture(
+          corner,
+          kind: PointerDeviceKind.touch,
+        );
+        await tester.pump();
+        await finger.up();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(calls, ['start held', 'finish'], reason: 'a press at $corner');
+      }
+    });
+
     testWidgets('shows what releasing will do', (tester) async {
       await tester.pumpWidget(buildButton(isHolding: true));
       expect(find.text('Slide up to lock'), findsOneWidget);

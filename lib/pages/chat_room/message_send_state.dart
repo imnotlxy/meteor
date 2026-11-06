@@ -62,17 +62,25 @@ class _SendStatusSlot extends StatelessWidget {
         ),
       ),
     };
-    return Padding(
-      padding: const EdgeInsetsDirectional.only(end: _gap),
-      child: SizedBox(
-        width: _width,
-        child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
-          transitionBuilder: (child, animation) => ScaleTransition(
-            scale: animation,
-            child: FadeTransition(opacity: animation, child: child),
+    // Only what can be pressed takes up the room of a touch target: a message
+    // on its way should not make its row jump for the moment it takes.
+    return MinTapTarget(
+      minSize: state == ChatMessageSendState.sending
+          ? Size.zero
+          : const Size.square(kMinInteractiveDimension),
+      alignment: AlignmentDirectional.centerEnd,
+      child: Padding(
+        padding: const EdgeInsetsDirectional.only(end: _gap),
+        child: SizedBox(
+          width: _width,
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            transitionBuilder: (child, animation) => ScaleTransition(
+              scale: animation,
+              child: FadeTransition(opacity: animation, child: child),
+            ),
+            child: indicator,
           ),
-          child: indicator,
         ),
       ),
     );
