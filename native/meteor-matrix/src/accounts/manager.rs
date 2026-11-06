@@ -1,0 +1,547 @@
+//! Which accounts are open, which one is in front, and how that changes.
+
+use super::{
+    Account, GlobalSettings, card_identity,
+    events::{AccountSwitching, AppEvent, EventSink},
+    layout::{self, AccountCard, AccountDir},
+    legacy_layout, removal,
+    stored_session::{StoredIdentity, waits_for_sign_in},
+};
+use futures_util::future::BoxFuture;
+use meteor_dto::{AccountId, AccountSummaryData, AccountsData, ErrorCode, HubError};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock, PoisonError, RwLock},
+};
+use tokio::sync::Mutex;
+
+/// Which accounts stay online while another one is in front.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncPolicy {
+    /// Every account that can start runs at once.
+    AllOnline,
+    /// Only the foreground account runs; the others hear of news through push
+    /// and catch up when they come to the front.
+    ForegroundOnly,
+}
+
+/// What brings an open [`Account`] to life, in the two steps Dart sits
+/// between: it hears of the account after the first, so it can show what is
+/// stored while the second connects.
+pub trait AccountRuntime: Send + Sync {
+    /// Restores the account from its files, which must not need the network.
+    /// [`ErrorCode::NeedsSignIn`] says that only a new login brings it back,
+    /// after marking the account so; any other failure may pass by itself. A
+    /// failure leaves the files as they are.
+    fn restore<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>>;
+
+    /// Starts the account's sync and background work, as its tasks.
+    fn run<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>>;
+}
+
+/// The open accounts. A std lock: it is only ever held to clone or swap an
+/// `Arc`, never across an `.await`, and synchronous FFI reads need it too.
+#[derive(Default)]
+struct Open {
+    accounts: HashMap<AccountId, Arc<Account>>,
+    foreground: Option<AccountId>,
+    /// Changes with every change of the foreground account, so that a switch
+    /// can tell that the user was looking at something else when asking.
+    generation: u64,
+}
+
+/// What a command runs on, fixed where it is issued: by the time it runs, the
+/// foreground may be another account, which it must not act on.
+pub struct Issued {
+    target: Target,
+    generation: u64,
+}
+
+enum Target {
+    Account(Arc<Account>),
+    NoAccount,
+    UnknownAccount,
+}
+
+impl Issued {
+    /// The account the command was issued for, as long as it has not ended.
+    pub fn account(&self) -> Result<&Arc<Account>, HubError> {
+        match &self.target {
+            Target::Account(account) => account.ensure_running().map(|()| account),
+            Target::NoAccount => Err(HubError::new(ErrorCode::SessionEnded, "Not logged in")),
+            Target::UnknownAccount => Err(HubError::new(ErrorCode::NotFound, "No such account")),
+        }
+    }
+}
+
+/// Holds every open account and owns the moves between them. See the
+/// [module documentation](super).
+pub struct AccountManager {
+    sink: Arc<dyn EventSink>,
+    runtime: Arc<dyn AccountRuntime>,
+    policy: SyncPolicy,
+    settings: Arc<GlobalSettings>,
+    /// Where every account's data lives, set once by Dart.
+    app_dir: OnceLock<PathBuf>,
+    open: RwLock<Open>,
+    /// Serializes what starts or ends accounts. Held across the await of a
+    /// restore, so a tokio lock, and never by anything an account's task
+    /// waits for.
+    moves: Mutex<()>,
+}
+
+impl AccountManager {
+    pub fn new(
+        sink: Arc<dyn EventSink>,
+        runtime: Arc<dyn AccountRuntime>,
+        policy: SyncPolicy,
+    ) -> Self {
+        Self {
+            sink,
+            runtime,
+            policy,
+            settings: Arc::default(),
+            app_dir: OnceLock::new(),
+            open: RwLock::default(),
+            moves: Mutex::new(()),
+        }
+    }
+
+    pub fn settings(&self) -> &GlobalSettings {
+        &self.settings
+    }
+
+    /// `None` until [`Self::configure`] was called.
+    pub fn app_dir(&self) -> Option<&Path> {
+        self.app_dir.get().map(PathBuf::as_path)
+    }
+
+    pub fn emit_app(&self, event: AppEvent) {
+        self.sink.emit_app(event);
+    }
+
+    /// Sets where the accounts live and starts them; the first call of a
+    /// process does. Later ones come from a Flutter hot restart: the accounts
+    /// kept running and only Dart lost what it knew, so they just tell it.
+    pub async fn configure(&self, app_dir: PathBuf) {
+        let _moves = self.moves.lock().await;
+        if self.app_dir.set(app_dir.clone()).is_err() {
+            self.report_state();
+            return;
+        }
+        match Self::finish_layout_migration(app_dir.clone()).await {
+            Ok(()) => self.start_accounts(app_dir).await,
+            Err(error) => {
+                eprintln!("meteor: {}", error.message);
+                self.emit_app(AppEvent::SessionRestored(false));
+            }
+        }
+    }
+
+    fn report_state(&self) {
+        let open = self.read_open();
+        let restored = open.foreground.is_some();
+        let accounts: Vec<Arc<Account>> = open.accounts.values().cloned().collect();
+        drop(open);
+        self.emit_app(AppEvent::SessionRestored(restored));
+        for account in accounts {
+            account.report_state();
+        }
+    }
+
+    /// Must succeed before anything restores, cleans up or logs in, see
+    /// [`legacy_layout`]. A login retries it, so one that failed for a
+    /// transient reason needs no restart.
+    pub async fn finish_layout_migration(app_dir: PathBuf) -> Result<(), HubError> {
+        tokio::task::spawn_blocking(move || legacy_layout::migrate(&app_dir))
+            .await
+            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?
+            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))
+    }
+
+    /// The caller holds [`Self::moves`].
+    async fn start_accounts(&self, app_dir: PathBuf) {
+        let settled_dir = app_dir.clone();
+        let settled = tokio::task::spawn_blocking(move || {
+            removal::settle_accounts(&settled_dir);
+            card_identity::record_identities(&settled_dir);
+            layout::main_account_dir(&settled_dir)
+        })
+        .await;
+        let main = match settled {
+            Ok(main) => main,
+            Err(error) => {
+                eprintln!("meteor: settling the accounts failed: {error}");
+                self.emit_app(AppEvent::SessionRestored(false));
+                return;
+            }
+        };
+        // A layout from before several accounts has none recorded yet.
+        if main.has_session()
+            && let Err(error) = layout::set_active_account(&app_dir, &main)
+        {
+            eprintln!("meteor: remembering the active account failed: {error}");
+        }
+        let restored = self.bring_to_front(&main).await;
+        let lost = matches!(&restored, Err(error) if error.code == ErrorCode::NeedsSignIn);
+        let continued = lost && self.continue_with_any_of(other_accounts(&main)).await;
+        if restored.is_err() && !continued {
+            self.emit_app(AppEvent::SessionRestored(false));
+        }
+        if self.policy == SyncPolicy::AllOnline {
+            self.start_in_background(&app_dir).await;
+        }
+    }
+
+    /// The account in front cannot be held up by these, and one failing says
+    /// nothing about the others.
+    async fn start_in_background(&self, app_dir: &Path) {
+        let accounts = layout::signed_in_account_dirs(app_dir);
+        for (dir, card) in accounts {
+            if waits_for_sign_in(&dir, &card) || self.is_open(&dir) {
+                continue;
+            }
+            match self.open_and_restore(&dir).await {
+                Ok(account) => {
+                    self.install(&account, false);
+                    if let Err(error) = self.run(&account).await {
+                        eprintln!("meteor: starting an account failed: {}", error.message);
+                    }
+                }
+                Err(error) => {
+                    eprintln!("meteor: restoring an account failed: {}", error.message);
+                }
+            }
+        }
+    }
+
+    /// Fixes what a command issued now runs on: the account it names, or the
+    /// one in front. Call synchronously where the command is issued.
+    pub fn issue(&self, named: Option<&AccountId>) -> Issued {
+        let open = self.read_open();
+        let target = match named {
+            Some(id) => open
+                .accounts
+                .get(id)
+                .map_or(Target::UnknownAccount, |account| {
+                    Target::Account(account.clone())
+                }),
+            None => open
+                .foreground
+                .as_ref()
+                .and_then(|id| open.accounts.get(id))
+                .map_or(Target::NoAccount, |account| {
+                    Target::Account(account.clone())
+                }),
+        };
+        Issued {
+            target,
+            generation: open.generation,
+        }
+    }
+
+    pub fn account(&self, id: &AccountId) -> Option<Arc<Account>> {
+        self.read_open().accounts.get(id).cloned()
+    }
+
+    pub fn foreground(&self) -> Option<Arc<Account>> {
+        let open = self.read_open();
+        open.accounts.get(open.foreground.as_ref()?).cloned()
+    }
+
+    /// Every open account, in no particular order.
+    pub fn accounts(&self) -> Vec<Arc<Account>> {
+        self.read_open().accounts.values().cloned().collect()
+    }
+
+    /// The signed-in accounts, as the account switcher shows them.
+    pub async fn list_accounts(&self) -> AccountsData {
+        let Some(app_dir) = self.app_dir().map(Path::to_path_buf) else {
+            return AccountsData::default();
+        };
+        let foreground = self.foreground().map(|account| account.dir().clone());
+        tokio::task::spawn_blocking(move || {
+            let accounts = layout::signed_in_account_dirs(&app_dir)
+                .into_iter()
+                .filter_map(|(dir, card)| account_summary(&dir, card, foreground.as_ref()))
+                .collect();
+            AccountsData { accounts }
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    /// Brings `account_id` to the front. Under [`SyncPolicy::ForegroundOnly`]
+    /// the account in front ends, with nothing of it removed: it is restored
+    /// just the same when switched back to. A switch to the account in front
+    /// does nothing. One that fails goes back to the account it left, or to
+    /// any other that can start.
+    pub async fn switch_account(&self, issued: &Issued, account_id: &str) -> Result<(), HubError> {
+        let _moves = self.moves.lock().await;
+        self.ensure_foreground_unchanged(issued)?;
+        let dir = self.signed_in_account(account_id)?.0;
+        let left = self.foreground();
+        if left.as_ref().is_some_and(|left| *left.dir() == dir) {
+            return Ok(());
+        }
+        // Before anything stops: failing here leaves the account in front.
+        self.remember_as_active(&dir)?;
+        let left = left.map(|left| left.dir().clone());
+        self.leave_foreground().await;
+        self.emit_switching(false);
+        let Err(error) = self.bring_to_front(&dir).await else {
+            return Ok(());
+        };
+        eprintln!("meteor: switching accounts failed: {}", error.message);
+        self.fall_back_from(&dir, left).await;
+        Err(error)
+    }
+
+    /// Removes `account_id`, an account waiting for a new login, with
+    /// everything stored of it: the user chose to give up on what its files
+    /// may still hold. An account that runs leaves by signing out instead.
+    pub async fn remove_account(&self, issued: &Issued, account_id: &str) -> Result<(), HubError> {
+        let _moves = self.moves.lock().await;
+        self.ensure_foreground_unchanged(issued)?;
+        let (dir, card) = self.signed_in_account(account_id)?;
+        if !waits_for_sign_in(&dir, &card) || self.is_open(&dir) {
+            return Err(HubError::invalid("Only an account that lost its session"));
+        }
+        tokio::task::spawn_blocking(move || removal::remove_account(&dir))
+            .await
+            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))
+    }
+
+    /// Ends every account, as quitting does: nothing is signed out, and the
+    /// next start finds them all again.
+    pub async fn shutdown(&self) {
+        let _moves = self.moves.lock().await;
+        for account in self.accounts() {
+            self.end(&account).await;
+        }
+    }
+
+    fn ensure_foreground_unchanged(&self, issued: &Issued) -> Result<(), HubError> {
+        if self.read_open().generation == issued.generation {
+            Ok(())
+        } else {
+            Err(HubError::new(
+                ErrorCode::SessionEnded,
+                "The session the command was issued in has ended",
+            ))
+        }
+    }
+
+    fn signed_in_account(&self, account_id: &str) -> Result<(AccountDir, AccountCard), HubError> {
+        self.app_dir()
+            .into_iter()
+            .flat_map(layout::signed_in_account_dirs)
+            .find(|(dir, _)| dir.id() == Some(account_id))
+            .ok_or_else(|| HubError::new(ErrorCode::NotFound, "No such account"))
+    }
+
+    fn remember_as_active(&self, dir: &AccountDir) -> Result<(), HubError> {
+        let Some(app_dir) = self.app_dir() else {
+            return Ok(());
+        };
+        layout::set_active_account(app_dir, dir).map_err(|error| {
+            HubError::new(
+                ErrorCode::Unknown,
+                format!("Failed to remember the active account: {error}"),
+            )
+        })
+    }
+
+    /// Nothing is in front afterwards. Under [`SyncPolicy::ForegroundOnly`]
+    /// the account that was has ended by then.
+    async fn leave_foreground(&self) {
+        let Some(left) = self.foreground() else {
+            return;
+        };
+        match self.policy {
+            SyncPolicy::AllOnline => self.set_foreground(None),
+            SyncPolicy::ForegroundOnly => self.end(&left).await,
+        }
+    }
+
+    fn emit_switching(&self, signed_out: bool) {
+        self.emit_app(AppEvent::AccountSwitching(AccountSwitching { signed_out }));
+    }
+
+    /// `failed` could not take over from `left`, the account that was in
+    /// front before it. Nothing is in front, and Dart heard that `left` left.
+    /// With nothing left behind the user is on the login page, and stays there.
+    async fn fall_back_from(&self, failed: &AccountDir, left: Option<AccountDir>) {
+        self.emit_switching(false);
+        let Some(left) = left else {
+            self.emit_app(AppEvent::SessionRestored(false));
+            return;
+        };
+        let mut accounts = other_accounts(failed);
+        accounts.retain(|account| *account != left);
+        accounts.insert(0, left);
+        if !self.continue_with_any_of(accounts).await {
+            self.emit_app(AppEvent::SessionRestored(false));
+        }
+    }
+
+    /// Brings the first of `accounts` that can start to the front. Nothing is
+    /// in front and Dart heard that the last account left. Returns whether
+    /// one started.
+    async fn continue_with_any_of(&self, accounts: Vec<AccountDir>) -> bool {
+        for account in accounts {
+            // Nothing here is left to stop for: the marker only tells the next
+            // launch which account to start, and any is better than none.
+            if let Err(error) = self.remember_as_active(&account) {
+                eprintln!("meteor: {}", error.message);
+            }
+            match self.bring_to_front(&account).await {
+                Ok(()) => return true,
+                Err(error) => {
+                    eprintln!("meteor: starting another account failed: {}", error.message);
+                    self.emit_switching(false);
+                }
+            }
+        }
+        false
+    }
+
+    /// Makes `dir` the foreground account, starting it unless it runs. A
+    /// success has told Dart through `session_restored(true)`. A failure
+    /// leaves nothing of it running and the telling to the caller, who may
+    /// have another account to go on with; Dart may have heard of it already,
+    /// if it failed while starting.
+    async fn bring_to_front(&self, dir: &AccountDir) -> Result<(), HubError> {
+        if let Some(account) = self.open_account_at(dir) {
+            self.set_foreground(Some(account.id().clone()));
+            self.emit_app(AppEvent::SessionRestored(true));
+            account.report_state();
+            return Ok(());
+        }
+        let account = self.open_and_restore(dir).await?;
+        // Installed before Dart hears of it, so the commands Dart sends in
+        // response are issued for this account rather than the one it
+        // replaces.
+        self.install(&account, true);
+        self.emit_app(AppEvent::SessionRestored(true));
+        self.run(&account).await
+    }
+
+    async fn open_and_restore(&self, dir: &AccountDir) -> Result<Arc<Account>, HubError> {
+        if !dir.is_signed_in() {
+            return Err(HubError::new(ErrorCode::NotFound, "No stored session"));
+        }
+        let account = Account::open(dir.clone(), self.settings.clone(), self.sink.clone())?;
+        if let Err(error) = self.runtime.restore(&account).await {
+            account.end().await;
+            return Err(error);
+        }
+        if let Err(error) = dir.set_needs_sign_in(false) {
+            eprintln!("meteor: updating the account for the account switcher failed: {error}");
+        }
+        Ok(account)
+    }
+
+    async fn run(&self, account: &Arc<Account>) -> Result<(), HubError> {
+        let ran = self.runtime.run(account).await;
+        if ran.is_err() {
+            // Kept on disk like any account that failed to load for a
+            // transient reason, but nothing of it may keep running behind the
+            // login page.
+            self.end(account).await;
+        }
+        ran
+    }
+
+    fn install(&self, account: &Arc<Account>, to_front: bool) {
+        let mut open = self.write_open();
+        open.accounts.insert(account.id().clone(), account.clone());
+        if to_front {
+            open.foreground = Some(account.id().clone());
+            open.generation += 1;
+        }
+    }
+
+    fn set_foreground(&self, foreground: Option<AccountId>) {
+        let mut open = self.write_open();
+        open.foreground = foreground;
+        open.generation += 1;
+    }
+
+    /// Takes the account out before ending it, so that commands issued from
+    /// here on find it gone rather than ending.
+    async fn end(&self, account: &Arc<Account>) {
+        {
+            let mut open = self.write_open();
+            open.accounts.remove(account.id());
+            if open.foreground.as_ref() == Some(account.id()) {
+                open.foreground = None;
+                open.generation += 1;
+            }
+        }
+        account.end().await;
+    }
+
+    fn open_account_at(&self, dir: &AccountDir) -> Option<Arc<Account>> {
+        self.account(&AccountId::new(dir.id()?))
+    }
+
+    fn is_open(&self, dir: &AccountDir) -> bool {
+        self.open_account_at(dir).is_some()
+    }
+
+    fn read_open(&self) -> std::sync::RwLockReadGuard<'_, Open> {
+        self.open.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write_open(&self) -> std::sync::RwLockWriteGuard<'_, Open> {
+        self.open.write().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The signed-in accounts other than `account` that can start, the one to go
+/// on with first.
+fn other_accounts(account: &AccountDir) -> Vec<AccountDir> {
+    let Some(app_dir) = account.app_dir() else {
+        return Vec::new();
+    };
+    let main = layout::main_account_dir(app_dir);
+    let mut accounts: Vec<AccountDir> = layout::signed_in_account_dirs(app_dir)
+        .into_iter()
+        .filter(|(dir, card)| dir != account && !waits_for_sign_in(dir, card))
+        .map(|(dir, _)| dir)
+        .collect();
+    accounts.sort_by_key(|dir| *dir != main);
+    accounts
+}
+
+fn account_summary(
+    dir: &AccountDir,
+    card: AccountCard,
+    foreground: Option<&AccountDir>,
+) -> Option<AccountSummaryData> {
+    let (user_id, homeserver_url) = StoredIdentity::read(dir)
+        .map(|identity| (identity.user_id, identity.homeserver_url))
+        .or_else(|| Some((card.user_id.clone()?, card.homeserver_url.clone()?)))?;
+    let needs_sign_in = waits_for_sign_in(dir, &card);
+    let avatar_file = dir.avatar_file();
+    let avatar_path = (card.avatar_url.is_some()
+        && card.avatar_file_url == card.avatar_url
+        && avatar_file.is_file())
+    .then(|| avatar_file.to_string_lossy().into_owned());
+    Some(AccountSummaryData {
+        id: dir.id()?.to_owned(),
+        user_id,
+        homeserver_url,
+        display_name: card.display_name,
+        avatar_url: card.avatar_url,
+        avatar_path,
+        is_active: foreground == Some(dir),
+        needs_sign_in,
+    })
+}
+
+#[cfg(test)]
+#[path = "manager_tests.rs"]
+mod tests;

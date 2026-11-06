@@ -3,7 +3,8 @@
 //! Each command is identified by a snake_case name, takes a camelCase JSON
 //! argument object (plus an optional raw byte payload for uploads) and resolves
 //! to a [`CommandOutput`] or a [`HubError`]. The Dart counterpart is
-//! `lib/services/native/hub.dart`; keep names and shapes in sync.
+//! `lib/services/native/hub.dart`; keep names and shapes in sync. What a
+//! command runs on was fixed where it was issued, see [`Call::account`].
 //!
 //! Every domain owns a file here with its argument structs and match arms; a
 //! domain hands back a [`Call`] it does not answer to, so the chain in
@@ -27,6 +28,8 @@ mod timeline;
 use super::runtime::CommandOutput;
 use futures_util::future::BoxFuture;
 use meteor_dto::{ErrorCode, HubError};
+use meteor_matrix::accounts::{Account, AccountManager, Issued};
+use std::sync::Arc;
 
 type CommandResult = Result<CommandOutput, HubError>;
 
@@ -39,6 +42,16 @@ pub(super) struct Call<'a> {
     pub(super) name: &'a str,
     pub(super) args: &'a str,
     pub(super) payload: Vec<u8>,
+    pub(super) manager: &'a AccountManager,
+    pub(super) issued: Issued,
+}
+
+impl Call<'_> {
+    /// The account the command was issued for, which is never another one by
+    /// the time it runs: this fails once that account has ended.
+    fn account(&self) -> Result<&Arc<Account>, HubError> {
+        self.issued.account()
+    }
 }
 
 /// The future of the domain that answers to the call, or the call back when
@@ -73,6 +86,7 @@ fn not_ported<'a>(name: &str) -> BoxFuture<'a, CommandResult> {
 #[cfg(test)]
 mod tests {
     use super::{Call, dispatch};
+    use crate::ffi::accounts::manager;
     use meteor_dto::ErrorCode;
 
     #[tokio::test]
@@ -81,6 +95,8 @@ mod tests {
             name: "login",
             args: "{}",
             payload: Vec::new(),
+            manager: manager(),
+            issued: manager().issue(None),
         };
         let code = dispatch(call).await.err().map(|error| error.code);
         assert_eq!(code, Some(ErrorCode::NotPorted));

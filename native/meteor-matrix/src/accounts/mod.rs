@@ -1,1 +1,25 @@
 //! The account manager and the per-account object.
+//!
+//! An [`AccountManager`] holds every open [`Account`] by [`meteor_dto::AccountId`],
+//! and which of them is in the foreground. What belongs to one account lives in
+//! its `Account` and goes with it, so two accounts share nothing mutable; what
+//! belongs to the device is in [`GlobalSettings`] and the [`layout`] of its
+//! files.
+
+mod account;
+mod card_identity;
+pub mod events;
+pub mod layout;
+pub mod legacy_layout;
+mod manager;
+mod removal;
+mod settings;
+pub mod snapshots;
+mod stored_session;
+mod tasks;
+
+pub use account::{Account, AccountOpenError};
+pub use events::{AccountEvent, AppEvent, EventSink};
+pub use manager::{AccountManager, AccountRuntime, Issued, SyncPolicy};
+pub use settings::GlobalSettings;
+pub use tasks::AccountTasks;

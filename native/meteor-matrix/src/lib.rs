@@ -11,4 +11,6 @@ pub mod rooms;
 pub mod runtime;
 pub mod search;
 pub mod send;
+#[cfg(test)]
+mod testing;
 pub mod timelines;

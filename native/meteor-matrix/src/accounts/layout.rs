@@ -5,6 +5,8 @@
 //!   accounts/<id>/            one directory per account, see AccountDir
 //!     meteor_session.json     the stored session (tokens, homeserver)
 //!     meteor_session.lock     held across every update of the stored session
+//!     .lock                   held by the process that has the account open,
+//!                             see AccountDir::lock
 //!     meteor_account.json     what the account switcher shows of the account
 //!                             while it is not running, see AccountCard
 //!     avatar                  the account's own avatar, last fetched while it
@@ -14,9 +16,11 @@
 //!     chat_backgrounds.removing/  chat backgrounds on their way out
 //!     meteor_discard          present while the directory is meant to go: its
 //!                             login has not finished, or it is being removed
-//!     data/                   the SDK stores: state (drafts included), crypto
-//!                             and event cache, and the search-index/
+//!     data/                   the crypto store and the search-index/, and
+//!                             until they are imported the old SDK stores
 //!     data.removing/          a store on its way out
+//!     native/                 meteor.sqlite3 and the media/ file cache
+//!     native.removing/        those on their way out
 //!     replaced-stores/<id>/   the `data/` of account <id> this account signed
 //!                             in again for, kept with the keys it may hold
 //!                             until the account is signed out
@@ -31,15 +35,16 @@
 //! An account directory is named by an opaque id chosen when its login
 //! starts, since the account is only known once the login succeeds. Every
 //! signed-in account keeps its directory; the app runs one of them at a time.
-//! `active_account` names the one a launch starts; which one runs right now
-//! only its session knows, see [`super::registry::Session::account_dir`].
+//! `active_account` names the one a launch starts; which ones run right now
+//! only the [`super::AccountManager`] knows.
 //!
 //! Two kinds of file lock guard these files. A process that needs both takes
 //! the layout lock first, and nothing waits for the layout lock while holding
-//! a session lock, so neither can deadlock the other.
+//! a session lock, so neither can deadlock the other. The third, `.lock`, is
+//! never waited for: a process either gets it or does not open the account.
 
 use std::{
-    fs::File,
+    fs::{File, TryLockError},
     io,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -47,104 +52,140 @@ use std::{
 
 const ACCOUNTS_DIR: &str = "accounts";
 const ACTIVE_ACCOUNT_FILE: &str = "active_account";
+const ACCOUNT_LOCK_FILE: &str = ".lock";
 const ACCOUNT_CARD_FILE: &str = "meteor_account.json";
 const AVATAR_FILE: &str = "avatar";
 const CHAT_BACKGROUNDS_DIR: &str = "chat_backgrounds";
 const DOOMED_CHAT_BACKGROUNDS_DIR: &str = "chat_backgrounds.removing";
 const DISCARD_MARKER_FILE: &str = "meteor_discard";
 const MEDIA_CACHE_DIR: &str = "media-cache";
-pub(in crate::client) const LAYOUT_LOCK_FILE: &str = "layout.lock";
-pub(in crate::client) const SESSION_FILE: &str = "meteor_session.json";
-pub(in crate::client) const SESSION_LOCK_FILE: &str = "meteor_session.lock";
-pub(in crate::client) const DATA_DIR: &str = "data";
-pub(in crate::client) const DOOMED_DATA_DIR: &str = "data.removing";
-pub(in crate::client) const REPLACED_STORES_DIR: &str = "replaced-stores";
+pub const LAYOUT_LOCK_FILE: &str = "layout.lock";
+pub const SESSION_FILE: &str = "meteor_session.json";
+pub const SESSION_LOCK_FILE: &str = "meteor_session.lock";
+pub const DATA_DIR: &str = "data";
+pub const DOOMED_DATA_DIR: &str = "data.removing";
+pub const NATIVE_DIR: &str = "native";
+pub const DOOMED_NATIVE_DIR: &str = "native.removing";
+pub const REPLACED_STORES_DIR: &str = "replaced-stores";
 const SEARCH_INDEX_DIR: &str = "search-index";
 
-/// The directory of one account: its stored session and its SDK stores.
+/// The directory of one account: its stored session and its stores.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::client) struct AccountDir(PathBuf);
+pub struct AccountDir(PathBuf);
+
+/// Why a process could not get an account's `.lock`.
+#[derive(Debug)]
+pub enum AccountLockError {
+    /// Someone has the account open, this process included.
+    Held,
+    Io(io::Error),
+}
 
 impl AccountDir {
-    pub(in crate::client) fn at(path: PathBuf) -> Self {
+    pub fn at(path: PathBuf) -> Self {
         Self(path)
     }
 
-    pub(in crate::client) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         &self.0
     }
 
     /// The opaque name of the account's directory, also what push data
     /// carries to find the account again.
-    pub(in crate::client) fn id(&self) -> Option<&str> {
+    pub fn id(&self) -> Option<&str> {
         self.0.file_name()?.to_str()
     }
 
-    pub(in crate::client) fn session_file(&self) -> PathBuf {
+    /// Fails rather than waits, and also for a second opening in this
+    /// process, as the lock belongs to the open file. Held until the file is
+    /// dropped; the kernel releases it however the holder dies. A notification
+    /// process does not take it: it runs alongside the app on purpose.
+    pub fn lock(&self) -> Result<File, AccountLockError> {
+        std::fs::create_dir_all(&self.0).map_err(AccountLockError::Io)?;
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.0.join(ACCOUNT_LOCK_FILE))
+            .map_err(AccountLockError::Io)?;
+        match lock.try_lock() {
+            Ok(()) => Ok(lock),
+            Err(TryLockError::WouldBlock) => Err(AccountLockError::Held),
+            Err(TryLockError::Error(error)) => Err(AccountLockError::Io(error)),
+        }
+    }
+
+    pub fn session_file(&self) -> PathBuf {
         self.0.join(SESSION_FILE)
     }
 
-    pub(in crate::client) fn session_lock_file(&self) -> PathBuf {
+    pub fn session_lock_file(&self) -> PathBuf {
         self.0.join(SESSION_LOCK_FILE)
     }
 
-    pub(in crate::client) fn store(&self) -> PathBuf {
+    pub fn store(&self) -> PathBuf {
         self.0.join(DATA_DIR)
+    }
+
+    /// Everything of the account that its client keeps besides the crypto
+    /// store. It never moves to another account, see [`Self::take_stores_of`].
+    pub fn native(&self) -> PathBuf {
+        self.0.join(NATIVE_DIR)
     }
 
     fn replaced_stores(&self) -> PathBuf {
         self.0.join(REPLACED_STORES_DIR)
     }
 
-    pub(in crate::client) fn search_index(&self) -> PathBuf {
+    pub fn search_index(&self) -> PathBuf {
         self.store().join(SEARCH_INDEX_DIR)
     }
 
-    pub(in crate::client) fn card_file(&self) -> PathBuf {
+    pub fn card_file(&self) -> PathBuf {
         self.0.join(ACCOUNT_CARD_FILE)
     }
 
-    pub(in crate::client) fn avatar_file(&self) -> PathBuf {
+    pub fn avatar_file(&self) -> PathBuf {
         self.0.join(AVATAR_FILE)
     }
 
-    pub(in crate::client) fn chat_backgrounds(&self) -> PathBuf {
+    pub fn chat_backgrounds(&self) -> PathBuf {
         self.0.join(CHAT_BACKGROUNDS_DIR)
     }
 
-    pub(in crate::client) fn doomed_chat_backgrounds(&self) -> PathBuf {
+    pub fn doomed_chat_backgrounds(&self) -> PathBuf {
         self.0.join(DOOMED_CHAT_BACKGROUNDS_DIR)
     }
 
     /// What was last recorded of the account, empty when nothing was.
-    pub(in crate::client) fn card(&self) -> AccountCard {
+    pub fn card(&self) -> AccountCard {
         std::fs::read_to_string(self.card_file())
             .ok()
             .and_then(|contents| serde_json::from_str(&contents).ok())
             .unwrap_or_default()
     }
 
-    pub(in crate::client) fn write_card(&self, card: &AccountCard) -> io::Result<()> {
+    pub fn write_card(&self, card: &AccountCard) -> io::Result<()> {
         let contents = serde_json::to_vec(card).map_err(io::Error::other)?;
         write_atomically(&self.card_file(), &contents)
     }
 
-    pub(in crate::client) fn has_session(&self) -> bool {
+    pub fn has_session(&self) -> bool {
         self.session_file().is_file()
     }
 
     /// Whether the directory is meant to go, which is all that allows a start
     /// to delete stores: a session file can also go missing by accident.
-    pub(in crate::client) fn is_marked_for_discard(&self) -> bool {
+    pub fn is_marked_for_discard(&self) -> bool {
         self.discard_marker().exists()
     }
 
-    pub(in crate::client) fn mark_for_discard(&self) -> io::Result<()> {
+    pub fn mark_for_discard(&self) -> io::Result<()> {
         std::fs::create_dir_all(&self.0)?;
         write_atomically(&self.discard_marker(), b"")
     }
 
-    pub(in crate::client) fn unmark_for_discard(&self) -> io::Result<()> {
+    pub fn unmark_for_discard(&self) -> io::Result<()> {
         match std::fs::remove_file(self.discard_marker()) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
@@ -153,7 +194,7 @@ impl AccountDir {
 
     /// Whether the account lost its session file without anyone ending it:
     /// what is left of it still says it was an account.
-    pub(in crate::client) fn lost_its_session(&self) -> bool {
+    pub fn lost_its_session(&self) -> bool {
         !self.has_session()
             && !self.is_marked_for_discard()
             && (self.holds_stores() || self.card().user_id.is_some())
@@ -161,12 +202,12 @@ impl AccountDir {
 
     /// Whether this is an account, as opposed to a directory on its way in or
     /// out.
-    pub(in crate::client) fn is_signed_in(&self) -> bool {
+    pub fn is_signed_in(&self) -> bool {
         !self.is_marked_for_discard() && (self.has_session() || self.lost_its_session())
     }
 
     fn holds_stores(&self) -> bool {
-        self.store().exists() || self.replaced_stores().exists()
+        self.store().exists() || self.native().exists() || self.replaced_stores().exists()
     }
 
     fn discard_marker(&self) -> PathBuf {
@@ -174,7 +215,23 @@ impl AccountDir {
     }
 
     /// Marks the account as one only a new login can bring back.
-    pub(in crate::client) fn set_needs_sign_in(&self, needs_sign_in: bool) -> io::Result<()> {
+    /// Blocks until no process is updating the stored session.
+    pub fn lock_session_file(&self) -> io::Result<File> {
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.session_lock_file())?;
+        loop {
+            match file.lock() {
+                Ok(()) => return Ok(file),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    pub fn set_needs_sign_in(&self, needs_sign_in: bool) -> io::Result<()> {
         let mut card = self.card();
         if card.needs_sign_in == needs_sign_in {
             return Ok(());
@@ -187,7 +244,7 @@ impl AccountDir {
     /// for, into this account, along with those it kept itself. Its own store
     /// moves last, so that `replaced` still has it when this fails. Call under
     /// [`take_layout`].
-    pub(in crate::client) fn take_stores_of(&self, replaced: &AccountDir) -> io::Result<()> {
+    pub fn take_stores_of(&self, replaced: &AccountDir) -> io::Result<()> {
         let kept = self.replaced_stores();
         std::fs::create_dir_all(&kept)?;
         match std::fs::read_dir(replaced.replaced_stores()) {
@@ -208,7 +265,7 @@ impl AccountDir {
 
     /// The app data directory of this account, `None` for a directory outside
     /// the layout, which is what tests pass.
-    pub(in crate::client) fn app_dir(&self) -> Option<&Path> {
+    pub fn app_dir(&self) -> Option<&Path> {
         let accounts = self.0.parent()?;
         let app_dir = accounts.parent()?;
         (accounts == accounts_dir(app_dir)).then_some(app_dir)
@@ -220,39 +277,39 @@ impl AccountDir {
 /// stores. Written by the running account whenever it learns any of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(in crate::client) struct AccountCard {
+pub struct AccountCard {
     /// Orders the accounts: seconds since the epoch at the login, moved past
     /// the accounts already there, see [`added_at_for_new_account`].
     #[serde(default)]
-    pub(in crate::client) added_at: u64,
+    pub added_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::client) display_name: Option<String>,
+    pub display_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::client) avatar_url: Option<String>,
+    pub avatar_url: Option<String>,
     /// The avatar URL the `avatar` file was fetched from, so an avatar
     /// changed elsewhere is not shown from the old file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::client) avatar_file_url: Option<String>,
+    pub avatar_file_url: Option<String>,
     /// The account's user ID and homeserver, for when its session file can't
     /// be read any more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::client) user_id: Option<String>,
+    pub user_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::client) homeserver_url: Option<String>,
+    pub homeserver_url: Option<String>,
     /// The account's session failed to start in a way that only a new login
     /// can fix. It is only a hint for the switcher and for choosing what to
     /// start: a restore that succeeds after all clears it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(in crate::client) needs_sign_in: bool,
+    pub needs_sign_in: bool,
 }
 
-pub(in crate::client) fn now_in_seconds() -> u64 {
+pub fn now_in_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
 }
 
-pub(in crate::client) fn write_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
+pub fn write_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
     let temporary = PathBuf::from(temporary);
@@ -267,17 +324,17 @@ fn rename_if_present(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-pub(in crate::client) fn accounts_dir(app_dir: &Path) -> PathBuf {
+pub fn accounts_dir(app_dir: &Path) -> PathBuf {
     app_dir.join(ACCOUNTS_DIR)
 }
 
-pub(in crate::client) fn media_cache_dir(app_dir: &Path) -> PathBuf {
+pub fn media_cache_dir(app_dir: &Path) -> PathBuf {
     app_dir.join(MEDIA_CACHE_DIR)
 }
 
 /// Every account directory, those with a stored session first, then by name
 /// so that the choice among several is stable.
-pub(in crate::client) fn account_dirs(app_dir: &Path) -> Vec<AccountDir> {
+pub fn account_dirs(app_dir: &Path) -> Vec<AccountDir> {
     let Ok(entries) = std::fs::read_dir(accounts_dir(app_dir)) else {
         return Vec::new();
     };
@@ -293,7 +350,7 @@ pub(in crate::client) fn account_dirs(app_dir: &Path) -> Vec<AccountDir> {
 /// The directory of the account a launch starts: the one last made active
 /// while it is still signed in, else the signed-in one added first, else a
 /// new one. An account that has to sign in again only counts without another.
-pub(in crate::client) fn main_account_dir(app_dir: &Path) -> AccountDir {
+pub fn main_account_dir(app_dir: &Path) -> AccountDir {
     let signed_in = signed_in_account_dirs(app_dir);
     let active = std::fs::read_to_string(app_dir.join(ACTIVE_ACCOUNT_FILE)).ok();
     let mut can_start = signed_in.iter().filter(|(_, card)| !card.needs_sign_in);
@@ -321,7 +378,7 @@ fn new_account_dir(app_dir: &Path) -> AccountDir {
 /// A directory for an account whose login is about to start. Marked for
 /// discarding until the login is complete, so that a crash leaves nothing
 /// behind, and it only joins [`signed_in_account_dirs`] then.
-pub(in crate::client) fn new_login_dir(app_dir: &Path) -> AccountDir {
+pub fn new_login_dir(app_dir: &Path) -> AccountDir {
     let dir = new_account_dir(app_dir);
     if let Err(error) = dir.mark_for_discard() {
         eprintln!("meteor: marking a new login's directory failed: {error}");
@@ -330,7 +387,7 @@ pub(in crate::client) fn new_login_dir(app_dir: &Path) -> AccountDir {
 }
 
 /// Makes `dir` the account [`main_account_dir`] picks from now on.
-pub(in crate::client) fn set_active_account(app_dir: &Path, dir: &AccountDir) -> io::Result<()> {
+pub fn set_active_account(app_dir: &Path, dir: &AccountDir) -> io::Result<()> {
     let Some(id) = dir.id() else {
         return Ok(());
     };
@@ -344,7 +401,7 @@ pub(in crate::client) fn set_active_account(app_dir: &Path, dir: &AccountDir) ->
 
 /// Every account, also one that lost its session, in the order they were
 /// added.
-pub(in crate::client) fn signed_in_account_dirs(app_dir: &Path) -> Vec<(AccountDir, AccountCard)> {
+pub fn signed_in_account_dirs(app_dir: &Path) -> Vec<(AccountDir, AccountCard)> {
     let mut accounts: Vec<(AccountDir, AccountCard)> = account_dirs(app_dir)
         .into_iter()
         .filter(AccountDir::is_signed_in)
@@ -362,7 +419,7 @@ pub(in crate::client) fn signed_in_account_dirs(app_dir: &Path) -> Vec<(AccountD
 /// other account: logins within a second, or after the clock went back, would
 /// otherwise order by their random directory names. Call under the switch lock
 /// that serializes logins.
-pub(in crate::client) fn added_at_for_new_account(app_dir: &Path, now: u64) -> u64 {
+pub fn added_at_for_new_account(app_dir: &Path, now: u64) -> u64 {
     signed_in_account_dirs(app_dir)
         .iter()
         .fold(now, |latest, (_, card)| {
@@ -375,10 +432,7 @@ pub(in crate::client) fn added_at_for_new_account(app_dir: &Path, now: u64) -> u
 /// not be shown as another's. A push naming none, from a pusher registered
 /// before pushes named accounts or a gateway that drops the name, can only be
 /// told apart while there is exactly one account signed in.
-pub(in crate::client) fn account_for_push(
-    app_dir: &Path,
-    account_id: Option<&str>,
-) -> Option<AccountDir> {
+pub fn account_for_push(app_dir: &Path, account_id: Option<&str>) -> Option<AccountDir> {
     let mut signed_in = account_dirs(app_dir)
         .into_iter()
         .filter(AccountDir::has_session);
@@ -393,7 +447,7 @@ pub(in crate::client) fn account_for_push(
 /// notification process opens the files of the directory it chose, so it holds
 /// this from choosing one until its client is closed. Blocks while a holder of
 /// [`take_layout`] works.
-pub(in crate::client) fn hold_layout(app_dir: &Path) -> io::Result<File> {
+pub fn hold_layout(app_dir: &Path) -> io::Result<File> {
     let lock = open_layout_lock(app_dir)?;
     lock.lock_shared()?;
     Ok(lock)
@@ -401,7 +455,7 @@ pub(in crate::client) fn hold_layout(app_dir: &Path) -> io::Result<File> {
 
 /// Waits for every holder of [`hold_layout`] and keeps new ones out until
 /// dropped, which also means nobody but this process holds a session lock.
-pub(in crate::client) fn take_layout(app_dir: &Path) -> io::Result<File> {
+pub fn take_layout(app_dir: &Path) -> io::Result<File> {
     let lock = open_layout_lock(app_dir)?;
     lock.lock()?;
     Ok(lock)
@@ -435,12 +489,13 @@ fn new_account_id() -> String {
 /// or the next login would reuse the directory and pushes for the signed-out
 /// account would find the new one. The discard marker goes last, as it is what
 /// gets an interrupted removal finished. Call under [`take_layout`], so that
-/// nobody can hold that lock.
-pub(in crate::client) fn remove_if_empty(dir: &AccountDir) {
+/// nobody can hold the session lock, and with the account closed.
+pub fn remove_if_empty(dir: &AccountDir) {
     if dir.has_session()
         || dir.lost_its_session()
         || dir.holds_stores()
         || dir.path().join(DOOMED_DATA_DIR).exists()
+        || dir.path().join(DOOMED_NATIVE_DIR).exists()
     {
         return;
     }
@@ -448,6 +503,7 @@ pub(in crate::client) fn remove_if_empty(dir: &AccountDir) {
         dir.card_file(),
         dir.avatar_file(),
         dir.session_lock_file(),
+        dir.path().join(ACCOUNT_LOCK_FILE),
         dir.discard_marker(),
     ] {
         if let Err(error) = std::fs::remove_file(&file)
@@ -473,11 +529,11 @@ pub(in crate::client) fn remove_if_empty(dir: &AccountDir) {
 #[cfg(test)]
 mod tests {
     use super::{
-        AccountCard, AccountDir, SESSION_FILE, SESSION_LOCK_FILE, account_dirs, account_for_push,
-        added_at_for_new_account, main_account_dir, remove_if_empty, set_active_account,
-        signed_in_account_dirs,
+        ACCOUNT_LOCK_FILE, AccountCard, AccountDir, AccountLockError, SESSION_FILE,
+        SESSION_LOCK_FILE, account_dirs, account_for_push, added_at_for_new_account,
+        main_account_dir, remove_if_empty, set_active_account, signed_in_account_dirs,
     };
-    use crate::client::testing::scratch_dir;
+    use crate::testing::scratch_dir;
     use std::path::Path;
 
     fn signed_in(dir: &Path) {
@@ -691,6 +747,43 @@ mod tests {
         added_at(&earlier, 10);
 
         assert_eq!(added_at_for_new_account(&app, 20), 20);
+    }
+
+    #[test]
+    fn an_account_cannot_be_locked_twice_until_the_holder_lets_go() {
+        let app = scratch_dir("account-lock");
+        let account = AccountDir::at(app.join("accounts").join("a"));
+
+        let held = account.lock();
+        assert!(held.is_ok(), "{held:?}");
+        assert!(matches!(account.lock(), Err(AccountLockError::Held)));
+
+        drop(held);
+        assert!(account.lock().is_ok());
+    }
+
+    #[test]
+    fn the_account_lock_leaves_with_the_account() {
+        let app = scratch_dir("account-lock-removed");
+        let account = AccountDir::at(app.join("accounts").join("a"));
+        assert!(account.lock().is_ok());
+        assert!(account.path().join(ACCOUNT_LOCK_FILE).exists());
+
+        remove_if_empty(&account);
+
+        assert!(!account.path().exists());
+    }
+
+    #[test]
+    fn the_client_store_of_an_account_keeps_its_directory() {
+        let app = scratch_dir("native-store");
+        let account = AccountDir::at(app.join("accounts").join("a"));
+        assert!(std::fs::create_dir_all(account.native()).is_ok());
+
+        remove_if_empty(&account);
+
+        assert!(account.native().exists());
+        assert!(account.lost_its_session());
     }
 
     #[test]

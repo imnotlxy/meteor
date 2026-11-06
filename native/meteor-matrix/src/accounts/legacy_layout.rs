@@ -42,7 +42,7 @@ const OLD_MEDIA_CACHE_DIR: &str = "media-cache";
 const RECORD_FILE: &str = "layout-migration.json";
 
 #[derive(Debug)]
-pub(in crate::client) enum MigrationError {
+pub enum MigrationError {
     Io(io::Error),
     /// The files found can't be shown to be one account's, so none of them
     /// may be used. Sorting them out takes a person.
@@ -115,10 +115,7 @@ impl Paths {
 /// names none: pushers only name accounts of the new layout. While a
 /// migration is incomplete or conflicts, no account is safe to open. Call
 /// under [`layout::hold_layout`].
-pub(in crate::client) fn account_for_push(
-    app_dir: &Path,
-    account_id: Option<&str>,
-) -> Option<AccountDir> {
+pub fn account_for_push(app_dir: &Path, account_id: Option<&str>) -> Option<AccountDir> {
     let paths = Paths::of(app_dir);
     if paths.record.exists() {
         return None;
@@ -135,7 +132,7 @@ pub(in crate::client) fn account_for_push(
 /// touch the account directories until this has succeeded. Waits for
 /// notification processes that hold the layout, but only while there is
 /// something to migrate.
-pub(in crate::client) fn migrate(app_dir: &Path) -> Result<(), MigrationError> {
+pub fn migrate(app_dir: &Path) -> Result<(), MigrationError> {
     let paths = Paths::of(app_dir);
     let doomed_store = app_dir.join(DOOMED_DATA_DIR);
     if !paths.record.exists()
@@ -268,11 +265,11 @@ fn move_media_cache(from: &Path, to: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{MIGRATED_ACCOUNT_ID, MigrationError, RECORD_FILE, account_for_push, migrate};
-    use crate::client::session::layout::{
+    use crate::accounts::layout::{
         AccountDir, DATA_DIR, LAYOUT_LOCK_FILE, SESSION_FILE, SESSION_LOCK_FILE, account_dirs,
         hold_layout, main_account_dir, media_cache_dir,
     };
-    use crate::client::testing::scratch_dir;
+    use crate::testing::scratch_dir;
     use std::fs::{File, TryLockError};
     use std::path::Path;
 

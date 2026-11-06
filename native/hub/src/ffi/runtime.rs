@@ -3,7 +3,8 @@
 //!
 //! Wire format of every message posted to Dart (a Dart `List`):
 //! - Command result: `[0, requestId, ok, error?, json?, bytes?, errorCode?]`
-//! - Event:          `[1, name, json]`
+//! - Event:          `[1, name, json, accountId?]`, without an account for an
+//!   event of the whole app
 //!
 //! Mirrored in `lib/services/native/meteor_native.dart`.
 
@@ -11,7 +12,7 @@ use allo_isolate::{
     IntoDart, Isolate, ZeroCopyBuffer, ffi::DartCObject, ffi::DartPostCObjectFnType,
     store_dart_post_cobject,
 };
-use meteor_dto::{ErrorCode, HubError};
+use meteor_dto::{AccountId, ErrorCode, HubError};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::runtime::{Builder, Handle};
@@ -60,7 +61,8 @@ impl CommandOutput {
 
 /// Registers the Dart port and starts the tokio runtime on first use. Safe to
 /// call again after a Flutter hot restart: the port is replaced and the
-/// already-running runtime (with all client state) is kept.
+/// already-running runtime (with all client state) is kept. Never waits for
+/// that runtime, as this runs on Dart's thread while the hub thread may be busy.
 ///
 /// Returns the generation of this registration. Commands still running from a
 /// previous isolate post results to the new port, so Dart mixes the
@@ -111,19 +113,14 @@ fn ensure_runtime() {
 
 /// Starts a current-thread runtime on its own hub thread, running until the
 /// process ends.
-pub(super) fn start_hub_runtime() -> Option<Handle> {
-    let (handle_tx, handle_rx) = std::sync::mpsc::channel();
+fn start_hub_runtime() -> Option<Handle> {
+    let runtime = Builder::new_current_thread().enable_all().build().ok()?;
+    let handle = runtime.handle().clone();
     std::thread::Builder::new()
         .name("meteor-hub".to_owned())
-        .spawn(move || {
-            let Ok(rt) = Builder::new_current_thread().enable_all().build() else {
-                return;
-            };
-            let _ = handle_tx.send(rt.handle().clone());
-            rt.block_on(std::future::pending::<()>());
-        })
-        .ok();
-    handle_rx.recv().ok()
+        .spawn(move || runtime.block_on(std::future::pending::<()>()))
+        .ok()?;
+    Some(handle)
 }
 
 /// Handle of the hub runtime, if it has been started by `meteor_init`.
@@ -179,25 +176,27 @@ pub(super) fn post_command_result(request_id: u64, result: Result<CommandOutput,
 
 /// Every event posted so far, for tests to see what Dart would be told.
 #[cfg(test)]
-static POSTED_EVENTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+static POSTED_EVENTS: Mutex<Vec<(String, String, Option<String>)>> = Mutex::new(Vec::new());
 
-/// The payloads of the `name` events posted so far.
+/// The accounts and payloads of the `name` events posted so far.
 #[cfg(test)]
-pub(crate) fn posted_events_for_tests(name: &str) -> Vec<serde_json::Value> {
+pub(crate) fn posted_events_for_tests(name: &str) -> Vec<(Option<String>, serde_json::Value)> {
     lock_ignoring_poison(&POSTED_EVENTS)
         .iter()
-        .filter(|(posted, _)| posted == name)
-        .filter_map(|(_, json)| serde_json::from_str(json).ok())
+        .filter(|(posted, _, _)| posted == name)
+        .filter_map(|(_, json, account)| Some((account.clone(), serde_json::from_str(json).ok()?)))
         .collect()
 }
 
-pub(super) fn post_event(name: &str, json: String) {
+pub(super) fn post_event(name: &str, json: String, account: Option<&AccountId>) {
+    let account = account.map(|account| account.as_str().to_owned());
     #[cfg(test)]
-    lock_ignoring_poison(&POSTED_EVENTS).push((name.to_owned(), json.clone()));
+    lock_ignoring_poison(&POSTED_EVENTS).push((name.to_owned(), json.clone(), account.clone()));
     post(vec![
         TAG_EVENT.into_dart(),
         name.into_dart(),
         json.into_dart(),
+        account.into_dart(),
     ]);
 }
 
@@ -217,8 +216,83 @@ fn lock_ignoring_poison<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use allo_isolate::ffi::{DartCObjectType, DartPort};
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, AtomicI64};
+
+    static LAST_PORT_POSTED_TO: AtomicI64 = AtomicI64::new(0);
+    static LAST_ACCOUNT_FIELD: Mutex<Option<Option<String>>> = Mutex::new(None);
+
+    unsafe extern "C" fn record_port(port: DartPort, message: *mut DartCObject) -> bool {
+        LAST_PORT_POSTED_TO.store(port, Ordering::SeqCst);
+        *lock_ignoring_poison(&LAST_ACCOUNT_FIELD) = unsafe { account_field(message) };
+        true
+    }
+
+    /// The fourth field of a message: `None` if it has none, `Some(None)` if
+    /// that field is null.
+    unsafe fn account_field(message: *mut DartCObject) -> Option<Option<String>> {
+        let fields = unsafe { (*message).value.as_array };
+        if fields.length < 4 {
+            return None;
+        }
+        let field = unsafe { &**fields.values.add(3) };
+        Some(match field.ty {
+            DartCObjectType::DartString => {
+                let text = unsafe { std::ffi::CStr::from_ptr(field.value.as_string) };
+                Some(text.to_string_lossy().into_owned())
+            }
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn an_event_carries_its_account_as_the_fourth_field_on_the_wire() {
+        unsafe { initialize(record_port, 1) };
+
+        post_event("sync_state", "{}".to_owned(), Some(&AccountId::new("k3j9")));
+        assert_eq!(
+            *lock_ignoring_poison(&LAST_ACCOUNT_FIELD),
+            Some(Some("k3j9".to_owned()))
+        );
+
+        post_event("session_restored", "true".to_owned(), None);
+        assert_eq!(*lock_ignoring_poison(&LAST_ACCOUNT_FIELD), Some(None));
+    }
+
+    #[test]
+    fn a_hot_restart_registers_its_port_while_the_hub_thread_is_busy() {
+        let first = unsafe { initialize(record_port, 1) };
+        let (entered, hub_is_busy) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        spawn_command(1, async move {
+            let _ = entered.send(());
+            let _ = released.recv();
+        });
+        assert!(hub_is_busy.recv().is_ok());
+
+        let second = unsafe { initialize(record_port, 2) };
+
+        assert!(second > first);
+        post_event("session_restored", "true".to_owned(), None);
+        assert_eq!(LAST_PORT_POSTED_TO.load(Ordering::SeqCst), 2);
+        assert!(release.send(()).is_ok());
+    }
+
+    #[test]
+    fn a_hot_restart_keeps_the_runtime_and_what_runs_on_it() {
+        unsafe { initialize(record_port, 1) };
+        let (finish, finished) = tokio::sync::oneshot::channel::<()>();
+        let (outcome, command_outcome) = std::sync::mpsc::channel();
+        spawn_command(1, async move {
+            let _ = outcome.send(finished.await.is_ok());
+        });
+
+        unsafe { initialize(record_port, 2) };
+
+        assert!(finish.send(()).is_ok());
+        assert_eq!(command_outcome.recv().ok(), Some(true));
+    }
 
     #[test]
     fn each_port_registration_gets_a_new_generation() {

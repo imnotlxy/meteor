@@ -18,3 +18,13 @@ meteor-store = { path = "../meteor-store" }
 meteor-sync = { path = "../meteor-sync" }
 meteor-timeline = { path = "../meteor-timeline" }
 ruma = { workspace = true }
+futures-util = "0.3.34"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.11.1"
+tokio = { version = "1.53.1", features = ["rt", "macros", "sync"] }
+tokio-util = { version = "0.7.19", features = ["rt"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.53.1", features = ["test-util"] }
