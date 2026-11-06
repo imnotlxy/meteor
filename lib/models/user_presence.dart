@@ -6,7 +6,7 @@ import 'package:meteor/models/json.dart';
 enum PresenceState { online, unavailable, offline, unknown }
 
 /// Presence of one Matrix user, decoded from `UserPresenceData` in
-/// `native/hub/src/dto/presence.rs`.
+/// `native/meteor-dto/src/presence.rs`.
 class UserPresence {
   final String userId;
   final PresenceState state;

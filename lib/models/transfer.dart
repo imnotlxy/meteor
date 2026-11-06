@@ -1,7 +1,7 @@
 import 'package:meteor/models/json.dart';
 
 /// An attachment upload or download, decoded from `TransferData` in
-/// `native/hub/src/dto/transfers.rs`.
+/// `native/meteor-dto/src/transfers.rs`.
 class Transfer {
   final String id;
   final TransferDirection direction;

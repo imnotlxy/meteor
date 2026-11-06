@@ -2034,7 +2034,7 @@ class TimelineChanged {
   const TimelineChanged({required this.timelineKey, required this.revision});
 }
 
-/// Mirrors `RoomKeyDownloadStatus` in `native/hub/src/dto/verification.rs`.
+/// Mirrors `RoomKeyDownloadStatus` in `native/meteor-dto/src/verification.rs`.
 enum RoomKeyDownloadStatus {
   complete,
 

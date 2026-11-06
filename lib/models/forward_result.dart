@@ -30,7 +30,7 @@ class ForwardTargetResult {
   }
 }
 
-/// Decodes `ForwardMessagesResultData` from `native/hub/src/dto/messages.rs`.
+/// Decodes `ForwardMessagesResultData` from `native/meteor-dto/src/messages.rs`.
 class ForwardMessagesResult {
   final List<ForwardTargetResult> targets;
   final List<String> skippedEventIds;

@@ -97,7 +97,7 @@ class RoomPowerLevelSettings {
       thresholds.firstWhere((threshold) => threshold.action == action).level;
 
   /// Decodes `RoomPowerLevelSettingsData` from
-  /// `native/hub/src/dto/power_levels.rs`.
+  /// `native/meteor-dto/src/power_levels.rs`.
   factory RoomPowerLevelSettings.fromJson(JsonMap json) {
     return RoomPowerLevelSettings(
       thresholds: json.list('thresholds', PowerLevelThreshold.fromJson),

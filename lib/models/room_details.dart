@@ -79,7 +79,7 @@ class RoomDetails {
     );
   }
 
-  /// Decodes `RoomDetailsData` from `native/hub/src/dto/rooms.rs`.
+  /// Decodes `RoomDetailsData` from `native/meteor-dto/src/rooms.rs`.
   factory RoomDetails.fromJson(JsonMap json) {
     return RoomDetails(
       id: json.string('id'),
@@ -130,7 +130,7 @@ class RoomProfilePermissions {
 
   bool get canEditAny => canEditName || canEditTopic || canEditAvatar;
 
-  /// Decodes `RoomProfilePermissionsData` from `native/hub/src/dto/rooms.rs`.
+  /// Decodes `RoomProfilePermissionsData` from `native/meteor-dto/src/rooms.rs`.
   factory RoomProfilePermissions.fromJson(JsonMap json) {
     return RoomProfilePermissions(
       canEditName: json.boolean('canEditName'),
@@ -150,7 +150,7 @@ class RoomUpgradeOffer {
     required this.targetVersion,
   });
 
-  /// Decodes `RoomUpgradeOfferData` from `native/hub/src/dto/rooms.rs`.
+  /// Decodes `RoomUpgradeOfferData` from `native/meteor-dto/src/rooms.rs`.
   factory RoomUpgradeOffer.fromJson(JsonMap json) => RoomUpgradeOffer(
     currentVersion: json.string('currentVersion'),
     targetVersion: json.string('targetVersion'),

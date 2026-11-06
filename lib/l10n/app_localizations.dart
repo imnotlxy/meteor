@@ -2793,6 +2793,12 @@ abstract class AppLocalizations {
   /// **'Switching account'**
   String get accountsSwitching;
 
+  /// No description provided for @startupFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Meteor could not start'**
+  String get startupFailed;
+
   /// No description provided for @accountsSwitchFailed.
   ///
   /// In en, this message translates to:

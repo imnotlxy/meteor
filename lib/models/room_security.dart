@@ -58,7 +58,7 @@ class RoomSecuritySettings {
   List<String> get addresses =>
       {?canonicalAlias, ...?localAliases, ...altAliases}.toList();
 
-  /// Decodes `RoomSecuritySettingsData` from `native/hub/src/dto/security.rs`.
+  /// Decodes `RoomSecuritySettingsData` from `native/meteor-dto/src/security.rs`.
   factory RoomSecuritySettings.fromJson(JsonMap json) {
     return RoomSecuritySettings(
       joinRule: enumFromJson(RoomJoinRule.values, json.string('joinRule')),
@@ -128,7 +128,7 @@ class RoomSecurityPermissions {
       canChangeMainAddress;
 
   /// Decodes `RoomSecurityPermissionsData` from
-  /// `native/hub/src/dto/security.rs`.
+  /// `native/meteor-dto/src/security.rs`.
   factory RoomSecurityPermissions.fromJson(JsonMap json) {
     return RoomSecurityPermissions(
       canChangeJoinRule: json.boolean('canChangeJoinRule'),
@@ -156,7 +156,7 @@ class AddedRoomAlias {
     this.mainAddressError,
   });
 
-  /// Decodes `AddedRoomAliasData` from `native/hub/src/dto/security.rs`.
+  /// Decodes `AddedRoomAliasData` from `native/meteor-dto/src/security.rs`.
   factory AddedRoomAlias.fromJson(JsonMap json) {
     final mainAddressError = json.stringOrNull('mainAddressError');
     return AddedRoomAlias(

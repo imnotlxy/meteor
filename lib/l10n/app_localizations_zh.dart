@@ -1737,6 +1737,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get accountsSwitching => 'Switching account';
 
   @override
+  String get startupFailed => 'Meteor could not start';
+
+  @override
   String get accountsSwitchFailed => 'Could not switch account';
 
   @override
@@ -7569,6 +7572,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get accountsSwitching => '正在切换账号';
+
+  @override
+  String get startupFailed => 'Meteor 无法启动';
 
   @override
   String get accountsSwitchFailed => '无法切换账号';

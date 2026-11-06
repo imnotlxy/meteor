@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart'
     show bindVoicePlaybackSettings;
@@ -87,7 +88,7 @@ Future<AppFonts> _resolveFonts(String fontLanguage) async {
   return resolveLinuxFonts(fontLanguage);
 }
 
-enum AppAuthState { checking, authenticated, unauthenticated }
+enum AppAuthState { checking, authenticated, unauthenticated, unavailable }
 
 class MainApp extends StatefulWidget {
   const MainApp({
@@ -139,6 +140,7 @@ class _MainAppState extends State<MainApp> {
   );
   bool _isVerificationDialogOpen = false;
   AppAuthState _authState = AppAuthState.checking;
+  HubException? _startupFailure;
 
   /// Counts the sessions shown, so that the next account's room list starts
   /// from scratch even when no frame showed the startup page in between.
@@ -219,13 +221,24 @@ class _MainAppState extends State<MainApp> {
     _verificationStatusSubscription = HubEvents.verificationStatus.listen(
       _handleVerificationStatus,
     );
-    unawaited(
-      Hub.configureStorage(
+    unawaited(_configureStorage());
+  }
+
+  /// A failure here is the end of startup: no `session_restored` follows it.
+  Future<void> _configureStorage() async {
+    try {
+      await Hub.configureStorage(
         widget.dataDir,
         hideUnknownEvents: _hideUnknownEvents,
         sendReadReceipts: _sendReadReceipts,
-      ),
-    );
+      );
+    } on HubException catch (error) {
+      if (!mounted || _authState != AppAuthState.checking) {
+        return;
+      }
+      _startupFailure = error;
+      _showRootScreen(AppAuthState.unavailable);
+    }
   }
 
   @override
@@ -479,6 +492,7 @@ class _MainAppState extends State<MainApp> {
               sessionCount: _sessionCount,
               isSwitchingAccount: _isSwitchingAccount,
               pendingNotificationTarget: _pendingNotificationTarget,
+              startupFailure: _startupFailure,
             ),
             theme: _buildAppTheme(
               colorSchemeSeed: colorSchemeSeed,
@@ -526,11 +540,13 @@ class _AppRoot extends StatelessWidget {
     required this.sessionCount,
     required this.isSwitchingAccount,
     required this.pendingNotificationTarget,
+    required this.startupFailure,
   });
 
   final AppAuthState authState;
   final int sessionCount;
   final bool isSwitchingAccount;
+  final HubException? startupFailure;
   final ValueNotifier<NotificationTarget?> pendingNotificationTarget;
 
   @override
@@ -544,7 +560,31 @@ class _AppRoot extends StatelessWidget {
         pendingNotificationTarget: pendingNotificationTarget,
       ),
       AppAuthState.unauthenticated => const LoginPage(),
+      AppAuthState.unavailable => _StartupFailedPage(error: startupFailure!),
     };
+  }
+}
+
+/// What is left to show when the app could not open its storage.
+class _StartupFailedPage extends StatelessWidget {
+  const _StartupFailedPage({required this.error});
+
+  final HubException error;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            hubErrorMessage(l10n, l10n.startupFailed, error),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ),
+    );
   }
 }
 

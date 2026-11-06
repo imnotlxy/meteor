@@ -10,15 +10,13 @@
 //!   registered by `meteor_init`.
 
 mod commands;
+#[allow(dead_code, reason = "the account runtime is what emits these")]
 pub mod events;
 pub(crate) mod runtime;
-#[cfg(test)]
-mod stack_tests;
 
-use crate::client::timeline::snapshot::{self as timeline_snapshot, TimelineSnapshot};
 use allo_isolate::ffi::DartPostCObjectFnType;
-use std::ffi::{CStr, CString, c_char};
-use std::sync::Arc;
+use meteor_dto::HubError;
+use std::ffi::{CString, c_char, c_void};
 
 /// Borrowed view into memory owned by a live snapshot.
 #[repr(C)]
@@ -63,16 +61,13 @@ pub unsafe extern "C" fn meteor_command(
     request_id: u64,
 ) {
     let Some(name) = (unsafe { utf8_arg(name, name_len) }) else {
-        runtime::post_command_result(
-            request_id,
-            Err(crate::error::HubError::invalid("Invalid command name")),
-        );
+        runtime::post_command_result(request_id, Err(HubError::invalid("Invalid command name")));
         return;
     };
     let Some(args) = (unsafe { utf8_arg(args, args_len) }) else {
         runtime::post_command_result(
             request_id,
-            Err(crate::error::HubError::invalid("Invalid command arguments")),
+            Err(HubError::invalid("Invalid command arguments")),
         );
         return;
     };
@@ -83,190 +78,90 @@ pub unsafe extern "C" fn meteor_command(
     });
 }
 
-/// Runs a command as issued now, by the current session and isolate.
+/// Runs a command as issued now, by the current isolate.
 fn issued_command(
     name: String,
     args: String,
     payload: Vec<u8>,
-) -> impl Future<Output = Result<runtime::CommandOutput, crate::error::HubError>> + Send {
+) -> impl Future<Output = Result<runtime::CommandOutput, HubError>> + Send {
     let port = runtime::port_generation();
-    runtime::run_in_port_generation(
-        port,
-        crate::client::issue(async move { commands::dispatch(&name, &args, payload).await }),
-    )
+    runtime::run_in_port_generation(port, async move {
+        let call = commands::Call {
+            name: &name,
+            args: &args,
+            payload,
+        };
+        commands::dispatch(call).await
+    })
 }
 
-/// Acquires the current snapshot for a room, or null if none is published.
-/// The caller owns one reference and must call `meteor_snapshot_release`.
-///
-/// `timeline_key` is a room id, or a thread timeline key (see
-/// `client::TimelineTarget::key`).
-///
-/// # Safety
-/// `timeline_key` must point to `timeline_key_len` valid UTF-8 bytes.
+/// Acquires the current snapshot for a timeline. No timeline is ported yet, so
+/// there is none, and Dart never holds a snapshot to pass to the
+/// `meteor_snapshot_*` functions below.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn meteor_timeline_snapshot(
-    timeline_key: *const u8,
-    timeline_key_len: usize,
-) -> *const TimelineSnapshot {
-    let Some(timeline_key) = (unsafe { utf8_arg(timeline_key, timeline_key_len) }) else {
-        return std::ptr::null();
-    };
-    match timeline_snapshot::current(&timeline_key) {
-        Some(snapshot) => Arc::into_raw(snapshot),
-        None => std::ptr::null(),
-    }
+pub extern "C" fn meteor_timeline_snapshot(
+    _timeline_key: *const u8,
+    _timeline_key_len: usize,
+) -> *const c_void {
+    std::ptr::null()
 }
 
-/// # Safety
-/// `snapshot` must come from `meteor_timeline_snapshot` and not yet be released.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn meteor_snapshot_revision(snapshot: *const TimelineSnapshot) -> u64 {
-    unsafe { snapshot.as_ref() }.map_or(0, |snapshot| snapshot.revision)
+pub extern "C" fn meteor_snapshot_revision(_snapshot: *const c_void) -> u64 {
+    0
 }
 
-/// # Safety
-/// `snapshot` must come from `meteor_timeline_snapshot` and not yet be released.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn meteor_snapshot_len(snapshot: *const TimelineSnapshot) -> u32 {
-    unsafe { snapshot.as_ref() }.map_or(0, |snapshot| snapshot.items.len() as u32)
+pub extern "C" fn meteor_snapshot_len(_snapshot: *const c_void) -> u32 {
+    0
 }
 
-/// Returns the index of the oldest unread message, the first one after the
-/// `m.fully_read` marker, or -1 when the snapshot has no marker.
-///
-/// # Safety
-/// `snapshot` must come from `meteor_timeline_snapshot` and not yet be released.
+/// -1: the snapshot has no read marker.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn meteor_snapshot_read_marker_index(
-    snapshot: *const TimelineSnapshot,
-) -> i64 {
-    unsafe { snapshot.as_ref() }
-        .and_then(|snapshot| snapshot.read_marker_index)
-        .map_or(-1, |index| index as i64)
+pub extern "C" fn meteor_snapshot_read_marker_index(_snapshot: *const c_void) -> i64 {
+    -1
 }
 
-/// Returns the item's identity+version stamp, or 0 when out of range. Equal
-/// stamps guarantee byte-identical payloads, which lets Dart skip decoding.
-///
-/// # Safety
-/// `snapshot` must come from `meteor_timeline_snapshot` and not yet be released.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn meteor_snapshot_item_revision(
-    snapshot: *const TimelineSnapshot,
-    index: u32,
-) -> u64 {
-    unsafe { snapshot.as_ref() }
-        .and_then(|snapshot| snapshot.items.get(index as usize))
-        .map_or(0, |item| item.revision)
+pub extern "C" fn meteor_snapshot_item_revision(_snapshot: *const c_void, _index: u32) -> u64 {
+    0
 }
 
-/// Returns the JSON-encoded `ChatMessageData` for an item. The slice stays
-/// valid until the snapshot is released.
-///
-/// # Safety
-/// `snapshot` must come from `meteor_timeline_snapshot` and not yet be released.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn meteor_snapshot_item_bytes(
-    snapshot: *const TimelineSnapshot,
-    index: u32,
-) -> MeteorSlice {
-    unsafe { snapshot.as_ref() }
-        .and_then(|snapshot| snapshot.items.get(index as usize))
-        .map_or(MeteorSlice::EMPTY, |item| MeteorSlice {
-            ptr: item.encoded.as_ptr(),
-            len: item.encoded.len() as u32,
-        })
+pub extern "C" fn meteor_snapshot_item_bytes(_snapshot: *const c_void, _index: u32) -> MeteorSlice {
+    MeteorSlice::EMPTY
 }
 
-/// # Safety
-/// `snapshot` must come from `meteor_timeline_snapshot` and be released once.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn meteor_snapshot_release(snapshot: *const TimelineSnapshot) {
-    if !snapshot.is_null() {
-        drop(unsafe { Arc::from_raw(snapshot) });
-    }
-}
+pub extern "C" fn meteor_snapshot_release(_snapshot: *const c_void) {}
 
-/// Resolves an `event_id_only` push into displayable content and returns it as
-/// a NUL-terminated JSON `PushNotificationData` document. Blocks the calling
-/// thread (up to ~25 s) and does not require `meteor_init`, so notification
-/// service extensions and background isolates can call it directly. The
-/// returned string must be released with `meteor_string_free`.
-///
-/// `account_id` is the account the push named, null when it named none.
-///
-/// # Safety
-/// Every argument must be a valid NUL-terminated UTF-8 string, `account_id`
-/// may also be null.
+/// Resolves an `event_id_only` push into a NUL-terminated JSON
+/// `PushNotificationData` document, released with `meteor_string_free`. Not
+/// ported yet: null, which callers treat as a push that could not be resolved.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn meteor_fetch_notification(
-    data_dir: *const c_char,
-    account_id: *const c_char,
-    room_id: *const c_char,
-    event_id: *const c_char,
+pub extern "C" fn meteor_fetch_notification(
+    _data_dir: *const c_char,
+    _account_id: *const c_char,
+    _room_id: *const c_char,
+    _event_id: *const c_char,
 ) -> *mut c_char {
-    let (Some(data_dir), Some(room_id), Some(event_id)) = (
-        unsafe { c_str_arg(data_dir) },
-        unsafe { c_str_arg(room_id) },
-        unsafe { c_str_arg(event_id) },
-    ) else {
-        return std::ptr::null_mut();
-    };
-    let named_account = unsafe { c_str_arg(account_id) };
-    if !account_id.is_null() && named_account.is_none() {
-        return std::ptr::null_mut();
-    }
-
-    let data = crate::client::fetch_push_notification_blocking(
-        &data_dir,
-        named_account.as_deref(),
-        &room_id,
-        &event_id,
-    );
-    let Ok(json) = serde_json::to_string(&data) else {
-        return std::ptr::null_mut();
-    };
-    CString::new(json).map_or(std::ptr::null_mut(), CString::into_raw)
+    std::ptr::null_mut()
 }
 
-/// Runs a button of a message notification, blocking the calling thread for
-/// up to ~25 s. Like `meteor_fetch_notification` it needs no `meteor_init`.
-/// Returns a `NotificationActionOutcome`.
-///
-/// `account_id`, `read_up_to` and `reply` may be null; `account_id` is the
-/// account the notification belongs to, `read_up_to` the event to mark as
-/// read up to, and `reply` the message to send to the room first.
-///
-/// # Safety
-/// Every argument must be null or a valid NUL-terminated UTF-8 string, and
-/// `data_dir` and `room_id` must not be null.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn meteor_notification_action(
-    data_dir: *const c_char,
-    account_id: *const c_char,
-    room_id: *const c_char,
-    read_up_to: *const c_char,
-    reply: *const c_char,
-) -> i32 {
-    use crate::client::{
-        NotificationAction, NotificationActionOutcome, perform_notification_action_blocking,
-    };
+/// The outcome of a notification action that sent nothing, which the
+/// notification tells the user about.
+const NOTIFICATION_ACTION_REPLY_NOT_SENT: i32 = 1;
 
-    let reply_text = unsafe { c_str_arg(reply) };
-    let (Some(data_dir), Some(room_id)) = (unsafe { c_str_arg(data_dir) }, unsafe {
-        c_str_arg(room_id)
-    }) else {
-        return NotificationActionOutcome::ReplyNotSent as i32;
-    };
-    let account = unsafe { c_str_arg(account_id) };
-    let read_up_to = unsafe { c_str_arg(read_up_to) };
-    let action = NotificationAction {
-        room_id: &room_id,
-        read_up_to: read_up_to.as_deref(),
-        reply: reply_text.as_deref(),
-    };
-    perform_notification_action_blocking(&data_dir, account.as_deref(), &action) as i32
+/// Runs a button of a message notification. Not ported yet, so nothing is sent.
+#[unsafe(no_mangle)]
+pub extern "C" fn meteor_notification_action(
+    _data_dir: *const c_char,
+    _account_id: *const c_char,
+    _room_id: *const c_char,
+    _read_up_to: *const c_char,
+    _reply: *const c_char,
+) -> i32 {
+    NOTIFICATION_ACTION_REPLY_NOT_SENT
 }
 
 /// # Safety
@@ -276,16 +171,6 @@ pub unsafe extern "C" fn meteor_string_free(s: *mut c_char) {
     if !s.is_null() {
         drop(unsafe { CString::from_raw(s) });
     }
-}
-
-unsafe fn c_str_arg(ptr: *const c_char) -> Option<String> {
-    if ptr.is_null() {
-        return None;
-    }
-    unsafe { CStr::from_ptr(ptr) }
-        .to_str()
-        .ok()
-        .map(str::to_owned)
 }
 
 unsafe fn utf8_arg(ptr: *const u8, len: usize) -> Option<String> {

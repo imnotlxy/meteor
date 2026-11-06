@@ -95,7 +95,7 @@ class RoomSummary {
     this.isOutdatedVersion = false,
   });
 
-  /// Decodes `RoomSummaryData` from `native/hub/src/dto/rooms.rs`.
+  /// Decodes `RoomSummaryData` from `native/meteor-dto/src/rooms.rs`.
   factory RoomSummary.fromJson(JsonMap json) {
     final lastMessage = json.mapOrNull('lastMessage');
     final inviter = json.mapOrNull('inviter');
@@ -226,7 +226,7 @@ class Inviter {
 
   const Inviter({required this.userId, required this.displayName});
 
-  /// Decodes `InviterData` from `native/hub/src/dto/rooms.rs`.
+  /// Decodes `InviterData` from `native/meteor-dto/src/rooms.rs`.
   factory Inviter.fromJson(JsonMap json) => Inviter(
     userId: json.string('userId'),
     displayName: json.string('displayName'),
@@ -239,7 +239,7 @@ class RoomSuccessor {
 
   const RoomSuccessor({required this.roomId});
 
-  /// Decodes `RoomSuccessorData` from `native/hub/src/dto/rooms.rs`.
+  /// Decodes `RoomSuccessorData` from `native/meteor-dto/src/rooms.rs`.
   factory RoomSuccessor.fromJson(JsonMap json) =>
       RoomSuccessor(roomId: json.string('roomId'));
 
@@ -260,7 +260,7 @@ class RoomPredecessor {
 
   const RoomPredecessor({required this.roomId, this.via = const []});
 
-  /// Decodes `RoomPredecessorData` from `native/hub/src/dto/rooms.rs`.
+  /// Decodes `RoomPredecessorData` from `native/meteor-dto/src/rooms.rs`.
   factory RoomPredecessor.fromJson(JsonMap json) => RoomPredecessor(
     roomId: json.string('roomId'),
     via: json.stringList('via'),

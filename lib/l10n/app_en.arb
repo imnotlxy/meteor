@@ -1328,6 +1328,7 @@
   },
   "accountsManage": "Account settings",
   "accountsSwitching": "Switching account",
+  "startupFailed": "Meteor could not start",
   "accountsSwitchFailed": "Could not switch account",
   "accountsNeedsSignIn": "Needs to sign in again",
   "@accountsNeedsSignIn": {

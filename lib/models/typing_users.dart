@@ -1,7 +1,7 @@
 import 'package:meteor/models/json.dart';
 
 /// Who is typing in a room, excluding the signed-in user, decoded from
-/// `TypingUsersData` in `native/hub/src/dto/typing.rs`.
+/// `TypingUsersData` in `native/meteor-dto/src/typing.rs`.
 class TypingUsers {
   final String roomId;
   final List<TypingUser> users;

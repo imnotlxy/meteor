@@ -2,7 +2,7 @@ import 'package:meteor/models/json.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// Coarse state of the Rust sliding sync service, mirrored from `SyncState` in
-/// `native/hub/src/dto/auth.rs`.
+/// `native/meteor-dto/src/auth.rs`.
 ///
 /// `updating` means the room list has not caught up since sync (re)started or
 /// since the last failure, so it may still be stale.

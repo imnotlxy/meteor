@@ -29,7 +29,7 @@ class MediaFileProgress {
 }
 
 /// A local copy of a message's media, which Rust's cache keeps until it is
-/// released. Mirrors `MediaFileLease` in `native/hub/src/dto/messages.rs`.
+/// released. Mirrors `MediaFileLease` in `native/meteor-dto/src/messages.rs`.
 class MediaFileLease {
   final String path;
   final void Function() _onRelease;

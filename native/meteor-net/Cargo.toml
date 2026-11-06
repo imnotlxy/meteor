@@ -1,0 +1,13 @@
+[package]
+name = "meteor-net"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[dependencies]
+oauth2 = { workspace = true }
+oauth2-reqwest = { workspace = true }
+reqwest = { workspace = true }
+ruma = { workspace = true }

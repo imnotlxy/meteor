@@ -9,7 +9,7 @@ class CreatedRoom {
 
   const CreatedRoom({required this.roomId, this.addedToSpace = true});
 
-  /// Decodes `CreatedRoomData` from `native/hub/src/dto/rooms.rs`.
+  /// Decodes `CreatedRoomData` from `native/meteor-dto/src/rooms.rs`.
   factory CreatedRoom.fromJson(JsonMap json) => CreatedRoom(
     roomId: json.string('roomId'),
     addedToSpace: json.boolean('addedToSpace'),

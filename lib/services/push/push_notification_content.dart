@@ -3,11 +3,11 @@ import 'package:meteor/models/json.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/services/notification_text.dart';
 
-/// Mirrors `PushNotificationStatus` in `native/hub/src/dto/push.rs`.
+/// Mirrors `PushNotificationStatus` in `native/meteor-dto/src/push.rs`.
 enum PushNotificationStatus { event, notFound, filteredOut, redacted, failed }
 
 /// Resolved content of an `event_id_only` push, decoded from
-/// `PushNotificationData` (`native/hub/src/dto/push.rs`).
+/// `PushNotificationData` (`native/meteor-dto/src/push.rs`).
 class PushNotificationContent {
   const PushNotificationContent({
     required this.status,

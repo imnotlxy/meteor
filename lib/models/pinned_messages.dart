@@ -28,7 +28,7 @@ class PinnedMessage {
 }
 
 /// The pinned messages of a room, decoded from `PinnedMessagesData` in
-/// `native/hub/src/dto/messages.rs`.
+/// `native/meteor-dto/src/messages.rs`.
 class PinnedMessages {
   final String roomId;
   final bool canPin;

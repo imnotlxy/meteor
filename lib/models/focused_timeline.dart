@@ -1,7 +1,7 @@
 import 'package:meteor/models/json.dart';
 
 /// Result of opening a focused timeline. Mirrors `FocusedTimelineData` in
-/// `native/hub/src/dto/messages.rs`.
+/// `native/meteor-dto/src/messages.rs`.
 class FocusedTimelineOpening {
   /// Set when the event belongs to this thread, which a room's main view
   /// cannot show; the focused timeline was opened for that thread's view

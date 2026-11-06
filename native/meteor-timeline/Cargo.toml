@@ -1,0 +1,11 @@
+[package]
+name = "meteor-timeline"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[dependencies]
+meteor-rules = { path = "../meteor-rules" }
+ruma = { workspace = true }

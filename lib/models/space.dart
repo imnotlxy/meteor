@@ -21,7 +21,7 @@ enum JoinSpaceRoomOutcome { joined, knocked }
 
 /// A space, or a room or subspace inside one, as listed by the space service
 /// or a space's `/hierarchy`. Mirrors `SpaceRoomData` in
-/// `native/hub/src/dto/spaces.rs`.
+/// `native/meteor-dto/src/spaces.rs`.
 class SpaceRoom {
   final String roomId;
   final String name;

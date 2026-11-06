@@ -1,7 +1,7 @@
 import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/json.dart';
 
-/// Mirrors `RoomEventKind` in `native/hub/src/dto/previews.rs`. [unknown]
+/// Mirrors `RoomEventKind` in `native/meteor-dto/src/previews.rs`. [unknown]
 /// covers kinds added on the Rust side that this build cannot word yet.
 enum RoomEventKind {
   memberJoined,
@@ -223,7 +223,7 @@ class RoomEvent {
 }
 
 /// Mirrors the `type` tag of `MessagePreviewData` in
-/// `native/hub/src/dto/previews.rs`. [unknown] covers types added on the Rust
+/// `native/meteor-dto/src/previews.rs`. [unknown] covers types added on the Rust
 /// side that this build cannot word yet.
 enum MessagePreviewType {
   text,

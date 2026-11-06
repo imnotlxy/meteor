@@ -1,0 +1,16 @@
+[package]
+name = "headless"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "meteor-headless"
+path = "src/main.rs"
+
+[dependencies]
+hub = { path = "../hub" }
+meteor-dto = { path = "../meteor-dto" }
+serde_json = { workspace = true }

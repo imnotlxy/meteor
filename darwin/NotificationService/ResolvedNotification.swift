@@ -1,12 +1,12 @@
 import Foundation
 import os
 
-/// Decoded `PushNotificationData` from `native/hub/src/dto/push.rs`, shared by
+/// Decoded `PushNotificationData` from `native/meteor-dto/src/push.rs`, shared by
 /// the iOS and macOS Notification Service Extensions.
 ///
 /// The coding keys are spelled out because
 /// `test/services/push/notification_service_contract_test.dart` checks them
-/// against `native/hub/src/dto/fixtures/push_notification_data.json`, the
+/// against `native/meteor-dto/src/fixtures/push_notification_data.json`, the
 /// golden JSON the Rust DTO is serialized against.
 struct ResolvedNotification: Decodable {
   enum Status: String, Decodable {
@@ -97,7 +97,7 @@ struct ResolvedNotification: Decodable {
   }
 }
 
-/// Decoded `MessagePreviewData` from `native/hub/src/dto/previews.rs`. Only
+/// Decoded `MessagePreviewData` from `native/meteor-dto/src/previews.rs`. Only
 /// the fields needed for a text alert are read; `type` stays a string so a
 /// variant added on the Rust side still decodes.
 struct NotificationPreview: Decodable {

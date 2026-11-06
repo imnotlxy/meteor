@@ -20,7 +20,7 @@ class ThreadEventPreview {
     required this.timestamp,
   });
 
-  /// Decodes `ThreadEventPreviewData` from `native/hub/src/dto/messages.rs`.
+  /// Decodes `ThreadEventPreviewData` from `native/meteor-dto/src/messages.rs`.
   factory ThreadEventPreview.fromJson(JsonMap json) {
     return ThreadEventPreview(
       eventId: json.stringOrNull('eventId'),
@@ -47,7 +47,7 @@ class ChatThreadSummary {
   String replyCountLabel(AppLocalizations l10n) =>
       l10n.threadReplyCount(replyCount);
 
-  /// Decodes `ChatThreadSummaryData` from `native/hub/src/dto/messages.rs`.
+  /// Decodes `ChatThreadSummaryData` from `native/meteor-dto/src/messages.rs`.
   factory ChatThreadSummary.fromJson(JsonMap json) {
     final latestReply = json.mapOrNull('latestReply');
     return ChatThreadSummary(
@@ -71,7 +71,7 @@ class RoomThread {
   DateTime get latestActivity =>
       summary.latestReply?.timestamp ?? root.timestamp;
 
-  /// Decodes `RoomThreadData` from `native/hub/src/dto/messages.rs`.
+  /// Decodes `RoomThreadData` from `native/meteor-dto/src/messages.rs`.
   factory RoomThread.fromJson(JsonMap json) {
     return RoomThread(
       root: ThreadEventPreview.fromJson(json.mapOrNull('root')!),
@@ -86,7 +86,7 @@ class RoomThreadsPage {
 
   const RoomThreadsPage({required this.threads, required this.endReached});
 
-  /// Decodes `RoomThreadsPageData` from `native/hub/src/dto/messages.rs`.
+  /// Decodes `RoomThreadsPageData` from `native/meteor-dto/src/messages.rs`.
   factory RoomThreadsPage.fromJson(JsonMap json) {
     return RoomThreadsPage(
       threads: json.list('threads', RoomThread.fromJson),

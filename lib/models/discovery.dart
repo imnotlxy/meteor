@@ -77,7 +77,7 @@ class RoomPermalinkTarget {
     this.via = const [],
   });
 
-  /// Decodes `RoomPermalinkData` from `native/hub/src/dto/discover.rs`.
+  /// Decodes `RoomPermalinkData` from `native/meteor-dto/src/discover.rs`.
   factory RoomPermalinkTarget.fromJson(JsonMap json) {
     return RoomPermalinkTarget(
       roomId: json.string('roomId'),

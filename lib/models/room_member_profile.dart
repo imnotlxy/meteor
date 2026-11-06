@@ -21,7 +21,7 @@ class RoomMemberProfile {
   );
 }
 
-/// Decodes `RoomMemberProfilesData` from `native/hub/src/dto/rooms.rs`: the
+/// Decodes `RoomMemberProfilesData` from `native/meteor-dto/src/rooms.rs`: the
 /// profiles found; a user asked for in neither list has no member event in
 /// the room, and looking up those in [failedUserIds] may succeed later.
 class RoomMemberProfiles {

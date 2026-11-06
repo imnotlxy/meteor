@@ -3,7 +3,7 @@ import 'package:meteor/models/space.dart';
 
 /// A pending request to join a room ("knock"), with what the current user's
 /// power level allows doing with it. Mirrors `KnockRequestData` in
-/// `native/hub/src/dto/knocks.rs`.
+/// `native/meteor-dto/src/knocks.rs`.
 class KnockRequest {
   /// The knock event; a later knock by the same user is a new request.
   final String eventId;

@@ -1737,6 +1737,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get accountsSwitching => 'Switching account';
 
   @override
+  String get startupFailed => 'Meteor could not start';
+
+  @override
   String get accountsSwitchFailed => 'Could not switch account';
 
   @override

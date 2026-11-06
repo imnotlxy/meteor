@@ -2,7 +2,7 @@ import 'package:meteor/models/json.dart';
 import 'package:meteor/models/room_member.dart';
 
 /// What a message carries, as message search filters it. Mirrors
-/// `MessageContentKind` in `native/hub/src/dto/messages.rs`.
+/// `MessageContentKind` in `native/meteor-dto/src/messages.rs`.
 enum MessageContentKind {
   /// Text, notices and emotes.
   text,

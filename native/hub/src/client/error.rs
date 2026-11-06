@@ -1,6 +1,5 @@
-//! Errors returned to Dart: a machine-readable [`ErrorCode`] that the UI turns
-//! into a localized sentence, plus the raw English message, which Dart only
-//! shows when the user opted into "Show more error messages".
+//! Classification of SDK errors into [`ErrorCode`]s. `ErrorCode` and `HubError`
+//! themselves moved to `meteor-dto`.
 
 use matrix_sdk::{
     ClientBuildError, HttpError, RefreshTokenError, RumaApiError,
@@ -37,132 +36,10 @@ use matrix_sdk_ui::{
         thread_list_service::ThreadListServiceError,
     },
 };
-use serde::Serialize;
-use std::{error::Error as StdError, fmt, sync::Arc};
-
-/// Broad failure categories. Mirrored by `HubErrorCode` in
-/// `lib/services/native/hub.dart`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ErrorCode {
-    /// The homeserver could not be reached.
-    Network,
-    Timeout,
-    RateLimited,
-    /// Missing permission, or the session is no longer valid.
-    Forbidden,
-    /// The session the command was issued in was signed out or replaced by
-    /// another account's: there is nothing left to tell the user about it.
-    SessionEnded,
-    NotFound,
-    /// The upload exceeds the homeserver's size limit.
-    TooLarge,
-    /// The homeserver lacks a feature Meteor needs (e.g. sliding sync).
-    Unsupported,
-    /// The homeserver failed (5xx) or answered with something unreadable.
-    Server,
-    /// Bad local input, or a request the homeserver rejected as invalid.
-    Invalid,
-    /// The homeserver turned down the account password a request carried.
-    IncorrectPassword,
-    /// A login was turned down because the server deactivated the account.
-    UserDeactivated,
-    /// A login was turned down because the server locked the account.
-    UserLocked,
-    /// The user turned a login down in the browser.
-    LoginCancelled,
-    /// A login signed in to an account the app is already signed in to.
-    AccountExists,
-    /// The homeserver issued a refresh token for a password login, which
-    /// Meteor does not support.
-    RefreshTokensRequired,
-    /// The account's session can't start again; only a new login brings the
-    /// account back.
-    NeedsSignIn,
-    /// A login meant to bring an account back ended up in another one.
-    WrongAccount,
-    /// Another room folder already goes by the name a save asked for.
-    FolderExists,
-    /// An image cannot be sent without its metadata, such as the place it was
-    /// taken at, unless the user chooses to send the original.
-    MetadataNotRemovable,
-    /// The room address a request asked for belongs to another room.
-    AddressInUse,
-    /// What the user entered cannot be a server name or homeserver URL.
-    InvalidServerAddress,
-    /// The name of the server does not resolve.
-    ServerNotFound,
-    /// A server answered at the address, but not as a Matrix homeserver.
-    NotMatrixServer,
-    /// The homeserver answers, yet its sync requests keep failing.
-    SyncKeepsFailing,
-    Unknown,
-}
-
-impl ErrorCode {
-    #[cfg(test)]
-    pub(crate) const ALL: [Self; 26] = [
-        Self::Network,
-        Self::Timeout,
-        Self::RateLimited,
-        Self::Forbidden,
-        Self::SessionEnded,
-        Self::NotFound,
-        Self::TooLarge,
-        Self::Unsupported,
-        Self::Server,
-        Self::Invalid,
-        Self::IncorrectPassword,
-        Self::UserDeactivated,
-        Self::UserLocked,
-        Self::LoginCancelled,
-        Self::AccountExists,
-        Self::RefreshTokensRequired,
-        Self::NeedsSignIn,
-        Self::WrongAccount,
-        Self::FolderExists,
-        Self::MetadataNotRemovable,
-        Self::AddressInUse,
-        Self::InvalidServerAddress,
-        Self::ServerNotFound,
-        Self::NotMatrixServer,
-        Self::SyncKeepsFailing,
-        Self::Unknown,
-    ];
-
-    /// The name Dart's `HubErrorCode` knows the code by.
-    pub fn wire_name(self) -> String {
-        match serde_json::to_value(self) {
-            Ok(serde_json::Value::String(name)) => name,
-            other => unreachable!("a unit variant serializes to its name, not {other:?}"),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HubError {
-    pub code: ErrorCode,
-    pub message: String,
-}
-
-pub type HubResult<T> = Result<T, HubError>;
+use meteor_dto::{ErrorCode, HubError};
+use std::{error::Error as StdError, sync::Arc};
 
 impl HubError {
-    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-        }
-    }
-
-    pub fn invalid(message: impl Into<String>) -> Self {
-        Self::new(ErrorCode::Invalid, message)
-    }
-
-    pub fn not_found(message: impl Into<String>) -> Self {
-        Self::new(ErrorCode::NotFound, message)
-    }
-
     /// Wraps an SDK (or any library) error: the category comes from the
     /// error and its sources, the message is `"{context}: {full chain}"`.
     pub fn sdk<E: StdError + 'static>(context: &str, error: &E) -> Self {
@@ -179,12 +56,6 @@ impl HubError {
             categorize_server_address(error),
             format!("{context}: {}", crate::client::describe_error(error)),
         )
-    }
-}
-
-impl fmt::Display for HubError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.message)
     }
 }
 
@@ -870,43 +741,6 @@ mod tests {
         assert_eq!(
             HubError::sdk("Failed", &RoomSendQueueError::RoomDisappeared).code,
             ErrorCode::NotFound
-        );
-    }
-
-    /// The names `HubErrorCode` in `lib/services/native/hub.dart` parses.
-    #[test]
-    fn wire_names_match_dart() {
-        let names = ErrorCode::ALL.map(ErrorCode::wire_name);
-        assert_eq!(
-            names,
-            [
-                "network",
-                "timeout",
-                "rateLimited",
-                "forbidden",
-                "sessionEnded",
-                "notFound",
-                "tooLarge",
-                "unsupported",
-                "server",
-                "invalid",
-                "incorrectPassword",
-                "userDeactivated",
-                "userLocked",
-                "loginCancelled",
-                "accountExists",
-                "refreshTokensRequired",
-                "needsSignIn",
-                "wrongAccount",
-                "folderExists",
-                "metadataNotRemovable",
-                "addressInUse",
-                "invalidServerAddress",
-                "serverNotFound",
-                "notMatrixServer",
-                "syncKeepsFailing",
-                "unknown",
-            ]
         );
     }
 

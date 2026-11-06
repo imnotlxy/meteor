@@ -1,0 +1,20 @@
+[package]
+name = "meteor-matrix"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[dependencies]
+matrix-sdk-base = { workspace = true }
+matrix-sdk-crypto = { workspace = true }
+matrix-sdk-sqlite = { workspace = true }
+meteor-dto = { path = "../meteor-dto" }
+meteor-faults = { path = "../meteor-faults" }
+meteor-net = { path = "../meteor-net" }
+meteor-rules = { path = "../meteor-rules" }
+meteor-store = { path = "../meteor-store" }
+meteor-sync = { path = "../meteor-sync" }
+meteor-timeline = { path = "../meteor-timeline" }
+ruma = { workspace = true }

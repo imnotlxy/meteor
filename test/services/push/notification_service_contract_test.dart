@@ -7,10 +7,10 @@ import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/services/push/push_notification_content.dart';
 
 /// Keeps the Swift decoding in the iOS/macOS Notification Service Extensions
-/// in line with `PushNotificationData` (`native/hub/src/dto/push.rs`). The
+/// in line with `PushNotificationData` (`native/meteor-dto/src/push.rs`). The
 /// Swift code cannot be built here, so its coding keys are read from source
 /// and compared with the golden JSON the Rust DTO is tested against.
-const _goldenPath = 'native/hub/src/dto/fixtures/push_notification_data.json';
+const _goldenPath = 'native/meteor-dto/src/fixtures/push_notification_data.json';
 const _sharedSwiftPath =
     'darwin/NotificationService/ResolvedNotification.swift';
 const _platformSwiftPaths = [

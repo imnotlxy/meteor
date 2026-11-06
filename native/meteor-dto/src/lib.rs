@@ -3,6 +3,9 @@
 //! Every type here is serialized with `serde_json` using camelCase field names
 //! and camelCase enum variants; the Dart side decodes them in
 //! `lib/services/native/hub_models.dart`. Keep both in sync when editing.
+//!
+//! The crate also owns what every layer shares: [`AccountId`], the error codes
+//! and the envelopes of the command protocol in `native/headless/PROTOCOL.md`.
 
 mod account;
 mod auth;
@@ -10,6 +13,8 @@ mod devices;
 mod discover;
 mod drafts;
 mod edit_history;
+mod envelope;
+mod error;
 mod image_packs;
 mod knocks;
 mod messages;
@@ -31,6 +36,8 @@ pub use devices::*;
 pub use discover::*;
 pub use drafts::*;
 pub use edit_history::*;
+pub use envelope::*;
+pub use error::*;
 pub use image_packs::*;
 pub use knocks::*;
 pub use messages::*;

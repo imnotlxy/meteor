@@ -7,11 +7,11 @@
 //!
 //! Mirrored in `lib/services/native/meteor_native.dart`.
 
-use crate::error::{ErrorCode, HubError};
 use allo_isolate::{
     IntoDart, Isolate, ZeroCopyBuffer, ffi::DartCObject, ffi::DartPostCObjectFnType,
     store_dart_post_cobject,
 };
+use meteor_dto::{ErrorCode, HubError};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::runtime::{Builder, Handle};
@@ -31,6 +31,10 @@ pub struct CommandOutput {
     pub bytes: Option<Vec<u8>>,
 }
 
+#[allow(
+    dead_code,
+    reason = "the domains use these as their commands are ported"
+)]
 impl CommandOutput {
     pub fn json<T: serde::Serialize>(value: &T) -> Result<Self, HubError> {
         serde_json::to_string(value)
@@ -38,7 +42,12 @@ impl CommandOutput {
                 json: Some(json),
                 bytes: None,
             })
-            .map_err(|error| HubError::sdk("Failed to encode response", &error))
+            .map_err(|error| {
+                HubError::new(
+                    ErrorCode::Unknown,
+                    format!("Failed to encode response: {error}"),
+                )
+            })
     }
 
     pub fn bytes(bytes: Vec<u8>) -> Self {
@@ -64,9 +73,7 @@ pub unsafe fn initialize(post_cobject: DartPostCObjectFnType, port: i64) -> u32 
     unsafe { store_dart_post_cobject(post_cobject) };
     lock_ignoring_poison(&DART_PORT).replace(Isolate::new(port));
     ensure_runtime();
-    let generation = next_port_generation();
-    crate::client::void_media_leases_of_earlier_isolates(generation);
-    generation
+    next_port_generation()
 }
 
 fn next_port_generation() -> u32 {
@@ -90,6 +97,7 @@ pub(super) async fn run_in_port_generation<F: Future>(generation: u32, command: 
 
 /// The port generation of the isolate that issued the running command,
 /// `None` outside commands.
+#[allow(dead_code, reason = "media leases are what read this")]
 pub(crate) fn issuing_port_generation() -> Option<u32> {
     ISSUING_PORT.try_with(|generation| *generation).ok()
 }

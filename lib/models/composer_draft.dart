@@ -2,7 +2,7 @@ import 'package:meta/meta.dart';
 import 'package:meteor/models/json.dart';
 
 /// Which of the two drafts of a room or thread is meant, mirroring
-/// `ComposerDraftSlotData` in `native/hub/src/dto/drafts.rs`.
+/// `ComposerDraftSlotData` in `native/meteor-dto/src/drafts.rs`.
 ///
 /// As in Telegram, the message being written and an uncommitted edit of an
 /// earlier message are kept apart, so editing never replaces the message.
@@ -47,7 +47,7 @@ class ComposerDraftTarget {
 }
 
 /// Unsent composer content of one room or thread, mirroring
-/// `ComposerDraftData` in `native/hub/src/dto/drafts.rs`.
+/// `ComposerDraftData` in `native/meteor-dto/src/drafts.rs`.
 ///
 /// [plainText] is the composer text as typed; [htmlText] carries its rich
 /// formatting, mentions and emoticons in the same HTML a sent message uses.

@@ -80,7 +80,7 @@ impl PushNotificationData {
 #[cfg(test)]
 mod tests {
     use super::{PushNotificationData, PushNotificationStatus};
-    use crate::dto::{
+    use crate::{
         MessagePreviewData, PreviewTextSpanData, PreviewThumbnailData, RoomEventData, RoomEventKind,
     };
     use std::collections::HashSet;

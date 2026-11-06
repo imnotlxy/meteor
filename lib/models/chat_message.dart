@@ -217,7 +217,7 @@ enum PollEditOutcome {
 }
 
 /// What a video message shows before it is downloaded. Mirrors
-/// `ChatVideoData` in `native/hub/src/dto/messages.rs`.
+/// `ChatVideoData` in `native/meteor-dto/src/messages.rs`.
 class ChatMessageVideo {
   /// The video's own still frame, the only picture a video can have.
   final String? thumbnailSource;
@@ -267,7 +267,7 @@ class ChatMessageVideo {
 }
 
 /// Who deleted a message, and why. Mirrors `ChatRedactionData` in
-/// `native/hub/src/dto/messages.rs`.
+/// `native/meteor-dto/src/messages.rs`.
 class ChatRedaction {
   /// `null` when the deletion could not be loaded.
   final String? redactedById;
@@ -318,7 +318,7 @@ class ChatRedaction {
 ///
 /// [waiting] means the room's send queue is paused, e.g. after a transient
 /// failure; it resumes on its own, so it is not shown as an error.
-/// Mirrors `ChatTextKind` in `native/hub/src/dto/messages.rs`: how a
+/// Mirrors `ChatTextKind` in `native/meteor-dto/src/messages.rs`: how a
 /// text-like message reads. Media and unknown message types are [text].
 enum ChatTextKind {
   text,
@@ -363,7 +363,7 @@ class ChatReplyDetails {
 
   const ChatReplyDetails(this.status, {this.preview});
 
-  /// Decodes `ChatReplyDetailsData` from `native/hub/src/dto/messages.rs`.
+  /// Decodes `ChatReplyDetailsData` from `native/meteor-dto/src/messages.rs`.
   factory ChatReplyDetails.fromJson(JsonMap json) {
     final preview = json.mapOrNull('preview');
     return ChatReplyDetails(
@@ -667,7 +667,7 @@ class ChatMessage {
     this.transactionId,
   });
 
-  /// Decodes `ChatMessageData` from `native/hub/src/dto/messages.rs`.
+  /// Decodes `ChatMessageData` from `native/meteor-dto/src/messages.rs`.
   factory ChatMessage.fromJson(JsonMap json) {
     final poll = json.mapOrNull('poll');
     final video = json.mapOrNull('video');

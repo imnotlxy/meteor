@@ -7,6 +7,64 @@
 resolver = "3"
 members = ["native/*", "packages/meteor_gstreamer/rust"]
 
+# Every crate takes these from here, because `matrix-sdk-crypto` fixes the ruma
+# version and the rusqlite version has to match `matrix-sdk-sqlite`'s for
+# `libsqlite3-sys` to link once.
+[workspace.dependencies]
+matrix-sdk-base = { version = "0.19.1", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "experimental-push-secrets"] }
+matrix-sdk-crypto = { version = "0.19.1", default-features = false, features = ["automatic-room-key-forwarding", "experimental-push-secrets"] }
+matrix-sdk-sqlite = { version = "0.19.1", default-features = false, features = ["crypto-store", "state-store", "event-cache-store", "media-store", "bundled"] }
+oauth2 = { version = "5.0.0", default-features = false, features = ["timing-resistant-secret-traits"] }
+oauth2-reqwest = { version = "0.1.0-alpha.3", default-features = false }
+reqwest = { version = "0.13.5", default-features = false, features = ["stream", "gzip", "http2", "rustls"] }
+ruma = { version = "0.17.0", features = [
+    "client-api-c",
+    "compat-arbitrary-length-ids",
+    "compat-encrypted-stickers",
+    "compat-lax-room-create-deser",
+    "compat-lax-room-topic-deser",
+    "compat-tag-info",
+    "compat-unset-avatar",
+    "compat-upload-signatures",
+    "html",
+    "rand",
+    "unstable-msc1763",
+    "unstable-msc2448",
+    "unstable-msc2867",
+    "unstable-msc3230",
+    "unstable-msc3245-v1-compat",
+    "unstable-msc3381",
+    "unstable-msc3401",
+    "unstable-msc3417",
+    "unstable-msc3488",
+    "unstable-msc3489",
+    "unstable-msc3814",
+    "unstable-msc3930",
+    "unstable-msc4075",
+    "unstable-msc4108",
+    "unstable-msc4140",
+    "unstable-msc4143",
+    "unstable-msc4171",
+    "unstable-msc4186",
+    "unstable-msc4195",
+    "unstable-msc4262",
+    "unstable-msc4278",
+    "unstable-msc4286",
+    "unstable-msc4306",
+    "unstable-msc4308",
+    "unstable-msc4310",
+    "unstable-msc4385",
+    "unstable-msc4388",
+] }
+rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+wildcard_imports = "deny"
+
 # Applies only to test builds (`cargo nextest`), so the app's builds keep
 # their own dev and release settings. Line tables keep panics pointing at
 # source lines and halve the target directory; optimized dependencies make a

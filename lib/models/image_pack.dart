@@ -42,7 +42,7 @@ class ImagePackImage {
     return trimmedBody == null || trimmedBody.isEmpty ? shortcode : trimmedBody;
   }
 
-  /// Decodes `ImagePackImageData` from `native/hub/src/dto/image_packs.rs`.
+  /// Decodes `ImagePackImageData` from `native/meteor-dto/src/image_packs.rs`.
   factory ImagePackImage.fromJson(JsonMap json) {
     return ImagePackImage(
       shortcode: json.string('shortcode'),
@@ -116,7 +116,7 @@ class ImagePack {
         .toList(growable: false);
   }
 
-  /// Decodes `ImagePackData` from `native/hub/src/dto/image_packs.rs`.
+  /// Decodes `ImagePackData` from `native/meteor-dto/src/image_packs.rs`.
   factory ImagePack.fromJson(JsonMap json) {
     return ImagePack(
       id: json.string('id'),

@@ -47,7 +47,7 @@ class RoomMember {
   bool get hasModerationActions =>
       canKick || canBan || canUnban || canChangePowerLevel;
 
-  /// Decodes `RoomMemberData` from `native/hub/src/dto/rooms.rs`.
+  /// Decodes `RoomMemberData` from `native/meteor-dto/src/rooms.rs`.
   factory RoomMember.fromJson(JsonMap json) {
     return RoomMember(
       userId: json.string('userId'),
@@ -93,7 +93,7 @@ class RoomMembers {
     this.defaultPowerLevel = 0,
   });
 
-  /// Decodes `RoomMembersData` from `native/hub/src/dto/rooms.rs`.
+  /// Decodes `RoomMembersData` from `native/meteor-dto/src/rooms.rs`.
   factory RoomMembers.fromJson(JsonMap json) {
     return RoomMembers(
       members: json.list('members', RoomMember.fromJson),

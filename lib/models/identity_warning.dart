@@ -12,7 +12,7 @@ enum IdentityWarningKind {
 
 /// The members of a room whose identity changed without the user having
 /// accepted it yet, decoded from `RoomIdentityWarningsData` in
-/// `native/hub/src/dto/verification.rs`.
+/// `native/meteor-dto/src/verification.rs`.
 class RoomIdentityWarnings {
   final String roomId;
   final List<IdentityWarning> warnings;
@@ -45,7 +45,7 @@ class IdentityWarning {
 
 /// Users whose stored encryption identity, or the user's trust in it,
 /// changed, decoded from `UserIdentitiesChangedData` in
-/// `native/hub/src/dto/verification.rs`.
+/// `native/meteor-dto/src/verification.rs`.
 class UserIdentitiesChanged {
   final Set<String> userIds;
 

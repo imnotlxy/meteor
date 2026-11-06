@@ -1,0 +1,12 @@
+[package]
+name = "meteor-store"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[dependencies]
+meteor-faults = { path = "../meteor-faults" }
+ruma = { workspace = true }
+rusqlite = { workspace = true }

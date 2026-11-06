@@ -37,7 +37,7 @@ class MessageVersion {
 }
 
 /// Every version of a message, decoded from `MessageEditHistoryData` in
-/// `native/hub/src/dto/edit_history.rs`.
+/// `native/meteor-dto/src/edit_history.rs`.
 class MessageEditHistory {
   /// Edits newest first by server timestamp, then the original. At most one
   /// is [MessageVersion.isCurrent], none while the shown edit is being sent.
