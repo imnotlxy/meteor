@@ -179,9 +179,9 @@ impl<T: Send + Sync + 'static> SessionLocal<T> {
     }
 }
 
-/// An OAuth login waiting for the browser to come back. It is not a session
+/// A login waiting for the browser to come back. It is not a session
 /// yet: the client is only installed once the login completes.
-pub(crate) struct PendingOAuthLogin {
+pub(crate) struct PendingBrowserLogin {
     /// What a browser redirect answers: a redirect of a login that has been
     /// replaced must leave the one that replaced it alone.
     pub(crate) id: u64,
@@ -197,7 +197,11 @@ pub(crate) struct PendingOAuthLogin {
 
 struct Registry {
     current: Arc<Session>,
-    pending_oauth: Option<PendingOAuthLogin>,
+    pending_login: Option<PendingBrowserLogin>,
+    /// The browser login whose token is being exchanged, past
+    /// `pending_login`. Giving it up here is what keeps it from being
+    /// installed once the exchange ends.
+    redeeming_login: Option<u64>,
 }
 
 /// A std lock rather than tokio's: it is only ever held to clone or swap an
@@ -205,7 +209,8 @@ struct Registry {
 static REGISTRY: LazyLock<RwLock<Registry>> = LazyLock::new(|| {
     RwLock::new(Registry {
         current: Arc::new(Session::new(0, None, None)),
-        pending_oauth: None,
+        pending_login: None,
+        redeeming_login: None,
     })
 });
 
@@ -363,41 +368,66 @@ pub(crate) fn reissue_in(started: &Arc<Session>) {
     });
 }
 
-pub(crate) fn next_oauth_login_id() -> u64 {
-    static NEXT_OAUTH_LOGIN_ID: AtomicU64 = AtomicU64::new(1);
-    NEXT_OAUTH_LOGIN_ID.fetch_add(1, Ordering::Relaxed)
+pub(crate) fn next_browser_login_id() -> u64 {
+    static NEXT_BROWSER_LOGIN_ID: AtomicU64 = AtomicU64::new(1);
+    NEXT_BROWSER_LOGIN_ID.fetch_add(1, Ordering::Relaxed)
 }
 
-pub(crate) fn set_pending_oauth(login: PendingOAuthLogin) {
+pub(crate) fn set_pending_browser_login(login: PendingBrowserLogin) {
     REGISTRY
         .write()
         .unwrap_or_else(PoisonError::into_inner)
-        .pending_oauth = Some(login);
+        .pending_login = Some(login);
 }
 
-pub(crate) fn pending_oauth_id() -> Option<u64> {
+pub(crate) fn set_redeeming_browser_login(id: u64) {
+    REGISTRY
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .redeeming_login = Some(id);
+}
+
+/// Whether login `id` still was the one being exchanged.
+pub(crate) fn take_redeeming_browser_login(id: u64) -> bool {
+    REGISTRY
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .redeeming_login
+        .take_if(|redeeming| *redeeming == id)
+        .is_some()
+}
+
+pub(crate) fn forget_redeeming_browser_login() {
+    REGISTRY
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .redeeming_login = None;
+}
+
+#[cfg(test)]
+pub(crate) fn pending_browser_login_id() -> Option<u64> {
     REGISTRY
         .read()
         .unwrap_or_else(PoisonError::into_inner)
-        .pending_oauth
+        .pending_login
         .as_ref()
         .map(|login| login.id)
 }
 
-pub(crate) fn take_pending_oauth() -> Option<PendingOAuthLogin> {
+pub(crate) fn take_any_pending_browser_login() -> Option<PendingBrowserLogin> {
     REGISTRY
         .write()
         .unwrap_or_else(PoisonError::into_inner)
-        .pending_oauth
+        .pending_login
         .take()
 }
 
 /// Takes the pending login only if it still is login `id`.
-pub(crate) fn take_pending_oauth_login(id: u64) -> Option<PendingOAuthLogin> {
+pub(crate) fn take_pending_browser_login(id: u64) -> Option<PendingBrowserLogin> {
     REGISTRY
         .write()
         .unwrap_or_else(PoisonError::into_inner)
-        .pending_oauth
+        .pending_login
         .take_if(|login| login.id == id)
 }
 

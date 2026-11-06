@@ -158,18 +158,21 @@ abstract final class Hub {
 
   /// [expectedUserId] is the account the login has to end up in, for signing
   /// in again to one that lost its session.
-  static Future<OAuthLoginUrl> oauthLogin(
+  static Future<BrowserLoginUrl> oauthLogin(
     String serverNameOrUrl, {
     String? expectedUserId,
+    required BrowserLoginPage callbackPage,
   }) => _decode('oauth_login', {
     'serverNameOrUrl': serverNameOrUrl,
     'expectedUserId': ?expectedUserId,
-  }, OAuthLoginUrl.fromJson);
+    'callbackPage': callbackPage.toJson(),
+  }, BrowserLoginUrl.fromJson);
 
-  static Future<void> oauthAbortLogin() => _call('oauth_abort_login');
+  static Future<void> oauthAbortLogin(int attempt) =>
+      _call('oauth_abort_login', {'attempt': attempt});
 
-  static Future<void> oauthRedirect(String redirectUrl) =>
-      _call('oauth_redirect', {'redirectUrl': redirectUrl});
+  static Future<void> oauthRedirect(int attempt, String redirectUrl) =>
+      _call('oauth_redirect', {'attempt': attempt, 'redirectUrl': redirectUrl});
 
   // Rooms
 
@@ -1774,18 +1777,24 @@ abstract final class HubEvents {
       _on('session_restored', (payload) => payload as bool);
 
   /// Emitted for every login attempt that reached the network, including
-  /// OAuth logins that finish after `Hub.oauthLogin` returned the URL.
+  /// browser logins that finish after `Hub.oauthLogin` returned the URL.
   static Stream<LoginCompleted> get loginCompleted => _on('login_completed', (
     payload,
   ) {
     final json = payload as JsonMap;
     final errorCode = json.stringOrNull('errorCode');
     return LoginCompleted(
+      attempt: json.integerOrNull('attempt'),
       success: json.boolean('success'),
       error: json.stringOrNull('error'),
       errorCode: errorCode == null ? null : HubErrorCode.fromWire(errorCode),
     );
   });
+
+  /// The attempt of a browser login that came back and is being exchanged for
+  /// a session: it can't be cancelled any more and ends with [loginCompleted].
+  static Stream<int> get browserLoginFinishing =>
+      _on('browser_login_finishing', (payload) => payload as int);
 
   static Stream<void> get loggedOut => _on('logged_out', (_) {});
 
@@ -1955,13 +1964,21 @@ abstract final class HubEvents {
 }
 
 class LoginCompleted {
+  /// The browser login this is the outcome of, as in
+  /// [BrowserLoginUrl.attempt]; null for a password login.
+  final int? attempt;
   final bool success;
 
   /// The raw error; show [errorCode] instead.
   final String? error;
   final HubErrorCode? errorCode;
 
-  const LoginCompleted({required this.success, this.error, this.errorCode});
+  const LoginCompleted({
+    this.attempt,
+    required this.success,
+    this.error,
+    this.errorCode,
+  });
 }
 
 class TimelineChanged {
@@ -2040,6 +2057,7 @@ enum HubErrorCode {
   incorrectPassword,
   userDeactivated,
   userLocked,
+  loginCancelled,
   accountExists,
   refreshTokensRequired,
   needsSignIn,

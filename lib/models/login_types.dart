@@ -47,20 +47,51 @@ class SsoIdentityProvider {
   }
 }
 
-/// Authorization URL for an OAuth login started with `oauth_login`.
-class OAuthLoginUrl {
+/// Where a browser login started with `oauth_login` goes.
+class BrowserLoginUrl {
+  /// Names this login to [Hub.oauthAbortLogin] and [Hub.oauthRedirect], and in
+  /// the `login_completed` event that ends it.
+  final int attempt;
   final String authUrl;
 
   /// On mobile platforms the in-app webview needs this to know which
-  /// navigation URL to intercept as the OAuth redirect.
+  /// navigation URL to intercept as the redirect.
   final String? redirectUri;
 
-  const OAuthLoginUrl({required this.authUrl, this.redirectUri});
+  const BrowserLoginUrl({
+    required this.attempt,
+    required this.authUrl,
+    this.redirectUri,
+  });
 
-  factory OAuthLoginUrl.fromJson(JsonMap json) {
-    return OAuthLoginUrl(
+  factory BrowserLoginUrl.fromJson(JsonMap json) {
+    return BrowserLoginUrl(
+      attempt: json.integer('attempt'),
       authUrl: json.string('authUrl'),
       redirectUri: json.stringOrNull('redirectUri'),
     );
   }
+}
+
+/// What the browser shows once a login came back to the app, in the app's
+/// language.
+class BrowserLoginPage {
+  final String successTitle;
+  final String successMessage;
+  final String failureTitle;
+  final String failureMessage;
+
+  const BrowserLoginPage({
+    required this.successTitle,
+    required this.successMessage,
+    required this.failureTitle,
+    required this.failureMessage,
+  });
+
+  JsonMap toJson() => {
+    'successTitle': successTitle,
+    'successMessage': successMessage,
+    'failureTitle': failureTitle,
+    'failureMessage': failureMessage,
+  };
 }

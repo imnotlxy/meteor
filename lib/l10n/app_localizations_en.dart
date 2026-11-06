@@ -37,6 +37,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorUserLocked => 'This account has been locked by the server';
 
   @override
+  String get errorLoginCancelled => 'The sign-in was cancelled in the browser';
+
+  @override
   String get errorNotFound => 'Not found';
 
   @override
@@ -3180,6 +3183,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginIncorrectCredentials => 'Incorrect username or password';
 
   @override
+  String get loginBrowserSuccessTitle => 'Signed in';
+
+  @override
+  String get loginBrowserSuccessMessage =>
+      'You can close this tab and return to Meteor.';
+
+  @override
+  String get loginBrowserFailureTitle => 'Sign-in failed';
+
+  @override
+  String get loginBrowserFailureMessage =>
+      'You can close this tab and try again in Meteor.';
+
+  @override
   String get loginServerRefused =>
       'The server refused this sign-in. Contact its administrator if this keeps happening.';
 
@@ -3199,6 +3216,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get loginWaitingForBrowser => 'Waiting for browser…';
+
+  @override
+  String get loginFinishing => 'Finishing sign-in…';
 
   @override
   String get loginContinueWithSso => 'Continue with Single Sign-On';

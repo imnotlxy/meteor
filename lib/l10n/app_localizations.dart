@@ -153,6 +153,12 @@ abstract class AppLocalizations {
   /// **'This account has been locked by the server'**
   String get errorUserLocked;
 
+  /// No description provided for @errorLoginCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'The sign-in was cancelled in the browser'**
+  String get errorLoginCancelled;
+
   /// No description provided for @errorNotFound.
   ///
   /// In en, this message translates to:
@@ -5265,6 +5271,30 @@ abstract class AppLocalizations {
   /// **'Incorrect username or password'**
   String get loginIncorrectCredentials;
 
+  /// No description provided for @loginBrowserSuccessTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Signed in'**
+  String get loginBrowserSuccessTitle;
+
+  /// No description provided for @loginBrowserSuccessMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'You can close this tab and return to Meteor.'**
+  String get loginBrowserSuccessMessage;
+
+  /// No description provided for @loginBrowserFailureTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign-in failed'**
+  String get loginBrowserFailureTitle;
+
+  /// No description provided for @loginBrowserFailureMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'You can close this tab and try again in Meteor.'**
+  String get loginBrowserFailureMessage;
+
   /// No description provided for @loginServerRefused.
   ///
   /// In en, this message translates to:
@@ -5300,6 +5330,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Waiting for browser…'**
   String get loginWaitingForBrowser;
+
+  /// No description provided for @loginFinishing.
+  ///
+  /// In en, this message translates to:
+  /// **'Finishing sign-in…'**
+  String get loginFinishing;
 
   /// No description provided for @loginContinueWithSso.
   ///

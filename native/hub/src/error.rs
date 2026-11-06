@@ -69,6 +69,8 @@ pub enum ErrorCode {
     UserDeactivated,
     /// A login was turned down because the server locked the account.
     UserLocked,
+    /// The user turned a login down in the browser.
+    LoginCancelled,
     /// A login signed in to an account the app is already signed in to.
     AccountExists,
     /// The homeserver issued a refresh token for a password login, which
@@ -99,7 +101,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 25] = [
+    pub(crate) const ALL: [Self; 26] = [
         Self::Network,
         Self::Timeout,
         Self::RateLimited,
@@ -113,6 +115,7 @@ impl ErrorCode {
         Self::IncorrectPassword,
         Self::UserDeactivated,
         Self::UserLocked,
+        Self::LoginCancelled,
         Self::AccountExists,
         Self::RefreshTokensRequired,
         Self::NeedsSignIn,
@@ -299,6 +302,10 @@ fn own_category(error: &(dyn StdError + 'static)) -> Option<ErrorCode> {
         },
         OAuthClientRegistrationError => |error| match error {
             OAuthClientRegistrationError::NotSupported => Some(ErrorCode::Unsupported),
+            _ => None,
+        },
+        OAuthAuthorizationCodeError => |error| match error {
+            OAuthAuthorizationCodeError::Cancelled => Some(ErrorCode::LoginCancelled),
             _ => None,
         },
         MediaError => |error| match error {
@@ -886,6 +893,7 @@ mod tests {
                 "incorrectPassword",
                 "userDeactivated",
                 "userLocked",
+                "loginCancelled",
                 "accountExists",
                 "refreshTokensRequired",
                 "needsSignIn",

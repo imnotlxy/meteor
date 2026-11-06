@@ -116,6 +116,32 @@ log = "warn"
   /// password login on.
   void hideOAuth() => _proxy.hidesOAuth = true;
 
+  /// Makes the app see an OAuth 2.0 server here that goes as far as handing
+  /// out authorization URLs. The test homeserver's own metadata names an
+  /// address other than the proxy's, which the sandbox can't reach.
+  void offerOAuth() {
+    _proxy.standIns['/auth_metadata'] = (_) => (
+      status: HttpStatus.ok,
+      location: null,
+      json: {
+        'issuer': '$url/',
+        'authorization_endpoint': '$url/authorize',
+        'token_endpoint': '$url/oauth2/token',
+        'revocation_endpoint': '$url/oauth2/revoke',
+        'registration_endpoint': '$url/oauth2/registration',
+        'response_types_supported': ['code'],
+        'response_modes_supported': ['query', 'fragment'],
+        'grant_types_supported': ['authorization_code', 'refresh_token'],
+        'code_challenge_methods_supported': ['S256'],
+      },
+    );
+    _proxy.standIns['/oauth2/registration'] = (_) => (
+      status: HttpStatus.created,
+      location: null,
+      json: {'client_id': 'meteor'},
+    );
+  }
+
   /// Makes every login of the app answer with [additions] on top of what the
   /// server answers.
   void addToLoginResponses(Map<String, Object?> additions) =>

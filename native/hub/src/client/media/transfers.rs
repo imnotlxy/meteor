@@ -71,6 +71,7 @@ impl From<ErrorCode> for TransferFailure {
             ErrorCode::Invalid
             | ErrorCode::UserDeactivated
             | ErrorCode::UserLocked
+            | ErrorCode::LoginCancelled
             | ErrorCode::AccountExists
             | ErrorCode::RefreshTokensRequired
             | ErrorCode::NeedsSignIn
@@ -1325,6 +1326,7 @@ mod tests {
                 ErrorCode::IncorrectPassword => ErrorCode::Forbidden,
                 ErrorCode::UserDeactivated
                 | ErrorCode::UserLocked
+                | ErrorCode::LoginCancelled
                 | ErrorCode::AccountExists
                 | ErrorCode::RefreshTokensRequired
                 | ErrorCode::NeedsSignIn

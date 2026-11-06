@@ -43,13 +43,15 @@ pub fn session_restored(restored: bool) {
     emit("session_restored", &restored);
 }
 
-/// Emitted for every login attempt that reached the network, including OAuth
-/// logins that finish asynchronously after `oauth_login` returned the
-/// authorization URL. A successful one is the navigation trigger for Dart.
-pub fn login_completed(response: &LoginResponse) {
+/// Emitted for every login attempt that reached the network, including
+/// browser logins that finish asynchronously after `oauth_login` returned the
+/// authorization URL, which name their `attempt`. A successful one is the
+/// navigation trigger for Dart.
+pub fn login_completed(response: &LoginResponse, attempt: Option<u64>) {
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
     struct Payload<'a> {
+        attempt: Option<u64>,
         success: bool,
         error: Option<&'a str>,
         error_code: Option<ErrorCode>,
@@ -57,11 +59,18 @@ pub fn login_completed(response: &LoginResponse) {
     emit(
         "login_completed",
         &Payload {
+            attempt,
             success: response.success,
             error: response.error.as_ref().map(|error| error.message.as_str()),
             error_code: response.error.as_ref().map(|error| error.code),
         },
     );
+}
+
+/// Browser login `attempt` came back and is being exchanged for a session,
+/// so it ends with `login_completed` and can't be cancelled any more.
+pub fn browser_login_finishing(attempt: u64) {
+    emit("browser_login_finishing", &attempt);
 }
 
 pub fn logged_out() {

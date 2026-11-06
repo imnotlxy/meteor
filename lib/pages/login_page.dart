@@ -1,6 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/hub_errors.dart';
@@ -622,18 +623,32 @@ class _SsoLoginSection extends StatefulWidget {
 
 class _SsoLoginSectionState extends State<_SsoLoginSection> {
   late final StreamSubscription _loginSubscription;
+  late final StreamSubscription _finishingSubscription;
   bool _isLoading = false;
   String? _errorMessage;
+
+  /// The browser came back: the attempt ends by itself and can't be left.
+  bool _isFinishing = false;
+
+  /// Stands for the start in flight, which giving up clears: the answer then
+  /// comes for nobody and its attempt is aborted.
+  Object? _starting;
+
+  /// The attempt waiting for the browser.
+  int? _attempt;
 
   @override
   void initState() {
     super.initState();
-    // The OAuth flow completes out of band (browser redirect), so failures
-    // arrive as events rather than as the result of `Hub.oauthLogin`.
+    // The login completes out of band (browser redirect), so failures arrive
+    // as events rather than as the result of `Hub.oauthLogin`.
     _loginSubscription = HubEvents.loginCompleted.listen((result) {
-      if (result.success || !mounted) return;
+      final attempt = result.attempt;
+      if (result.success || attempt == null || attempt != _attempt) return;
+      _attempt = null;
       setState(() {
         _isLoading = false;
+        _isFinishing = false;
         _errorMessage = describeLoginError(
           context.l10n,
           context.l10n.loginFailed,
@@ -642,113 +657,159 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
         );
       });
     });
+    _finishingSubscription = HubEvents.browserLoginFinishing.listen((attempt) {
+      if (attempt == _attempt) setState(() => _isFinishing = true);
+    });
   }
 
   @override
   void dispose() {
     _loginSubscription.cancel();
+    _finishingSubscription.cancel();
+    if (!_isFinishing) _abandonAttempt();
     super.dispose();
   }
 
-  void _openAuthUrl(OAuthLoginUrl response) {
-    if (Platform.isAndroid || Platform.isIOS) {
-      final redirectUri = response.redirectUri;
-      if (redirectUri == null) return;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => _OAuthWebViewPage(
-            authUrl: response.authUrl,
-            redirectUri: redirectUri,
-          ),
-          fullscreenDialog: true,
-        ),
-      );
+  void _abandonAttempt() {
+    _starting = null;
+    final attempt = _attempt;
+    _attempt = null;
+    if (attempt != null) unawaited(Hub.oauthAbortLogin(attempt));
+  }
+
+  void _openAuthUrl(BrowserLoginUrl response) {
+    if (defaultTargetPlatform
+        case TargetPlatform.android || TargetPlatform.iOS) {
+      unawaited(_completeInWebView(response));
     } else {
-      _launchUrl(response.authUrl);
+      unawaited(_launchInBrowser(response));
     }
   }
 
-  Future<void> _launchUrl(String url) async {
-    final uri = Uri.parse(url);
-    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!launched && mounted) {
-      setState(() {
-        _isLoading = false;
-        _errorMessage = context.l10n.loginBrowserLaunchFailed;
-      });
+  Future<void> _completeInWebView(BrowserLoginUrl response) async {
+    final redirectUri = response.redirectUri;
+    if (redirectUri == null) {
+      _giveUp(errorMessage: context.l10n.loginFailed);
+      return;
     }
+    final redirected = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => _OAuthWebViewPage(
+          attempt: response.attempt,
+          authUrl: response.authUrl,
+          redirectUri: redirectUri,
+        ),
+        fullscreenDialog: true,
+      ),
+    );
+    if (redirected != true && mounted && _attempt == response.attempt) {
+      _giveUp();
+    }
+  }
+
+  Future<void> _launchInBrowser(BrowserLoginUrl response) async {
+    final launchFailed = context.l10n.loginBrowserLaunchFailed;
+    var launched = false;
+    try {
+      launched = await launchUrl(
+        Uri.parse(response.authUrl),
+        mode: LaunchMode.externalApplication,
+      );
+    } on PlatformException {
+      launched = false;
+    }
+    final isStillWaiting =
+        mounted && _attempt == response.attempt && !_isFinishing;
+    if (!launched && isStillWaiting) {
+      _giveUp(errorMessage: launchFailed);
+    }
+  }
+
+  void _giveUp({String? errorMessage}) {
+    _abandonAttempt();
+    setState(() {
+      _isLoading = false;
+      _errorMessage = errorMessage;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          l10n.loginSsoSection,
-          style: Theme.of(context).textTheme.titleMedium
-              ?.copyWith(fontWeight: FontWeight.bold),
-        ),
-        if (widget.identityProviders.isNotEmpty) ...[
-          const SizedBox(height: 8),
+    return PopScope(
+      canPop: !_isFinishing,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           Text(
-            widget.identityProviders
-                .map((p) => p.name)
-                .join(l10n.loginListSeparator),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+            l10n.loginSsoSection,
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.bold),
           ),
-        ],
-        const SizedBox(height: 16),
-        if (_errorMessage != null) ...[
-          Text(
-            _errorMessage!,
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.error,
-              fontSize: 14,
+          if (widget.identityProviders.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              widget.identityProviders
+                  .map((p) => p.name)
+                  .join(l10n.loginListSeparator),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
-            textAlign: TextAlign.center,
-          ),
+          ],
           const SizedBox(height: 16),
-        ],
-        FilledButton.tonalIcon(
-          onPressed: _isLoading ? null : _handleSsoLogin,
-          icon: _isLoading
-              ? SizedBox(
-                  height: 18,
-                  width: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                )
-              : const Icon(Icons.login),
-          label: Text(
-            _isLoading
-                ? l10n.loginWaitingForBrowser
-                : l10n.loginContinueWithSso,
-          ),
-        ),
-        if (_isLoading) ...[
-          const SizedBox(height: 12),
-          Text(
-            l10n.loginCompleteInBrowser,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+          if (_errorMessage != null) ...[
+            Text(
+              _errorMessage!,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.error,
+                fontSize: 14,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+          ],
+          FilledButton.tonalIcon(
+            onPressed: _isLoading ? null : _handleSsoLogin,
+            icon: _isLoading
+                ? SizedBox(
+                    height: 18,
+                    width: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  )
+                : const Icon(Icons.login),
+            label: Text(
+              _isLoading
+                  ? (_isFinishing
+                        ? l10n.loginFinishing
+                        : l10n.loginWaitingForBrowser)
+                  : l10n.loginContinueWithSso,
             ),
           ),
-          const SizedBox(height: 8),
-          TextButton(onPressed: _cancelSsoLogin, child: Text(l10n.cancel)),
+          if (_isLoading && !_isFinishing) ...[
+            const SizedBox(height: 12),
+            Text(
+              l10n.loginCompleteInBrowser,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextButton(onPressed: _giveUp, child: Text(l10n.cancel)),
+          ],
         ],
-      ],
+      ),
     );
   }
 
   Future<void> _handleSsoLogin() async {
+    final l10n = context.l10n;
+    final starting = _starting = Object();
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -758,11 +819,23 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
       final response = await Hub.oauthLogin(
         widget.serverNameOrUrl,
         expectedUserId: widget.signInAgainAs,
+        callbackPage: BrowserLoginPage(
+          successTitle: l10n.loginBrowserSuccessTitle,
+          successMessage: l10n.loginBrowserSuccessMessage,
+          failureTitle: l10n.loginBrowserFailureTitle,
+          failureMessage: l10n.loginBrowserFailureMessage,
+        ),
       );
-      if (!mounted) return;
+      if (!identical(starting, _starting)) {
+        unawaited(Hub.oauthAbortLogin(response.attempt));
+        return;
+      }
+      _starting = null;
+      _attempt = response.attempt;
       _openAuthUrl(response);
     } on HubException catch (error) {
-      if (!mounted) return;
+      if (!identical(starting, _starting)) return;
+      _starting = null;
       setState(() {
         _isLoading = false;
         _errorMessage = describeLoginError(
@@ -774,22 +847,21 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
       });
     }
   }
-
-  void _cancelSsoLogin() {
-    unawaited(Hub.oauthAbortLogin());
-    setState(() {
-      _isLoading = false;
-    });
-  }
 }
 
 /// Full-screen in-app webview for completing OAuth 2.0 authentication on
 /// mobile platforms. The navigation delegate intercepts the redirect to the
-/// loopback URI, forwards it to Rust via [Hub.oauthRedirect], and closes
-/// the page.
+/// loopback URI, forwards it to Rust via [Hub.oauthRedirect], and closes the
+/// page with `true`. However else it closes, also through the system back
+/// button, the login section gives the attempt up.
 class _OAuthWebViewPage extends StatefulWidget {
-  const _OAuthWebViewPage({required this.authUrl, required this.redirectUri});
+  const _OAuthWebViewPage({
+    required this.attempt,
+    required this.authUrl,
+    required this.redirectUri,
+  });
 
+  final int attempt;
   final String authUrl;
   final String redirectUri;
 
@@ -812,8 +884,8 @@ class _OAuthWebViewPageState extends State<_OAuthWebViewPage> {
             if (!_redirectHandled &&
                 request.url.startsWith(widget.redirectUri)) {
               _redirectHandled = true;
-              unawaited(Hub.oauthRedirect(request.url));
-              if (mounted) Navigator.of(context).pop();
+              unawaited(Hub.oauthRedirect(widget.attempt, request.url));
+              if (mounted) Navigator.of(context).pop(true);
               return NavigationDecision.prevent;
             }
             return NavigationDecision.navigate;
@@ -830,10 +902,7 @@ class _OAuthWebViewPageState extends State<_OAuthWebViewPage> {
         leading: IconButton(
           tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
           icon: const Icon(Icons.close),
-          onPressed: () {
-            unawaited(Hub.oauthAbortLogin());
-            Navigator.of(context).pop();
-          },
+          onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(context.l10n.loginSignIn),
       ),
@@ -864,6 +933,7 @@ String describeLoginError(
     HubErrorCode.forbidden => l10n.loginServerRefused,
     HubErrorCode.userDeactivated => l10n.errorUserDeactivated,
     HubErrorCode.userLocked => l10n.errorUserLocked,
+    HubErrorCode.loginCancelled => l10n.errorLoginCancelled,
     HubErrorCode.unsupported => l10n.loginSlidingSyncUnsupported,
     HubErrorCode.accountExists => l10n.errorAccountExists,
     HubErrorCode.refreshTokensRequired => l10n.errorRefreshTokensRequired,

@@ -38,6 +38,10 @@ class RecordedRequest {
   };
 }
 
+/// What the proxy answers in the homeserver's place: [json], or a redirect to
+/// [location].
+typedef StandInAnswer = ({int status, Object? json, Uri? location});
+
 /// Requests kept from reaching the homeserver, to look at the app while it
 /// waits for them.
 class HeldRequests {
@@ -159,6 +163,10 @@ class LoggingProxy {
   /// Whether the app is told the homeserver has no OAuth 2.0 server.
   bool hidesOAuth = false;
 
+  /// By path ending: answers to the app's requests for what no test
+  /// homeserver can be configured to offer.
+  final standIns = <String, StandInAnswer Function(Uri)>{};
+
   Uri get url => Uri.parse('http://127.0.0.1:${_server.port}');
 
   Future<void> stop() async {
@@ -168,6 +176,13 @@ class LoggingProxy {
 
   static bool _isLogin(HttpRequest request) =>
       request.method == 'POST' && request.uri.path.endsWith('/login');
+
+  StandInAnswer? _standInFor(HttpRequest request) {
+    for (final MapEntry(key: ending, value: answer) in standIns.entries) {
+      if (request.uri.path.endsWith(ending)) return answer(request.uri);
+    }
+    return null;
+  }
 
   Future<void> _forward(HttpRequest request) async {
     final recorded = RecordedRequest(
@@ -187,6 +202,21 @@ class LoggingProxy {
           request.uri.path.endsWith('/auth_metadata')) {
         recorded.status = HttpStatus.notFound;
         request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+        return;
+      }
+      final standIn = recorded.actor == null ? _standInFor(request) : null;
+      if (standIn != null) {
+        recorded.status = standIn.status;
+        request.response.statusCode = standIn.status;
+        if (standIn.location case final location?) {
+          request.response.headers.set(HttpHeaders.locationHeader, '$location');
+        }
+        if (standIn.json case final json?) {
+          request.response
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode(json));
+        }
         await request.response.close();
         return;
       }

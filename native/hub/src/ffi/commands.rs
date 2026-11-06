@@ -8,10 +8,10 @@
 use super::runtime::CommandOutput;
 use crate::client;
 use crate::dto::{
-    ComposerDraftData, ComposerDraftSlotData, FavouriteOrderData, HistoryVisibilityData,
-    ImagePackImageData, JoinRuleData, MessageSearchFilterData, NewRoomAccessData,
-    PowerLevelActionData, RoomMediaItemData, RoomMediaPageDirection, RoomNotificationModeData,
-    SpaceJoinActionData,
+    BrowserLoginPage, ComposerDraftData, ComposerDraftSlotData, FavouriteOrderData,
+    HistoryVisibilityData, ImagePackImageData, JoinRuleData, MessageSearchFilterData,
+    NewRoomAccessData, PowerLevelActionData, RoomMediaItemData, RoomMediaPageDirection,
+    RoomNotificationModeData, SpaceJoinActionData,
 };
 use crate::error::{ErrorCode, HubError};
 use futures_util::future::BoxFuture;
@@ -71,25 +71,19 @@ pub(super) fn dispatch<'a>(
         }),
         "oauth_login" => Box::pin(async move {
             let a: OAuthLoginArgs = parse(args)?;
-            let response = client::oauth_login(a.server_name_or_url, a.expected_user_id).await;
-            if response.success {
-                CommandOutput::json(&OAuthLoginUrl {
-                    auth_url: response.auth_url.unwrap_or_default(),
-                    redirect_uri: response.redirect_uri,
-                })
-            } else {
-                Err(response
-                    .error
-                    .unwrap_or_else(|| HubError::new(ErrorCode::Unknown, "OAuth login failed")))
-            }
+            let url =
+                client::oauth_login(a.server_name_or_url, a.expected_user_id, a.callback_page)
+                    .await?;
+            CommandOutput::json(&url)
         }),
         "oauth_abort_login" => Box::pin(async move {
-            client::oauth_abort_login().await;
+            let a: BrowserLoginAttemptArgs = parse(args)?;
+            client::oauth_abort_login(a.attempt).await;
             unit()
         }),
         "oauth_redirect" => Box::pin(async move {
             let a: OAuthRedirectArgs = parse(args)?;
-            client::oauth_complete_from_redirect(a.redirect_url).await;
+            client::oauth_complete_from_redirect(a.attempt, a.redirect_url).await;
             unit()
         }),
 
@@ -1251,18 +1245,19 @@ struct LoginArgs {
 struct OAuthLoginArgs {
     server_name_or_url: String,
     expected_user_id: Option<String>,
+    callback_page: BrowserLoginPage,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct OAuthLoginUrl {
-    auth_url: String,
-    redirect_uri: Option<String>,
+struct BrowserLoginAttemptArgs {
+    attempt: u64,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct OAuthRedirectArgs {
+    attempt: u64,
     redirect_url: String,
 }
 

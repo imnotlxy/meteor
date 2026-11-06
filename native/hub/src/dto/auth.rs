@@ -1,5 +1,5 @@
 use crate::error::{ErrorCode, HubError};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub struct LoginResponse {
     pub success: bool,
@@ -74,15 +74,25 @@ pub struct SsoIdentityProvider {
     pub name: String,
 }
 
+/// Where a browser login goes.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct OAuthLoginUrlResponse {
-    pub success: bool,
-    pub auth_url: Option<String>,
+pub struct BrowserLoginUrl {
+    /// Names the attempt to abort or complete, and which `login_completed`
+    /// event is its outcome.
+    pub attempt: u64,
+    pub auth_url: String,
     /// On mobile platforms the in-app webview needs this to know which
-    /// navigation URL to intercept as the OAuth redirect.
+    /// navigation URL to intercept as the redirect.
     pub redirect_uri: Option<String>,
-    /// Returned to Dart as the command error instead.
-    #[serde(skip)]
-    pub error: Option<HubError>,
+}
+
+/// What the browser shows once it came back, in the language of the app.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserLoginPage {
+    pub success_title: String,
+    pub success_message: String,
+    pub failure_title: String,
+    pub failure_message: String,
 }

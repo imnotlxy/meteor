@@ -28,7 +28,7 @@ use crate::client::{
     session::legacy_password_refresh::{
         only_the_main_app_refreshes, only_the_main_app_refreshes_client,
     },
-    session::registry::{self, PendingOAuthLogin, Session, inheriting_session},
+    session::registry::{self, Session},
     session::store_repair::rebuild_damaged_stores,
     session::sync::{
         emit_current_sync_state, ensure_sliding_sync_supported, start_running_sync,
@@ -43,8 +43,7 @@ use crate::client::{
     timeline::read_receipt_retries::spawn_read_receipt_retry_worker,
 };
 use crate::dto::{
-    AccountSummaryData, AccountsData, LoginResponse, OAuthLoginUrlResponse,
-    ProbeLoginTypesResponse, SsoIdentityProvider,
+    AccountSummaryData, AccountsData, LoginResponse, ProbeLoginTypesResponse, SsoIdentityProvider,
 };
 use crate::error::{ErrorCode, HubError, HubResult, categorize_login};
 use crate::ffi::events;
@@ -54,10 +53,7 @@ use matrix_sdk::{
     authentication::{
         AuthSession,
         matrix::MatrixSession,
-        oauth::{
-            ClientId, ClientRegistrationData, OAuthSession, UserSession,
-            registration::{ApplicationType, ClientMetadata, Localized, OAuthGrantType},
-        },
+        oauth::{ClientId, OAuthSession, UserSession},
     },
     config::RequestConfig,
     cross_process_lock::CrossProcessLockConfig,
@@ -65,7 +61,6 @@ use matrix_sdk::{
     ruma::{
         RoomId,
         api::{client::session::get_login_types::v3::LoginType, error::UnknownTokenErrorData},
-        serde::Raw,
     },
     sliding_sync::VersionBuilder as SlidingSyncVersionBuilder,
     store::RoomLoadSettings,
@@ -80,13 +75,13 @@ use std::{
     },
     time::Duration,
 };
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
-    sync::Mutex,
-    time::Instant,
-};
-use tokio_util::sync::CancellationToken;
+use tokio::{sync::Mutex, time::Instant};
+
+#[path = "browser_login.rs"]
+mod browser_login;
+
+use browser_login::discard_pending_browser_login;
+pub use browser_login::{oauth_abort_login, oauth_complete_from_redirect, oauth_login};
 
 /// Held by every switch of the main session (login, restore and every way of
 /// ending a session), which replace the current session and delete or create
@@ -1039,7 +1034,7 @@ async fn switch_account_in(app_dir: &Path, account_id: String) -> HubResult<()> 
     }
     // Before anything stops: failing here leaves the running account as it is.
     activate_account(&dir)?;
-    discard_pending_oauth_login().await;
+    discard_pending_browser_login().await;
     leave_running_account(&current).await;
     let Err(error) = restore_stored_session_at(dir.path().to_path_buf()).await else {
         return Ok(());
@@ -1424,7 +1419,9 @@ pub(in crate::client) async fn login_as_device(
         error: result.err(),
     };
     if response.success {
-        events::login_completed(&response);
+        // A browser left open on another login must not take over from here.
+        discard_pending_browser_login().await;
+        events::login_completed(&response, None);
     }
     response
 }
@@ -1797,437 +1794,12 @@ async fn restart_with_other_stored_tokens_at(dir: PathBuf, client: &Arc<Client>)
     adoption
 }
 
-/// Starts an OAuth login to an account of its own directory, which like a
-/// password login only replaces the running account once it succeeds.
-pub async fn oauth_login(
-    server_name_or_url: String,
-    expected_user_id: Option<String>,
-) -> OAuthLoginUrlResponse {
-    let _switch = SESSION_SWITCH.lock().await;
-    let ready = match check_issuing_session() {
-        Ok(()) => finish_layout_migration().await,
-        Err(error) => Err(error),
-    };
-    if let Err(error) = ready {
-        return OAuthLoginUrlResponse {
-            success: false,
-            auth_url: None,
-            redirect_uri: None,
-            error: Some(error),
-        };
-    }
-    discard_pending_oauth_login().await;
-    let dir = layout::new_login_dir(&app_data_dir());
-    let response = start_oauth_login(server_name_or_url, &dir, expected_user_id).await;
-    if !response.success {
-        remove_stored_session_at(dir.path().to_path_buf()).await;
-    }
-    response
-}
-
-async fn start_oauth_login(
-    server_name_or_url: String,
-    dir: &AccountDir,
-    expected_user_id: Option<String>,
-) -> OAuthLoginUrlResponse {
-    let data_path = match ensure_data_path_at(dir.path()) {
-        Ok(path) => path,
-        Err(e) => {
-            return OAuthLoginUrlResponse {
-                success: false,
-                auth_url: None,
-                redirect_uri: None,
-                error: Some(HubError::new(ErrorCode::Unknown, e)),
-            };
-        }
-    };
-
-    let client = match main_app_client_builder(&data_path)
-        .server_name_or_homeserver_url(&server_name_or_url)
-        .build()
-        .await
-    {
-        Ok(c) => Arc::new(c),
-        Err(e) => {
-            return OAuthLoginUrlResponse {
-                success: false,
-                auth_url: None,
-                redirect_uri: None,
-                error: Some(HubError::sdk("Failed to build client", &e)),
-            };
-        }
-    };
-
-    if let Err(error) = ensure_sliding_sync_supported(&client).await {
-        return OAuthLoginUrlResponse {
-            success: false,
-            auth_url: None,
-            redirect_uri: None,
-            error: Some(error),
-        };
-    }
-
-    if let Err(error) =
-        install_session_persistence_at(&client, dir.path().to_path_buf(), MAIN_PROCESS_LOCK_HOLDER)
-            .await
-    {
-        return OAuthLoginUrlResponse {
-            success: false,
-            auth_url: None,
-            redirect_uri: None,
-            error: Some(error),
-        };
-    }
-
-    let is_mobile = cfg!(any(target_os = "android", target_os = "ios"));
-
-    let (redirect_uri, listener) = if is_mobile {
-        // On mobile the in-app webview intercepts the redirect navigation,
-        // so we only need a concrete port for the registered redirect URI.
-        // The TCP listener is dropped immediately; the webview never
-        // actually connects to it.
-        let port = match TcpListener::bind("127.0.0.1:0").await {
-            Ok(l) => match l.local_addr() {
-                Ok(addr) => addr.port(),
-                Err(e) => {
-                    return OAuthLoginUrlResponse {
-                        success: false,
-                        auth_url: None,
-                        redirect_uri: None,
-                        error: Some(HubError::sdk("Failed to get redirect port", &e)),
-                    };
-                }
-            },
-            Err(e) => {
-                return OAuthLoginUrlResponse {
-                    success: false,
-                    auth_url: None,
-                    redirect_uri: None,
-                    error: Some(HubError::sdk("Failed to bind for redirect port", &e)),
-                };
-            }
-        };
-        let uri = match url::Url::parse(&format!("http://127.0.0.1:{}/callback", port)) {
-            Ok(u) => u,
-            Err(e) => {
-                return OAuthLoginUrlResponse {
-                    success: false,
-                    auth_url: None,
-                    redirect_uri: None,
-                    error: Some(HubError::sdk("Failed to parse redirect URI", &e)),
-                };
-            }
-        };
-        (uri, None)
-    } else {
-        let listener = match TcpListener::bind("127.0.0.1:0").await {
-            Ok(l) => l,
-            Err(e) => {
-                return OAuthLoginUrlResponse {
-                    success: false,
-                    auth_url: None,
-                    redirect_uri: None,
-                    error: Some(HubError::sdk("Failed to start redirect server", &e)),
-                };
-            }
-        };
-
-        let port = match listener.local_addr() {
-            Ok(addr) => addr.port(),
-            Err(e) => {
-                return OAuthLoginUrlResponse {
-                    success: false,
-                    auth_url: None,
-                    redirect_uri: None,
-                    error: Some(HubError::sdk("Failed to get redirect port", &e)),
-                };
-            }
-        };
-
-        let uri = match url::Url::parse(&format!("http://127.0.0.1:{}/callback", port)) {
-            Ok(u) => u,
-            Err(e) => {
-                return OAuthLoginUrlResponse {
-                    success: false,
-                    auth_url: None,
-                    redirect_uri: None,
-                    error: Some(HubError::sdk("Failed to parse redirect URI", &e)),
-                };
-            }
-        };
-        (uri, Some(listener))
-    };
-
-    let client_uri = match url::Url::parse("https://github.com/meteor") {
-        Ok(u) => u,
-        Err(_) => match url::Url::parse("https://example.org") {
-            Ok(u) => u,
-            Err(e) => {
-                return OAuthLoginUrlResponse {
-                    success: false,
-                    auth_url: None,
-                    redirect_uri: None,
-                    error: Some(HubError::sdk("Failed to parse client URI", &e)),
-                };
-            }
-        },
-    };
-
-    // RFC 8252 §7.3: loopback redirect URIs are registered without a port,
-    // and the authorization server must accept any port at authorization time.
-    // Some servers reject registration if a port is given.
-    let mut registered_redirect_uri = redirect_uri.clone();
-    let _ = registered_redirect_uri.set_port(None);
-
-    let metadata = ClientMetadata {
-        application_type: ApplicationType::Native,
-        grant_types: vec![OAuthGrantType::AuthorizationCode {
-            redirect_uris: vec![registered_redirect_uri],
-        }],
-        client_uri: Localized::new(client_uri, []),
-        client_name: Some(Localized::new("Meteor".to_string(), [])),
-        logo_uri: None,
-        policy_uri: None,
-        tos_uri: None,
-    };
-
-    let raw_metadata = match Raw::new(&metadata) {
-        Ok(r) => r,
-        Err(e) => {
-            return OAuthLoginUrlResponse {
-                success: false,
-                auth_url: None,
-                redirect_uri: None,
-                error: Some(HubError::sdk("Failed to serialize client metadata", &e)),
-            };
-        }
-    };
-
-    let registration_data = ClientRegistrationData::from(raw_metadata);
-
-    let auth_data = match client
-        .oauth()
-        .login(redirect_uri.clone(), None, Some(registration_data), None)
-        .build()
-        .await
-    {
-        Ok(data) => data,
-        Err(e) => {
-            return OAuthLoginUrlResponse {
-                success: false,
-                auth_url: None,
-                redirect_uri: None,
-                error: Some(HubError::sdk("Failed to start OAuth login", &e)),
-            };
-        }
-    };
-
-    let auth_url = auth_data.url.to_string();
-    let state = auth_data.state;
-
-    let cancel = CancellationToken::new();
-    let login = registry::next_oauth_login_id();
-    registry::set_pending_oauth(PendingOAuthLogin {
-        id: login,
-        client,
-        dir: dir.path().to_path_buf(),
-        expected_user_id,
-        state,
-        cancel: cancel.clone(),
-    });
-
-    if let Some(listener) = listener {
-        let redirect_base = redirect_uri.to_string();
-        let redirect_base = redirect_base.trim_end_matches('/').to_owned();
-        // Not one of the session's tasks: completing the login ends that
-        // session, which waits for all of those.
-        tokio::spawn(inheriting_session(async move {
-            let accept_result = tokio::select! {
-                _ = cancel.cancelled() => return,
-                result = listener.accept() => result,
-            };
-
-            let Ok((mut stream, _)) = accept_result else {
-                return;
-            };
-
-            let mut buf = vec![0u8; 8192];
-            let n = match stream.read(&mut buf).await {
-                Ok(n) if n > 0 => n,
-                _ => {
-                    let _ = stream
-                        .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
-                        .await;
-                    fail_oauth_login(login, invalid_redirect()).await;
-                    return;
-                }
-            };
-
-            let request = String::from_utf8_lossy(&buf[..n]);
-            let path = request
-                .lines()
-                .next()
-                .and_then(|line| line.split_whitespace().nth(1));
-
-            let Some(path) = path else {
-                let _ = stream
-                    .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
-                    .await;
-                fail_oauth_login(login, invalid_redirect()).await;
-                return;
-            };
-
-            let full_url = format!("{}{}", redirect_base, path);
-
-            let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!DOCTYPE html><html><body style=\"text-align:center;font-family:sans-serif;padding:2em\"><h1>Login completed</h1><p>You can close this tab and return to Meteor.</p></body></html>";
-            let _ = stream.write_all(response.as_bytes()).await;
-            let _ = stream.shutdown().await;
-
-            let parsed_url = match url::Url::parse(&full_url) {
-                Ok(u) => u,
-                Err(e) => {
-                    fail_oauth_login(login, unparsable_redirect(&e)).await;
-                    return;
-                }
-            };
-
-            complete_oauth_login(login, parsed_url).await;
-        }));
-    }
-
-    let redirect_uri_str = if is_mobile {
-        Some(redirect_uri.to_string())
-    } else {
-        None
-    };
-
-    OAuthLoginUrlResponse {
-        success: true,
-        auth_url: Some(auth_url),
-        redirect_uri: redirect_uri_str,
-        error: None,
-    }
-}
-
-/// Finishes OAuth login `login` with the redirect the browser came back
-/// with, unless that login was discarded while the redirect waited here.
-async fn complete_oauth_login(login: u64, url: url::Url) {
-    let _switch = SESSION_SWITCH.lock().await;
-    let Some(pending) = registry::take_pending_oauth_login(login) else {
-        return;
-    };
-    // Whatever replaced the session this login waited in reports for itself.
-    if check_issuing_session().is_err() {
-        discard_unfinished_login(pending).await;
-        return;
-    }
-    if let Err(e) = pending.client.oauth().finish_login(url.into()).await {
-        discard_unfinished_login(pending).await;
-        report_oauth_login_failed(HubError::sdk("OAuth login failed", &e));
-        return;
-    }
-    let PendingOAuthLogin {
-        client,
-        dir,
-        expected_user_id,
-        ..
-    } = pending;
-
-    // OAuth has no initial device name; the authorization server names the
-    // device after the client, if at all. A failed rename leaves that name
-    // and must not fail the login.
-    if let Some(device_id) = client.device_id()
-        && let Err(error) = client
-            .rename_device(device_id, &device_display_name())
-            .await
-    {
-        eprintln!("meteor: naming the new OAuth session failed: {error}");
-    }
-
-    let result = start_new_account(client, AccountDir::at(dir), expected_user_id).await;
-    events::login_completed(&LoginResponse {
-        success: result.is_ok(),
-        error: result.err(),
-    });
-}
-
-/// Ends OAuth login `login` with `error`, unless it was discarded already.
-async fn fail_oauth_login(login: u64, error: HubError) {
-    let _switch = SESSION_SWITCH.lock().await;
-    if let Some(pending) = registry::take_pending_oauth_login(login) {
-        discard_unfinished_login(pending).await;
-        report_oauth_login_failed(error);
-    }
-}
-
-fn report_oauth_login_failed(error: HubError) {
-    events::login_completed(&LoginResponse {
-        success: false,
-        error: Some(error),
-    });
-}
-
-fn invalid_redirect() -> HubError {
-    HubError::invalid("Invalid redirect from browser")
-}
-
-fn unparsable_redirect(error: &url::ParseError) -> HubError {
-    HubError::invalid(format!("Failed to parse redirect URL: {error}"))
-}
-
 /// Writing the session file failed, which only the local disk can cause.
 fn not_persisted(error: String) -> HubError {
     HubError::new(
         ErrorCode::Unknown,
         format!("Failed to persist session: {error}"),
     )
-}
-
-pub async fn oauth_complete_from_redirect(redirect_url: String) {
-    let Some(login) = registry::pending_oauth_id() else {
-        report_oauth_login_failed(HubError::invalid("No pending OAuth login to complete"));
-        return;
-    };
-
-    let parsed_url = match url::Url::parse(&redirect_url) {
-        Ok(u) => u,
-        Err(e) => {
-            fail_oauth_login(login, unparsable_redirect(&e)).await;
-            return;
-        }
-    };
-
-    complete_oauth_login(login, parsed_url).await;
-}
-
-pub async fn oauth_abort_login() {
-    let _switch = SESSION_SWITCH.lock().await;
-    if let Some(pending) = registry::take_pending_oauth() {
-        let _ = pending.client.oauth().abort_login(&pending.state).await;
-        discard_unfinished_login(pending).await;
-    }
-}
-
-/// Drops the OAuth login waiting for the browser, if any, with the account
-/// directory it was going to sign in to.
-async fn discard_pending_oauth_login() {
-    if let Some(pending) = registry::take_pending_oauth() {
-        discard_unfinished_login(pending).await;
-    }
-}
-
-/// The caller holds [`SESSION_SWITCH`], which a redirect already on its way
-/// waits for before it finds out that its login is gone.
-async fn discard_unfinished_login(pending: PendingOAuthLogin) {
-    let PendingOAuthLogin {
-        client,
-        dir,
-        cancel,
-        ..
-    } = pending;
-    cancel.cancel();
-    drop(client);
-    remove_stored_session_at(dir).await;
 }
 
 async fn start_sync(client: Arc<Client>, account: AccountDir) -> HubResult<()> {
@@ -2519,6 +2091,10 @@ pub(in crate::client) fn is_same_session(client: &Client, other: &Client) -> boo
         .session_meta()
         .is_some_and(|meta| other.session_meta() == Some(meta))
 }
+
+#[cfg(test)]
+#[path = "browser_login_tests.rs"]
+mod browser_login_tests;
 
 #[cfg(test)]
 #[path = "token_conflict_tests.rs"]

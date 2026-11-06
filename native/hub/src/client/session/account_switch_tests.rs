@@ -3,15 +3,18 @@
 //! that ended, OAuth logins replacing each other, and the layout an account
 //! stored before several accounts were possible.
 
+use super::browser_login::{
+    complete_browser_login, discard_pending_browser_login, fail_browser_login,
+};
 use super::{
     MAIN_SESSION_TESTS, SESSION_SWITCH, StoredAuthSession, StoredSession, clear_per_account_state,
-    complete_oauth_login, discard_pending_oauth_login, fail_oauth_login, install_client, logout,
-    main_app_client_builder, read_stored_session_at, restore_stored_session_at,
-    start_main_account_in, stop_running_sync, switch_account_in, write_stored_session_at,
+    install_client, logout, main_app_client_builder, read_stored_session_at,
+    restore_stored_session_at, start_main_account_in, stop_running_sync, switch_account_in,
+    write_stored_session_at,
 };
 use crate::client::session::{
     layout::{self, AccountDir},
-    registry::{self, PendingOAuthLogin},
+    registry::{self, PendingBrowserLogin},
 };
 use crate::client::testing::scratch_dir;
 use crate::ffi::events::{self, posted_events_for_tests};
@@ -296,9 +299,9 @@ async fn pending_login(app: &Path, name: &str) -> (u64, AccountDir, Cancellation
     let account = AccountDir::at(layout::accounts_dir(app).join(name));
     let created = std::fs::create_dir_all(account.store());
     assert!(created.is_ok(), "{created:?}");
-    let id = registry::next_oauth_login_id();
+    let id = registry::next_browser_login_id();
     let cancel = CancellationToken::new();
-    registry::set_pending_oauth(PendingOAuthLogin {
+    registry::set_pending_browser_login(PendingBrowserLogin {
         id,
         client: pending_client(&account).await,
         dir: account.path().to_path_buf(),
@@ -311,7 +314,7 @@ async fn pending_login(app: &Path, name: &str) -> (u64, AccountDir, Cancellation
 
 async fn discard_pending_login() {
     let _switch = SESSION_SWITCH.lock().await;
-    discard_pending_oauth_login().await;
+    discard_pending_browser_login().await;
 }
 
 fn redirect() -> url::Url {
@@ -342,10 +345,10 @@ async fn a_redirect_of_a_replaced_login_leaves_the_login_that_replaced_it_alone(
     discard_pending_login().await;
     let (current, account, listener) = pending_login(&app, "current").await;
 
-    complete_oauth_login(replaced, redirect()).await;
-    fail_oauth_login(replaced, crate::error::HubError::invalid("redirect")).await;
+    complete_browser_login(replaced, redirect()).await;
+    fail_browser_login(replaced, crate::error::HubError::invalid("redirect")).await;
 
-    let still_pending = registry::pending_oauth_id();
+    let still_pending = registry::pending_browser_login_id();
     let dir_kept = account.path().exists();
     let listening = !listener.is_cancelled();
     discard_pending_login().await;

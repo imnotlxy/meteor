@@ -37,6 +37,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorUserLocked => 'This account has been locked by the server';
 
   @override
+  String get errorLoginCancelled => 'The sign-in was cancelled in the browser';
+
+  @override
   String get errorNotFound => 'Not found';
 
   @override
@@ -3180,6 +3183,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loginIncorrectCredentials => 'Incorrect username or password';
 
   @override
+  String get loginBrowserSuccessTitle => 'Signed in';
+
+  @override
+  String get loginBrowserSuccessMessage =>
+      'You can close this tab and return to Meteor.';
+
+  @override
+  String get loginBrowserFailureTitle => 'Sign-in failed';
+
+  @override
+  String get loginBrowserFailureMessage =>
+      'You can close this tab and try again in Meteor.';
+
+  @override
   String get loginServerRefused =>
       'The server refused this sign-in. Contact its administrator if this keeps happening.';
 
@@ -3199,6 +3216,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get loginWaitingForBrowser => 'Waiting for browser…';
+
+  @override
+  String get loginFinishing => 'Finishing sign-in…';
 
   @override
   String get loginContinueWithSso => 'Continue with Single Sign-On';
@@ -5849,6 +5869,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get errorUserLocked => '此账号已被服务器锁定';
+
+  @override
+  String get errorLoginCancelled => '已在浏览器中取消登录';
 
   @override
   String get errorNotFound => '找不到对应的内容';
@@ -8857,6 +8880,18 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get loginIncorrectCredentials => '用户名或密码不正确';
 
   @override
+  String get loginBrowserSuccessTitle => '登录成功';
+
+  @override
+  String get loginBrowserSuccessMessage => '可以关闭此标签页并返回 Meteor。';
+
+  @override
+  String get loginBrowserFailureTitle => '登录失败';
+
+  @override
+  String get loginBrowserFailureMessage => '可以关闭此标签页，然后在 Meteor 中重试。';
+
+  @override
   String get loginServerRefused => '服务器拒绝了此次登录。如果一直这样，请联系服务器管理员。';
 
   @override
@@ -8874,6 +8909,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get loginWaitingForBrowser => '正在等待浏览器…';
+
+  @override
+  String get loginFinishing => '正在完成登录…';
 
   @override
   String get loginContinueWithSso => '使用单点登录继续';
