@@ -74,7 +74,7 @@ class _RoomListPageState extends State<RoomListPage>
     parent: AlwaysScrollableScrollPhysics(),
   );
   static const int _maxRecentRoomCount = 20;
-  static const Duration _searchDebounce = Duration(milliseconds: 300);
+  static const Duration _searchDebounce = Duration(milliseconds: 250);
 
   final GlobalKey<SpacesPaneState> _spacesPaneKey = GlobalKey();
   late final ScrollController _roomListScrollController;
@@ -988,7 +988,7 @@ class _RoomListPageState extends State<RoomListPage>
             onPressed: () => Navigator.of(context).pop(false),
             child: Text(context.l10n.cancel),
           ),
-          TextButton(
+          FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
             child: Text(context.l10n.roomListLeave),
           ),

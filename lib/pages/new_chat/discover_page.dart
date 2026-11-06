@@ -13,6 +13,7 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/search_clear_button.dart';
 
 /// Discover page for finding public rooms and spaces from Matrix room
 /// directories, or joining one by its address or ID. Rooms that only let
@@ -275,12 +276,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
                       : l10n.discoverRoomsHint,
                   leading: const Icon(Icons.search),
                   trailing: [
-                    IconButton(
-                      icon: Icon(Icons.close),
+                    SearchClearButton(
+                      controller: _queryController,
                       tooltip: l10n.roomSearchClear,
-                      onPressed: () {
-                        _queryController.clear();
-                      },
                     ),
                   ],
                 ),

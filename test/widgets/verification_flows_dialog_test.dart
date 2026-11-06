@@ -24,6 +24,13 @@ VerificationFlow _flow(
   cancellation: cancellation,
 );
 
+/// A waiting dialog shows a spinner, which `pumpAndSettle` would wait out
+/// forever.
+Future<void> settleDialog(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
+}
+
 void main() {
   late FakeNative native;
   late ValueNotifier<List<VerificationFlow>> flows;
@@ -58,8 +65,19 @@ void main() {
       context: context,
       builder: (_) => VerificationFlowsDialog(flows: flows),
     );
-    await tester.pumpAndSettle();
+    await settleDialog(tester);
   }
+
+  testWidgets('a confirmed comparison waits with a spinner, not a button', (
+    tester,
+  ) async {
+    flows.value = [_flow(VerificationFlowState.confirmed)];
+    await openDialog(tester);
+
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(FilledButton), findsNothing);
+    expect(find.text('Cancel'), findsOneWidget);
+  });
 
   testWidgets('an accepted request waits for the other side to start', (
     tester,
@@ -88,7 +106,7 @@ void main() {
     await openDialog(tester);
 
     await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
+    await settleDialog(tester);
     expect(find.byType(VerificationFlowsDialog), findsOneWidget);
     expect(native.commands, isEmpty);
   });

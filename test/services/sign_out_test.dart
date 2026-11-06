@@ -113,7 +113,7 @@ void main() {
 
       await tester.tap(find.text('Logout'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, 'Logout'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Logout'));
       await settleSignOut(tester);
 
       expectSignedOutThroughTheSharedFlow();
@@ -147,7 +147,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Log out'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, 'Log out'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Log out'));
       await settleSignOut(tester);
 
       expectSignedOutThroughTheSharedFlow();

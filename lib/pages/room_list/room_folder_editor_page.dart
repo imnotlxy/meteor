@@ -86,8 +86,11 @@ Future<bool> confirmDeleteRoomFolder(BuildContext context, String name) async {
           onPressed: () => Navigator.of(context).pop(false),
           child: Text(l10n.cancel),
         ),
-        TextButton(
-          style: TextButton.styleFrom(foregroundColor: colorScheme.error),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: colorScheme.error,
+            foregroundColor: colorScheme.onError,
+          ),
           onPressed: () => Navigator.of(context).pop(true),
           child: Text(l10n.delete),
         ),

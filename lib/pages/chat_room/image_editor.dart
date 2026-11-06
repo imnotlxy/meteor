@@ -290,7 +290,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
               onPressed: () => Navigator.of(context).pop(false),
               child: Text(context.l10n.imageEditorStay),
             ),
-            TextButton(
+            FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
               child: Text(context.l10n.imageEditorExit),
             ),

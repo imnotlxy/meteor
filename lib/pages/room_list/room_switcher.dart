@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/pages/room_list/room_unread_badge.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/highlighted_item_reveal.dart';
@@ -320,16 +321,8 @@ class _RoomSwitcherTile extends StatelessWidget {
       subtitle: detail == null
           ? null
           : Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: room.unreadCount > 0
-          ? Badge(
-              label: Text('${room.unreadCount}'),
-              backgroundColor: room.unreadMentionsCount > 0
-                  ? colorScheme.error
-                  : colorScheme.primary,
-              textColor: room.unreadMentionsCount > 0
-                  ? colorScheme.onError
-                  : colorScheme.onPrimary,
-            )
+      trailing: RoomUnreadBadge.isShownFor(room)
+          ? RoomUnreadBadge(room: room)
           : null,
       onTap: onTap,
     );

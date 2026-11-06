@@ -3285,12 +3285,6 @@ abstract class AppLocalizations {
   /// **'They Match'**
   String get sasTheyMatch;
 
-  /// Button label while waiting for the other device to confirm the emoji comparison.
-  ///
-  /// In en, this message translates to:
-  /// **'Waiting'**
-  String get sasWaiting;
-
   /// No description provided for @sasAcceptOnOtherDevice.
   ///
   /// In en, this message translates to:

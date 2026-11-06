@@ -725,17 +725,15 @@ String _clipboardImageErrorText(
   ClipboardImageError.unencodable => l10n.attachmentPasteUnencodable,
 };
 
-/// Shows [content] as a dialog on desktop and a bottom sheet on phones.
+/// Shows [content] as a bottom sheet in a narrow window and a dialog in a wide
+/// one.
 Future<void> _showAttachmentSheet(BuildContext context, Widget content) {
-  final isMobile = switch (defaultTargetPlatform) {
-    TargetPlatform.android || TargetPlatform.iOS => true,
-    _ => false,
-  };
-  if (isMobile) {
+  if (MediaQuery.sizeOf(context).width < kTwoPaneBreakpoint) {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      showDragHandle: true,
       builder: (context) => content,
     );
   }

@@ -151,7 +151,6 @@ class _EmojiPickerState extends State<EmojiPicker>
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final colorScheme = Theme.of(context).colorScheme;
     final customEmoji = widget.customEmoji;
     final extraTab = widget.extraTab;
     final query = _searchController.text;
@@ -190,11 +189,10 @@ class _EmojiPickerState extends State<EmojiPicker>
             ),
           )
         else ...[
-          TabBar(
+          TabBar.secondary(
             controller: _tabController,
-            labelColor: colorScheme.primary,
-            unselectedLabelColor: colorScheme.onSurfaceVariant,
-            indicatorColor: colorScheme.primary,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             labelPadding: EdgeInsets.zero,
             tabs: [
               if (_hasRecentTab)
@@ -252,7 +250,10 @@ class _IconTab extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: label,
-      child: Tab(icon: Icon(icon, semanticLabel: label), height: 40),
+      child: SizedBox(
+        width: kMinInteractiveDimension,
+        child: Tab(icon: Icon(icon, semanticLabel: label), height: 40),
+      ),
     );
   }
 }

@@ -75,9 +75,26 @@ void main() {
     expect(find.text('🐵'), findsOneWidget);
     expect(find.text('😀'), findsNothing);
 
+    await tester.ensureVisible(_tooltip('Symbols'));
+    await tester.pumpAndSettle();
     await tester.tap(_tooltip('Symbols'));
     await tester.pumpAndSettle();
     expect(find.text('🏧'), findsOneWidget);
+  });
+
+  testWidgets('every tab keeps a full touch target on a narrow picker', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(buildPicker());
+
+    expect(
+      tester.getSize(_tooltip('Animals & nature')).width,
+      greaterThanOrEqualTo(kMinInteractiveDimension),
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('my emoji start as an add tile with a hint', (tester) async {

@@ -303,12 +303,13 @@ class _SettingsPageState extends State<SettingsPage> {
             onPressed: () => Navigator.of(context).pop(false),
             child: Text(context.l10n.cancel),
           ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(
-              context.l10n.settingsLogout,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
             ),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(context.l10n.settingsLogout),
           ),
         ],
       ),

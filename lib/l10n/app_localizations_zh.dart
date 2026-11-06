@@ -2014,9 +2014,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sasTheyMatch => 'They Match';
 
   @override
-  String get sasWaiting => 'Waiting';
-
-  @override
   String get sasAcceptOnOtherDevice =>
       'Accept the verification request on your other device.';
 
@@ -7731,9 +7728,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get sasTheyMatch => '一致';
-
-  @override
-  String get sasWaiting => '等待中';
 
   @override
   String get sasAcceptOnOtherDevice => '请在你的另一台设备上接受验证请求。';

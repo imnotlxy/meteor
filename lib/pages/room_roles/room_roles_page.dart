@@ -10,6 +10,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/settings_status.dart';
+import 'package:meteor/widgets/menu_icon_button.dart';
 
 /// A room's admins and moderators, and the role each room action needs.
 ///
@@ -400,7 +401,6 @@ Future<bool> confirmRemoveOwnRole(
   return confirmed ?? false;
 }
 
-enum _MemberAction { changeRole, removeRole }
 
 class _RoleGroup extends StatelessWidget {
   final String title;
@@ -491,20 +491,16 @@ class _RoleMemberTile extends StatelessWidget {
           ? const SettingsSavingIndicator()
           : !canChange
           ? null
-          : PopupMenuButton<_MemberAction>(
+          : MenuIconButton(
               tooltip: l10n.rolesMemberActions(member.displayName),
-              onSelected: (action) => switch (action) {
-                _MemberAction.changeRole => onChangeRole(member),
-                _MemberAction.removeRole => onRemoveRole?.call(member),
-              },
-              itemBuilder: (context) => [
-                PopupMenuItem(
-                  value: _MemberAction.changeRole,
+              menuChildren: [
+                MenuItemButton(
+                  onPressed: () => onChangeRole(member),
                   child: Text(l10n.membersChangeRole),
                 ),
-                if (onRemoveRole != null)
-                  PopupMenuItem(
-                    value: _MemberAction.removeRole,
+                if (onRemoveRole case final onRemoveRole?)
+                  MenuItemButton(
+                    onPressed: () => onRemoveRole(member),
                     child: Text(l10n.rolesRemoveRole),
                   ),
               ],
@@ -552,9 +548,10 @@ class PowerLevelThresholdTile extends StatelessWidget {
         ? '${powerLevelLabel(l10n, level)} · ${l10n.rolesAboveOwnRole}'
         : powerLevelLabel(l10n, level);
 
-    final tile = ListTile(
+    Widget tile(VoidCallback? onTap) => ListTile(
       title: Text(label),
       subtitle: Text(subtitle),
+      onTap: onTap,
       enabled: onChanged != null || !showsOwnRoleLimit,
       trailing: isSaving
           ? const SettingsSavingIndicator()
@@ -562,32 +559,29 @@ class PowerLevelThresholdTile extends StatelessWidget {
           ? null
           : const Icon(Icons.arrow_drop_down),
     );
-    if (onChanged == null) return tile;
+    if (onChanged == null) return tile(null);
 
-    return PopupMenuButton<int>(
-      // The row itself already names the permission.
-      tooltip: '',
-      enabled: !isSaving,
-      initialValue: level,
-      onSelected: (chosen) {
-        if (chosen != level) onChanged(chosen);
-      },
-      itemBuilder: (context) => [
+    void choose(int chosen) {
+      if (chosen != level) onChanged(chosen);
+    }
+
+    return MenuAnchor(
+      menuChildren: [
         for (final role in PowerLevelRole.values.reversed)
-          CheckedPopupMenuItem(
-            value: role.level,
-            checked: role.level == level,
-            enabled: reaches(role.level),
+          SelectableMenuItem(
+            selected: role.level == level,
+            onPressed: reaches(role.level) ? () => choose(role.level) : null,
             child: Text(powerLevelLabel(l10n, role.level)),
           ),
         if (PowerLevelRole.forLevel(level) == null)
-          CheckedPopupMenuItem(
-            value: level,
-            checked: true,
+          SelectableMenuItem(
+            selected: true,
+            onPressed: () {},
             child: Text(powerLevelLabel(l10n, level)),
           ),
       ],
-      child: tile,
+      builder: (context, controller, child) =>
+          tile(isSaving ? null : () => toggleMenu(controller)),
     );
   }
 }

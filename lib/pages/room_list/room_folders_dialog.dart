@@ -150,7 +150,7 @@ class _RoomFoldersDialogState extends State<_RoomFoldersDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: Text(l10n.cancel),
         ),
-        TextButton(onPressed: _save, child: Text(l10n.save)),
+        FilledButton(onPressed: _save, child: Text(l10n.save)),
       ],
     );
   }

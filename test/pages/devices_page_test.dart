@@ -214,7 +214,7 @@ void main() {
   ) async {
     await pumpPage(tester);
     await chooseOtherDeviceAction(tester, 'Log out');
-    await tester.tap(find.widgetWithText(TextButton, 'Log out'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Log out'));
     // The device shows a spinner while its log out runs, so it never settles.
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
@@ -230,7 +230,7 @@ void main() {
   Future<void> openPasswordPrompt(WidgetTester tester) async {
     await pumpPage(tester);
     await chooseOtherDeviceAction(tester, 'Log out');
-    await tester.tap(find.widgetWithText(TextButton, 'Log out'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Log out'));
     // The device shows a spinner while its log out runs, so it never settles.
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));

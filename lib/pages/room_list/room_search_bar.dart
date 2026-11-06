@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/widgets/search_clear_button.dart';
 
 /// A search bar for filtering rooms.
 ///
@@ -20,10 +21,9 @@ class RoomSearchBar extends StatelessWidget {
         hintText: hintText ?? context.l10n.roomSearchHint,
         leading: const Icon(Icons.search),
         trailing: [
-          IconButton(
-            icon: const Icon(Icons.close),
+          SearchClearButton(
+            controller: controller,
             tooltip: context.l10n.roomSearchClear,
-            onPressed: controller.clear,
           ),
         ],
       ),

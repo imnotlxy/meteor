@@ -205,7 +205,8 @@ class _VerificationFlowEntry extends StatelessWidget {
           _FlowParty(flow: flow),
           const SizedBox(height: 8),
         ],
-        if (message != null) Text(message),
+        if (message != null)
+          _isWaiting ? _WaitingMessage(message) : Text(message),
         if (flow.emojis.isNotEmpty) ...[
           const SizedBox(height: 12),
           Wrap(
@@ -233,6 +234,14 @@ class _VerificationFlowEntry extends StatelessWidget {
       ],
     );
   }
+
+  /// Whether the next step is up to the other side.
+  bool get _isWaiting => switch (flow.state) {
+    VerificationFlowState.requested => flow.weStarted,
+    VerificationFlowState.ready => !flow.canStart,
+    VerificationFlowState.confirmed => true,
+    _ => false,
+  };
 
   List<Widget> _actions(BuildContext context) {
     final l10n = context.l10n;
@@ -275,14 +284,31 @@ class _VerificationFlowEntry extends StatelessWidget {
           label: l10n.sasTheyMatch,
         ),
       ],
-      VerificationFlowState.confirmed => [
-        cancel,
-        FilledButton(onPressed: null, child: Text(l10n.sasWaiting)),
-      ],
+      VerificationFlowState.confirmed => [cancel],
       VerificationFlowState.done || VerificationFlowState.cancelled => [
         _PrimaryButton(isBusy: isBusy, onPressed: onDismiss, label: l10n.ok),
       ],
     };
+  }
+}
+
+class _WaitingMessage extends StatelessWidget {
+  final String message;
+
+  const _WaitingMessage(this.message);
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        const SizedBox.square(
+          dimension: 18,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+        const SizedBox(width: 12),
+        Expanded(child: Text(message)),
+      ],
+    );
   }
 }
 

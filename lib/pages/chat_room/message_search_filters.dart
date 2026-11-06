@@ -6,6 +6,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/menu_icon_button.dart';
 
 typedef RoomMembersLoader = Future<List<RoomMember>> Function(String roomId);
 
@@ -259,28 +260,19 @@ class _LookBackMenu extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
 
-    return PopupMenuButton<int>(
-      initialValue: selectedLimit,
-      tooltip: l10n.messageSearchRange,
-      onSelected: onSelected,
-      itemBuilder: (context) => [
+    return MenuAnchor(
+      menuChildren: [
         for (final option in options)
-          PopupMenuItem<int>(
-            value: option,
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 24,
-                  child: option == selectedLimit
-                      ? const Icon(Icons.check, size: 18)
-                      : null,
-                ),
-                const SizedBox(width: 8),
-                Text(_formatBackwardsLimit(l10n, option)),
-              ],
-            ),
+          SelectableMenuItem(
+            selected: option == selectedLimit,
+            onPressed: () => onSelected(option),
+            child: Text(_formatBackwardsLimit(l10n, option)),
           ),
       ],
+      builder: (context, controller, child) => Tooltip(
+        message: l10n.messageSearchRange,
+        child: InkWell(onTap: () => toggleMenu(controller), child: child),
+      ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         child: Row(

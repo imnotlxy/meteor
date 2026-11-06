@@ -129,7 +129,7 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
             onPressed: () => Navigator.of(context).pop(false),
             child: Text(context.l10n.cancel),
           ),
-          TextButton(
+          FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
             child: Text(context.l10n.chatRoomEndPoll),
           ),

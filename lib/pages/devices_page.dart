@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/menu_icon_button.dart';
 
 enum _DeviceSort { name, lastSeen }
 
@@ -116,20 +117,19 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
       appBar: AppBar(
         title: Text(l10n.devicesTitle),
         actions: [
-          PopupMenuButton<_DeviceSort>(
+          MenuIconButton(
             tooltip: l10n.devicesSort,
             icon: const Icon(Icons.sort),
-            initialValue: _sort,
-            onSelected: (sort) => setState(() => _sort = sort),
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                value: _DeviceSort.name,
-                child: Text(l10n.devicesSortByName),
-              ),
-              PopupMenuItem(
-                value: _DeviceSort.lastSeen,
-                child: Text(l10n.devicesSortByLastActive),
-              ),
+            menuChildren: [
+              for (final (sort, label) in [
+                (_DeviceSort.name, l10n.devicesSortByName),
+                (_DeviceSort.lastSeen, l10n.devicesSortByLastActive),
+              ])
+                SelectableMenuItem(
+                  selected: sort == _sort,
+                  onPressed: () => setState(() => _sort = sort),
+                  child: Text(label),
+                ),
             ],
           ),
           IconButton(
@@ -330,12 +330,13 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
             onPressed: () => Navigator.of(dialogContext).pop(false),
             child: Text(context.l10n.cancel),
           ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(
-              context.l10n.devicesLogOut,
-              style: TextStyle(color: colorScheme.error),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: colorScheme.error,
+              foregroundColor: colorScheme.onError,
             ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(context.l10n.devicesLogOut),
           ),
         ],
       ),
@@ -545,7 +546,6 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
-enum _DeviceAction { rename, logout }
 
 class _DeviceTile extends StatelessWidget {
   final DeviceInfo device;
@@ -601,32 +601,20 @@ class _DeviceTile extends StatelessWidget {
               onPressed: onVerify,
               child: Text(l10n.devicesVerify),
             ),
-          PopupMenuButton<_DeviceAction>(
+          MenuIconButton(
             enabled: !isBusy,
             tooltip: l10n.devicesOptions,
-            onSelected: (action) => switch (action) {
-              _DeviceAction.rename => onRename(),
-              _DeviceAction.logout => onLogout(),
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                value: _DeviceAction.rename,
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.edit_outlined),
-                  title: Text(l10n.devicesRename),
-                ),
+            menuChildren: [
+              MenuItemButton(
+                leadingIcon: const Icon(Icons.edit_outlined),
+                onPressed: onRename,
+                child: Text(l10n.devicesRename),
               ),
-              PopupMenuItem(
-                value: _DeviceAction.logout,
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.logout, color: colorScheme.error),
-                  title: Text(
-                    l10n.devicesLogOut,
-                    style: TextStyle(color: colorScheme.error),
-                  ),
-                ),
+              MenuItemButton(
+                leadingIcon: const Icon(Icons.logout),
+                style: destructiveMenuItemStyle(colorScheme),
+                onPressed: onLogout,
+                child: Text(l10n.devicesLogOut),
               ),
             ],
           ),

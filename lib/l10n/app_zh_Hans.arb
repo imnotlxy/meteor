@@ -529,7 +529,6 @@
   "sasCompareEmojis": "比对表情",
   "sasTheyDontMatch": "不一致",
   "sasTheyMatch": "一致",
-  "sasWaiting": "等待中",
   "sasAcceptOnOtherDevice": "请在你的另一台设备上接受验证请求。",
   "sasDevice": "设备：{deviceId}",
   "sasUser": "用户：{userId}",

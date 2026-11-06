@@ -186,7 +186,7 @@ void main() {
     await openSwitcher(tester);
     await tester.tap(find.byTooltip('Remove account'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Remove'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
     await tester.pumpAndSettle();
 
     expect(native.argsOf('remove_account'), [

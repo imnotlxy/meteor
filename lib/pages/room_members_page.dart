@@ -12,6 +12,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/search_clear_button.dart';
 import 'package:meteor/widgets/user_presence.dart';
 
 /// Shows the members of a Matrix room grouped by membership (active, banned,
@@ -555,13 +556,10 @@ class _MemberSearchField extends StatelessWidget {
       hintText: context.l10n.membersSearchHint,
       leading: const Icon(Icons.search),
       trailing: [
-        IconButton(
-          icon: const Icon(Icons.close),
+        SearchClearButton(
+          controller: controller,
           tooltip: context.l10n.clearSearch,
-          onPressed: () {
-            controller.clear();
-            onChanged('');
-          },
+          onCleared: () => onChanged(''),
         ),
       ],
     );

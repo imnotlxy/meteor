@@ -232,7 +232,7 @@ class _SyncDetailsDialogState extends State<_SyncDetailsDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: Text(l10n.close),
         ),
-        TextButton(
+        FilledButton(
           onPressed: () => unawaited(Hub.retrySyncNow()),
           child: Text(
             indicator == SyncIndicator.notSyncing

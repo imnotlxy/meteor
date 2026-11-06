@@ -213,6 +213,11 @@ void main() {
 
     await openMenu();
     expect(leave, findsOneWidget);
+    expect(
+      tester.widget<Text>(leave).style?.color,
+      isNull,
+      reason: 'the row has to give the label its destructive color',
+    );
     await closeMenu();
 
     native.emitMembership(_roomId, 'left');

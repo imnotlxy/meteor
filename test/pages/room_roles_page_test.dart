@@ -8,6 +8,7 @@ import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/room_power_levels.dart';
 import 'package:meteor/pages/room_roles/room_roles_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/widgets/menu_icon_button.dart';
 
 const _roomId = '!room:localhost';
 const _me = '@me:localhost';
@@ -130,15 +131,10 @@ Future<void> _openThreshold(WidgetTester tester, String label) async {
 }
 
 Finder _menuItem(String label) =>
-    find.widgetWithText(CheckedPopupMenuItem<int>, label);
+    find.widgetWithText(SelectableMenuItem, label);
 
-CheckedPopupMenuItem<int> _option(WidgetTester tester, String label) =>
-    tester.widget<CheckedPopupMenuItem<int>>(
-      find.ancestor(
-        of: find.text(label).last,
-        matching: find.byType(CheckedPopupMenuItem<int>),
-      ),
-    );
+SelectableMenuItem _option(WidgetTester tester, String label) =>
+    tester.widget<SelectableMenuItem>(_menuItem(label));
 
 void main() {
   late _FakeNative native;
@@ -202,7 +198,7 @@ void main() {
     await _show(tester);
 
     await _openThreshold(tester, 'Remove people');
-    expect(_option(tester, 'Custom (25)').checked, isTrue);
+    expect(_option(tester, 'Custom (25)').selected, isTrue);
     await tester.tap(_menuItem('Custom (25)'));
     await tester.pumpAndSettle();
     expect(native.commands, isEmpty);
@@ -235,14 +231,14 @@ void main() {
     expect(
       find.descendant(
         of: _threshold('Ban people'),
-        matching: find.byType(PopupMenuButton<int>),
+        matching: find.byType(MenuAnchor),
       ),
       findsNothing,
     );
 
     await _openThreshold(tester, 'Invite people');
-    expect(_option(tester, 'Admin').enabled, isFalse);
-    expect(_option(tester, 'Member').enabled, isTrue);
+    expect(_option(tester, 'Admin').onPressed, isNull);
+    expect(_option(tester, 'Member').onPressed, isNotNull);
   });
 
   testWidgets('removing the own role needs a confirmation', (tester) async {
@@ -332,7 +328,7 @@ void main() {
       find.text("You don't have permission to change roles or permissions"),
       findsOneWidget,
     );
-    expect(find.byType(PopupMenuButton<int>), findsNothing);
+    expect(find.byType(MenuAnchor), findsNothing);
     expect(find.byTooltip('Role actions for Mo'), findsNothing);
     expect(
       find.descendant(

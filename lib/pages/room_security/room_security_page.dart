@@ -8,6 +8,7 @@ import 'package:meteor/pages/room_security/room_security_dialogs.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/settings_status.dart';
+import 'package:meteor/widgets/menu_icon_button.dart';
 
 /// A room's security and privacy settings: who can join, who can read its
 /// history, encryption, publishing in the room directory and its addresses.
@@ -688,7 +689,6 @@ class _AddressesGroup extends StatelessWidget {
   }
 }
 
-enum _AddressAction { makeMain, remove }
 
 class _AddressTile extends StatelessWidget {
   final String alias;
@@ -717,22 +717,18 @@ class _AddressTile extends StatelessWidget {
       subtitle: isMain ? Text(l10n.roomSecurityMainAddress) : null,
       trailing: onMakeMain == null && onRemove == null
           ? null
-          : PopupMenuButton<_AddressAction>(
+          : MenuIconButton(
               tooltip: l10n.roomSecurityAddressActions(alias),
               enabled: !isSaving,
-              onSelected: (action) => switch (action) {
-                _AddressAction.makeMain => onMakeMain?.call(alias),
-                _AddressAction.remove => onRemove?.call(alias),
-              },
-              itemBuilder: (context) => [
+              menuChildren: [
                 if (onMakeMain != null)
-                  PopupMenuItem(
-                    value: _AddressAction.makeMain,
+                  MenuItemButton(
+                    onPressed: () => onMakeMain(alias),
                     child: Text(l10n.roomSecurityMakeMainAddress),
                   ),
                 if (onRemove != null)
-                  PopupMenuItem(
-                    value: _AddressAction.remove,
+                  MenuItemButton(
+                    onPressed: () => onRemove(alias),
                     child: Text(l10n.remove),
                   ),
               ],

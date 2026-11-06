@@ -224,7 +224,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Leave room'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, 'Leave'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Leave'));
       await tester.pumpAndSettle();
     }
 

@@ -2014,9 +2014,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sasTheyMatch => 'They Match';
 
   @override
-  String get sasWaiting => 'Waiting';
-
-  @override
   String get sasAcceptOnOtherDevice =>
       'Accept the verification request on your other device.';
 

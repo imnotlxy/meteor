@@ -204,99 +204,69 @@ class _ChatHeaderMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return PopupMenuButton<_ChatRoomAction>(
-      icon: const Icon(Icons.more_vert),
-      onSelected: _handleActionSelected,
-      itemBuilder: _buildMenuItems,
-    );
-  }
-
-  void _handleActionSelected(_ChatRoomAction action) {
-    switch (action) {
-      case _ChatRoomAction.roomDetails:
-        onOpenRoomDetails();
-      case _ChatRoomAction.threads:
-        onOpenThreads();
-      case _ChatRoomAction.jumpToDate:
-        onJumpToDate?.call();
-      case _ChatRoomAction.leaveRoom:
-        onLeaveRoom?.call();
-    }
-  }
-
-  List<PopupMenuEntry<_ChatRoomAction>> _buildMenuItems(BuildContext context) {
     final l10n = context.l10n;
-    return [
-      _buildMenuItem(
-        context: context,
-        value: _ChatRoomAction.roomDetails,
-        icon: Icons.info_outline,
-        label: l10n.chatHeaderRoomDetails,
-      ),
-      _buildMenuItem(
-        context: context,
-        value: _ChatRoomAction.threads,
-        icon: Icons.forum_outlined,
-        label: l10n.threadListTitle,
-      ),
-      if (onJumpToDate != null)
+    final onLeaveRoom = this.onLeaveRoom;
+
+    return MenuIconButton(
+      menuChildren: [
         _buildMenuItem(
           context: context,
-          value: _ChatRoomAction.jumpToDate,
-          icon: Icons.event_outlined,
-          label: l10n.chatRoomJumpToDate,
+          icon: Icons.info_outline,
+          label: l10n.chatHeaderRoomDetails,
+          onPressed: onOpenRoomDetails,
         ),
-      if (onLeaveRoom != null) ...[
-        const PopupMenuDivider(),
-        _buildLeaveRoomMenuItem(context),
-      ],
-    ];
-  }
-
-  PopupMenuItem<_ChatRoomAction> _buildMenuItem({
-    required BuildContext context,
-    required _ChatRoomAction value,
-    required IconData icon,
-    required String label,
-  }) {
-    return PopupMenuItem(
-      value: value,
-      child: ListTile(
-        leading: Icon(icon),
-        title: Text(
-          label,
-          style: _scaledChatTextStyleOrNull(
-            Theme.of(context).textTheme.bodyLarge,
-            chatFontScale,
+        _buildMenuItem(
+          context: context,
+          icon: Icons.forum_outlined,
+          label: l10n.threadListTitle,
+          onPressed: onOpenThreads,
+        ),
+        if (onJumpToDate case final onJumpToDate?)
+          _buildMenuItem(
+            context: context,
+            icon: Icons.event_outlined,
+            label: l10n.chatRoomJumpToDate,
+            onPressed: onJumpToDate,
           ),
-        ),
-      ),
+        if (onLeaveRoom != null) ...[
+          const Divider(),
+          _buildMenuItem(
+            context: context,
+            icon: Icons.logout,
+            label: isLeaveRoomPending
+                ? l10n.chatHeaderLeavingRoom
+                : l10n.chatHeaderLeaveRoom,
+            onPressed: isLeaveRoomPending ? null : onLeaveRoom,
+            style: destructiveMenuItemStyle(Theme.of(context).colorScheme),
+          ),
+        ],
+      ],
     );
   }
 
-  PopupMenuItem<_ChatRoomAction> _buildLeaveRoomMenuItem(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return PopupMenuItem(
-      value: _ChatRoomAction.leaveRoom,
-      enabled: !isLeaveRoomPending,
-      child: ListTile(
-        leading: Icon(Icons.logout, color: colorScheme.error),
-        title: Text(
-          isLeaveRoomPending
-              ? context.l10n.chatHeaderLeavingRoom
-              : context.l10n.chatHeaderLeaveRoom,
-          style: _scaledChatTextStyle(
-            TextStyle(color: colorScheme.error),
-            chatFontScale,
-          ),
+  Widget _buildMenuItem({
+    required BuildContext context,
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+    ButtonStyle? style,
+  }) {
+    return MenuItemButton(
+      leadingIcon: Icon(icon),
+      style: style,
+      onPressed: onPressed,
+      child: Text(
+        label,
+        // Only the size: the color follows the row's enabled and destructive
+        // states.
+        style: _scaledChatTextStyle(
+          TextStyle(fontSize: Theme.of(context).textTheme.labelLarge?.fontSize),
+          chatFontScale,
         ),
       ),
     );
   }
 }
-
-enum _ChatRoomAction { roomDetails, threads, jumpToDate, leaveRoom }
 
 /// Header of a thread view: names the thread's room under the title.
 class _ThreadHeader extends StatelessWidget {

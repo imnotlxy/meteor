@@ -11,6 +11,7 @@ import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/pages/room_list/favourite_drag_start.dart';
 import 'package:meteor/services/typing_store.dart';
 import 'package:meteor/theme/app_fonts.dart';
+import 'package:meteor/pages/room_list/room_unread_badge.dart';
 import 'package:meteor/widgets/animated_ellipsis.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
@@ -885,9 +886,12 @@ class _Trailing extends StatelessWidget {
                 semanticLabel: label,
               ),
             if ((room.isPinned || modeMarker != null) &&
-                (room.unreadCount > 0 || room.isMarkedUnread))
+                RoomUnreadBadge.isShownFor(room))
               const SizedBox(width: 4),
-            _Badge(room: room),
+            SizedBox(
+              height: 20,
+              child: Center(child: RoomUnreadBadge(room: room)),
+            ),
           ],
         ),
       ],
@@ -963,68 +967,4 @@ String formatRoomListTimestamp(
   if (daysAgo < 7) return DateFormat.E(locale).format(local);
   if (local.year == today.year) return DateFormat.Md(locale).format(local);
   return DateFormat.yMd(locale).format(local);
-}
-
-/// A badge widget that displays unread counts.
-///
-/// Shows '@' if there are unread mentions, otherwise shows the unread count.
-/// If the count exceeds 99, it displays '99+'. A room only marked as unread
-/// gets a plain dot, since it has no count to show.
-class _Badge extends StatelessWidget {
-  final RoomSummary room;
-
-  const _Badge({required this.room});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    if (room.unreadCount == 0) {
-      if (!room.isMarkedUnread) {
-        return const SizedBox(height: 20);
-      }
-      return SizedBox(
-        height: 20,
-        child: Center(
-          child: Semantics(
-            label: context.l10n.roomTileMarkedUnread,
-            child: Container(
-              key: const ValueKey('roomTileMarkedUnreadDot'),
-              width: 10,
-              height: 10,
-              decoration: BoxDecoration(
-                color: colorScheme.primary,
-                shape: BoxShape.circle,
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    final hasMentions = room.unreadMentionsCount > 0;
-    final displayText = hasMentions ? '@' : _formatCount(room.unreadCount);
-
-    return Container(
-      constraints: const BoxConstraints(minWidth: 20),
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: colorScheme.primary,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Text(
-        displayText,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-          color: colorScheme.onPrimary,
-        ),
-        textAlign: TextAlign.center,
-      ),
-    );
-  }
-}
-
-String _formatCount(int count) {
-  if (count > 99) return '99+';
-  return count.toString();
 }
