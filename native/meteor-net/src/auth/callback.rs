@@ -11,8 +11,7 @@
 //! the page tells what really happened. Nothing here is kept by the browser
 //! or passed on to other sites.
 
-use crate::dto::BrowserLoginPage;
-use crate::error::HubResult;
+use meteor_dto::{BrowserLoginPage, HubResult};
 use std::{future::Future, io};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -53,12 +52,12 @@ where
             Some(Ok((mut stream, target))) = connections.join_next() => {
                 match classify(target.as_deref(), &redirect_uri, &state) {
                     Request::Redirect(url) => {
-                        let finishing = page.render_finishing(&result_path(&redirect_uri));
+                        let finishing = render_finishing(&page, &result_path(&redirect_uri));
                         answer(&mut stream, "200 OK", &finishing).await;
                         break url;
                     }
                     Request::ForeignState => {
-                        answer(&mut stream, "400 Bad Request", &page.render(false)).await;
+                        answer(&mut stream, "400 Bad Request", &render(&page, false)).await;
                     }
                     Request::Result | Request::Other => {
                         answer(&mut stream, "404 Not Found", "").await;
@@ -81,7 +80,7 @@ where
                 succeeded = Some(outcome);
                 if !waiting.is_empty() {
                     for mut stream in waiting {
-                        answer(&mut stream, "200 OK", &page.render(outcome)).await;
+                        answer(&mut stream, "200 OK", &render(&page, outcome)).await;
                     }
                     return Ok(());
                 }
@@ -95,7 +94,7 @@ where
                     // The redirect again is the browser going back to it.
                     Request::Result | Request::Redirect(_) => match succeeded {
                         Some(outcome) => {
-                            answer(&mut stream, "200 OK", &page.render(outcome)).await;
+                            answer(&mut stream, "200 OK", &render(&page, outcome)).await;
                             return Ok(());
                         }
                         None => waiting.push(stream),
@@ -192,34 +191,32 @@ async fn answer(stream: &mut TcpStream, status: &str, body: &str) {
     let _ = stream.shutdown().await;
 }
 
-impl BrowserLoginPage {
-    fn render(&self, succeeded: bool) -> String {
-        let (title, message) = if succeeded {
-            (&self.success_title, &self.success_message)
-        } else {
-            (&self.failure_title, &self.failure_message)
-        };
-        html_page(
-            "<script>history.replaceState(null,'',location.pathname)</script>",
-            title,
-            message,
-        )
-    }
+fn render(page: &BrowserLoginPage, succeeded: bool) -> String {
+    let (title, message) = if succeeded {
+        (&page.success_title, &page.success_message)
+    } else {
+        (&page.failure_title, &page.failure_message)
+    };
+    html_page(
+        "<script>history.replaceState(null,'',location.pathname)</script>",
+        title,
+        message,
+    )
+}
 
-    /// Takes the secrets out of the address first thing, and goes on to
-    /// `result_path`, with or without scripts.
-    fn render_finishing(&self, result_path: &str) -> String {
-        html_page(
-            &format!(
-                "<script>history.replaceState(null,'','{result_path}');\
-                 location.replace('{result_path}')</script>\
-                 <noscript><meta http-equiv=\"refresh\" content=\"0;url={result_path}\">\
-                 </noscript>"
-            ),
-            &self.finishing_title,
-            "",
-        )
-    }
+/// Takes the secrets out of the address first thing, and goes on to
+/// `result_path`, with or without scripts.
+fn render_finishing(page: &BrowserLoginPage, result_path: &str) -> String {
+    html_page(
+        &format!(
+            "<script>history.replaceState(null,'','{result_path}');\
+             location.replace('{result_path}')</script>\
+             <noscript><meta http-equiv=\"refresh\" content=\"0;url={result_path}\">\
+             </noscript>"
+        ),
+        &page.finishing_title,
+        "",
+    )
 }
 
 fn html_page(head: &str, title: &str, message: &str) -> String {
@@ -241,5 +238,5 @@ fn escape_html(text: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "login_callback_tests.rs"]
+#[path = "callback_tests.rs"]
 mod tests;

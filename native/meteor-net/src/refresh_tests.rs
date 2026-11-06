@@ -1,0 +1,1221 @@
+//! The main app and the notification processes refresh the same session. A
+//! process that iOS suspended mid-refresh can resume after the other one
+//! refreshed the same token and store tokens the server has since revoked; the
+//! session must then go on with the tokens it overwrote.
+//!
+//! The suspended main app holds a [`LapsedLock`]: that stands in for its lease
+//! lapsing, which is what lets another process refresh while its request is
+//! under way. Everyone else holds the real lock.
+
+use super::{Acquiring, ProcessRole, RefreshLease, RefreshLock, SessionEvent};
+use crate::{
+    error::{NetError, RefreshError, RefreshRejection},
+    file_lock::FileRefreshLock,
+    session::{
+        SESSION_FILE, SESSION_LOCK_FILE, SessionMeta, SessionStore, SessionTokens,
+        StoredAuthSession, StoredSession, UserSession,
+    },
+    testing::{HeldAnswers, Requests, Route, ScratchDir, scratch_dir, scripted_server},
+    transport::Net,
+};
+use ruma::{api::client::account::whoami, owned_device_id, owned_user_id};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
+};
+use tokio::{sync::broadcast, task::JoinHandle};
+
+#[derive(Debug)]
+struct LapsedLock;
+
+impl RefreshLock for LapsedLock {
+    fn acquire(&self) -> Acquiring<'_> {
+        Box::pin(async { Ok(Box::new(()) as RefreshLease) })
+    }
+}
+
+fn tokens(access: &str, refresh: &str) -> SessionTokens {
+    SessionTokens {
+        access_token: access.to_owned(),
+        refresh_token: Some(refresh.to_owned()),
+    }
+}
+
+fn issued(number: u32) -> SessionTokens {
+    tokens(
+        &format!("issued-access-{number}"),
+        &format!("issued-refresh-{number}"),
+    )
+}
+
+fn user_session(tokens: SessionTokens) -> UserSession {
+    UserSession {
+        meta: SessionMeta {
+            user_id: owned_user_id!("@me:localhost"),
+            device_id: owned_device_id!("DEVICE"),
+        },
+        tokens,
+    }
+}
+
+fn oauth_session(
+    homeserver_url: &str,
+    current: SessionTokens,
+    replaced_tokens: Option<SessionTokens>,
+) -> StoredSession {
+    StoredSession {
+        homeserver_url: homeserver_url.to_owned(),
+        session: StoredAuthSession::OAuth {
+            client_id: "client".to_owned(),
+            user_session: user_session(current),
+        },
+        replaced_tokens,
+    }
+}
+
+fn store(dir: &Path, stored: &StoredSession) {
+    let written = SessionStore::at(dir).write(stored);
+    assert!(written.is_ok(), "{written:?}");
+}
+
+fn stored_tokens(dir: &Path) -> (Option<SessionTokens>, Option<SessionTokens>) {
+    match SessionStore::at(dir).read() {
+        Some(stored) => (
+            Some(stored.session.tokens().clone()),
+            stored.replaced_tokens,
+        ),
+        None => (None, None),
+    }
+}
+
+struct RefreshToken {
+    access: String,
+    next: Option<String>,
+}
+
+/// Rotates refresh tokens like Matrix Authentication Service: a token can be
+/// redeemed again until the tokens of its first redemption were used, which
+/// revokes those. That grace is what makes the race possible: both processes
+/// succeed, and the one whose answer came first holds revoked tokens.
+#[derive(Default)]
+struct AuthServer {
+    active_access: HashSet<String>,
+    used_access: HashSet<String>,
+    refresh_tokens: HashMap<String, RefreshToken>,
+    issued: u32,
+    redemptions: HashMap<String, u32>,
+    rejected: Vec<String>,
+    held: HashMap<String, HeldAnswers>,
+}
+
+impl AuthServer {
+    fn with_valid_tokens(access: &str, refresh: &str) -> Self {
+        let mut server = Self::with_expired_access_token(access, refresh);
+        server.active_access.insert(access.to_owned());
+        server
+    }
+
+    fn with_expired_access_token(access: &str, refresh: &str) -> Self {
+        let mut server = Self::default();
+        server.refresh_tokens.insert(
+            refresh.to_owned(),
+            RefreshToken {
+                access: access.to_owned(),
+                next: None,
+            },
+        );
+        server
+    }
+
+    fn rotate(&mut self, presented: &str) -> Option<SessionTokens> {
+        let previous_result = self.refresh_tokens.get(presented)?.next.clone();
+        if let Some(next) = previous_result {
+            let next_token = self.refresh_tokens.get(&next)?;
+            if next_token.next.is_some() || self.used_access.contains(&next_token.access) {
+                return None;
+            }
+            self.active_access.remove(&next_token.access);
+            self.refresh_tokens.remove(&next);
+        }
+        self.issued += 1;
+        *self.redemptions.entry(presented.to_owned()).or_default() += 1;
+        let result = issued(self.issued);
+        let new_refresh = result.refresh_token.clone()?;
+        let token = self.refresh_tokens.get_mut(presented)?;
+        token.next = Some(new_refresh.clone());
+        let spent_access = token.access.clone();
+        self.active_access.remove(&spent_access);
+        self.active_access.insert(result.access_token.clone());
+        self.refresh_tokens.insert(
+            new_refresh,
+            RefreshToken {
+                access: result.access_token.clone(),
+                next: None,
+            },
+        );
+        Some(result)
+    }
+
+    fn answer(&mut self, base: &str, line: &str, bearer: Option<&str>, body: &[u8]) -> Route {
+        let path = line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|target| target.split('?').next())
+            .unwrap_or_default();
+        if path.ends_with("/versions") {
+            return Route::ok(json!({ "versions": ["v1.11", "v1.15"] }));
+        }
+        if path.ends_with("auth_metadata") {
+            return Route::ok(metadata(base));
+        }
+        if path == "/oauth2/token" {
+            return self.answer_refresh(body);
+        }
+        let Some(access) = bearer.filter(|token| self.active_access.contains(*token)) else {
+            return Route::with_status(
+                "401 Unauthorized",
+                json!({
+                    "errcode": "M_UNKNOWN_TOKEN",
+                    "error": "Token is not active",
+                    "soft_logout": false,
+                }),
+            );
+        };
+        self.used_access.insert(access.to_owned());
+        if path.ends_with("/account/whoami") {
+            return Route::ok(json!({ "user_id": "@me:localhost", "device_id": "DEVICE" }));
+        }
+        Route::with_status(
+            "404 Not Found",
+            json!({ "errcode": "M_UNRECOGNIZED", "error": "unsupported" }),
+        )
+    }
+
+    fn answer_refresh(&mut self, body: &[u8]) -> Route {
+        let body = String::from_utf8_lossy(body);
+        let presented = body
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("refresh_token="))
+            .unwrap_or_default();
+        let held = self.held.remove(presented);
+        let route = match self.rotate(presented) {
+            Some(rotated) => Route::ok(json!({
+                "access_token": rotated.access_token,
+                "token_type": "Bearer",
+                "expires_in": 300,
+                "refresh_token": rotated.refresh_token,
+            })),
+            None => {
+                self.rejected.push(presented.to_owned());
+                Route::with_status("400 Bad Request", json!({ "error": "invalid_grant" }))
+            }
+        };
+        match held {
+            Some(held) => route.held_by(&held),
+            None => route,
+        }
+    }
+}
+
+fn metadata(base: &str) -> Value {
+    json!({
+        "issuer": format!("{base}/"),
+        "authorization_endpoint": format!("{base}/authorize"),
+        "token_endpoint": format!("{base}/oauth2/token"),
+        "revocation_endpoint": format!("{base}/oauth2/revoke"),
+        "registration_endpoint": format!("{base}/oauth2/registration"),
+        "response_types_supported": ["code"],
+        "response_modes_supported": ["query", "fragment"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "code_challenge_methods_supported": ["S256"],
+    })
+}
+
+fn locked(server: &Mutex<AuthServer>) -> MutexGuard<'_, AuthServer> {
+    server
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+async fn serve(server: Arc<Mutex<AuthServer>>) -> String {
+    let base: Arc<OnceLock<String>> = Arc::default();
+    let own_base = base.clone();
+    let (url, _) = scripted_server(move |line, bearer, body| {
+        let base = own_base.get().map_or("", String::as_str);
+        locked(&server).answer(base, line, bearer, body)
+    })
+    .await;
+    let _ = base.set(url.clone());
+    url
+}
+
+/// Keeps the response to the next refresh with `refresh_token` back.
+fn hold_refresh(server: &Mutex<AuthServer>, refresh_token: &str) -> HeldAnswers {
+    let held = HeldAnswers::default();
+    locked(server)
+        .held
+        .insert(refresh_token.to_owned(), held.clone());
+    held
+}
+
+fn rejected_tokens(server: &Mutex<AuthServer>) -> Vec<String> {
+    // Requests running at once may each try the same refresh token.
+    let mut rejected = locked(server).rejected.clone();
+    rejected.dedup();
+    rejected
+}
+
+/// The only tokens the server accepts right now: those of its latest refresh.
+fn live_tokens(server: &Mutex<AuthServer>) -> SessionTokens {
+    let server = locked(server);
+    let live = issued(server.issued);
+    assert_eq!(
+        server.active_access,
+        HashSet::from([live.access_token.clone()])
+    );
+    live
+}
+
+fn refreshes_issued(server: &Mutex<AuthServer>) -> u32 {
+    locked(server).issued
+}
+
+/// The suspended main app and the push both redeem `R1`, which is the race
+/// these tests play. Any other token redeemed twice, or any token turned down
+/// other than the revoked `issued(1)`, would be a refresh gone wrong.
+fn assert_only_the_race_replayed_a_refresh_token(server: &Mutex<AuthServer>) {
+    let replayed: Vec<String> = locked(server)
+        .redemptions
+        .iter()
+        .filter(|(_, redemptions)| **redemptions > 1)
+        .map(|(token, _)| token.clone())
+        .collect();
+    assert_eq!(replayed, ["R1"]);
+    let rejected = rejected_tokens(server);
+    assert!(
+        rejected.iter().all(|token| token == "issued-refresh-1"),
+        "{rejected:?}"
+    );
+}
+
+fn restored(dir: &Path, role: ProcessRole, lock: Option<Arc<dyn RefreshLock>>) -> Net {
+    let store = SessionStore::at(dir);
+    let Some(stored) = store.read() else {
+        panic!("no stored session");
+    };
+    let lock = lock.unwrap_or_else(|| Arc::new(FileRefreshLock::at(dir)));
+    match Net::restore(stored, store, role, lock) {
+        Ok(net) => net,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+fn main_app(dir: &Path) -> Net {
+    restored(dir, ProcessRole::MainApp, None)
+}
+
+fn suspended_main_app(dir: &Path) -> Net {
+    restored(dir, ProcessRole::MainApp, Some(Arc::new(LapsedLock)))
+}
+
+fn push(dir: &Path) -> Net {
+    restored(dir, ProcessRole::Background, None)
+}
+
+async fn whoami(net: &Net) -> Result<(), NetError> {
+    net.send(whoami::v3::Request::new()).await.map(|_| ())
+}
+
+/// A push fetching its event, and refreshing `further_refreshes` more times
+/// after that, as a later push would.
+async fn push_arriving(dir: &Path, further_refreshes: usize) -> Result<(), NetError> {
+    let net = push(dir);
+    whoami(&net).await?;
+    for _ in 0..further_refreshes {
+        net.refresh_access_token().await?;
+    }
+    Ok(())
+}
+
+async fn expired_session(name: &str) -> (Arc<Mutex<AuthServer>>, ScratchDir) {
+    let server = Arc::new(Mutex::new(AuthServer::with_expired_access_token(
+        "A1", "R1",
+    )));
+    let base = serve(server.clone()).await;
+    let dir = scratch_dir(name);
+    store(
+        &dir,
+        &oauth_session(&format!("{base}/"), tokens("A1", "R1"), None),
+    );
+    (server, dir)
+}
+
+fn refreshing(net: &Net) -> JoinHandle<Result<(), NetError>> {
+    let net = net.clone();
+    tokio::spawn(async move { net.refresh_access_token().await })
+}
+
+async fn finished(work: JoinHandle<Result<(), NetError>>) {
+    match work.await {
+        Ok(Ok(())) => {}
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Leaves the returned main app holding revoked tokens, which it stored over
+/// the valid ones of the push.
+async fn race_main_app_against_push(
+    server: &Mutex<AuthServer>,
+    dir: &Path,
+    further_refreshes: usize,
+) -> Net {
+    let held = hold_refresh(server, "R1");
+    let main_app = suspended_main_app(dir);
+    let refresh = refreshing(&main_app);
+    held.until_arrived().await;
+
+    let pushed = push_arriving(dir, further_refreshes).await;
+    assert!(pushed.is_ok(), "{pushed:?}");
+
+    held.release();
+    finished(refresh).await;
+    main_app
+}
+
+#[tokio::test]
+async fn revoked_tokens_stored_after_several_refreshes_keep_the_newest_as_fallback() {
+    let (server, dir) = expired_session("several-refreshes").await;
+
+    race_main_app_against_push(&server, &dir, 3).await;
+    let after_resuming = stored_tokens(&dir);
+    let newest = live_tokens(&server);
+    let pushed = push_arriving(&dir, 0).await;
+    let after_next_push = stored_tokens(&dir);
+
+    assert!(refreshes_issued(&server) >= 5);
+    assert_eq!(after_resuming, (Some(issued(1)), Some(newest.clone())));
+    assert!(pushed.is_ok(), "{pushed:?}");
+    assert_eq!(after_next_push, (Some(newest.clone()), None));
+    assert_eq!(live_tokens(&server), newest);
+    assert!(dir.join(SESSION_FILE).exists());
+    assert_eq!(rejected_tokens(&server), ["issued-refresh-1"]);
+    assert_only_the_race_replayed_a_refresh_token(&server);
+}
+
+/// Whichever of two refresh responses lands first, the file must end up
+/// holding the valid tokens as current or fallback, and a push must work.
+async fn refresh_responses_landing_in_order(name: &str, main_app_first: bool) {
+    let (server, dir) = expired_session(name).await;
+    let main_held = hold_refresh(&server, "R1");
+    let main_app = suspended_main_app(&dir);
+    let main_refresh = refreshing(&main_app);
+    main_held.until_arrived().await;
+    let pushed = push_arriving(&dir, 0).await;
+    assert!(pushed.is_ok(), "{pushed:?}");
+
+    let refresh_token = live_tokens(&server).refresh_token.unwrap_or_default();
+    let push_held = hold_refresh(&server, &refresh_token);
+    let late_push = push(&dir);
+    let push_refresh = refreshing(&late_push);
+    push_held.until_arrived().await;
+    if main_app_first {
+        main_held.release();
+        finished(main_refresh).await;
+        push_held.release();
+        finished(push_refresh).await;
+    } else {
+        push_held.release();
+        finished(push_refresh).await;
+        main_held.release();
+        finished(main_refresh).await;
+    }
+    let after_both = stored_tokens(&dir);
+    let live = live_tokens(&server);
+    let pushed = push_arriving(&dir, 0).await;
+
+    let expected = if main_app_first {
+        (Some(live.clone()), Some(issued(1)))
+    } else {
+        (Some(issued(1)), Some(live.clone()))
+    };
+    assert!(refreshes_issued(&server) >= 3);
+    assert_eq!(after_both, expected);
+    assert!(pushed.is_ok(), "{pushed:?}");
+    assert_eq!(live_tokens(&server), live);
+    assert_only_the_race_replayed_a_refresh_token(&server);
+}
+
+#[tokio::test]
+async fn the_main_app_committing_first_leaves_the_pushes_tokens_current() {
+    refresh_responses_landing_in_order("main-app-commits-first", true).await;
+}
+
+#[tokio::test]
+async fn the_push_committing_first_leaves_its_tokens_as_the_fallback() {
+    refresh_responses_landing_in_order("push-commits-first", false).await;
+}
+
+/// A FIFO in place of the session file stops the save in the middle of its
+/// read until the test feeds it, which shows the lock is already held there
+/// without having to guess when the save gets that far.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_save_reads_the_tokens_it_replaces_under_the_session_file_lock() {
+    use std::{fs, fs::TryLockError, io::Write, process::Command};
+
+    let (server, dir) = expired_session("save-under-lock").await;
+    let held = hold_refresh(&server, "R1");
+    let main_app = suspended_main_app(&dir);
+    let refresh = refreshing(&main_app);
+    held.until_arrived().await;
+
+    let session_file = dir.join(SESSION_FILE);
+    let contents = match fs::read(&session_file) {
+        Ok(contents) => contents,
+        Err(error) => panic!("reading the session file failed: {error}"),
+    };
+    let removed = fs::remove_file(&session_file);
+    assert!(removed.is_ok(), "{removed:?}");
+    let fifo_created = Command::new("mkfifo").arg(&session_file).status();
+    assert!(
+        fifo_created.as_ref().is_ok_and(|status| status.success()),
+        "{fifo_created:?}"
+    );
+    held.release();
+
+    let lock_file = dir.join(SESSION_LOCK_FILE);
+    let probe = tokio::task::spawn_blocking(move || {
+        let mut fifo = fs::File::options().write(true).open(session_file).ok()?;
+        let lock = fs::File::options().write(true).open(lock_file).ok()?;
+        let lock_taken = matches!(lock.try_lock(), Err(TryLockError::WouldBlock));
+        fifo.write_all(&contents).ok()?;
+        Some(lock_taken)
+    })
+    .await;
+    finished(refresh).await;
+    let after = stored_tokens(&dir);
+
+    assert_eq!(probe.ok().flatten(), Some(true));
+    assert_eq!(after, (Some(issued(1)), Some(tokens("A1", "R1"))));
+}
+
+#[tokio::test]
+async fn pushes_rejected_at_once_share_the_fallback() {
+    let (server, dir) = expired_session("concurrent-pushes").await;
+    race_main_app_against_push(&server, &dir, 0).await;
+    let fallback = live_tokens(&server);
+
+    let (first, second) = tokio::join!(push_arriving(&dir, 0), push_arriving(&dir, 0));
+    let after = stored_tokens(&dir);
+
+    assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
+    assert_eq!(after, (Some(fallback.clone()), None));
+    assert_eq!(live_tokens(&server), fallback);
+    assert_only_the_race_replayed_a_refresh_token(&server);
+}
+
+async fn revoked_session(name: &str) -> (Arc<Mutex<AuthServer>>, ScratchDir) {
+    let server = Arc::new(Mutex::new(AuthServer::default()));
+    let base = serve(server.clone()).await;
+    let dir = scratch_dir(name);
+    store(
+        &dir,
+        &oauth_session(
+            &format!("{base}/"),
+            tokens("A2", "R2"),
+            Some(tokens("A1", "R1")),
+        ),
+    );
+    (server, dir)
+}
+
+#[tokio::test]
+async fn a_push_leaves_a_revoked_session_to_the_main_app() {
+    let (server, dir) = revoked_session("push-revoked").await;
+
+    let first = push_arriving(&dir, 0).await;
+    let second = push_arriving(&dir, 0).await;
+    let after = stored_tokens(&dir);
+
+    assert!(first.is_err() && second.is_err(), "{first:?} {second:?}");
+    assert_eq!(after, (Some(tokens("A1", "R1")), None));
+    assert_eq!(rejected_tokens(&server), ["R2", "R1"]);
+}
+
+fn next_events(events: &mut broadcast::Receiver<SessionEvent>) -> Vec<SessionEvent> {
+    std::iter::from_fn(|| events.try_recv().ok()).collect()
+}
+
+#[tokio::test]
+async fn the_main_app_goes_on_with_the_tokens_its_stale_save_replaced() {
+    let (server, dir) = expired_session("stale-tokens-stored").await;
+    race_main_app_against_push(&server, &dir, 1).await;
+
+    let restarted = main_app(&dir);
+    let answered = whoami(&restarted).await;
+
+    assert!(answered.is_ok(), "{answered:?}");
+    assert!(refreshes_issued(&server) >= 3);
+    assert_eq!(restarted.tokens(), Some(live_tokens(&server)));
+    assert!(dir.join(SESSION_FILE).exists());
+    assert_eq!(rejected_tokens(&server), ["issued-refresh-1"]);
+    assert_only_the_race_replayed_a_refresh_token(&server);
+}
+
+/// The running session takes the tokens over in place: nothing has to restart
+/// for it, so a sync under way goes on.
+#[tokio::test]
+async fn the_main_app_adopts_tokens_a_push_recovered_while_it_runs() {
+    let (server, dir) = expired_session("push-recovered").await;
+    let main_app = race_main_app_against_push(&server, &dir, 0).await;
+    let pushed = push_arriving(&dir, 1).await;
+    assert!(pushed.is_ok(), "{pushed:?}");
+    let mut events = main_app.session_events();
+
+    let answered = whoami(&main_app).await;
+
+    assert!(answered.is_ok(), "{answered:?}");
+    assert!(refreshes_issued(&server) >= 3);
+    assert_eq!(main_app.tokens(), Some(live_tokens(&server)));
+    assert_eq!(next_events(&mut events), [SessionEvent::TokensChanged]);
+    assert_only_the_race_replayed_a_refresh_token(&server);
+}
+
+#[tokio::test]
+async fn a_revoked_session_still_ends_after_trying_the_replaced_tokens() {
+    let (server, dir) = revoked_session("revoked-with-replaced-tokens").await;
+    let net = main_app(&dir);
+    let mut events = net.session_events();
+
+    let answered = whoami(&net).await;
+
+    assert!(
+        matches!(
+            answered,
+            Err(NetError::Refresh(RefreshError::Rejected(
+                RefreshRejection::OAuth(_)
+            )))
+        ),
+        "{answered:?}"
+    );
+    assert_eq!(
+        next_events(&mut events),
+        [SessionEvent::TokensChanged, SessionEvent::Revoked]
+    );
+    assert_eq!(rejected_tokens(&server), ["R2", "R1"]);
+}
+
+#[tokio::test]
+async fn a_revoked_session_says_so_once() {
+    let (_server, dir) = revoked_session("revoked-once").await;
+    let net = main_app(&dir);
+    let mut events = net.session_events();
+
+    let (first, second) = tokio::join!(whoami(&net), whoami(&net));
+    let third = whoami(&net).await;
+
+    assert!(
+        first.is_err() && second.is_err() && third.is_err(),
+        "{first:?} {second:?} {third:?}"
+    );
+    let revocations = next_events(&mut events)
+        .into_iter()
+        .filter(|event| *event == SessionEvent::Revoked)
+        .count();
+    assert_eq!(revocations, 1);
+}
+
+#[cfg(unix)]
+fn set_read_only(dir: &Path, read_only: bool) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mode = if read_only { 0o555 } else { 0o755 };
+    let set = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode));
+    assert!(set.is_ok(), "{set:?}");
+}
+
+/// Everything a refresh opens in the directory has to exist for a read-only
+/// one to fail where a test wants it to.
+#[cfg(unix)]
+async fn create_lock_files(dir: &Path) {
+    let lock = FileRefreshLock::at(dir).acquire().await;
+    assert!(lock.is_ok(), "{:?}", lock.err());
+    let session_lock = SessionStore::at(dir).lock();
+    assert!(session_lock.is_ok(), "{session_lock:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_fallback_write_leaves_the_session_on_disk() {
+    let server = Arc::new(Mutex::new(AuthServer::with_valid_tokens("A3", "R3")));
+    let base = serve(server.clone()).await;
+    let dir = scratch_dir("failed-fallback-write");
+    let stale = tokens("A2", "R2");
+    let fresh = tokens("A3", "R3");
+    store(
+        &dir,
+        &oauth_session(&format!("{base}/"), stale.clone(), Some(fresh.clone())),
+    );
+    create_lock_files(&dir).await;
+    let net = main_app(&dir);
+    let mut events = net.session_events();
+    set_read_only(&dir, true);
+
+    let answered = whoami(&net).await;
+    let after = stored_tokens(&dir);
+    set_read_only(&dir, false);
+
+    assert!(
+        matches!(answered, Err(NetError::Storage(_))),
+        "{answered:?}"
+    );
+    assert_eq!(next_events(&mut events), []);
+    assert_eq!(after, (Some(stale), Some(fresh)));
+}
+
+/// Using tokens that are not on disk would make the server drop the ones
+/// that are, and a process dying then would leave nothing that works.
+#[cfg(unix)]
+#[tokio::test]
+async fn tokens_that_could_not_be_stored_are_not_used() {
+    let (server, dir) = expired_session("unused-unstored-tokens").await;
+    create_lock_files(&dir).await;
+    let net = main_app(&dir);
+    let mut events = net.session_events();
+    set_read_only(&dir, true);
+
+    let first = whoami(&net).await;
+    let second = whoami(&net).await;
+    set_read_only(&dir, false);
+
+    assert!(matches!(first, Err(NetError::Storage(_))), "{first:?}");
+    assert!(matches!(second, Err(NetError::Storage(_))), "{second:?}");
+    assert_eq!(next_events(&mut events), []);
+    assert_eq!(net.tokens(), Some(tokens("A1", "R1")));
+    assert_eq!(stored_tokens(&dir).0, Some(tokens("A1", "R1")));
+    assert_eq!(refreshes_issued(&server), 1);
+    assert_eq!(locked(&server).used_access, HashSet::new());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_process_dying_with_unstored_tokens_leaves_a_session_that_works() {
+    let (server, dir) = expired_session("died-with-unstored-tokens").await;
+    create_lock_files(&dir).await;
+    let net = main_app(&dir);
+    set_read_only(&dir, true);
+    let failed = whoami(&net).await;
+    let also_failed = whoami(&net).await;
+    drop(net);
+    set_read_only(&dir, false);
+
+    let answered = whoami(&main_app(&dir)).await;
+
+    assert!(failed.is_err(), "{failed:?}");
+    assert!(also_failed.is_err(), "{also_failed:?}");
+    assert!(answered.is_ok(), "{answered:?}");
+    assert_eq!(stored_tokens(&dir).0, Some(issued(2)));
+    assert_eq!(rejected_tokens(&server), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn tokens_that_could_not_be_stored_are_stored_before_anything_goes_out() {
+    let (server, dir) = expired_session("stored-later").await;
+    create_lock_files(&dir).await;
+    let net = main_app(&dir);
+    let mut events = net.session_events();
+    set_read_only(&dir, true);
+    let failed = whoami(&net).await;
+    set_read_only(&dir, false);
+
+    let answered = whoami(&net).await;
+
+    assert!(failed.is_err(), "{failed:?}");
+    assert!(answered.is_ok(), "{answered:?}");
+    assert_eq!(refreshes_issued(&server), 1);
+    assert_eq!(stored_tokens(&dir).0, Some(issued(1)));
+    assert_eq!(net.tokens(), Some(issued(1)));
+    assert_eq!(next_events(&mut events), [SessionEvent::TokensChanged]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn asking_for_a_refresh_stores_what_the_last_one_could_not() {
+    let (server, dir) = expired_session("refresh-stores-unstored").await;
+    create_lock_files(&dir).await;
+    let net = main_app(&dir);
+    set_read_only(&dir, true);
+    let failed = net.refresh_access_token().await;
+    set_read_only(&dir, false);
+
+    let refreshed = net.refresh_access_token().await;
+
+    assert!(matches!(failed, Err(NetError::Storage(_))), "{failed:?}");
+    assert!(refreshed.is_ok(), "{refreshed:?}");
+    assert_eq!(refreshes_issued(&server), 1);
+    assert_eq!(stored_tokens(&dir).0, Some(issued(1)));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn unstored_tokens_do_not_bring_a_signed_out_session_back() {
+    let (_server, dir) = expired_session("unstored-signed-out").await;
+    create_lock_files(&dir).await;
+    let net = main_app(&dir);
+    set_read_only(&dir, true);
+    let failed = whoami(&net).await;
+    set_read_only(&dir, false);
+    let removed = std::fs::remove_file(dir.join(SESSION_FILE));
+    assert!(removed.is_ok(), "{removed:?}");
+
+    let answered = whoami(&net).await;
+
+    assert!(matches!(failed, Err(NetError::Storage(_))), "{failed:?}");
+    assert!(
+        matches!(answered, Err(NetError::NotSignedIn)),
+        "{answered:?}"
+    );
+    assert_eq!(stored_tokens(&dir).0, None);
+}
+
+#[tokio::test]
+async fn requests_rejected_together_share_one_refresh() {
+    let (server, dir) = expired_session("one-refresh").await;
+    let net = main_app(&dir);
+    let held = hold_refresh(&server, "R1");
+
+    let requests: Vec<_> = (0..4)
+        .map(|_| {
+            let net = net.clone();
+            tokio::spawn(async move { whoami(&net).await })
+        })
+        .collect();
+    held.until_arrived().await;
+    held.release();
+    for request in requests {
+        finished(request).await;
+    }
+
+    assert_eq!(refreshes_issued(&server), 1);
+    assert_eq!(stored_tokens(&dir).0, Some(issued(1)));
+}
+
+#[tokio::test]
+async fn a_caller_giving_up_loses_no_rotated_token() {
+    let (server, dir) = expired_session("cancelled-refresh").await;
+    let net = main_app(&dir);
+    let mut events = net.session_events();
+    let held = hold_refresh(&server, "R1");
+    let request = {
+        let net = net.clone();
+        tokio::spawn(async move { whoami(&net).await })
+    };
+    held.until_arrived().await;
+
+    request.abort();
+    let _ = request.await;
+    held.release();
+    let changed = events.recv().await;
+
+    assert_eq!(changed.ok(), Some(SessionEvent::TokensChanged));
+    assert_eq!(stored_tokens(&dir).0, Some(issued(1)));
+    assert_eq!(net.tokens(), Some(issued(1)));
+}
+
+#[tokio::test]
+async fn a_session_gone_from_the_file_spends_no_refresh_token() {
+    let (server, dir) = expired_session("signed-out-here").await;
+    let net = main_app(&dir);
+    let removed = std::fs::remove_file(dir.join(SESSION_FILE));
+    assert!(removed.is_ok(), "{removed:?}");
+
+    let answered = whoami(&net).await;
+
+    assert!(
+        matches!(answered, Err(NetError::NotSignedIn)),
+        "{answered:?}"
+    );
+    assert_eq!(refreshes_issued(&server), 0);
+}
+
+#[tokio::test]
+async fn a_file_of_another_device_lends_its_tokens_to_nobody() {
+    let (server, dir) = expired_session("other-device").await;
+    let net = main_app(&dir);
+    let Some(mut stored) = SessionStore::at(dir.to_path_buf()).read() else {
+        panic!("no stored session");
+    };
+    stored.session = StoredAuthSession::OAuth {
+        client_id: "client".to_owned(),
+        user_session: UserSession {
+            meta: SessionMeta {
+                user_id: owned_user_id!("@me:localhost"),
+                device_id: owned_device_id!("NEW"),
+            },
+            tokens: tokens("other", "other-refresh"),
+        },
+    };
+    store(&dir, &stored);
+
+    let answered = whoami(&net).await;
+
+    assert!(
+        matches!(answered, Err(NetError::NotSignedIn)),
+        "{answered:?}"
+    );
+    assert_eq!(refreshes_issued(&server), 0);
+    assert_eq!(net.access_token().as_deref(), Some("A1"));
+}
+
+const EXPIRED_ACCESS_TOKEN: &str = "expired";
+const REFRESHED_ACCESS_TOKEN: &str = "refreshed";
+
+fn matrix_session(homeserver_url: &str, refresh_token: Option<&str>) -> StoredSession {
+    StoredSession {
+        homeserver_url: homeserver_url.to_owned(),
+        session: StoredAuthSession::Matrix(user_session(SessionTokens {
+            access_token: EXPIRED_ACCESS_TOKEN.to_owned(),
+            refresh_token: refresh_token.map(str::to_owned),
+        })),
+        replaced_tokens: None,
+    }
+}
+
+/// Soft logout is what a server answers an expired token with.
+fn matrix_answer(line: &str, access_token: Option<&str>, refresh: &Route) -> Route {
+    if line.contains("/versions") {
+        return Route::ok(json!({ "versions": ["v1.11"] }));
+    }
+    if line.contains("/refresh") {
+        return refresh.clone();
+    }
+    if access_token == Some(REFRESHED_ACCESS_TOKEN) {
+        return Route::ok(json!({ "user_id": "@me:localhost", "device_id": "DEVICE" }));
+    }
+    Route::with_status(
+        "401 Unauthorized",
+        json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "expired", "soft_logout": true }),
+    )
+}
+
+fn refreshed_route() -> Route {
+    Route::ok(json!({
+        "access_token": REFRESHED_ACCESS_TOKEN,
+        "refresh_token": "next-refresh",
+        "expires_in_ms": 300_000,
+    }))
+}
+
+async fn stored_matrix_session(
+    name: &str,
+    refresh_token: Option<&str>,
+    refresh: Route,
+) -> (ScratchDir, Requests) {
+    let (homeserver, requests) =
+        scripted_server(move |line, token, _| matrix_answer(line, token, &refresh)).await;
+    let dir = scratch_dir(name);
+    store(
+        &dir,
+        &matrix_session(&format!("{homeserver}/"), refresh_token),
+    );
+    (dir, requests)
+}
+
+fn stored_access_token(dir: &Path) -> Option<String> {
+    stored_tokens(dir).0.map(|tokens| tokens.access_token)
+}
+
+#[tokio::test]
+async fn a_push_leaves_refreshing_a_password_session_to_the_main_app() {
+    let (dir, requests) =
+        stored_matrix_session("legacy-refresh-push", Some("refresh"), refreshed_route()).await;
+    let net = push(&dir);
+    let mut events = net.session_events();
+
+    let fetched = whoami(&net).await;
+
+    assert!(fetched.is_err(), "{fetched:?}");
+    assert_eq!(requests.count("/refresh"), 0);
+    assert_eq!(
+        stored_access_token(&dir).as_deref(),
+        Some(EXPIRED_ACCESS_TOKEN)
+    );
+    assert_eq!(next_events(&mut events), []);
+}
+
+#[tokio::test]
+async fn a_push_takes_the_tokens_the_main_app_refreshed_a_password_session_to() {
+    let (dir, requests) =
+        stored_matrix_session("legacy-refresh-adopted", Some("refresh"), refreshed_route()).await;
+    let net = push(&dir);
+    let refreshed = main_app(&dir).refresh_access_token().await;
+    assert!(refreshed.is_ok(), "{refreshed:?}");
+
+    let fetched = whoami(&net).await;
+
+    assert!(fetched.is_ok(), "{fetched:?}");
+    assert_eq!(requests.count("/refresh"), 1);
+}
+
+#[tokio::test]
+async fn the_main_app_still_refreshes_a_password_session() {
+    let (dir, requests) =
+        stored_matrix_session("legacy-refresh-main", Some("refresh"), refreshed_route()).await;
+    let net = main_app(&dir);
+
+    let answered = whoami(&net).await;
+
+    assert!(answered.is_ok(), "{answered:?}");
+    assert_eq!(requests.count("/refresh"), 1);
+    assert_eq!(
+        stored_access_token(&dir).as_deref(),
+        Some(REFRESHED_ACCESS_TOKEN)
+    );
+    assert_eq!(
+        requests.json_body("/refresh"),
+        Some(json!({ "refresh_token": "refresh" }))
+    );
+}
+
+#[tokio::test]
+async fn a_password_session_without_a_refresh_token_never_refreshes() {
+    let (dir, requests) = stored_matrix_session("no-refresh-token", None, refreshed_route()).await;
+
+    let fetched = whoami(&push(&dir)).await;
+
+    assert!(fetched.is_err(), "{fetched:?}");
+    assert_eq!(requests.count("/refresh"), 0);
+}
+
+/// Meteor offers no login apart from a full one, so a soft logout that no
+/// refresh can fix ends the session like a hard one.
+#[tokio::test]
+async fn a_soft_logout_without_a_refresh_token_ends_the_session() {
+    let (dir, requests) = stored_matrix_session("soft-no-refresh", None, refreshed_route()).await;
+    let net = main_app(&dir);
+    let mut events = net.session_events();
+
+    let answered = whoami(&net).await;
+
+    assert!(
+        matches!(
+            answered,
+            Err(NetError::Refresh(RefreshError::NoRefreshToken))
+        ),
+        "{answered:?}"
+    );
+    assert_eq!(next_events(&mut events), [SessionEvent::Revoked]);
+    assert_eq!(requests.count("/refresh"), 0);
+}
+
+#[tokio::test]
+async fn a_rejected_matrix_refresh_token_ends_the_session() {
+    let rejected = Route::with_status(
+        "401 Unauthorized",
+        json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "only a hiccup" }),
+    );
+    let (dir, _) = stored_matrix_session("matrix-rejected", Some("refresh"), rejected).await;
+    let net = main_app(&dir);
+    let mut events = net.session_events();
+
+    let answered = whoami(&net).await;
+
+    assert!(
+        matches!(
+            answered,
+            Err(NetError::Refresh(RefreshError::Rejected(
+                RefreshRejection::Matrix(_)
+            )))
+        ),
+        "{answered:?}"
+    );
+    assert_eq!(next_events(&mut events), [SessionEvent::Revoked]);
+}
+
+#[tokio::test]
+async fn a_failing_refresh_keeps_the_session() {
+    let failing = Route::with_status(
+        "400 Bad Request",
+        json!({ "errcode": "M_BAD_JSON", "error": "M_UNKNOWN_TOKEN invalid_grant" }),
+    );
+    let (dir, _) = stored_matrix_session("refresh-failing", Some("refresh"), failing).await;
+    let net = main_app(&dir);
+    let mut events = net.session_events();
+
+    let answered = whoami(&net).await;
+
+    assert!(
+        matches!(answered, Err(NetError::Refresh(RefreshError::Failed(_)))),
+        "{answered:?}"
+    );
+    assert_eq!(next_events(&mut events), []);
+    assert_eq!(
+        stored_tokens(&dir).0.map(|tokens| tokens.refresh_token),
+        Some(Some("refresh".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn a_server_keeping_the_refresh_token_leaves_it_in_place() {
+    let kept = Route::ok(json!({ "access_token": REFRESHED_ACCESS_TOKEN }));
+    let (dir, _) = stored_matrix_session("refresh-kept", Some("refresh"), kept).await;
+    let net = main_app(&dir);
+
+    let answered = whoami(&net).await;
+
+    assert!(answered.is_ok(), "{answered:?}");
+    assert_eq!(
+        stored_tokens(&dir).0,
+        Some(tokens(REFRESHED_ACCESS_TOKEN, "refresh"))
+    );
+}
+
+fn rejected_hard() -> Route {
+    Route::with_status(
+        "401 Unauthorized",
+        json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "gone", "soft_logout": false }),
+    )
+}
+
+fn refreshed_to(access_token: &str, refresh_token: &str) -> Route {
+    Route::ok(json!({
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "expires_in_ms": 300_000,
+    }))
+}
+
+/// The other process spends the refresh token of the tokens this one just got,
+/// which the server therefore turns down when this one's request comes in. The
+/// held answer is that moment: this process has stored its tokens and sent its
+/// request again, and the other one goes ahead before the answer gets back.
+#[tokio::test]
+async fn tokens_refreshed_away_before_the_request_is_answered_are_replaced_from_the_store() {
+    let held = HeldAnswers::default();
+    let held_answer = held.clone();
+    let (homeserver, requests) = scripted_server(move |line, token, body| {
+        if line.contains("/versions") {
+            return Route::ok(json!({ "versions": ["v1.11"] }));
+        }
+        if line.contains("/refresh") {
+            let presented = String::from_utf8_lossy(body);
+            return match presented.contains("R1") {
+                true => refreshed_to("A2", "R2"),
+                false => refreshed_to("A3", "R3"),
+            };
+        }
+        match token {
+            Some("A2") => rejected_hard().held_by(&held_answer),
+            Some("A3") => Route::ok(json!({ "user_id": "@me:localhost", "device_id": "DEVICE" })),
+            _ => rejected_hard(),
+        }
+    })
+    .await;
+    let dir = scratch_dir("refreshed-away");
+    let mut session = matrix_session(&format!("{homeserver}/"), Some("R1"));
+    session.session.set_tokens(tokens("A1", "R1"));
+    store(&dir, &session);
+    let net = main_app(&dir);
+    let resent = net.clone();
+    let request = tokio::spawn(async move { whoami(&resent).await });
+
+    held.until_arrived().await;
+    let other_process = main_app(&dir);
+    let refreshed = other_process.refresh_access_token().await;
+    held.release();
+    let answered = request.await;
+
+    assert!(refreshed.is_ok(), "{refreshed:?}");
+    assert!(matches!(answered, Ok(Ok(()))), "{answered:?}");
+    assert_eq!(net.tokens(), Some(tokens("A3", "R3")));
+    assert_eq!(stored_tokens(&dir).0, Some(tokens("A3", "R3")));
+    assert_eq!(requests.count("/refresh"), 2);
+}
+
+/// Refreshing goes well and the server rejects what it issued, over and over:
+/// only tokens from elsewhere could change anything.
+#[tokio::test]
+async fn a_token_rejected_right_after_its_refresh_costs_no_further_refresh_token() {
+    let (dir, requests) = stored_matrix_session(
+        "rejected-after-refresh",
+        Some("R1"),
+        refreshed_to("also-rejected", "R2"),
+    )
+    .await;
+    let net = main_app(&dir);
+
+    let answered = whoami(&net).await;
+
+    assert!(
+        answered.as_ref().is_err_and(NetError::is_unknown_token),
+        "{answered:?}"
+    );
+    assert_eq!(requests.count("/refresh"), 1);
+}
+
+#[tokio::test]
+async fn a_redirected_matrix_refresh_takes_no_refresh_token_elsewhere() {
+    let (elsewhere, followed) = scripted_server(|_, _, _| refreshed_route()).await;
+    let (dir, requests) = stored_matrix_session(
+        "redirected-matrix-refresh",
+        Some("R1"),
+        Route::redirect_to(&format!("{elsewhere}/refresh")),
+    )
+    .await;
+
+    let answered = whoami(&main_app(&dir)).await;
+
+    assert!(
+        matches!(
+            &answered,
+            Err(NetError::Refresh(RefreshError::Failed(failure)))
+                if matches!(**failure, NetError::Redirected { .. })
+        ),
+        "{answered:?}"
+    );
+    assert!(requests.has("/refresh"), "{:?}", requests.lines());
+    assert_eq!(followed.lines(), Vec::<String>::new());
+    assert_eq!(
+        stored_access_token(&dir).as_deref(),
+        Some(EXPIRED_ACCESS_TOKEN)
+    );
+}
+
+#[tokio::test]
+async fn a_redirected_oauth_refresh_takes_no_refresh_token_elsewhere() {
+    let (elsewhere, followed) = scripted_server(|_, _, _| Route::ok(json!({}))).await;
+    let base: Arc<OnceLock<String>> = Arc::default();
+    let own_base = base.clone();
+    let (homeserver, requests) = scripted_server(move |line, _, _| {
+        if line.contains("/versions") {
+            return Route::ok(json!({ "versions": ["v1.11", "v1.15"] }));
+        }
+        if line.contains("auth_metadata") {
+            return Route::ok(metadata(own_base.get().map_or("", String::as_str)));
+        }
+        if line.contains("/oauth2/token") {
+            return Route::redirect_to(&format!("{elsewhere}/token"));
+        }
+        rejected_hard()
+    })
+    .await;
+    let _ = base.set(homeserver.clone());
+    let dir = scratch_dir("redirected-oauth-refresh");
+    store(
+        &dir,
+        &oauth_session(&format!("{homeserver}/"), tokens("A1", "R1"), None),
+    );
+
+    let answered = whoami(&main_app(&dir)).await;
+
+    assert!(
+        matches!(answered, Err(NetError::Refresh(RefreshError::Failed(_)))),
+        "{answered:?}"
+    );
+    assert!(requests.has("/oauth2/token"), "{:?}", requests.lines());
+    assert_eq!(followed.lines(), Vec::<String>::new());
+    assert_eq!(stored_tokens(&dir).0, Some(tokens("A1", "R1")));
+}

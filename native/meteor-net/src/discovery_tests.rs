@@ -1,0 +1,232 @@
+//! What the login page learns about an address.
+
+use super::{homeserver_url_in, probe_login_types, server_name_in};
+use crate::testing::{Route, plain_http_server, scripted_server};
+use meteor_dto::ErrorCode;
+use serde_json::json;
+
+async fn probe_error(address: &str) -> Option<ErrorCode> {
+    let response = probe_login_types(address).await;
+    assert!(!response.success, "{address} passed the probe");
+    response.error.map(|error| error.code)
+}
+
+const WEB_PAGE: &str = "<html><body>Welcome</body></html>";
+
+#[tokio::test]
+async fn text_that_cannot_be_an_address_says_so() {
+    for address in ["not a server", "ftp://example.org", "example.org/some/path"] {
+        assert_eq!(
+            probe_error(address).await,
+            Some(ErrorCode::InvalidServerAddress),
+            "{address}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_name_that_does_not_resolve_is_not_found() {
+    assert_eq!(
+        probe_error("no-such-host.invalid").await,
+        Some(ErrorCode::ServerNotFound)
+    );
+}
+
+#[tokio::test]
+async fn a_url_whose_host_does_not_resolve_is_not_found() {
+    assert_eq!(
+        probe_error("http://no-such-host.invalid/sub/path").await,
+        Some(ErrorCode::ServerNotFound)
+    );
+}
+
+#[tokio::test]
+async fn an_address_nothing_listens_at_is_a_network_problem() {
+    for address in ["http://127.0.0.1:1", "http://127.0.0.1:1/sub/path"] {
+        assert_eq!(
+            probe_error(address).await,
+            Some(ErrorCode::Network),
+            "{address}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_web_server_without_the_matrix_api_is_not_a_matrix_server() {
+    let missing = plain_http_server(|_| ("404 Not Found", WEB_PAGE.to_owned())).await;
+    let web_page = plain_http_server(|_| ("200 OK", WEB_PAGE.to_owned())).await;
+    let denied = plain_http_server(|_| ("403 Forbidden", WEB_PAGE.to_owned())).await;
+    for address in [
+        missing.clone(),
+        web_page,
+        denied,
+        format!("{missing}/sub/path"),
+    ] {
+        assert_eq!(
+            probe_error(&address).await,
+            Some(ErrorCode::NotMatrixServer),
+            "{address}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_failing_server_is_not_called_something_else() {
+    let failing = plain_http_server(|_| ("500 Internal Server Error", WEB_PAGE.to_owned())).await;
+
+    assert_eq!(probe_error(&failing).await, Some(ErrorCode::Server));
+}
+
+#[tokio::test]
+async fn a_homeserver_failing_is_not_taken_for_its_missing_well_known() {
+    let server = plain_http_server(|request| {
+        if request.contains("/.well-known/") {
+            ("404 Not Found", WEB_PAGE.to_owned())
+        } else {
+            ("500 Internal Server Error", WEB_PAGE.to_owned())
+        }
+    })
+    .await;
+
+    assert_eq!(probe_error(&server).await, Some(ErrorCode::Server));
+}
+
+#[tokio::test]
+async fn a_failing_well_known_does_not_hide_that_no_homeserver_is_there() {
+    let server = plain_http_server(|request| {
+        if request.contains("/.well-known/") {
+            ("500 Internal Server Error", WEB_PAGE.to_owned())
+        } else {
+            ("404 Not Found", WEB_PAGE.to_owned())
+        }
+    })
+    .await;
+
+    assert_eq!(probe_error(&server).await, Some(ErrorCode::NotMatrixServer));
+}
+
+#[test]
+fn a_name_is_probed_where_the_sdk_probed_it() {
+    let named =
+        |input: &str| server_name_in(input).map(|(name, scheme)| format!("{scheme}://{name}"));
+
+    assert_eq!(named("example.org").as_deref(), Some("https://example.org"));
+    assert_eq!(
+        named(" https://example.org/ ").as_deref(),
+        Some("https://example.org")
+    );
+    assert_eq!(
+        named("localhost:8008").as_deref(),
+        Some("https://localhost:8008")
+    );
+    assert_eq!(
+        named("http://example.org").as_deref(),
+        Some("http://example.org")
+    );
+    assert_eq!(named("http://example.org/base"), None);
+    assert_eq!(
+        homeserver_url_in("http://example.org/base").map(|url| url.to_string()),
+        Some("http://example.org/base".to_owned())
+    );
+    assert_eq!(named("example.org/path"), None);
+    assert_eq!(homeserver_url_in("example.org/path"), None);
+}
+
+fn versions_with_sliding_sync() -> Route {
+    Route::ok(json!({
+        "versions": ["v1.15"],
+        "unstable_features": { "org.matrix.simplified_msc3575": true },
+    }))
+}
+
+#[tokio::test]
+async fn a_server_refusing_to_name_its_login_types_is_no_matter_of_credentials() {
+    let (homeserver, _) = scripted_server(|line, _, _| {
+        if line.contains("/_matrix/client/versions") {
+            return versions_with_sliding_sync();
+        }
+        Route::with_status(
+            "403 Forbidden",
+            json!({ "errcode": "M_FORBIDDEN", "error": "no" }),
+        )
+    })
+    .await;
+
+    assert_eq!(probe_error(&homeserver).await, Some(ErrorCode::Forbidden));
+}
+
+#[tokio::test]
+async fn a_well_known_file_names_the_homeserver() {
+    let (real, _) = scripted_server(|line, _, _| {
+        if line.contains("/_matrix/client/versions") {
+            return versions_with_sliding_sync();
+        }
+        Route::ok(json!({ "flows": [{ "type": "m.login.password" }] }))
+    })
+    .await;
+    let base_url = real.clone();
+    let (named, _) = scripted_server(move |_, _, _| {
+        Route::ok(json!({ "m.homeserver": { "base_url": base_url } }))
+    })
+    .await;
+
+    let probed = probe_login_types(&named).await;
+
+    assert!(probed.success, "{:?}", probed.error);
+    assert_eq!(probed.homeserver_url, format!("{real}/"));
+    assert!(probed.supports_password);
+    assert!(!probed.supports_sso);
+}
+
+#[tokio::test]
+async fn a_server_without_sliding_sync_is_turned_away_by_name() {
+    let (homeserver, _) =
+        scripted_server(|_, _, _| Route::ok(json!({ "versions": ["v1.11"] }))).await;
+
+    let probed = probe_login_types(&homeserver).await;
+
+    assert!(!probed.success);
+    assert_eq!(probed.homeserver_url, format!("{homeserver}/"));
+    assert_eq!(
+        probed.error.map(|error| error.code),
+        Some(ErrorCode::Unsupported)
+    );
+}
+
+fn oauth_metadata(base: &str) -> serde_json::Value {
+    json!({
+        "issuer": format!("{base}/"),
+        "authorization_endpoint": format!("{base}/authorize"),
+        "token_endpoint": format!("{base}/token"),
+        "revocation_endpoint": format!("{base}/revoke"),
+        "registration_endpoint": format!("{base}/register"),
+        "response_types_supported": ["code"],
+        "response_modes_supported": ["query", "fragment"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "code_challenge_methods_supported": ["S256"],
+    })
+}
+
+#[tokio::test]
+async fn a_server_only_speaking_oauth_needs_no_login_endpoint() {
+    let (homeserver, _) = scripted_server(|line, _, _| {
+        if line.contains("/_matrix/client/versions") {
+            return versions_with_sliding_sync();
+        }
+        if line.contains("auth_metadata") {
+            return Route::ok(oauth_metadata("http://127.0.0.1:9"));
+        }
+        Route::with_status(
+            "404 Not Found",
+            json!({ "errcode": "M_UNRECOGNIZED", "error": "not here" }),
+        )
+    })
+    .await;
+
+    let probed = probe_login_types(&homeserver).await;
+
+    assert!(probed.success, "{:?}", probed.error);
+    assert!(probed.supports_oauth && probed.supports_sso);
+    assert!(probed.sso_oauth_aware_preferred);
+    assert!(!probed.supports_password);
+}

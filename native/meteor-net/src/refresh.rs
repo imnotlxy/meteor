@@ -1,0 +1,443 @@
+//! What happens when the server rejects a session's access token.
+//!
+//! Several processes share one session: the main app, the notification
+//! service extension and Android's background isolate. Refresh tokens are
+//! single-use, so two processes spending the same one sign the session out.
+//! Hence every refresh runs under the [`RefreshLock`] and starts by reading
+//! `meteor_session.json`, the source of truth: tokens another process stored
+//! are taken as they are, and only otherwise is a refresh token spent, whose
+//! result is on disk before the lock goes. The tokens a lapsed lock let a
+//! process overwrite are not lost either, see
+//! [`crate::StoredSession::replaced_tokens`].
+//!
+//! New tokens are only used once they are on disk. Using them is what makes
+//! the server drop the old ones, so a process that used tokens it never stored
+//! and then died would leave a file nothing works with. Until a failed write
+//! went through after all, the session stays on its old tokens and everything
+//! that wants to use it gets the storage error.
+//!
+//! In a process, requests rejected together share one run of all that, which
+//! is a task of its own: a caller giving up must not lose a rotated token.
+//!
+//! The session only ends with the server turning down every token there is,
+//! as [`SessionEvent::Revoked`]. Everything else leaves it as it is.
+
+use crate::{
+    auth::oauth,
+    error::{NetError, OAuthError, OAuthTokenError, RefreshError, RefreshRejection},
+    legacy_password_refresh::only_the_main_app_refreshes,
+    retry::SendOptions,
+    session::{
+        SessionMeta, SessionStore, SessionTokens, StoredAuthSession, StoredSession, TokenAdoption,
+    },
+    transport::Net,
+};
+use meteor_faults::crash_point;
+use oauth2::basic::BasicErrorResponseType;
+use ruma::api::{client::session::refresh_token, error::ErrorKind};
+use std::{
+    any::Any,
+    fmt,
+    future::Future,
+    io,
+    pin::Pin,
+    sync::{
+        Arc, Mutex, MutexGuard, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use tokio::sync::{broadcast, watch};
+
+/// Which process this is, as the main app alone ends a session and refreshes
+/// [`crate::legacy_password_refresh`] sessions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcessRole {
+    MainApp,
+    /// A notification process, which goes away as soon as its push is done.
+    Background,
+}
+
+/// What became of the session behind a [`Net`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionEvent {
+    /// Other tokens are in use now, and stored.
+    TokensChanged,
+    /// The server rejected the session and there are no other tokens to try:
+    /// the session is over. It is the main app's to end; other processes
+    /// leave it alone.
+    Revoked,
+}
+
+/// Held while it is alive; dropping it releases the lock.
+pub type RefreshLease = Box<dyn Any + Send>;
+
+/// A future of [`RefreshLock::acquire`].
+pub type Acquiring<'a> = Pin<Box<dyn Future<Output = io::Result<RefreshLease>> + Send + 'a>>;
+
+/// Keeps other processes from refreshing the same session at the same time.
+///
+/// Holders keep it across the refresh request, so an implementation must not
+/// leave a process that died, or one suspended for good, holding it forever.
+/// A holder that resumes after losing it is covered by
+/// [`crate::StoredSession::replaced_tokens`].
+pub trait RefreshLock: Send + Sync + fmt::Debug {
+    fn acquire(&self) -> Acquiring<'_>;
+}
+
+/// How a rejected token was dealt with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Recovery {
+    /// The server issued new tokens.
+    Refreshed,
+    /// Other tokens were already there, which the server may or may not take.
+    Adopted,
+    /// This process doesn't refresh this session, and nothing newer is stored.
+    LeftToMainApp,
+    /// Nothing newer is stored, and the caller did not want a refresh.
+    NothingNewer,
+}
+
+/// Whether a rejected token may cost a refresh token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spending {
+    Allowed,
+    /// The rejected token just came out of a refresh, so another one can't be
+    /// expected to fare better. Tokens someone else stored still can.
+    OnlyStoredTokens,
+}
+
+type Recovering = watch::Receiver<Option<Result<Recovery, NetError>>>;
+
+/// The session of a [`Net`].
+pub(crate) struct ActiveSession {
+    homeserver_url: String,
+    session: RwLock<StoredAuthSession>,
+    store: SessionStore,
+    refreshes: bool,
+    lock: Arc<dyn RefreshLock>,
+    /// What a refresh returned and a failed write kept from the disk. Its
+    /// refresh token is the one to go on with, and only storing it makes its
+    /// access token usable.
+    unstored: Mutex<Option<SessionTokens>>,
+    revoked: AtomicBool,
+    recovering: Mutex<Option<Recovering>>,
+    events: broadcast::Sender<SessionEvent>,
+    meta: SessionMeta,
+}
+
+impl fmt::Debug for ActiveSession {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ActiveSession")
+            .field("meta", &self.meta)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ActiveSession {
+    pub(crate) fn new(
+        stored: StoredSession,
+        store: SessionStore,
+        role: ProcessRole,
+        lock: Arc<dyn RefreshLock>,
+    ) -> Self {
+        let refreshes =
+            role == ProcessRole::MainApp || !only_the_main_app_refreshes(&stored.session);
+        Self {
+            homeserver_url: stored.homeserver_url,
+            meta: stored.session.meta().clone(),
+            session: RwLock::new(stored.session),
+            store,
+            refreshes,
+            lock,
+            unstored: Mutex::new(None),
+            revoked: AtomicBool::new(false),
+            recovering: Mutex::new(None),
+            events: broadcast::channel(16).0,
+        }
+    }
+
+    pub(crate) fn meta(&self) -> &SessionMeta {
+        &self.meta
+    }
+
+    pub(crate) fn tokens(&self) -> SessionTokens {
+        self.current().tokens().clone()
+    }
+
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<SessionEvent> {
+        self.events.subscribe()
+    }
+
+    fn current(&self) -> StoredAuthSession {
+        match self.session.read() {
+            Ok(session) => session.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    fn set_tokens(&self, tokens: SessionTokens) {
+        match self.session.write() {
+            Ok(mut session) => session.set_tokens(tokens),
+            Err(poisoned) => poisoned.into_inner().set_tokens(tokens),
+        }
+    }
+
+    fn recovering(&self) -> MutexGuard<'_, Option<Recovering>> {
+        locked(&self.recovering)
+    }
+
+    fn unstored(&self) -> MutexGuard<'_, Option<SessionTokens>> {
+        locked(&self.unstored)
+    }
+
+    /// What every use of the session goes through first: tokens a failed write
+    /// left behind reach the disk, or the caller hears why not.
+    pub(crate) async fn store_unstored_tokens(self: Arc<Self>, net: Net) -> Result<(), NetError> {
+        if self.unstored().is_none() {
+            return Ok(());
+        }
+        let current = self.tokens().access_token;
+        self.recover(net, current, Spending::Allowed)
+            .await
+            .map(|_| ())
+    }
+
+    /// Deals with the server having rejected `rejected_access_token`, or joins
+    /// that already going on.
+    pub(crate) async fn recover(
+        self: Arc<Self>,
+        net: Net,
+        rejected_access_token: String,
+        spending: Spending,
+    ) -> Result<Recovery, NetError> {
+        let mut outcome = self.join_or_start(net, rejected_access_token, spending);
+        let outcome = outcome.wait_for(Option::is_some).await;
+        match outcome.as_deref() {
+            Ok(Some(outcome)) => outcome.clone(),
+            _ => Err(io::Error::other("the token refresh task ended early").into()),
+        }
+    }
+
+    fn join_or_start(
+        self: &Arc<Self>,
+        net: Net,
+        rejected_access_token: String,
+        spending: Spending,
+    ) -> Recovering {
+        let mut recovering = self.recovering();
+        if let Some(running) = recovering.as_ref().filter(|r| r.has_changed().is_ok()) {
+            return running.clone();
+        }
+        let (outcome, running) = watch::channel(None);
+        *recovering = Some(running.clone());
+        let session = self.clone();
+        tokio::spawn(async move {
+            let result = session
+                .run_recovery(&net, &rejected_access_token, spending)
+                .await;
+            *session.recovering() = None;
+            let _ = outcome.send(Some(result));
+        });
+        running
+    }
+
+    async fn run_recovery(
+        &self,
+        net: &Net,
+        rejected: &str,
+        spending: Spending,
+    ) -> Result<Recovery, NetError> {
+        if self.unstored().is_none() && self.tokens().access_token != rejected {
+            return Ok(Recovery::Adopted);
+        }
+        let _lease = match self.refreshes {
+            true => Some(self.lock.acquire().await?),
+            false => None,
+        };
+        let unstored = self.unstored().clone();
+        if let Some(tokens) = unstored {
+            return self.store_again(tokens).await;
+        }
+        if self.adopt_stored_tokens().await? {
+            return Ok(Recovery::Adopted);
+        }
+        if !self.refreshes {
+            return Ok(Recovery::LeftToMainApp);
+        }
+        if spending == Spending::OnlyStoredTokens {
+            return Ok(Recovery::NothingNewer);
+        }
+
+        let session = self.current();
+        let spent = session.tokens().clone();
+        let Some(refresh_token) = spent.refresh_token.clone() else {
+            return self
+                .fall_back_from(spent, RefreshError::NoRefreshToken)
+                .await;
+        };
+        match exchange(net, &session, refresh_token).await {
+            Ok(tokens) => {
+                self.commit(tokens).await?;
+                Ok(Recovery::Refreshed)
+            }
+            Err(rejected @ RefreshError::Rejected(_)) => self.fall_back_from(spent, rejected).await,
+            Err(failed) => Err(failed.into()),
+        }
+    }
+
+    /// `Ok(true)` when the store held other tokens, which now are the ones in
+    /// use. A store without this device means that the session was signed out
+    /// here or replaced: spending its tokens could bring nothing good.
+    async fn adopt_stored_tokens(&self) -> Result<bool, NetError> {
+        let store = self.store.clone();
+        let stored = blocking(move || store.load()).await?;
+        let Some(stored) = stored.filter(|stored| *stored.session.meta() == self.meta) else {
+            return Err(NetError::NotSignedIn);
+        };
+        if *stored.session.tokens() == self.tokens() {
+            return Ok(false);
+        }
+        self.set_tokens(stored.session.tokens().clone());
+        let _ = self.events.send(SessionEvent::TokensChanged);
+        Ok(true)
+    }
+
+    /// The tokens hit the disk before anyone can use them: a process killed
+    /// after that loses nothing, and one killed before never told the server
+    /// anything it can't repeat. A failed write leaves them waiting, as a
+    /// second refresh with the spent token could end the session.
+    async fn commit(&self, tokens: SessionTokens) -> Result<(), NetError> {
+        crash_point!("net.refresh.commit.before");
+        let mut session = self.current();
+        session.set_tokens(tokens.clone());
+        let store = self.store.clone();
+        let homeserver_url = self.homeserver_url.clone();
+        let saved = blocking(move || store.save(&homeserver_url, session)).await;
+        if let Err(error) = saved {
+            *self.unstored() = Some(tokens);
+            return Err(error.into());
+        }
+        crash_point!("net.refresh.commit.after");
+        *self.unstored() = None;
+        self.set_tokens(tokens);
+        let _ = self.events.send(SessionEvent::TokensChanged);
+        Ok(())
+    }
+
+    /// The session may have been signed out here since the write failed, and
+    /// storing tokens must not bring it back.
+    async fn store_again(&self, tokens: SessionTokens) -> Result<Recovery, NetError> {
+        let store = self.store.clone();
+        let stored = blocking(move || store.load()).await?;
+        if stored.is_none_or(|stored| *stored.session.meta() != self.meta) {
+            *self.unstored() = None;
+            return Err(NetError::NotSignedIn);
+        }
+        self.commit(tokens).await?;
+        Ok(Recovery::Refreshed)
+    }
+
+    /// The server turned `spent` down for good, for the reason `rejection`
+    /// tells. The last word goes to the store, which may hold others.
+    async fn fall_back_from(
+        &self,
+        spent: SessionTokens,
+        rejection: RefreshError,
+    ) -> Result<Recovery, NetError> {
+        let store = self.store.clone();
+        let adoption = blocking(move || Ok(store.adopt_other_tokens(&spent))).await?;
+        match adoption {
+            TokenAdoption::Adopted => {
+                crash_point!("net.refresh.fallback.after");
+                let store = self.store.clone();
+                let stored = blocking(move || store.load()).await?;
+                let Some(stored) = stored else {
+                    return Err(NetError::NotSignedIn);
+                };
+                self.set_tokens(stored.session.tokens().clone());
+                let _ = self.events.send(SessionEvent::TokensChanged);
+                Ok(Recovery::Adopted)
+            }
+            TokenAdoption::NoOtherTokens => {
+                if !self.revoked.swap(true, Ordering::AcqRel) {
+                    let _ = self.events.send(SessionEvent::Revoked);
+                }
+                Err(rejection.into())
+            }
+            TokenAdoption::StorageFailed => {
+                Err(io::Error::other("adopting the other stored tokens failed").into())
+            }
+        }
+    }
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The session file blocks on the disk and on other processes.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(io::Error::other)?
+}
+
+/// A server that issues no new refresh token keeps the old one going.
+async fn exchange(
+    net: &Net,
+    session: &StoredAuthSession,
+    refresh_token: String,
+) -> Result<SessionTokens, RefreshError> {
+    let tokens = match session {
+        StoredAuthSession::Matrix(_) => matrix_refresh(net, refresh_token.clone()).await?,
+        StoredAuthSession::OAuth { client_id, .. } => {
+            oauth_refresh(net, client_id, refresh_token.clone()).await?
+        }
+    };
+    Ok(SessionTokens {
+        refresh_token: tokens.refresh_token.or(Some(refresh_token)),
+        ..tokens
+    })
+}
+
+async fn matrix_refresh(net: &Net, refresh_token: String) -> Result<SessionTokens, RefreshError> {
+    let request = refresh_token::v3::Request::new(refresh_token);
+    match net.send_as(request, SendOptions::default(), None).await {
+        Ok(response) => Ok(SessionTokens {
+            access_token: response.access_token,
+            refresh_token: response.refresh_token,
+        }),
+        Err(NetError::Api(error))
+            if matches!(error.error_kind(), Some(ErrorKind::UnknownToken(_))) =>
+        {
+            Err(RefreshError::Rejected(RefreshRejection::Matrix(error)))
+        }
+        Err(error) => Err(RefreshError::Failed(Box::new(error))),
+    }
+}
+
+async fn oauth_refresh(
+    net: &Net,
+    client_id: &str,
+    refresh_token: String,
+) -> Result<SessionTokens, RefreshError> {
+    match oauth::refresh(net, client_id, refresh_token).await {
+        Ok(tokens) => Ok(tokens),
+        Err(OAuthError::Refresh(
+            error @ OAuthTokenError::Server {
+                kind: BasicErrorResponseType::InvalidGrant,
+                ..
+            },
+        )) => Err(RefreshError::Rejected(RefreshRejection::OAuth(error))),
+        Err(error) => Err(RefreshError::Failed(Box::new(error.into()))),
+    }
+}
+
+#[cfg(test)]
+#[path = "refresh_tests.rs"]
+mod tests;

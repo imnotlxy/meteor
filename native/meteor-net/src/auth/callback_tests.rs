@@ -1,8 +1,7 @@
 //! The browser's side of the loopback server.
 
 use super::serve;
-use crate::dto::BrowserLoginPage;
-use crate::error::{ErrorCode, HubError, HubResult};
+use meteor_dto::{BrowserLoginPage, ErrorCode, HubError, HubResult};
 use std::sync::{Arc, Mutex};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

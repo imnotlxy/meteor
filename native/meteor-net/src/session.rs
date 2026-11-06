@@ -1,0 +1,323 @@
+//! `meteor_session.json`: the session of one account, and every process's way
+//! of telling the others what became of its tokens.
+//!
+//! The file is the single source of truth for the tokens. Each process that
+//! refreshes writes here while it holds the refresh lock, and whoever finds
+//! its own tokens rejected looks here first. Its format is the one builds
+//! before the SDK's removal wrote, which the golden files in
+//! `tests/fixtures` hold on to.
+
+use meteor_faults::crash_point;
+use ruma::{OwnedDeviceId, OwnedUserId};
+use serde::{Deserialize, Serialize};
+use std::{
+    fmt,
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+pub const SESSION_FILE: &str = "meteor_session.json";
+pub const SESSION_LOCK_FILE: &str = "meteor_session.lock";
+
+static SESSION_TEMPORARY_FILES: AtomicU64 = AtomicU64::new(0);
+
+/// Who a session belongs to, which no token change touches.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionMeta {
+    pub user_id: OwnedUserId,
+    pub device_id: OwnedDeviceId,
+}
+
+/// What a session authenticates with.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionTokens {
+    pub access_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+}
+
+impl fmt::Debug for SessionTokens {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SessionTokens")
+            .field("refresh_token", &self.refresh_token.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A signed-in device and its tokens.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserSession {
+    #[serde(flatten)]
+    pub meta: SessionMeta,
+    #[serde(flatten)]
+    pub tokens: SessionTokens,
+}
+
+/// How a session was signed in, which decides how it refreshes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StoredAuthSession {
+    Matrix(UserSession),
+    OAuth {
+        client_id: String,
+        user_session: UserSession,
+    },
+}
+
+impl StoredAuthSession {
+    pub fn user_session(&self) -> &UserSession {
+        match self {
+            Self::Matrix(session) => session,
+            Self::OAuth { user_session, .. } => user_session,
+        }
+    }
+
+    pub fn meta(&self) -> &SessionMeta {
+        &self.user_session().meta
+    }
+
+    pub fn tokens(&self) -> &SessionTokens {
+        &self.user_session().tokens
+    }
+
+    pub fn set_tokens(&mut self, tokens: SessionTokens) {
+        match self {
+            Self::Matrix(session) => session.tokens = tokens,
+            Self::OAuth { user_session, .. } => user_session.tokens = tokens,
+        }
+    }
+}
+
+/// The contents of `meteor_session.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredSession {
+    pub homeserver_url: String,
+    pub session: StoredAuthSession,
+    /// The last tokens of this session that a write replaced with others.
+    /// Every process that may refresh writes here, and a refresh lock can fail
+    /// to exclude a process that was suspended mid-refresh: it can resume
+    /// after another process refreshed the same token and overwrite the
+    /// tokens that one obtained with ones the server has since revoked.
+    /// Keeping the overwritten tokens lets
+    /// [`SessionStore::adopt_other_tokens`] fall back to them instead of
+    /// losing the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_tokens: Option<SessionTokens>,
+}
+
+/// What became of the stored session after the server rejected its tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenAdoption {
+    /// Nothing else is stored, so the session is really over.
+    NoOtherTokens,
+    /// The stored session now holds tokens that may still be valid.
+    Adopted,
+    /// The stored session could not be read or changed, which says nothing
+    /// about the session itself.
+    StorageFailed,
+}
+
+/// The session file of one account directory. All of it blocks on the file
+/// system and on other processes, so async code runs it off the runtime
+/// thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionStore {
+    dir: PathBuf,
+}
+
+impl SessionStore {
+    pub fn at(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// The session, if it can be read and parsed.
+    pub fn read(&self) -> Option<StoredSession> {
+        self.parse().ok()?.ok()
+    }
+
+    /// The outer error is the file not being readable, which may pass; the
+    /// inner one its contents, invalid encoding included, which can never be
+    /// parsed.
+    pub fn parse(&self) -> io::Result<Result<StoredSession, serde_json::Error>> {
+        let contents = fs::read(self.dir.join(SESSION_FILE))?;
+        Ok(serde_json::from_slice(&contents))
+    }
+
+    /// Unlike [`Self::read`], tells a session that is not there or can never
+    /// be parsed from a file that could not be read right now.
+    pub fn load(&self) -> io::Result<Option<StoredSession>> {
+        match self.parse() {
+            Ok(parsed) => Ok(parsed.ok()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Stores `session` and remembers which tokens that replaces.
+    pub fn save(&self, homeserver_url: &str, session: StoredAuthSession) -> io::Result<()> {
+        let _lock = self.lock()?;
+        let replaced_tokens = replaced_tokens_after_writing(self.read(), &session);
+        self.write(&StoredSession {
+            homeserver_url: homeserver_url.to_owned(),
+            session,
+            replaced_tokens,
+        })
+    }
+
+    /// After the server rejected `rejected`, makes the stored session hold
+    /// tokens that may still be valid: tokens another process stored since,
+    /// or the ones a write of `rejected` replaced (see
+    /// [`StoredSession::replaced_tokens`]). Adopting replaced tokens consumes
+    /// them, so a session that is really revoked still ends.
+    pub fn adopt_other_tokens(&self, rejected: &SessionTokens) -> TokenAdoption {
+        let adopted = self.lock().and_then(|_lock| {
+            let Some(mut stored) = self.load()? else {
+                return Ok(TokenAdoption::NoOtherTokens);
+            };
+            if stored.session.tokens() != rejected {
+                return Ok(TokenAdoption::Adopted);
+            }
+            let Some(replaced) = stored.replaced_tokens.take().filter(|t| t != rejected) else {
+                return Ok(TokenAdoption::NoOtherTokens);
+            };
+            stored.session.set_tokens(replaced);
+            self.write(&stored)?;
+            Ok(TokenAdoption::Adopted)
+        });
+        adopted.unwrap_or_else(|error| {
+            eprintln!("meteor: adopting the other stored session tokens failed: {error}");
+            TokenAdoption::StorageFailed
+        })
+    }
+
+    /// Every process that shares the session file holds this across its whole
+    /// read, decision and write, until the returned file is dropped, or one
+    /// process could commit a decision made on tokens another one has just
+    /// replaced. The kernel releases it when its holder dies. It is only held
+    /// for this local file access, never across a request, so nobody waits
+    /// on it for long. The lock file only goes with its account, as a process
+    /// could otherwise hold a lock on a file that the others no longer see.
+    pub fn lock(&self) -> io::Result<File> {
+        lock_file(&self.dir, SESSION_LOCK_FILE)
+    }
+
+    /// The caller holds [`Self::lock`]. Once this returns, the session is
+    /// safe from a power cut too, so its tokens may be used.
+    pub fn write(&self, stored: &StoredSession) -> io::Result<()> {
+        fs::create_dir_all(&self.dir)?;
+        let json = serde_json::to_string(stored).map_err(io::Error::other)?;
+        let path = self.dir.join(SESSION_FILE);
+        let tmp_path = path.with_extension(format!(
+            "json.{}-{}.tmp",
+            std::process::id(),
+            SESSION_TEMPORARY_FILES.fetch_add(1, Ordering::Relaxed)
+        ));
+        replace_durably(&DiskFiles, &self.dir, &tmp_path, &path, json.as_bytes())
+    }
+}
+
+/// What replacing the session file does to the disk.
+pub(crate) trait SessionFiles {
+    fn write_new(&self, path: &Path, contents: &[u8]) -> io::Result<File>;
+    fn sync_file(&self, file: &File) -> io::Result<()>;
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
+    fn sync_dir(&self, dir: &Path) -> io::Result<()>;
+}
+
+pub(crate) struct DiskFiles;
+
+impl SessionFiles for DiskFiles {
+    fn write_new(&self, path: &Path, contents: &[u8]) -> io::Result<File> {
+        let mut file = File::create(path)?;
+        file.write_all(contents)?;
+        Ok(file)
+    }
+
+    fn sync_file(&self, file: &File) -> io::Result<()> {
+        file.sync_all()
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        fs::rename(from, to)
+    }
+
+    #[cfg(unix)]
+    fn sync_dir(&self, dir: &Path) -> io::Result<()> {
+        File::open(dir)?.sync_all()
+    }
+
+    /// Windows can't open a directory as a file, and its renames are journaled.
+    #[cfg(not(unix))]
+    fn sync_dir(&self, _dir: &Path) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A rename makes the new file visible whole, so a killed process never leaves
+/// a truncated session behind. A power cut needs more: the contents have to be
+/// on the disk before the rename, or the rename can survive without them, and
+/// the rename after it, or tokens the server already moved on from come back.
+pub(crate) fn replace_durably(
+    files: &impl SessionFiles,
+    dir: &Path,
+    temporary: &Path,
+    path: &Path,
+    contents: &[u8],
+) -> io::Result<()> {
+    let renamed = files
+        .write_new(temporary, contents)
+        .and_then(|file| files.sync_file(&file))
+        .and_then(|()| {
+            crash_point!("net.session.write.before");
+            files.rename(temporary, path)
+        });
+    if renamed.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    renamed?;
+    files.sync_dir(dir)?;
+    crash_point!("net.session.write.after");
+    Ok(())
+}
+
+/// Writing the tokens already stored replaces nothing, so what they replaced
+/// stays a valid fallback. A session of another account or device never
+/// inherits tokens.
+pub(crate) fn replaced_tokens_after_writing(
+    previous: Option<StoredSession>,
+    next: &StoredAuthSession,
+) -> Option<SessionTokens> {
+    let previous = previous.filter(|previous| previous.session.meta() == next.meta())?;
+    if previous.session.tokens() == next.tokens() {
+        previous.replaced_tokens
+    } else {
+        Some(previous.session.tokens().clone())
+    }
+}
+
+/// Blocks until the kernel grants the lock on `name` in `dir`.
+pub(crate) fn lock_file(dir: &Path, name: &str) -> io::Result<File> {
+    fs::create_dir_all(dir)?;
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(name))?;
+    loop {
+        match file.lock() {
+            Ok(()) => return Ok(file),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod tests;

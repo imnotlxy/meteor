@@ -1,0 +1,483 @@
+//! Logins that finish in a browser, through OAuth 2.0 or, on servers without
+//! it, the older `m.login.sso` redirect. An attempt waits here until the
+//! browser comes back, on desktop through the loopback server of
+//! [`super::callback`] and on mobile through the webview that intercepts the
+//! redirect. Each attempt has an ID: Dart aborts or completes only the attempt
+//! it means, and an answer for one that was replaced in the meantime reaches
+//! nothing.
+//!
+//! Once the browser is back the attempt is exchanged for a session, and the
+//! host hears that it can't be cancelled any more. Only an abort that crossed
+//! that news, or whatever replaced the attempt or the host's session
+//! meanwhile, still keeps the result from being installed. An attempt holds no
+//! local state but what is here, and the session a server issued for it ends
+//! again unless the host installed it, so giving one up leaves nothing behind.
+
+use super::{
+    AuthFlow, LoggedIn, UnfinishedLogin, callback,
+    oauth::{self, PendingGrant},
+    sso::invalid_redirect,
+};
+use crate::error::NetError;
+use meteor_dto::{
+    BrowserLoginPage, BrowserLoginUrl, ErrorCode, HubError, HubResult, LoginResponse,
+};
+use oauth2::CsrfToken;
+use ruma::OwnedMxcUri;
+use std::{
+    collections::HashSet,
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex, MutexGuard},
+};
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
+use url::Url;
+
+const IS_MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
+const MAX_PROVIDER_ICON_BYTES: usize = 1 << 20;
+
+/// A future of [`BrowserLoginHost::install`].
+pub type Installing<'a> = Pin<Box<dyn Future<Output = HubResult<()>> + Send + 'a>>;
+
+/// What runs the accounts, for logins that end on their own time.
+pub trait BrowserLoginHost: Send + Sync + 'static {
+    /// The attempt can no longer be cancelled.
+    fn finishing(&self, attempt: u64);
+
+    /// Whether a login started now may still go ahead. `false` once the
+    /// session that started it has been replaced: whatever replaced it
+    /// reports for itself.
+    fn accepts_logins(&self) -> bool;
+
+    /// Stores `login` and starts its account, which has to be
+    /// `expected_user_id`'s if that is given. A failure means that it wasn't
+    /// taken up, and ends its session on the server.
+    fn install(&self, login: LoggedIn, expected_user_id: Option<String>) -> Installing<'_>;
+
+    /// How `attempt` ended.
+    fn report(&self, attempt: u64, response: LoginResponse);
+}
+
+enum Flow {
+    OAuth(Box<PendingGrant>),
+    LegacySso,
+}
+
+struct PendingLogin {
+    id: u64,
+    flow: Flow,
+    auth: AuthFlow,
+    expected_user_id: Option<String>,
+    state: CsrfToken,
+    cancel: CancellationToken,
+}
+
+#[derive(Default)]
+struct Attempts {
+    last_id: u64,
+    pending: Option<PendingLogin>,
+    /// Attempts being exchanged for a session, until they are given up.
+    redeeming: HashSet<u64>,
+    /// Frees the port of the last attempt, if the browser never asked how it
+    /// went.
+    callback_release: Option<CancellationToken>,
+}
+
+/// The attempts of one app.
+pub struct BrowserLogins {
+    host: Arc<dyn BrowserLoginHost>,
+    attempts: Mutex<Attempts>,
+}
+
+impl BrowserLogins {
+    pub fn new(host: Arc<dyn BrowserLoginHost>) -> Arc<Self> {
+        Arc::new(Self {
+            host,
+            attempts: Mutex::default(),
+        })
+    }
+
+    fn attempts(&self) -> MutexGuard<'_, Attempts> {
+        match self.attempts.lock() {
+            Ok(attempts) => attempts,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// Starts an OAuth login, in place of any attempt there is. `page` is what
+    /// the browser shows when it comes back.
+    pub async fn start_oauth(
+        self: &Arc<Self>,
+        server_name_or_url: &str,
+        expected_user_id: Option<String>,
+        page: BrowserLoginPage,
+    ) -> HubResult<BrowserLoginUrl> {
+        self.discard_all();
+        let auth = AuthFlow::discover(server_name_or_url).await?;
+        auth.ensure_sliding_sync_supported().await?;
+        let (redirect_uri, listener) = bind_redirect().await?;
+        let authorization = oauth::authorize(auth.net(), &redirect_uri)
+            .await
+            .map_err(|error| NetError::from(error).to_hub("Failed to start OAuth login"))?;
+        Ok(self.wait_for_browser(
+            Flow::OAuth(Box::new(authorization.grant)),
+            auth,
+            expected_user_id,
+            authorization.state,
+            listener,
+            redirect_uri,
+            page,
+            authorization.url.to_string(),
+        ))
+    }
+
+    /// Starts a login through a server's `m.login.sso` redirect, at identity
+    /// provider `idp_id` if the server offers a choice. Otherwise it goes like
+    /// [`Self::start_oauth`].
+    pub async fn start_sso(
+        self: &Arc<Self>,
+        server_name_or_url: &str,
+        idp_id: Option<&str>,
+        expected_user_id: Option<String>,
+        page: BrowserLoginPage,
+    ) -> HubResult<BrowserLoginUrl> {
+        self.discard_all();
+        let auth = AuthFlow::discover(server_name_or_url).await?;
+        auth.ensure_sliding_sync_supported().await?;
+        let (redirect_uri, listener) = bind_redirect().await?;
+        // The server keeps the query of the URL it redirects to, and
+        // `m.login.sso` has no state of its own to tell this attempt's
+        // redirect by.
+        let state = CsrfToken::new_random();
+        let mut return_url = redirect_uri.clone();
+        return_url
+            .query_pairs_mut()
+            .append_pair("state", state.secret());
+        let auth_url = auth
+            .sso_url(&return_url, idp_id)
+            .await
+            .map_err(|error| error.to_hub("Failed to start SSO login"))?;
+        Ok(self.wait_for_browser(
+            Flow::LegacySso,
+            auth,
+            expected_user_id,
+            state,
+            listener,
+            redirect_uri,
+            page,
+            auth_url,
+        ))
+    }
+
+    /// Makes this the attempt waiting for the browser.
+    #[allow(clippy::too_many_arguments)]
+    fn wait_for_browser(
+        self: &Arc<Self>,
+        flow: Flow,
+        auth: AuthFlow,
+        expected_user_id: Option<String>,
+        state: CsrfToken,
+        listener: Option<TcpListener>,
+        redirect_uri: Url,
+        page: BrowserLoginPage,
+        auth_url: String,
+    ) -> BrowserLoginUrl {
+        let cancel = CancellationToken::new();
+        let release = CancellationToken::new();
+        let secret = state.secret().clone();
+        let attempt = {
+            let mut attempts = self.attempts();
+            attempts.last_id += 1;
+            let id = attempts.last_id;
+            let replaced = attempts.pending.replace(PendingLogin {
+                id,
+                flow,
+                auth,
+                expected_user_id,
+                state,
+                cancel: cancel.clone(),
+            });
+            if let Some(replaced) = replaced {
+                replaced.cancel.cancel();
+            }
+            if listener.is_some()
+                && let Some(previous) = attempts.callback_release.replace(release.clone())
+            {
+                previous.cancel();
+            }
+            id
+        };
+        let webview_redirect = IS_MOBILE.then(|| redirect_uri.to_string());
+        if let Some(listener) = listener {
+            self.spawn_callback_server(
+                attempt,
+                listener,
+                redirect_uri,
+                secret,
+                page,
+                cancel,
+                release,
+            );
+        }
+        BrowserLoginUrl {
+            attempt,
+            auth_url,
+            redirect_uri: webview_redirect,
+        }
+    }
+
+    /// The completion is a task of its own, as the server may stop before it
+    /// has ended.
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_callback_server(
+        self: &Arc<Self>,
+        attempt: u64,
+        listener: TcpListener,
+        redirect_uri: Url,
+        state: String,
+        page: BrowserLoginPage,
+        cancel: CancellationToken,
+        release: CancellationToken,
+    ) {
+        let logins = self.clone();
+        tokio::spawn(async move {
+            let completing = logins.clone();
+            let finish = |url| {
+                let completing =
+                    tokio::spawn(async move { completing.complete(attempt, url).await });
+                async move { completing.await.ok().flatten() }
+            };
+            let served =
+                callback::serve(listener, redirect_uri, state, page, cancel, release, finish).await;
+            if let Err(error) = served {
+                logins.fail(
+                    attempt,
+                    HubError::new(
+                        ErrorCode::Unknown,
+                        format!("The redirect server stopped: {error}"),
+                    ),
+                );
+            }
+        });
+    }
+
+    /// Finishes login `attempt` with the redirect the browser came back with.
+    /// `None` when the attempt was discarded in the meantime, and nobody is
+    /// waiting for its outcome any more.
+    pub async fn complete(&self, attempt: u64, url: Url) -> Option<HubResult<()>> {
+        let pending = match self.begin_redeeming(attempt, &url)? {
+            Ok(pending) => pending,
+            Err(error) => return Some(Err(error)),
+        };
+        let PendingLogin {
+            flow,
+            auth,
+            expected_user_id,
+            state,
+            ..
+        } = pending;
+        let redeemed = redeem(flow, &auth, &state, url).await;
+
+        let wanted = self.attempts().redeeming.remove(&attempt);
+        if !wanted || !self.host.accepts_logins() {
+            if let Ok(unfinished) = redeemed {
+                unfinished.give_up().await;
+            }
+            // For a page still showing this attempt when the session changed.
+            self.report(
+                attempt,
+                Err(HubError::new(
+                    ErrorCode::LoginCancelled,
+                    "The login was replaced while it finished",
+                )),
+            );
+            return None;
+        }
+        let result = match redeemed {
+            Ok(unfinished) => self.install(unfinished, expected_user_id).await,
+            Err(error) => Err(error),
+        };
+        self.report(attempt, result.clone());
+        Some(result)
+    }
+
+    async fn install(
+        &self,
+        unfinished: UnfinishedLogin,
+        expected_user_id: Option<String>,
+    ) -> HubResult<()> {
+        let login = unfinished.login.clone();
+        let installed = self.host.install(login, expected_user_id).await;
+        match installed {
+            Ok(()) => unfinished.taken_up(),
+            Err(_) => unfinished.give_up().await,
+        }
+        installed
+    }
+
+    /// Takes the attempt `url` came back for off the waiting list, unless it
+    /// is gone (`None`) or `url` isn't its redirect.
+    fn begin_redeeming(&self, attempt: u64, url: &Url) -> Option<HubResult<PendingLogin>> {
+        let pending = self.take_pending(attempt)?;
+        // Whatever replaced the session this login waited in reports for
+        // itself.
+        if !self.host.accepts_logins() {
+            pending.cancel.cancel();
+            return None;
+        }
+        if !callback::carries_state(url, pending.state.secret()) {
+            pending.cancel.cancel();
+            let error = invalid_redirect();
+            self.report(attempt, Err(error.clone()));
+            return Some(Err(error));
+        }
+        self.attempts().redeeming.insert(attempt);
+        self.host.finishing(attempt);
+        Some(Ok(pending))
+    }
+
+    fn take_pending(&self, attempt: u64) -> Option<PendingLogin> {
+        let mut attempts = self.attempts();
+        if attempts.pending.as_ref()?.id != attempt {
+            return None;
+        }
+        attempts.pending.take()
+    }
+
+    /// Ends login `attempt` with `error`, unless it was discarded already.
+    pub fn fail(&self, attempt: u64, error: HubError) {
+        if let Some(pending) = self.take_pending(attempt) {
+            pending.cancel.cancel();
+            self.report(attempt, Err(error));
+        }
+    }
+
+    /// The webview's way back. A redirect of an attempt that is gone is
+    /// ignored like one reaching a closed port on desktop.
+    pub async fn complete_from_redirect(&self, attempt: u64, redirect_url: &str) {
+        match Url::parse(redirect_url) {
+            Ok(url) => {
+                self.complete(attempt, url).await;
+            }
+            Err(error) => {
+                self.fail(
+                    attempt,
+                    HubError::invalid(format!("Failed to parse redirect URL: {error}")),
+                );
+            }
+        }
+    }
+
+    /// A redirect already on its way either finished first or finds the
+    /// attempt gone. An attempt being exchanged is dropped when the exchange
+    /// ends.
+    pub fn abort(&self, attempt: u64) {
+        self.attempts().redeeming.remove(&attempt);
+        if let Some(pending) = self.take_pending(attempt) {
+            pending.cancel.cancel();
+        }
+    }
+
+    /// Drops the login waiting for the browser, if any, and the one being
+    /// exchanged.
+    pub fn discard_all(&self) {
+        let pending = {
+            let mut attempts = self.attempts();
+            attempts.redeeming.clear();
+            attempts.pending.take()
+        };
+        if let Some(pending) = pending {
+            pending.cancel.cancel();
+        }
+    }
+
+    fn report(&self, attempt: u64, result: HubResult<()>) {
+        self.host.report(
+            attempt,
+            LoginResponse {
+                success: result.is_ok(),
+                error: result.err(),
+            },
+        );
+    }
+}
+
+/// The redirect URI of a new attempt, and on desktop the listener behind it.
+/// On mobile the webview intercepts the redirect, so only the port is needed:
+/// the listener goes right away and nothing ever connects to it.
+async fn bind_redirect() -> HubResult<(Url, Option<TcpListener>)> {
+    let failed = |context: &str, error: &dyn std::fmt::Display| {
+        HubError::new(ErrorCode::Unknown, format!("{context}: {error}"))
+    };
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|error| failed("Failed to start redirect server", &error))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| failed("Failed to get redirect port", &error))?
+        .port();
+    let uri = Url::parse(&format!("http://127.0.0.1:{port}/callback"))
+        .map_err(|error| failed("Failed to parse redirect URI", &error))?;
+    Ok((uri, (!IS_MOBILE).then_some(listener)))
+}
+
+async fn redeem(
+    flow: Flow,
+    auth: &AuthFlow,
+    state: &CsrfToken,
+    url: Url,
+) -> HubResult<UnfinishedLogin> {
+    match flow {
+        Flow::OAuth(grant) => {
+            let finished = match oauth::code_in(&url, state) {
+                Ok(code) => oauth::finish(auth.net(), *grant, code).await,
+                Err(error) => Err(NetError::from(error)),
+            };
+            finished.map_err(|error| error.to_hub("OAuth login failed"))
+        }
+        Flow::LegacySso => auth.finish_sso(&url).await,
+    }
+}
+
+/// The icon of an identity provider. There is no account to fetch it with yet,
+/// so this goes through the unauthenticated media API, which not every server
+/// still answers. `None` when there is nothing to show.
+pub async fn sso_provider_icon(homeserver_url: &str, mxc_uri: String) -> Option<Vec<u8>> {
+    let (server, media_id) = OwnedMxcUri::from(mxc_uri)
+        .parts()
+        .ok()
+        .map(|(server, id)| (server.to_string(), id.to_owned()))?;
+    let mut url = Url::parse(homeserver_url).ok()?;
+    url.path_segments_mut()
+        .ok()?
+        .pop_if_empty()
+        .extend(["_matrix", "media", "v3", "download", &server, &media_id]);
+    let net = crate::Net::anonymous(url.clone()).ok()?;
+    let mut response = net
+        .http()
+        .get(url)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_PROVIDER_ICON_BYTES as u64)
+    {
+        return None;
+    }
+    let mut icon = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if icon.len() + chunk.len() > MAX_PROVIDER_ICON_BYTES {
+            return None;
+        }
+        icon.extend_from_slice(&chunk);
+    }
+    Some(icon)
+}
+
+#[cfg(test)]
+#[path = "browser_tests.rs"]
+mod tests;

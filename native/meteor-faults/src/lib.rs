@@ -25,6 +25,11 @@ pub const POINTS: &[&str] = &[
     "store.commit.after",
     "store.migrate.commit.before",
     "store.migrate.commit.after",
+    "net.session.write.before",
+    "net.session.write.after",
+    "net.refresh.commit.before",
+    "net.refresh.commit.after",
+    "net.refresh.fallback.after",
 ];
 
 /// Whether `name` is in [`POINTS`]; a `const fn` for `crash_point!`'s check.
