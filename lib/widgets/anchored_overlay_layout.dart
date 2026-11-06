@@ -6,14 +6,14 @@ import 'package:material_ui/material_ui.dart';
 /// is open so the menu can stay attached when the layout around it moves, for
 /// example when the keyboard closes.
 class MenuAnchorTracker {
-  final BuildContext context;
+  final Element _anchor;
   final Rect Function(RenderBox box) _rectOf;
 
   /// Where the anchor was when the menu opened.
   final Rect initialRect;
   Rect _lastRect;
 
-  MenuAnchorTracker._(this.context, this._rectOf, this.initialRect)
+  MenuAnchorTracker._(this._anchor, this._rectOf, this.initialRect)
     : _lastRect = initialRect;
 
   /// Tracks the render box of [context], or returns null when it has none
@@ -27,7 +27,7 @@ class MenuAnchorTracker {
     if (box is! RenderBox || !box.hasSize) {
       return null;
     }
-    return MenuAnchorTracker._(context, rectOf, rectOf(box));
+    return MenuAnchorTracker._(context as Element, rectOf, rectOf(box));
   }
 
   static Rect globalRectOf(RenderBox box) =>
@@ -35,11 +35,12 @@ class MenuAnchorTracker {
 
   /// The anchor's rect now, or where it last was once it left the tree.
   Rect get rect {
-    if (context.mounted) {
-      final box = context.findRenderObject();
-      if (box is RenderBox && box.attached && box.hasSize) {
-        _lastRect = _rectOf(box);
-      }
+    // Menus read this while painting, which happens after the anchor is
+    // deactivated but before it unmounts. findRenderObject asserts there even
+    // though mounted is still true; the box is already detached by then.
+    final box = _anchor.renderObject;
+    if (box is RenderBox && box.attached && box.hasSize) {
+      _lastRect = _rectOf(box);
     }
     return _lastRect;
   }
