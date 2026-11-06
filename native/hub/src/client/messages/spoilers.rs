@@ -8,6 +8,7 @@
 
 use crate::client::session::lifecycle::check_session;
 use crate::client::session::registry::{Session, SessionGuard, SessionLocal};
+use crate::client::text::trimmed_non_empty;
 use crate::error::HubResult;
 use matrix_sdk::{
     ruma::{
@@ -346,7 +347,11 @@ pub(in crate::client) fn media_spoiler_from_event_json(event_json: &str) -> Opti
 pub(in crate::client) fn media_spoiler_from_content(content: &Value) -> Option<MediaSpoiler> {
     if content.get(MSC4193_SPOILER_KEY).and_then(Value::as_bool) == Some(true) {
         return Some(MediaSpoiler {
-            reason: non_empty_reason(content.get(MSC4193_SPOILER_REASON_KEY)),
+            reason: trimmed_non_empty(
+                content
+                    .get(MSC4193_SPOILER_REASON_KEY)
+                    .and_then(Value::as_str),
+            ),
         });
     }
     let stable = content.get(STABLE_SPOILER_KEY)?;
@@ -354,13 +359,8 @@ pub(in crate::client) fn media_spoiler_from_content(content: &Value) -> Option<M
         return None;
     }
     Some(MediaSpoiler {
-        reason: non_empty_reason(stable.get("reason")),
+        reason: trimmed_non_empty(stable.get("reason").and_then(Value::as_str)),
     })
-}
-
-fn non_empty_reason(value: Option<&Value>) -> Option<String> {
-    let reason = value?.as_str()?.trim();
-    (!reason.is_empty()).then(|| reason.to_owned())
 }
 
 /// `[Spoiler]` / `[Spoiler for reason]`, the fallback the spec shows for

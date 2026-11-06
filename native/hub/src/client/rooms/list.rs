@@ -6,6 +6,7 @@ use crate::client::session::registry;
 use crate::client::session::registry::Session;
 use crate::client::session::registry::SessionLocal;
 use crate::client::session::tasks::SessionTasks;
+use crate::client::text::trimmed_non_empty;
 use crate::client::{
     account::read_receipt_privacy::read_receipt_type,
     messages::drafts::room_draft_preview,
@@ -617,7 +618,7 @@ pub async fn create_group_room(
     }
     let mut request = MatrixCreateRoomRequest::new();
     request.name = Some(name.to_string());
-    request.topic = non_empty_string(topic);
+    request.topic = trimmed_non_empty(topic);
     request.room_alias_name = room_alias_name
         .as_deref()
         .and_then(normalize_alias_localpart);
@@ -750,7 +751,7 @@ pub async fn set_my_room_nickname(room_id: &str, nickname: Option<String>) -> Hu
     let room = joined_room(&client, room_id)?;
     let user_id = own_user_id(&client)?.to_owned();
 
-    let nickname = match non_empty_string(nickname) {
+    let nickname = match trimmed_non_empty(nickname) {
         Some(nickname) => Some(nickname),
         None => client
             .account()
@@ -787,17 +788,6 @@ async fn own_room_member(
     room.get_member(user_id)
         .await
         .map_err(|error| HubError::sdk("Failed to load your room membership", &error))
-}
-
-fn non_empty_string(value: Option<String>) -> Option<String> {
-    value.and_then(|text| {
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
-        }
-    })
 }
 
 #[cfg(test)]

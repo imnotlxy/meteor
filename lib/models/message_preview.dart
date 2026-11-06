@@ -64,12 +64,10 @@ class RoomEvent {
   });
 
   factory RoomEvent.fromJson(JsonMap json) {
-    final kind = json.string('kind');
     return RoomEvent(
-      kind: RoomEventKind.values.firstWhere(
-        (value) => value.name == kind,
-        orElse: () => RoomEventKind.unknown,
-      ),
+      kind:
+          enumFromJsonOrNull(RoomEventKind.values, json.string('kind')) ??
+          RoomEventKind.unknown,
       senderName: json.string('senderName'),
       senderIsMe: json.boolean('senderIsMe'),
       targetName: json.stringOrNull('targetName'),
@@ -365,14 +363,12 @@ class MessagePreview {
       isEmote = false;
 
   factory MessagePreview.fromJson(JsonMap json) {
-    final type = json.string('type');
     final event = json.mapOrNull('event');
     final thumbnail = json.mapOrNull('thumbnail');
     return MessagePreview(
-      type: MessagePreviewType.values.firstWhere(
-        (value) => value.name == type,
-        orElse: () => MessagePreviewType.unknown,
-      ),
+      type:
+          enumFromJsonOrNull(MessagePreviewType.values, json.string('type')) ??
+          MessagePreviewType.unknown,
       body: json.stringOrNull('body'),
       spans: json['spans'] == null
           ? const []

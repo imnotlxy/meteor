@@ -335,12 +335,8 @@ enum ChatMessageSendState {
   waiting,
   failed;
 
-  static ChatMessageSendState? fromJson(String? value) => switch (value) {
-    'sending' => ChatMessageSendState.sending,
-    'waiting' => ChatMessageSendState.waiting,
-    'failed' => ChatMessageSendState.failed,
-    _ => null,
-  };
+  static ChatMessageSendState? fromJson(String? value) =>
+      enumFromJsonOrNull(values, value);
 }
 
 enum ChatReplyStatus {
@@ -370,13 +366,11 @@ class ChatReplyDetails {
   /// Decodes `ChatReplyDetailsData` from `native/hub/src/dto/messages.rs`.
   factory ChatReplyDetails.fromJson(JsonMap json) {
     final preview = json.mapOrNull('preview');
-    return ChatReplyDetails(switch (json.string('status')) {
-      'pending' => ChatReplyStatus.pending,
-      'awaitingTimeline' => ChatReplyStatus.awaitingTimeline,
-      'ready' => ChatReplyStatus.ready,
-      'error' => ChatReplyStatus.error,
-      _ => ChatReplyStatus.unavailable,
-    }, preview: preview == null ? null : ThreadEventPreview.fromJson(preview));
+    return ChatReplyDetails(
+      enumFromJsonOrNull(ChatReplyStatus.values, json.string('status')) ??
+          ChatReplyStatus.unavailable,
+      preview: preview == null ? null : ThreadEventPreview.fromJson(preview),
+    );
   }
 }
 
@@ -693,10 +687,12 @@ class ChatMessage {
       isUnableToDecrypt: json.boolean('isUnableToDecrypt'),
       redaction: redaction == null ? null : ChatRedaction.fromJson(redaction),
       formattedBody: json.stringOrNull('formattedBody'),
-      textKind: ChatTextKind.values.firstWhere(
-        (kind) => kind.name == json.stringOrNull('textKind'),
-        orElse: () => ChatTextKind.text,
-      ),
+      textKind:
+          enumFromJsonOrNull(
+            ChatTextKind.values,
+            json.stringOrNull('textKind'),
+          ) ??
+          ChatTextKind.text,
       imageSource: json.stringOrNull('imageSource'),
       imageThumbnailSource: json.stringOrNull('imageThumbnailSource'),
       imageBlurhash: json.stringOrNull('imageBlurhash'),

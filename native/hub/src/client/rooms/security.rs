@@ -442,8 +442,8 @@ async fn update_canonical_alias(
 mod tests {
     use super::{
         add_alias, change_canonical_alias, change_history_visibility, change_join_rule,
-        encrypt_room, join_rule, publish_in_directory, remove_alias, room_security_permissions,
-        security_settings,
+        encrypt_room, history_visibility_data, join_rule, join_rule_data, publish_in_directory,
+        remove_alias, room_security_permissions, security_settings,
     };
     use crate::client::testing::homeserver::{
         OWN_USER_ID, Requests, Route, routed_client_with_state,
@@ -641,6 +641,18 @@ mod tests {
         assert_eq!(settings.join_rule, JoinRuleData::Invite);
         assert_eq!(settings.history_visibility, HistoryVisibilityData::Shared);
         assert!(!settings.permissions.can_change_join_rule);
+        Ok(())
+    }
+
+    #[test]
+    fn values_a_server_made_up_map_to_known_variants() -> Result<(), serde_json::Error> {
+        let join_rule: JoinRule = serde_json::from_value(json!({"join_rule": "org.example.new"}))?;
+
+        assert_eq!(join_rule_data(Some(&join_rule)), JoinRuleData::Other);
+        assert_eq!(
+            history_visibility_data(&HistoryVisibility::from("org.example.new")),
+            HistoryVisibilityData::Shared
+        );
         Ok(())
     }
 

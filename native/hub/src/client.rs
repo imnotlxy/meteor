@@ -10,6 +10,7 @@ mod search_index;
 mod session;
 #[cfg(test)]
 mod testing;
+mod text;
 pub mod timeline;
 
 #[cfg(test)]

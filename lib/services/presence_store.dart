@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:meteor/models/user_presence.dart';
 import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/counted_listeners.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// Holds one listenable per watched user so a presence change only rebuilds
@@ -142,32 +143,19 @@ class PresenceStore {
 }
 
 /// One user's presence, registered with its store while it has listeners.
-class _PresenceWatcher extends ValueNotifier<UserPresence> {
+class _PresenceWatcher extends ValueNotifier<UserPresence>
+    with CountedListeners {
   _PresenceWatcher(this._store, this.userId)
     : super(UserPresence.unknown(userId));
 
   final PresenceStore _store;
   final String userId;
 
-  /// Unlike [hasListeners], already lower while a listener that removed
-  /// itself during a notification is still being notified.
-  int _listeners = 0;
+  @override
+  void onFirstListener() => _store._register(this);
 
   @override
-  void addListener(VoidCallback listener) {
-    if (_listeners++ == 0) {
-      _store._register(this);
-    }
-    super.addListener(listener);
-  }
-
-  @override
-  void removeListener(VoidCallback listener) {
-    super.removeListener(listener);
-    if (_listeners > 0 && --_listeners == 0) {
-      _store._unregister(this);
-    }
-  }
+  void onNoListeners() => _store._unregister(this);
 }
 
 /// Ticks once a minute while something listens, so relative "last seen"

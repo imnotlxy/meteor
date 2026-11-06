@@ -14,6 +14,7 @@ use crate::client::session::registry;
 use crate::client::session::registry::Session;
 use crate::client::session::registry::SessionLocal;
 use crate::client::session::tasks::SessionTasks;
+use crate::client::text::trimmed_non_empty;
 use crate::dto::{PresenceStateData, UserPresenceData};
 use crate::error::{HubError, HubResult};
 use crate::ffi::events;
@@ -132,10 +133,6 @@ fn presence_state_data(state: &PresenceState) -> PresenceStateData {
     }
 }
 
-fn non_empty(status_msg: Option<String>) -> Option<String> {
-    status_msg.filter(|message| !message.trim().is_empty())
-}
-
 /// `last_active_ago` is relative to when the server sent it, so it is only
 /// turned into a timestamp for fresh data from a direct lookup.
 fn presence_data(
@@ -152,7 +149,7 @@ fn presence_data(
         last_active_millis: last_active_ago_millis
             .map(|ago| received_at_millis.saturating_sub(i64::try_from(ago).unwrap_or(i64::MAX))),
         currently_active: currently_active.unwrap_or(false),
-        status_msg: non_empty(status_msg),
+        status_msg: trimmed_non_empty(status_msg),
     }
 }
 
@@ -467,7 +464,7 @@ async fn send_own_presence(client: &Client, state: PresenceState) -> HubResult<(
             .send(get_presence::v3::Request::new(user_id.clone()))
             .await
             .ok()
-            .and_then(|response| non_empty(response.status_msg)),
+            .and_then(|response| trimmed_non_empty(response.status_msg)),
     };
     let mut request = set_presence::v3::Request::new(user_id, state);
     request.status_msg = status_msg;
@@ -498,6 +495,25 @@ mod tests {
             presence: state,
             ..unknown_presence(user_id)
         }
+    }
+
+    #[test]
+    fn presence_data_trims_the_status_message() {
+        let alice = user_id!("@alice:example.org");
+        let status = |message: &str| {
+            presence_data(
+                alice,
+                &PresenceState::Online,
+                None,
+                None,
+                Some(message.to_owned()),
+                0,
+            )
+            .status_msg
+        };
+
+        assert_eq!(status("  at lunch\n"), Some("at lunch".to_owned()));
+        assert_eq!(status(" \t "), None);
     }
 
     #[test]

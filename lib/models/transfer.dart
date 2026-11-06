@@ -62,7 +62,7 @@ class Transfer {
       totalBytes: json.integerOrNull('totalBytes'),
       failure: failure == null
           ? null
-          : TransferFailure.values.asNameMap()[failure] ??
+          : enumFromJsonOrNull(TransferFailure.values, failure) ??
                 TransferFailure.unknown,
       errorMessage: json.stringOrNull('errorMessage'),
       retriesAutomatically: json.boolean('retriesAutomatically'),

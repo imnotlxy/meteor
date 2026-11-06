@@ -5,6 +5,7 @@ import 'package:file_selector/file_selector.dart' as file_selector;
 import 'package:flutter/foundation.dart';
 import 'package:meteor/models/transfer.dart';
 import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/counted_listeners.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/transfers.dart';
 import 'package:meteor_files/meteor_files.dart';
@@ -204,7 +205,7 @@ class FileDownloads {
 }
 
 /// Saving one message's file. Listen to it for stage and progress changes.
-class FileDownload extends ChangeNotifier {
+class FileDownload extends ChangeNotifier with CountedListeners {
   FileDownload._(
     this._owner, {
     required this.roomId,
@@ -237,11 +238,7 @@ class FileDownload extends ChangeNotifier {
   /// Of an account that signed out, so it must not start anything.
   bool get _isStale => _detached || !_session.isCurrent;
 
-  /// Counted rather than read from [hasListeners], which stays up while a
-  /// listener that removed itself during a notification is notified.
-  int _listeners = 0;
-
-  bool get _isUnused => _listeners == 0 && !isBusy;
+  bool get _isUnused => !isListenedTo && !isBusy;
 
   FileDownloadStage get stage => _stage;
 
@@ -452,16 +449,12 @@ class FileDownload extends ChangeNotifier {
     if (!_attached) {
       _owner._revive(this);
     }
-    _listeners++;
     super.addListener(listener);
   }
 
   @override
   void removeListener(VoidCallback listener) {
     super.removeListener(listener);
-    if (_listeners > 0) {
-      _listeners--;
-    }
     _owner._releaseIfUnused(this);
   }
 

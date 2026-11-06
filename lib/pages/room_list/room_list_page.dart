@@ -25,6 +25,7 @@ import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/pages/room_list/favourite_order.dart';
+import 'package:meteor/pages/room_list/optimistic_room_field.dart';
 import 'package:meteor/pages/room_list/room_folder_editor_page.dart';
 import 'package:meteor/pages/room_list/room_folders.dart';
 import 'package:meteor/pages/room_list/room_folders_dialog.dart';
@@ -94,12 +95,52 @@ class _RoomListPageState extends State<RoomListPage>
   final ValueNotifier<Set<String>> _pendingLeaveRoomIds = ValueNotifier(
     const {},
   );
-  final Set<String> _pendingPinRoomIds = <String>{};
-  final Set<String> _pendingDirectRoomIds = <String>{};
-  final Set<String> _pendingMuteRoomIds = <String>{};
-  final Set<String> _pendingMarkUnreadRoomIds = <String>{};
   final Map<String, Route<Object?>> _leaveRoomRoutesToPop = {};
-  final Map<String, bool> _pinOverrides = <String, bool>{};
+  final OptimisticRoomField<bool> _pinned = OptimisticRoomField(
+    read: (room) => room.isPinned,
+    apply: (room, isPinned) => room.copyWith(isPinned: isPinned),
+    toggled: (isPinned) => !isPinned,
+    write: Hub.setRoomPinned,
+    failureMessage: (l10n) => l10n.roomListPinFailed,
+  );
+  final OptimisticRoomField<bool> _direct = OptimisticRoomField(
+    read: (room) => room.isDirect,
+    apply: (room, isDirect) => room.copyWith(isDirect: isDirect),
+    toggled: (isDirect) => !isDirect,
+    write: Hub.setRoomDirect,
+    failureMessage: (l10n) => l10n.roomListDirectFlagFailed,
+  );
+
+  /// Muting from the list only quiets a room to mentions; silencing it fully
+  /// is a deliberate choice left to the room details page.
+  final OptimisticRoomField<RoomNotificationMode> _notificationMode =
+      OptimisticRoomField(
+        read: (room) => room.notificationMode,
+        apply: (room, mode) => room.copyWith(notificationMode: mode),
+        toggled: (mode) => mode == RoomNotificationMode.allMessages
+            ? RoomNotificationMode.mentionsOnly
+            : RoomNotificationMode.allMessages,
+        write: Hub.setRoomNotificationMode,
+        failureMessage: (l10n) => l10n.roomNotificationModeSaveFailed,
+      );
+
+  /// Only flips the room's own mark; its unread counts and read receipts stay
+  /// as they are.
+  final OptimisticRoomField<bool> _markedUnread = OptimisticRoomField(
+    read: (room) => room.isMarkedUnread,
+    apply: (room, isMarkedUnread) =>
+        room.copyWith(isMarkedUnread: isMarkedUnread),
+    toggled: (isMarkedUnread) => !isMarkedUnread,
+    write: Hub.setRoomMarkedUnread,
+    failureMessage: (l10n) => l10n.roomListMarkUnreadFailed,
+    isSyncedOnAnswer: true,
+  );
+  late final List<OptimisticRoomField<Object>> _optimisticFields = [
+    _pinned,
+    _direct,
+    _notificationMode,
+    _markedUnread,
+  ];
   late final FavouriteOrderWrites _favouriteOrders = FavouriteOrderWrites(
     write: Hub.setRoomFavouriteOrders,
     onWritten: _handleFavouriteOrdersWritten,
@@ -111,10 +152,6 @@ class _RoomListPageState extends State<RoomListPage>
   int? _dragStartIndex;
   int _favouriteDrag = 0;
   int _favouriteDragShown = 0;
-  final Map<String, bool> _directOverrides = <String, bool>{};
-  final Map<String, RoomNotificationMode> _notificationModeOverrides =
-      <String, RoomNotificationMode>{};
-  final Map<String, bool> _markedUnreadOverrides = <String, bool>{};
   final RoomFolderEdits _folderEdits = RoomFolderEdits();
   final SelectedRoomKey _responsiveChatRoomKey = SelectedRoomKey();
   final Map<String, FocusNode> _roomTileFocusNodes = <String, FocusNode>{};
@@ -223,8 +260,7 @@ class _RoomListPageState extends State<RoomListPage>
       _isLoading = false;
       _serverRooms = serverRooms;
       _removeSyncedOverrides(serverRooms);
-      _rooms = _applyRoomOverrides(serverRooms);
-      _filteredRooms = _filterRooms(_searchQuery);
+      _reapplyRoomOverrides();
       if (_selectedRoomId != null &&
           _selectedRoomNoLongerJoined?.id != _selectedRoomId &&
           !_rooms.any((room) => room.id == _selectedRoomId)) {
@@ -845,10 +881,10 @@ class _RoomListPageState extends State<RoomListPage>
       room: room,
       isSelected: isOpen,
       reorderIndex: reorderIndex,
-      onPinToggle: () => _togglePin(room.id),
-      onDirectToggle: () => _toggleDirect(room.id),
-      onMuteToggle: () => _toggleMute(room.id),
-      onMarkUnreadToggle: isOpen ? null : () => _toggleMarkedUnread(room.id),
+      onPinToggle: () => _toggle(_pinned, room.id),
+      onDirectToggle: () => _toggle(_direct, room.id),
+      onMuteToggle: () => _toggle(_notificationMode, room.id),
+      onMarkUnreadToggle: isOpen ? null : () => _toggle(_markedUnread, room.id),
       onEditFolders: () => unawaited(_editRoomFolders(room.id)),
       onTap: room.isInvited
           ? null
@@ -862,10 +898,10 @@ class _RoomListPageState extends State<RoomListPage>
       onReportRoom: room.isInvited ? null : () => _reportRoom(room),
       isInviteActionPending: _pendingInviteRoomIds.contains(room.id),
       isLeaveRoomPending: _pendingLeaveRoomIds.value.contains(room.id),
-      isPinActionPending: _pendingPinRoomIds.contains(room.id),
-      isDirectActionPending: _pendingDirectRoomIds.contains(room.id),
-      isMuteActionPending: _pendingMuteRoomIds.contains(room.id),
-      isMarkUnreadActionPending: _pendingMarkUnreadRoomIds.contains(room.id),
+      isPinActionPending: _pinned.isPending(room.id),
+      isDirectActionPending: _direct.isPending(room.id),
+      isMuteActionPending: _notificationMode.isPending(room.id),
+      isMarkUnreadActionPending: _markedUnread.isPending(room.id),
     );
   }
 
@@ -1017,9 +1053,8 @@ class _RoomListPageState extends State<RoomListPage>
     setState(() {
       _selectedRoomId = room.id;
       _selectedRoomNoLongerJoined = null;
-      _markedUnreadOverrides.remove(room.id);
-      _rooms = _markRoomAsReadLocally(_rooms, room.id);
-      _filteredRooms = _filterRooms(_searchQuery);
+      _markedUnread.dropOverride(room.id);
+      _setRooms(_markRoomAsReadLocally(_rooms, room.id));
     });
     _notificationCoordinator?.setActiveRoom(room.id);
     if (wasMarkedUnread) {
@@ -1244,7 +1279,7 @@ class _RoomListPageState extends State<RoomListPage>
     setState(() {
       _selectedRoomId = null;
       _showSelectedRoomInlineInSinglePane = false;
-      _filteredRooms = _filterRooms(_searchQuery);
+      _refilterRooms();
     });
     _notificationCoordinator?.setActiveRoom(null);
   }
@@ -1370,7 +1405,7 @@ class _RoomListPageState extends State<RoomListPage>
     setState(() {
       _selectedRoomId = null;
       _showSelectedRoomInlineInSinglePane = false;
-      _filteredRooms = _filterRooms(_searchQuery);
+      _refilterRooms();
     });
     _notificationCoordinator?.setActiveRoom(null);
   }
@@ -1384,7 +1419,7 @@ class _RoomListPageState extends State<RoomListPage>
       final query = _searchController.text;
       setState(() {
         _searchQuery = query;
-        _filteredRooms = _filterRooms(query);
+        _refilterRooms();
       });
     });
   }
@@ -1393,7 +1428,7 @@ class _RoomListPageState extends State<RoomListPage>
     setState(() {
       _filter = filter;
       _folder = null;
-      _filteredRooms = _filterRooms(_searchQuery);
+      _refilterRooms();
     });
   }
 
@@ -1401,16 +1436,16 @@ class _RoomListPageState extends State<RoomListPage>
     setState(() {
       _folder = folder;
       _filter = RoomListFilter.all;
-      _filteredRooms = _filterRooms(_searchQuery);
+      _refilterRooms();
     });
   }
 
   /// The open room follows the filter like any other: once reading it drops
   /// it out, it leaves the list while its chat stays open.
-  List<RoomSummary> _filterRooms(String query) {
-    final normalizedQuery = query.trim().toLowerCase();
+  void _refilterRooms() {
+    final normalizedQuery = _searchQuery.trim().toLowerCase();
     final folder = _shownFolder;
-    return _rooms
+    _filteredRooms = _rooms
         .where(
           (room) =>
               _isListed(room) &&
@@ -1420,6 +1455,13 @@ class _RoomListPageState extends State<RoomListPage>
         )
         .toList();
   }
+
+  void _setRooms(List<RoomSummary> rooms) {
+    _rooms = rooms;
+    _refilterRooms();
+  }
+
+  void _reapplyRoomOverrides() => _setRooms(_applyRoomOverrides(_serverRooms));
 
   /// The custom folders of the listed rooms, collected again only when the
   /// rooms change.
@@ -1499,8 +1541,7 @@ class _RoomListPageState extends State<RoomListPage>
       _isLoading = false;
       _serverRooms = nextServerRooms;
       _removeSyncedOverrides(_serverRooms);
-      _rooms = _applyRoomOverrides(_serverRooms);
-      _filteredRooms = _filterRooms(_searchQuery);
+      _reapplyRoomOverrides();
     });
     if (widget.pendingOpenRoomIdListenable?.value == updatedRoom.id) {
       _handlePendingOpenRoomAfterFrame();
@@ -1512,12 +1553,10 @@ class _RoomListPageState extends State<RoomListPage>
   List<RoomSummary> _applyRoomOverrides(List<RoomSummary> rooms) {
     final chats = rooms.where((room) => !room.isSpace).toList(growable: false);
     return _markRoomAsReadLocally(
-      _applyMarkedUnreadOverrides(
-        _applyNotificationModeOverrides(
-          _applyDirectOverrides(
-            _folderEdits.apply(
-              _favouriteOrders.apply(_applyPinOverrides(chats)),
-            ),
+      _markedUnread.applyTo(
+        _notificationMode.applyTo(
+          _direct.applyTo(
+            _folderEdits.apply(_favouriteOrders.apply(_pinned.applyTo(chats))),
           ),
         ),
       ),
@@ -1529,102 +1568,12 @@ class _RoomListPageState extends State<RoomListPage>
       .where((room) => room.isSpace && room.isInvited)
       .toList(growable: false);
 
-  List<RoomSummary> _applyPinOverrides(List<RoomSummary> rooms) {
-    if (_pinOverrides.isEmpty) {
-      return rooms;
-    }
-
-    return rooms
-        .map((room) {
-          final isPinned = _pinOverrides[room.id];
-          return isPinned == null ? room : room.copyWith(isPinned: isPinned);
-        })
-        .toList(growable: false);
-  }
-
-  List<RoomSummary> _applyDirectOverrides(List<RoomSummary> rooms) {
-    if (_directOverrides.isEmpty) {
-      return rooms;
-    }
-
-    return rooms
-        .map((room) {
-          final isDirect = _directOverrides[room.id];
-          return isDirect == null ? room : room.copyWith(isDirect: isDirect);
-        })
-        .toList(growable: false);
-  }
-
-  List<RoomSummary> _applyNotificationModeOverrides(List<RoomSummary> rooms) {
-    if (_notificationModeOverrides.isEmpty) {
-      return rooms;
-    }
-
-    return rooms
-        .map((room) {
-          final mode = _notificationModeOverrides[room.id];
-          return mode == null ? room : room.copyWith(notificationMode: mode);
-        })
-        .toList(growable: false);
-  }
-
-  List<RoomSummary> _applyMarkedUnreadOverrides(List<RoomSummary> rooms) {
-    if (_markedUnreadOverrides.isEmpty) {
-      return rooms;
-    }
-
-    return rooms
-        .map((room) {
-          final isMarkedUnread = _markedUnreadOverrides[room.id];
-          return isMarkedUnread == null
-              ? room
-              : room.copyWith(isMarkedUnread: isMarkedUnread);
-        })
-        .toList(growable: false);
-  }
-
   void _removeSyncedOverrides(List<RoomSummary> serverRooms) {
     _favouriteOrders.removeSynced(serverRooms);
     _folderEdits.removeSynced(serverRooms);
-    _pinOverrides.removeWhere((roomId, isPinned) {
-      if (_pendingPinRoomIds.contains(roomId)) {
-        return false;
-      }
-
-      for (final room in serverRooms) {
-        if (room.id == roomId) {
-          return room.isPinned == isPinned;
-        }
-      }
-
-      return true;
-    });
-    _directOverrides.removeWhere((roomId, isDirect) {
-      if (_pendingDirectRoomIds.contains(roomId)) {
-        return false;
-      }
-
-      for (final room in serverRooms) {
-        if (room.id == roomId) {
-          return room.isDirect == isDirect;
-        }
-      }
-
-      return true;
-    });
-    _notificationModeOverrides.removeWhere((roomId, mode) {
-      if (_pendingMuteRoomIds.contains(roomId)) {
-        return false;
-      }
-
-      for (final room in serverRooms) {
-        if (room.id == roomId) {
-          return room.notificationMode == mode;
-        }
-      }
-
-      return true;
-    });
+    for (final field in _optimisticFields) {
+      field.removeSynced(serverRooms);
+    }
   }
 
   List<RoomSummary> _markRoomAsReadLocally(
@@ -1752,14 +1701,9 @@ class _RoomListPageState extends State<RoomListPage>
       _pendingLeaveRoomIds.value = {..._pendingLeaveRoomIds.value}
         ..remove(roomId);
       if (success) {
-        _pinOverrides.remove(roomId);
-        _pendingPinRoomIds.remove(roomId);
-        _directOverrides.remove(roomId);
-        _pendingDirectRoomIds.remove(roomId);
-        _notificationModeOverrides.remove(roomId);
-        _pendingMuteRoomIds.remove(roomId);
-        _markedUnreadOverrides.remove(roomId);
-        _pendingMarkUnreadRoomIds.remove(roomId);
+        for (final field in _optimisticFields) {
+          field.forget(roomId);
+        }
         _folderEdits.forget(roomId);
         if (wasSelectedRoom) {
           _selectedRoomId = null;
@@ -1768,10 +1712,9 @@ class _RoomListPageState extends State<RoomListPage>
         _serverRooms = _serverRooms
             .where((room) => room.id != roomId)
             .toList(growable: false);
-        _rooms = _rooms
-            .where((room) => room.id != roomId)
-            .toList(growable: false);
-        _filteredRooms = _filterRooms(_searchQuery);
+        _setRooms(
+          _rooms.where((room) => room.id != roomId).toList(growable: false),
+        );
       }
     });
 
@@ -1819,33 +1762,6 @@ class _RoomListPageState extends State<RoomListPage>
       error,
       kind: ErrorVisibility.essential,
     );
-  }
-
-  void _handleSetRoomPinnedResponse(
-    String roomId, {
-    required HubException? error,
-  }) {
-    if (!mounted) {
-      return;
-    }
-
-    final success = error == null;
-    setState(() {
-      _pendingPinRoomIds.remove(roomId);
-      if (success) {
-        _removeSyncedOverrides(_serverRooms);
-      } else {
-        _pinOverrides.remove(roomId);
-      }
-      _rooms = _applyRoomOverrides(_serverRooms);
-      _filteredRooms = _filterRooms(_searchQuery);
-    });
-
-    if (success) {
-      return;
-    }
-
-    showHubErrorSnackBar(context, context.l10n.roomListPinFailed, error);
   }
 
   /// Rebuilds happen on every hover, selection and sync tick, but the room
@@ -1971,8 +1887,7 @@ class _RoomListPageState extends State<RoomListPage>
     }
     setState(() {
       _favouriteOrders.move(orders, _serverRooms);
-      _rooms = _applyRoomOverrides(_serverRooms);
-      _filteredRooms = _filterRooms(_searchQuery);
+      _reapplyRoomOverrides();
     });
   }
 
@@ -1982,8 +1897,7 @@ class _RoomListPageState extends State<RoomListPage>
     }
     setState(() {
       _favouriteOrders.removeSynced(_serverRooms);
-      _rooms = _applyRoomOverrides(_serverRooms);
-      _filteredRooms = _filterRooms(_searchQuery);
+      _reapplyRoomOverrides();
     });
     if (error != null) {
       showHubErrorSnackBar(context, context.l10n.roomListReorderFailed, error);
@@ -2100,7 +2014,7 @@ class _RoomListPageState extends State<RoomListPage>
       setState(() {
         _folder = previousFolder;
         _filter = previousFilter;
-        _filteredRooms = _filterRooms(_searchQuery);
+        _refilterRooms();
       });
     }
     return error;
@@ -2138,8 +2052,7 @@ class _RoomListPageState extends State<RoomListPage>
     late final int edit;
     setState(() {
       edit = _folderEdits.begin(changes);
-      _rooms = _applyRoomOverrides(_serverRooms);
-      _filteredRooms = _filterRooms(_searchQuery);
+      _reapplyRoomOverrides();
     });
     HubException? error;
     try {
@@ -2151,209 +2064,55 @@ class _RoomListPageState extends State<RoomListPage>
       setState(() {
         _folderEdits.finish(edit, failed: error != null);
         _removeSyncedOverrides(_serverRooms);
-        _rooms = _applyRoomOverrides(_serverRooms);
-        _filteredRooms = _filterRooms(_searchQuery);
+        _reapplyRoomOverrides();
       });
     }
     return error;
   }
 
-  Future<void> _togglePin(String roomId) async {
-    if (_pendingPinRoomIds.contains(roomId)) {
+  /// The reverted room already shows a failure, so the snackbar only appears
+  /// with more error messages turned on.
+  Future<void> _toggle<T extends Object>(
+    OptimisticRoomField<T> field,
+    String roomId,
+  ) async {
+    if (field.isPending(roomId)) {
       return;
     }
 
-    final index = _rooms.indexWhere((room) => room.id == roomId);
-    if (index == -1) {
+    final room = _findRoom(roomId);
+    if (room == null) {
       return;
     }
 
-    final isPinned = !_rooms[index].isPinned;
+    final value = field.toggled(field.read(room));
     setState(() {
-      _pendingPinRoomIds.add(roomId);
-      _pinOverrides[roomId] = isPinned;
-      _rooms = _applyRoomOverrides(_serverRooms);
-      _filteredRooms = _filterRooms(_searchQuery);
+      field.begin(roomId, value);
+      _reapplyRoomOverrides();
     });
     HubException? error;
     try {
-      await Hub.setRoomPinned(roomId, isPinned);
+      await field.write(roomId, value);
     } on HubException catch (exception) {
       error = exception;
     }
-    _handleSetRoomPinnedResponse(roomId, error: error);
-  }
-
-  Future<void> _toggleDirect(String roomId) async {
-    if (_pendingDirectRoomIds.contains(roomId)) {
-      return;
-    }
-
-    final index = _rooms.indexWhere((room) => room.id == roomId);
-    if (index == -1) {
-      return;
-    }
-
-    final isDirect = !_rooms[index].isDirect;
-    setState(() {
-      _pendingDirectRoomIds.add(roomId);
-      _directOverrides[roomId] = isDirect;
-      _rooms = _applyRoomOverrides(_serverRooms);
-      _filteredRooms = _filterRooms(_searchQuery);
-    });
-    HubException? error;
-    try {
-      await Hub.setRoomDirect(roomId, isDirect);
-    } on HubException catch (exception) {
-      error = exception;
-    }
-    _handleSetRoomDirectResponse(roomId, error: error);
-  }
-
-  void _handleSetRoomDirectResponse(
-    String roomId, {
-    required HubException? error,
-  }) {
     if (!mounted) {
       return;
     }
 
-    final success = error == null;
     setState(() {
-      _pendingDirectRoomIds.remove(roomId);
-      if (success) {
-        _removeSyncedOverrides(_serverRooms);
+      if (error != null || field.isSyncedOnAnswer) {
+        field.forget(roomId);
       } else {
-        _directOverrides.remove(roomId);
-      }
-      _rooms = _applyRoomOverrides(_serverRooms);
-      _filteredRooms = _filterRooms(_searchQuery);
-    });
-
-    if (success) {
-      return;
-    }
-
-    showHubErrorSnackBar(context, context.l10n.roomListDirectFlagFailed, error);
-  }
-
-  /// Muting from the list only quiets a room to mentions; silencing it fully
-  /// is a deliberate choice left to the room details page.
-  Future<void> _toggleMute(String roomId) async {
-    if (_pendingMuteRoomIds.contains(roomId)) {
-      return;
-    }
-
-    final index = _rooms.indexWhere((room) => room.id == roomId);
-    if (index == -1) {
-      return;
-    }
-
-    final mode =
-        _rooms[index].notificationMode == RoomNotificationMode.allMessages
-        ? RoomNotificationMode.mentionsOnly
-        : RoomNotificationMode.allMessages;
-    setState(() {
-      _pendingMuteRoomIds.add(roomId);
-      _notificationModeOverrides[roomId] = mode;
-      _rooms = _applyRoomOverrides(_serverRooms);
-      _filteredRooms = _filterRooms(_searchQuery);
-    });
-    HubException? error;
-    try {
-      await Hub.setRoomNotificationMode(roomId, mode);
-    } on HubException catch (exception) {
-      error = exception;
-    }
-    _handleSetRoomMuteResponse(roomId, error: error);
-  }
-
-  /// The reverted marker and menu label already show a failure, so the
-  /// snackbar only appears with more error messages turned on.
-  void _handleSetRoomMuteResponse(
-    String roomId, {
-    required HubException? error,
-  }) {
-    if (!mounted) {
-      return;
-    }
-
-    final success = error == null;
-    setState(() {
-      _pendingMuteRoomIds.remove(roomId);
-      if (success) {
+        field.awaitSync(roomId);
         _removeSyncedOverrides(_serverRooms);
-      } else {
-        _notificationModeOverrides.remove(roomId);
       }
-      _rooms = _applyRoomOverrides(_serverRooms);
-      _filteredRooms = _filterRooms(_searchQuery);
+      _reapplyRoomOverrides();
     });
 
-    if (success) {
-      return;
+    if (error != null) {
+      showHubErrorSnackBar(context, field.failureMessage(context.l10n), error);
     }
-
-    showHubErrorSnackBar(
-      context,
-      context.l10n.roomNotificationModeSaveFailed,
-      error,
-    );
-  }
-
-  /// Only flips the room's own mark; its unread counts and read receipts stay
-  /// as they are.
-  Future<void> _toggleMarkedUnread(String roomId) async {
-    if (_pendingMarkUnreadRoomIds.contains(roomId)) {
-      return;
-    }
-
-    final index = _rooms.indexWhere((room) => room.id == roomId);
-    if (index == -1) {
-      return;
-    }
-
-    final isMarkedUnread = !_rooms[index].isMarkedUnread;
-    setState(() {
-      _pendingMarkUnreadRoomIds.add(roomId);
-      _markedUnreadOverrides[roomId] = isMarkedUnread;
-      _rooms = _applyRoomOverrides(_serverRooms);
-      _filteredRooms = _filterRooms(_searchQuery);
-    });
-    HubException? error;
-    try {
-      await Hub.setRoomMarkedUnread(roomId, isMarkedUnread);
-    } on HubException catch (exception) {
-      error = exception;
-    }
-    _handleSetRoomMarkedUnreadResponse(roomId, error: error);
-  }
-
-  /// The reverted dot and menu label already show a failure, so the snackbar
-  /// only appears with more error messages turned on.
-  void _handleSetRoomMarkedUnreadResponse(
-    String roomId, {
-    required HubException? error,
-  }) {
-    if (!mounted) {
-      return;
-    }
-
-    setState(() {
-      _pendingMarkUnreadRoomIds.remove(roomId);
-      // The hub only answers once the synced flag shows the write, so the
-      // server's value takes over even if a later write or another device
-      // changed it in the meantime.
-      _markedUnreadOverrides.remove(roomId);
-      _rooms = _applyRoomOverrides(_serverRooms);
-      _filteredRooms = _filterRooms(_searchQuery);
-    });
-
-    if (error == null) {
-      return;
-    }
-
-    showHubErrorSnackBar(context, context.l10n.roomListMarkUnreadFailed, error);
   }
 
   /// Opening the room clears its mark on the server directly: the chat sends

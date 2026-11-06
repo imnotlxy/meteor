@@ -11,6 +11,7 @@ use super::lookup::known_room;
 use crate::client::session::registry;
 use crate::client::session::registry::spawn;
 use crate::client::session::registry::{SessionGuard, SessionLocal};
+use crate::client::text::trimmed_non_empty;
 use crate::client::{
     rooms::members::{forbidden, reload_members},
     session::lifecycle::{check_issuing_session, current_client},
@@ -301,12 +302,6 @@ async fn request_room(request: &KnockRequest) -> HubResult<Room> {
     known_room(&*current_client().await?, request.room_id().as_str())
 }
 
-fn non_empty_reason(reason: Option<String>) -> Option<String> {
-    reason
-        .map(|reason| reason.trim().to_owned())
-        .filter(|reason| !reason.is_empty())
-}
-
 pub async fn accept_knock_request(room_id: &str, user_id: &str) -> HubResult<()> {
     let (request, actions) = pending_request(room_id, user_id).await?;
     if !actions.can_accept {
@@ -328,7 +323,7 @@ pub async fn decline_knock_request(
     ban: bool,
 ) -> HubResult<()> {
     let (request, actions) = pending_request(room_id, user_id).await?;
-    let reason = non_empty_reason(reason);
+    let reason = trimmed_non_empty(reason);
     if ban {
         if !actions.can_ban {
             return Err(forbidden("ban users"));

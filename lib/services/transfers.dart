@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:meteor/models/transfer.dart';
 import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/counted_listeners.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// Every attachment upload and download of the signed-in account.
@@ -227,34 +228,20 @@ class _Export {
 
 /// Registers with its store while it has listeners, and catches up with the
 /// transfer it missed in between when it gets one again.
-class _TransferWatcher extends ValueNotifier<Transfer?> {
+class _TransferWatcher extends ValueNotifier<Transfer?> with CountedListeners {
   _TransferWatcher(this._store, this._key) : super(_store._latest(_key));
 
   final TransferStore _store;
   final String _key;
 
-  /// Unlike [hasListeners], already lower while a listener that removed
-  /// itself during a notification is still being notified.
-  int _listeners = 0;
-
   @override
-  void addListener(VoidCallback listener) {
-    if (_listeners++ == 0) {
-      _store._watched.putIfAbsent(_key, () => {}).add(this);
-      value = _store._latest(_key);
-    }
-    super.addListener(listener);
+  void onFirstListener() {
+    _store._watched.putIfAbsent(_key, () => {}).add(this);
+    value = _store._latest(_key);
   }
 
   @override
-  void removeListener(VoidCallback listener) {
-    super.removeListener(listener);
-    if (_listeners > 0) {
-      _listeners--;
-    }
-    if (_listeners > 0) {
-      return;
-    }
+  void onNoListeners() {
     final watchers = _store._watched[_key];
     watchers?.remove(this);
     if (watchers != null && watchers.isEmpty) {

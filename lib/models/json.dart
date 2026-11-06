@@ -34,7 +34,26 @@ extension JsonMapReading on JsonMap {
   }
 }
 
-/// Decodes a camelCase enum variant name emitted by serde.
+/// Decodes the variant name of an enum the hub defines.
+///
+/// For enums mirroring a closed Rust enum. Whatever a server sends has been
+/// mapped to one of its variants in Rust by then, so that an unknown name here
+/// means the two halves of one build disagree, which should fail loudly.
 T enumFromJson<T extends Enum>(List<T> values, String name) {
   return values.firstWhere((value) => value.name == name);
+}
+
+/// Decodes a variant name like [enumFromJson], or `null` when it is absent or
+/// unknown.
+///
+/// For what is shown as a list or a timeline, where one value that cannot be
+/// told must not take the rest down with it, and for fields without a value:
+/// callers fall back on a variant meaning as much with `??`.
+T? enumFromJsonOrNull<T extends Enum>(List<T> values, String? name) {
+  for (final value in values) {
+    if (value.name == name) {
+      return value;
+    }
+  }
+  return null;
 }

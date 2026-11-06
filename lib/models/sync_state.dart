@@ -11,11 +11,8 @@ enum SyncState {
   updating,
   idle;
 
-  static SyncState fromJson(Object? json) => switch (json) {
-    'connecting' => SyncState.connecting,
-    'idle' => SyncState.idle,
-    _ => SyncState.updating,
-  };
+  static SyncState fromJson(String? name) =>
+      enumFromJsonOrNull(values, name) ?? SyncState.updating;
 }
 
 /// [SyncState] plus why the last sync failed, mirrored from `SyncStatusData`.
@@ -50,7 +47,7 @@ class SyncStatus {
     final retryAtMillis = json.integerOrNull('retryAtMillis');
     final errorCode = json.stringOrNull('errorCode');
     return SyncStatus(
-      state: SyncState.fromJson(json['state']),
+      state: SyncState.fromJson(json.stringOrNull('state')),
       errorCode: errorCode == null ? null : HubErrorCode.fromWire(errorCode),
       errorDetails: json.stringOrNull('errorDetails'),
       retryAt: retryAtMillis == null

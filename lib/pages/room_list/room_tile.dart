@@ -126,29 +126,48 @@ class RoomTile extends StatelessWidget {
     }
 
     return ContextMenuRegion(
-      onPinToggle: onPinToggle,
-      onDirectToggle: room.canToggleDirect ? onDirectToggle : null,
-      onEditFolders: onEditFolders,
-      isInFolder: room.folders.isNotEmpty,
-      onLeaveRoom: onLeaveRoom,
-      onReportRoom: onReportRoom,
-      isPinned: room.isPinned,
-      isDirect: room.isDirect,
-      isPinActionPending: isPinActionPending,
-      isDirectActionPending: isDirectActionPending,
-      isLeaveRoomPending: isLeaveRoomPending,
-      onMuteToggle: onMuteToggle,
-      isMuted: room.notificationMode != RoomNotificationMode.allMessages,
-      isMuteActionPending: isMuteActionPending,
-      // A room with real unread messages needs no mark to stand out.
-      onMarkUnreadToggle: room.isMarkedUnread || !room.isUnread
-          ? onMarkUnreadToggle
-          : null,
-      isMarkedUnread: room.isMarkedUnread,
-      isMarkUnreadActionPending: isMarkUnreadActionPending,
+      options: _menuOptions,
       reorderIndex: reorderIndex,
       child: inkedContent,
     );
+  }
+
+  List<RoomMenuOption> get _menuOptions {
+    final onDirectToggle = room.canToggleDirect ? this.onDirectToggle : null;
+    // A room with real unread messages needs no mark to stand out.
+    final onMarkUnreadToggle = room.isMarkedUnread || !room.isUnread
+        ? this.onMarkUnreadToggle
+        : null;
+    return [
+      RoomMenuPin(
+        onPinToggle,
+        isPinned: room.isPinned,
+        isPending: isPinActionPending,
+      ),
+      if (onEditFolders case final onEditFolders?)
+        RoomMenuFolders(onEditFolders, isInFolder: room.folders.isNotEmpty),
+      if (onDirectToggle != null)
+        RoomMenuDirect(
+          onDirectToggle,
+          isDirect: room.isDirect,
+          isPending: isDirectActionPending,
+        ),
+      if (onMuteToggle case final onMuteToggle?)
+        RoomMenuMute(
+          onMuteToggle,
+          isMuted: room.notificationMode != RoomNotificationMode.allMessages,
+          isPending: isMuteActionPending,
+        ),
+      if (onMarkUnreadToggle != null)
+        RoomMenuMarkUnread(
+          onMarkUnreadToggle,
+          isMarkedUnread: room.isMarkedUnread,
+          isPending: isMarkUnreadActionPending,
+        ),
+      if (onReportRoom case final onReportRoom?) RoomMenuReport(onReportRoom),
+      if (onLeaveRoom case final onLeaveRoom?)
+        RoomMenuLeave(onLeaveRoom, isPending: isLeaveRoomPending),
+    ];
   }
 }
 
@@ -254,31 +273,91 @@ class _InviteContent extends StatelessWidget {
   }
 }
 
-class ContextMenuRegion extends StatelessWidget {
-  final Widget child;
-  final VoidCallback onPinToggle;
-  final VoidCallback? onDirectToggle;
-  final VoidCallback? onLeaveRoom;
-  final VoidCallback? onReportRoom;
-  final VoidCallback? onMuteToggle;
-  final VoidCallback? onMarkUnreadToggle;
-  final VoidCallback? onEditFolders;
-  final bool isPinned;
-  final bool isDirect;
-  final bool isMarkedUnread;
+/// An entry of a room's context menu, running [onChosen] when picked.
+sealed class RoomMenuOption {
+  final VoidCallback onChosen;
 
+  const RoomMenuOption(this.onChosen);
+
+  /// Set apart from the other entries at the end of the menu.
+  bool get isDestructive => false;
+}
+
+final class RoomMenuPin extends RoomMenuOption {
+  final bool isPinned;
+  final bool isPending;
+
+  const RoomMenuPin(
+    super.onChosen, {
+    required this.isPinned,
+    required this.isPending,
+  });
+}
+
+final class RoomMenuFolders extends RoomMenuOption {
   /// Whether the room is in a custom folder already, so the menu offers to
   /// change its folders rather than to add it to one.
   final bool isInFolder;
 
+  const RoomMenuFolders(super.onChosen, {required this.isInFolder});
+}
+
+final class RoomMenuDirect extends RoomMenuOption {
+  final bool isDirect;
+  final bool isPending;
+
+  const RoomMenuDirect(
+    super.onChosen, {
+    required this.isDirect,
+    required this.isPending,
+  });
+}
+
+final class RoomMenuMute extends RoomMenuOption {
   /// Whether the room notifies less than for every message, so the menu
   /// offers to unmute it.
   final bool isMuted;
-  final bool isPinActionPending;
-  final bool isDirectActionPending;
-  final bool isMuteActionPending;
-  final bool isMarkUnreadActionPending;
-  final bool isLeaveRoomPending;
+  final bool isPending;
+
+  const RoomMenuMute(
+    super.onChosen, {
+    required this.isMuted,
+    required this.isPending,
+  });
+}
+
+final class RoomMenuMarkUnread extends RoomMenuOption {
+  final bool isMarkedUnread;
+  final bool isPending;
+
+  const RoomMenuMarkUnread(
+    super.onChosen, {
+    required this.isMarkedUnread,
+    required this.isPending,
+  });
+}
+
+final class RoomMenuReport extends RoomMenuOption {
+  const RoomMenuReport(super.onChosen);
+
+  @override
+  bool get isDestructive => true;
+}
+
+final class RoomMenuLeave extends RoomMenuOption {
+  final bool isPending;
+
+  const RoomMenuLeave(super.onChosen, {required this.isPending});
+
+  @override
+  bool get isDestructive => true;
+}
+
+/// Opens a room's context menu of [options] on a secondary click or long
+/// press of [child].
+class ContextMenuRegion extends StatelessWidget {
+  final Widget child;
+  final List<RoomMenuOption> options;
 
   /// Set for a favourite that can be dragged, see [RoomTile.reorderIndex]. A
   /// long press then lifts the row, and the menu opens once it is released
@@ -288,42 +367,70 @@ class ContextMenuRegion extends StatelessWidget {
   const ContextMenuRegion({
     super.key,
     required this.child,
-    required this.onPinToggle,
-    this.onDirectToggle,
-    this.onLeaveRoom,
-    this.onReportRoom,
-    this.onMuteToggle,
-    this.onMarkUnreadToggle,
-    this.onEditFolders,
-    required this.isPinned,
-    this.isDirect = false,
-    this.isMuted = false,
-    this.isMarkedUnread = false,
-    this.isInFolder = false,
-    required this.isPinActionPending,
-    this.isDirectActionPending = false,
-    this.isMuteActionPending = false,
-    this.isMarkUnreadActionPending = false,
-    required this.isLeaveRoomPending,
+    required this.options,
     this.reorderIndex,
   });
 
-  String _pinMenuLabel(AppLocalizations l10n) {
-    if (isPinActionPending) {
-      return isPinned ? l10n.roomTileUnpinning : l10n.roomTilePinning;
-    }
-
-    return isPinned ? l10n.roomTileUnpin : l10n.roomTilePin;
-  }
-
-  String _directMenuLabel(AppLocalizations l10n) {
-    if (isDirectActionPending) {
-      return isDirect
-          ? l10n.roomTileUnmarkingDirect
-          : l10n.roomTileMarkingDirect;
-    }
-
-    return isDirect ? l10n.roomTileUnmarkDirect : l10n.roomTileMarkDirect;
+  PopDialogMenuItem<RoomMenuOption> _menuItem(
+    RoomMenuOption option,
+    AppLocalizations l10n,
+  ) {
+    final (icon, label, isPending) = switch (option) {
+      RoomMenuPin(:final isPinned, :final isPending) => (
+        isPinned ? Icons.push_pin : Icons.push_pin_outlined,
+        switch ((isPending, isPinned)) {
+          (true, true) => l10n.roomTileUnpinning,
+          (true, false) => l10n.roomTilePinning,
+          (false, true) => l10n.roomTileUnpin,
+          (false, false) => l10n.roomTilePin,
+        },
+        isPending,
+      ),
+      RoomMenuFolders(:final isInFolder) => (
+        Icons.drive_file_move_outline,
+        isInFolder ? l10n.roomTileChangeFolders : l10n.roomTileAddToFolder,
+        false,
+      ),
+      RoomMenuDirect(:final isDirect, :final isPending) => (
+        isDirect ? Icons.person_remove_outlined : Icons.person_outline,
+        switch ((isPending, isDirect)) {
+          (true, true) => l10n.roomTileUnmarkingDirect,
+          (true, false) => l10n.roomTileMarkingDirect,
+          (false, true) => l10n.roomTileUnmarkDirect,
+          (false, false) => l10n.roomTileMarkDirect,
+        },
+        isPending,
+      ),
+      RoomMenuMute(:final isMuted, :final isPending) => (
+        isMuted
+            ? Icons.notifications_active_outlined
+            : Icons.notifications_off_outlined,
+        isMuted ? l10n.roomTileUnmute : l10n.roomTileMute,
+        isPending,
+      ),
+      RoomMenuMarkUnread(:final isMarkedUnread, :final isPending) => (
+        isMarkedUnread
+            ? Icons.mark_chat_read_outlined
+            : Icons.mark_chat_unread_outlined,
+        isMarkedUnread
+            ? l10n.roomTileRemoveUnreadMark
+            : l10n.roomTileMarkUnread,
+        isPending,
+      ),
+      RoomMenuReport() => (Icons.flag_outlined, l10n.roomReport, false),
+      RoomMenuLeave(:final isPending) => (
+        Icons.logout,
+        isPending ? l10n.roomTileLeavingRoom : l10n.roomTileLeaveRoom,
+        isPending,
+      ),
+    };
+    return PopDialogMenuItem<RoomMenuOption>(
+      value: option,
+      enabled: !isPending,
+      icon: icon,
+      label: label,
+      destructive: option.isDestructive,
+    );
   }
 
   /// [withHaptics] is off when lifting the row already gave the feedback.
@@ -337,7 +444,7 @@ class ContextMenuRegion extends StatelessWidget {
     }
     final l10n = context.l10n;
 
-    showPopDialogMenu<String>(
+    showPopDialogMenu<RoomMenuOption>(
       context: context,
       position: RelativeRect.fromLTRB(
         globalPosition.dx,
@@ -346,87 +453,14 @@ class ContextMenuRegion extends StatelessWidget {
         globalPosition.dy,
       ),
       items: [
-        PopDialogMenuItem<String>(
-          value: 'pin',
-          enabled: !isPinActionPending,
-          icon: isPinned ? Icons.push_pin : Icons.push_pin_outlined,
-          label: _pinMenuLabel(l10n),
-        ),
-        if (onEditFolders != null)
-          PopDialogMenuItem<String>(
-            value: 'folders',
-            icon: Icons.drive_file_move_outline,
-            label: isInFolder
-                ? l10n.roomTileChangeFolders
-                : l10n.roomTileAddToFolder,
-          ),
-        if (onDirectToggle != null)
-          PopDialogMenuItem<String>(
-            value: 'direct',
-            enabled: !isDirectActionPending,
-            icon: isDirect
-                ? Icons.person_remove_outlined
-                : Icons.person_outline,
-            label: _directMenuLabel(l10n),
-          ),
-        if (onMuteToggle != null)
-          PopDialogMenuItem<String>(
-            value: 'mute',
-            enabled: !isMuteActionPending,
-            icon: isMuted
-                ? Icons.notifications_active_outlined
-                : Icons.notifications_off_outlined,
-            label: isMuted ? l10n.roomTileUnmute : l10n.roomTileMute,
-          ),
-        if (onMarkUnreadToggle != null)
-          PopDialogMenuItem<String>(
-            value: 'unread',
-            enabled: !isMarkUnreadActionPending,
-            icon: isMarkedUnread
-                ? Icons.mark_chat_read_outlined
-                : Icons.mark_chat_unread_outlined,
-            label: isMarkedUnread
-                ? l10n.roomTileRemoveUnreadMark
-                : l10n.roomTileMarkUnread,
-          ),
-        if (onLeaveRoom != null || onReportRoom != null)
+        for (final option in options)
+          if (!option.isDestructive) _menuItem(option, l10n),
+        if (options.any((option) => option.isDestructive))
           const PopupMenuDivider(),
-        if (onReportRoom != null)
-          PopDialogMenuItem<String>(
-            value: 'report',
-            icon: Icons.flag_outlined,
-            label: l10n.roomReport,
-            destructive: true,
-          ),
-        if (onLeaveRoom != null)
-          PopDialogMenuItem<String>(
-            value: 'leave',
-            enabled: !isLeaveRoomPending,
-            icon: Icons.logout,
-            label: isLeaveRoomPending
-                ? l10n.roomTileLeavingRoom
-                : l10n.roomTileLeaveRoom,
-            destructive: true,
-          ),
+        for (final option in options)
+          if (option.isDestructive) _menuItem(option, l10n),
       ],
-    ).then((value) {
-      switch (value) {
-        case 'pin':
-          onPinToggle();
-        case 'folders':
-          onEditFolders?.call();
-        case 'direct':
-          onDirectToggle?.call();
-        case 'mute':
-          onMuteToggle?.call();
-        case 'unread':
-          onMarkUnreadToggle?.call();
-        case 'report':
-          onReportRoom?.call();
-        case 'leave':
-          onLeaveRoom?.call();
-      }
-    });
+    ).then((option) => option?.onChosen());
   }
 
   @override

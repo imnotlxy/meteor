@@ -4,6 +4,7 @@
 
 use super::lookup::joined_room;
 use crate::client::session::registry::SessionLocal;
+use crate::client::text::trimmed_non_empty;
 use crate::client::{
     encryption::identity_warnings::stored_identity_status,
     rooms::profile::wait_for_state_echo,
@@ -267,12 +268,6 @@ fn parse_user_id(user_id: &str) -> HubResult<OwnedUserId> {
         .map_err(|error| HubError::invalid(format!("Invalid user id: {error}")))
 }
 
-fn non_empty_reason(reason: Option<String>) -> Option<String> {
-    reason
-        .map(|reason| reason.trim().to_owned())
-        .filter(|reason| !reason.is_empty())
-}
-
 pub(in crate::client) async fn kick_member(
     room: &Room,
     user_id: &UserId,
@@ -280,7 +275,7 @@ pub(in crate::client) async fn kick_member(
 ) -> HubResult<()> {
     ensure_allowed(room, user_id, |actions| actions.can_kick, "remove").await?;
     check_issuing_session()?;
-    room.kick_user(user_id, non_empty_reason(reason).as_deref())
+    room.kick_user(user_id, trimmed_non_empty(reason).as_deref())
         .await
         .map_err(|error| HubError::sdk("Failed to remove member", &error))?;
     reload_members(room).await;
@@ -294,7 +289,7 @@ pub(in crate::client) async fn ban_member(
 ) -> HubResult<()> {
     ensure_allowed(room, user_id, |actions| actions.can_ban, "ban").await?;
     check_issuing_session()?;
-    room.ban_user(user_id, non_empty_reason(reason).as_deref())
+    room.ban_user(user_id, trimmed_non_empty(reason).as_deref())
         .await
         .map_err(|error| HubError::sdk("Failed to ban member", &error))?;
     reload_members(room).await;

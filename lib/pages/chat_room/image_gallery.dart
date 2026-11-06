@@ -9,6 +9,21 @@ typedef _GalleryPageLoader = Future<RoomMediaPage> Function({
   required RoomMediaPageDirection direction,
 });
 
+/// What is known about the room's media past one end of the gallery.
+class _GalleryEnd {
+  final RoomMediaPageDirection direction;
+
+  /// A swipe past the edge asks for the next page on every drag update, so
+  /// failed pages hold such loads back; the page buttons still load at once.
+  final HistoryPaginationBackoff backoff = HistoryPaginationBackoff();
+  bool isLoading = false;
+  bool isReached = false;
+
+  _GalleryEnd(this.direction);
+
+  bool get canLoad => !isLoading && !isReached;
+}
+
 class _GalleryImageItem {
   final String messageId;
   final String imageSource;
@@ -122,17 +137,8 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
   late int _currentIndex;
   Drag? _pageDrag;
   VelocityTracker? _pageDragVelocity;
-  bool _isLoadingOlder = false;
-  bool _isLoadingNewer = false;
-  bool _hasReachedOldest = false;
-  bool _hasReachedNewest = false;
-  bool _openLoadedOlderPage = false;
-  bool _openLoadedNewerPage = false;
-
-  /// A swipe past the edge asks for the next page on every drag update, so
-  /// failed pages hold such loads back; the page buttons still load at once.
-  final HistoryPaginationBackoff _olderPageBackoff = HistoryPaginationBackoff();
-  final HistoryPaginationBackoff _newerPageBackoff = HistoryPaginationBackoff();
+  final _GalleryEnd _oldest = _GalleryEnd(RoomMediaPageDirection.older);
+  final _GalleryEnd _newest = _GalleryEnd(RoomMediaPageDirection.newer);
   late final StreamSubscription<SyncStatus> _syncRecovery;
 
   @override
@@ -143,8 +149,8 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     _pageController = PageController(initialPage: _currentIndex);
     _focusNode = FocusNode();
     _syncRecovery = resetBackoffsOnSyncRecovery([
-      _olderPageBackoff,
-      _newerPageBackoff,
+      _oldest.backoff,
+      _newest.backoff,
     ]);
   }
 
@@ -205,13 +211,9 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     }
 
     if (position.pixels < position.minScrollExtent) {
-      if (_olderPageBackoff.allowsAutomaticLoad) {
-        _loadOlderImages(openLoadedPage: true);
-      }
+      _loadPastEdge(_oldest);
     } else if (position.pixels > position.maxScrollExtent) {
-      if (_newerPageBackoff.allowsAutomaticLoad) {
-        _loadNewerImages(openLoadedPage: true);
-      }
+      _loadPastEdge(_newest);
     }
   }
 
@@ -258,82 +260,51 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     );
   }
 
-  Future<void> _loadOlderImages({required bool openLoadedPage}) async {
-    if (_isLoadingOlder || _hasReachedOldest || _images.isEmpty) {
+  void _loadPastEdge(_GalleryEnd end) {
+    if (end.backoff.allowsAutomaticLoad) {
+      _loadImages(end);
+    }
+  }
+
+  Future<void> _loadImages(_GalleryEnd end) async {
+    if (!end.canLoad || _images.isEmpty) {
       return;
     }
 
-    setState(() {
-      _isLoadingOlder = true;
-      _openLoadedOlderPage = openLoadedPage;
-    });
-    final page = await _fetchMediaPage(
-      anchorMessageId: _images.first.messageId,
-      direction: RoomMediaPageDirection.older,
-      backoff: _olderPageBackoff,
-    );
+    setState(() => end.isLoading = true);
+    final page = await _fetchMediaPage(end);
     if (!mounted) {
       return;
     }
     if (page == null) {
-      setState(() {
-        _isLoadingOlder = false;
-        _openLoadedOlderPage = false;
-      });
+      setState(() => end.isLoading = false);
       return;
     }
-    _handleOlderMediaPageResponse(page);
+    _showLoadedPage(end, page);
   }
 
-  Future<void> _loadNewerImages({required bool openLoadedPage}) async {
-    if (_isLoadingNewer || _hasReachedNewest || _images.isEmpty) {
-      return;
-    }
-
-    setState(() {
-      _isLoadingNewer = true;
-      _openLoadedNewerPage = openLoadedPage;
-    });
-    final page = await _fetchMediaPage(
-      anchorMessageId: _images.last.messageId,
-      direction: RoomMediaPageDirection.newer,
-      backoff: _newerPageBackoff,
-    );
-    if (!mounted) {
-      return;
-    }
-    if (page == null) {
-      setState(() {
-        _isLoadingNewer = false;
-        _openLoadedNewerPage = false;
-      });
-      return;
-    }
-    _handleNewerMediaPageResponse(page);
-  }
-
-  /// Fetches a media page, or returns `null` after recording the failure in
-  /// [backoff].
+  /// Fetches the page past [end], or returns `null` after recording the
+  /// failure in its backoff.
   ///
   /// An anchor the room's timeline does not show, e.g. an image of a focused
   /// timeline, fails as not found. That is no end of the room: the timeline
   /// may show it once it has paginated that far, so it is retried like any
   /// other failure.
-  Future<RoomMediaPage?> _fetchMediaPage({
-    required String anchorMessageId,
-    required RoomMediaPageDirection direction,
-    required HistoryPaginationBackoff backoff,
-  }) async {
+  Future<RoomMediaPage?> _fetchMediaPage(_GalleryEnd end) async {
     final loadPage = widget.loadPage ?? _loadTimelinePage;
+    final anchor = switch (end.direction) {
+      RoomMediaPageDirection.older => _images.first,
+      RoomMediaPageDirection.newer => _images.last,
+    };
     try {
       final page = await loadPage(
-        anchorMessageId: anchorMessageId,
-        direction: direction,
+        anchorMessageId: anchor.messageId,
+        direction: end.direction,
       );
-      backoff.reset();
+      end.backoff.reset();
       return page;
     } on HubException {
-      backoff.recordFailure();
+      end.backoff.recordFailure();
       return null;
     }
   }
@@ -348,47 +319,31 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     limit: _mediaPageSize,
   );
 
-  void _handleOlderMediaPageResponse(RoomMediaPage response) {
+  /// Moves on to the image next to the one the page was loaded from.
+  void _showLoadedPage(_GalleryEnd end, RoomMediaPage response) {
     final newItems = _deduplicateMediaItems(
       response.items.map(_GalleryImageItem.fromData),
     ).toList(growable: false);
-    final targetIndex = _openLoadedOlderPage && newItems.isNotEmpty
-        ? newItems.length - 1
-        : _currentIndex + newItems.length;
+    final (images, targetIndex) = switch (end.direction) {
+      RoomMediaPageDirection.older => (
+        [...newItems, ..._images],
+        newItems.length - 1,
+      ),
+      RoomMediaPageDirection.newer => (
+        [..._images, ...newItems],
+        _images.length,
+      ),
+    };
 
     setState(() {
-      _isLoadingOlder = false;
-      _openLoadedOlderPage = false;
-      _hasReachedOldest = response.reachedBoundary;
+      end.isLoading = false;
+      end.isReached = response.reachedBoundary;
       if (newItems.isNotEmpty) {
-        _images = [...newItems, ..._images];
+        _images = images;
         _currentIndex = targetIndex;
       }
     });
     if (newItems.isNotEmpty) {
-      _jumpGalleryToIndex(targetIndex);
-    }
-  }
-
-  void _handleNewerMediaPageResponse(RoomMediaPage response) {
-    final newItems = _deduplicateMediaItems(
-      response.items.map(_GalleryImageItem.fromData),
-    ).toList(growable: false);
-    final shouldOpenLoadedPage = _openLoadedNewerPage && newItems.isNotEmpty;
-    final targetIndex = shouldOpenLoadedPage ? _images.length : _currentIndex;
-
-    setState(() {
-      _isLoadingNewer = false;
-      _openLoadedNewerPage = false;
-      _hasReachedNewest = response.reachedBoundary;
-      if (newItems.isNotEmpty) {
-        _images = [..._images, ...newItems];
-        if (shouldOpenLoadedPage) {
-          _currentIndex = targetIndex;
-        }
-      }
-    });
-    if (shouldOpenLoadedPage) {
       _jumpGalleryToIndex(targetIndex);
     }
   }
@@ -519,7 +474,7 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
                   onEdit: _openCurrentImageEditor,
                 ),
               ),
-              if (_isLoadingOlder || _isLoadingNewer)
+              if (_oldest.isLoading || _newest.isLoading)
                 const PositionedDirectional(
                   top: 0,
                   start: 0,
@@ -533,22 +488,19 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
                 _GalleryPageButton(
                   alignment: Alignment.centerLeft,
                   icon: Icons.chevron_left,
-                  enabled:
-                      _currentIndex > 0 ||
-                      (!_hasReachedOldest && !_isLoadingOlder),
+                  enabled: _currentIndex > 0 || _oldest.canLoad,
                   onPressed: _currentIndex > 0
                       ? () => _goToIndex(_currentIndex - 1)
-                      : () => _loadOlderImages(openLoadedPage: true),
+                      : () => _loadImages(_oldest),
                 ),
                 _GalleryPageButton(
                   alignment: Alignment.centerRight,
                   icon: Icons.chevron_right,
                   enabled:
-                      _currentIndex < _images.length - 1 ||
-                      (!_hasReachedNewest && !_isLoadingNewer),
+                      _currentIndex < _images.length - 1 || _newest.canLoad,
                   onPressed: _currentIndex < _images.length - 1
                       ? () => _goToIndex(_currentIndex + 1)
-                      : () => _loadNewerImages(openLoadedPage: true),
+                      : () => _loadImages(_newest),
                 ),
               ],
             ],

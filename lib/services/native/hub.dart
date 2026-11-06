@@ -1327,7 +1327,7 @@ abstract final class Hub {
       'hideResultsUntilClosed': hideResultsUntilClosed,
       'maxSelections': maxSelections,
     });
-    return PollEditOutcome.values.byName(result.value as String);
+    return enumFromJson(PollEditOutcome.values, result.value as String);
   }
 
   static Future<void> endPoll(
@@ -2026,10 +2026,7 @@ enum RoomKeyDownloadStatus {
   failed;
 
   static RoomKeyDownloadStatus fromWire(String? name) =>
-      RoomKeyDownloadStatus.values.firstWhere(
-        (status) => status.name == name,
-        orElse: () => RoomKeyDownloadStatus.failed,
-      );
+      enumFromJsonOrNull(values, name) ?? RoomKeyDownloadStatus.failed;
 }
 
 /// Outcome of downloading a room's missing message keys from key backup.
@@ -2094,10 +2091,8 @@ enum HubErrorCode {
   syncKeepsFailing,
   unknown;
 
-  static HubErrorCode fromWire(String? name) => HubErrorCode.values.firstWhere(
-    (code) => code.name == name,
-    orElse: () => HubErrorCode.unknown,
-  );
+  static HubErrorCode fromWire(String? name) =>
+      enumFromJsonOrNull(values, name) ?? HubErrorCode.unknown;
 }
 
 /// A failed hub command. [details] is the raw English error from Rust: never
