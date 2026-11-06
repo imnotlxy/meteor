@@ -27,6 +27,7 @@ String describeHubErrorCode(AppLocalizations l10n, HubErrorCode code) {
     HubErrorCode.userLocked => l10n.errorUserLocked,
     HubErrorCode.loginCancelled => l10n.errorLoginCancelled,
     HubErrorCode.accountExists => l10n.errorAccountExists,
+    HubErrorCode.accountInUse => l10n.errorAccountInUse,
     HubErrorCode.refreshTokensRequired => l10n.errorRefreshTokensRequired,
     HubErrorCode.needsSignIn => l10n.accountsNeedsSignIn,
     HubErrorCode.wrongAccount => l10n.errorWrongAccount,

@@ -23,6 +23,7 @@
   "errorSyncKeepsFailing": "The homeserver can be reached, but syncing with it keeps failing",
   "errorIncorrectPassword": "Incorrect password",
   "errorAccountExists": "This account is already signed in",
+  "errorAccountInUse": "This account is open in another Meteor window",
   "errorWrongAccount": "This is a different account.",
   "errorRefreshTokensRequired": "This server requires refresh tokens, which Meteor doesn't support for password login yet.",
   "errorUnknown": "Something went wrong",

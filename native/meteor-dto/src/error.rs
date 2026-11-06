@@ -38,6 +38,8 @@ pub enum ErrorCode {
     LoginCancelled,
     /// A login signed in to an account the app is already signed in to.
     AccountExists,
+    /// The account is open already, usually in another running process.
+    AccountInUse,
     /// The homeserver issued a refresh token for a password login, which
     /// Meteor does not support.
     RefreshTokensRequired,
@@ -73,7 +75,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 27] = [
+    pub(crate) const ALL: [Self; 28] = [
         Self::Network,
         Self::Timeout,
         Self::RateLimited,
@@ -89,6 +91,7 @@ impl ErrorCode {
         Self::UserLocked,
         Self::LoginCancelled,
         Self::AccountExists,
+        Self::AccountInUse,
         Self::RefreshTokensRequired,
         Self::NeedsSignIn,
         Self::WrongAccount,
@@ -170,6 +173,7 @@ mod tests {
                 "userLocked",
                 "loginCancelled",
                 "accountExists",
+                "accountInUse",
                 "refreshTokensRequired",
                 "needsSignIn",
                 "wrongAccount",

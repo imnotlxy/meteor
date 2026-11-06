@@ -83,6 +83,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorAccountExists => 'This account is already signed in';
 
   @override
+  String get errorAccountInUse =>
+      'This account is open in another Meteor window';
+
+  @override
   String get errorWrongAccount => 'This is a different account.';
 
   @override

@@ -2100,6 +2100,7 @@ enum HubErrorCode {
   userLocked,
   loginCancelled,
   accountExists,
+  accountInUse,
   refreshTokensRequired,
   needsSignIn,
   wrongAccount,

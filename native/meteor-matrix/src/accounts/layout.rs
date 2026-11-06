@@ -9,6 +9,8 @@
 //!                             see AccountDir::lock
 //!     meteor_account.json     what the account switcher shows of the account
 //!                             while it is not running, see AccountCard
+//!     meteor_account.lock     held across every update of that, see
+//!                             AccountDir::update_card
 //!     avatar                  the account's own avatar, last fetched while it
 //!                             ran
 //!     chat_backgrounds/       Dart's chat backgrounds of the account: which
@@ -42,11 +44,16 @@
 //! the layout lock first, and nothing waits for the layout lock while holding
 //! a session lock, so neither can deadlock the other. The third, `.lock`, is
 //! never waited for: a process either gets it or does not open the account.
+//! Opening takes it under [`hold_layout`] and removing under [`take_layout`],
+//! so an account's directory can't go, or come back, between an opener looking
+//! at it and locking it. The card's lock is only held for the file access of
+//! one update, and nothing is waited for under it.
 
 use std::{
     fs::{File, TryLockError},
     io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -54,6 +61,8 @@ const ACCOUNTS_DIR: &str = "accounts";
 const ACTIVE_ACCOUNT_FILE: &str = "active_account";
 const ACCOUNT_LOCK_FILE: &str = ".lock";
 const ACCOUNT_CARD_FILE: &str = "meteor_account.json";
+const ACCOUNT_CARD_LOCK_FILE: &str = "meteor_account.lock";
+const TEMPORARY_FILE_SUFFIX: &str = ".tmp";
 const AVATAR_FILE: &str = "avatar";
 const CHAT_BACKGROUNDS_DIR: &str = "chat_backgrounds";
 const DOOMED_CHAT_BACKGROUNDS_DIR: &str = "chat_backgrounds.removing";
@@ -99,9 +108,9 @@ impl AccountDir {
     /// Fails rather than waits, and also for a second opening in this
     /// process, as the lock belongs to the open file. Held until the file is
     /// dropped; the kernel releases it however the holder dies. A notification
-    /// process does not take it: it runs alongside the app on purpose.
+    /// process does not take it: it runs alongside the app on purpose. Does
+    /// not bring back a directory that is gone.
     pub fn lock(&self) -> Result<File, AccountLockError> {
-        std::fs::create_dir_all(&self.0).map_err(AccountLockError::Io)?;
         let lock = File::options()
             .create(true)
             .truncate(false)
@@ -165,7 +174,34 @@ impl AccountDir {
             .unwrap_or_default()
     }
 
-    pub fn write_card(&self, card: &AccountCard) -> io::Result<()> {
+    /// The one way to change the card: `update` sees what is recorded now, and
+    /// no other update, in any process, comes between that and the write.
+    /// Blocks, and holds off the others, for as long as `update` takes.
+    pub fn update_card(
+        &self,
+        update: impl FnOnce(&mut AccountCard) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let _writer = self.lock_card()?;
+        let mut card = self.card();
+        let before = card.clone();
+        update(&mut card)?;
+        if card == before {
+            return Ok(());
+        }
+        self.write_card(&card)
+    }
+
+    fn lock_card(&self) -> io::Result<File> {
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.0.join(ACCOUNT_CARD_LOCK_FILE))?;
+        lock_exclusively(&file)?;
+        Ok(file)
+    }
+
+    fn write_card(&self, card: &AccountCard) -> io::Result<()> {
         let contents = serde_json::to_vec(card).map_err(io::Error::other)?;
         write_atomically(&self.card_file(), &contents)
     }
@@ -222,22 +258,15 @@ impl AccountDir {
             .truncate(false)
             .write(true)
             .open(self.session_lock_file())?;
-        loop {
-            match file.lock() {
-                Ok(()) => return Ok(file),
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(error) => return Err(error),
-            }
-        }
+        lock_exclusively(&file)?;
+        Ok(file)
     }
 
     pub fn set_needs_sign_in(&self, needs_sign_in: bool) -> io::Result<()> {
-        let mut card = self.card();
-        if card.needs_sign_in == needs_sign_in {
-            return Ok(());
-        }
-        card.needs_sign_in = needs_sign_in;
-        self.write_card(&card)
+        self.update_card(|card| {
+            card.needs_sign_in = needs_sign_in;
+            Ok(())
+        })
     }
 
     /// Moves the stores of `replaced`, an account this one signed in again
@@ -309,12 +338,32 @@ pub fn now_in_seconds() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
+fn lock_exclusively(file: &File) -> io::Result<()> {
+    loop {
+        match file.lock() {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            locked => return locked,
+        }
+    }
+}
+
+/// Readers see the old contents or the new, whoever else writes `path` at the
+/// same time: each writer has a temporary file of its own.
 pub fn write_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let write = WRITES.fetch_add(1, Ordering::Relaxed);
     let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".tmp");
+    temporary.push(format!(
+        ".{}.{write}{TEMPORARY_FILE_SUFFIX}",
+        std::process::id()
+    ));
     let temporary = PathBuf::from(temporary);
-    std::fs::write(&temporary, contents)?;
-    std::fs::rename(&temporary, path)
+    let written =
+        std::fs::write(&temporary, contents).and_then(|()| std::fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
 }
 
 fn rename_if_present(from: &Path, to: &Path) -> io::Result<()> {
@@ -489,7 +538,7 @@ fn new_account_id() -> String {
 /// or the next login would reuse the directory and pushes for the signed-out
 /// account would find the new one. The discard marker goes last, as it is what
 /// gets an interrupted removal finished. Call under [`take_layout`], so that
-/// nobody can hold the session lock, and with the account closed.
+/// nobody can hold the session lock, and holding the account's `.lock`.
 pub fn remove_if_empty(dir: &AccountDir) {
     if dir.has_session()
         || dir.lost_its_session()
@@ -499,13 +548,25 @@ pub fn remove_if_empty(dir: &AccountDir) {
     {
         return;
     }
-    for file in [
+    let interrupted_writes = std::fs::read_dir(dir.path())
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.as_os_str()
+                .as_encoded_bytes()
+                .ends_with(TEMPORARY_FILE_SUFFIX.as_bytes())
+        });
+    let files = interrupted_writes.chain([
         dir.card_file(),
+        dir.path().join(ACCOUNT_CARD_LOCK_FILE),
         dir.avatar_file(),
         dir.session_lock_file(),
         dir.path().join(ACCOUNT_LOCK_FILE),
         dir.discard_marker(),
-    ] {
+    ]);
+    for file in files {
         if let Err(error) = std::fs::remove_file(&file)
             && error.kind() != io::ErrorKind::NotFound
         {
@@ -532,9 +593,13 @@ mod tests {
         ACCOUNT_LOCK_FILE, AccountCard, AccountDir, AccountLockError, SESSION_FILE,
         SESSION_LOCK_FILE, account_dirs, account_for_push, added_at_for_new_account,
         main_account_dir, remove_if_empty, set_active_account, signed_in_account_dirs,
+        write_atomically,
     };
     use crate::testing::scratch_dir;
-    use std::path::Path;
+    use std::{
+        path::Path,
+        sync::atomic::{AtomicBool, Ordering},
+    };
 
     fn signed_in(dir: &Path) {
         let created = std::fs::create_dir_all(dir)
@@ -753,6 +818,7 @@ mod tests {
     fn an_account_cannot_be_locked_twice_until_the_holder_lets_go() {
         let app = scratch_dir("account-lock");
         let account = AccountDir::at(app.join("accounts").join("a"));
+        assert!(std::fs::create_dir_all(account.path()).is_ok());
 
         let held = account.lock();
         assert!(held.is_ok(), "{held:?}");
@@ -766,6 +832,7 @@ mod tests {
     fn the_account_lock_leaves_with_the_account() {
         let app = scratch_dir("account-lock-removed");
         let account = AccountDir::at(app.join("accounts").join("a"));
+        assert!(std::fs::create_dir_all(account.path()).is_ok());
         assert!(account.lock().is_ok());
         assert!(account.path().join(ACCOUNT_LOCK_FILE).exists());
 
@@ -791,5 +858,93 @@ mod tests {
         let app = scratch_dir("push-signed-out");
         assert!(std::fs::create_dir_all(app.join("accounts").join("a")).is_ok());
         assert_eq!(account_for_push(&app, Some("a")), None);
+    }
+
+    #[test]
+    fn updates_of_a_card_from_many_threads_all_count_and_readers_never_see_half() {
+        let app = scratch_dir("card-updates");
+        let account = AccountDir::at(app.join("accounts").join("a"));
+        assert!(std::fs::create_dir_all(account.path()).is_ok());
+        let updated = account.update_card(|card| {
+            card.display_name = Some("x".repeat(64 * 1024));
+            Ok(())
+        });
+        assert!(updated.is_ok(), "{updated:?}");
+        let writers_done = AtomicBool::new(false);
+
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                while !writers_done.load(Ordering::SeqCst) {
+                    let contents = std::fs::read_to_string(account.card_file());
+                    let card = contents.map(|card| serde_json::from_str::<AccountCard>(&card));
+                    assert!(matches!(card, Ok(Ok(_))), "{card:?}");
+                }
+            });
+            let writers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        for _ in 0..50 {
+                            let updated = account.update_card(|card| {
+                                card.added_at += 1;
+                                Ok(())
+                            });
+                            assert!(updated.is_ok(), "{updated:?}");
+                        }
+                    })
+                })
+                .collect();
+            for writer in writers {
+                assert!(writer.join().is_ok());
+            }
+            writers_done.store(true, Ordering::SeqCst);
+            assert!(reader.join().is_ok());
+        });
+
+        assert_eq!(account.card().added_at, 8 * 50);
+    }
+
+    #[test]
+    fn writers_of_one_file_do_not_share_a_temporary_file() {
+        let app = scratch_dir("atomic-writers");
+        let path = app.join("file");
+
+        std::thread::scope(|scope| {
+            for writer in 0..8u8 {
+                let path = &path;
+                scope.spawn(move || {
+                    for _ in 0..100 {
+                        let written = write_atomically(path, &[writer; 4096]);
+                        assert!(written.is_ok(), "{written:?}");
+                    }
+                });
+            }
+        });
+
+        let contents = std::fs::read(&path).unwrap_or_default();
+        assert_eq!(contents.len(), 4096);
+        assert!(contents.iter().all(|byte| *byte == contents[0]));
+        assert_eq!(std::fs::read_dir(&*app).map(Iterator::count).ok(), Some(1));
+    }
+
+    #[test]
+    fn a_write_cut_short_does_not_keep_an_empty_account_directory() {
+        let app = scratch_dir("interrupted-write");
+        let account = AccountDir::at(app.join("accounts").join("a"));
+        let prepared = std::fs::create_dir_all(account.path())
+            .and_then(|()| std::fs::write(account.path().join("meteor_account.json.1.2.tmp"), "{"));
+        assert!(prepared.is_ok(), "{prepared:?}");
+
+        remove_if_empty(&account);
+
+        assert!(!account.path().exists());
+    }
+
+    #[test]
+    fn locking_does_not_bring_back_a_directory_that_is_gone() {
+        let app = scratch_dir("lock-gone");
+        let account = AccountDir::at(app.join("accounts").join("a"));
+
+        assert!(matches!(account.lock(), Err(AccountLockError::Io(_))));
+        assert!(!account.path().exists());
     }
 }

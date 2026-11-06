@@ -131,6 +131,7 @@ An `accountId` is the opaque id of a signed-in account on this device: the `id` 
 | `userLocked` | The login was turned down: the account is locked. |
 | `loginCancelled` | The user cancelled a browser login. |
 | `accountExists` | The login reached an account already signed in here. |
+| `accountInUse` | The account is open already, usually in another running process. |
 | `refreshTokensRequired` | The homeserver insists on refresh tokens for a password login. |
 | `needsSignIn` | The account's session cannot start again; only a new login brings it back. |
 | `wrongAccount` | A login meant to bring an account back reached another one. |

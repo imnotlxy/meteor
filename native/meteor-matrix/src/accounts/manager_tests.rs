@@ -6,7 +6,7 @@ use crate::accounts::{
     layout::{self, AccountCard, AccountDir},
     snapshots::TimelineSnapshot,
 };
-use crate::testing::scratch_dir;
+use crate::testing::{OtherProcess, scratch_dir};
 use futures_util::future::BoxFuture;
 use meteor_dto::{AccountId, ErrorCode, HubError, SyncState, SyncStatusData};
 use serde_json::json;
@@ -18,6 +18,13 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
+
+fn replace_card(dir: &AccountDir, replacement: AccountCard) -> std::io::Result<()> {
+    dir.update_card(|card| {
+        *card = replacement;
+        Ok(())
+    })
+}
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 struct Emitted {
@@ -191,7 +198,7 @@ fn signed_in(app: &Path, id: &str, added_at: u64) -> AccountDir {
     };
     let written = std::fs::create_dir_all(dir.store())
         .and_then(|()| std::fs::write(dir.session_file(), session.to_string()))
-        .and_then(|()| dir.write_card(&card));
+        .and_then(|()| replace_card(&dir, card));
     assert!(written.is_ok(), "{written:?}");
     dir
 }
@@ -722,9 +729,8 @@ async fn the_switcher_lists_accounts_in_order_with_what_it_needs() {
         avatar_file_url: Some("mxc://x/y".to_owned()),
         ..newer.card()
     };
-    let written = newer
-        .write_card(&card)
-        .and_then(|()| std::fs::write(newer.avatar_file(), "bytes"));
+    let written =
+        replace_card(&newer, card).and_then(|()| std::fs::write(newer.avatar_file(), "bytes"));
     assert!(written.is_ok(), "{written:?}");
     let fixture = fixture(SyncPolicy::ForegroundOnly);
     fixture.manager.configure(app.to_path_buf()).await;
@@ -754,9 +760,7 @@ async fn an_avatar_from_another_url_is_not_shown() {
         avatar_file_url: Some("mxc://x/old".to_owned()),
         ..a.card()
     };
-    let written = a
-        .write_card(&card)
-        .and_then(|()| std::fs::write(a.avatar_file(), "bytes"));
+    let written = replace_card(&a, card).and_then(|()| std::fs::write(a.avatar_file(), "bytes"));
     assert!(written.is_ok(), "{written:?}");
     let fixture = fixture(SyncPolicy::ForegroundOnly);
     fixture.manager.configure(app.to_path_buf()).await;
@@ -828,8 +832,51 @@ async fn an_open_account_is_not_removed_even_if_its_session_file_went_missing() 
     let issued = fixture.manager.issue(None);
     let refused = fixture.manager.remove_account(&issued, "a").await;
 
-    assert_eq!(code(refused), Some(ErrorCode::Invalid));
+    assert_eq!(code(refused), Some(ErrorCode::AccountInUse));
     assert!(a.store().exists());
+}
+
+#[tokio::test]
+async fn an_account_another_process_has_open_is_not_removed_and_stays_lockable_by_it() {
+    let app = scratch_dir("remove-other-process");
+    let a = signed_in(&app, "a", 1);
+    let waiting = signed_in(&app, "waiting", 2);
+    assert!(std::fs::remove_file(waiting.session_file()).is_ok());
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    fixture.manager.configure(app.to_path_buf()).await;
+    let other_process = OtherProcess::holding_open(&waiting);
+
+    let issued = fixture.manager.issue(None);
+    let refused = fixture.manager.remove_account(&issued, "waiting").await;
+
+    assert_eq!(code(refused), Some(ErrorCode::AccountInUse));
+    assert!(waiting.store().exists());
+    assert!(a.has_session());
+    drop(other_process);
+    let issued = fixture.manager.issue(None);
+    let removed = fixture.manager.remove_account(&issued, "waiting").await;
+    assert!(removed.is_ok(), "{removed:?}");
+    assert!(!waiting.path().exists());
+}
+
+#[tokio::test]
+async fn an_account_another_process_has_open_cannot_be_switched_to() {
+    let app = scratch_dir("switch-other-process");
+    signed_in(&app, "a", 1);
+    let b = signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    fixture.manager.configure(app.to_path_buf()).await;
+    let _other_process = OtherProcess::holding_open(&b);
+
+    let issued = fixture.manager.issue(None);
+    let refused = fixture.manager.switch_account(&issued, "b").await;
+
+    assert_eq!(code(refused), Some(ErrorCode::AccountInUse));
+    let front = fixture
+        .manager
+        .foreground()
+        .map(|account| account.id().clone());
+    assert_eq!(front, Some(AccountId::new("a")));
 }
 
 #[tokio::test]

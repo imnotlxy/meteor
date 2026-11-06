@@ -1,40 +1,47 @@
 //! Taking an account off the disk, and finishing what a crash interrupted.
 
 use super::layout::{
-    self, AccountDir, DATA_DIR, DOOMED_DATA_DIR, DOOMED_NATIVE_DIR, NATIVE_DIR, REPLACED_STORES_DIR,
+    self, AccountDir, AccountLockError, DATA_DIR, DOOMED_DATA_DIR, DOOMED_NATIVE_DIR, NATIVE_DIR,
+    REPLACED_STORES_DIR,
 };
 use std::{io, path::Path};
 
-/// Removes `account` with everything stored of it. The account must be closed.
-/// A notification process using the account finishes first, or it would write
-/// the session back into a directory that is gone. Blocks, for seconds with a
-/// large store.
-pub fn remove_account(account: &AccountDir) {
-    let layout = account.app_dir().map(layout::take_layout).transpose();
-    if let Err(error) = &layout {
-        eprintln!("meteor: locking the data directory failed: {error}");
+/// Removes `account` with everything stored of it if `wanted` says so of the
+/// account as it is under the locks, which nothing can change any more, and
+/// returns whether it did. An account open in this process or another one
+/// stays. A notification process using the account finishes first, or it would
+/// write the session back into a directory that is gone. Blocks, for seconds
+/// with a large store.
+pub(super) fn remove_account_if(
+    account: &AccountDir,
+    wanted: impl FnOnce(&AccountDir) -> bool,
+) -> Result<bool, AccountLockError> {
+    let _layout = account
+        .app_dir()
+        .map(layout::take_layout)
+        .transpose()
+        .map_err(AccountLockError::Io)?;
+    let _open = account.lock()?;
+    if !wanted(account) {
+        return Ok(false);
     }
-    discard_account(account);
-    drop(layout);
+    discard_account(account).map_err(AccountLockError::Io)?;
+    Ok(true)
 }
 
 /// Marked first: an interruption anywhere from here on is finished by the next
 /// start, which would otherwise take the account for one that lost its
-/// session. Call under [`layout::take_layout`].
-fn discard_account(account: &AccountDir) {
-    if let Err(error) = account.mark_for_discard() {
-        eprintln!("meteor: marking the account for removal failed: {error}");
-    }
-    let lock = account.lock_session_file();
-    if let Err(error) = &lock {
-        eprintln!("meteor: locking the session file failed: {error}");
-    }
+/// session. Call under [`layout::take_layout`], holding the account's `.lock`.
+fn discard_account(account: &AccountDir) -> io::Result<()> {
+    account.mark_for_discard()?;
+    let session = account.lock_session_file()?;
     let _ = std::fs::remove_file(account.session_file());
-    drop(lock);
+    drop(session);
     remove_stores(account.path());
     remove_chat_backgrounds(account);
     remove_media_cache_without_accounts(account);
     layout::remove_if_empty(account);
+    Ok(())
 }
 
 /// The media cache is shared between accounts, so it goes once the last of
@@ -99,11 +106,14 @@ fn remove_dir_if_present(path: &Path) {
 /// Finishes what a crash, or a file another process held open, interrupted:
 /// a removal or a login, which the marker tells. Without it a missing session
 /// file is an accident, and the stores may hold the only copy of the keys.
+/// Call under [`layout::take_layout`], holding the account's `.lock`.
 fn settle_account(account: &AccountDir) {
     remove_dir_if_present(&account.path().join(DOOMED_DATA_DIR));
     remove_dir_if_present(&account.path().join(DOOMED_NATIVE_DIR));
     if account.is_marked_for_discard() {
-        discard_account(account);
+        if let Err(error) = discard_account(account) {
+            eprintln!("meteor: removing an account failed: {error}");
+        }
     } else if account.lost_its_session() {
         if let Err(error) = account.set_needs_sign_in(true) {
             eprintln!("meteor: marking the account as signed out failed: {error}");
@@ -113,33 +123,55 @@ fn settle_account(account: &AccountDir) {
     }
 }
 
-/// In every account directory, removing the directories left empty. Only
-/// those take the layout, so that a start with nothing to clean up never waits
-/// for a notification process. Run it while no account is open.
+fn needs_settling(account: &AccountDir) -> bool {
+    !account.is_signed_in()
+        || account.lost_its_session()
+        || account.path().join(DOOMED_DATA_DIR).exists()
+        || account.path().join(DOOMED_NATIVE_DIR).exists()
+}
+
+/// In every account directory that needs it, removing those left empty. An
+/// account another process has open is that process's to look after. A start
+/// with nothing to clean up takes no lock, so it never waits for a
+/// notification process.
 pub(super) fn settle_accounts(app_dir: &Path) {
-    let dirs = layout::account_dirs(app_dir);
-    let _layout = if dirs.iter().all(AccountDir::is_signed_in) {
-        None
-    } else {
-        match layout::take_layout(app_dir) {
-            Ok(layout) => Some(layout),
-            Err(error) => {
-                eprintln!("meteor: locking the data directory failed: {error}");
-                return;
-            }
+    let unsettled: Vec<AccountDir> = layout::account_dirs(app_dir)
+        .into_iter()
+        .filter(needs_settling)
+        .collect();
+    if unsettled.is_empty() {
+        return;
+    }
+    let _layout = match layout::take_layout(app_dir) {
+        Ok(layout) => layout,
+        Err(error) => {
+            eprintln!("meteor: locking the data directory failed: {error}");
+            return;
         }
     };
-    for dir in dirs {
-        settle_account(&dir);
+    for account in unsettled {
+        match account.lock() {
+            Ok(_open) => settle_account(&account),
+            Err(AccountLockError::Held) => {}
+            Err(AccountLockError::Io(error)) => {
+                eprintln!("meteor: locking an account failed: {error}");
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{remove_account, settle_accounts};
-    use crate::accounts::layout::{self, AccountDir, DOOMED_DATA_DIR, SESSION_FILE};
-    use crate::testing::scratch_dir;
+    use super::{remove_account_if, settle_accounts};
+    use crate::accounts::layout::{
+        self, AccountDir, AccountLockError, DOOMED_DATA_DIR, SESSION_FILE,
+    };
+    use crate::testing::{OtherProcess, scratch_dir};
     use std::path::Path;
+
+    fn remove_account(account: &AccountDir) -> Result<bool, AccountLockError> {
+        remove_account_if(account, |_| true)
+    }
 
     fn account(app: &Path, id: &str) -> AccountDir {
         let account = AccountDir::at(app.join("accounts").join(id));
@@ -157,7 +189,7 @@ mod tests {
         let gone = account(&app, "gone");
         let kept = account(&app, "kept");
 
-        remove_account(&gone);
+        assert!(remove_account(&gone).is_ok());
 
         assert!(!gone.path().exists());
         assert!(kept.has_session() && kept.store().exists());
@@ -171,10 +203,10 @@ mod tests {
         let cache = layout::media_cache_dir(&app);
         assert!(std::fs::create_dir_all(&cache).is_ok());
 
-        remove_account(&first);
+        assert!(remove_account(&first).is_ok());
         assert!(cache.exists());
 
-        remove_account(&second);
+        assert!(remove_account(&second).is_ok());
         assert!(!cache.exists());
     }
 
@@ -223,5 +255,76 @@ mod tests {
 
         assert!(!doomed.exists());
         assert!(kept.has_session());
+    }
+
+    #[test]
+    fn an_account_open_in_another_process_is_not_removed() {
+        let app = scratch_dir("remove-held");
+        let held = account(&app, "held");
+        let other_process = OtherProcess::holding_open(&held);
+
+        let refused = remove_account(&held);
+
+        assert!(
+            matches!(refused, Err(AccountLockError::Held)),
+            "{refused:?}"
+        );
+        assert!(held.has_session() && held.store().exists() && held.native().exists());
+        assert!(!held.is_marked_for_discard());
+        assert!(matches!(held.lock(), Err(AccountLockError::Held)));
+        drop(other_process);
+        assert!(remove_account(&held).is_ok());
+        assert!(!held.path().exists());
+    }
+
+    #[test]
+    fn a_start_leaves_alone_what_another_process_has_open() {
+        let app = scratch_dir("settle-held");
+        let discarded = account(&app, "discarded");
+        let doomed_store = discarded.path().join(DOOMED_DATA_DIR);
+        let lost = account(&app, "lost");
+        let prepared = discarded
+            .mark_for_discard()
+            .and_then(|()| std::fs::create_dir_all(&doomed_store))
+            .and_then(|()| std::fs::remove_file(lost.session_file()));
+        assert!(prepared.is_ok(), "{prepared:?}");
+        let holding_discarded = OtherProcess::holding_open(&discarded);
+        let holding_lost = OtherProcess::holding_open(&lost);
+
+        settle_accounts(&app);
+
+        assert!(discarded.store().exists() && doomed_store.exists());
+        assert!(!lost.card().needs_sign_in);
+        drop((holding_discarded, holding_lost));
+        settle_accounts(&app);
+        assert!(!discarded.path().exists());
+        assert!(lost.card().needs_sign_in);
+    }
+
+    #[test]
+    fn a_removal_sees_the_account_as_it_is_under_the_locks() {
+        let app = scratch_dir("remove-if");
+        let kept = account(&app, "kept");
+
+        let removed = remove_account_if(&kept, |_| false);
+
+        assert!(matches!(removed, Ok(false)), "{removed:?}");
+        assert!(kept.has_session());
+    }
+
+    #[test]
+    fn a_removal_that_cannot_lock_the_layout_removes_nothing() {
+        let app = scratch_dir("remove-no-layout");
+        let kept = account(&app, "kept");
+        let layout_lock = app.join(layout::LAYOUT_LOCK_FILE);
+        assert!(std::fs::create_dir(&layout_lock).is_ok());
+
+        let refused = remove_account(&kept);
+
+        assert!(
+            matches!(refused, Err(AccountLockError::Io(_))),
+            "{refused:?}"
+        );
+        assert!(kept.has_session() && kept.store().exists());
     }
 }

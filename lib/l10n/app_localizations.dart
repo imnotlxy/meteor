@@ -237,6 +237,12 @@ abstract class AppLocalizations {
   /// **'This account is already signed in'**
   String get errorAccountExists;
 
+  /// No description provided for @errorAccountInUse.
+  ///
+  /// In en, this message translates to:
+  /// **'This account is open in another Meteor window'**
+  String get errorAccountInUse;
+
   /// No description provided for @errorWrongAccount.
   ///
   /// In en, this message translates to:

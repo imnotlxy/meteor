@@ -304,6 +304,7 @@ class MediaByteCache {
     HubErrorCode.userLocked ||
     HubErrorCode.loginCancelled ||
     HubErrorCode.accountExists ||
+    HubErrorCode.accountInUse ||
     HubErrorCode.refreshTokensRequired ||
     HubErrorCode.needsSignIn ||
     HubErrorCode.wrongAccount ||

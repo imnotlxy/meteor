@@ -305,12 +305,17 @@ impl AccountManager {
         let _moves = self.moves.lock().await;
         self.ensure_foreground_unchanged(issued)?;
         let (dir, card) = self.signed_in_account(account_id)?;
-        if !waits_for_sign_in(&dir, &card) || self.is_open(&dir) {
-            return Err(HubError::invalid("Only an account that lost its session"));
+        if !waits_for_sign_in(&dir, &card) {
+            return Err(not_waiting_for_sign_in());
         }
-        tokio::task::spawn_blocking(move || removal::remove_account(&dir))
-            .await
-            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))
+        let removed = tokio::task::spawn_blocking(move || {
+            // Again under the locks: another process may have just signed it
+            // back in.
+            removal::remove_account_if(&dir, |dir| waits_for_sign_in(dir, &dir.card()))
+        })
+        .await
+        .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))??;
+        removed.then_some(()).ok_or_else(not_waiting_for_sign_in)
     }
 
     /// Ends every account, as quitting does: nothing is signed out, and the
@@ -429,17 +434,15 @@ impl AccountManager {
     }
 
     async fn open_and_restore(&self, dir: &AccountDir) -> Result<Arc<Account>, HubError> {
-        if !dir.is_signed_in() {
-            return Err(HubError::new(ErrorCode::NotFound, "No stored session"));
-        }
-        let account = Account::open(dir.clone(), self.settings.clone(), self.sink.clone())?;
+        let (dir, settings, sink) = (dir.clone(), self.settings.clone(), self.sink.clone());
+        let account = tokio::task::spawn_blocking(move || Account::open(dir, settings, sink))
+            .await
+            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))??;
         if let Err(error) = self.runtime.restore(&account).await {
             account.end().await;
             return Err(error);
         }
-        if let Err(error) = dir.set_needs_sign_in(false) {
-            eprintln!("meteor: updating the account for the account switcher failed: {error}");
-        }
+        account.record_card(|card| card.needs_sign_in = false).await;
         Ok(account)
     }
 
@@ -498,6 +501,10 @@ impl AccountManager {
     fn write_open(&self) -> std::sync::RwLockWriteGuard<'_, Open> {
         self.open.write().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn not_waiting_for_sign_in() -> HubError {
+    HubError::invalid("Only an account that lost its session")
 }
 
 /// The signed-in accounts other than `account` that can start, the one to go

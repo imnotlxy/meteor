@@ -23,6 +23,7 @@
   "errorSyncKeepsFailing": "可以连接到主服务器，但同步一直失败",
   "errorIncorrectPassword": "密码不正确",
   "errorAccountExists": "该账号已登录",
+  "errorAccountInUse": "该账号已在另一个 Meteor 窗口中打开",
   "errorWrongAccount": "这不是要重新登录的账号。",
   "errorRefreshTokensRequired": "此服务器要求使用刷新令牌，Meteor 的密码登录暂不支持。",
   "errorUnknown": "出现了问题",

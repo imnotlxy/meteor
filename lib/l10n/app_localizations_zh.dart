@@ -83,6 +83,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorAccountExists => 'This account is already signed in';
 
   @override
+  String get errorAccountInUse =>
+      'This account is open in another Meteor window';
+
+  @override
   String get errorWrongAccount => 'This is a different account.';
 
   @override
@@ -5985,6 +5989,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get errorAccountExists => '该账号已登录';
+
+  @override
+  String get errorAccountInUse => '该账号已在另一个 Meteor 窗口中打开';
 
   @override
   String get errorWrongAccount => '这不是要重新登录的账号。';

@@ -57,6 +57,14 @@ void main() {
     });
   });
 
+  test('tells an account in use from a failure of the disk', () {
+    expect(HubErrorCode.fromWire('accountInUse'), HubErrorCode.accountInUse);
+    expect(
+      describeHubErrorCode(english, HubErrorCode.accountInUse),
+      english.errorAccountInUse,
+    );
+  });
+
   test('asHubException wraps foreign errors as unknown', () {
     const hubError = HubException('raw', code: HubErrorCode.server);
     expect(asHubException(hubError), same(hubError));

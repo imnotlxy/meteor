@@ -45,6 +45,8 @@ pub enum AccountOpenError {
     AlreadyOpen,
     /// The directory is not an account's, so it has no id.
     NotAnAccount,
+    /// Nothing is signed in there, or not any more.
+    NotSignedIn,
     Io(io::Error),
 }
 
@@ -53,6 +55,7 @@ impl fmt::Display for AccountOpenError {
         match self {
             Self::AlreadyOpen => formatter.write_str("the account is open already"),
             Self::NotAnAccount => formatter.write_str("the directory has no account id"),
+            Self::NotSignedIn => formatter.write_str("no stored session"),
             Self::Io(error) => write!(formatter, "locking the account failed: {error}"),
         }
     }
@@ -60,12 +63,33 @@ impl fmt::Display for AccountOpenError {
 
 impl From<AccountOpenError> for HubError {
     fn from(error: AccountOpenError) -> Self {
-        Self::new(ErrorCode::Unknown, error.to_string())
+        let code = match error {
+            AccountOpenError::AlreadyOpen => ErrorCode::AccountInUse,
+            AccountOpenError::NotSignedIn => ErrorCode::NotFound,
+            AccountOpenError::NotAnAccount | AccountOpenError::Io(_) => ErrorCode::Unknown,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<AccountLockError> for AccountOpenError {
+    fn from(error: AccountLockError) -> Self {
+        match error {
+            AccountLockError::Held => Self::AlreadyOpen,
+            AccountLockError::Io(error) => Self::Io(error),
+        }
+    }
+}
+
+impl From<AccountLockError> for HubError {
+    fn from(error: AccountLockError) -> Self {
+        AccountOpenError::from(error).into()
     }
 }
 
 impl Account {
-    /// Blocks on file access only: the lock is taken or refused at once.
+    /// Blocks while a removal or a move of account directories is going on;
+    /// the account's own lock is taken or refused at once.
     pub(super) fn open(
         dir: AccountDir,
         settings: Arc<GlobalSettings>,
@@ -75,10 +99,15 @@ impl Account {
             .id()
             .map(AccountId::new)
             .ok_or(AccountOpenError::NotAnAccount)?;
-        let lock = dir.lock().map_err(|error| match error {
-            AccountLockError::Held => AccountOpenError::AlreadyOpen,
-            AccountLockError::Io(error) => AccountOpenError::Io(error),
-        })?;
+        let _layout = dir
+            .app_dir()
+            .map(layout::hold_layout)
+            .transpose()
+            .map_err(AccountOpenError::Io)?;
+        if !dir.is_signed_in() {
+            return Err(AccountOpenError::NotSignedIn);
+        }
+        let lock = dir.lock()?;
         Ok(Arc::new(Self {
             id,
             dir,
@@ -174,21 +203,17 @@ impl Account {
     /// Records what the account switcher shows of the account while it does
     /// not run.
     pub async fn record_card(&self, update: impl FnOnce(&mut AccountCard) + Send + 'static) {
-        if !self.is_running() {
-            return;
-        }
         let dir = self.dir.clone();
-        let written = tokio::task::spawn_blocking(move || {
-            let mut card = dir.card();
-            let before = card.clone();
-            update(&mut card);
-            if card == before {
-                return Ok(());
-            }
-            dir.write_card(&card)
-        })
-        .await;
-        if let Ok(Err(error)) = written {
+        let written = self
+            .tasks
+            .run_blocking(move || {
+                dir.update_card(|card| {
+                    update(card);
+                    Ok(())
+                })
+            })
+            .await;
+        if let Some(Err(error)) = written {
             eprintln!("meteor: recording the account for the account switcher failed: {error}");
         }
     }
@@ -196,34 +221,35 @@ impl Account {
     /// Keeps a copy of the account's own avatar, fetched from `avatar_url`,
     /// for the account switcher.
     pub async fn record_avatar(&self, avatar_url: String, bytes: Vec<u8>) {
-        if !self.is_running() {
-            return;
-        }
         let dir = self.dir.clone();
-        let written = tokio::task::spawn_blocking(move || {
-            let mut card = dir.card();
-            if card.avatar_url.as_deref() != Some(avatar_url.as_str()) {
-                return Ok(());
-            }
-            let kept_size = std::fs::metadata(dir.avatar_file()).map_or(0, |kept| kept.len());
-            if card.avatar_file_url.as_deref() == Some(avatar_url.as_str())
-                && kept_size >= bytes.len() as u64
-            {
-                return Ok(());
-            }
-            layout::write_atomically(&dir.avatar_file(), &bytes)?;
-            card.avatar_file_url = Some(avatar_url);
-            dir.write_card(&card)
-        })
-        .await;
-        if let Ok(Err(error)) = written {
+        let written = self
+            .tasks
+            .run_blocking(move || {
+                dir.update_card(|card| {
+                    if card.avatar_url.as_deref() != Some(avatar_url.as_str()) {
+                        return Ok(());
+                    }
+                    let kept_size =
+                        std::fs::metadata(dir.avatar_file()).map_or(0, |kept| kept.len());
+                    if card.avatar_file_url.as_deref() == Some(avatar_url.as_str())
+                        && kept_size >= bytes.len() as u64
+                    {
+                        return Ok(());
+                    }
+                    layout::write_atomically(&dir.avatar_file(), &bytes)?;
+                    card.avatar_file_url = Some(avatar_url);
+                    Ok(())
+                })
+            })
+            .await;
+        if let Some(Err(error)) = written {
             eprintln!("meteor: keeping the account avatar failed: {error}");
         }
     }
 
     /// Ends the account: when this returns nothing of it reaches the user
-    /// interface or runs any more, commands still finishing aside, which only
-    /// fail, and the account can be opened again. Nothing that runs in one of
+    /// interface or runs or writes any more, commands still finishing aside,
+    /// which only fail, and the account can be opened again. Nothing that runs in one of
     /// its tasks may call this.
     pub(super) async fn end(&self) {
         *self.outlet.write().unwrap_or_else(PoisonError::into_inner) = false;
@@ -238,10 +264,15 @@ impl Account {
 
 #[cfg(test)]
 mod tests {
-    use super::{Account, AccountOpenError};
-    use crate::accounts::{AccountEvent, AppEvent, EventSink, GlobalSettings, layout::AccountDir};
+    use super::{Account, AccountLockError, AccountOpenError};
+    use crate::accounts::{
+        AccountEvent, AppEvent, EventSink, GlobalSettings,
+        layout::{self, AccountDir},
+    };
     use crate::testing::scratch_dir;
-    use meteor_dto::AccountId;
+    use futures_util::FutureExt;
+    use meteor_dto::{AccountId, ErrorCode, HubError};
+    use std::path::Path;
     use std::sync::{
         Arc, Mutex, PoisonError, TryLockError, Weak,
         atomic::{AtomicBool, Ordering},
@@ -270,17 +301,32 @@ mod tests {
         fn emit_app(&self, _event: AppEvent) {}
     }
 
+    fn signed_in(app: &Path) -> AccountDir {
+        let dir = AccountDir::at(app.join("accounts").join("a"));
+        let written = std::fs::create_dir_all(dir.path())
+            .and_then(|()| std::fs::write(dir.session_file(), "{}"));
+        assert!(written.is_ok(), "{written:?}");
+        dir
+    }
+
+    fn open(dir: AccountDir, sink: Arc<OutletProbe>) -> Result<Arc<Account>, AccountOpenError> {
+        Account::open(dir, Arc::new(GlobalSettings::default()), sink)
+    }
+
+    fn opened(dir: AccountDir, sink: Arc<OutletProbe>) -> Arc<Account> {
+        match open(dir, sink) {
+            Ok(account) => account,
+            Err(error) => panic!("the account opens: {error}"),
+        }
+    }
+
     /// The account's end takes the write side of the outlet, so this is what
     /// makes it wait for an event already on its way out.
     #[test]
     fn an_event_on_its_way_out_holds_the_end_of_the_account_back() {
         let app = scratch_dir("outlet");
         let probe = Arc::new(OutletProbe::default());
-        let dir = AccountDir::at(app.join("accounts").join("a"));
-        let Ok(account) = Account::open(dir, Arc::new(GlobalSettings::default()), probe.clone())
-        else {
-            panic!("the account opens");
-        };
+        let account = opened(signed_in(&app), probe.clone());
         *probe.account.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&account);
 
         account.emit(AccountEvent::RoomDetailsChanged("!r:x".to_owned()));
@@ -296,5 +342,155 @@ mod tests {
             Arc::new(OutletProbe::default()),
         );
         assert!(matches!(opened, Err(AccountOpenError::NotAnAccount)));
+    }
+
+    /// A card update that stops inside the update until told to go on.
+    struct PausedUpdate {
+        release: std::sync::mpsc::Sender<()>,
+        caller: tokio::task::JoinHandle<()>,
+    }
+
+    async fn paused_update(account: &Arc<Account>, name: &str) -> PausedUpdate {
+        let (entered, update_entered) = tokio::sync::oneshot::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let name = name.to_owned();
+        let caller = tokio::spawn({
+            let account = account.clone();
+            async move {
+                account
+                    .record_card(move |card| {
+                        let _ = entered.send(());
+                        let _ = released.recv();
+                        card.display_name = Some(name);
+                    })
+                    .await;
+            }
+        });
+        assert!(update_entered.await.is_ok());
+        PausedUpdate { release, caller }
+    }
+
+    #[tokio::test]
+    async fn the_end_waits_for_a_card_write_and_only_then_lets_go_of_the_account() {
+        let app = scratch_dir("end-waits-for-write");
+        let dir = signed_in(&app);
+        let account = opened(dir.clone(), Arc::default());
+        let update = paused_update(&account, "Written").await;
+        update.caller.abort();
+
+        let mut end = Box::pin(account.end());
+        assert!(end.as_mut().now_or_never().is_none());
+        assert!(matches!(dir.lock(), Err(AccountLockError::Held)));
+        assert_eq!(dir.card().display_name, None);
+
+        assert!(update.release.send(()).is_ok());
+        end.await;
+        assert_eq!(dir.card().display_name.as_deref(), Some("Written"));
+        assert!(dir.lock().is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_ended_account_writes_nothing_more() {
+        let app = scratch_dir("ended-writes-nothing");
+        let dir = signed_in(&app);
+        let account = opened(dir.clone(), Arc::default());
+        account.end().await;
+
+        account
+            .record_card(|card| card.display_name = Some("Late".to_owned()))
+            .await;
+
+        assert_eq!(dir.card().display_name, None);
+    }
+
+    #[tokio::test]
+    async fn a_card_update_and_an_avatar_arriving_during_it_both_stay() {
+        let app = scratch_dir("card-and-avatar");
+        let dir = signed_in(&app);
+        let url = "mxc://x/y";
+        let updated = dir.update_card(|card| {
+            card.avatar_url = Some(url.to_owned());
+            Ok(())
+        });
+        assert!(updated.is_ok(), "{updated:?}");
+        let account = opened(dir.clone(), Arc::default());
+        let update = paused_update(&account, "Name").await;
+
+        let avatar = tokio::spawn({
+            let account = account.clone();
+            async move {
+                account
+                    .record_avatar(url.to_owned(), b"bytes".to_vec())
+                    .await;
+            }
+        });
+        tokio::task::yield_now().await;
+        assert!(update.release.send(()).is_ok());
+        assert!(update.caller.await.is_ok() && avatar.await.is_ok());
+
+        let card = dir.card();
+        assert_eq!(card.display_name.as_deref(), Some("Name"));
+        assert_eq!(card.avatar_file_url.as_deref(), Some(url));
+        assert_eq!(
+            std::fs::read(dir.avatar_file()).ok(),
+            Some(b"bytes".to_vec())
+        );
+    }
+
+    #[test]
+    fn an_opener_waiting_for_a_removal_finds_the_account_gone_and_leaves_it_gone() {
+        let app = scratch_dir("open-during-removal");
+        let dir = signed_in(&app);
+        let Ok(removing) = layout::take_layout(&app) else {
+            panic!("the layout locks");
+        };
+        let (starting, opener_starting) = std::sync::mpsc::channel();
+
+        let opener = std::thread::spawn({
+            let dir = dir.clone();
+            move || {
+                let _ = starting.send(());
+                open(dir, Arc::default()).map(|_| ())
+            }
+        });
+        assert!(opener_starting.recv().is_ok());
+        assert!(std::fs::remove_dir_all(dir.path()).is_ok());
+        drop(removing);
+
+        let opened = opener.join();
+        assert!(
+            matches!(opened, Ok(Err(AccountOpenError::NotSignedIn))),
+            "{opened:?}"
+        );
+        assert!(!dir.path().exists());
+    }
+
+    #[test]
+    fn a_second_opening_says_the_account_is_in_use_and_not_that_the_disk_failed() {
+        let app = scratch_dir("in-use");
+        let dir = signed_in(&app);
+        let _first = opened(dir.clone(), Arc::default());
+
+        let code = open(dir, Arc::default())
+            .map(|_| ())
+            .map_err(HubError::from);
+
+        assert_eq!(
+            code.err().map(|error| error.code),
+            Some(ErrorCode::AccountInUse)
+        );
+    }
+
+    #[test]
+    fn an_account_with_a_disk_problem_is_not_called_in_use() {
+        let app = scratch_dir("lock-io");
+        let dir = signed_in(&app);
+        assert!(std::fs::create_dir(dir.path().join(".lock")).is_ok());
+
+        let code = open(dir, Arc::default())
+            .map(|_| ())
+            .map_err(HubError::from);
+
+        assert_eq!(code.err().map(|error| error.code), Some(ErrorCode::Unknown));
     }
 }
