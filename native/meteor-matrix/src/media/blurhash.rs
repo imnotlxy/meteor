@@ -1,8 +1,6 @@
 //! BlurHash placeholders for image messages (MSC2448): computing a hash for
 //! outgoing images and reading one from incoming events.
 
-use matrix_sdk::ruma::{events::AnySyncTimelineEvent, serde::Raw};
-use serde::Deserialize;
 use std::sync::Arc;
 
 /// Bounds the encoder's work: the hash only captures a handful of low
@@ -11,13 +9,11 @@ use std::sync::Arc;
 const ENCODE_MAX_SIDE: u32 = 64;
 const LONG_SIDE_COMPONENTS: u32 = 4;
 const SHORT_SIDE_COMPONENTS: u32 = 3;
-const BASE83_ALPHABET: &[u8] =
-    b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~";
 
 /// Computes the hash on a blocking thread because decoding a camera photo
 /// takes long enough to stall the async executor. The bytes are shared with
 /// that thread and handed back, so the image is not copied just to hash it.
-pub(in crate::client) async fn compute_image_blurhash(bytes: Vec<u8>) -> (Vec<u8>, Option<String>) {
+pub(crate) async fn compute_image_blurhash(bytes: Vec<u8>) -> (Vec<u8>, Option<String>) {
     let bytes = Arc::new(bytes);
     let encoder_bytes = Arc::clone(&bytes);
     let blurhash = tokio::task::spawn_blocking(move || encode_image_blurhash(&encoder_bytes))
@@ -75,7 +71,7 @@ mod tests {
         let hash = encode_image_blurhash(png.get_ref())
             .unwrap_or_else(|| unreachable!("a valid PNG produces a hash"));
 
-        assert!(is_valid_blurhash(&hash));
+        assert!(meteor_rules::blurhash::is_valid_blurhash(&hash));
         assert_eq!(hash.len(), 4 + 2 * 4 * 3);
         let pixels = blurhash::decode(&hash, 4, 1, 1.0)
             .unwrap_or_else(|error| unreachable!("encoded hash decodes: {error}"));

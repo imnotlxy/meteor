@@ -8,6 +8,10 @@ workspace = true
 
 [dependencies]
 async-trait = "0.1.92"
+bytes = "1"
+blurhash = { version = "0.2.3", default-features = false }
+http = "1"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 matrix-sdk-base = { workspace = true }
 matrix-sdk-crypto = { workspace = true }
 matrix-sdk-sqlite = { workspace = true }
@@ -18,13 +22,15 @@ meteor-rules = { path = "../meteor-rules" }
 meteor-store = { path = "../meteor-store" }
 meteor-sync = { path = "../meteor-sync" }
 meteor-timeline = { path = "../meteor-timeline" }
+reqwest = { workspace = true }
 ruma = { workspace = true }
 futures-util = "0.3.34"
+mime = "0.3.17"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.11.1"
 thiserror = "2.0.21"
-tokio = { version = "1.53.1", features = ["rt", "macros", "sync", "time"] }
+tokio = { version = "1.53.1", features = ["rt", "macros", "sync", "time", "fs", "io-util"] }
 tokio-util = { version = "0.7.19", features = ["rt"] }
 zeroize = "1"
 

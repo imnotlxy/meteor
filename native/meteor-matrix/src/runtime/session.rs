@@ -4,13 +4,15 @@
 use super::supervision::SyncControl;
 use crate::accounts::Account;
 use crate::crypto::{CryptoDriver, CryptoError, Holder};
+use crate::media::Media;
 use crate::ops::DirectChatLocks;
 use crate::rooms::{RoomRules, RoomsModel};
-use crate::send::{NoUploader, SendQueue, draft_wording};
+use crate::send::{SendQueue, draft_wording};
 use matrix_sdk_crypto::store::CryptoStoreError;
 use meteor_dto::{ErrorCode, HubError};
 use meteor_net::{Net, ProcessRole, SessionStore, StoredSession};
 use meteor_store::{Store, StoreError, is_database_damage, remove_database};
+use ruma::OwnedRoomId;
 use std::{path::Path, sync::Arc};
 
 const STATE_DATABASE: &str = "meteor.sqlite3";
@@ -24,6 +26,7 @@ pub struct Session {
     pub sync: Arc<SyncControl>,
     pub direct_chats: DirectChatLocks,
     pub send: Arc<SendQueue>,
+    pub media: Media,
 }
 
 impl Session {
@@ -55,7 +58,19 @@ impl Session {
             crypto.close().await;
         }
         let (net, store, rooms) = opened?;
-        let send = SendQueue::new(store.clone(), rooms.clone(), user_id, Arc::new(NoUploader));
+        let media = Media::open(
+            account,
+            net.clone(),
+            store.clone(),
+            &dir.native().join("media"),
+        );
+        media.recover_from_last_run().await;
+        let send = SendQueue::new(
+            store.clone(),
+            rooms.clone(),
+            user_id,
+            Arc::new(media.clone()),
+        );
         Ok(Self {
             net,
             crypto,
@@ -64,7 +79,23 @@ impl Session {
             sync: Arc::default(),
             direct_chats: DirectChatLocks::default(),
             send: Arc::new(send),
+            media,
         })
+    }
+
+    /// The room of a command, which has to be one the account knows.
+    pub async fn known_room(&self, room_id: &str) -> Result<OwnedRoomId, HubError> {
+        let room_id = OwnedRoomId::try_from(room_id)
+            .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
+        let membership = self
+            .rooms
+            .membership(room_id.clone())
+            .await
+            .map_err(store_failure)?;
+        match membership {
+            Some(_) => Ok(room_id),
+            None => Err(HubError::not_found("Room not found")),
+        }
     }
 
     /// Everything of the account is done by now. When this returns, nothing

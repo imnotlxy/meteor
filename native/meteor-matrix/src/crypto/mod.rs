@@ -9,7 +9,7 @@
 mod bootstrap;
 mod driver;
 mod outgoing;
-mod pause;
+pub(crate) mod pause;
 mod refresh_lock;
 mod store;
 mod sync;

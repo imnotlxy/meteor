@@ -68,7 +68,7 @@ impl Chat {
         assert!(toggled.is_ok(), "{toggled:?}");
     }
 
-    async fn restarted(self) -> Self {
+    pub(in crate::send) async fn restarted(self) -> Self {
         let Self {
             app,
             session,

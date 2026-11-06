@@ -92,6 +92,8 @@ pub(crate) struct ServerState {
     /// Answers for requests containing a text in their line or body, for as
     /// long as they stay here.
     pub(crate) outages: Vec<(String, Route)>,
+    /// The bodies the media repository took in, in order.
+    pub(crate) uploads: Vec<Vec<u8>>,
     /// Makes sync wait a moment when it has nothing, as a real server waits
     /// for news: a running account would ask without end otherwise.
     pub(crate) sync_waits: bool,
@@ -250,6 +252,11 @@ impl ServerState {
             .find(|(needle, _)| line.contains(needle.as_str()) || text.contains(needle.as_str()));
         if let Some((_, route)) = outage {
             return route.clone();
+        }
+        if line.contains("/media/") && line.contains("/upload") {
+            self.uploads.push(body.to_vec());
+            let uri = format!("mxc://localhost/upload{}", self.uploads.len());
+            return Route::ok(json!({ "content_uri": uri }));
         }
         let body: Value = serde_json::from_slice(body).unwrap_or_default();
         if line.contains("/versions") {

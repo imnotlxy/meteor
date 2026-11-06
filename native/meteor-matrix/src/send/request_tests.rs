@@ -82,6 +82,51 @@ fn a_failed_aggregation_holds_up_no_message() {
     assert_eq!(next(&rows, Lane::Messages, &[]), Some(2));
 }
 
+fn large(seq: i64, kind: SendKind, stage: SendStage) -> SendRow {
+    let request = QueuedRequest::new("", json!({})).traveling_alone(true);
+    SendRow {
+        payload: request.encoded().unwrap_or_default(),
+        ..row(seq, kind, stage)
+    }
+}
+
+#[test]
+fn large_uploads_of_one_room_start_together() {
+    let rows = [
+        large(1, SendKind::Upload, SendStage::Queued),
+        large(2, SendKind::Upload, SendStage::Queued),
+    ];
+    assert_eq!(ready(&rows, &[]), [1, 2]);
+}
+
+#[test]
+fn a_large_upload_holds_up_no_message_behind_it() {
+    let rows = [
+        large(1, SendKind::Upload, SendStage::Queued),
+        large(2, SendKind::Message, SendStage::Queued),
+        row(3, SendKind::Message, SendStage::Queued),
+    ];
+    assert_eq!(ready(&rows, &[2]), [3, 1]);
+}
+
+#[test]
+fn a_failed_large_message_holds_up_no_message_behind_it() {
+    let rows = [
+        large(1, SendKind::Message, SendStage::Failed),
+        row(2, SendKind::Message, SendStage::Queued),
+    ];
+    assert_eq!(ready(&rows, &[]), [2]);
+}
+
+#[test]
+fn a_small_upload_keeps_its_place_among_the_messages() {
+    let rows = [
+        row(1, SendKind::Upload, SendStage::Failed),
+        row(2, SendKind::Message, SendStage::Queued),
+    ];
+    assert_eq!(ready(&rows, &[]), Vec::<i64>::new());
+}
+
 #[test]
 fn a_failed_aggregation_holds_up_no_other_aggregation() {
     let rows = [

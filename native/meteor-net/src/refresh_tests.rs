@@ -11,6 +11,7 @@ use super::{Acquiring, ProcessRole, RefreshLease, RefreshLock, SessionEvent};
 use crate::{
     error::{NetError, RefreshError, RefreshRejection},
     file_lock::FileRefreshLock,
+    retry::Retry,
     session::{
         SESSION_FILE, SESSION_LOCK_FILE, SessionMeta, SessionStore, SessionTokens,
         StoredAuthSession, StoredSession, UserSession,
@@ -926,6 +927,36 @@ async fn stored_matrix_session(
 
 fn stored_access_token(dir: &Path) -> Option<String> {
     stored_tokens(dir).0.map(|tokens| tokens.access_token)
+}
+
+#[tokio::test]
+async fn a_streamed_request_goes_on_with_the_token_that_replaced_an_expired_one() {
+    let (dir, requests) =
+        stored_matrix_session("streamed-refresh", Some("refresh"), refreshed_route()).await;
+    let net = main_app(&dir);
+    let url = net.homeserver().join("_matrix/client/v3/account/whoami");
+    let url = url.map_or_else(|error| panic!("{error}"), |url| url.to_string());
+    let tokens = Mutex::new(Vec::new());
+
+    let sent = net
+        .send_streamed(Retry::Once, |http, token| {
+            let token = token.unwrap_or_default().to_owned();
+            locked_tokens(&tokens).push(token.clone());
+            http.get(&url).bearer_auth(token)
+        })
+        .await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+    let sent_with = locked_tokens(&tokens).clone();
+    assert_eq!(sent_with.len(), 2);
+    assert_eq!(sent_with[1], REFRESHED_ACCESS_TOKEN);
+    assert_eq!(requests.count("/refresh"), 1);
+}
+
+fn locked_tokens(tokens: &Mutex<Vec<String>>) -> MutexGuard<'_, Vec<String>> {
+    tokens
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[tokio::test]

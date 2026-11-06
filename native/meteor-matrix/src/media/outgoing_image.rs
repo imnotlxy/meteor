@@ -10,7 +10,6 @@ use super::{
     blurhash::image_blurhash,
     image_metadata::{CleanedImage, clean_image},
 };
-use crate::error::{ErrorCode, HubError, HubResult};
 use image::{
     DynamicImage, GenericImageView, ImageDecoder, ImageEncoder, ImageFormat, ImageReader, Limits,
     codecs::{
@@ -20,6 +19,7 @@ use image::{
     imageops::FilterType,
     metadata::Orientation,
 };
+use meteor_dto::{ErrorCode, HubError};
 use std::{borrow::Cow, io::Cursor, sync::Arc};
 use tokio::sync::{Semaphore, SemaphorePermit};
 
@@ -42,55 +42,52 @@ const MAX_DECODED_BYTES: u64 = 420 << 20;
 /// The largest file that gets read to be processed, which is what bounds the
 /// memory an image can take before its pixels are looked at. Far above what
 /// cameras write. `maxProcessableImageBytes` in Dart keeps previews below it.
-pub(in crate::client) const MAX_IMAGE_INPUT_BYTES: u64 = 256 << 20;
+pub(crate) const MAX_IMAGE_INPUT_BYTES: u64 = 256 << 20;
 /// Enough to tell any format [`image::guess_format`] knows.
-pub(in crate::client) const IMAGE_SIGNATURE_LENGTH: u64 = 32;
+pub(crate) const IMAGE_SIGNATURE_LENGTH: u64 = 32;
 /// Decoded camera photos take hundreds of megabytes each, so a batch of them
 /// waits here rather than all being in memory at once.
 static PREPARATION_SLOTS: Semaphore = Semaphore::const_new(2);
 
 /// Whether `head`, the start of a file, is that of an image format at all.
-pub(in crate::client) fn starts_like_an_image(head: &[u8]) -> bool {
+pub(crate) fn starts_like_an_image(head: &[u8]) -> bool {
     image::guess_format(head).is_ok()
 }
 
 /// To hold from before an image is read until it is prepared. `None` only if
 /// the slots were closed, which nothing does.
-pub(in crate::client) async fn preparation_slot() -> Option<SemaphorePermit<'static>> {
+pub(crate) async fn preparation_slot() -> Option<SemaphorePermit<'static>> {
     PREPARATION_SLOTS.acquire().await.ok()
 }
 
 /// An image encoded by [`prepare_outgoing_image`].
 #[derive(Debug)]
-pub(in crate::client) struct EncodedImage {
-    pub(in crate::client) bytes: Vec<u8>,
-    pub(in crate::client) mime_type: mime::Mime,
-    pub(in crate::client) width: u32,
-    pub(in crate::client) height: u32,
+pub(crate) struct EncodedImage {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) mime_type: mime::Mime,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
 }
 
 /// What goes out for an image. Everything but `bytes` stays empty for an
 /// original that cannot be decoded.
 #[derive(Debug)]
-pub(in crate::client) struct OutgoingImage {
-    pub(in crate::client) bytes: Vec<u8>,
-    /// Whether reading the file again would give something else than `bytes`.
-    pub(in crate::client) differs_from_source: bool,
+pub(crate) struct OutgoingImage {
+    pub(crate) bytes: Vec<u8>,
     /// The new type, when `bytes` are in another format than what came in.
-    pub(in crate::client) reencoded_as: Option<mime::Mime>,
+    pub(crate) reencoded_as: Option<mime::Mime>,
     /// As displayed, so after applying the orientation.
-    pub(in crate::client) dimensions: Option<(u32, u32)>,
-    pub(in crate::client) blurhash: Option<String>,
-    pub(in crate::client) is_animated: Option<bool>,
-    pub(in crate::client) thumbnail: Option<EncodedImage>,
+    pub(crate) dimensions: Option<(u32, u32)>,
+    pub(crate) blurhash: Option<String>,
+    pub(crate) is_animated: Option<bool>,
+    pub(crate) thumbnail: Option<EncodedImage>,
 }
 
 impl OutgoingImage {
     /// An original nothing could be learned from.
-    pub(in crate::client) fn untouched(bytes: Vec<u8>) -> Self {
+    pub(crate) fn untouched(bytes: Vec<u8>) -> Self {
         Self {
             bytes,
-            differs_from_source: false,
             reencoded_as: None,
             dimensions: None,
             blurhash: None,
@@ -100,7 +97,7 @@ impl OutgoingImage {
     }
 }
 
-pub(in crate::client) fn metadata_not_removable() -> HubError {
+pub(crate) fn metadata_not_removable() -> HubError {
     HubError::new(
         ErrorCode::MetadataNotRemovable,
         "Could not remove the metadata of this image",
@@ -114,10 +111,10 @@ pub(in crate::client) fn metadata_not_removable() -> HubError {
 /// Unless `send_original` is set, this never hands back metadata: an image it
 /// cannot vouch for is refused with [`ErrorCode::MetadataNotRemovable`], which
 /// leaves the decision to the user.
-pub(in crate::client) async fn prepare_outgoing_image(
+pub(crate) async fn prepare_outgoing_image(
     bytes: Vec<u8>,
     send_original: bool,
-) -> HubResult<OutgoingImage> {
+) -> Result<OutgoingImage, HubError> {
     let bytes = Arc::new(bytes);
     let source = Arc::clone(&bytes);
     let prepared = tokio::task::spawn_blocking(move || prepare(&source, send_original))
@@ -133,7 +130,7 @@ pub(in crate::client) async fn prepare_outgoing_image(
 }
 
 /// Whether `bytes` decode as an image, within the same limits.
-pub(super) fn decodes(bytes: &[u8]) -> bool {
+pub(crate) fn decodes(bytes: &[u8]) -> bool {
     decode(bytes).is_some()
 }
 
@@ -162,14 +159,13 @@ struct Prepared {
 
 impl Prepared {
     fn into_outgoing(self, original: Vec<u8>) -> OutgoingImage {
-        let (bytes, differs_from_source, reencoded_as) = match self.output {
-            Output::Source => (original, false, None),
-            Output::Cleaned(bytes) => (bytes, true, None),
-            Output::Reencoded(image) => (image.bytes, true, Some(image.mime_type)),
+        let (bytes, reencoded_as) = match self.output {
+            Output::Source => (original, None),
+            Output::Cleaned(bytes) => (bytes, None),
+            Output::Reencoded(image) => (image.bytes, Some(image.mime_type)),
         };
         OutgoingImage {
             bytes,
-            differs_from_source,
             reencoded_as,
             dimensions: Some(self.dimensions),
             blurhash: self.blurhash,
@@ -382,7 +378,7 @@ fn encode(
 
 /// `file_name` with the extension of `mime_type`, for an image that changed
 /// format on the way out.
-pub(in crate::client) fn file_name_for(file_name: &str, mime_type: &mime::Mime) -> String {
+pub(crate) fn file_name_for(file_name: &str, mime_type: &mime::Mime) -> String {
     let extension = if *mime_type == mime::IMAGE_PNG {
         "png"
     } else {
@@ -402,11 +398,11 @@ mod tests {
         decoder_within_budget, file_name_for, fits_memory_budget,
         prepare_outgoing_image as prepare,
     };
-    use crate::error::ErrorCode;
     use image::{
         DynamicImage, GenericImageView, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage,
         codecs::{gif::GifEncoder, jpeg::JpegEncoder},
     };
+    use meteor_dto::ErrorCode;
 
     async fn prepare_outgoing_image(bytes: Vec<u8>, send_original: bool) -> OutgoingImage {
         match prepare(bytes, send_original).await {
@@ -675,7 +671,6 @@ mod tests {
 
         assert_eq!(image.bytes, webp);
         assert_eq!(image.is_animated, Some(true));
-        assert!(image.differs_from_source);
     }
 
     #[tokio::test]
@@ -770,7 +765,6 @@ mod tests {
 
         assert_eq!(image.bytes, original);
         assert_eq!(image.reencoded_as, None);
-        assert!(image.differs_from_source);
     }
 
     #[tokio::test]

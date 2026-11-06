@@ -189,4 +189,32 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn a_failed_transfer_keeps_the_code_it_failed_with() {
+        for code in ErrorCode::ALL {
+            let kept = ErrorCode::from(crate::TransferFailure::from(code));
+            let expected = match code {
+                ErrorCode::IncorrectPassword => ErrorCode::Forbidden,
+                ErrorCode::UserDeactivated
+                | ErrorCode::UserLocked
+                | ErrorCode::LoginCancelled
+                | ErrorCode::AccountExists
+                | ErrorCode::RefreshTokensRequired
+                | ErrorCode::NeedsSignIn
+                | ErrorCode::WrongAccount
+                | ErrorCode::FolderExists
+                | ErrorCode::MetadataNotRemovable
+                | ErrorCode::AddressInUse
+                | ErrorCode::InvalidServerAddress
+                | ErrorCode::ServerNotFound
+                | ErrorCode::NotMatrixServer => ErrorCode::Invalid,
+                ErrorCode::SyncKeepsFailing | ErrorCode::AccountInUse | ErrorCode::NotPorted => {
+                    ErrorCode::Unknown
+                }
+                code => code,
+            };
+            assert_eq!(kept, expected, "{code:?}");
+        }
+    }
 }

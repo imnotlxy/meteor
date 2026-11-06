@@ -21,6 +21,7 @@
 //! the backoff around them, for which the queue had to be disabled and resumed.
 
 mod actions;
+mod attachments;
 mod content;
 mod drafts;
 mod echo;
@@ -32,12 +33,13 @@ mod request;
 mod runner;
 
 pub use actions::SendTarget;
+pub use attachments::follow_uploads;
 pub use content::{OutgoingText, PollDraft};
 pub use drafts::draft_wording;
 pub use echo::{LocalEcho, SendUpdate, apply_to_aggregator};
-pub use pipeline::{MediaUploader, NoUploader, RoomMessages};
+pub use pipeline::{MediaUploader, NoUploader, RoomMessages, UploadError};
 pub use queue::{SendOutcome, SendQueue};
-pub use request::SendFailure;
+pub use request::{SendFailure, unsent_attachment};
 pub use runner::run;
 
 #[cfg(test)]

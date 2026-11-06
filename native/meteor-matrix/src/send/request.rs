@@ -32,6 +32,19 @@ pub(super) struct QueuedRequest {
     /// it, and nothing shows it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) discarded: bool,
+    /// Of a large attachment: its upload takes as long as it takes, and the
+    /// room's other messages don't wait for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) travels_alone: bool,
+    /// The content holds the keys of an encrypted file, so it only goes out
+    /// encrypted, whatever else this client believes of the room.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) holds_keys: bool,
+    /// Of a message with an attachment: its folder in the outbox. The upload's
+    /// row goes when the server has the file, and until the message is out
+    /// this is what ties it to its transfer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) attachment: Option<String>,
 }
 
 impl QueuedRequest {
@@ -42,6 +55,23 @@ impl QueuedRequest {
             target: None,
             sent_as: None,
             discarded: false,
+            travels_alone: false,
+            holds_keys: false,
+            attachment: None,
+        }
+    }
+
+    pub(super) fn with_attachment(self, folder: String) -> Self {
+        Self {
+            attachment: Some(folder),
+            ..self
+        }
+    }
+
+    pub(super) fn traveling_alone(self, travels_alone: bool) -> Self {
+        Self {
+            travels_alone,
+            ..self
         }
     }
 
@@ -69,6 +99,16 @@ impl QueuedRequest {
     }
 }
 
+/// The outbox folder of the attachment `row` is yet to bring to the room,
+/// which a message on its way, or sent and taken back, has no more use for.
+pub fn unsent_attachment(row: &SendRow) -> Option<String> {
+    if row.kind != SendKind::Message || row.stage == SendStage::Sent {
+        return None;
+    }
+    let request = QueuedRequest::of(row).ok()?;
+    request.attachment.filter(|_| !request.discarded)
+}
+
 /// Why a request stopped until the user does something about it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SendFailure {
@@ -81,6 +121,8 @@ pub enum SendFailure {
     NotJoined,
     /// Keys couldn't be prepared or the event not encrypted.
     Encryption,
+    /// The file is not what the user sent any more.
+    FileChanged,
     /// Any other answer that says trying again won't help.
     Refused,
 }
@@ -91,6 +133,7 @@ impl SendFailure {
         let code = match self {
             Self::Forbidden | Self::NotJoined => ErrorCode::Forbidden,
             Self::TooLarge => ErrorCode::TooLarge,
+            Self::FileChanged => ErrorCode::Invalid,
             Self::Encryption | Self::Refused => ErrorCode::Unknown,
         };
         HubError::new(code, context)
@@ -101,20 +144,22 @@ impl SendFailure {
     }
 
     /// Rows that fail to read as a failure failed for all that is known.
-    pub(super) fn of(row: &SendRow) -> Self {
+    pub fn of(row: &SendRow) -> Self {
         let error = row.error.as_deref().unwrap_or_default();
         serde_json::from_slice(error).unwrap_or(Self::Refused)
     }
 }
 
-/// The two ways through a room's queue. Messages keep their order, so one that
+/// The ways through a room's queue. Messages keep their order, so one that
 /// failed holds up those behind it until the user decides. What only changes
 /// an event that exists has no order to keep with messages, or with what acts
-/// on something else, see [`OrderKey`].
+/// on something else, see [`OrderKey`]. Large media keeps no order at all: its
+/// upload could take hours.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(super) enum Lane {
     Messages,
     Aggregations,
+    Uploads,
 }
 
 impl Lane {
@@ -126,6 +171,17 @@ impl Lane {
             }
         }
     }
+
+    fn of_row(row: &SendRow) -> Self {
+        match Self::of(row.kind) {
+            Self::Messages if travels_alone(row) => Self::Uploads,
+            lane => lane,
+        }
+    }
+}
+
+fn travels_alone(row: &SendRow) -> bool {
+    QueuedRequest::of(row).is_ok_and(|request| request.travels_alone)
 }
 
 /// What aggregations have in common if the later one has to come out on top:
@@ -156,7 +212,7 @@ impl OrderKey {
 pub(super) fn ready_rows(rows: &[SendRow], is_stuck: impl Fn(&SendRow) -> bool) -> Vec<&SendRow> {
     let unsent = || rows.iter().filter(|row| row.stage != SendStage::Sent);
     let mut ready = Vec::new();
-    let first_message = unsent().find(|row| Lane::of(row.kind) == Lane::Messages);
+    let first_message = unsent().find(|row| Lane::of_row(row) == Lane::Messages);
     ready.extend(first_message.filter(|row| row.stage != SendStage::Failed && !is_stuck(row)));
     let mut ahead = HashSet::new();
     let aggregations = unsent().filter(|row| Lane::of(row.kind) == Lane::Aggregations);
@@ -166,6 +222,8 @@ pub(super) fn ready_rows(rows: &[SendRow], is_stuck: impl Fn(&SendRow) -> bool) 
             ready.push(row);
         }
     }
+    let uploads = unsent().filter(|row| Lane::of_row(row) == Lane::Uploads);
+    ready.extend(uploads.filter(|row| row.stage != SendStage::Failed && !is_stuck(row)));
     ready
 }
 

@@ -38,15 +38,30 @@ use std::{collections::BTreeSet, sync::Arc};
 
 const PAYLOAD_TOO_LARGE: u16 = 413;
 
+/// Why media did not reach the server.
+#[derive(Debug)]
+pub enum UploadError {
+    Net(NetError),
+    /// Going again won't help.
+    Failed(SendFailure),
+}
+
+impl From<NetError> for UploadError {
+    fn from(error: NetError) -> Self {
+        Self::Net(error)
+    }
+}
+
 /// Uploads the media of a row of [`SendKind::Upload`].
 pub trait MediaUploader: Send + Sync {
-    /// The fields the event of the media gets. Sending again goes through
+    /// The fields the event of the media gets, which replace what it says
+    /// so far, down to a null taking a field out. Sending again goes through
     /// here again, so this is free to find what it uploaded before.
     fn upload<'a>(
         &'a self,
         room_id: &'a RoomId,
         request: &'a Value,
-    ) -> BoxFuture<'a, Result<Value, NetError>>;
+    ) -> BoxFuture<'a, Result<Value, UploadError>>;
 }
 
 /// For a process that has no way to read media from.
@@ -57,8 +72,8 @@ impl MediaUploader for NoUploader {
         &'a self,
         _room_id: &'a RoomId,
         _request: &'a Value,
-    ) -> BoxFuture<'a, Result<Value, NetError>> {
-        Box::pin(std::future::ready(Err(NetError::NotSignedIn)))
+    ) -> BoxFuture<'a, Result<Value, UploadError>> {
+        Box::pin(std::future::ready(Err(NetError::NotSignedIn.into())))
     }
 }
 
@@ -98,6 +113,15 @@ fn stopped_by_server(error: &NetError) -> Stopped {
 impl From<NetError> for Stopped {
     fn from(error: NetError) -> Self {
         stopped_by_server(&error)
+    }
+}
+
+impl From<UploadError> for Stopped {
+    fn from(error: UploadError) -> Self {
+        match error {
+            UploadError::Net(error) => stopped_by_server(&error),
+            UploadError::Failed(failure) => Self::Failed(failure),
+        }
     }
 }
 
@@ -442,6 +466,19 @@ impl RoomMessages {
         Ok(response.event_id)
     }
 
+    /// The server told the upload that the room is encrypted, and only a sync
+    /// tells this client how to encrypt for it. Until then the keys of the
+    /// file wait, as they would go out in the clear.
+    async fn known_to_be_encrypted(&self, room_id: &RoomId) -> Result<bool, Stopped> {
+        let read_room = room_id.to_owned();
+        let room = self
+            .session
+            .store
+            .read(move |tx| tx.room(&read_room))
+            .await?;
+        Ok(room.is_some_and(|room| room.encrypted))
+    }
+
     /// Tries to get `row` to the server. Sending it again is safe from
     /// anywhere in here, and only that.
     pub(super) async fn attempt(&self, row: &SendRow) -> Result<Delivered, Stopped> {
@@ -456,6 +493,9 @@ impl RoomMessages {
             }
             SendKind::Redaction => Ok(Delivered::Event(self.redact(row, &request).await?)),
             SendKind::Message | SendKind::Edit | SendKind::Reaction | SendKind::PollResponse => {
+                if request.holds_keys && !self.known_to_be_encrypted(&row.room_id).await? {
+                    return Err(Stopped::Waits);
+                }
                 let content = Raw::new(&request.content)
                     .map_err(|_| Stopped::Failed(SendFailure::Refused))?
                     .cast_unchecked();

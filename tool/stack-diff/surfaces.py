@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import struct
 import zlib
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from harness.fences import item_by_event, settled_item, to_device_fence
@@ -42,16 +43,28 @@ MEMBERS = "membersAndPowerLevels"
 SHIELDS = "verificationShields"
 SAS = "sasVerification"
 MEDIA = "media"
+ATTACHMENTS = "attachments"
 OFFLINE = "offlineRecovery"
 NOTIFICATIONS = "notificationMode"
 # In the order they run.
-REQUIRED_SURFACES = (CONVERSATION, DRAFTS, MEMBERS, SHIELDS, SAS, MEDIA, OFFLINE, NOTIFICATIONS)
+REQUIRED_SURFACES = (
+    CONVERSATION,
+    DRAFTS,
+    MEMBERS,
+    SHIELDS,
+    SAS,
+    MEDIA,
+    ATTACHMENTS,
+    OFFLINE,
+    NOTIFICATIONS,
+)
 # The room a surface works in comes from another one.
 BUILDS_ON = {
     DRAFTS: CONVERSATION,
     SHIELDS: CONVERSATION,
     SAS: CONVERSATION,
     MEDIA: CONVERSATION,
+    ATTACHMENTS: CONVERSATION,
     OFFLINE: CONVERSATION,
     NOTIFICATIONS: MEMBERS,
 }
@@ -60,6 +73,9 @@ SECRET_ROOM = "e2ee"
 OWN_ROOM = "own"
 IMAGE_SIDE = 2
 MODERATOR_LEVEL = 50
+ATTACHMENT_SIZE = 300_000
+# More than any homeserver allows. The file stays sparse: nothing may read it.
+SIZE_NO_SERVER_ALLOWS = 1 << 40
 
 
 def tiny_png(red: int) -> bytes:
@@ -86,6 +102,17 @@ def digest(data: bytes | None) -> str | None:
 def rooms_of(client: Client) -> list[dict]:
     listed = client.command("room_list")
     return listed["rooms"] if isinstance(listed, dict) else listed
+
+
+def attachment_of(item: dict, name: str) -> str | None:
+    """The media source of `item` if it is the attachment called `name`."""
+    candidates = (
+        (item.get("audioFileName"), item.get("audioSource")),
+        (item.get("fileName"), item.get("fileSource")),
+    )
+    if not item.get("eventId"):
+        return None
+    return next((source for found, source in candidates if found == name), None)
 
 
 def join_when_invited(client: Client, room: str, who: str) -> None:
@@ -125,6 +152,7 @@ class Surfaces:
             SHIELDS: self.shields,
             SAS: self.sas,
             MEDIA: self.media,
+            ATTACHMENTS: self.attachments,
             OFFLINE: self.offline,
             NOTIFICATIONS: self.notifications,
         }
@@ -456,6 +484,126 @@ class Surfaces:
             "outgoingIntact": digest(self.fetched_image(self.peer, seen_at_peer))
             == digest(outgoing),
             "incomingIntact": digest(self.fetched_image(self.tested, item)) == digest(incoming),
+            "timeline": self.timeline(),
+        }
+
+    def attachment_file(self, client: Client, name: str) -> tuple[Path, bytes]:
+        data = hashlib.sha256(name.encode()).digest() * (ATTACHMENT_SIZE // 32)
+        path = client.data_dir / name
+        path.write_bytes(data)
+        return path, data
+
+    def send_video(self, client: Client, name: str) -> bytes:
+        path, data = self.attachment_file(client, name)
+        client.command(
+            "send_video",
+            {
+                "roomId": self.secret,
+                "fileName": name,
+                "mimeType": "video/mp4",
+                "sourcePath": str(path),
+                "fileSize": len(data),
+                "width": IMAGE_SIDE,
+                "height": IMAGE_SIDE,
+                "durationMillis": 1000,
+            },
+        )
+        return data
+
+    def send_audio(self, client: Client, name: str) -> bytes:
+        path, data = self.attachment_file(client, name)
+        client.command(
+            "send_audio",
+            {
+                "roomId": self.secret,
+                "fileName": name,
+                "mimeType": "audio/ogg",
+                "sourcePath": str(path),
+                "durationMillis": 1000,
+            },
+        )
+        return data
+
+    def send_file(self, client: Client, name: str) -> bytes:
+        path, data = self.attachment_file(client, name)
+        client.command(
+            "send_file",
+            {
+                "roomId": self.secret,
+                "fileName": name,
+                "mimeType": "application/octet-stream",
+                "sourcePath": str(path),
+                "fileSize": len(data),
+            },
+        )
+        return data
+
+    def attachment_at(self, client: Client, name: str) -> dict:
+        def sent() -> dict | None:
+            snapshot = client.snapshot(self.secret) or {"items": []}
+            return next(
+                (item for item in snapshot["items"] if attachment_of(item, name)), None
+            )
+
+        return client.until(sent, f"waiting for {name}")
+
+    def fetched_attachment(self, client: Client, item: dict, name: str) -> bytes:
+        answer = client.command(
+            "message_media_file",
+            {
+                "roomId": self.secret,
+                "mediaSource": attachment_of(item, name),
+                "fileName": name,
+            },
+        )
+        data = Path(answer["path"]).read_bytes()
+        client.command("message_media_file_release", {"lease": answer["lease"]})
+        return data
+
+    def refusal_of_oversized_file(self) -> str | None:
+        path = self.tested.data_dir / "oversized.bin"
+        with open(path, "wb") as file:
+            file.truncate(SIZE_NO_SERVER_ALLOWS)
+        try:
+            self.tested.command(
+                "send_file",
+                {
+                    "roomId": self.secret,
+                    "fileName": path.name,
+                    "mimeType": "application/octet-stream",
+                    "sourcePath": str(path),
+                    "fileSize": SIZE_NO_SERVER_ALLOWS,
+                },
+            )
+        except CommandFailed as failure:
+            if failure.code == NOT_PORTED:
+                raise
+            return failure.code
+        return None
+
+    def attachments(self) -> dict:
+        """A video, an audio message and a file each way, encrypted and down to
+        their bytes, and what the upload limit of the server does to a file."""
+        intact = {}
+        sends = {"video": self.send_video, "audio": self.send_audio, "file": self.send_file}
+        for kind, send in sends.items():
+            outgoing, incoming = f"from-tested.{kind}", f"from-peer.{kind}"
+            sent = send(self.tested, outgoing)
+            seen_at_peer = self.attachment_at(self.peer, outgoing)
+            self.label(seen_at_peer["eventId"], f"e2ee.outgoing-{kind}")
+            intact[f"outgoing-{kind}"] = digest(
+                self.fetched_attachment(self.peer, seen_at_peer, outgoing)
+            ) == digest(sent)
+            received = send(self.peer, incoming)
+            sent_by_peer = self.attachment_at(self.peer, incoming)
+            self.label(sent_by_peer["eventId"], f"e2ee.incoming-{kind}")
+            item = self.await_readable(sent_by_peer["eventId"], f"the {kind} of the peer")
+            intact[f"incoming-{kind}"] = digest(
+                self.fetched_attachment(self.tested, item, incoming)
+            ) == digest(received)
+        return {
+            "intact": intact,
+            "oversizedFile": self.refusal_of_oversized_file(),
             "timeline": self.timeline(),
         }
 

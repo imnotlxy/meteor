@@ -91,14 +91,14 @@ when that line is gone and the comparison against the baseline passes.
 | `verificationShields` | Before verification: own device and devices without their IDs, the peer's status, identity warnings, the shields of an encrypted message and of one sent in the clear. | T15 |
 | `sasVerification` | A real emoji verification of the peer in a direct room, and the same export after it. | T15 |
 | `media` | An encrypted image each way, compared by SHA-256 with what was sent, and the timeline with both. | T13, T16 |
+| `attachments` | A video, an audio message and a file each way, compared by SHA-256 with what was sent; which error a file gets that no server allows; the timeline with all of them. | T16 |
 | `offlineRecovery` | The connection goes; the client writes a message and the peer two. Afterwards the written one arrives once, the missed ones show up without pagination and are readable. | T13, T14 |
 | `notificationMode` | The tested client changes the mode of its room. What `RoomDetailsData` then says. | T18 |
 
 Not asked for yet, so a build that lacks them still passes: threads as their own
 timeline, edit history, pins, server search (T14); key backup and recovery,
-identity reset, the warning of an identity that changed (T15); video, audio, files,
-upload limits (T16); spaces, knocking, favourites, room folders (T17); push rules
-and keywords (T18). The task that ports one of these adds its surface here.
+identity reset, the warning of an identity that changed (T15); spaces, knocking,
+favourites, room folders (T17); push rules and keywords (T18). The task that ports one of these adds its surface here.
 
 ## Barriers
 

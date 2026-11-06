@@ -307,6 +307,9 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
     tasks.spawn(follow_settings(running.clone()));
     tasks.spawn(settle_previews(running.clone()));
     tasks.spawn(run_crypto(running.clone()));
+    tasks.spawn(send::follow_uploads(RoomMessages::new(
+        running.session.clone(),
+    )));
     tasks.spawn(send::run(
         RoomMessages::new(running.session.clone()),
         running.left_elsewhere.clone(),

@@ -2,13 +2,19 @@
 
 use super::{
     Call, CommandResult, Routed,
-    support::{UnitResultExt, parse, unit},
+    support::{UnitResultExt, non_blank, parse, unit},
 };
 use crate::ffi::runtime::CommandOutput;
 use meteor_dto::{
     ComposerDraftData, ComposerDraftSlotData, ErrorCode, HubError, ImagePackImageData,
 };
-use meteor_matrix::send::{OutgoingText, PollDraft, RoomMessages, SendOutcome, SendTarget};
+use meteor_matrix::{
+    media::{
+        AttachmentBytes, FileAttachment, ImageAttachment, VideoAttachment, VideoThumbnailFile,
+        VoiceAttachment,
+    },
+    send::{OutgoingText, PollDraft, RoomMessages, SendOutcome, SendTarget},
+};
 use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId, TransactionId};
 use serde::Deserialize;
 use serde_json::json;
@@ -53,6 +59,77 @@ impl SendMessageArgs {
             is_emote: self.is_emote,
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendImageArgs {
+    #[serde(flatten)]
+    timeline: TimelineArgs,
+    file_name: String,
+    mime_type: String,
+    /// Absent for images that only exist in memory, which come as the payload.
+    source_path: Option<String>,
+    width: u32,
+    height: u32,
+    reply_to_event_id: Option<String>,
+    #[serde(default)]
+    is_spoiler: bool,
+    spoiler_reason: Option<String>,
+    caption: Option<String>,
+    #[serde(default)]
+    send_original: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendAudioArgs {
+    #[serde(flatten)]
+    timeline: TimelineArgs,
+    file_name: String,
+    mime_type: String,
+    source_path: String,
+    duration_millis: u32,
+    reply_to_event_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendFileArgs {
+    #[serde(flatten)]
+    timeline: TimelineArgs,
+    file_name: String,
+    mime_type: String,
+    source_path: String,
+    file_size: u64,
+    caption: Option<String>,
+    reply_to_event_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VideoThumbnailArgs {
+    path: String,
+    mime_type: String,
+    width: u32,
+    height: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendVideoArgs {
+    #[serde(flatten)]
+    timeline: TimelineArgs,
+    file_name: String,
+    mime_type: String,
+    source_path: String,
+    file_size: u64,
+    width: u32,
+    height: u32,
+    duration_millis: Option<u64>,
+    thumbnail: Option<VideoThumbnailArgs>,
+    caption: Option<String>,
+    reply_to_event_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -223,6 +300,94 @@ fn messages_of(call: &Call<'_>) -> Result<RoomMessages, HubError> {
     })
 }
 
+async fn send_image(messages: RoomMessages, args: &str, payload: Vec<u8>) -> CommandResult {
+    let args: SendImageArgs = parse(args)?;
+    let target = args.timeline.target()?;
+    let reply_to = optional_event_id(args.reply_to_event_id.as_deref())?;
+    let source = match args.source_path {
+        Some(path) => AttachmentBytes::File(path.into()),
+        None => AttachmentBytes::Memory(payload),
+    };
+    let image = ImageAttachment {
+        file_name: args.file_name,
+        mime_type: args.mime_type,
+        width: args.width,
+        height: args.height,
+        caption: non_blank(args.caption),
+        send_original: args.send_original,
+        spoiler: args.is_spoiler.then(|| non_blank(args.spoiler_reason)),
+    };
+    messages
+        .send_image(&target, image, source, reply_to.as_deref())
+        .await
+        .map(|_| ())
+        .unit()
+}
+
+async fn send_audio(messages: RoomMessages, args: &str) -> CommandResult {
+    let args: SendAudioArgs = parse(args)?;
+    let target = args.timeline.target()?;
+    let reply_to = optional_event_id(args.reply_to_event_id.as_deref())?;
+    let voice = VoiceAttachment {
+        file_name: args.file_name,
+        mime_type: args.mime_type,
+        path: args.source_path.into(),
+        duration_millis: args.duration_millis,
+    };
+    messages
+        .send_voice(&target, voice, reply_to.as_deref())
+        .await
+        .map(|_| ())
+        .unit()
+}
+
+async fn send_file(messages: RoomMessages, args: &str) -> CommandResult {
+    let args: SendFileArgs = parse(args)?;
+    let target = args.timeline.target()?;
+    let reply_to = optional_event_id(args.reply_to_event_id.as_deref())?;
+    let file = FileAttachment {
+        file_name: args.file_name,
+        mime_type: args.mime_type,
+        path: args.source_path.into(),
+        size: args.file_size,
+        caption: non_blank(args.caption),
+    };
+    messages
+        .send_file(&target, file, reply_to.as_deref())
+        .await
+        .map(|_| ())
+        .unit()
+}
+
+async fn send_video(messages: RoomMessages, args: &str) -> CommandResult {
+    let args: SendVideoArgs = parse(args)?;
+    let target = args.timeline.target()?;
+    let reply_to = optional_event_id(args.reply_to_event_id.as_deref())?;
+    let video = VideoAttachment {
+        file: FileAttachment {
+            file_name: args.file_name,
+            mime_type: args.mime_type,
+            path: args.source_path.into(),
+            size: args.file_size,
+            caption: non_blank(args.caption),
+        },
+        width: args.width,
+        height: args.height,
+        duration_millis: args.duration_millis,
+        thumbnail: args.thumbnail.map(|thumbnail| VideoThumbnailFile {
+            path: thumbnail.path.into(),
+            mime_type: thumbnail.mime_type,
+            width: thumbnail.width,
+            height: thumbnail.height,
+        }),
+    };
+    messages
+        .send_video(&target, video, reply_to.as_deref())
+        .await
+        .map(|_| ())
+        .unit()
+}
+
 async fn send_message(messages: RoomMessages, args: &str) -> CommandResult {
     let args: SendMessageArgs = parse(args)?;
     let target = args.timeline.target()?;
@@ -252,9 +417,13 @@ async fn send_message_accepted(messages: RoomMessages, args: &str) -> CommandRes
     }
 }
 
-async fn run(messages: RoomMessages, name: &str, args: &str) -> CommandResult {
+async fn run(messages: RoomMessages, name: &str, args: &str, payload: Vec<u8>) -> CommandResult {
     match name {
         "send_message" => send_message(messages, args).await,
+        "send_image" => send_image(messages, args, payload).await,
+        "send_audio" => send_audio(messages, args).await,
+        "send_file" => send_file(messages, args).await,
+        "send_video" => send_video(messages, args).await,
         "send_message_accepted" => send_message_accepted(messages, args).await,
         "send_sticker" => {
             let a: SendStickerArgs = parse(args)?;
@@ -399,6 +568,10 @@ async fn run(messages: RoomMessages, name: &str, args: &str) -> CommandResult {
 const COMMANDS: &[&str] = &[
     "send_message",
     "send_message_accepted",
+    "send_image",
+    "send_audio",
+    "send_file",
+    "send_video",
     "send_sticker",
     "edit_message",
     "delete_message",
@@ -421,6 +594,7 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
         return Err(call);
     }
     Ok(Box::pin(async move {
-        run(messages_of(&call)?, call.name, call.args).await
+        let messages = messages_of(&call)?;
+        run(messages, call.name, call.args, call.payload).await
     }))
 }

@@ -143,7 +143,7 @@ impl Chat {
     }
 
     /// Syncs a change of the room's state, committed when this returns.
-    async fn sync_state(&self, events: Vec<Value>) {
+    pub(super) async fn sync_state(&self, events: Vec<Value>) {
         let update = json!({ "required_state": events, "timeline": [] });
         self.app.sync_rooms(json!({ ROOM: update })).await;
     }

@@ -28,7 +28,7 @@ use std::{
 };
 use tokio::sync::{Mutex as AsyncMutex, broadcast, watch};
 
-const UPDATE_BACKLOG: usize = 256;
+pub(super) const UPDATE_BACKLOG: usize = 256;
 
 /// The account's send queue, which [`super::run`] works off.
 pub struct SendQueue {
@@ -128,14 +128,35 @@ fn remove_with_dependents(
     Ok(removed)
 }
 
+/// What an upload learned replaces what a message said until then, at any
+/// depth, and a null takes a field out: an encrypted file has no `url`.
 fn merge_fields(content: &mut Value, fields: &Value) {
-    if let (Some(content), Some(fields)) = (content.as_object_mut(), fields.as_object()) {
-        content.extend(
-            fields
-                .iter()
-                .map(|(key, value)| (key.clone(), value.clone())),
-        );
+    let (Some(content), Some(fields)) = (content.as_object_mut(), fields.as_object()) else {
+        return;
+    };
+    for (key, value) in fields {
+        match (content.get_mut(key), value) {
+            (_, Value::Null) => {
+                content.remove(key);
+            }
+            (Some(existing), Value::Object(_)) if existing.is_object() => {
+                merge_fields(existing, value);
+            }
+            _ => {
+                content.insert(key.clone(), value.clone());
+            }
+        }
     }
+}
+
+/// The uploads `txn_id` waits for.
+fn upload_parents(
+    tx: &ReadTx<'_>,
+    txn_id: &TransactionId,
+) -> Result<Vec<OwnedTransactionId>, StoreError> {
+    let parents = tx.send_parents(txn_id)?.into_iter();
+    let uploads = parents.filter(|(_, kind)| *kind == SendDependencyKind::Upload);
+    Ok(uploads.map(|(parent, _)| parent).collect())
 }
 
 /// What the row of `child` becomes now that its parent is the event `event_id`.
@@ -226,7 +247,7 @@ impl SendQueue {
         self.retries.subscribe()
     }
 
-    fn publish(&self, update: SendUpdate) {
+    pub(super) fn publish(&self, update: SendUpdate) {
         // Nobody listening is nothing to tell anyone about.
         let _ = self.updates.send(update);
     }
@@ -281,6 +302,50 @@ impl SendQueue {
         self.retries.send_modify(|count| *count += 1);
         self.work_arrived();
         Ok(txn_id)
+    }
+
+    /// Queues the upload of an attachment with the message waiting for it, as
+    /// `message_txn`, so that neither goes in without the other.
+    pub(super) async fn enqueue_upload(
+        &self,
+        room_id: &RoomId,
+        upload: QueuedRequest,
+        message_txn: &TransactionId,
+        message: QueuedRequest,
+    ) -> Result<(), StoreError> {
+        let upload_txn = TransactionId::new();
+        let upload = upload.encoded().map_err(encoding_failure)?;
+        let message = message.encoded().map_err(encoding_failure)?;
+        let queued_at = MilliSecondsSinceUnixEpoch::now();
+        let (write_room, write_txn) = (room_id.to_owned(), message_txn.to_owned());
+        let row = self
+            .store
+            .write_durable(move |tx| {
+                tx.enqueue_send(
+                    &upload_txn,
+                    &write_room,
+                    SendKind::Upload,
+                    &upload,
+                    queued_at,
+                )?;
+                tx.enqueue_send(
+                    &write_txn,
+                    &write_room,
+                    SendKind::Message,
+                    &message,
+                    queued_at,
+                )?;
+                tx.add_send_dependency(&upload_txn, &write_txn, SendDependencyKind::Upload)?;
+                tx.queued_send(&write_txn)
+            })
+            .await?;
+        crash_point!("send.enqueue.after");
+        if let Some(echo) = row.as_ref().and_then(LocalEcho::of) {
+            self.publish(SendUpdate::Echo(echo));
+        }
+        self.refresh_room(room_id).await;
+        self.work_arrived();
+        Ok(())
     }
 
     /// The room list shows what is on its way.
@@ -460,6 +525,7 @@ impl SendQueue {
                     };
                     let mut request = QueuedRequest::of(&row).map_err(encoding_failure)?;
                     merge_fields(&mut request.content, &fields);
+                    request.holds_keys = fields.get("file").is_some();
                     row.payload = request.encoded().map_err(encoding_failure)?;
                     tx.put_send(&row)?;
                     children.push(row);
@@ -491,7 +557,7 @@ impl SendQueue {
             .store
             .write_durable(move |tx| {
                 let Some(row) = tx.queued_send(&write_txn)? else {
-                    return Ok((None, Vec::new()));
+                    return Ok((Vec::new(), Vec::new()));
                 };
                 let dependents = tx.send_dependents(&write_txn)?;
                 // A reaction wanted back behind its redaction never left.
@@ -499,16 +565,24 @@ impl SendQueue {
                     .iter()
                     .any(|(_, kind)| *kind == SendDependencyKind::After);
                 if undone || QueuedRequest::of(&row).map_err(encoding_failure)?.discarded {
-                    return Ok((None, remove_with_dependents(tx, &write_txn)?));
+                    return Ok((Vec::new(), remove_with_dependents(tx, &write_txn)?));
                 }
                 let error = failure.encoded();
                 tx.set_send_stage(&write_txn, SendStage::Failed, Some(&error))?;
-                Ok((tx.queued_send(&write_txn)?, Vec::new()))
+                let mut failed = vec![tx.queued_send(&write_txn)?];
+                // Nothing shows an upload, so its message says what happened.
+                if row.kind == SendKind::Upload {
+                    for (child, _) in tx.send_dependents(&write_txn)? {
+                        tx.set_send_stage(&child, SendStage::Failed, Some(&error))?;
+                        failed.push(tx.queued_send(&child)?);
+                    }
+                }
+                Ok((failed, Vec::new()))
             })
             .await?;
         self.release(&txn_id).await;
         self.got_through();
-        if let Some(echo) = failed.as_ref().and_then(LocalEcho::of) {
+        for echo in failed.iter().flatten().filter_map(LocalEcho::of) {
             self.publish(SendUpdate::Echo(echo));
         }
         for transaction_id in removed {
@@ -535,6 +609,9 @@ impl SendQueue {
                 {
                     tx.set_send_stage(&write_txn, SendStage::Queued, None)?;
                 }
+                for upload in upload_parents(tx, &write_txn)? {
+                    tx.set_send_stage(&upload, SendStage::Queued, None)?;
+                }
                 tx.queued_send(&write_txn)
             })
             .await?;
@@ -558,6 +635,15 @@ impl SendQueue {
     /// The redaction goes in together with the row going out: a crash or a
     /// failing write can't lose the intent and leave the message on the server.
     pub(super) async fn discard(&self, txn_id: &TransactionId) -> Result<bool, StoreError> {
+        Ok(self.discard_noting_send(txn_id).await?.is_some())
+    }
+
+    /// [`Self::discard`], which says whether the row may have reached the
+    /// room anyway. `None` if it is gone already.
+    pub(super) async fn discard_noting_send(
+        &self,
+        txn_id: &TransactionId,
+    ) -> Result<Option<bool>, StoreError> {
         let redaction_txn = TransactionId::new();
         let in_flight = self.in_flight.lock().await;
         let sending = in_flight.contains(txn_id);
@@ -569,11 +655,14 @@ impl SendQueue {
                     return Ok(None);
                 };
                 let mut request = QueuedRequest::of(&row).map_err(encoding_failure)?;
+                // What still waits for its upload never went anywhere, and
+                // the upload has no reason to go on.
+                let uploads = upload_parents(tx, &write_txn)?;
                 let target = match (request.sent_as.clone(), sending) {
                     (Some(event_id), _) => Some(Target::Event(event_id)),
                     (None, true) if row.kind == SendKind::Redaction => return Ok(None),
                     (None, true) => Some(Target::Pending(write_txn.clone())),
-                    (None, false) => None,
+                    (None, _) => None,
                 };
                 let removed = match target {
                     Some(Target::Pending(_)) => {
@@ -582,8 +671,15 @@ impl SendQueue {
                         tx.put_send(&row)?;
                         vec![write_txn.clone()]
                     }
-                    _ => remove_with_dependents(tx, &write_txn)?,
+                    _ => {
+                        let mut removed = remove_with_dependents(tx, &write_txn)?;
+                        for upload in uploads {
+                            removed.extend(remove_with_dependents(tx, &upload)?);
+                        }
+                        removed
+                    }
                 };
+                let may_be_sent = target.is_some();
                 if let Some(target) = target {
                     let parent = match &target {
                         Target::Pending(parent) => Some(parent.clone()),
@@ -600,13 +696,13 @@ impl SendQueue {
                         tx.add_send_dependency(&parent, &redaction_txn, kind)?;
                     }
                 }
-                Ok(Some((row.room_id, removed)))
+                Ok(Some((row.room_id, removed, may_be_sent)))
             })
             .await?;
         drop(in_flight);
         crash_point!("send.discard.after");
-        let Some((room_id, removed)) = discarded else {
-            return Ok(false);
+        let Some((room_id, removed, may_be_sent)) = discarded else {
+            return Ok(None);
         };
         self.stop_waiting(&removed);
         for transaction_id in removed {
@@ -617,7 +713,7 @@ impl SendQueue {
         }
         self.refresh_room(&room_id).await;
         self.work_arrived();
-        Ok(true)
+        Ok(Some(may_be_sent))
     }
 
     /// The user wants a reaction back whose `redaction` is queued. Unless that

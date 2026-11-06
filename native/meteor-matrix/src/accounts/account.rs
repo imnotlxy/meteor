@@ -2,7 +2,7 @@
 
 use super::{
     GlobalSettings,
-    events::{AccountEvent, EventSink},
+    events::{AccountEvent, AppEvent, EventSink, MediaFileProgress},
     layout::{self, AccountCard, AccountDir, AccountLockError},
     snapshots::TimelineSnapshots,
     tasks::AccountTasks,
@@ -229,6 +229,13 @@ impl Account {
     /// Remembers `status` as the account's sync state, and tells it.
     /// Resolves once the user interface can take more events. For a
     /// background loop to await between rounds, without holding a lock.
+    pub fn emit_media_progress(&self, progress: MediaFileProgress) {
+        let outlet = self.outlet.read().unwrap_or_else(PoisonError::into_inner);
+        if *outlet {
+            self.sink.emit_app(AppEvent::MediaFileProgress(progress));
+        }
+    }
+
     pub async fn room_for_events(&self) {
         self.sink.room_for_events().await;
     }

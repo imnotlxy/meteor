@@ -1,23 +1,25 @@
 //! Sends `ruma` requests to one homeserver.
 
 use crate::{
-    error::{EndpointFailure, NetError, RefreshError, Throttled, response_failure},
+    error::{EndpointFailure, NetError, RefreshError, Throttled, TransportError, response_failure},
     refresh::{ActiveSession, ProcessRole, Recovery, RefreshLock, SessionEvent, Spending},
-    retry::{RetryState, SendOptions},
+    retry::{Retry, RetryState, SendOptions},
     session::{SessionMeta, SessionStore, SessionTokens, StoredSession},
 };
 use http::Method;
 use reqwest::redirect;
 use ruma::api::{
-    FeatureFlag, IncomingResponseExt, OutgoingRequest, OutgoingRequestExt, SupportedVersions,
+    EndpointError, FeatureFlag, IncomingResponseExt, OutgoingRequest, OutgoingRequestExt,
+    SupportedVersions,
     auth_scheme::{
         AccessToken, AccessTokenOptional, AppserviceToken, AppserviceTokenOptional, AuthScheme,
         NoAccessToken, NoAuthentication, SendAccessToken,
     },
     client::discovery::get_supported_versions,
+    error::Error as ApiError,
     path_builder::{PathBuilder, SinglePath, VersionHistory},
 };
-use std::{borrow::Cow, sync::Arc, time::Duration};
+use std::{borrow::Cow, future::Future, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, broadcast, watch};
 use url::Url;
 
@@ -236,17 +238,60 @@ impl Net {
         R::PathBuilder: PathInput,
         R::EndpointError: EndpointFailure,
     {
-        let mut retries = RetryState::new(options.retry);
+        self.with_recovery(options.retry, |access_token| {
+            let request = request.clone();
+            async move {
+                self.send_once(request, options, access_token.as_deref())
+                    .await
+            }
+        })
+        .await
+    }
+
+    /// For a body or answer too large for [`Self::send`], which goes through
+    /// the same token recovery and retries. `build` makes the request for each
+    /// attempt, from the client to send it with and the token to send, so
+    /// that a file is read anew. Only a successful answer comes back, with its
+    /// body still to read.
+    pub async fn send_streamed(
+        &self,
+        retry: Retry,
+        build: impl Fn(&reqwest::Client, Option<&str>) -> reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, NetError> {
+        let build = &build;
+        self.with_recovery(retry, |access_token| async move {
+            let request = build(self.http(), access_token.as_deref());
+            let response = request
+                .send()
+                .await
+                .map_err(TransportError::from)
+                .map_err(NetError::Transport)?;
+            if response.status().is_success() {
+                Ok(response)
+            } else {
+                Err(failure_of_answer(response).await)
+            }
+        })
+        .await
+    }
+
+    async fn with_recovery<T, F, Attempt>(
+        &self,
+        retry: Retry,
+        mut attempt: Attempt,
+    ) -> Result<T, NetError>
+    where
+        F: Future<Output = Result<T, NetError>>,
+        Attempt: FnMut(Option<String>) -> F,
+    {
+        let mut retries = RetryState::new(retry);
         let mut refreshed_to = None;
         loop {
             if let Some(session) = &self.inner.session {
                 session.clone().store_unstored_tokens(self.clone()).await?;
             }
             let access_token = self.access_token();
-            let failure = match self
-                .send_once(request.clone(), options, access_token.as_deref())
-                .await
-            {
+            let failure = match attempt(access_token.clone()).await {
                 Ok(response) => return Ok(response),
                 Err(failure) => failure,
             };
@@ -476,6 +521,24 @@ impl Net {
             R::PathBuilder::input(Some(&versions)),
         )?;
         Ok(http_request.uri().to_string())
+    }
+}
+
+/// What a failed answer to a streamed request says, read the way the answer of
+/// a `ruma` request is.
+async fn failure_of_answer(response: reqwest::Response) -> NetError {
+    let status = response.status();
+    let throttled = Throttled::in_answer(status, response.headers());
+    let body = match response.bytes().await {
+        Ok(body) => body,
+        Err(error) => return NetError::Transport(error.into()),
+    };
+    let mut answer = http::Response::new(body.as_ref());
+    *answer.status_mut() = status;
+    let failure = NetError::Api(ApiError::from_http_response(answer));
+    match throttled {
+        Some(throttled) => throttled.with_body(failure),
+        None => failure,
     }
 }
 

@@ -5,7 +5,7 @@ use crate::{
     error::{NetError, TransportErrorKind},
     file_lock::FileRefreshLock,
     refresh::ProcessRole,
-    retry::SendOptions,
+    retry::{Retry, SendOptions},
     session::{
         SessionMeta, SessionStore, SessionTokens, StoredAuthSession, StoredSession, UserSession,
     },
@@ -332,6 +332,103 @@ async fn a_limit_by_a_proxy_is_waited_out_until_cancelled() {
 
     assert!(sent.is_ok(), "{sent:?}");
     assert_eq!(requests.count("/whoami"), 4);
+}
+
+async fn streamed_whoami(
+    net: &Net,
+    url: &str,
+    retry: Retry,
+    built: &AtomicUsize,
+) -> Result<reqwest::Response, NetError> {
+    net.send_streamed(retry, |http, _| {
+        built.fetch_add(1, Ordering::SeqCst);
+        http.get(format!("{url}/_matrix/client/v3/account/whoami"))
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_streamed_request_is_built_anew_for_every_attempt() {
+    let limited = Route::page("429 Too Many Requests", "<html>").with_header("Retry-After", "0");
+    let (homeserver, requests) = server_failing_whoami(3, limited).await;
+    let built = AtomicUsize::new(0);
+
+    let sent = streamed_whoami(
+        &net_at(&homeserver),
+        &homeserver,
+        Retry::UntilCancelled,
+        &built,
+    )
+    .await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(built.load(Ordering::SeqCst), 4);
+    assert_eq!(requests.count("/whoami"), 4);
+}
+
+#[tokio::test]
+async fn a_streamed_request_leaves_the_body_of_its_answer_to_the_caller() {
+    let (homeserver, _) = server_failing_whoami(0, whoami_answer()).await;
+    let built = AtomicUsize::new(0);
+
+    let sent = streamed_whoami(&net_at(&homeserver), &homeserver, Retry::Once, &built).await;
+
+    let body = match sent {
+        Ok(response) => response.text().await,
+        Err(error) => panic!("{error:?}"),
+    };
+    assert!(body.is_ok_and(|body| body.contains("@me:localhost")));
+}
+
+#[tokio::test]
+async fn a_failing_server_gets_one_streamed_attempt_unless_asked_for_more() {
+    let failure = Route::with_status("502 Bad Gateway", json!({}));
+    let (homeserver, requests) = server_failing_whoami(usize::MAX, failure).await;
+    let built = AtomicUsize::new(0);
+
+    let sent = streamed_whoami(&net_at(&homeserver), &homeserver, Retry::Once, &built).await;
+
+    assert!(sent.is_err());
+    assert_eq!(requests.count("/whoami"), 1);
+}
+
+#[tokio::test]
+async fn a_refusal_ends_a_streamed_request_however_long_it_may_wait() {
+    let refusal = Route::with_status(
+        "403 Forbidden",
+        json!({ "errcode": "M_FORBIDDEN", "error": "no" }),
+    );
+    let (homeserver, requests) = server_failing_whoami(usize::MAX, refusal).await;
+    let built = AtomicUsize::new(0);
+
+    let sent = streamed_whoami(
+        &net_at(&homeserver),
+        &homeserver,
+        Retry::UntilCancelled,
+        &built,
+    )
+    .await;
+
+    assert!(sent.is_err());
+    assert_eq!(requests.count("/whoami"), 1);
+}
+
+#[tokio::test]
+async fn dropping_a_streamed_request_that_waits_for_the_server_ends_it() {
+    let held = HeldAnswers::default();
+    let answer = Route::with_status("502 Bad Gateway", json!({})).held_by(&held);
+    let (homeserver, _) = server_failing_whoami(usize::MAX, answer).await;
+    let net = net_at(&homeserver);
+
+    let sending = tokio::spawn(async move {
+        let built = AtomicUsize::new(0);
+        let sent = streamed_whoami(&net, &homeserver, Retry::UntilCancelled, &built).await;
+        sent.map(|_| ())
+    });
+    held.until_arrived().await;
+    sending.abort();
+
+    held.until_hung_up().await;
 }
 
 #[tokio::test]

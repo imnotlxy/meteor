@@ -15,7 +15,9 @@ from typing import Any, Callable
 ID_PATTERN = re.compile(r"[$!#@][^\s\"<>]+|mxc://[^\s\"<>]+")
 TIMESTAMP_KEYS = frozenset({"timestampMillis", "timestamp", "originServerTs", "ts"})
 # Random by nature, so only whether they are there can be compared.
-PRESENCE_ONLY_KEYS = frozenset({"transactionId", "imageSource", "imageThumbnailSource"})
+PRESENCE_ONLY_KEYS = frozenset(
+    {"transactionId", "imageSource", "imageThumbnailSource", "audioSource", "fileSource"}
+)
 # The id of a timeline item is an implementation detail of a build; what it
 # stands for is the event, which `eventId` compares.
 ITEM_IDENTITY_KEYS = frozenset({"id"})

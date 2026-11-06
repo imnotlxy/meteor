@@ -99,7 +99,7 @@ fn preview_of(event: &KnownEvent) -> MessagePreviewData {
     room_preview_from_msgtype(&message.content.msgtype, false, &hints)
 }
 
-fn encoded<T: Serialize>(content: &T) -> Result<Value, HubError> {
+pub(super) fn encoded<T: Serialize>(content: &T) -> Result<Value, HubError> {
     serde_json::to_value(content).map_err(|error| HubError::invalid(error.to_string()))
 }
 
@@ -309,7 +309,7 @@ fn sticker_content(image: &ImagePackImageData) -> Result<Value, HubError> {
 }
 
 impl RoomMessages {
-    async fn ensure_joined(&self, room_id: &RoomId) -> Result<(), HubError> {
+    pub(super) async fn ensure_joined(&self, room_id: &RoomId) -> Result<(), HubError> {
         let rooms = &self.session().rooms;
         match rooms
             .membership(room_id.to_owned())
@@ -382,7 +382,7 @@ impl RoomMessages {
         }
     }
 
-    async fn placement(
+    pub(super) async fn placement(
         &self,
         target: &SendTarget,
         reply_to: Option<&EventId>,
@@ -491,6 +491,13 @@ impl RoomMessages {
     ) -> Result<(), HubError> {
         let mut content = sticker_content(image)?;
         self.ensure_joined(&target.room_id).await?;
+        if image.mime_type.is_none() {
+            let url = OwnedMxcUri::from(image.url.clone());
+            let mime_type = self.session().media.cached_image_mime_type(url).await;
+            if let Some(mime_type) = mime_type {
+                content["info"]["mimetype"] = mime_type.into();
+            }
+        }
         match (reply_to, &target.thread_root) {
             (Some(reply_to), Some(root)) => {
                 content["m.relates_to"] = json!({
