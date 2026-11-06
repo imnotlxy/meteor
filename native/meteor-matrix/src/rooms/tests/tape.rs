@@ -1,7 +1,7 @@
 //! The room list off a recording of a real server.
 
 use super::{Fixture, ROOM, TestResult, joined_room, received_at, room_id, text, update};
-use crate::rooms::{ApplyContext, apply_batch};
+use crate::rooms::{AcceptedWrites, ApplyContext, apply_batch};
 use meteor_store::SyncConnection;
 use meteor_sync::tape::{ReplayStep, Tape};
 use ruma::{event_id, owned_user_id};
@@ -283,6 +283,7 @@ async fn a_failed_transaction_takes_the_rooms_back_with_the_position() -> TestRe
                 rules: &rules,
                 received_at: received_at(),
                 pack_revisions: &Default::default(),
+                accepted: &AcceptedWrites::default(),
             };
             apply_batch(tx, &batch, &context)?;
             tx.set_sync_pos(SyncConnection::Rooms, &batch.pos)?;

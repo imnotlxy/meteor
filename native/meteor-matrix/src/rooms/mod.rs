@@ -10,46 +10,67 @@
 //! costs the reader nothing, and only rows that read differently get a new
 //! revision.
 
+mod accepted;
 mod account;
 mod apply;
 mod backfill;
 mod created;
 mod event_log;
+mod knocks;
 mod left_elsewhere;
 mod list;
 mod marks;
+mod members;
+mod membership;
 mod name;
+mod own_state;
 mod packs;
 mod preview;
 mod push;
+mod reads;
+mod route;
 mod row;
 mod rules;
+mod settings;
+mod spaces;
 mod state;
+mod tags;
 mod unread;
 mod upgrades;
 
 #[cfg(test)]
 mod tests;
 
+pub use accepted::AcceptedWrites;
 pub use apply::{AllMembers, ApplyContext, ApplyOutcome, MembersAsked, apply_batch};
 pub use backfill::{
     BackfillError, HistoryPage, HistoryUnavailable, RoomHistory, backfill_previews,
 };
 pub use created::{CreatedRoom, DirectChat};
 pub(crate) use event_log::effective_raw;
+pub use knocks::{PendingKnock, RoomKnocks};
 pub use left_elsewhere::{
     CheckOutcome, INVITE_CHECK_LIST, InvitePage, InvitesUnknown, JoinedRoomsUnknown,
     LeftElsewhereChecks, RoomCountWatch, ServerRooms, invite_check_body, mark_rooms_left_elsewhere,
 };
 pub use marks::{MarkRequests, MarkWrite, UnreadMarkWrites, mark_requests, unstable_mark_is_set};
+pub use members::RoomRoster;
+pub use own_state::StateAsked;
 pub use packs::{PackRevisions, ROOM_EMOTES};
 pub(crate) use push::user_defined_mode;
+pub use reads::{ReadPosition, StoredMark};
 #[cfg(test)]
 pub(crate) use row::new_room;
+pub use row::{MARKED_UNREAD, UNSTABLE_MARKED_UNREAD};
 pub use rules::{DraftWording, RoomRules};
+pub use settings::{RoomAddresses, RoomDetails, RoomSecurity, SuccessorRoom};
+pub(crate) use settings::{is_known_encrypted, stored_encryption};
+pub use spaces::{KnownRoom, LeavableRoom};
 pub(crate) use state::power_levels;
+pub use tags::{FAVOURITE_TAG, LOW_PRIORITY_TAG, TaggedRoom, Tags, USER_TAG_PREFIX};
 pub use unread::{UnreadState, unread_mentions};
 
+use accepted::AcceptedWrite;
 use account::AccountView;
 use meteor_dto::AccountUnreadData;
 use meteor_store::{ReadTx, ReplayableTx, Store, StoreError, SyncConnection};
@@ -65,7 +86,10 @@ use ruma::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use tokio::sync::broadcast;
 
@@ -118,6 +142,10 @@ pub struct RoomsModel {
     pack_revisions: Arc<PackRevisions>,
     rows: Mutex<Rows>,
     changes: broadcast::Sender<RoomListChange>,
+    /// Counts the times the server's members moved past what the store has,
+    /// so that an answer asked for before one can't pass for complete.
+    members_outdated: Arc<AtomicU64>,
+    accepted: Arc<AcceptedWrites>,
     /// Holds a publish back between its read and taking the result in.
     #[cfg(test)]
     read_pause: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -136,6 +164,8 @@ impl RoomsModel {
             rules,
             pack_revisions: Arc::default(),
             rows: Mutex::default(),
+            members_outdated: Arc::default(),
+            accepted: Arc::default(),
             changes,
             #[cfg(test)]
             read_pause: Mutex::default(),
@@ -171,6 +201,7 @@ impl RoomsModel {
         let user_id = self.user_id.clone();
         let rules = self.rules.clone();
         let pack_revisions = self.pack_revisions.clone();
+        let accepted = self.accepted.clone();
         let outcome = self
             .store
             .write_replayable(move |tx| {
@@ -179,6 +210,7 @@ impl RoomsModel {
                     rules: rules.as_ref(),
                     received_at,
                     pack_revisions: &pack_revisions,
+                    accepted: &accepted,
                 };
                 let outcome = apply_batch(tx, &batch, &context)?;
                 tx.set_sync_pos(SyncConnection::Rooms, &batch.pos)?;
@@ -213,8 +245,25 @@ impl RoomsModel {
     /// To be taken before a `/members` request goes out, for its answer.
     pub async fn members_asked(&self, room_id: &RoomId) -> Result<MembersAsked, StoreError> {
         let room_id = room_id.to_owned();
+        let generation = self.members_outdated.load(Ordering::SeqCst);
         self.store
-            .read(move |tx| apply::members_asked(tx, &room_id))
+            .read(move |tx| apply::members_asked(tx, &room_id, generation))
+            .await
+    }
+
+    /// The server took a change of the room's members that sync has yet to
+    /// bring: the list stays outdated until it is fetched again.
+    pub async fn mark_members_outdated(&self, room_id: &RoomId) -> Result<(), StoreError> {
+        self.members_outdated.fetch_add(1, Ordering::SeqCst);
+        let room_id = room_id.to_owned();
+        self.store
+            .write_replayable(move |tx| {
+                if let Some(mut room) = tx.room(&room_id)? {
+                    room.members_complete = false;
+                    tx.put_room(&room)?;
+                }
+                Ok(())
+            })
             .await
     }
 
@@ -227,9 +276,13 @@ impl RoomsModel {
         chunk: Vec<Raw<RoomMemberEvent>>,
     ) -> Result<AllMembers, StoreError> {
         let stored_room = room_id.to_owned();
+        let outdated = self.members_outdated.clone();
         let members = self
             .store
-            .write_replayable(move |tx| apply::store_all_members(tx, &stored_room, &asked, &chunk))
+            .write_replayable(move |tx| {
+                let still_current = outdated.load(Ordering::SeqCst) == asked.generation();
+                apply::store_all_members(tx, &stored_room, &asked, &chunk, still_current)
+            })
             .await?;
         self.refresh(BTreeSet::from([room_id.to_owned()])).await?;
         Ok(members)
@@ -278,9 +331,14 @@ impl RoomsModel {
         self.set_local_read_echo(room_id, Some(event_id)).await
     }
 
-    /// The receipt did not reach the server after all.
-    pub async fn drop_local_read(&self, room_id: &RoomId) -> Result<(), StoreError> {
-        self.set_local_read_echo(room_id, None).await
+    /// The receipt did not reach the server after all: what counted before it
+    /// counts again.
+    pub async fn restore_local_read(
+        &self,
+        room_id: &RoomId,
+        echo: Option<OwnedEventId>,
+    ) -> Result<(), StoreError> {
+        self.set_local_read_echo(room_id, echo).await
     }
 
     /// The server took a write of the room's account data: it shows now,
@@ -291,11 +349,23 @@ impl RoomsModel {
         event_type: RoomAccountDataEventType,
         raw: Raw<AnyRoomAccountDataEvent>,
     ) -> Result<(), StoreError> {
+        self.accept_write(room_id, AcceptedWrite::Event { event_type, raw })
+            .await
+    }
+
+    async fn accept_write(&self, room_id: &RoomId, write: AcceptedWrite) -> Result<(), StoreError> {
+        self.accepted.note(room_id, write.clone());
         let write_room = room_id.to_owned();
         self.write_and_publish(room_id.to_owned(), move |tx| {
-            tx.put_room_account_data(&write_room, &event_type, &raw)
+            write.store(tx, &write_room).map(|_| ())
         })
         .await
+    }
+
+    /// To be called before each request of the rooms connection, which is the
+    /// first that is sure to know every write accepted so far.
+    pub fn sync_request_leaves(&self) {
+        self.accepted.forget_all();
     }
 
     /// The membership the row holds, for those who check before asking.

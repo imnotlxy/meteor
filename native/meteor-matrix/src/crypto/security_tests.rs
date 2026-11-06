@@ -23,6 +23,7 @@ use meteor_dto::{
 };
 use meteor_net::testing::Route;
 use meteor_store::MemberRow;
+use meteor_store::RoomEncryption;
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, RoomId, device_id,
     events::{
@@ -94,7 +95,11 @@ impl Account {
     /// What sync left behind about the room of the tests.
     async fn stored_room(&self, encrypted: bool) {
         let mut row = new_room(room().to_owned());
-        row.encrypted = encrypted;
+        row.encryption = if encrypted {
+            RoomEncryption::Encrypted
+        } else {
+            RoomEncryption::NotEncrypted
+        };
         let stored = self
             .device
             .state

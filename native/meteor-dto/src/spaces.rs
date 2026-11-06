@@ -59,7 +59,7 @@ pub enum SpaceJoinActionData {
 }
 
 /// Snapshot of an opened space room list, pushed on every change.
-#[derive(Serialize, Debug, Clone)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceRoomListData {
     pub space_id: String,

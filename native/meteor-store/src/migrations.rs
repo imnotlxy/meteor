@@ -13,10 +13,16 @@ use rusqlite::{Connection, TransactionBehavior};
 
 pub(crate) type Migration = fn(&Connection) -> Result<(), StoreError>;
 
-pub(crate) const MIGRATIONS: &[Migration] = &[|connection| {
-    connection.execute_batch(include_str!("schema/v1.sql"))?;
-    Ok(())
-}];
+pub(crate) const MIGRATIONS: &[Migration] = &[
+    |connection| {
+        connection.execute_batch(include_str!("schema/v1.sql"))?;
+        Ok(())
+    },
+    |connection| {
+        connection.execute_batch(include_str!("schema/v2.sql"))?;
+        Ok(())
+    },
+];
 
 pub(crate) fn current_version() -> u32 {
     version_of(MIGRATIONS)
@@ -99,6 +105,28 @@ mod tests {
         let author: String =
             connection.query_row("SELECT author FROM notes", [], |row| row.get(0))?;
         assert_eq!(author, "nobody");
+        Ok(())
+    }
+
+    #[test]
+    fn a_room_that_only_read_as_unencrypted_is_not_known_after_v2() -> TestResult {
+        let mut connection = Connection::open_in_memory()?;
+        migrate(&mut connection, &MIGRATIONS[..1])?;
+        let insert = "INSERT INTO rooms(room_id, membership, encrypted, is_direct, is_space,
+                members_complete, joined_count, invited_count, notification_count,
+                highlight_count, unread_messages, marked_unread, sync_generation, preview_status)
+             VALUES (?1, 'join', ?2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)";
+        connection.execute(insert, ("!plain:localhost", 0))?;
+        connection.execute(insert, ("!secret:localhost", 1))?;
+
+        migrate(&mut connection, MIGRATIONS)?;
+
+        let encryption = |room: &str| -> Result<i64, StoreError> {
+            let select = "SELECT encryption FROM rooms WHERE room_id = ?1";
+            Ok(connection.query_row(select, [room], |row| row.get(0))?)
+        };
+        assert_eq!(encryption("!plain:localhost")?, 2);
+        assert_eq!(encryption("!secret:localhost")?, 1);
         Ok(())
     }
 

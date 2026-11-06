@@ -6,9 +6,9 @@ use super::{
     rooms::{ROOMS_NEEDING_BACKFILL_SQL, ROOMS_UPGRADED_FROM_SQL, ROOMS_UPGRADED_TO_SQL},
 };
 use crate::{
-    ChunkEventPosition, ChunkRow, DraftKind, DraftRow, HeroRow, MemberRow, MetaKey, PreviewStatus,
-    ReceiptRow, RoomRow, SendDependencyKind, SendKind, SendRow, SendStage, StateRow, Store,
-    StoreError, StoredEvent, StrippedStateRow, SyncConnection,
+    ChunkEventPosition, ChunkRow, DraftKind, DraftRow, HeroRow, MemberRow, MetaKey, PendingReadRow,
+    PreviewStatus, ReceiptRow, RoomEncryption, RoomRow, SendDependencyKind, SendKind, SendRow,
+    SendStage, StateRow, Store, StoreError, StoredEvent, StrippedStateRow, SyncConnection,
 };
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedRoomId, OwnedTransactionId, RoomId, TransactionId, UInt,
@@ -59,7 +59,7 @@ fn room(room_id: OwnedRoomId) -> RoomRow {
         membership: MembershipState::Join,
         name: Some("Name".to_owned()),
         avatar: Some(mxc_uri!("mxc://server/avatar").to_owned()),
-        encrypted: true,
+        encryption: RoomEncryption::Encrypted,
         is_direct: true,
         is_space: false,
         bump_stamp: Some(7),
@@ -1187,6 +1187,61 @@ async fn a_stage_this_build_does_not_know_is_a_decode_failure() -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_pending_read_comes_back_as_written_and_leaves_with_its_room() -> TestResult {
+    let fixture = fixture().await?;
+    let mine = owned_room_id!("!a:localhost");
+    let other = owned_room_id!("!b:localhost");
+    let read = PendingReadRow {
+        room_id: mine.clone(),
+        event_id: Some(owned_event_id!("$read")),
+        receipt_type: "m.read.private".to_owned(),
+        clears_mark: true,
+        echo_before: Some(owned_event_id!("$before")),
+    };
+    let only_the_mark = PendingReadRow {
+        room_id: other.clone(),
+        event_id: None,
+        receipt_type: "m.read".to_owned(),
+        clears_mark: true,
+        echo_before: None,
+    };
+
+    let (row, kept, mark) = (room(mine.clone()), read.clone(), only_the_mark.clone());
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            tx.put_room(&row)?;
+            tx.put_pending_read(&kept)?;
+            tx.put_pending_read(&mark)
+        })
+        .await?;
+
+    let wanted = mine.clone();
+    let found = fixture
+        .store
+        .read(move |tx| tx.pending_read(&wanted))
+        .await?;
+    assert_eq!(found, Some(read.clone()));
+    let all = fixture.store.read(|tx| tx.pending_reads()).await?;
+    assert_eq!(all, vec![read, only_the_mark.clone()]);
+
+    fixture
+        .store
+        .write_durable(move |tx| tx.remove_room(&mine))
+        .await?;
+    let all = fixture.store.read(|tx| tx.pending_reads()).await?;
+    assert_eq!(all, vec![only_the_mark]);
+
+    fixture
+        .store
+        .write_replayable(move |tx| tx.remove_pending_read(&other))
+        .await?;
+    let all = fixture.store.read(|tx| tx.pending_reads()).await?;
+    assert_eq!(all, vec![]);
+    Ok(())
+}
+
 #[test]
 fn stored_enums_keep_their_numbers() {
     assert_eq!(
@@ -1224,6 +1279,14 @@ fn stored_enums_keep_their_numbers() {
             PreviewStatus::Unset as i64,
             PreviewStatus::Known as i64,
             PreviewStatus::NeedsBackfill as i64,
+        ],
+        [0, 1, 2]
+    );
+    assert_eq!(
+        [
+            RoomEncryption::NotEncrypted as i64,
+            RoomEncryption::Encrypted as i64,
+            RoomEncryption::Unknown as i64,
         ],
         [0, 1, 2]
     );

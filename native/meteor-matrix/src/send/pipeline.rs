@@ -8,13 +8,14 @@ use super::{
 };
 use crate::{
     crypto::CryptoError,
-    runtime::{MembersError, Session, reload_members},
+    rooms::{is_known_encrypted, stored_encryption},
+    runtime::{MembersError, Session, reload_members, settle_room_encryption},
 };
 use futures_util::future::BoxFuture;
 use matrix_sdk_crypto::{CollectStrategy, EncryptionSettings};
 use meteor_faults::crash_point;
 use meteor_net::{NetError, SendOptions, SessionValidity};
-use meteor_store::{ReadTx, SendKind, SendRow, StoreError};
+use meteor_store::{ReadTx, RoomEncryption, SendKind, SendRow, StoreError};
 use ruma::{
     OwnedEventId, OwnedUserId, RoomId, TransactionId,
     api::{
@@ -195,6 +196,8 @@ impl EncryptedRoom {
 enum RoomForSending {
     NotJoined,
     Clear,
+    /// A room can only go out in the clear once it is proven to be unencrypted.
+    EncryptionUnknown,
     /// A list that misses somebody leaves them out of the key, for good.
     MembersUnknown,
     Encrypted(EncryptedRoom),
@@ -216,8 +219,10 @@ fn room_for_sending(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<RoomForSending,
     if room.membership != MembershipState::Join {
         return Ok(RoomForSending::NotJoined);
     }
-    if !room.encrypted {
-        return Ok(RoomForSending::Clear);
+    match stored_encryption(tx, &room)? {
+        RoomEncryption::NotEncrypted => return Ok(RoomForSending::Clear),
+        RoomEncryption::Unknown => return Ok(RoomForSending::EncryptionUnknown),
+        RoomEncryption::Encrypted => {}
     }
     if !room.members_complete {
         return Ok(RoomForSending::MembersUnknown);
@@ -337,6 +342,10 @@ impl RoomMessages {
                     };
                     return Ok(Some(room.recipients(encryption, visibility)));
                 }
+                RoomForSending::EncryptionUnknown => {
+                    settle_room_encryption(&self.session, room_id, SendOptions::until_cancelled())
+                        .await?;
+                }
                 RoomForSending::MembersUnknown => {
                     reload_members(&self.session, room_id, SendOptions::until_cancelled()).await?;
                 }
@@ -433,12 +442,12 @@ impl RoomMessages {
     /// file wait, as they would go out in the clear.
     async fn known_to_be_encrypted(&self, room_id: &RoomId) -> Result<bool, Stopped> {
         let read_room = room_id.to_owned();
-        let room = self
+        let known = self
             .session
             .store
-            .read(move |tx| tx.room(&read_room))
+            .read(move |tx| is_known_encrypted(tx, &read_room))
             .await?;
-        Ok(room.is_some_and(|room| room.encrypted))
+        Ok(known)
     }
 
     /// Tries to get `row` to the server. Sending it again is safe from

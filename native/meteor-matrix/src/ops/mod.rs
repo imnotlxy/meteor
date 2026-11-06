@@ -10,7 +10,19 @@ mod account_packs;
 mod account_presence;
 mod account_profile;
 mod account_push;
+mod direct;
+mod locks;
 mod rooms_create;
+mod rooms_discovery;
+mod rooms_knocks;
+mod rooms_members;
+mod rooms_membership;
+mod rooms_power;
+mod rooms_reads;
+mod rooms_settings;
+mod rooms_spaces;
+mod rooms_tags;
+mod support;
 
 pub(crate) use account_changes::publish_account_changes;
 pub use account_data::AccountOps;
@@ -28,7 +40,46 @@ pub use account_profile::{
     change_password, deactivate_account, update_account_profile,
 };
 pub use account_push::{NewPusher, delete_pusher, set_pusher, set_room_notification_mode};
-pub use rooms_create::{DirectChatLocks, NewRoom, create_direct_chat, create_room};
+pub use direct::{DirectChatLocks, set_room_direct};
+pub use locks::KeyedLocks;
+pub use rooms_create::{NewRoom, create_direct_chat, create_room};
+pub use rooms_discovery::{
+    discover_rooms, join_discovered_room, knock_discovered_room, lookup_direct_chat_user,
+    lookup_room_address, own_membership, retract_knock, room_permalink, search_direct_chat_users,
+};
+pub(crate) use rooms_knocks::publish_knock_requests;
+pub use rooms_knocks::{
+    WatchedKnocks, accept_knock_request, decline_knock_request, mark_knock_requests_seen,
+    room_knock_requests,
+};
+pub use rooms_members::{
+    ban_room_member, kick_room_member, room_member_profiles, room_members, unban_room_member,
+};
+pub use rooms_membership::{
+    accept_room_invite, invite_user_to_room, leave_room, reject_room_invite, report_room,
+};
+pub use rooms_power::{
+    room_power_level_settings, set_room_member_power_level, set_room_power_level_threshold,
+};
+pub use rooms_reads::{
+    ReadReceipts, mark_room_as_read, retry_read_receipts, set_room_marked_unread,
+};
+pub use rooms_settings::{
+    RoomVersions, add_room_alias, enable_room_encryption, join_successor_room, remove_room_alias,
+    remove_room_avatar, room_details, room_security_settings, send_typing_notice,
+    set_my_room_nickname, set_room_avatar, set_room_canonical_alias, set_room_directory_visibility,
+    set_room_history_visibility, set_room_join_rule, set_room_name, set_room_topic, upgrade_room,
+};
+pub use rooms_spaces::{
+    NewSpace, SpaceLists, add_rooms_to_space, close_space_room_list, create_space, join_space_room,
+    leave_space, leave_space_preview, open_space_room_list, paginate_space_room_list,
+    reload_space_room_list, space_list,
+};
+pub(crate) use rooms_spaces::{publish_space_list, publish_space_room_lists};
+pub use rooms_tags::{
+    FolderEdits, FolderSave, delete_room_folder, interrupted_room_folder_save, save_room_folder,
+    set_room_favourite_orders, set_room_folders, set_room_pinned,
+};
 
 #[cfg(test)]
 mod account_testing;

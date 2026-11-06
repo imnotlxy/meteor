@@ -384,3 +384,24 @@ fn someone_coming_and_going_within_a_response_counts() {
         vec![(bob, MembershipState::Join)]
     ));
 }
+
+#[tokio::test]
+async fn members_asked_for_before_a_change_do_not_pass_for_complete() {
+    let (_app, session) = room_with_a_key("members-outdated-in-flight").await;
+    let room = room_id!("!room:localhost");
+    let asked = session.rooms.members_asked(room).await;
+    let Ok(asked) = asked else {
+        panic!("{asked:?}");
+    };
+
+    let marked = session.rooms.mark_members_outdated(room).await;
+    assert!(marked.is_ok(), "{marked:?}");
+    let stored = session
+        .rooms
+        .store_all_members(room, asked, Vec::new())
+        .await;
+    assert!(stored.is_ok(), "{stored:?}");
+
+    let row = session.store.read(move |tx| tx.room(room)).await;
+    assert!(matches!(row, Ok(Some(row)) if !row.members_complete));
+}

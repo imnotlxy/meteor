@@ -27,6 +27,7 @@ from normalize import (
     keyed_by,
     normalize_timeline,
     normalize_verification,
+    rank_timestamps,
     rewrite_ids,
     strip_run_specifics,
 )
@@ -52,11 +53,17 @@ KEY_BACKUP = "keyBackup"
 BACKUP_RESTORE = "backupRestore"
 IDENTITY_CHANGE = "identityChange"
 IDENTITY_RESET = "identityReset"
+ORGANIZING = "favouritesAndFolders"
+SPACES = "spaces"
+KNOCKING = "knocking"
 # In the order they run. The last two change identities for good.
 REQUIRED_SURFACES = (
     CONVERSATION,
     DRAFTS,
     MEMBERS,
+    ORGANIZING,
+    SPACES,
+    KNOCKING,
     SHIELDS,
     SAS,
     MEDIA,
@@ -81,11 +88,15 @@ BUILDS_ON = {
     PUSH_RULES: (NOTIFICATIONS,),
     BACKUP_RESTORE: (CONVERSATION, KEY_BACKUP),
     IDENTITY_CHANGE: (SAS,),
+    ORGANIZING: (MEMBERS,),
+    SPACES: (MEMBERS,),
 }
 
 SECRET_ROOM = "e2ee"
 OWN_ROOM = "own"
 KEYWORD = "comet"
+OWN_SPACE = "ownSpace"
+DOOR_ROOM = "door"
 IMAGE_SIDE = 2
 MODERATOR_LEVEL = 50
 ATTACHMENT_SIZE = 300_000
@@ -852,6 +863,180 @@ class Surfaces:
         plain = self.row_after_peer_says(room, "Nothing to see")
         keyword = self.row_after_peer_says(room, f"Look, a {KEYWORD}")
         return keyword_counts(before, plain, keyword)
+    def summary_once(self, room: str, reached: Callable[[dict], Any], what: str) -> dict:
+        """The tested client's summary of `room`, as soon as `reached` accepts it."""
+
+        def summary() -> dict | None:
+            found = next((entry for entry in rooms_of(self.tested) if entry["id"] == room), None)
+            return found if found and reached(found) else None
+
+        found = self.exported(self.tested.until(summary, what))
+        rank_timestamps(found, self.run.labels)
+        return found
+
+    def organizing(self) -> dict:
+        """Everything the user sorts the room list with, each change seen through
+        the room list: that is where sync and the tested command have to meet."""
+        room = self.run.room_ids[OWN_ROOM]
+        tested = self.tested
+        steps = {}
+
+        tested.command("set_room_pinned", {"roomId": room, "isPinned": True})
+        steps["pinned"] = self.summary_once(room, lambda r: r["isPinned"], "waiting for the pin")
+
+        orders = [{"roomId": room, "order": 0.25}]
+        tested.command("set_room_favourite_orders", {"orders": orders})
+        steps["ordered"] = self.summary_once(
+            room, lambda r: r["favouriteOrder"] == 0.25, "waiting for the order"
+        )
+
+        tested.command(
+            "save_room_folder",
+            {"previousName": None, "name": "Work", "addedRoomIds": [room], "removedRoomIds": []},
+        )
+        self.summary_once(room, lambda r: r["folders"] == ["Work"], "waiting for the folder")
+        tested.command(
+            "save_room_folder",
+            {"previousName": "Work", "name": "Job", "addedRoomIds": [], "removedRoomIds": []},
+        )
+        steps["renamed"] = self.summary_once(
+            room, lambda r: r["folders"] == ["Job"], "waiting for the renamed folder"
+        )
+
+        tested.command("set_room_folders", {"roomId": room, "added": ["Side"], "removed": []})
+        self.summary_once(room, lambda r: len(r["folders"]) == 2, "waiting for the second folder")
+        tested.command("delete_room_folder", {"name": "Job"})
+        steps["deleted"] = self.summary_once(
+            room, lambda r: r["folders"] == ["Side"], "waiting for the folder to go"
+        )
+
+        tested.command("set_room_marked_unread", {"roomId": room, "unread": True})
+        steps["marked"] = self.summary_once(
+            room, lambda r: r["isMarkedUnread"], "waiting for the mark"
+        )
+        tested.command("set_room_marked_unread", {"roomId": room, "unread": False})
+        self.summary_once(room, lambda r: not r["isMarkedUnread"], "waiting for the mark to go")
+
+        tested.command("set_room_pinned", {"roomId": room, "isPinned": False})
+        steps["unpinned"] = self.summary_once(
+            room, lambda r: not r["isPinned"], "waiting for the pin to go"
+        )
+        return steps
+
+    def spaces(self) -> dict:
+        run, tested = self.run, self.tested
+        room = run.room_ids[OWN_ROOM]
+        space = tested.command(
+            "create_space", {"name": "Own space", "topic": "Of this run", "isPublic": False}
+        )
+        space = space if isinstance(space, str) else space["roomId"]
+        run.room_ids[OWN_SPACE] = space
+        run.labels.name(space, f"room:{OWN_SPACE}")
+        added = tested.command("add_rooms_to_space", {"spaceId": space, "roomIds": [room]})
+
+        def top_level() -> list[dict] | None:
+            listed = tested.command("space_list")
+            own = next((entry for entry in listed if entry["roomId"] == space), None)
+            return listed if own and own["childrenCount"] == 1 else None
+
+        spaces = tested.until(top_level, "waiting for the space to show its room")
+        tested.command("open_space_room_list", {"spaceId": space})
+
+        def is_listed(event: dict) -> bool:
+            data = event.get("data") or {}
+            return (
+                event.get("event") == "space_room_list"
+                and data.get("spaceId") == space
+                and not data.get("isLoading")
+            )
+
+        rooms = tested.wait_event(is_listed)["data"]
+        preview = tested.command("leave_space_preview", {"spaceId": space})
+        tested.command("close_space_room_list", {"spaceId": space})
+        return {
+            "added": self.exported(added),
+            "topLevel": keyed_by(
+                [entry for entry in self.exported(spaces) if entry["name"] == "Own space"],
+                lambda entry: entry["roomId"],
+            ),
+            "rooms": self.exported(rooms),
+            "leaving": self.exported(preview),
+        }
+
+    def follow_requests(self, room: str) -> None:
+        """The old stack reports requests to join only for a room with an open
+        timeline; the new one needs none, and has no timelines before T14."""
+        try:
+            self.tested.command("timeline_open", {"roomId": room})
+        except CommandFailed as failure:
+            if failure.code != NOT_PORTED:
+                raise
+
+    def knocking(self) -> dict:
+        """The peer asks to join a room of the tested client, which sees it, marks
+        it seen and lets the peer in."""
+        run, tested, peer = self.run, self.tested, self.peer
+        created = tested.command(
+            "create_room",
+            {
+                "name": "Door",
+                "inviteUserIds": [],
+                "joinRule": "invite",
+                "publishInDirectory": False,
+                "isEncrypted": False,
+            },
+        )
+        room = created if isinstance(created, str) else created["roomId"]
+        run.room_ids[DOOR_ROOM] = room
+        run.labels.name(room, f"room:{DOOR_ROOM}")
+
+        def may_change_rule() -> bool:
+            settings = tested.command("room_security_settings", {"roomId": room})
+            return settings["permissions"]["canChangeJoinRule"]
+
+        tested.until(may_change_rule, "waiting for the room's power levels")
+        tested.command("set_room_join_rule", {"roomId": room, "joinRule": "knock"})
+        self.follow_requests(room)
+        peer_id = run.users[PEER].user_id
+        knocked = peer.command(
+            "knock_discovered_room",
+            {"roomIdOrAlias": room, "reason": "Let me in", "joinAction": "knock"},
+        )
+
+        def requests(seen: bool) -> dict | None:
+            found = tested.command("knock_requests", {"roomId": room})
+            shown = found["requests"]
+            return found if shown and all(r["isSeen"] == seen for r in shown) else None
+
+        asked = tested.until(lambda: requests(False), "waiting for the request to join")
+        tested.command("mark_knock_requests_seen", {"roomId": room, "userIds": [peer_id]})
+        seen = tested.until(lambda: requests(True), "waiting for the request to be seen")
+        settings = tested.command("room_security_settings", {"roomId": room})
+        tested.command("accept_knock_request", {"roomId": room, "userId": peer_id})
+        join_when_invited(peer, room, "the peer who asked")
+
+        def answered() -> dict | None:
+            found = tested.command("knock_requests", {"roomId": room})
+            return found if not found["requests"] else None
+
+        after = tested.until(answered, "waiting for the request to be answered")
+
+        def peer_joined() -> bool:
+            listed = tested.command("room_members", {"roomId": room})["members"]
+            return any(m["userId"] == peer_id and m["membership"] == "joined" for m in listed)
+
+        tested.until(peer_joined, "waiting for the peer to be a member")
+        requests_seen = [self.exported(asked), self.exported(seen)]
+        rank_timestamps(requests_seen, run.labels)
+        return {
+            "knocked": self.exported(knocked),
+            "asked": requests_seen[0],
+            "seen": requests_seen[1],
+            "security": self.exported(settings),
+            "answered": self.exported(after),
+            "peerMembership": self.exported(peer.command("own_membership", {"roomId": room})),
+            "members": self.members_of(room),
+        }
 
 
 def start_peer(run: "Run", options: Any) -> Client:
@@ -875,6 +1060,9 @@ STEPS: dict[str, Callable[[Surfaces], dict]] = {
     MEDIA: Surfaces.media,
     ATTACHMENTS: Surfaces.attachments,
     OFFLINE: Surfaces.offline,
+    ORGANIZING: Surfaces.organizing,
+    SPACES: Surfaces.spaces,
+    KNOCKING: Surfaces.knocking,
     NOTIFICATIONS: Surfaces.notifications,
     PUSH_RULES: Surfaces.push_rules,
     KEY_BACKUP: Surfaces.key_backup,

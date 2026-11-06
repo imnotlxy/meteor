@@ -5,7 +5,10 @@ use super::supervision::SyncControl;
 use crate::accounts::Account;
 use crate::crypto::{CryptoDriver, CryptoError, Holder, Security};
 use crate::media::Media;
-use crate::ops::{AccountOps, DirectChatLocks};
+use crate::ops::{
+    AccountOps, DirectChatLocks, FolderEdits, KeyedLocks, ReadReceipts, RoomVersions, SpaceLists,
+    WatchedKnocks,
+};
 use crate::rooms::{RoomRules, RoomsModel};
 use crate::send::{MachineMessages, RoomGates, SendQueue, draft_wording};
 use matrix_sdk_crypto::store::CryptoStoreError;
@@ -29,6 +32,12 @@ pub struct Session {
     pub send: Arc<SendQueue>,
     pub media: Media,
     pub account: AccountOps,
+    pub power_level_writes: KeyedLocks<OwnedRoomId>,
+    pub knocks: WatchedKnocks,
+    pub spaces: SpaceLists,
+    pub reads: ReadReceipts,
+    pub folders: FolderEdits,
+    pub room_versions: RoomVersions,
 }
 
 impl Session {
@@ -97,6 +106,12 @@ impl Session {
             send: Arc::new(send),
             media,
             account: AccountOps::default(),
+            power_level_writes: KeyedLocks::default(),
+            knocks: WatchedKnocks::default(),
+            spaces: SpaceLists::default(),
+            reads: ReadReceipts::default(),
+            room_versions: RoomVersions::default(),
+            folders: FolderEdits::default(),
         })
     }
 

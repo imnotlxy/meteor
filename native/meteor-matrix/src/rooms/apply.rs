@@ -3,18 +3,20 @@
 //! either all of a response or none of it.
 
 use super::{
+    accepted::AcceptedWrites,
     account::AccountView,
     event_log::{self, redaction_target},
     packs::{PackRevisions, apply_timeline_packs},
     row::{RowWork, new_room, refresh_rooms},
     rules::RoomRules,
+    settings::stored_encryption,
     state::{self, is_stripped},
     unread::is_main_timeline_receipt,
 };
 use crate::crypto::changes_key_recipients;
 use meteor_store::{
-    HeroRow, MemberRow, ReadTx, ReceiptRow, ReplayableTx, RoomRow as StoredRoom, StateRow,
-    StoreError, StrippedStateRow,
+    HeroRow, MemberRow, ReadTx, ReceiptRow, ReplayableTx, RoomEncryption, RoomRow as StoredRoom,
+    StateRow, StoreError, StrippedStateRow,
 };
 use meteor_sync::{RoomBatch, StateCoverage, SyncBatch};
 use ruma::{
@@ -58,6 +60,7 @@ pub struct ApplyContext<'a> {
     /// When the response came in, the time of an invite without any of its own.
     pub received_at: MilliSecondsSinceUnixEpoch,
     pub pack_revisions: &'a PackRevisions,
+    pub accepted: &'a AcceptedWrites,
 }
 
 #[derive(Deserialize)]
@@ -89,6 +92,9 @@ pub fn apply_batch(
     let mut work = BTreeMap::new();
     for (room_id, room_batch) in &batch.rooms {
         let room_work = apply_room(tx, room_id, room_batch, context, &mut outcome)?;
+        if context.accepted.restore(tx, room_id)? {
+            outcome.membership_changes.remove(room_id);
+        }
         work.insert(room_id.clone(), room_work);
     }
     if account_changed {
@@ -357,7 +363,7 @@ fn apply_invite(
                     room.membership = MembershipState::Knock;
                 }
             }
-            StateEventType::RoomEncryption => room.encrypted = true,
+            StateEventType::RoomEncryption => room.encryption = RoomEncryption::Encrypted,
             StateEventType::RoomAvatar => {
                 let content = raw.get_field::<RoomAvatarEventContent>("content");
                 room.avatar = content.ok().flatten().and_then(|content| content.url);
@@ -400,9 +406,20 @@ fn reaches_push_rules(event_type: &StateEventType) -> bool {
 pub struct MembersAsked {
     member_events: BTreeMap<String, OwnedEventId>,
     last_chunk: Option<i64>,
+    generation: u64,
 }
 
-pub(super) fn members_asked(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<MembersAsked, StoreError> {
+impl MembersAsked {
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
+}
+
+pub(super) fn members_asked(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    generation: u64,
+) -> Result<MembersAsked, StoreError> {
     let rows = tx.state_events_of_type(room_id, &StateEventType::RoomMember)?;
     Ok(MembersAsked {
         member_events: rows
@@ -410,6 +427,7 @@ pub(super) fn members_asked(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<Members
             .map(|row| (row.state_key, row.event_id))
             .collect(),
         last_chunk: tx.last_chunk_id(room_id)?,
+        generation,
     })
 }
 
@@ -435,6 +453,7 @@ pub(super) fn store_all_members(
     room_id: &RoomId,
     asked: &MembersAsked,
     chunk: &[Raw<RoomMemberEvent>],
+    still_current: bool,
 ) -> Result<AllMembers, StoreError> {
     let Some(mut room) = tx.room(room_id)? else {
         return Ok(AllMembers::default());
@@ -485,10 +504,10 @@ pub(super) fn store_all_members(
         })?;
     }
     // A gap since means members who changed unseen by both.
-    room.members_complete |= tx.last_chunk_id(room_id)? == asked.last_chunk;
+    room.members_complete |= still_current && tx.last_chunk_id(room_id)? == asked.last_chunk;
     tx.put_room(&room)?;
     Ok(AllMembers {
-        encrypted: room.encrypted,
+        encrypted: stored_encryption(tx, &room)? == RoomEncryption::Encrypted,
         active,
         recipients_changed,
     })
@@ -503,9 +522,12 @@ fn apply_required_state(
     outcome: &mut ApplyOutcome,
 ) -> Result<StateChange, StoreError> {
     let room_id = room.room_id.clone();
-    let was_encrypted = room.encrypted;
+    let was_encrypted = room.is_encrypted();
     if is_stripped(&room.membership) {
         tx.clear_stripped_state(&room_id)?;
+    }
+    if room.membership != MembershipState::Join && room.encryption == RoomEncryption::NotEncrypted {
+        room.encryption = RoomEncryption::Unknown;
     }
     room.membership = MembershipState::Join;
 
@@ -537,7 +559,7 @@ fn apply_required_state(
         })?;
         match head.event_type {
             StateEventType::RoomMember => members.push((head.state_key, raw)),
-            StateEventType::RoomEncryption => room.encrypted = true,
+            StateEventType::RoomEncryption => room.encryption = RoomEncryption::Encrypted,
             StateEventType::RoomAvatar => {
                 let content = raw.get_field::<RoomAvatarEventContent>("content");
                 room.avatar = content.ok().flatten().and_then(|content| content.url);
@@ -549,6 +571,13 @@ fn apply_required_state(
         let removed = remove_absent_state(tx, room, coverage, &received)?;
         change.changed |= !removed.is_empty();
         change.reaches_push_rules |= removed.iter().any(reaches_push_rules);
+        let proves_unencrypted = coverage.missing_means_absent(&StateEventType::RoomEncryption, "")
+            && tx
+                .state_event(&room_id, &StateEventType::RoomEncryption, "")?
+                .is_none();
+        if room.encryption == RoomEncryption::Unknown && proves_unencrypted {
+            room.encryption = RoomEncryption::NotEncrypted;
+        }
     }
 
     let power_levels = if members.is_empty() && !change.reaches_push_rules {
@@ -593,10 +622,10 @@ fn apply_required_state(
         }
     }
 
-    if room.encrypted {
+    if room.is_encrypted() {
         outcome.tracked_users.extend(joined_or_invited);
     }
-    if room.encrypted && !was_encrypted {
+    if room.is_encrypted() && !was_encrypted {
         outcome.newly_encrypted.insert(room_id.clone());
         outcome
             .tracked_users
@@ -611,7 +640,7 @@ fn apply_required_state(
     Ok(change)
 }
 
-fn power_of(power_levels: &RoomPowerLevels, user_id: &UserId) -> i64 {
+pub(super) fn power_of(power_levels: &RoomPowerLevels, user_id: &UserId) -> i64 {
     match power_levels.for_user(user_id) {
         UserPowerLevel::Infinite => i64::MAX,
         UserPowerLevel::Int(level) => level.into(),

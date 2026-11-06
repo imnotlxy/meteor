@@ -994,6 +994,40 @@ mod integration {
 
     #[test]
     #[ignore = "needs a build that signs in, see \"Testing\" in PROTOCOL.md"]
+    fn an_invited_user_joins_and_leaves_as_the_server_sees_it() {
+        let mut alice = sign_in("joining-a", 0, "HOST");
+        let mut bob = sign_in("joining-b", 1, "GUEST");
+        let created = alice.client.ok(
+            "create_room",
+            json!({
+                "name": "Come and go",
+                "inviteUserIds": [bob.user_id],
+                "joinRule": "invite",
+                "publishInDirectory": false,
+                "isEncrypted": false,
+            }),
+        );
+        let room = room_id_in(&created);
+        let token = access_token(&mut alice.client);
+        bob.client.event("room_list", |event| {
+            event["data"].to_string().contains(&room)
+        });
+
+        bob.client
+            .ok("accept_room_invite", json!({ "roomId": room }));
+
+        let joined = state_of(&token, &room, "m.room.member", &bob.user_id);
+        assert_eq!(joined["membership"], "join");
+
+        bob.client.ok("leave_room", json!({ "roomId": room }));
+
+        let left = state_of(&token, &room, "m.room.member", &bob.user_id);
+        assert_eq!(left["membership"], "leave");
+        assert!(!is_listed(&mut bob.client, &room));
+    }
+
+    #[test]
+    #[ignore = "needs a build that signs in, see \"Testing\" in PROTOCOL.md"]
     fn sync_takes_a_created_room_over_from_the_row_the_command_left() {
         let mut alice = sign_in("create-sync", 0, "SYNCCREATOR");
 
@@ -1083,8 +1117,11 @@ mod integration {
         let chats = direct[&bob.user_id].as_array().map(Vec::as_slice);
         assert!(chats.unwrap_or_default().contains(&json!(room)), "{direct}");
 
+        // An account reused from an earlier run may hold older chats with bob,
+        // and either is the right one to find.
         let again = alice.client.ok("create_direct_chat", args);
-        assert_eq!(room_id_in(&again), room);
+        let found = json!(room_id_in(&again));
+        assert!(chats.unwrap_or_default().contains(&found), "{direct}");
     }
 
     #[test]

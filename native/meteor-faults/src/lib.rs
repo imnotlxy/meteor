@@ -28,6 +28,7 @@ pub const POINTS: &[&str] = &[
     "send.sent.before",
     "send.sent.after",
     "send.discard.after",
+    "read.receipt.before",
     "store.commit.before",
     "store.commit.after",
     "store.migrate.commit.before",

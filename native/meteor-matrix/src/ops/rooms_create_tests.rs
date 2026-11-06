@@ -1,4 +1,5 @@
-use super::{DirectChatLocks, NewRoom, alias_localpart, create_direct_chat, create_room};
+use super::super::direct::DirectChatLocks;
+use super::{NewRoom, alias_localpart, create_direct_chat, create_room};
 use crate::accounts::Account;
 use crate::crypto::test_server::ALICE;
 use crate::runtime::testing::{App, member, new_room, state_event};
@@ -712,13 +713,13 @@ fn a_lock_is_shared_while_in_use_and_forgotten_after() {
     let bob = user_id!("@bob:localhost");
     let carol = user_id!("@carol:localhost");
 
-    let in_use = locks.of(bob);
+    let in_use = locks.targets.of(bob);
 
-    assert!(Arc::ptr_eq(&in_use, &locks.of(bob)));
-    assert!(!Arc::ptr_eq(&in_use, &locks.of(carol)));
+    assert!(Arc::ptr_eq(&in_use, &locks.targets.of(bob)));
+    assert!(!Arc::ptr_eq(&in_use, &locks.targets.of(carol)));
     drop(in_use);
-    let _other = locks.of(carol);
-    assert_eq!(locks.remembered(), 1);
+    let _other = locks.targets.of(carol);
+    assert_eq!(locks.targets.remembered(), 1);
 }
 
 #[tokio::test]

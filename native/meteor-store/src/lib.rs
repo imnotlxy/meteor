@@ -34,8 +34,8 @@ pub use queries::{
     events::StoredEvent,
     members::MemberRow,
     meta::{MetaKey, SyncConnection},
-    receipts::ReceiptRow,
-    rooms::{HeroRow, PreviewStatus, RoomRow},
+    receipts::{PendingReadRow, ReceiptRow},
+    rooms::{HeroRow, PreviewStatus, RoomEncryption, RoomRow},
     send_queue::{SendDependencyKind, SendKind, SendRow, SendStage},
     state::{StateRow, StrippedStateRow},
 };

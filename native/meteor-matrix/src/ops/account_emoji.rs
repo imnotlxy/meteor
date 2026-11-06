@@ -17,7 +17,7 @@ use super::{
     account_data::{
         fetched_account_data, fetched_account_data_if_any, save_account_data, stored_account_data,
     },
-    rooms_create::session_of,
+    support::session_of,
 };
 use crate::accounts::{Account, AccountEvent};
 use crate::runtime::Session;

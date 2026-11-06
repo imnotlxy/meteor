@@ -2,6 +2,7 @@
 //! tests goes through a tape, so it is parsed, scoped and committed as the
 //! real thing.
 
+mod accepted;
 mod backfill;
 mod cost;
 mod left_elsewhere;

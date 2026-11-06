@@ -8,9 +8,12 @@ use meteor_store::StoreError;
 use meteor_sync::SyncBatch;
 use ruma::{
     OwnedRoomId, OwnedUserId, RoomId, UserId,
-    api::client::membership::get_member_events,
+    api::{
+        client::{membership::get_member_events, state::get_state_event_for_key},
+        error::ErrorKind,
+    },
     events::{
-        TimelineEventType,
+        StateEventType, TimelineEventType,
         room::member::{MembershipState, RoomMemberEventContent},
     },
     serde::Raw,
@@ -145,7 +148,7 @@ pub(super) async fn follow_batch(session: &Session, batch: &SyncBatch) -> Result
         .read(move |tx| {
             let mut stored = BTreeMap::new();
             for (room_id, users) in wanted {
-                let encrypted = tx.room(&room_id)?.is_some_and(|room| room.encrypted);
+                let encrypted = tx.room(&room_id)?.is_some_and(|room| room.is_encrypted());
                 let mut memberships = BTreeMap::new();
                 for user_id in users.into_iter().filter(|_| encrypted) {
                     if let Some(member) = tx.member(&room_id, &user_id)? {
@@ -239,6 +242,28 @@ pub(crate) async fn reload_members(
         session.crypto.discard_room_key(room_id).await?;
     }
     Ok(())
+}
+
+/// Asks the server whether a room is encrypted and keeps the answer. Only a
+/// plain "no such state" proves it isn't: whatever else goes wrong says
+/// nothing of the room.
+pub(crate) async fn settle_room_encryption(
+    session: &Session,
+    room_id: &RoomId,
+    options: SendOptions,
+) -> Result<bool, MembersError> {
+    let request = get_state_event_for_key::v3::Request::new(
+        room_id.to_owned(),
+        StateEventType::RoomEncryption,
+        String::new(),
+    );
+    let encrypted = match session.net.send_with(request, options).await {
+        Ok(_) => true,
+        Err(error) if matches!(error.api_kind(), Some(ErrorKind::NotFound)) => false,
+        Err(error) => return Err(error.into()),
+    };
+    session.rooms.settle_encryption(room_id, encrypted).await?;
+    Ok(encrypted)
 }
 
 #[cfg(test)]

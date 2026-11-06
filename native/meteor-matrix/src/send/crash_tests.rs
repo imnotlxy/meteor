@@ -12,6 +12,7 @@ use crate::{
         Round,
         test_server::{ALICE, BOB, RoomEvent, TestDevice, TestServer},
     },
+    ops::mark_room_as_read,
     runtime::{
         MatrixRuntime,
         testing::{Heards, SessionEnder, member, new_room},
@@ -56,6 +57,8 @@ const TAKEN_BACK: &str = "taken back";
 const CANCELLED: &str = "cancelled";
 const TOGGLED: &str = "🔁";
 const WANTED_AGAIN: &str = "wanted again";
+const READ: &str = "read";
+const READ_RESUMED: &str = "read resumed";
 
 fn room() -> &'static RoomId {
     room_id!("!room:localhost")
@@ -224,6 +227,18 @@ async fn send_crash_workload() {
     let stage = must(env::var(STAGE));
     match stage.as_str() {
         DRAIN | SETUP => {}
+        READ => {
+            let unread = || session.rooms.read_position(room().to_owned());
+            while must(unread().await).unread_latest().is_none() {
+                tokio::task::yield_now().await;
+            }
+            must(mark_room_as_read(&account, ROOM).await);
+        }
+        READ_RESUMED => {
+            while !must(session.rooms.rooms_with_pending_reads().await).is_empty() {
+                tokio::task::yield_now().await;
+            }
+        }
         CHANGING_ITS_MIND => change_its_mind(&messages, &dir).await,
         _ => work(&messages, &dir, stage == OVERLAPPING_WORK).await,
     }
@@ -560,6 +575,41 @@ fn each_send_point_has_its_test() {
         .filter(|point| point.starts_with("send."))
         .collect();
     assert_eq!(declared, covered);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_before_the_receipt_sends_it_on_the_next_start() {
+    let server = TestServer::start().await;
+    server.state().sync_waits = true;
+    let dir = scratch_dir("read-crash");
+    let message = json!({
+        "type": "m.room.message",
+        "sender": BOB,
+        "event_id": "$read",
+        "origin_server_ts": 10,
+        "content": { "msgtype": "m.text", "body": "read this" },
+    });
+    let joined = new_room(vec![member(ALICE, "join", None)], false);
+    let more = json!({ "timeline": [message] });
+    {
+        let mut state = server.state();
+        let responses = &mut state.room_responses;
+        responses.push_back(json!({ "rooms": { ROOM: joined } }));
+        responses.push_back(json!({ "rooms": { ROOM: more } }));
+    }
+
+    let mut reading = child(&dir, &server.url, READ);
+    reading.env("METEOR_CRASH_AT", "read.receipt.before:1");
+    let status = finished(reading).await;
+
+    assert_eq!(status.signal(), Some(SIGKILL), "{status}");
+    assert_eq!(server.requests.count("/receipt/"), 0);
+
+    room_arrives(&server);
+    let status = finished(child(&dir, &server.url, READ_RESUMED)).await;
+
+    assert!(status.success(), "{status}");
+    assert_eq!(server.requests.count("/receipt/m.read/"), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

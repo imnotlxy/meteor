@@ -13,6 +13,7 @@ use super::{
     outgoing::file_changed,
     transfers::{Control, Step, TransferError, TransferMachine, UploadControl, upload_id},
 };
+use crate::rooms::is_known_encrypted;
 use crate::send::{MediaUploader, SendFailure, UploadError, unsent_attachment};
 use futures_util::{
     future::{AbortHandle, Abortable, BoxFuture},
@@ -282,13 +283,13 @@ impl Media {
         let known = self
             .inner
             .store
-            .read(move |tx| tx.room(&read_room))
+            .read(move |tx| is_known_encrypted(tx, &read_room))
             .await
             .map_err(|error| {
                 eprintln!("meteor: reading a room for its upload failed: {error}");
                 UploadError::Failed(SendFailure::Refused)
             })?;
-        if known.is_some_and(|room| room.encrypted) {
+        if known {
             return Ok(true);
         }
         let request = get_state_event_for_key::v3::Request::new(

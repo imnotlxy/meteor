@@ -6,7 +6,7 @@ use super::{
     account_emoji::PendingRecentEmoji,
     account_pack_requests::PackConnection,
     account_presence::Presence,
-    rooms_create::{own_user, while_running},
+    support::{own_user, while_running},
 };
 use crate::accounts::Account;
 use crate::runtime::Session;

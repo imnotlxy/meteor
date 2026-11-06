@@ -451,7 +451,7 @@ impl SendQueue {
         self.stalls.store(0, Ordering::Relaxed);
     }
 
-    pub(super) fn gates(&self) -> &RoomGates {
+    pub(crate) fn gates(&self) -> &RoomGates {
         &self.gates
     }
 

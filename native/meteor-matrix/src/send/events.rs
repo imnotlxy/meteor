@@ -1,7 +1,7 @@
 //! What the actions need to know of existing events, wherever those are.
 
 use super::{queue::SendQueue, request::QueuedRequest};
-use crate::rooms::effective_raw;
+use crate::rooms::{effective_raw, is_known_encrypted};
 use crate::runtime::Session;
 use matrix_sdk_crypto::{DecryptionSettings, TrustRequirement};
 use meteor_dto::{ErrorCode, HubError};
@@ -112,7 +112,7 @@ fn just_sent(
         let raw = Raw::new(&event)
             .map_err(StoreError::undecodable)?
             .cast_unchecked();
-        let encrypted = tx.room(room_id)?.is_some_and(|room| room.encrypted);
+        let encrypted = is_known_encrypted(tx, room_id)?;
         let known = KnownEvent::read(event_id.to_owned(), raw, encrypted, false);
         return Ok(known);
     }

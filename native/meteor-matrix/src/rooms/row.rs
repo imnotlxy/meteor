@@ -10,7 +10,8 @@ use super::{
     unread, upgrades,
 };
 use meteor_store::{
-    PreviewStatus, ReadTx, ReplayableTx, RoomRow as StoredRoom, StoreError, StoredEvent,
+    PreviewStatus, ReadTx, ReplayableTx, RoomEncryption, RoomRow as StoredRoom, StoreError,
+    StoredEvent,
 };
 use ruma::{
     OwnedEventId, OwnedRoomId, RoomId,
@@ -81,8 +82,8 @@ pub(crate) struct UnreadFlag {
     pub(crate) unread: bool,
 }
 
-pub(crate) const UNSTABLE_MARKED_UNREAD: &str = "com.famedly.marked_unread";
-const MARKED_UNREAD: &str = "m.marked_unread";
+pub const UNSTABLE_MARKED_UNREAD: &str = "com.famedly.marked_unread";
+pub const MARKED_UNREAD: &str = "m.marked_unread";
 
 /// The stable flag settles it once there is one, as clients on the unstable
 /// name may leave theirs behind.
@@ -213,6 +214,16 @@ pub(crate) fn encoded(value: &impl Serialize) -> Result<Vec<u8>, StoreError> {
     serde_json::to_vec(value).map_err(|error| StoreError::Io(error.into()))
 }
 
+/// The user is in the room now, which they may have stayed out of for long.
+/// That it wasn't encrypted then says nothing of what it is by now.
+pub(crate) fn entered_room(room: &mut StoredRoom) {
+    room.membership = MembershipState::Join;
+    room.members_complete = false;
+    if room.encryption == RoomEncryption::NotEncrypted {
+        room.encryption = RoomEncryption::Unknown;
+    }
+}
+
 /// A room seen for the first time.
 pub(crate) fn new_room(room_id: OwnedRoomId) -> StoredRoom {
     StoredRoom {
@@ -220,7 +231,7 @@ pub(crate) fn new_room(room_id: OwnedRoomId) -> StoredRoom {
         membership: MembershipState::Join,
         name: None,
         avatar: None,
-        encrypted: false,
+        encryption: RoomEncryption::Unknown,
         is_direct: false,
         is_space: false,
         bump_stamp: None,

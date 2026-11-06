@@ -35,7 +35,7 @@ pub struct RoomGates {
 impl RoomGates {
     /// Only one event of a room gets ready at a time: two could each find the
     /// key unshared, and the second would replace what the first just shared.
-    pub(super) async fn key_turn(&self, room_id: &RoomId) -> OwnedMutexGuard<()> {
+    pub(crate) async fn key_turn(&self, room_id: &RoomId) -> OwnedMutexGuard<()> {
         let turn = self
             .preparing
             .lock()

@@ -1,4 +1,6 @@
-use super::{Pair, PairEnd, Running, keep_pairs_running, until_told_otherwise, wait_past};
+use super::{
+    Pair, PairEnd, RoomChanges, Running, keep_pairs_running, until_told_otherwise, wait_past,
+};
 use crate::accounts::{Account, AccountRuntime};
 use crate::crypto::test_server::ALICE;
 use crate::runtime::testing::{App, SessionEnder, member, new_room, state_event};
@@ -348,6 +350,7 @@ async fn supervised(name: &str) -> Supervised {
     let running = Running::new(
         &account,
         session_of(&account),
+        RoomChanges::channel().0,
         Arc::new(move |_| {
             *counted.lock().unwrap_or_else(PoisonError::into_inner) += 1;
         }),

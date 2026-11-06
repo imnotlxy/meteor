@@ -5,7 +5,9 @@
 //! user says to try now.
 
 use super::{
-    OnSessionOver, Session, members, multi, room_list,
+    OnSessionOver, Session, members, multi, room_changes,
+    room_changes::RoomChanges,
+    room_list,
     rooms_sync::{self, RoomSubscriptions, SubscriptionRequest},
     server::ServerApi,
     status::{Cause, Link, Report, SyncHealth},
@@ -14,7 +16,7 @@ use crate::accounts::{Account, AccountEvent};
 use crate::crypto::{
     CryptoError, E2eeChanges, E2eeHost, E2eeSync, OutgoingRequests, SyncEnd, earliest_of,
 };
-use crate::ops::{keep_own_presence_alive, push_presence_changes};
+use crate::ops::{keep_own_presence_alive, push_presence_changes, retry_read_receipts};
 use crate::rooms::{LeftElsewhereChecks, backfill_previews, mark_rooms_left_elsewhere};
 use crate::send::{self, RoomMessages};
 use meteor_dto::{ErrorCode, SyncState, UserIdentitiesChangedData};
@@ -210,11 +212,17 @@ pub(super) struct Running {
     pub(super) account: Arc<Account>,
     pub(super) session: Arc<Session>,
     pub(super) left_elsewhere: LeftElsewhereChecks,
+    pub(super) room_changes: RoomChanges,
     on_session_over: OnSessionOver,
 }
 
 impl Running {
-    fn new(account: &Arc<Account>, session: Arc<Session>, on_session_over: OnSessionOver) -> Self {
+    fn new(
+        account: &Arc<Account>,
+        session: Arc<Session>,
+        room_changes: RoomChanges,
+        on_session_over: OnSessionOver,
+    ) -> Self {
         let left_elsewhere = LeftElsewhereChecks::spawn(account.tasks(), {
             let rooms = session.rooms.clone();
             let server = ServerApi(session.net.clone());
@@ -227,6 +235,7 @@ impl Running {
             account: account.clone(),
             session,
             left_elsewhere,
+            room_changes,
             on_session_over,
         }
     }
@@ -307,15 +316,30 @@ fn exponential(attempt: u32, base: Duration, longest: Duration) -> Duration {
 /// network: nothing here may hold up whoever is starting the account.
 pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_over: OnSessionOver) {
     let tasks = account.tasks();
-    let running = Arc::new(Running::new(account, session, on_session_over));
+    let (room_changes, synced_changes) = RoomChanges::channel();
+    let running = Arc::new(Running::new(
+        account,
+        session,
+        room_changes,
+        on_session_over,
+    ));
     running.report(|health| health.on_unsupported(false));
     tasks.spawn(room_list::forward_room_list(
         account.clone(),
         running.session.rooms.clone(),
     ));
+    tasks.spawn(room_changes::follow_rooms(
+        account.clone(),
+        running.session.clone(),
+        synced_changes,
+    ));
     tasks.spawn(multi::follow_unread(
         account.clone(),
         running.session.rooms.clone(),
+    ));
+    tasks.spawn(retry_read_receipts(
+        account.clone(),
+        running.session.clone(),
     ));
     tasks.spawn(watch_session(running.clone()));
     tasks.spawn(follow_settings(running.clone()));

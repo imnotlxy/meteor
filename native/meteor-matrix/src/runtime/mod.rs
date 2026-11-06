@@ -9,6 +9,7 @@
 
 mod members;
 mod multi;
+mod room_changes;
 mod room_list;
 mod rooms_sync;
 mod server;
@@ -18,7 +19,7 @@ mod supervision;
 #[cfg(test)]
 pub(crate) mod testing;
 
-pub(crate) use members::{MembersError, reload_members};
+pub(crate) use members::{MembersError, reload_members, settle_room_encryption};
 pub use room_list::encoded_room_list;
 pub use session::Session;
 pub use supervision::SyncControl;

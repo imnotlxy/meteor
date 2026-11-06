@@ -1,18 +1,20 @@
 //! Creating rooms and direct chats.
 
+use super::direct::mark_direct;
+use super::support::{
+    StepError, complete_members, own_user, parse_user, session_of, store_failure, while_running,
+};
 use crate::accounts::{Account, AccountEvent};
 use crate::rooms::CreatedRoom;
-use crate::runtime::{MembersError, Session, reload_members};
+use crate::runtime::Session;
 use meteor_dto::{
     CreatedRoomData, ErrorCode, HubError, JoinRuleData, NewRoomAccessData, OwnMembershipData,
     SpaceRoomMembershipData,
 };
-use meteor_net::{NetError, SendOptions};
-use meteor_store::StoreError;
+use meteor_net::SendOptions;
 use ruma::{
-    OwnedRoomId, OwnedServerName, OwnedUserId, RoomId, UserId,
+    OwnedRoomId, OwnedServerName, RoomId, UserId,
     api::client::{
-        config::{get_global_account_data, set_global_account_data},
         room::{
             Visibility,
             create_room::v3::{Request as CreateRoomRequest, RoomPreset},
@@ -20,8 +22,7 @@ use ruma::{
         state::send_state_event,
     },
     events::{
-        AnyInitialStateEvent, GlobalAccountDataEventType, InitialStateEvent,
-        direct::DirectEventContent,
+        AnyInitialStateEvent, InitialStateEvent,
         room::{
             encryption::RoomEncryptionEventContent,
             join_rules::{JoinRule, RoomJoinRulesEventContent},
@@ -31,42 +32,9 @@ use ruma::{
     },
     serde::Raw,
 };
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex, PoisonError, Weak},
-};
+use std::sync::Arc;
 
-/// Keeps direct chats from being created twice or lost.
-#[derive(Default)]
-pub struct DirectChatLocks {
-    /// Held from looking for a chat with a user until the one created is
-    /// marked, which can take long: a user's lock holds up nobody else.
-    targets: Mutex<BTreeMap<OwnedUserId, Weak<tokio::sync::Mutex<()>>>>,
-    /// Held while `m.direct` is read, changed and written back, which the
-    /// server has no way of doing in one step.
-    marking: tokio::sync::Mutex<()>,
-}
-
-impl DirectChatLocks {
-    fn of(&self, user_id: &UserId) -> Arc<tokio::sync::Mutex<()>> {
-        let mut targets = self.targets.lock().unwrap_or_else(PoisonError::into_inner);
-        targets.retain(|_, lock| lock.strong_count() > 0);
-        if let Some(lock) = targets.get(user_id).and_then(Weak::upgrade) {
-            return lock;
-        }
-        let lock = Arc::default();
-        targets.insert(user_id.to_owned(), Arc::downgrade(&lock));
-        lock
-    }
-
-    #[cfg(test)]
-    fn remembered(&self) -> usize {
-        self.targets
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
-    }
-}
+const MEMBERS_FAILURE: &str = "Failed to load direct chat members";
 
 /// A room as the user described it.
 pub struct NewRoom {
@@ -193,8 +161,7 @@ pub async fn create_room(
 /// The live direct chat with `user_id`, created if there is none. Runs one at
 /// a time per person, so that two calls for them end up in the same room.
 pub async fn create_direct_chat(account: &Arc<Account>, user_id: &str) -> Result<String, HubError> {
-    let user_id = UserId::parse(user_id.trim())
-        .map_err(|error| HubError::invalid(format!("Invalid user id: {error}")))?;
+    let user_id = parse_user(user_id)?;
     let session = session_of(account)?;
     if own_user(&session)? == user_id {
         return Err(HubError::invalid(
@@ -202,7 +169,7 @@ pub async fn create_direct_chat(account: &Arc<Account>, user_id: &str) -> Result
         ));
     }
 
-    let target = session.direct_chats.of(&user_id);
+    let target = session.direct_chats.targets.of(&*user_id);
     let _one_at_a_time = target.lock().await;
     if let Some(room_id) = live_direct_chat(account, &session, &user_id).await? {
         return Ok(room_id.to_string());
@@ -215,7 +182,12 @@ pub async fn create_direct_chat(account: &Arc<Account>, user_id: &str) -> Result
     request.initial_state = vec![encryption_state()];
     let room_id = send_creation(account, &session, request, "Failed to create direct chat").await?;
 
-    let marking = mark_as_direct(&session, &room_id, &user_id);
+    let marking = mark_direct(
+        &session,
+        &room_id,
+        std::slice::from_ref(&user_id),
+        SendOptions::until_cancelled(),
+    );
     let is_direct = settled(account, marking, "marked as a direct chat").await;
     let created = CreatedRoom {
         room_id: room_id.clone(),
@@ -263,11 +235,7 @@ async fn live_direct_chat(
         .map_err(store_failure)?;
     for chat in chats {
         if !chat.members_complete {
-            let options = SendOptions::waiting_out_rate_limits();
-            let reload = reload_members(session, &chat.room_id, options);
-            while_running(account, reload)
-                .await?
-                .map_err(members_failure)?;
+            complete_members(account, session, &chat.room_id, MEMBERS_FAILURE).await?;
         }
         let membership = session
             .rooms
@@ -282,69 +250,6 @@ async fn live_direct_chat(
         }
     }
     Ok(None)
-}
-
-fn members_failure(error: MembersError) -> HubError {
-    match error {
-        MembersError::Net(error) => error.to_hub("Failed to load direct chat members"),
-        other => HubError::new(ErrorCode::Unknown, other.to_string()),
-    }
-}
-
-/// `work`, unless the account ends first: nothing else ends what waits for as
-/// long as the server asks.
-pub(super) async fn while_running<T>(
-    account: &Account,
-    work: impl Future<Output = T>,
-) -> Result<T, HubError> {
-    let token = account.tasks().token();
-    token
-        .run_until_cancelled(work)
-        .await
-        .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "Not logged in"))
-}
-
-#[derive(Debug, thiserror::Error)]
-enum StepError {
-    #[error(transparent)]
-    Net(#[from] NetError),
-    #[error(transparent)]
-    Store(#[from] StoreError),
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
-    #[error("the session has ended")]
-    SessionEnded,
-}
-
-/// Adds the room to `m.direct`. What sync last said of it can be behind, and
-/// writing that back would lose chats, so this starts from the server's copy.
-async fn mark_as_direct(
-    session: &Session,
-    room_id: &RoomId,
-    user_id: &UserId,
-) -> Result<(), StepError> {
-    let own_user = own_user(session).map_err(|_| StepError::SessionEnded)?;
-    let _read_change_write = session.direct_chats.marking.lock().await;
-    let fetch = get_global_account_data::v3::Request::new(
-        own_user.clone(),
-        GlobalAccountDataEventType::Direct,
-    );
-    let persistent = SendOptions::until_cancelled();
-    let mut content = match session.net.send_with(fetch, persistent).await {
-        Ok(response) => response
-            .account_data
-            .deserialize_as_unchecked::<DirectEventContent>()?,
-        Err(error) if error.code() == ErrorCode::NotFound => DirectEventContent::default(),
-        Err(error) => return Err(error.into()),
-    };
-    content
-        .entry(user_id.into())
-        .or_default()
-        .push(room_id.to_owned());
-    let update = set_global_account_data::v3::Request::new(own_user, &content)?;
-    session.net.send_with(update, persistent).await?;
-    session.rooms.store_direct_chats(room_id, &content).await?;
-    Ok(())
 }
 
 async fn add_to_space(
@@ -363,7 +268,7 @@ async fn add_to_space(
 
 /// A rate limit is the one failure that says no room came of the request, so
 /// it alone is waited out: sending again after anything else could make two.
-async fn send_creation(
+pub(super) async fn send_creation(
     account: &Account,
     session: &Session,
     request: CreateRoomRequest,
@@ -400,30 +305,12 @@ fn encryption_state() -> Raw<AnyInitialStateEvent> {
         .to_raw_any()
 }
 
-pub(super) fn session_of(account: &Account) -> Result<Arc<Session>, HubError> {
-    account
-        .session()
-        .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "Not logged in"))
-}
-
-pub(super) fn own_user(session: &Session) -> Result<OwnedUserId, HubError> {
-    session
-        .net
-        .meta()
-        .map(|meta| meta.user_id.clone())
-        .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "Not logged in"))
-}
-
 fn own_server(session: &Session) -> Result<Vec<OwnedServerName>, HubError> {
     Ok(vec![own_user(session)?.server_name().to_owned()])
 }
 
-pub(super) fn store_failure(error: StoreError) -> HubError {
-    HubError::new(ErrorCode::Unknown, error.to_string())
-}
-
 /// The localpart of an alias typed as `name`, `#name` or `#name:server`.
-fn alias_localpart(alias: &str) -> Option<String> {
+pub(super) fn alias_localpart(alias: &str) -> Option<String> {
     let localpart = alias
         .trim()
         .trim_start_matches('#')

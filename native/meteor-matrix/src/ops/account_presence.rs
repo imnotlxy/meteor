@@ -10,7 +10,7 @@
 //! Everything here is the session's, and the tasks that fill and empty it are
 //! the account's, so ending the account ends all of it at once.
 
-use super::rooms_create::{own_user, session_of, while_running};
+use super::support::{own_user, session_of, while_running};
 use crate::accounts::{Account, AccountEvent};
 use crate::runtime::Session;
 use futures_util::{StreamExt, stream};

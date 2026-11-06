@@ -129,6 +129,21 @@ pub(crate) struct ServerState {
     pub(crate) next_room_id: Option<String>,
     /// The account's global account data, by type.
     pub(crate) account_data: BTreeMap<String, Value>,
+    /// The tags the server holds, by room and name.
+    pub(crate) tags: BTreeMap<String, Map<String, Value>>,
+}
+
+/// The room a `POST /rooms/{room}/join` and the like is about.
+fn room_of_membership_request(line: &str) -> Option<String> {
+    let path = line.strip_prefix("POST ")?.split(['?', ' ']).next()?;
+    let (rooms, action) = path.rsplit_once('/')?;
+    let actions = [
+        "invite", "join", "leave", "forget", "knock", "kick", "ban", "unban", "report",
+    ];
+    let (_, room) = rooms.rsplit_once('/')?;
+    actions
+        .contains(&action)
+        .then(|| room.replace("%21", "!").replace("%3A", ":"))
 }
 
 /// The segments of the path in a request line.
@@ -307,6 +322,12 @@ impl ServerState {
             self.backup_version(line, body)
         } else if line.contains("/account_data/") {
             self.global_account_data(line, body)
+        } else if line.contains("/tags") {
+            self.room_tags(line, body)
+        } else if line.contains("/receipt/") {
+            Route::ok(json!({}))
+        } else if let Some(room_id) = room_of_membership_request(line) {
+            Route::ok(json!({ "room_id": room_id }))
         } else if line.starts_with("PUT") && line.contains("/state/") {
             Route::ok(json!({ "event_id": "$state" }))
         } else if line.contains("/send/") || line.contains("/redact/") {
@@ -370,6 +391,26 @@ impl ServerState {
             "device_id": device,
             "access_token": access_token(&user, &device),
         }))
+    }
+
+    fn room_tags(&mut self, line: &str, body: Value) -> Route {
+        let path = line.split_whitespace().nth(1).unwrap_or_default();
+        let (room_path, tag) = match path.split_once("/tags/") {
+            Some((room_path, tag)) => (room_path, Some(tag)),
+            None => (path.trim_end_matches("/tags"), None),
+        };
+        let room = room_path.rsplit('/').next().unwrap_or_default();
+        let tags = self.tags.entry(room.to_owned()).or_default();
+        match (line.split(' ').next(), tag) {
+            (Some("PUT"), Some(tag)) => {
+                tags.insert(tag.to_owned(), body);
+            }
+            (Some("DELETE"), Some(tag)) => {
+                tags.remove(tag);
+            }
+            _ => return Route::ok(json!({ "tags": tags })),
+        }
+        Route::ok(json!({}))
     }
 
     fn global_account_data(&mut self, line: &str, body: Value) -> Route {

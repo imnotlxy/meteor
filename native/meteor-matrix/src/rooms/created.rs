@@ -5,7 +5,7 @@
 //! sync then takes over the row.
 
 use super::{RoomsModel, account::AccountView, list, row, state};
-use meteor_store::StoreError;
+use meteor_store::{RoomEncryption, StoreError};
 use ruma::{
     OwnedRoomId, RoomId, UserId,
     events::{
@@ -48,7 +48,11 @@ impl RoomsModel {
                 }
                 let mut room = row::new_room(created.room_id);
                 room.name = Some(created.name);
-                room.encrypted = created.is_encrypted;
+                room.encryption = if created.is_encrypted {
+                    RoomEncryption::Encrypted
+                } else {
+                    RoomEncryption::NotEncrypted
+                };
                 room.is_direct = created.is_direct;
                 room.joined_count = 1;
                 room.invited_count = created.invited;

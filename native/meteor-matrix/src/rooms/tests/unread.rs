@@ -551,8 +551,44 @@ async fn a_receipt_that_never_went_out_gives_the_counts_back() -> TestResult {
         .model
         .mark_read_locally(&room, owned_event_id!("$c"))
         .await?;
-    fixture.model.drop_local_read(&room).await?;
+    fixture.model.restore_local_read(&room, None).await?;
     assert_eq!(fixture.counts(ROOM)?, (3, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_newer_read_replaces_what_waits_and_knows_the_echo_before_both() -> TestResult {
+    let fixture = with_three_messages("newer-read").await?;
+    let room = room_id(ROOM);
+    let read = fixture.model.begin_read(&room, "m.read".to_owned()).await?;
+    assert_eq!(
+        read.and_then(|read| read.event_id),
+        Some(owned_event_id!("$c"))
+    );
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+
+    fixture
+        .sync_room(ROOM, update(vec![text("$d", "four")]))
+        .await?;
+    let read = fixture.model.begin_read(&room, "m.read".to_owned()).await?;
+
+    let read = read.ok_or("nothing to tell")?;
+    assert_eq!(read.event_id, Some(owned_event_id!("$d")));
+    assert_eq!(read.echo_before, None);
+    assert_eq!(fixture.model.pending_read(&room).await?, Some(read));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_room_with_nothing_unread_leaves_nothing_to_tell() -> TestResult {
+    let fixture = with_three_messages("nothing-to-tell").await?;
+    let room = room_id(ROOM);
+    fixture.receipt(ROOM, "$c", json!({ "ts": 1 })).await?;
+
+    let read = fixture.model.begin_read(&room, "m.read".to_owned()).await?;
+
+    assert_eq!(read, None);
+    assert_eq!(fixture.model.pending_read(&room).await?, None);
     Ok(())
 }
 
@@ -599,12 +635,13 @@ async fn an_unstable_mark_next_to_a_stable_flag_is_found() -> TestResult {
     fixture
         .room_data(ROOM, "com.famedly.marked_unread", json!({ "unread": true }))
         .await?;
-    let room = room_id(ROOM);
-    let found = fixture
-        .store
-        .read(move |tx| crate::rooms::unstable_mark_is_set(tx, &room))
-        .await?;
-    assert!(found);
+    assert!(
+        fixture
+            .model
+            .stored_mark(room_id(ROOM))
+            .await?
+            .unstable_marked
+    );
     Ok(())
 }
 
@@ -618,12 +655,13 @@ async fn a_cleared_unstable_mark_is_not_cleared_again() -> TestResult {
             json!({ "unread": false }),
         )
         .await?;
-    let room = room_id(ROOM);
-    let found = fixture
-        .store
-        .read(move |tx| crate::rooms::unstable_mark_is_set(tx, &room))
-        .await?;
-    assert!(!found);
+    assert!(
+        !fixture
+            .model
+            .stored_mark(room_id(ROOM))
+            .await?
+            .unstable_marked
+    );
     Ok(())
 }
 

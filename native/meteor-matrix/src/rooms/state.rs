@@ -177,6 +177,17 @@ pub(crate) fn power_levels(
     tx: &ReadTx<'_>,
     room_id: &RoomId,
 ) -> Result<RoomPowerLevels, StoreError> {
+    let stored = content(tx, room_id, &StateEventType::RoomPowerLevels, "")?;
+    power_levels_from(tx, room_id, stored)
+}
+
+/// `content` as the power levels of the room: what they mean depends on its
+/// version and creators.
+pub(crate) fn power_levels_from(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    content: Option<RoomPowerLevelsEventContent>,
+) -> Result<RoomPowerLevels, StoreError> {
     let view = RoomStateView::read(tx, room_id, &MembershipState::Join)?;
     let rules = view
         .create
@@ -184,9 +195,7 @@ pub(crate) fn power_levels(
         .map_or(RoomVersionRules::V11, |create| {
             rules_of(&create.room_version)
         });
-    let source =
-        content::<RoomPowerLevelsEventContent>(tx, room_id, &StateEventType::RoomPowerLevels, "")?
-            .map_or(RoomPowerLevelsSource::None, RoomPowerLevelsSource::Original);
+    let source = content.map_or(RoomPowerLevelsSource::None, RoomPowerLevelsSource::Original);
     Ok(RoomPowerLevels::new(
         source,
         &rules.authorization,

@@ -5,6 +5,7 @@
 
 use super::{
     members,
+    room_changes::SyncedChanges,
     status::Link,
     supervision::{PairEnd, Running, reload_members_of},
 };
@@ -18,7 +19,9 @@ use meteor_sync::{
     Connection, Generation, Recovery, RequestInput, RequestToken, SubscriptionChange, SyncBatch,
 };
 use ruma::{
-    MilliSecondsSinceUnixEpoch, OwnedRoomId, events::room::member::MembershipState, serde::Raw,
+    MilliSecondsSinceUnixEpoch, OwnedRoomId,
+    events::{AnySyncTimelineEvent, room::member::MembershipState},
+    serde::Raw,
 };
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -114,6 +117,7 @@ pub(super) async fn run(
     subscriptions.hand_to(&mut connection);
     let mut count_watch = RoomCountWatch::default();
     let mut last_heard = Instant::now();
+    let mut recovering = false;
 
     loop {
         let outgoing = connection.next_request(RequestInput {
@@ -124,6 +128,7 @@ pub(super) async fn run(
             Ok(outgoing) => outgoing,
             Err(busy) => return PairEnd::Failed(format!("{busy:?}")),
         };
+        session.rooms.sync_request_leaves();
         let token = outgoing.token;
         let options = SendOptions::default().with_timeout(outgoing.deadline);
         let sending = session.net.send_with(outgoing.request, options);
@@ -149,6 +154,7 @@ pub(super) async fn run(
                         }
                         publish_account_changes(&running.account, session, &batch, &outcome).await;
                         after_commit(running, &batch, outcome, &mut count_watch);
+                        session.reads.retry_failed(std::mem::take(&mut recovering));
                         follow_security(running, &batch).await;
                         running.progressed(Link::Rooms, connection.is_running());
                         continue;
@@ -169,6 +175,7 @@ pub(super) async fn run(
             }
         };
 
+        recovering = true;
         match recovery {
             Recovery::ResetConnection => {
                 let cleared = session
@@ -251,6 +258,7 @@ fn after_commit(
                 membership: membership_data(&membership),
             }));
     }
+    running.room_changes.tell(synced_changes(batch));
     let known = running.session.rooms.snapshot().rows.len();
     if count_watch.on_sync(batch.list_count, known) {
         running.left_elsewhere.request();
@@ -290,6 +298,35 @@ fn has_member_event<T>(events: &[Raw<T>]) -> bool {
     events.iter().any(|event| {
         event.get_field::<String>("type").ok().flatten().as_deref() == Some(MEMBER_EVENT)
     })
+}
+
+fn synced_changes(batch: &SyncBatch) -> SyncedChanges {
+    let mut changes = SyncedChanges::default();
+    for (room_id, room) in &batch.rooms {
+        let changed_state = room.room.as_ref().is_some_and(|room| {
+            !room.required_state.is_empty() || room.timeline.iter().any(may_change_room_state)
+        });
+        if changed_state {
+            changes.state.insert(room_id.clone());
+        }
+        if !room.account_data.is_empty() {
+            changes.account_data.insert(room_id.clone());
+        }
+    }
+    changes
+}
+
+/// A redaction carries no state key, yet redacting the current name, topic or
+/// avatar clears it. Telling which event a redaction targets would take a
+/// store lookup per sync, so every redaction counts: a needless reload of an
+/// open details page is cheap.
+fn may_change_room_state(event: &Raw<AnySyncTimelineEvent>) -> bool {
+    let is_state = matches!(event.get_field::<String>("state_key"), Ok(Some(_)));
+    is_state
+        || matches!(
+            event.get_field::<String>("type"),
+            Ok(Some(event_type)) if event_type == "m.room.redaction"
+        )
 }
 
 fn membership_data(membership: &MembershipState) -> SpaceRoomMembershipData {

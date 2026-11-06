@@ -94,6 +94,9 @@ when that line is gone and the comparison against the baseline passes.
 | `attachments` | A video, an audio message and a file each way, compared by SHA-256 with what was sent; which error a file gets that no server allows; the timeline with all of them. | T16 |
 | `offlineRecovery` | The connection goes; the client writes a message and the peer two. Afterwards the written one arrives once, the missed ones show up without pagination and are readable. | T13, T14 |
 | `notificationMode` | The tested client changes the mode of its room. What `RoomDetailsData` then says. | T18 |
+| `favouritesAndFolders` | The tested client pins its room, orders it, puts it in a folder, renames and deletes folders and marks it unread. Its `RoomSummaryData` after each. | T17 |
+| `spaces` | The tested client creates a space and adds its room. `space_list`, `SpaceRoomListData` and what leaving would take along. | T17 |
+| `knocking` | The peer asks to join a room of the tested client, which marks the request seen and lets the peer in. `KnockRequestsData` at each point, `RoomSecuritySettingsData`, the members. | T17 |
 | `pushRulesAndKeywords` | Another device sets a keyword; the peer writes a message without it and one with it in that room, once a change that shows proved the rules arrived. What each message added to the counts, which must be nothing and one each. Both are in the room list. | T18 |
 | `keyBackup` | The tested client makes a backup. A new device of the same user: its status, what a wrong recovery key is answered, and its status after the right one. | T15 |
 | `backupRestore` | That device reads a message from before it existed. | T14, T15 |
@@ -101,8 +104,7 @@ when that line is gone and the comparison against the baseline passes.
 | `identityReset` | The tested client resets its identity, and what its status says afterwards. | T15 |
 
 Not asked for yet, so a build that lacks them still passes: threads as their own
-timeline, edit history, pins, server search (T14); spaces, knocking,
-favourites, room folders (T17). The task that ports one of these adds its surface here.
+timeline, edit history, pins, server search (T14). The task that ports one of these adds its surface here.
 
 ## Barriers
 

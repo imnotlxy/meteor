@@ -9,7 +9,7 @@ use crate::{
         Round,
         test_server::{ALICE, BOB, RoomEvent, TestDevice},
     },
-    ops::{NewRoom, create_room},
+    ops::{NewRoom, create_room, enable_room_encryption},
     runtime::{
         Session,
         testing::{App, member, new_room, state_event},
@@ -115,7 +115,7 @@ impl Chat {
         bob
     }
 
-    async fn send(&self, body: &str) -> SendOutcome {
+    pub(super) async fn send(&self, body: &str) -> SendOutcome {
         let sent = self
             .messages
             .send_text_and_wait(&target(), text(body), None)
@@ -387,6 +387,29 @@ async fn sending_before_the_first_sync_of_a_created_room_stays_encrypted() {
     assert_eq!(read["content"]["body"], "right away");
     let read = read_as(&bob, &chat.event(&second)).await;
     assert_eq!(read["content"]["body"], "after the sync");
+}
+
+#[tokio::test]
+async fn a_message_right_after_enabling_encryption_stays_encrypted() {
+    let chat = Chat::in_room("send-just-enabled", false).await;
+    let bob = chat.bob().await;
+    let levels = state_event(
+        "m.room.power_levels",
+        "",
+        json!({ "users": { ALICE: 100 } }),
+    );
+    let update = json!({ "required_state": [levels], "timeline": [] });
+    chat.app.sync_rooms(json!({ ROOM: update })).await;
+    let enabled = enable_room_encryption(&chat.app.foreground(), ROOM).await;
+    assert_eq!(enabled, Ok(()));
+
+    let event_id = chat.sent("before the sync").await;
+
+    let event = chat.event(&event_id);
+    assert_eq!(event.event_type, "m.room.encrypted");
+    assert!(!event.content.to_string().contains("before the sync"));
+    let read = read_as(&bob, &event).await;
+    assert_eq!(read["content"]["body"], "before the sync");
 }
 
 #[tokio::test]

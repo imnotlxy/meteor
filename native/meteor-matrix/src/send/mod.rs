@@ -57,3 +57,5 @@ mod queue_tests;
 mod recovery_tests;
 #[cfg(test)]
 mod send_tests;
+#[cfg(test)]
+mod unsettled_tests;

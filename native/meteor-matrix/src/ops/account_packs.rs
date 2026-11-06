@@ -6,7 +6,7 @@
 use super::{
     account_data::{ask, fetched_account_data, save_account_data, stored_account_data},
     account_pack_requests::{Fetched, PackState, Sent, Wanted, WantedPacks},
-    rooms_create::{session_of, store_failure},
+    support::{session_of, store_failure},
 };
 use crate::accounts::{Account, AccountEvent};
 use crate::rooms::{ApplyOutcome, PackRevisions, ROOM_EMOTES};

@@ -10,7 +10,10 @@
 //! this device just created isn't there yet.
 
 use super::limits::{LimitScope, RoomGates, crypto_net_error, plain_net_error};
-use crate::crypto::{CryptoError, OutgoingRequests, RoomEvents};
+use crate::{
+    crypto::{CryptoError, OutgoingRequests, RoomEvents},
+    rooms::is_known_encrypted,
+};
 use futures_util::future::BoxFuture;
 use matrix_sdk_crypto::{CollectStrategy, EncryptionSettings};
 use meteor_net::{Net, NetError};
@@ -146,17 +149,17 @@ impl MachineMessages {
     ) -> Result<Option<RoomEncryptionEventContent>, CryptoError> {
         let encryption = self.state_of(room_id, StateEventType::RoomEncryption);
         match encryption.await? {
-            None if self.is_known_encrypted(room_id).await? => {
+            None if self.known_to_be_encrypted(room_id).await? => {
                 Err(CryptoError::RoomEncryptionLost(room_id.to_owned()))
             }
             encryption => Ok(encryption),
         }
     }
 
-    async fn is_known_encrypted(&self, room_id: &RoomId) -> Result<bool, CryptoError> {
+    async fn known_to_be_encrypted(&self, room_id: &RoomId) -> Result<bool, CryptoError> {
         let room_id = room_id.to_owned();
-        let room = self.store.read(move |tx| tx.room(&room_id)).await?;
-        Ok(room.is_some_and(|room| room.encrypted))
+        let known = self.store.read(move |tx| is_known_encrypted(tx, &room_id));
+        Ok(known.await?)
     }
 
     /// Who the room key has to reach, also the invited: a verification in a

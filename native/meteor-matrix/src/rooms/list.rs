@@ -7,25 +7,13 @@ use super::{
     row::active_members,
     rules::RoomRules,
     state::RoomStateView,
+    tags::{FAVOURITE_TAG, USER_TAG_PREFIX, stored_tags},
     upgrades,
 };
 use meteor_dto::{AccountUnreadData, InviterData, RoomNotificationModeData, RoomSummaryData};
 use meteor_store::{DraftKind, MemberRow, ReadTx, RoomRow as StoredRoom, StoreError};
-use ruma::{
-    OwnedUserId,
-    events::{RoomAccountDataEventType, room::member::MembershipState},
-};
-use serde::Deserialize;
-use serde_json::{Map, Value};
-
-#[derive(Default, Deserialize)]
-struct TagsContent {
-    #[serde(default)]
-    tags: Map<String, Value>,
-}
-
-const FAVOURITE_TAG: &str = "m.favourite";
-const USER_TAG_PREFIX: &str = "u.";
+use ruma::{OwnedUserId, events::room::member::MembershipState};
+use serde_json::Value;
 
 struct RoomTags {
     is_pinned: bool,
@@ -34,11 +22,7 @@ struct RoomTags {
 }
 
 fn room_tags(tx: &ReadTx<'_>, room: &StoredRoom) -> Result<RoomTags, StoreError> {
-    let tags = tx
-        .room_account_data(&room.room_id, &RoomAccountDataEventType::Tag)?
-        .and_then(|raw| raw.get_field::<TagsContent>("content").ok().flatten())
-        .unwrap_or_default()
-        .tags;
+    let tags = stored_tags(tx, &room.room_id)?;
     let mut folders: Vec<String> = tags
         .keys()
         .filter_map(|tag| tag.strip_prefix(USER_TAG_PREFIX))
@@ -152,7 +136,7 @@ pub(crate) fn summary(
         name: room.name.clone().unwrap_or_else(|| room_id.to_string()),
         avatar_url,
         is_invited,
-        is_encrypted: room.encrypted,
+        is_encrypted: room.is_encrypted(),
         is_pinned: tags.is_pinned,
         favourite_order: tags.favourite_order,
         folders: tags.folders,
@@ -171,7 +155,7 @@ pub(crate) fn summary(
         notification_mode: push::notification_mode(
             &account.ruleset,
             room_id,
-            room.encrypted,
+            room.is_encrypted(),
             active_members(room),
         ),
         inviter,

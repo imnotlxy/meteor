@@ -22,6 +22,16 @@ stored_enum! {
     }
 }
 
+stored_enum! {
+    /// Whether a room is encrypted. A room stands as not encrypted only once
+    /// something proved it, since sending goes by this.
+    pub enum RoomEncryption {
+        NotEncrypted = 0,
+        Encrypted = 1,
+        Unknown = 2,
+    }
+}
+
 /// One room of the account. `preview` is encoded by the room list, which alone
 /// reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,7 +40,7 @@ pub struct RoomRow {
     pub membership: MembershipState,
     pub name: Option<String>,
     pub avatar: Option<OwnedMxcUri>,
-    pub encrypted: bool,
+    pub encryption: RoomEncryption,
     pub is_direct: bool,
     pub is_space: bool,
     pub bump_stamp: Option<i64>,
@@ -59,6 +69,12 @@ pub struct RoomRow {
     pub preview_status: PreviewStatus,
 }
 
+impl RoomRow {
+    pub fn is_encrypted(&self) -> bool {
+        self.encryption == RoomEncryption::Encrypted
+    }
+}
+
 /// A member the server picked to describe the room.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeroRow {
@@ -67,7 +83,7 @@ pub struct HeroRow {
     pub avatar: Option<OwnedMxcUri>,
 }
 
-const ROOM_COLUMNS: &str = "room_id, membership, name, avatar, encrypted, is_direct, is_space,
+const ROOM_COLUMNS: &str = "room_id, membership, name, avatar, encryption, is_direct, is_space,
     bump_stamp, members_complete, joined_count, invited_count, notification_count,
     highlight_count, unread_messages, marked_unread, read_up_to, local_read_echo, invite_seen_at,
     sync_generation, successor, predecessor, preview, preview_status";
@@ -83,7 +99,7 @@ fn room_row(row: &Row<'_>) -> rusqlite::Result<RoomRow> {
         membership: row.get::<_, String>(1)?.into(),
         name: row.get(2)?,
         avatar: row.get::<_, Option<String>>(3)?.map(OwnedMxcUri::from),
-        encrypted: row.get(4)?,
+        encryption: row.get(4)?,
         is_direct: row.get(5)?,
         is_space: row.get(6)?,
         bump_stamp: row.get(7)?,
@@ -176,7 +192,7 @@ impl ReplayableTx<'_> {
                 room.membership.as_str(),
                 room.name,
                 room.avatar.as_ref().map(|avatar| avatar.as_str()),
-                room.encrypted,
+                room.encryption,
                 room.is_direct,
                 room.is_space,
                 room.bump_stamp,
@@ -241,6 +257,7 @@ impl DurableTx<'_> {
             "chunks",
             "chunk_events",
             "drafts",
+            "pending_reads",
         ] {
             self.connection
                 .prepare_cached(&format!("DELETE FROM {table} WHERE room_id = ?1"))?
