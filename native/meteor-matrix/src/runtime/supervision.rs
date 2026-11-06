@@ -14,6 +14,7 @@ use crate::accounts::Account;
 use crate::crypto::{
     CryptoError, E2eeChanges, E2eeHost, E2eeSync, OutgoingRequests, SyncEnd, earliest_of,
 };
+use crate::ops::{keep_own_presence_alive, push_presence_changes};
 use crate::rooms::{LeftElsewhereChecks, backfill_previews, mark_rooms_left_elsewhere};
 use crate::send::{self, RoomMessages};
 use meteor_dto::{ErrorCode, SyncState};
@@ -41,6 +42,8 @@ pub struct SyncControl {
     retry_now: watch::Sender<u64>,
     /// Moves on when the room list is up to date again.
     caught_up: watch::Sender<u64>,
+    /// Moves on when previews may have lost what they showed.
+    previews_unsettled: watch::Sender<u64>,
     /// Moves on when that follows a failure.
     recoveries: watch::Sender<u64>,
     /// Moves on with every sign of life from the server.
@@ -66,6 +69,7 @@ impl Default for SyncControl {
             health: Mutex::default(),
             retry_now: watch::Sender::new(0),
             caught_up: watch::Sender::new(0),
+            previews_unsettled: watch::Sender::new(0),
             recoveries: watch::Sender::new(0),
             reachable: watch::Sender::new(0),
             states: watch::Sender::new(SyncState::Updating),
@@ -136,6 +140,12 @@ impl SyncControl {
             until_told_otherwise(&mut retry_now, wait).await;
             attempt += 1;
         }
+    }
+
+    /// Has the previews stored events can't settle looked at without waiting
+    /// for the room list to catch up.
+    pub(crate) fn settle_previews(&self) {
+        self.previews_unsettled.send_modify(|count| *count += 1);
     }
 
     /// Changes with every sign of life from the server.
@@ -314,6 +324,14 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
         RoomMessages::new(running.session.clone()),
         running.left_elsewhere.clone(),
     ));
+    tasks.spawn(push_presence_changes(
+        account.clone(),
+        running.session.clone(),
+    ));
+    tasks.spawn(keep_own_presence_alive(
+        running.session.clone(),
+        running.control().wanted.subscribe(),
+    ));
     tasks.spawn(keep_connected(running));
 }
 
@@ -347,11 +365,21 @@ async fn follow_settings(running: Arc<Running>) {
 }
 
 /// Goes over the previews stored events can't settle whenever the room list
-/// has caught up: rooms that failed last time get their next chance then.
+/// has caught up, when rooms that failed last time get their next chance, and
+/// when a change took away what previews showed: a sync that already caught up
+/// may be all that comes for a long time.
 async fn settle_previews(running: Arc<Running>) {
     let server = ServerApi(running.session.net.clone());
     let mut caught_up = running.control().caught_up.subscribe();
-    while caught_up.changed().await.is_ok() {
+    let mut unsettled = running.control().previews_unsettled.subscribe();
+    loop {
+        let moved_on = tokio::select! {
+            moved_on = caught_up.changed() => moved_on,
+            moved_on = unsettled.changed() => moved_on,
+        };
+        if moved_on.is_err() {
+            return;
+        }
         let rooms = &running.session.rooms;
         match rooms.rooms_needing_backfill().await {
             Ok(needing) => {

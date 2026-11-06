@@ -4,6 +4,7 @@
 use meteor_store::{ChunkEventPosition, ChunkRow, ReadTx, ReplayableTx, StoreError, StoredEvent};
 use ruma::{
     EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, RoomId,
+    events::StateEventType,
     events::{AnySyncTimelineEvent, TimelineEventType, relation::RelationType},
     serde::Raw,
 };
@@ -103,25 +104,41 @@ pub(crate) fn is_undecrypted(event: &StoredEvent) -> bool {
     event.event_type == TimelineEventType::RoomEncrypted && event.decrypted.is_none()
 }
 
-/// The event a redaction takes away: older rooms name it next to the
-/// content, newer ones inside it.
+/// The event a redaction takes away.
 pub(crate) fn redaction_target(event: &StoredEvent) -> Option<OwnedEventId> {
     if event.event_type != TimelineEventType::RoomRedaction {
         return None;
     }
-    let beside_content = event
-        .raw
-        .get_field::<OwnedEventId>("redacts")
-        .ok()
-        .flatten();
+    redacts(&event.raw)
+}
+
+/// [`redaction_target`] of an event as sync sent it.
+pub(super) fn raw_redaction_target<T>(event: &Raw<T>) -> Option<OwnedEventId> {
+    let event_type = event.get_field::<TimelineEventType>("type").ok().flatten();
+    (event_type? == TimelineEventType::RoomRedaction)
+        .then(|| redacts(event))
+        .flatten()
+}
+
+/// Older rooms name the event next to the content, newer ones inside it.
+fn redacts<T>(event: &Raw<T>) -> Option<OwnedEventId> {
+    let beside_content = event.get_field::<OwnedEventId>("redacts").ok().flatten();
     beside_content.or_else(|| {
         let content = event
-            .raw
             .get_field::<serde_json::Value>("content")
             .ok()
             .flatten()?;
         EventId::parse(content.get("redacts")?.as_str()?).ok()
     })
+}
+
+/// The type, state key and ID of a state event as sync sent it.
+pub(super) fn state_head<T>(event: &Raw<T>) -> Option<(StateEventType, String, OwnedEventId)> {
+    Some((
+        event.get_field("type").ok().flatten()?,
+        event.get_field("state_key").ok().flatten()?,
+        event.get_field("event_id").ok().flatten()?,
+    ))
 }
 
 /// What became of a copy of an event on reaching the store.

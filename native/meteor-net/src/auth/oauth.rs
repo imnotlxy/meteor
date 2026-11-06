@@ -20,7 +20,10 @@ use ruma::{
     api::client::{
         account::whoami,
         device::update_device,
-        discovery::get_authorization_server_metadata::{self, v1::AuthorizationServerMetadata},
+        discovery::get_authorization_server_metadata::{
+            self,
+            v1::{AccountManagementActionData, AuthorizationServerMetadata, DeviceDeleteData},
+        },
     },
 };
 use serde_json::json;
@@ -83,6 +86,22 @@ pub(crate) async fn server_metadata(net: &Net) -> Result<AuthorizationServerMeta
     };
     validated.map_err(|error| OAuthError::InvalidMetadata(error.to_string()))?;
     Ok(metadata)
+}
+
+/// The page of the authorization server where the account is managed, if the
+/// server can be asked and names one.
+pub async fn account_management_url(net: &Net) -> Option<Url> {
+    server_metadata(net).await.ok()?.account_management_uri
+}
+
+/// The page where the user signs `device_id` out, if there is one.
+pub async fn device_delete_url(net: &Net, device_id: &DeviceId) -> Option<String> {
+    let metadata = server_metadata(net).await.ok()?;
+    metadata
+        .account_management_url_with_action(AccountManagementActionData::DeviceDelete(
+            DeviceDeleteData::new(device_id),
+        ))
+        .map(|url| url.to_string())
 }
 
 /// Registers Meteor and puts together the address that starts the login.

@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -28,7 +29,17 @@ from normalize import (  # noqa: E402
     rewrite_ids,
 )
 from stack_diff import AGREEMENT, UNEXPLAINED, UNFINISHED, compare_results  # noqa: E402
-from surfaces import EXERCISED, REQUIRED_SURFACES, UNCOVERED, tiny_png  # noqa: E402
+from surfaces import (  # noqa: E402
+    EXERCISED,
+    REQUIRED_SURFACES,
+    STEPS,
+    TESTED,
+    UNCOVERED,
+    Surfaces,
+    WrongCounts,
+    keyword_counts,
+    tiny_png,
+)
 from workload import ACTS_ON_WHAT_IS_SHOWN, generate  # noqa: E402
 
 
@@ -203,6 +214,80 @@ class RequiredSurfaces(unittest.TestCase):
     def test_the_image_is_the_same_in_every_run(self):
         self.assertEqual(tiny_png(1), tiny_png(1))
         self.assertNotEqual(tiny_png(1), tiny_png(2))
+
+
+class SurfaceSteps(unittest.TestCase):
+    def test_every_required_surface_is_a_method_of_the_surfaces(self):
+        self.assertEqual(set(STEPS), set(REQUIRED_SURFACES))
+        for name, step in STEPS.items():
+            self.assertIs(vars(Surfaces).get(step.__name__), step, name)
+
+
+def counts(unread: int, mentions: int) -> dict:
+    return {
+        "unreadCount": unread,
+        "unreadMentionsCount": mentions,
+        "notificationMode": "mentionsOnly",
+    }
+
+
+class KeywordCounts(unittest.TestCase):
+    def test_only_the_message_with_the_keyword_adds(self):
+        added = keyword_counts(counts(2, 1), counts(2, 1), counts(3, 2))
+        self.assertEqual(added["plain"], {"unreadCount": 0, "unreadMentionsCount": 0})
+        self.assertEqual(added["keyword"], {"unreadCount": 1, "unreadMentionsCount": 1})
+
+    def test_a_plain_message_that_counts_is_wrong(self):
+        with self.assertRaises(WrongCounts):
+            keyword_counts(counts(0, 0), counts(1, 0), counts(2, 1))
+
+    def test_a_keyword_that_does_not_count_is_wrong(self):
+        with self.assertRaises(WrongCounts):
+            keyword_counts(counts(0, 0), counts(0, 0), counts(0, 0))
+
+
+class RulesAccount:
+    """The account and the client showing it: a room is muted while its override
+    exists, and every change and every wait lands in `log`, in order."""
+
+    def __init__(self, mode: str):
+        self.usual_mode = mode
+        self.mode = mode
+        self.log: list = []
+
+    def call(self, method: str, path: str, body: dict | None = None) -> None:
+        self.log.append((method, path))
+        if "/override/" in path:
+            self.mode = "mute" if method == "PUT" else self.usual_mode
+
+    def command(self, name: str, args: dict | None = None) -> list[dict]:
+        return [{"id": "room", "notificationMode": self.mode}]
+
+    def until(self, check, what: str) -> dict:
+        found = check()
+        self.log.append(found["notificationMode"])
+        return found
+
+
+class KeywordBarrier(unittest.TestCase):
+    def test_the_rules_are_shown_committed_before_the_room_is_used(self):
+        account = RulesAccount("mentionsOnly")
+        run = SimpleNamespace(users={TESTED: account}, client=account)
+
+        row = Surfaces(run, account).await_keyword_rule("room", "mentionsOnly")
+
+        mute = "/pushrules/global/override/room"
+        self.assertEqual(
+            account.log,
+            [
+                ("PUT", "/pushrules/global/content/comet"),
+                ("PUT", mute),
+                "mute",
+                ("DELETE", mute),
+                "mentionsOnly",
+            ],
+        )
+        self.assertEqual(row["notificationMode"], "mentionsOnly")
 
 
 class AllowlistEntries(unittest.TestCase):

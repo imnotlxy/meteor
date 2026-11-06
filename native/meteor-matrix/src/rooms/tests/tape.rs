@@ -282,6 +282,7 @@ async fn a_failed_transaction_takes_the_rooms_back_with_the_position() -> TestRe
                 user_id: &super::me(),
                 rules: &rules,
                 received_at: received_at(),
+                pack_revisions: &Default::default(),
             };
             apply_batch(tx, &batch, &context)?;
             tx.set_sync_pos(SyncConnection::Rooms, &batch.pos)?;

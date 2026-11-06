@@ -8,6 +8,7 @@ use super::{
     status::Link,
     supervision::{PairEnd, Running, reload_members_of},
 };
+use crate::ops::publish_account_changes;
 use crate::rooms::{ApplyOutcome, RoomCountWatch};
 use meteor_dto::{OwnMembershipData, SpaceRoomMembershipData};
 use meteor_net::SendOptions;
@@ -140,6 +141,7 @@ pub(super) async fn run(
                         if let Err(stale) = connection.commit(batch.id()) {
                             return PairEnd::Failed(stale.to_string());
                         }
+                        publish_account_changes(&running.account, session, &batch, &outcome).await;
                         after_commit(running, &batch, outcome, &mut count_watch);
                         running.progressed(Link::Rooms, connection.is_running());
                         continue;

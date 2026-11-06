@@ -5,6 +5,7 @@
 use super::{
     account::AccountView,
     event_log::{self, redaction_target},
+    packs::{PackRevisions, apply_timeline_packs},
     row::{RowWork, new_room, refresh_rooms},
     rules::RoomRules,
     state::{self, is_stripped},
@@ -44,6 +45,10 @@ pub struct ApplyOutcome {
     pub newly_encrypted: BTreeSet<OwnedRoomId>,
     /// Rooms whose own membership changed, and what to.
     pub membership_changes: BTreeMap<OwnedRoomId, MembershipState>,
+    /// Global account data that differs from what was stored.
+    pub changed_account_data: Vec<GlobalAccountDataEventType>,
+    /// Rooms whose stored image packs changed.
+    pub changed_packs: BTreeSet<OwnedRoomId>,
 }
 
 /// The inputs of one application of a response.
@@ -52,6 +57,7 @@ pub struct ApplyContext<'a> {
     pub rules: &'a RoomRules,
     /// When the response came in, the time of an invite without any of its own.
     pub received_at: MilliSecondsSinceUnixEpoch,
+    pub pack_revisions: &'a PackRevisions,
 }
 
 #[derive(Deserialize)]
@@ -73,8 +79,11 @@ pub fn apply_batch(
     batch: &SyncBatch,
     context: &ApplyContext<'_>,
 ) -> Result<ApplyOutcome, StoreError> {
-    let mut outcome = ApplyOutcome::default();
-    let account_changed = apply_account_data(tx, batch)?;
+    let mut outcome = ApplyOutcome {
+        changed_account_data: apply_account_data(tx, batch)?,
+        ..ApplyOutcome::default()
+    };
+    let account_changed = outcome.changed_account_data.iter().any(reaches_rooms);
     let account = AccountView::read(tx, context.user_id)?;
 
     let mut work = BTreeMap::new();
@@ -94,27 +103,34 @@ pub fn apply_batch(
     Ok(outcome)
 }
 
-/// Whether the response changed something every room's row depends on. Servers
-/// repeat account data on reconnecting, which must not cost a recount of every
-/// room.
-fn apply_account_data(tx: &mut ReplayableTx<'_>, batch: &SyncBatch) -> Result<bool, StoreError> {
-    let mut changed = false;
+/// Whether a change shows in every room's row.
+fn reaches_rooms(event_type: &GlobalAccountDataEventType) -> bool {
+    matches!(
+        event_type,
+        GlobalAccountDataEventType::PushRules
+            | GlobalAccountDataEventType::IgnoredUserList
+            | GlobalAccountDataEventType::Direct
+    )
+}
+
+/// What the response really changed. Servers repeat account data on
+/// reconnecting, which must not cost a recount of every room or tell the user
+/// interface anything.
+fn apply_account_data(
+    tx: &mut ReplayableTx<'_>,
+    batch: &SyncBatch,
+) -> Result<Vec<GlobalAccountDataEventType>, StoreError> {
+    let mut changed = Vec::new();
     for raw in &batch.account_data {
         let Ok(head) = raw.deserialize_as_unchecked::<AccountDataHead>() else {
             continue;
         };
         let event_type = GlobalAccountDataEventType::from(head.event_type.as_str());
-        let reaches_rooms = matches!(
-            event_type,
-            GlobalAccountDataEventType::PushRules
-                | GlobalAccountDataEventType::IgnoredUserList
-                | GlobalAccountDataEventType::Direct
-        );
-        if reaches_rooms {
-            let stored = tx.account_data(&event_type)?;
-            changed |= stored.is_none_or(|stored| stored.json().get() != raw.json().get());
+        let stored = tx.account_data(&event_type)?;
+        if stored.is_none_or(|stored| stored.json().get() != raw.json().get()) {
+            tx.put_account_data(&event_type, raw)?;
+            changed.push(event_type);
         }
-        tx.put_account_data(&event_type, raw)?;
     }
     Ok(changed)
 }
@@ -162,6 +178,9 @@ fn apply_room(
                 work.recount();
             }
             work.details |= apply_timeline_members(tx, room_id, &entry.timeline)?;
+            if apply_timeline_packs(tx, room_id, &entry.timeline, context.pack_revisions)? {
+                outcome.changed_packs.insert(room_id.to_owned());
+            }
             let first_history =
                 before != Some(MembershipState::Join) && tx.last_chunk_id(room_id)?.is_none();
             let appended = event_log::append_live(

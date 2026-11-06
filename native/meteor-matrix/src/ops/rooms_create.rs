@@ -293,7 +293,10 @@ fn members_failure(error: MembersError) -> HubError {
 
 /// `work`, unless the account ends first: nothing else ends what waits for as
 /// long as the server asks.
-async fn while_running<T>(account: &Account, work: impl Future<Output = T>) -> Result<T, HubError> {
+pub(super) async fn while_running<T>(
+    account: &Account,
+    work: impl Future<Output = T>,
+) -> Result<T, HubError> {
     let token = account.tasks().token();
     token
         .run_until_cancelled(work)
@@ -397,13 +400,13 @@ fn encryption_state() -> Raw<AnyInitialStateEvent> {
         .to_raw_any()
 }
 
-fn session_of(account: &Account) -> Result<Arc<Session>, HubError> {
+pub(super) fn session_of(account: &Account) -> Result<Arc<Session>, HubError> {
     account
         .session()
         .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "Not logged in"))
 }
 
-fn own_user(session: &Session) -> Result<OwnedUserId, HubError> {
+pub(super) fn own_user(session: &Session) -> Result<OwnedUserId, HubError> {
     session
         .net
         .meta()
@@ -415,7 +418,7 @@ fn own_server(session: &Session) -> Result<Vec<OwnedServerName>, HubError> {
     Ok(vec![own_user(session)?.server_name().to_owned()])
 }
 
-fn store_failure(error: StoreError) -> HubError {
+pub(super) fn store_failure(error: StoreError) -> HubError {
     HubError::new(ErrorCode::Unknown, error.to_string())
 }
 

@@ -16,12 +16,13 @@ from __future__ import annotations
 import hashlib
 import struct
 import zlib
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from harness.fences import item_by_event, settled_item, to_device_fence
 from harness.headless import Client, CommandFailed, Launch
-from harness.matrix import PASSWORD
+from harness.matrix import PASSWORD, quote
 from normalize import (
     keyed_by,
     normalize_timeline,
@@ -46,6 +47,7 @@ MEDIA = "media"
 ATTACHMENTS = "attachments"
 OFFLINE = "offlineRecovery"
 NOTIFICATIONS = "notificationMode"
+PUSH_RULES = "pushRulesAndKeywords"
 # In the order they run.
 REQUIRED_SURFACES = (
     CONVERSATION,
@@ -57,6 +59,7 @@ REQUIRED_SURFACES = (
     ATTACHMENTS,
     OFFLINE,
     NOTIFICATIONS,
+    PUSH_RULES,
 )
 # The room a surface works in comes from another one.
 BUILDS_ON = {
@@ -67,10 +70,12 @@ BUILDS_ON = {
     ATTACHMENTS: CONVERSATION,
     OFFLINE: CONVERSATION,
     NOTIFICATIONS: MEMBERS,
+    PUSH_RULES: NOTIFICATIONS,
 }
 
 SECRET_ROOM = "e2ee"
 OWN_ROOM = "own"
+KEYWORD = "comet"
 IMAGE_SIDE = 2
 MODERATOR_LEVEL = 50
 ATTACHMENT_SIZE = 300_000
@@ -97,6 +102,23 @@ def tiny_png(red: int) -> bytes:
 
 def digest(data: bytes | None) -> str | None:
     return hashlib.sha256(data).hexdigest() if data is not None else None
+
+
+class WrongCounts(Exception):
+    """A client counted against what the push rules say."""
+
+
+def keyword_counts(before: dict, plain: dict, keyword: dict) -> dict:
+    """What each message added to the room's counts. Both builds being wrong
+    the same way would not show in comparing them."""
+    fields = ("unreadCount", "unreadMentionsCount")
+    added = {
+        "plain": {field: plain[field] - before[field] for field in fields},
+        "keyword": {field: keyword[field] - plain[field] for field in fields},
+    }
+    if any(added["plain"].values()) or not all(added["keyword"].values()):
+        raise WrongCounts(str(added))
+    return {**added, "notificationMode": keyword["notificationMode"]}
 
 
 def rooms_of(client: Client) -> list[dict]:
@@ -145,19 +167,8 @@ class Surfaces:
     # Running them.
 
     def perform(self) -> dict[str, dict]:
-        steps: dict[str, Callable[[], dict]] = {
-            CONVERSATION: self.conversation,
-            DRAFTS: self.drafts,
-            MEMBERS: self.members,
-            SHIELDS: self.shields,
-            SAS: self.sas,
-            MEDIA: self.media,
-            ATTACHMENTS: self.attachments,
-            OFFLINE: self.offline,
-            NOTIFICATIONS: self.notifications,
-        }
         for name in REQUIRED_SURFACES:
-            self.results[name] = self.outcome(name, steps[name])
+            self.results[name] = self.outcome(name, partial(STEPS[name], self))
         return self.results
 
     def outcome(self, name: str, step: Callable[[], dict]) -> dict:
@@ -653,6 +664,52 @@ class Surfaces:
 
         return {"details": self.exported(self.tested.until(details, "waiting for the new mode"))}
 
+    def row_of(self, room: str) -> dict | None:
+        return next((row for row in rooms_of(self.tested) if row["id"] == room), None)
+
+    def await_mode(self, room: str, mode: str) -> dict:
+        def in_mode() -> dict | None:
+            row = self.row_of(room)
+            return row if row and row["notificationMode"] == mode else None
+
+        return self.tested.until(in_mode, f"waiting for the room to say {mode}")
+
+    def await_keyword_rule(self, room: str, mode: str) -> dict:
+        """The rules reach a client as one event, and nothing shows the keyword.
+        So a second change that does show follows it: the client that shows the
+        room muted has committed the rules with the keyword in them."""
+        user = self.run.users[TESTED]
+        user.call(
+            "PUT",
+            f"/pushrules/global/content/{KEYWORD}",
+            {"pattern": KEYWORD, "actions": ["notify", {"set_tweak": "highlight"}]},
+        )
+        mute = f"/pushrules/global/override/{quote(room)}"
+        match_room = {"kind": "event_match", "key": "room_id", "pattern": room}
+        user.call("PUT", mute, {"conditions": [match_room], "actions": []})
+        self.await_mode(room, "mute")
+        user.call("DELETE", mute)
+        return self.await_mode(room, mode)
+
+    def row_after_peer_says(self, room: str, body: str) -> dict:
+        sent = self.peer.command("send_message", {"roomId": room, "body": body, "mentions": []})
+
+        def shown() -> dict | None:
+            row = self.row_of(room)
+            last = (row or {}).get("lastMessage") or {}
+            return row if last.get("eventId") == sent["eventId"] else None
+
+        return self.tested.until(shown, f"waiting for {body!r}")
+
+    def push_rules(self) -> dict:
+        """A keyword set on another device counts in the room that only notifies
+        of mentions: a message without it does not, one with it does."""
+        room = self.run.room_ids[OWN_ROOM]
+        before = self.await_keyword_rule(room, "mentionsOnly")
+        plain = self.row_after_peer_says(room, "Nothing to see")
+        keyword = self.row_after_peer_says(room, f"Look, a {KEYWORD}")
+        return keyword_counts(before, plain, keyword)
+
 
 def start_peer(run: "Run", options: Any) -> Client:
     data = options.directory / "peer"
@@ -662,3 +719,19 @@ def start_peer(run: "Run", options: Any) -> Client:
     peer.configure()
     peer.login(run.url, PEER, PASSWORD, None)
     return peer
+
+
+# Every required surface and what performs it. Being looked up here, a method
+# that fell out of the class stops the tool from starting.
+STEPS: dict[str, Callable[[Surfaces], dict]] = {
+    CONVERSATION: Surfaces.conversation,
+    DRAFTS: Surfaces.drafts,
+    MEMBERS: Surfaces.members,
+    SHIELDS: Surfaces.shields,
+    SAS: Surfaces.sas,
+    MEDIA: Surfaces.media,
+    ATTACHMENTS: Surfaces.attachments,
+    OFFLINE: Surfaces.offline,
+    NOTIFICATIONS: Surfaces.notifications,
+    PUSH_RULES: Surfaces.push_rules,
+}

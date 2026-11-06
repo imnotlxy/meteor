@@ -5,7 +5,7 @@ use super::supervision::SyncControl;
 use crate::accounts::Account;
 use crate::crypto::{CryptoDriver, CryptoError, Holder};
 use crate::media::Media;
-use crate::ops::DirectChatLocks;
+use crate::ops::{AccountOps, DirectChatLocks};
 use crate::rooms::{RoomRules, RoomsModel};
 use crate::send::{SendQueue, draft_wording};
 use matrix_sdk_crypto::store::CryptoStoreError;
@@ -27,6 +27,7 @@ pub struct Session {
     pub direct_chats: DirectChatLocks,
     pub send: Arc<SendQueue>,
     pub media: Media,
+    pub account: AccountOps,
 }
 
 impl Session {
@@ -80,6 +81,7 @@ impl Session {
             direct_chats: DirectChatLocks::default(),
             send: Arc::new(send),
             media,
+            account: AccountOps::default(),
         })
     }
 

@@ -99,6 +99,9 @@ pub(crate) struct ServerState {
     pub(crate) sync_waits: bool,
     /// What the rooms connection gets next, each entry a whole response.
     pub(crate) room_responses: VecDeque<Value>,
+    /// What the connection of the room packs gets next, and what it asked.
+    pub(crate) pack_responses: VecDeque<Route>,
+    pub(crate) pack_requests: Vec<Value>,
     /// All members of a room, for those who ask.
     pub(crate) members: BTreeMap<String, Vec<Value>>,
     /// Each event once, however often its transaction came in.
@@ -630,6 +633,13 @@ impl ServerState {
             since: since.clone(),
         });
         let connection = body["conn_id"].as_str().unwrap_or_default().to_owned();
+        if connection == "meteor-packs" {
+            self.pack_requests.push(body.clone());
+            return self
+                .pack_responses
+                .pop_front()
+                .unwrap_or_else(|| Route::ok(json!({ "pos": "1", "rooms": {} })));
+        }
         self.connections.push(connection.clone());
         if pos
             .as_ref()

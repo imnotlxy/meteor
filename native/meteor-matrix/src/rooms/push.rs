@@ -1,17 +1,51 @@
 //! Push rule evaluation for one room, and the room's notification mode.
 
-use super::{account::AccountView, row::active_members, state};
+use super::{RoomsModel, account::AccountView, row::active_members, state};
 use futures_util::FutureExt;
 use meteor_dto::RoomNotificationModeData;
 use meteor_store::{ReadTx, RoomRow as StoredRoom, StoreError};
 use ruma::{
-    RoomId, UInt,
-    events::AnySyncTimelineEvent,
+    OwnedRoomId, RoomId, UInt,
+    events::{AnySyncTimelineEvent, GlobalAccountDataEventType},
     push::{
         Action, PredefinedUnderrideRuleId, PushCondition, PushConditionRoomCtx, RuleKind, Ruleset,
     },
     serde::Raw,
 };
+use serde_json::json;
+
+impl RoomsModel {
+    pub(crate) async fn ruleset(&self) -> Result<Ruleset, StoreError> {
+        let user_id = self.user_id.clone();
+        self.store
+            .read(move |tx| Ok(AccountView::read(tx, &user_id)?.ruleset))
+            .await
+    }
+
+    /// Takes in a change of the push rules that the server accepted, so that
+    /// `room_id` shows it without waiting for sync to bring it back.
+    pub(crate) async fn accept_ruleset(
+        &self,
+        room_id: OwnedRoomId,
+        change: impl FnOnce(Ruleset) -> Ruleset + Send + 'static,
+    ) -> Result<(), StoreError> {
+        let user_id = self.user_id.clone();
+        self.write_and_publish(room_id, move |tx| {
+            let ruleset = change(AccountView::read(tx, &user_id)?.ruleset);
+            let event_type = GlobalAccountDataEventType::PushRules;
+            let event = json!({
+                "type": event_type.to_string(),
+                "content": { "global": ruleset },
+            });
+            // What `to_string` wrote always parses.
+            match Raw::from_json_string(event.to_string()) {
+                Ok(raw) => tx.put_account_data(&event_type, &raw),
+                Err(_) => Ok(()),
+            }
+        })
+        .await
+    }
+}
 
 /// What the push rules say about an event of the room.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -97,7 +131,10 @@ pub(crate) fn notification_mode(
     })
 }
 
-fn user_defined_mode(ruleset: &Ruleset, room_id: &RoomId) -> Option<RoomNotificationModeData> {
+pub(crate) fn user_defined_mode(
+    ruleset: &Ruleset,
+    room_id: &RoomId,
+) -> Option<RoomNotificationModeData> {
     let muted = ruleset.override_.iter().any(|rule| {
         rule.enabled
             && rule.conditions.iter().any(|condition| {

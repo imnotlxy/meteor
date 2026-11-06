@@ -19,6 +19,7 @@ mod left_elsewhere;
 mod list;
 mod marks;
 mod name;
+mod packs;
 mod preview;
 mod push;
 mod row;
@@ -41,6 +42,8 @@ pub use left_elsewhere::{
     LeftElsewhereChecks, RoomCountWatch, ServerRooms, invite_check_body, mark_rooms_left_elsewhere,
 };
 pub use marks::{MarkRequests, MarkWrite, UnreadMarkWrites, mark_requests, unstable_mark_is_set};
+pub use packs::{PackRevisions, ROOM_EMOTES};
+pub(crate) use push::user_defined_mode;
 pub use rules::{DraftWording, RoomRules};
 pub(crate) use state::power_levels;
 pub use unread::{UnreadState, unread_mentions};
@@ -107,6 +110,7 @@ pub struct RoomsModel {
     store: Arc<Store>,
     user_id: OwnedUserId,
     rules: Arc<RoomRules>,
+    pack_revisions: Arc<PackRevisions>,
     rows: Mutex<Rows>,
     changes: broadcast::Sender<RoomListChange>,
     /// Holds a publish back between its read and taking the result in.
@@ -125,6 +129,7 @@ impl RoomsModel {
             store,
             user_id,
             rules,
+            pack_revisions: Arc::default(),
             rows: Mutex::default(),
             changes,
             #[cfg(test)]
@@ -136,6 +141,10 @@ impl RoomsModel {
 
     pub(crate) fn store(&self) -> &Store {
         &self.store
+    }
+
+    pub(crate) fn pack_revisions(&self) -> &Arc<PackRevisions> {
+        &self.pack_revisions
     }
 
     pub fn snapshot(&self) -> RoomListSnapshot {
@@ -156,6 +165,7 @@ impl RoomsModel {
     ) -> Result<ApplyOutcome, StoreError> {
         let user_id = self.user_id.clone();
         let rules = self.rules.clone();
+        let pack_revisions = self.pack_revisions.clone();
         let outcome = self
             .store
             .write_replayable(move |tx| {
@@ -163,6 +173,7 @@ impl RoomsModel {
                     user_id: &user_id,
                     rules: rules.as_ref(),
                     received_at,
+                    pack_revisions: &pack_revisions,
                 };
                 let outcome = apply_batch(tx, &batch, &context)?;
                 tx.set_sync_pos(SyncConnection::Rooms, &batch.pos)?;
