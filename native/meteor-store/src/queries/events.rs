@@ -1,0 +1,178 @@
+//! Event bodies, deduplicated per room. Their order lives in `chunks`.
+
+use crate::{
+    ReadTx, ReplayableTx, StoreError,
+    sql::{Json, Parsed, Timestamp, json_bytes, stored_timestamp},
+};
+use ruma::{
+    EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId,
+    events::{AnySyncTimelineEvent, TimelineEventType, relation::RelationType},
+    serde::Raw,
+};
+use rusqlite::{OptionalExtension, Row, params};
+
+/// One event as the server sent it, and what decrypting it produced.
+/// `encryption_info` and `push_actions` are encoded by the timeline.
+#[derive(Debug, Clone)]
+pub struct StoredEvent {
+    pub room_id: OwnedRoomId,
+    pub event_id: OwnedEventId,
+    pub sender: OwnedUserId,
+    pub ts: MilliSecondsSinceUnixEpoch,
+    pub event_type: TimelineEventType,
+    pub raw: Raw<AnySyncTimelineEvent>,
+    pub decrypted: Option<Raw<AnySyncTimelineEvent>>,
+    /// The Megolm session whose key is missing; `None` once decrypted.
+    pub utd_session_id: Option<String>,
+    pub encryption_info: Option<Vec<u8>>,
+    pub relates_to: Option<OwnedEventId>,
+    pub rel_type: Option<RelationType>,
+    pub thread_root: Option<OwnedEventId>,
+    pub push_actions: Option<Vec<u8>>,
+}
+
+const EVENT_COLUMNS: &str = "room_id, event_id, sender, ts, type, raw, decrypted, utd_session_id,
+    encryption_info, relates_to, rel_type, thread_root, push_actions";
+
+pub(crate) fn events_missing_session_sql() -> String {
+    format!("SELECT {EVENT_COLUMNS} FROM events WHERE room_id = ?1 AND utd_session_id = ?2")
+}
+
+pub(crate) fn related_events_sql() -> String {
+    format!(
+        "SELECT {EVENT_COLUMNS} FROM events
+         WHERE room_id = ?1 AND relates_to = ?2 AND (?3 IS NULL OR rel_type = ?3)"
+    )
+}
+
+pub(crate) fn thread_events_sql() -> String {
+    format!("SELECT {EVENT_COLUMNS} FROM events WHERE room_id = ?1 AND thread_root = ?2")
+}
+
+fn stored_event(row: &Row<'_>) -> rusqlite::Result<StoredEvent> {
+    Ok(StoredEvent {
+        room_id: row.get::<_, Parsed<_>>(0)?.0,
+        event_id: row.get::<_, Parsed<_>>(1)?.0,
+        sender: row.get::<_, Parsed<_>>(2)?.0,
+        ts: row.get::<_, Timestamp>(3)?.0,
+        event_type: row.get::<_, String>(4)?.into(),
+        raw: row.get::<_, Json<_>>(5)?.0,
+        decrypted: row.get::<_, Option<Json<_>>>(6)?.map(|json| json.0),
+        utd_session_id: row.get(7)?,
+        encryption_info: row.get(8)?,
+        relates_to: row.get::<_, Option<Parsed<_>>>(9)?.map(|id| id.0),
+        rel_type: row.get::<_, Option<String>>(10)?.map(RelationType::from),
+        thread_root: row.get::<_, Option<Parsed<_>>>(11)?.map(|id| id.0),
+        push_actions: row.get(12)?,
+    })
+}
+
+impl ReadTx<'_> {
+    pub fn event(
+        &self,
+        room_id: &RoomId,
+        event_id: &EventId,
+    ) -> Result<Option<StoredEvent>, StoreError> {
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT {EVENT_COLUMNS} FROM events WHERE room_id = ?1 AND event_id = ?2"
+        ))?;
+        Ok(statement
+            .query_row(params![room_id.as_str(), event_id.as_str()], stored_event)
+            .optional()?)
+    }
+
+    /// The events waiting for the key of `session_id`, for the retry when it
+    /// arrives; an index answers this without scanning the room.
+    pub fn events_missing_session(
+        &self,
+        room_id: &RoomId,
+        session_id: &str,
+    ) -> Result<Vec<StoredEvent>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare_cached(&events_missing_session_sql())?;
+        let rows = statement.query_map(params![room_id.as_str(), session_id], stored_event)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The events relating to `target`, of one relation type or of all.
+    pub fn related_events(
+        &self,
+        room_id: &RoomId,
+        target: &EventId,
+        rel_type: Option<&RelationType>,
+    ) -> Result<Vec<StoredEvent>, StoreError> {
+        let mut statement = self.connection.prepare_cached(&related_events_sql())?;
+        let rows = statement.query_map(
+            params![
+                room_id.as_str(),
+                target.as_str(),
+                rel_type.map(RelationType::as_str)
+            ],
+            stored_event,
+        )?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn thread_events(
+        &self,
+        room_id: &RoomId,
+        thread_root: &EventId,
+    ) -> Result<Vec<StoredEvent>, StoreError> {
+        let mut statement = self.connection.prepare_cached(&thread_events_sql())?;
+        let rows = statement.query_map(
+            params![room_id.as_str(), thread_root.as_str()],
+            stored_event,
+        )?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
+fn write_event(
+    tx: &ReplayableTx<'_>,
+    verb: &str,
+    event: &StoredEvent,
+) -> Result<usize, StoreError> {
+    Ok(tx
+        .connection
+        .prepare_cached(&format!(
+            "{verb} INTO events({EVENT_COLUMNS})
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+        ))?
+        .execute(params![
+            event.room_id.as_str(),
+            event.event_id.as_str(),
+            event.sender.as_str(),
+            stored_timestamp(event.ts),
+            event.event_type.to_string(),
+            json_bytes(&event.raw),
+            event.decrypted.as_ref().map(json_bytes),
+            event.utd_session_id,
+            event.encryption_info,
+            event.relates_to.as_ref().map(|id| id.as_str()),
+            event.rel_type.as_ref().map(RelationType::as_str),
+            event.thread_root.as_ref().map(|id| id.as_str()),
+            event.push_actions,
+        ])?)
+}
+
+impl ReplayableTx<'_> {
+    /// Stores `event`, replacing the row of the same ID.
+    pub fn put_event(&mut self, event: &StoredEvent) -> Result<(), StoreError> {
+        write_event(self, "INSERT OR REPLACE", event)?;
+        Ok(())
+    }
+
+    /// Stores `event` unless the room already has it, and tells whether it
+    /// was new. A copy arriving again leaves what decryption stored intact.
+    pub fn insert_event(&mut self, event: &StoredEvent) -> Result<bool, StoreError> {
+        Ok(write_event(self, "INSERT OR IGNORE", event)? > 0)
+    }
+
+    pub fn remove_event(&mut self, room_id: &RoomId, event_id: &EventId) -> Result<(), StoreError> {
+        self.connection
+            .prepare_cached("DELETE FROM events WHERE room_id = ?1 AND event_id = ?2")?
+            .execute(params![room_id.as_str(), event_id.as_str()])?;
+        Ok(())
+    }
+}

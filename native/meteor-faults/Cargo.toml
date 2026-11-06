@@ -7,6 +7,7 @@ edition = "2024"
 workspace = true
 
 [features]
-crash-points = []
+crash-points = ["dep:libc"]
 
 [dependencies]
+libc = { version = "0.2.191", optional = true }

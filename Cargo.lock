@@ -2358,6 +2358,9 @@ dependencies = [
 [[package]]
 name = "meteor-faults"
 version = "0.1.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "meteor-matrix"
@@ -2404,9 +2407,16 @@ dependencies = [
 name = "meteor-store"
 version = "0.1.0"
 dependencies = [
+ "matrix-sdk-base",
+ "matrix-sdk-crypto",
+ "matrix-sdk-sqlite",
  "meteor-faults",
  "ruma",
  "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
