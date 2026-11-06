@@ -5,6 +5,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/status_view.dart';
 
 /// Lists account-wide ignored Matrix users and allows restoring them.
 class IgnoredUsersPage extends StatefulWidget {
@@ -125,45 +126,14 @@ class _IgnoredUsersPageState extends State<IgnoredUsersPage> {
 
     final error = _error;
     if (error != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.error_outline_rounded, size: 44),
-              const SizedBox(height: 12),
-              Text(error, textAlign: TextAlign.center),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: _requestIgnoredUsers,
-                icon: const Icon(Icons.refresh_rounded),
-                label: Text(context.l10n.retry),
-              ),
-            ],
-          ),
-        ),
-      );
+      return StatusView.error(message: error, onRetry: _requestIgnoredUsers);
     }
 
     if (_userIds.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.person_off_outlined, size: 52),
-              const SizedBox(height: 14),
-              Text(context.l10n.ignoredUsersEmpty),
-              const SizedBox(height: 6),
-              Text(
-                context.l10n.ignoredUsersEmptyDescription,
-                textAlign: TextAlign.center,
-              ),
-            ],
-          ),
-        ),
+      return StatusView(
+        icon: Icons.person_off_outlined,
+        title: context.l10n.ignoredUsersEmpty,
+        message: context.l10n.ignoredUsersEmptyDescription,
       );
     }
 

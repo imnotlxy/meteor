@@ -12,6 +12,8 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
+import 'package:meteor/widgets/settings_group.dart';
+import 'package:meteor/widgets/status_view.dart';
 
 enum _DeviceSort { name, lastSeen }
 
@@ -148,7 +150,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     final loadError = _loadError;
     if (devices == null) {
       if (loadError != null) {
-        return _ErrorView(message: loadError, onRetry: _loadDevices);
+        return StatusView.error(message: loadError, onRetry: _loadDevices);
       }
       return const Center(child: CircularProgressIndicator());
     }
@@ -160,36 +162,38 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
 
     return RefreshIndicator(
       onRefresh: _loadDevices,
-      child: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        children: [
-          if (currentDevice != null) ...[
-            _SectionHeader(context.l10n.devicesThisDevice),
-            _DeviceTile(
-              device: currentDevice,
-              isBusy: _busyDeviceIds.contains(currentDevice.deviceId),
-              onVerify: null,
-              onRename: () => _showRenameDialog(currentDevice),
-              onLogout: _logoutCurrentDevice,
+      child: SettingsSliverView(
+        slivers: [
+          if (currentDevice != null)
+            SliverSettingsGroup(
+              title: context.l10n.devicesThisDevice,
+              itemCount: 1,
+              itemBuilder: (context, _) => _DeviceTile(
+                device: currentDevice,
+                isBusy: _busyDeviceIds.contains(currentDevice.deviceId),
+                onVerify: null,
+                onRename: () => _showRenameDialog(currentDevice),
+                onLogout: _logoutCurrentDevice,
+              ),
             ),
-            const Divider(),
-          ],
-          _SectionHeader(
-            otherDevices.isEmpty
+          SliverSettingsGroup(
+            title: otherDevices.isEmpty
                 ? context.l10n.devicesNoOtherDevices
                 : context.l10n.devicesOtherDevices,
+            itemCount: otherDevices.length,
+            itemBuilder: (context, index) {
+              final device = otherDevices[index];
+              return _DeviceTile(
+                device: device,
+                isBusy: _busyDeviceIds.contains(device.deviceId),
+                onVerify: device.hasEncryptionKeys && !device.isVerified
+                    ? () => _verifyDevice(device)
+                    : null,
+                onRename: () => _showRenameDialog(device),
+                onLogout: () => _logoutDevice(device),
+              );
+            },
           ),
-          for (final device in otherDevices)
-            _DeviceTile(
-              device: device,
-              isBusy: _busyDeviceIds.contains(device.deviceId),
-              onVerify: device.hasEncryptionKeys && !device.isVerified
-                  ? () => _verifyDevice(device)
-                  : null,
-              onRename: () => _showRenameDialog(device),
-              onLogout: () => _logoutDevice(device),
-            ),
-          const SizedBox(height: 24),
         ],
       ),
     );
@@ -526,27 +530,6 @@ class _PasswordPromptDialogState extends State<_PasswordPromptDialog> {
   }
 }
 
-class _SectionHeader extends StatelessWidget {
-  final String title;
-
-  const _SectionHeader(this.title);
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      child: Text(
-        title,
-        style: theme.textTheme.titleSmall?.copyWith(
-          color: theme.colorScheme.primary,
-        ),
-      ),
-    );
-  }
-}
-
-
 class _DeviceTile extends StatelessWidget {
   final DeviceInfo device;
   final bool isBusy;
@@ -649,36 +632,6 @@ class _VerificationIcon extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: Icon(icon, color: color),
-    );
-  }
-}
-
-class _ErrorView extends StatelessWidget {
-  final String message;
-  final VoidCallback onRetry;
-
-  const _ErrorView({required this.message, required this.onRetry});
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.error_outline_rounded, size: 44),
-            const SizedBox(height: 12),
-            Text(message, textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh_rounded),
-              label: Text(context.l10n.retry),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

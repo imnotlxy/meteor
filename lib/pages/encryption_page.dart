@@ -11,6 +11,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/recovery_key_dialog_content.dart';
+import 'package:meteor/widgets/settings_group.dart';
 
 /// Shows the encryption status, manages key backup and lets the user verify
 /// this device with a recovery key. Device-to-device verification lives in
@@ -95,11 +96,9 @@ class _EncryptionPageState extends State<EncryptionPage> {
       ),
       body: status == null
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
+          : SettingsListView(
               children: [
-                const SizedBox(height: 8),
                 _StatusSection(status: status),
-                const Divider(),
                 _BackupSection(
                   keyBackupState: status.keyBackupState,
                   recoveryState: status.recoveryState,
@@ -109,8 +108,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
                   onEnable: _showEnableBackupDialog,
                   onReset: _showResetBackupDialog,
                 ),
-                if (recoveryKeyUse != null) ...[
-                  const Divider(),
+                if (recoveryKeyUse != null)
                   _RecoveryKeySection(
                     controller: _recoveryKeyController,
                     use: recoveryKeyUse,
@@ -118,8 +116,6 @@ class _EncryptionPageState extends State<EncryptionPage> {
                     error: _recoveryError?.call(context.l10n),
                     onSubmit: _recoverWithKey,
                   ),
-                ],
-                const Divider(),
                 _DevicesLinkSection(
                   unverifiedOtherDeviceCount: status.devices
                       .where(
@@ -129,9 +125,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
                       .length,
                   onOpen: _openDevices,
                 ),
-                const Divider(),
                 _DangerZoneSection(onResetIdentity: _showResetIdentityDialog),
-                const SizedBox(height: 24),
               ],
             ),
     );
@@ -451,17 +445,12 @@ class _BackupSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
 
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            l10n.encryptionBackup,
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 8),
-          switch (keyBackupState) {
+    return SettingsGroup(
+      title: l10n.encryptionBackup,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: switch (keyBackupState) {
             KeyBackupState.missingKey => _BackupMissingKey(
               needsVerification: needsVerification,
             ),
@@ -479,8 +468,8 @@ class _BackupSection extends StatelessWidget {
               onEnable: onEnable,
             ),
           },
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -617,30 +606,34 @@ class _StatusSection extends StatelessWidget {
         status.ownDeviceStatus == OwnDeviceVerificationStatus.verified;
     final l10n = context.l10n;
 
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    return SettingsGroup(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                verified ? Icons.verified_user : Icons.gpp_maybe_outlined,
-                color: verified ? colorScheme.primary : colorScheme.error,
+              Row(
+                children: [
+                  Icon(
+                    verified ? Icons.verified_user : Icons.gpp_maybe_outlined,
+                    color: verified ? colorScheme.primary : colorScheme.error,
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    verified
+                        ? l10n.encryptionDeviceVerified
+                        : l10n.encryptionDeviceUnverified,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ],
               ),
-              const SizedBox(width: 12),
-              Text(
-                verified
-                    ? l10n.encryptionDeviceVerified
-                    : l10n.encryptionDeviceUnverified,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
+              const SizedBox(height: 8),
+              Text(l10n.encryptionRecoveryState(status.recoveryState.name)),
             ],
           ),
-          const SizedBox(height: 8),
-          Text(l10n.encryptionRecoveryState(status.recoveryState.name)),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -667,55 +660,57 @@ class _RecoveryKeySection extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final failure = error;
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            use == _RecoveryKeyUse.verifyDevice
-                ? l10n.encryptionVerifyWithRecoveryKey
-                : l10n.encryptionRestoreBackupWithRecoveryKey,
-            style: Theme.of(context).textTheme.titleMedium,
+    return SettingsGroup(
+      title: use == _RecoveryKeyUse.verifyDevice
+          ? l10n.encryptionVerifyWithRecoveryKey
+          : l10n.encryptionRestoreBackupWithRecoveryKey,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(switch (use) {
+                _RecoveryKeyUse.verifyDevice =>
+                  l10n.encryptionVerifyWithRecoveryKeyDescription,
+                _RecoveryKeyUse.restoreBackup =>
+                  l10n.encryptionRestoreBackupWithRecoveryKeyDescription,
+                _RecoveryKeyUse.restoreSecrets =>
+                  l10n.encryptionRestoreSecretsWithRecoveryKeyDescription,
+              }),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                enabled: !isLoading,
+                decoration: InputDecoration(
+                  labelText: l10n.encryptionRecoveryKey,
+                ),
+                obscureText: true,
+                maxLines: 1,
+              ),
+              if (failure != null) ...[
+                const SizedBox(height: 12),
+                Semantics(liveRegion: true, child: InlineError(failure)),
+              ],
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: isLoading ? null : onSubmit,
+                child: isLoading
+                    ? const SizedBox(
+                        height: 18,
+                        width: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(
+                        use == _RecoveryKeyUse.verifyDevice
+                            ? l10n.encryptionVerify
+                            : l10n.encryptionRestoreBackup,
+                      ),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
-          Text(switch (use) {
-            _RecoveryKeyUse.verifyDevice =>
-              l10n.encryptionVerifyWithRecoveryKeyDescription,
-            _RecoveryKeyUse.restoreBackup =>
-              l10n.encryptionRestoreBackupWithRecoveryKeyDescription,
-            _RecoveryKeyUse.restoreSecrets =>
-              l10n.encryptionRestoreSecretsWithRecoveryKeyDescription,
-          }),
-          const SizedBox(height: 12),
-          TextField(
-            controller: controller,
-            enabled: !isLoading,
-            decoration: InputDecoration(labelText: l10n.encryptionRecoveryKey),
-            obscureText: true,
-            maxLines: 1,
-          ),
-          if (failure != null) ...[
-            const SizedBox(height: 12),
-            Semantics(liveRegion: true, child: InlineError(failure)),
-          ],
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: isLoading ? null : onSubmit,
-            child: isLoading
-                ? const SizedBox(
-                    height: 18,
-                    width: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Text(
-                    use == _RecoveryKeyUse.verifyDevice
-                        ? l10n.encryptionVerify
-                        : l10n.encryptionRestoreBackup,
-                  ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -735,35 +730,28 @@ class _DevicesLinkSection extends StatelessWidget {
     final hasUnverified = unverifiedOtherDeviceCount > 0;
     final l10n = context.l10n;
 
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            l10n.encryptionVerifyWithAnotherDevice,
-            style: Theme.of(context).textTheme.titleMedium,
+    return SettingsGroup(
+      title: l10n.encryptionVerifyWithAnotherDevice,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+          child: Text(l10n.encryptionVerifyWithAnotherDeviceDescription),
+        ),
+        ListTile(
+          leading: Icon(
+            hasUnverified ? Icons.gpp_maybe_outlined : Icons.devices_outlined,
+            color: hasUnverified ? colorScheme.error : null,
           ),
-          const SizedBox(height: 8),
-          Text(l10n.encryptionVerifyWithAnotherDeviceDescription),
-          const SizedBox(height: 12),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(
-              hasUnverified ? Icons.gpp_maybe_outlined : Icons.devices_outlined,
-              color: hasUnverified ? colorScheme.error : null,
-            ),
-            title: Text(l10n.encryptionDevices),
-            subtitle: Text(
-              hasUnverified
-                  ? l10n.encryptionUnverifiedDevices(unverifiedOtherDeviceCount)
-                  : l10n.encryptionAllDevicesVerified,
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: onOpen,
+          title: Text(l10n.encryptionDevices),
+          subtitle: Text(
+            hasUnverified
+                ? l10n.encryptionUnverifiedDevices(unverifiedOtherDeviceCount)
+                : l10n.encryptionAllDevicesVerified,
           ),
-        ],
-      ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: onOpen,
+        ),
+      ],
     );
   }
 }
@@ -779,31 +767,22 @@ class _DangerZoneSection extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
 
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            l10n.encryptionDangerZone,
-            style: Theme.of(context).textTheme.titleMedium
-                ?.copyWith(color: colorScheme.error),
+    return SettingsGroup(
+      title: l10n.encryptionDangerZone,
+      titleColor: colorScheme.error,
+      children: [
+        ListTile(
+          iconColor: colorScheme.error,
+          textColor: colorScheme.error,
+          leading: const Icon(Icons.restart_alt),
+          title: Text(l10n.encryptionResetIdentity),
+          subtitle: Text(
+            l10n.encryptionResetIdentityDescription,
+            style: TextStyle(color: colorScheme.onSurfaceVariant),
           ),
-          const SizedBox(height: 8),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            iconColor: colorScheme.error,
-            textColor: colorScheme.error,
-            leading: const Icon(Icons.restart_alt),
-            title: Text(l10n.encryptionResetIdentity),
-            subtitle: Text(
-              l10n.encryptionResetIdentityDescription,
-              style: TextStyle(color: colorScheme.onSurfaceVariant),
-            ),
-            onTap: onResetIdentity,
-          ),
-        ],
-      ),
+          onTap: onResetIdentity,
+        ),
+      ],
     );
   }
 }

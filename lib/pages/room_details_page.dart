@@ -23,6 +23,8 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/report_room_dialog.dart';
 import 'package:meteor/widgets/room_notification_mode_dialog.dart';
+import 'package:meteor/widgets/settings_group.dart';
+import 'package:meteor/widgets/status_view.dart';
 
 /// Hub page for a single room: shows room metadata, which users whose power
 /// level allows it can edit, per-room personal settings such as the user's
@@ -268,8 +270,8 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
       if (_isLoading) {
         return const Center(child: CircularProgressIndicator());
       }
-      return _RoomDetailsErrorState(
-        error: switch (_error) {
+      return StatusView.error(
+        message: switch (_error) {
           final error? => hubErrorMessage(
             l10n,
             l10n.roomDetailsLoadFailed,
@@ -292,79 +294,91 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
                 ? () => unawaited(_editRoomProfile(details))
                 : null,
           ),
-          const SizedBox(height: 20),
-          _SectionTitle(l10n.roomDetailsYouInThisRoom),
-          _MyNicknameField(
-            details: details,
-            isSaving: _isSavingNickname,
-            saveError: _nicknameSaveError,
-            onSave: (nickname) => unawaited(_saveNickname(nickname)),
+          SettingsGroup(
+            title: l10n.roomDetailsYouInThisRoom,
+            children: [
+              _MyNicknameField(
+                details: details,
+                isSaving: _isSavingNickname,
+                saveError: _nicknameSaveError,
+                onSave: (nickname) => unawaited(_saveNickname(nickname)),
+              ),
+              _NavigationTile(
+                icon: roomNotificationModeIcon(details.notificationMode),
+                title: l10n.roomNotificationModeTitle,
+                subtitle: roomNotificationModeLabel(
+                  l10n,
+                  details.notificationMode,
+                ),
+                onTap: () => unawaited(_chooseNotificationMode(details)),
+              ),
+            ],
           ),
-          _NavigationTile(
-            icon: roomNotificationModeIcon(details.notificationMode),
-            title: l10n.roomNotificationModeTitle,
-            subtitle: roomNotificationModeLabel(l10n, details.notificationMode),
-            onTap: () => unawaited(_chooseNotificationMode(details)),
+          SettingsGroup(
+            title: l10n.roomDetailsRoomSection,
+            children: [
+              _NavigationTile(
+                icon: Icons.group_outlined,
+                title: l10n.roomDetailsMembers,
+                subtitle: l10n.roomDetailsMemberCount(
+                  details.joinedMembersCount,
+                ),
+                onTap: _openMembers,
+              ),
+              ListenableBuilder(
+                listenable: _knockRequests,
+                builder: (context, _) {
+                  final count = _knockRequests.requests.length;
+                  if (count == 0) {
+                    return const SizedBox.shrink();
+                  }
+                  return _NavigationTile(
+                    icon: Icons.person_search_outlined,
+                    title: l10n.knockRequestsTitle,
+                    subtitle: l10n.knockRequestsPendingCount(count),
+                    onTap: _openKnockRequests,
+                  );
+                },
+              ),
+              _NavigationTile(
+                icon: Icons.photo_library_outlined,
+                title: l10n.roomDetailsMedia,
+                onTap: _openMedia,
+              ),
+              _NavigationTile(
+                icon: Icons.shield_outlined,
+                title: l10n.roomDetailsSecurity,
+                onTap: _openSecurity,
+              ),
+              _NavigationTile(
+                icon: Icons.admin_panel_settings_outlined,
+                title: l10n.roomDetailsRoles,
+                onTap: _openRoles,
+              ),
+              if (details.upgrade case final upgrade?)
+                _NavigationTile(
+                  icon: Icons.upgrade,
+                  title: l10n.roomDetailsUpgrade,
+                  subtitle: l10n.roomDetailsUpgradeSubtitle(
+                    upgrade.targetVersion,
+                  ),
+                  onTap: () => unawaited(_upgradeRoom(upgrade)),
+                ),
+              _NavigationTile(
+                icon: Icons.person_add_alt_1_outlined,
+                title: l10n.roomDetailsInviteUsers,
+                onTap: _openInviteUsers,
+              ),
+              ListTile(
+                leading: const Icon(Icons.link_rounded),
+                title: Text(l10n.roomDetailsCopyLink),
+                onTap: () => unawaited(_copyRoomLink()),
+              ),
+            ],
           ),
-          const SizedBox(height: 20),
-          _SectionTitle(l10n.roomDetailsRoomSection),
-          _NavigationTile(
-            icon: Icons.group_outlined,
-            title: l10n.roomDetailsMembers,
-            subtitle: l10n.roomDetailsMemberCount(details.joinedMembersCount),
-            onTap: _openMembers,
+          SettingsGroup(
+            children: [_ReportRoomTile(onTap: () => unawaited(_reportRoom()))],
           ),
-          ListenableBuilder(
-            listenable: _knockRequests,
-            builder: (context, _) {
-              final count = _knockRequests.requests.length;
-              if (count == 0) {
-                return const SizedBox.shrink();
-              }
-              return _NavigationTile(
-                icon: Icons.person_search_outlined,
-                title: l10n.knockRequestsTitle,
-                subtitle: l10n.knockRequestsPendingCount(count),
-                onTap: _openKnockRequests,
-              );
-            },
-          ),
-          _NavigationTile(
-            icon: Icons.photo_library_outlined,
-            title: l10n.roomDetailsMedia,
-            onTap: _openMedia,
-          ),
-          _NavigationTile(
-            icon: Icons.shield_outlined,
-            title: l10n.roomDetailsSecurity,
-            onTap: _openSecurity,
-          ),
-          _NavigationTile(
-            icon: Icons.admin_panel_settings_outlined,
-            title: l10n.roomDetailsRoles,
-            onTap: _openRoles,
-          ),
-          if (details.upgrade case final upgrade?)
-            _NavigationTile(
-              icon: Icons.upgrade,
-              title: l10n.roomDetailsUpgrade,
-              subtitle: l10n.roomDetailsUpgradeSubtitle(upgrade.targetVersion),
-              onTap: () => unawaited(_upgradeRoom(upgrade)),
-            ),
-          _NavigationTile(
-            icon: Icons.person_add_alt_1_outlined,
-            title: l10n.roomDetailsInviteUsers,
-            onTap: _openInviteUsers,
-          ),
-          _SettingsCard(
-            child: ListTile(
-              leading: const Icon(Icons.link_rounded),
-              title: Text(l10n.roomDetailsCopyLink),
-              onTap: () => unawaited(_copyRoomLink()),
-            ),
-          ),
-          const SizedBox(height: 20),
-          _ReportRoomTile(onTap: () => unawaited(_reportRoom())),
         ],
       ),
     );
@@ -535,26 +549,6 @@ class _HeroChip extends StatelessWidget {
   }
 }
 
-class _SectionTitle extends StatelessWidget {
-  final String label;
-
-  const _SectionTitle(this.label);
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-          color: Theme.of(context).colorScheme.primary,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-  }
-}
-
 /// Inline editor for the user's per-room nickname. Typing reveals a save
 /// action; an existing nickname can be cleared in place.
 class _MyNicknameField extends StatefulWidget {
@@ -624,51 +618,49 @@ class _MyNicknameFieldState extends State<_MyNicknameField> {
     final l10n = context.l10n;
     final saveError = widget.saveError;
 
-    return _SettingsCard(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.badge_outlined, color: colorScheme.onSurfaceVariant),
-                const SizedBox(width: 12),
-                Text(
-                  l10n.roomDetailsMyNickname,
-                  style: Theme.of(context).textTheme.bodyLarge,
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _controller,
-              enabled: !widget.isSaving,
-              textInputAction: TextInputAction.done,
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) => _submit(),
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: fallbackName ?? l10n.roomDetailsNicknameHint,
-                suffixIcon: _buildSuffix(),
-                errorText: saveError == null
-                    ? null
-                    : hubErrorMessage(
-                        l10n,
-                        l10n.roomDetailsNicknameSaveFailed,
-                        saveError,
-                      ),
-                errorMaxLines: 3,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.badge_outlined, color: colorScheme.onSurfaceVariant),
+              const SizedBox(width: 12),
+              Text(
+                l10n.roomDetailsMyNickname,
+                style: Theme.of(context).textTheme.bodyLarge,
               ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            enabled: !widget.isSaving,
+            textInputAction: TextInputAction.done,
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: fallbackName ?? l10n.roomDetailsNicknameHint,
+              suffixIcon: _buildSuffix(),
+              errorText: saveError == null
+                  ? null
+                  : hubErrorMessage(
+                      l10n,
+                      l10n.roomDetailsNicknameSaveFailed,
+                      saveError,
+                    ),
+              errorMaxLines: 3,
             ),
-            const SizedBox(height: 8),
-            Text(
-              l10n.roomDetailsNicknameHelp,
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: colorScheme.onSurfaceVariant),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            l10n.roomDetailsNicknameHelp,
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: colorScheme.onSurfaceVariant),
+          ),
+        ],
       ),
     );
   }
@@ -718,14 +710,12 @@ class _NavigationTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final subtitle = this.subtitle;
 
-    return _SettingsCard(
-      child: ListTile(
-        leading: Icon(icon),
-        title: Text(title),
-        subtitle: subtitle == null ? null : Text(subtitle),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: onTap,
-      ),
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(title),
+      subtitle: subtitle == null ? null : Text(subtitle),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: onTap,
     );
   }
 }
@@ -739,66 +729,11 @@ class _ReportRoomTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return _SettingsCard(
-      child: ListTile(
-        leading: Icon(Icons.flag_outlined, color: colorScheme.error),
-        title: Text(context.l10n.roomReport),
-        textColor: colorScheme.error,
-        onTap: onTap,
-      ),
-    );
-  }
-}
-
-class _SettingsCard extends StatelessWidget {
-  final Widget child;
-
-  const _SettingsCard({required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: colorScheme.surfaceContainerLow,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        clipBehavior: Clip.antiAlias,
-        child: child,
-      ),
-    );
-  }
-}
-
-class _RoomDetailsErrorState extends StatelessWidget {
-  final String error;
-  final VoidCallback onRetry;
-
-  const _RoomDetailsErrorState({required this.error, required this.onRetry});
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              error,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
-            const SizedBox(height: 18),
-            FilledButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh),
-              label: Text(context.l10n.retry),
-            ),
-          ],
-        ),
-      ),
+    return ListTile(
+      leading: Icon(Icons.flag_outlined, color: colorScheme.error),
+      title: Text(context.l10n.roomReport),
+      textColor: colorScheme.error,
+      onTap: onTap,
     );
   }
 }

@@ -11,6 +11,7 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/settings_status.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
+import 'package:meteor/widgets/status_view.dart';
 
 /// A room's admins and moderators, and the role each room action needs.
 ///
@@ -204,7 +205,7 @@ class _RoomRolesPageState extends State<RoomRolesPage> {
     final settings = _settings;
     if (settings == null) {
       if (_isLoading) return const Center(child: CircularProgressIndicator());
-      return SettingsLoadFailure(
+      return StatusView.error(
         message: switch (_loadError) {
           final error? => hubErrorMessage(l10n, l10n.rolesLoadFailed, error),
           null => l10n.rolesLoadFailed,
@@ -400,7 +401,6 @@ Future<bool> confirmRemoveOwnRole(
   );
   return confirmed ?? false;
 }
-
 
 class _RoleGroup extends StatelessWidget {
   final String title;

@@ -4,7 +4,6 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/inline_error.dart';
 
 /// Shown above the groups when the user's power level allows no change.
@@ -61,42 +60,6 @@ class SettingsGroupError extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
       child: InlineError(message),
-    );
-  }
-}
-
-class SettingsLoadFailure extends StatelessWidget {
-  final String message;
-  final VoidCallback onRetry;
-
-  const SettingsLoadFailure({
-    super.key,
-    required this.message,
-    required this.onRetry,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
-            const SizedBox(height: 18),
-            FilledButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh),
-              label: Text(context.l10n.retry),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

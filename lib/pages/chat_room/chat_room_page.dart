@@ -118,6 +118,7 @@ import 'package:meteor/widgets/inline_looping_video.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/report_message_dialog.dart';
+import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/video_thumbnail.dart';
 import 'package:meteor/widgets/viewport_visibility.dart';
 import 'package:meteor/widgets/mxc_image.dart';

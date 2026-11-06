@@ -13,6 +13,7 @@ import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/search_clear_button.dart';
+import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/user_presence.dart';
 
 /// Shows the members of a Matrix room grouped by membership (active, banned,
@@ -294,8 +295,9 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
 
     final error = _error;
     if (error != null) {
-      return _RoomMembersErrorState(
-        error: hubErrorMessage(
+      return StatusView.error(
+        icon: Icons.group_off_outlined,
+        message: hubErrorMessage(
           context.l10n,
           context.l10n.membersLoadFailed,
           error,
@@ -305,7 +307,11 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
     }
 
     if (_members.isEmpty) {
-      return const _EmptyMembersState();
+      return StatusView(
+        icon: Icons.groups_2_outlined,
+        title: context.l10n.membersEmptyTitle,
+        message: context.l10n.membersEmptyDescription,
+      );
     }
 
     final filteredMembers = _filteredMembers;
@@ -331,7 +337,11 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
         ),
         Expanded(
           child: filteredMembers.isEmpty
-              ? _NoMemberSearchResultsState(query: _query)
+              ? StatusView(
+                  icon: Icons.person_search_outlined,
+                  title: context.l10n.membersNoMatches(_query),
+                  message: context.l10n.membersNoMatchesHint,
+                )
               : _MemberList(
                   roomId: widget.roomId,
                   sections: _memberSections(filteredMembers),
@@ -1145,155 +1155,6 @@ class _MembersLoadingState extends StatelessWidget {
                 ?.copyWith(color: colorScheme.onSurfaceVariant),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _RoomMembersErrorState extends StatelessWidget {
-  final String error;
-  final VoidCallback onRetry;
-
-  const _RoomMembersErrorState({required this.error, required this.onRetry});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: colorScheme.errorContainer.withValues(alpha: 0.38),
-            borderRadius: BorderRadius.circular(28),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _StateIcon(
-                  icon: Icons.group_off_outlined,
-                  backgroundColor: colorScheme.errorContainer,
-                  foregroundColor: colorScheme.onErrorContainer,
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  error,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyLarge,
-                ),
-                const SizedBox(height: 18),
-                FilledButton.icon(
-                  onPressed: onRetry,
-                  icon: const Icon(Icons.refresh),
-                  label: Text(context.l10n.retry),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptyMembersState extends StatelessWidget {
-  const _EmptyMembersState();
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _StateIcon(
-              icon: Icons.groups_2_outlined,
-              backgroundColor: colorScheme.secondaryContainer,
-              foregroundColor: colorScheme.onSecondaryContainer,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              context.l10n.membersEmptyTitle,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              context.l10n.membersEmptyDescription,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium
-                  ?.copyWith(color: colorScheme.onSurfaceVariant),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _NoMemberSearchResultsState extends StatelessWidget {
-  final String query;
-
-  const _NoMemberSearchResultsState({required this.query});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _StateIcon(
-              icon: Icons.person_search_outlined,
-              backgroundColor: colorScheme.surfaceContainerHighest,
-              foregroundColor: colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              context.l10n.membersNoMatches(query),
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              context.l10n.membersNoMatchesHint,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium
-                  ?.copyWith(color: colorScheme.onSurfaceVariant),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _StateIcon extends StatelessWidget {
-  final IconData icon;
-  final Color backgroundColor;
-  final Color foregroundColor;
-
-  const _StateIcon({
-    required this.icon,
-    required this.backgroundColor,
-    required this.foregroundColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(color: backgroundColor, shape: BoxShape.circle),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Icon(icon, size: 34, color: foregroundColor),
       ),
     );
   }

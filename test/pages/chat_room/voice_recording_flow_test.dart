@@ -308,6 +308,7 @@ void main() {
     await finger.up();
 
     await recorder.waitFor(_clearButton);
+    expect(find.byTooltip('Play'), findsOneWidget);
   });
 
   testWidgets('letting go before the recorder runs does not leave it running', (

@@ -1085,14 +1085,7 @@ bool get _shouldSaveEditedImageToFile {
     return false;
   }
 
-  return switch (defaultTargetPlatform) {
-    TargetPlatform.linux ||
-    TargetPlatform.macOS ||
-    TargetPlatform.windows => true,
-    TargetPlatform.android ||
-    TargetPlatform.fuchsia ||
-    TargetPlatform.iOS => false,
-  };
+  return isDesktopPlatform(defaultTargetPlatform);
 }
 
 Future<void> _saveEditedImageToFile(

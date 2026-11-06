@@ -13,6 +13,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/decline_invite_dialog.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/status_view.dart';
 
 /// The Spaces destination of the room list page, modelled on Element X's
 /// Spaces tab: the joined top-level spaces and pending space invites, from
@@ -538,43 +539,14 @@ class _NoSpacesState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.workspaces_outline,
-              size: 64,
-              color: colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              context.l10n.spacesEmptyTitle,
-              style: textTheme.titleMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              context.l10n.spacesEmptyMessage,
-              textAlign: TextAlign.center,
-              style: textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 20),
-            FilledButton.tonalIcon(
-              onPressed: onAddSpace,
-              icon: const Icon(Icons.add),
-              label: Text(context.l10n.spacesAddTooltip),
-            ),
-          ],
-        ),
+    return StatusView(
+      icon: Icons.workspaces_outline,
+      title: context.l10n.spacesEmptyTitle,
+      message: context.l10n.spacesEmptyMessage,
+      action: FilledButton.tonalIcon(
+        onPressed: onAddSpace,
+        icon: const Icon(Icons.add),
+        label: Text(context.l10n.spacesAddTooltip),
       ),
     );
   }

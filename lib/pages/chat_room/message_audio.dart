@@ -550,56 +550,14 @@ class _AudioPlayerSurface extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Tooltip(
-            message: hasError
-                ? l10n.audioUnableToLoad
-                : isPlaying
-                ? l10n.voicePlayerPause
-                : l10n.voicePlayerPlay,
-            child: Material(
-              color: buttonColor,
-              shape: const CircleBorder(),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: hasError ? null : onTogglePlayback,
-                child: SizedBox(
-                  width: 42,
-                  height: 42,
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 160),
-                    // Loading can flip back to an icon that has not faded
-                    // out yet; two children with one key would break the
-                    // stack, so only the newest of each is kept.
-                    layoutBuilder: (current, previous) => Stack(
-                      alignment: Alignment.center,
-                      children: {
-                        for (final child in [...previous, ?current])
-                          child.key: child,
-                      }.values.toList(),
-                    ),
-                    child: isLoading
-                        ? Padding(
-                            key: const ValueKey('loading'),
-                            padding: const EdgeInsets.all(11),
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.4,
-                              color: foreground,
-                            ),
-                          )
-                        : Icon(
-                            key: ValueKey(hasError ? 'error' : isPlaying),
-                            hasError
-                                ? Icons.error_outline_rounded
-                                : isPlaying
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
-                            color: foreground,
-                            size: 26,
-                          ),
-                  ),
-                ),
-              ),
-            ),
+          _AudioPlayButton(
+            size: 42,
+            background: buttonColor,
+            foreground: foreground,
+            isPlaying: isPlaying,
+            isLoading: isLoading,
+            errorMessage: hasError ? l10n.audioUnableToLoad : null,
+            onToggle: onTogglePlayback,
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -650,6 +608,83 @@ class _AudioPlayerSurface extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Round play and pause button of an audio player, in a message or in the
+/// composer. It turns into an error mark while the audio cannot be played.
+class _AudioPlayButton extends StatelessWidget {
+  final double size;
+  final Color background;
+  final Color foreground;
+  final bool isPlaying;
+  final bool isLoading;
+  final String? errorMessage;
+  final VoidCallback onToggle;
+
+  const _AudioPlayButton({
+    required this.size,
+    required this.background,
+    required this.foreground,
+    required this.isPlaying,
+    required this.isLoading,
+    required this.errorMessage,
+    required this.onToggle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final errorMessage = this.errorMessage;
+    final hasError = errorMessage != null;
+
+    return Tooltip(
+      message:
+          errorMessage ??
+          (isPlaying ? l10n.voicePlayerPause : l10n.voicePlayerPlay),
+      child: Material(
+        color: background,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: hasError ? null : onToggle,
+          child: SizedBox.square(
+            dimension: size,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 160),
+              // Loading can flip back to an icon that has not faded out yet;
+              // two children with one key would break the stack, so only the
+              // newest of each is kept.
+              layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.center,
+                children: {
+                  for (final child in [...previous, ?current]) child.key: child,
+                }.values.toList(),
+              ),
+              child: isLoading
+                  ? Padding(
+                      key: const ValueKey('loading'),
+                      padding: const EdgeInsets.all(11),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: foreground,
+                      ),
+                    )
+                  : Icon(
+                      key: ValueKey(hasError ? 'error' : isPlaying),
+                      hasError
+                          ? Icons.error_outline_rounded
+                          : isPlaying
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                      color: foreground,
+                      size: 26,
+                    ),
+            ),
+          ),
+        ),
       ),
     );
   }

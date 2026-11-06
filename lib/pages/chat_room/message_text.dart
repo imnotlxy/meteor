@@ -174,16 +174,8 @@ class _QuotableSelectionAreaState extends State<_QuotableSelectionArea> {
   }
 }
 
-bool get _supportsInlineMessageSelection {
-  return switch (defaultTargetPlatform) {
-    TargetPlatform.linux ||
-    TargetPlatform.macOS ||
-    TargetPlatform.windows => true,
-    TargetPlatform.android ||
-    TargetPlatform.fuchsia ||
-    TargetPlatform.iOS => false,
-  };
-}
+bool get _supportsInlineMessageSelection =>
+    isDesktopPlatform(defaultTargetPlatform);
 
 /// A single paragraph of message text with quote bars, code block backgrounds
 /// and mention pills painted behind a regular [Text.rich].

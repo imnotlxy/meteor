@@ -311,8 +311,7 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
     final error = _error;
     if (_items.isEmpty) {
       if (error != null) {
-        return _RoomMediaMessage(
-          icon: Icons.error_outline,
+        return StatusView.error(
           message: hubErrorMessage(l10n, l10n.roomMediaLoadFailed, error),
           onRetry: _retry,
         );
@@ -325,7 +324,7 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
               physics: const AlwaysScrollableScrollPhysics(),
               child: SizedBox(
                 height: constraints.maxHeight,
-                child: _RoomMediaMessage(
+                child: StatusView(
                   icon: Icons.photo_library_outlined,
                   message: l10n.roomMediaEmpty,
                 ),
@@ -638,52 +637,6 @@ class _RoomMediaFooter extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
       child: child,
-    );
-  }
-}
-
-class _RoomMediaMessage extends StatelessWidget {
-  final IconData icon;
-  final String message;
-  final VoidCallback? onRetry;
-
-  const _RoomMediaMessage({
-    required this.icon,
-    required this.message,
-    this.onRetry,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final onRetry = this.onRetry;
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 48, color: theme.colorScheme.onSurfaceVariant),
-            const SizedBox(height: 12),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyLarge?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            if (onRetry != null) ...[
-              const SizedBox(height: 18),
-              FilledButton.icon(
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh),
-                label: Text(context.l10n.retry),
-              ),
-            ],
-          ],
-        ),
-      ),
     );
   }
 }

@@ -14,6 +14,7 @@ import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/search_clear_button.dart';
+import 'package:meteor/widgets/status_view.dart';
 
 /// Discover page for finding public rooms and spaces from Matrix room
 /// directories, or joining one by its address or ID. Rooms that only let
@@ -518,8 +519,6 @@ class _EmptyDirectory extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
     final title = query.isEmpty
         ? spacesOnly
               ? l10n.discoverEmptySpaceDirectory
@@ -528,39 +527,17 @@ class _EmptyDirectory extends StatelessWidget {
         ? l10n.discoverNoSpaceMatches(query)
         : l10n.discoverNoMatches(query);
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 32),
-      child: Column(
-        children: [
-          Icon(
-            Icons.travel_explore,
-            size: 48,
-            color: colorScheme.onSurfaceVariant,
-          ),
-          const SizedBox(height: 16),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: textTheme.titleMedium,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            l10n.discoverEmptyHint,
-            textAlign: TextAlign.center,
-            style: textTheme.bodyMedium?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
-          ),
-          if (!isOtherServer) ...[
-            const SizedBox(height: 16),
-            OutlinedButton.icon(
+    return StatusView(
+      icon: Icons.travel_explore,
+      title: title,
+      message: l10n.discoverEmptyHint,
+      action: isOtherServer
+          ? null
+          : OutlinedButton.icon(
               onPressed: onBrowseOtherServer,
               icon: const Icon(Icons.dns_outlined),
               label: Text(l10n.discoverBrowseOtherServer),
             ),
-          ],
-        ],
-      ),
     );
   }
 }

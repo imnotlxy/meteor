@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/custom_emoji.dart';
 import 'package:meteor/services/emoji_preferences.dart';
+import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
@@ -61,12 +62,7 @@ bool _usesChineseNames(BuildContext context) =>
 /// Whether drags start right away, as with a mouse, rather than after a long
 /// press that would otherwise scroll the grid on touch screens.
 bool _dragsImmediately(BuildContext context) =>
-    switch (Theme.of(context).platform) {
-      TargetPlatform.linux ||
-      TargetPlatform.macOS ||
-      TargetPlatform.windows => true,
-      _ => false,
-    };
+    isDesktopPlatform(Theme.of(context).platform);
 
 /// An extra tab of the picker, such as image pack emoticons.
 class EmojiPickerTab {

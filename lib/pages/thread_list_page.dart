@@ -8,6 +8,7 @@ import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/status_view.dart';
 
 /// Lists a room's threads in the homeserver's order. Selecting a thread pops
 /// the page with the thread root's event id.
@@ -147,21 +148,17 @@ class _ThreadListPageState extends State<ThreadListPage> {
     final l10n = context.l10n;
     final error = _error;
     if (error != null && _threads.isEmpty) {
-      return _ThreadsMessage(
-        icon: Icons.error_outline,
+      return StatusView.error(
         title: l10n.threadListLoadFailed,
-        detail: describeHubError(l10n, error),
-        action: FilledButton.tonal(
-          onPressed: () => unawaited(_reload()),
-          child: Text(l10n.retry),
-        ),
+        message: describeHubError(l10n, error),
+        onRetry: () => unawaited(_reload()),
       );
     }
     if (_threads.isEmpty) {
-      return _ThreadsMessage(
+      return StatusView(
         icon: Icons.forum_outlined,
         title: l10n.threadListEmptyTitle,
-        detail: l10n.threadListEmptyDetail,
+        message: l10n.threadListEmptyDetail,
       );
     }
 
@@ -305,49 +302,6 @@ class _ThreadListTile extends StatelessWidget {
                 ],
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ThreadsMessage extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String detail;
-  final Widget? action;
-
-  const _ThreadsMessage({
-    required this.icon,
-    required this.title,
-    required this.detail,
-    this.action,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final action = this.action;
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 48, color: theme.colorScheme.onSurfaceVariant),
-            const SizedBox(height: 16),
-            Text(title, style: theme.textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Text(
-              detail,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            if (action != null) ...[const SizedBox(height: 16), action],
           ],
         ),
       ),

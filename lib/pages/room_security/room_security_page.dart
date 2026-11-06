@@ -9,6 +9,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/settings_status.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
+import 'package:meteor/widgets/status_view.dart';
 
 /// A room's security and privacy settings: who can join, who can read its
 /// history, encryption, publishing in the room directory and its addresses.
@@ -226,7 +227,7 @@ class _RoomSecurityPageState extends State<RoomSecurityPage> {
     final settings = _settings;
     if (settings == null) {
       if (_isLoading) return const Center(child: CircularProgressIndicator());
-      return SettingsLoadFailure(
+      return StatusView.error(
         message: switch (_loadError) {
           final error? => hubErrorMessage(
             l10n,
@@ -688,7 +689,6 @@ class _AddressesGroup extends StatelessWidget {
     return canChangeMainAddress || !isNamedByRoom;
   }
 }
-
 
 class _AddressTile extends StatelessWidget {
   final String alias;

@@ -10,6 +10,7 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/status_view.dart';
 
 /// Opens [ForwardMessagePage] as a full-screen page on compact layouts and as
 /// a large dialog on wide ones. Completes with a summary to show in a snackbar
@@ -595,26 +596,11 @@ class _EmptyRoomList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            isSearching ? Icons.search_off : Icons.forum_outlined,
-            size: 48,
-            color: colorScheme.onSurfaceVariant,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            isSearching
-                ? context.l10n.forwardNoMatchingChats
-                : context.l10n.forwardNoChats,
-            style: Theme.of(context).textTheme.bodyLarge
-                ?.copyWith(color: colorScheme.onSurfaceVariant),
-          ),
-        ],
-      ),
+    return StatusView(
+      icon: isSearching ? Icons.search_off : Icons.forum_outlined,
+      title: isSearching
+          ? context.l10n.forwardNoMatchingChats
+          : context.l10n.forwardNoChats,
     );
   }
 }

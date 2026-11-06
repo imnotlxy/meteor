@@ -13,6 +13,7 @@ import 'package:meteor/widgets/fab_clearance.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/status_view.dart';
 
 /// The rooms and subspaces of one space, loaded page by page from the
 /// server's `/hierarchy` through the SDK's `SpaceRoomList` (Element X's space
@@ -417,14 +418,13 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
   }) {
     final error = _error;
     if (error != null) {
-      return _ListMessage(
-        icon: Icons.error_outline,
-        text: hubErrorMessage(
+      return StatusView.error(
+        message: hubErrorMessage(
           context.l10n,
           context.l10n.spaceLeavePreviewFailed,
           error,
         ),
-        action: TextButton(onPressed: _retry, child: Text(context.l10n.retry)),
+        onRetry: _retry,
       );
     }
     if (isLoading) {
@@ -442,17 +442,14 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
       return const SizedBox(height: 48);
     }
     if (isEmpty) {
-      return _ListMessage(
+      return StatusView(
         icon: Icons.meeting_room_outlined,
-        text: context.l10n.spaceNoRooms,
+        message: context.l10n.spaceNoRooms,
         action: _canAddRooms
-            ? Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: FilledButton.tonalIcon(
-                  onPressed: _showAddRoomsMenu,
-                  icon: const Icon(Icons.add),
-                  label: Text(context.l10n.spaceAddRoomsTooltip),
-                ),
+            ? FilledButton.tonalIcon(
+                onPressed: _showAddRoomsMenu,
+                icon: const Icon(Icons.add),
+                label: Text(context.l10n.spaceAddRoomsTooltip),
               )
             : null,
       );
@@ -586,37 +583,6 @@ class _SpaceHeaderCard extends StatelessWidget {
               ],
             ),
           ],
-        ],
-      ),
-    );
-  }
-}
-
-class _ListMessage extends StatelessWidget {
-  final IconData icon;
-  final String text;
-  final Widget? action;
-
-  const _ListMessage({required this.icon, required this.text, this.action});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final action = this.action;
-
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        children: [
-          Icon(icon, size: 48, color: colorScheme.onSurfaceVariant),
-          const SizedBox(height: 12),
-          Text(
-            text,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(color: colorScheme.onSurfaceVariant),
-          ),
-          ?action,
         ],
       ),
     );

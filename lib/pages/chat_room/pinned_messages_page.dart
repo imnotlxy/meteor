@@ -60,7 +60,11 @@ class _PinnedMessagesPageState extends State<_PinnedMessagesPage> {
     return Scaffold(
       appBar: AppBar(title: Text(title)),
       body: pins.isEmpty
-          ? const _PinnedMessagesEmptyState()
+          ? StatusView(
+              icon: Icons.push_pin_outlined,
+              title: context.l10n.pinnedMessagesEmptyTitle,
+              message: context.l10n.pinnedMessagesEmptyDetail,
+            )
           : ListView.separated(
               itemCount: pins.length,
               separatorBuilder: (context, index) =>
@@ -80,45 +84,6 @@ class _PinnedMessagesPageState extends State<_PinnedMessagesPage> {
                 );
               },
             ),
-    );
-  }
-}
-
-class _PinnedMessagesEmptyState extends StatelessWidget {
-  const _PinnedMessagesEmptyState();
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.push_pin_outlined,
-              size: 48,
-              color: colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              context.l10n.pinnedMessagesEmptyTitle,
-              style: textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              context.l10n.pinnedMessagesEmptyDetail,
-              textAlign: TextAlign.center,
-              style: textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

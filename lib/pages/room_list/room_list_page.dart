@@ -42,6 +42,7 @@ import 'package:meteor/widgets/decline_invite_dialog.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/fab_clearance.dart';
 import 'package:meteor/widgets/report_room_dialog.dart';
+import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/transfers_button.dart';
 
 /// The main room list entry page with responsive single-pane and two-pane modes.
@@ -717,7 +718,11 @@ class _RoomListPageState extends State<RoomListPage>
     }
 
     if (!_rooms.any(_isListed)) {
-      return const _EmptyState();
+      return StatusView(
+        icon: Icons.chat_bubble_outline,
+        title: context.l10n.roomListEmptyTitle,
+        message: context.l10n.roomListEmptyMessage,
+      );
     }
 
     if (_filteredRooms.isEmpty) {
@@ -2808,40 +2813,6 @@ class _ChatPlaceholder extends StatelessWidget {
   }
 }
 
-class _EmptyState extends StatelessWidget {
-  const _EmptyState();
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.chat_bubble_outline,
-            size: 64,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-          const SizedBox(height: 16),
-          Text(
-            context.l10n.roomListEmptyTitle,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            context.l10n.roomListEmptyMessage,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _NoSearchResultsState extends StatelessWidget {
   final String query;
   final RoomListFilter filter;
@@ -2870,32 +2841,12 @@ class _NoSearchResultsState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final trimmedQuery = query.trim();
-
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.search_off, size: 64, color: colorScheme.onSurfaceVariant),
-          const SizedBox(height: 16),
-          Text(
-            _title(context.l10n, trimmedQuery),
-            style: Theme.of(context).textTheme.titleMedium
-                ?.copyWith(color: colorScheme.onSurfaceVariant),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            filter == RoomListFilter.all && folder == null
-                ? context.l10n.roomListNoResultsHint
-                : context.l10n.roomListFilterEmptyHint,
-            style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(color: colorScheme.onSurfaceVariant),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
+    return StatusView(
+      icon: Icons.search_off,
+      title: _title(context.l10n, query.trim()),
+      message: filter == RoomListFilter.all && folder == null
+          ? context.l10n.roomListNoResultsHint
+          : context.l10n.roomListFilterEmptyHint,
     );
   }
 }

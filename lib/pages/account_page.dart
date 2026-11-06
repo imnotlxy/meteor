@@ -5,6 +5,7 @@ import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/widgets/settings_group.dart';
 
 /// Account-level security actions: changing the password and permanently
 /// deactivating the account. Both are confirmed with the current password
@@ -41,59 +42,28 @@ class _AccountPageState extends State<AccountPage> {
 
   @override
   Widget build(BuildContext context) {
-    final pageWidth = MediaQuery.sizeOf(context).width;
-    final horizontalPadding = pageWidth >= 720 ? 32.0 : 20.0;
-
     return Scaffold(
       appBar: AppBar(title: Text(context.l10n.accountTitle)),
       body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
-            child: ListView(
-              padding: EdgeInsets.fromLTRB(
-                horizontalPadding,
-                12,
-                horizontalPadding,
-                28,
-              ),
-              children: [
-                const _ChangePasswordCard(),
-                const SizedBox(height: 24),
-                _DeactivateAccountCard(matrixId: _matrixId),
-              ],
-            ),
-          ),
+        child: SettingsListView(
+          children: [
+            const _ChangePasswordGroup(),
+            _DeactivateAccountGroup(matrixId: _matrixId),
+          ],
         ),
       ),
     );
   }
 }
 
-class _SectionTitle extends StatelessWidget {
-  const _SectionTitle(this.title, {this.color});
-
-  final String title;
-  final Color? color;
+class _ChangePasswordGroup extends StatefulWidget {
+  const _ChangePasswordGroup();
 
   @override
-  Widget build(BuildContext context) {
-    return Text(
-      title,
-      style: Theme.of(context).textTheme.titleMedium
-          ?.copyWith(fontWeight: FontWeight.w700, color: color),
-    );
-  }
+  State<_ChangePasswordGroup> createState() => _ChangePasswordGroupState();
 }
 
-class _ChangePasswordCard extends StatefulWidget {
-  const _ChangePasswordCard();
-
-  @override
-  State<_ChangePasswordCard> createState() => _ChangePasswordCardState();
-}
-
-class _ChangePasswordCardState extends State<_ChangePasswordCard> {
+class _ChangePasswordGroupState extends State<_ChangePasswordGroup> {
   final _formKey = GlobalKey<FormState>();
   final _currentPasswordController = TextEditingController();
   final _newPasswordController = TextEditingController();
@@ -160,85 +130,88 @@ class _ChangePasswordCardState extends State<_ChangePasswordCard> {
     final errorMessage = _errorMessage;
     final l10n = context.l10n;
 
-    return Card.outlined(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _SectionTitle(l10n.accountChangePassword),
-              const SizedBox(height: 4),
-              Text(
-                l10n.accountChangePasswordDescription,
-                style: Theme.of(context).textTheme.bodyMedium
-                    ?.copyWith(color: colorScheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 16),
-              _PasswordField(
-                controller: _currentPasswordController,
-                label: l10n.accountCurrentPassword,
-                enabled: !_isSaving,
-                validator: (value) => (value ?? '').isEmpty
-                    ? l10n.accountEnterCurrentPassword
-                    : null,
-              ),
-              const SizedBox(height: 12),
-              _PasswordField(
-                controller: _newPasswordController,
-                label: l10n.accountNewPassword,
-                enabled: !_isSaving,
-                validator: (value) {
-                  if ((value ?? '').isEmpty) {
-                    return l10n.accountEnterNewPassword;
-                  }
-                  if (value == _currentPasswordController.text) {
-                    return l10n.accountPasswordMustDiffer;
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 12),
-              _PasswordField(
-                controller: _confirmPasswordController,
-                label: l10n.accountConfirmNewPassword,
-                enabled: !_isSaving,
-                validator: (value) => value != _newPasswordController.text
-                    ? l10n.accountPasswordsDoNotMatch
-                    : null,
-                onSubmitted: (_) => _changePassword(),
-              ),
-              if (errorMessage != null) ...[
+    return SettingsGroup(
+      title: l10n.accountChangePassword,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Form(
+            key: _formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  l10n.accountChangePasswordDescription,
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(color: colorScheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 16),
+                _PasswordField(
+                  controller: _currentPasswordController,
+                  label: l10n.accountCurrentPassword,
+                  enabled: !_isSaving,
+                  validator: (value) => (value ?? '').isEmpty
+                      ? l10n.accountEnterCurrentPassword
+                      : null,
+                ),
                 const SizedBox(height: 12),
-                Text(errorMessage, style: TextStyle(color: colorScheme.error)),
-              ],
-              const SizedBox(height: 16),
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: FilledButton.icon(
-                  onPressed: _isSaving ? null : _changePassword,
-                  icon: _isSaving
-                      ? SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        )
-                      : const Icon(Icons.password_rounded),
-                  label: Text(
-                    _isSaving
-                        ? l10n.accountChangingPassword
-                        : l10n.accountChangePassword,
+                _PasswordField(
+                  controller: _newPasswordController,
+                  label: l10n.accountNewPassword,
+                  enabled: !_isSaving,
+                  validator: (value) {
+                    if ((value ?? '').isEmpty) {
+                      return l10n.accountEnterNewPassword;
+                    }
+                    if (value == _currentPasswordController.text) {
+                      return l10n.accountPasswordMustDiffer;
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                _PasswordField(
+                  controller: _confirmPasswordController,
+                  label: l10n.accountConfirmNewPassword,
+                  enabled: !_isSaving,
+                  validator: (value) => value != _newPasswordController.text
+                      ? l10n.accountPasswordsDoNotMatch
+                      : null,
+                  onSubmitted: (_) => _changePassword(),
+                ),
+                if (errorMessage != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    errorMessage,
+                    style: TextStyle(color: colorScheme.error),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: FilledButton.icon(
+                    onPressed: _isSaving ? null : _changePassword,
+                    icon: _isSaving
+                        ? SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          )
+                        : const Icon(Icons.password_rounded),
+                    label: Text(
+                      _isSaving
+                          ? l10n.accountChangingPassword
+                          : l10n.accountChangePassword,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
 }
@@ -277,8 +250,8 @@ class _PasswordField extends StatelessWidget {
   }
 }
 
-class _DeactivateAccountCard extends StatelessWidget {
-  const _DeactivateAccountCard({required this.matrixId});
+class _DeactivateAccountGroup extends StatelessWidget {
+  const _DeactivateAccountGroup({required this.matrixId});
 
   final String? matrixId;
 
@@ -298,45 +271,39 @@ class _DeactivateAccountCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return Card.outlined(
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: colorScheme.error),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _SectionTitle(
-              context.l10n.accountDeactivate,
-              color: colorScheme.error,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              context.l10n.accountDeactivateDescription,
-              style: Theme.of(context).textTheme.bodyMedium
-                  ?.copyWith(color: colorScheme.onSurfaceVariant),
-            ),
-            const SizedBox(height: 16),
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: FilledButton.icon(
-                onPressed: matrixId == null
-                    ? null
-                    : () => _openDeactivateDialog(context),
-                icon: const Icon(Icons.no_accounts_outlined),
-                label: Text(context.l10n.accountDeactivate),
-                style: FilledButton.styleFrom(
-                  backgroundColor: colorScheme.error,
-                  foregroundColor: colorScheme.onError,
+    return SettingsGroup(
+      title: context.l10n.accountDeactivate,
+      titleColor: colorScheme.error,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                context.l10n.accountDeactivateDescription,
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: colorScheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 16),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: FilledButton.icon(
+                  onPressed: matrixId == null
+                      ? null
+                      : () => _openDeactivateDialog(context),
+                  icon: const Icon(Icons.no_accounts_outlined),
+                  label: Text(context.l10n.accountDeactivate),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: colorScheme.error,
+                    foregroundColor: colorScheme.onError,
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
+      ],
     );
   }
 }

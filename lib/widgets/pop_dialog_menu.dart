@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/shortcuts/app_shortcuts.dart';
 
 import 'anchored_overlay_layout.dart';
 
@@ -143,14 +144,9 @@ class _PopDialogMenuItemState<T>
 /// The app theme pins standard density so buttons and fields keep their
 /// Material 3 size on desktop, but pointer-driven menus should stay dense
 /// like native desktop menus.
-VisualDensity _menuDensity(ThemeData theme) {
-  return switch (theme.platform) {
-    TargetPlatform.linux ||
-    TargetPlatform.macOS ||
-    TargetPlatform.windows => VisualDensity.compact,
-    _ => theme.visualDensity,
-  };
-}
+VisualDensity _menuDensity(ThemeData theme) => isDesktopPlatform(theme.platform)
+    ? VisualDensity.compact
+    : theme.visualDensity;
 
 class _PopDialogMenuRoute<T> extends StatelessWidget {
   static const _edgePadding = 8.0;

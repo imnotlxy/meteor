@@ -211,15 +211,7 @@ class _ComposeFormattingToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDesktop = switch (Theme.of(context).platform) {
-      TargetPlatform.linux ||
-      TargetPlatform.macOS ||
-      TargetPlatform.windows => true,
-      TargetPlatform.android ||
-      TargetPlatform.fuchsia ||
-      TargetPlatform.iOS => false,
-    };
-    if (!isDesktop) {
+    if (!isDesktopPlatform(Theme.of(context).platform)) {
       return const SizedBox.shrink();
     }
 
@@ -960,11 +952,16 @@ class _PendingVoiceTimeline extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 180, maxWidth: 320),
       child: Row(
         children: [
-          _PendingVoicePlayButton(
-            state: state,
-            foreground: buttonForeground,
+          _AudioPlayButton(
+            size: 38,
             background: buttonBackground,
-            onTogglePlayback: onTogglePlayback,
+            foreground: buttonForeground,
+            isPlaying: state.isPlaying,
+            isLoading: state.isLoading,
+            errorMessage: state.hasError
+                ? context.l10n.composeUnableToPlay
+                : null,
+            onToggle: onTogglePlayback,
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -978,52 +975,6 @@ class _PendingVoiceTimeline extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-class _PendingVoicePlayButton extends StatelessWidget {
-  final _PendingVoicePlaybackState state;
-  final Color foreground;
-  final Color background;
-  final VoidCallback onTogglePlayback;
-
-  const _PendingVoicePlayButton({
-    required this.state,
-    required this.foreground,
-    required this.background,
-    required this.onTogglePlayback,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: background,
-      shape: const CircleBorder(),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: state.hasError ? null : onTogglePlayback,
-        child: SizedBox(
-          width: 38,
-          height: 38,
-          child: state.isLoading
-              ? Padding(
-                  padding: const EdgeInsets.all(10),
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.2,
-                    color: foreground,
-                  ),
-                )
-              : Icon(_icon, color: foreground),
-        ),
-      ),
-    );
-  }
-
-  IconData get _icon {
-    if (state.hasError) {
-      return Icons.error_outline_rounded;
-    }
-    return state.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded;
   }
 }
 

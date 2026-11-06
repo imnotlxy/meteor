@@ -923,6 +923,8 @@ void main() {
             )
             .first,
       );
+      await tester.ensureVisible(find.text('Upgrade room'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Upgrade room'));
       await tester.pumpAndSettle();
     }

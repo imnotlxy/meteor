@@ -150,6 +150,31 @@ void main() {
     expect(find.text('Active 5 min ago · IP 203.0.113.7'), findsOneWidget);
   });
 
+  testWidgets('a long device list builds only the rows on screen', (
+    tester,
+  ) async {
+    native.devices = [
+      _device('CURRENT', isCurrentDevice: true),
+      for (var index = 0; index < 300; index++)
+        _device('OTHER$index', isCurrentDevice: false),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const DevicesPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('CURRENT'), findsWidgets);
+    expect(
+      find.textContaining('OTHER', skipOffstage: false).evaluate().length,
+      lessThan(50),
+    );
+  });
+
   testWidgets('verifying a device sends one request however often it is '
       'tapped', (tester) async {
     await tester.pumpWidget(
