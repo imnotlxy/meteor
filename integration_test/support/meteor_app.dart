@@ -218,6 +218,24 @@ class MeteorApp {
     await _tester.pump();
   }
 
+  /// Pans two fingers on a trackpad by [by] with the pointer over the middle
+  /// of [finder], in as few events as a quick flick takes when [steps] is low.
+  Future<void> panTrackpad(Finder finder, Offset by, {int steps = 20}) async {
+    await waitFor(finder.hitTestable());
+    final at = _tester.getCenter(finder);
+    final gesture = await _tester.createGesture(
+      kind: PointerDeviceKind.trackpad,
+    );
+    await gesture.panZoomStart(at);
+    await _tester.pump();
+    for (var step = 1; step <= steps; step++) {
+      await gesture.panZoomUpdate(at, pan: by * (step / steps));
+      await _tester.pump();
+    }
+    await gesture.panZoomEnd();
+    await _tester.pump();
+  }
+
   Future<void> enterText(Finder finder, String text) async {
     await waitFor(finder);
     await _tester.enterText(finder, text);

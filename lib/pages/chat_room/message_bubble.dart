@@ -1,10 +1,21 @@
 part of 'chat_room_page.dart';
 
-/// Lets a message be dragged left and commits a reply past the threshold.
+/// Lets a message be dragged left and commits a reply past the threshold, by
+/// finger or by swiping two fingers on a trackpad with the pointer over it.
 ///
 /// A mouse is left out: dragging with it selects text, and the horizontal
 /// drag's smaller slop would otherwise win the arena from the selection
-/// whenever the pointer starts out slowly.
+/// whenever the pointer starts out slowly. The wheel never gets here, as it
+/// sends scroll signals rather than the pan a drag is made of.
+///
+/// A trackpad swipe replies when it would move content left, which is the
+/// direction Telegram Desktop goes by as well. That is not always the way the
+/// fingers went: with natural scrolling off they go right.
+///
+/// The axis lock comes from the arena: this drag and the timeline's vertical
+/// one compete for the whole gesture, see [_SwipeDragGestureRecognizer]. The
+/// timeline's physics always accept scrolling, so that holds in a room too
+/// short to scroll as well.
 class _SwipeToReply extends StatefulWidget {
   final bool enabled;
   final VoidCallback onReply;
@@ -21,38 +32,114 @@ class _SwipeToReply extends StatefulWidget {
   State<_SwipeToReply> createState() => _SwipeToReplyState();
 }
 
-class _SwipeToReplyState extends State<_SwipeToReply> {
+class _SwipeToReplyState extends State<_SwipeToReply>
+    with TickerProviderStateMixin {
   static const double _replyThreshold = 64;
-  static const double _maximumDragDistance = 88;
+  static const double _maximumDrag = 2.5 * _replyThreshold;
+
+  /// Past the threshold the message keeps up at first and then lags further
+  /// and further behind, ending at about one and a half thresholds.
+  static const double _overdragTightness = 16;
+
+  /// Below the threshold by this much before reaching it counts again, so
+  /// the feedback doesn't repeat while hovering around it.
+  static const double _reachResetRatio = 0.95;
+
+  /// A scroll covers far more pixels than the fingers travel. Telegram Desktop
+  /// slows it to 0.2 and replies at 50; this asks for the same finger travel
+  /// at [_replyThreshold].
+  static const double _trackpadDragPerPan = 0.2 * _replyThreshold / 50;
+
+  /// Telegram Desktop takes 2.5 pixels per unit of Wayland's scroll axis, where
+  /// GDK and the embedder make that 5.3 pixels of pan. The result is calculated
+  /// and still waits for tuning on a real trackpad.
+  static const double _linuxTrackpadDragPerPan =
+      _trackpadDragPerPan * 2.5 / 5.3;
+
   static const Duration _settleDuration = Duration(milliseconds: 180);
+  static const Duration _reachBounceDuration = Duration(milliseconds: 300);
   static final Set<PointerDeviceKind> _swipingDevices = {
     ...PointerDeviceKind.values,
   }..remove(PointerDeviceKind.mouse);
 
-  double _dragDistance = 0;
-  bool _isDragging = false;
-  bool _didTriggerFeedback = false;
+  static final Animatable<double> _reachBounce = TweenSequence<double>([
+    TweenSequenceItem(
+      tween: Tween<double>(
+        begin: 1,
+        end: 1.25,
+      ).chain(CurveTween(curve: Curves.easeOut)),
+      weight: 1,
+    ),
+    TweenSequenceItem(
+      tween: Tween<double>(
+        begin: 1.25,
+        end: 1,
+      ).chain(CurveTween(curve: Curves.easeIn)),
+      weight: 1,
+    ),
+  ]);
 
-  void _handleDragStart(DragStartDetails details) {
-    setState(() {
-      _isDragging = true;
-      _didTriggerFeedback = false;
-    });
+  late final AnimationController _offset = AnimationController.unbounded(
+    vsync: this,
+  );
+  late final AnimationController _reach = AnimationController(
+    vsync: this,
+    duration: _reachBounceDuration,
+  );
+
+  double _dragDistance = 0;
+  bool _hasReachedThreshold = false;
+  bool _isTrackpadDrag = false;
+
+  double get _trackpadDragFactor =>
+      defaultTargetPlatform == TargetPlatform.linux
+      ? _linuxTrackpadDragPerPan
+      : _trackpadDragPerPan;
+
+  @override
+  void dispose() {
+    _offset.dispose();
+    _reach.dispose();
+    super.dispose();
   }
 
-  void _handleDragUpdate(DragUpdateDetails details) {
-    final nextDistance = (_dragDistance - details.delta.dx)
-        .clamp(0.0, _maximumDragDistance)
-        .toDouble();
-    if (nextDistance == _dragDistance) {
-      return;
-    }
+  void _handleDragStart(DragStartDetails details) {
+    _offset.stop();
+    _dragDistance = _offset.value;
+    _hasReachedThreshold = false;
+    _isTrackpadDrag = details.kind == PointerDeviceKind.trackpad;
+  }
 
-    if (!_didTriggerFeedback && nextDistance >= _replyThreshold) {
-      _didTriggerFeedback = true;
-      unawaited(HapticFeedback.mediumImpact());
+  /// A trackpad's pan is signed the way the content should move, whichever
+  /// way the fingers went, so the message simply goes along with it.
+  void _handleDragUpdate(DragUpdateDetails details) {
+    final factor = _isTrackpadDrag ? _trackpadDragFactor : 1;
+    _moveTo(_dragDistance - details.delta.dx * factor);
+  }
+
+  void _moveTo(double dragDistance) {
+    _dragDistance = dragDistance.clamp(0.0, _maximumDrag);
+    _offset.value = _offsetOfDrag(_dragDistance);
+    if (!_hasReachedThreshold && _dragDistance >= _replyThreshold) {
+      _hasReachedThreshold = true;
+      unawaited(_reach.forward(from: 0));
+      unawaited(
+        _isTrackpadDrag
+            ? Trackpad.playAlignmentHaptic()
+            : HapticFeedback.mediumImpact(),
+      );
+    } else if (_dragDistance < _replyThreshold * _reachResetRatio) {
+      _hasReachedThreshold = false;
     }
-    setState(() => _dragDistance = nextDistance);
+  }
+
+  static double _offsetOfDrag(double dragDistance) {
+    if (dragDistance <= _replyThreshold) {
+      return dragDistance;
+    }
+    final overdrag = dragDistance - _replyThreshold;
+    return _replyThreshold +
+        _overdragTightness * math.log(1 + overdrag / _overdragTightness);
   }
 
   void _handleDragEnd(DragEndDetails details) {
@@ -64,10 +151,16 @@ class _SwipeToReplyState extends State<_SwipeToReply> {
   }
 
   void _settle() {
-    setState(() {
-      _isDragging = false;
-      _dragDistance = 0;
-    });
+    _dragDistance = 0;
+    _hasReachedThreshold = false;
+    _isTrackpadDrag = false;
+    unawaited(
+      _offset.animateTo(
+        0,
+        duration: _settleDuration,
+        curve: Curves.easeOutCubic,
+      ),
+    );
   }
 
   @override
@@ -76,52 +169,126 @@ class _SwipeToReplyState extends State<_SwipeToReply> {
       return widget.child;
     }
 
-    final colorScheme = Theme.of(context).colorScheme;
-    final progress = (_dragDistance / _replyThreshold)
-        .clamp(0.0, 1.0)
-        .toDouble();
-    final indicatorSize = 34.0 + progress * 4;
-
-    return GestureDetector(
+    final gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
+    final multitouchDragStrategy = ScrollConfiguration.of(context)
+        .getMultitouchDragStrategy(context);
+    return RawGestureDetector(
       behavior: HitTestBehavior.translucent,
-      supportedDevices: _swipingDevices,
-      onHorizontalDragStart: _handleDragStart,
-      onHorizontalDragUpdate: _handleDragUpdate,
-      onHorizontalDragEnd: _handleDragEnd,
-      onHorizontalDragCancel: _settle,
-      child: Stack(
-        alignment: Alignment.centerRight,
-        children: [
-          Positioned(
-            right: 10,
-            child: Opacity(
-              opacity: progress,
-              child: Container(
-                width: indicatorSize,
-                height: indicatorSize,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: progress >= 1
-                      ? colorScheme.primary
-                      : colorScheme.surfaceContainerHighest,
-                ),
-                child: Icon(
-                  Icons.reply_rounded,
-                  size: 20,
-                  color: progress >= 1
-                      ? colorScheme.onPrimary
-                      : colorScheme.onSurfaceVariant,
+      gestures: {
+        _SwipeDragGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<_SwipeDragGestureRecognizer>(
+              () => _SwipeDragGestureRecognizer(debugOwner: this),
+              (recognizer) => recognizer
+                ..onStart = _handleDragStart
+                ..onUpdate = _handleDragUpdate
+                ..onEnd = _handleDragEnd
+                ..onCancel = _settle
+                ..gestureSettings = gestureSettings
+                ..multitouchDragStrategy = multitouchDragStrategy
+                ..supportedDevices = _swipingDevices,
+            ),
+      },
+      child: AnimatedBuilder(
+        animation: Listenable.merge([_offset, _reach]),
+        child: widget.child,
+        builder: (context, child) => Stack(
+          alignment: Alignment.centerRight,
+          children: [
+            if (_offset.value > 0)
+              Positioned(
+                right: 10,
+                child: _SwipeReplyIndicator(
+                  progress: (_offset.value / _replyThreshold)
+                      .clamp(0.0, 1.0)
+                      .toDouble(),
+                  scale: _reach.isAnimating ? _reachBounce.evaluate(_reach) : 1,
                 ),
               ),
+            Transform.translate(
+              offset: Offset(-_offset.value, 0),
+              child: child,
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A horizontal drag that leaves a trackpad pan to the timeline unless it runs
+/// mostly sideways.
+///
+/// A trackpad's first event can be past the slop on both axes at once, and
+/// the innermost recognizer would win that tie whichever way the fingers went.
+class _SwipeDragGestureRecognizer extends HorizontalDragGestureRecognizer {
+  _SwipeDragGestureRecognizer({super.debugOwner});
+
+  Offset _pan = Offset.zero;
+
+  @override
+  bool isPointerPanZoomAllowed(PointerPanZoomStartEvent event) =>
+      Trackpad.reportsGesturePhases && super.isPointerPanZoomAllowed(event);
+
+  @override
+  void addAllowedPointerPanZoom(PointerPanZoomStartEvent event) {
+    _pan = Offset.zero;
+    super.addAllowedPointerPanZoom(event);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerPanZoomUpdateEvent) {
+      _pan = event.pan;
+    }
+    super.handleEvent(event);
+  }
+
+  @override
+  bool hasSufficientGlobalDistanceToAccept(
+    PointerDeviceKind pointerDeviceKind,
+    double? deviceTouchSlop,
+  ) =>
+      super.hasSufficientGlobalDistanceToAccept(
+        pointerDeviceKind,
+        deviceTouchSlop,
+      ) &&
+      (pointerDeviceKind != PointerDeviceKind.trackpad ||
+          _pan.dx.abs() > _pan.dy.abs());
+}
+
+/// The reply icon uncovered by a message being swiped aside, filled in once
+/// letting go would reply.
+class _SwipeReplyIndicator extends StatelessWidget {
+  final double progress;
+  final double scale;
+
+  const _SwipeReplyIndicator({required this.progress, required this.scale});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final indicatorSize = 34.0 + progress * 4;
+    return Opacity(
+      opacity: progress,
+      child: Transform.scale(
+        scale: scale,
+        child: Container(
+          width: indicatorSize,
+          height: indicatorSize,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: progress >= 1
+                ? colorScheme.primary
+                : colorScheme.surfaceContainerHighest,
           ),
-          AnimatedContainer(
-            duration: _isDragging ? Duration.zero : _settleDuration,
-            curve: Curves.easeOutCubic,
-            transform: Matrix4.translationValues(-_dragDistance, 0, 0),
-            child: widget.child,
+          child: Icon(
+            Icons.reply_rounded,
+            size: 20,
+            color: progress >= 1
+                ? colorScheme.onPrimary
+                : colorScheme.onSurfaceVariant,
           ),
-        ],
+        ),
       ),
     );
   }

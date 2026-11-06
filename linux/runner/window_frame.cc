@@ -1,5 +1,9 @@
 #include "window_frame.h"
 
+#ifdef GDK_WINDOWING_X11
+#include <gdk/gdkx.h>
+#endif
+
 #include <cerrno>
 #include <cstring>
 
@@ -185,6 +189,14 @@ void apply_colors(WindowFrame* frame) {
                frame->colors.dark, nullptr);
 }
 
+gboolean is_x11_display() {
+#ifdef GDK_WINDOWING_X11
+  return GDK_IS_X11_DISPLAY(gdk_display_get_default());
+#else
+  return FALSE;
+#endif
+}
+
 FlMethodResponse* get_state(WindowFrame* frame) {
   g_autoptr(GKeyFile) settings = load_settings();
   g_autoptr(FlValue) result = fl_value_new_map();
@@ -194,6 +206,7 @@ FlMethodResponse* get_state(WindowFrame* frame) {
                                                kUseSystemTitleBarKey, nullptr)));
   fl_value_set_string_take(result, "isHeaderBarActive",
                            fl_value_new_bool(frame->is_header_bar_active));
+  fl_value_set_string_take(result, "isX11", fl_value_new_bool(is_x11_display()));
   return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
 }
 

@@ -3,12 +3,13 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// The GNU/Linux title bar choice as seen by the GTK runner.
+/// The GNU/Linux window as seen by the GTK runner.
 @immutable
 class LinuxWindowFrameState {
   const LinuxWindowFrameState({
     required this.useSystemTitleBar,
     required this.isHeaderBarActive,
+    required this.isX11,
   });
 
   /// The stored preference, which only takes effect on the next launch.
@@ -16,6 +17,9 @@ class LinuxWindowFrameState {
 
   /// Whether this run shows Meteor's tinted GtkHeaderBar.
   final bool isHeaderBarActive;
+
+  /// Whether GDK drives this window through X11, XWayland included.
+  final bool isX11;
 
   bool get needsRestart => useSystemTitleBar == isHeaderBarActive;
 }
@@ -73,6 +77,7 @@ abstract final class LinuxWindowFrame {
       state.value = LinuxWindowFrameState(
         useSystemTitleBar: result['useSystemTitleBar'] as bool? ?? false,
         isHeaderBarActive: result['isHeaderBarActive'] as bool? ?? false,
+        isX11: result['isX11'] as bool? ?? false,
       );
     } on MissingPluginException {
       // Test hosts and embedders other than the Meteor runner.
@@ -92,6 +97,7 @@ abstract final class LinuxWindowFrame {
     state.value = LinuxWindowFrameState(
       useSystemTitleBar: useSystemTitleBar,
       isHeaderBarActive: current.isHeaderBarActive,
+      isX11: current.isX11,
     );
   }
 

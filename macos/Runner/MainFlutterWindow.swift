@@ -4,6 +4,7 @@ import UserNotifications
 
 class MainFlutterWindow: NSWindow {
   private var systemLinks: SystemLinks?
+  private var trackpad: Trackpad?
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -17,6 +18,7 @@ class MainFlutterWindow: NSWindow {
     let systemLinks = SystemLinks(messenger: systemLinksRegistrar.messenger)
     systemLinksRegistrar.addApplicationDelegate(systemLinks)
     self.systemLinks = systemLinks
+    self.trackpad = Trackpad(messenger: flutterViewController.engine.binaryMessenger)
     #if METEOR_PERF
       configurePerfWindowChannel(flutterViewController: flutterViewController)
     #endif
@@ -164,5 +166,23 @@ final class SystemLinks: NSObject, FlutterAppLifecycleDelegate {
       pendingLink = link.absoluteString
     }
     return true
+  }
+}
+
+/// Plays the trackpad's haptics, which `HapticFeedback` does not reach on macOS.
+final class Trackpad {
+  private let channel: FlutterMethodChannel
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "cc.lxy.meteor/trackpad", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "playAlignmentHaptic":
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
   }
 }

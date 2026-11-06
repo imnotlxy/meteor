@@ -93,6 +93,7 @@ import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/playback_problem.dart';
 import 'package:meteor/services/room_member_profiles.dart';
 import 'package:meteor/services/presence_store.dart';
+import 'package:meteor/services/trackpad.dart';
 import 'package:meteor/services/transfers.dart';
 import 'package:meteor/services/typing_notice_sender.dart';
 import 'package:meteor/services/video_metadata.dart';
