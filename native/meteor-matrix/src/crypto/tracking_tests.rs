@@ -1,12 +1,8 @@
 use super::{
-    RoomMembersChange, leaving_needs_a_new_room_key,
+    RoomMembersChange, changes_key_recipients,
     test_server::{ALICE, BOB, TestDevice, TestServer, owned_user},
 };
-use matrix_sdk_crypto::EncryptionSettings;
-use ruma::{
-    OwnedUserId, events::room::member::OriginalSyncRoomMemberEvent, room_id, serde::Raw, user_id,
-};
-use serde_json::json;
+use ruma::OwnedUserId;
 use std::collections::BTreeSet;
 
 fn users(names: &[&str]) -> BTreeSet<OwnedUserId> {
@@ -105,77 +101,28 @@ async fn a_room_turning_encrypted_brings_in_all_its_members() {
     );
 }
 
-fn member_event(
-    sender: &str,
-    target: &str,
-    before: Option<&str>,
-    now: &str,
-) -> OriginalSyncRoomMemberEvent {
-    let mut event = json!({
-        "type": "m.room.member",
-        "event_id": "$event",
-        "origin_server_ts": 1,
-        "sender": sender,
-        "state_key": target,
-        "content": { "membership": now },
-    });
-    if let Some(before) = before {
-        event["unsigned"] = json!({ "prev_content": { "membership": before } });
-    }
-    let raw = Raw::<OriginalSyncRoomMemberEvent>::from_json_string(event.to_string());
-    match raw.and_then(|raw| raw.deserialize()) {
-        Ok(event) => event,
-        Err(error) => panic!("{error}"),
-    }
-}
-
 #[test]
-fn only_someone_else_losing_access_takes_a_new_key() {
-    let me = user_id!("@alice:localhost");
+fn only_a_change_of_who_gets_the_key_ends_it() {
+    use ruma::events::room::member::MembershipState::{Ban, Invite, Join, Knock, Leave};
     let cases = [
-        (BOB, BOB, Some("join"), "leave", true),
-        (BOB, "@carol:localhost", Some("join"), "ban", true),
-        (BOB, "@carol:localhost", Some("invite"), "leave", true),
-        (BOB, BOB, None, "join", false),
-        (BOB, BOB, Some("invite"), "join", false),
-        (BOB, "@carol:localhost", None, "invite", false),
-        (ALICE, BOB, Some("join"), "leave", false),
+        (Some(Join), Leave, true),
+        (Some(Join), Ban, true),
+        (Some(Invite), Leave, true),
+        (Some(Leave), Join, true),
+        (Some(Leave), Invite, true),
+        (Some(Knock), Join, true),
+        (None, Join, true),
+        (None, Leave, true),
+        (Some(Join), Join, false),
+        (Some(Invite), Join, false),
+        (Some(Leave), Ban, false),
+        (Some(Leave), Knock, false),
     ];
-    for (sender, target, before, now, needed) in cases {
-        let event = member_event(sender, target, before, now);
+    for (before, now, needed) in cases {
         assert_eq!(
-            leaving_needs_a_new_room_key(&event, me),
+            changes_key_recipients(before.as_ref(), &now),
             needed,
-            "{sender} {target} {before:?} {now}"
+            "{before:?} {now}"
         );
     }
-}
-
-#[tokio::test]
-async fn a_member_leaving_retires_the_room_key() {
-    let server = TestServer::start().await;
-    let alice = TestDevice::new(&server, ALICE, "ALICE").await;
-    let room = room_id!("!room:localhost");
-    let machine = alice.driver.machine();
-    let shared = machine
-        .share_room_key(room, std::iter::empty(), EncryptionSettings::default())
-        .await;
-    assert!(shared.is_ok(), "{shared:?}");
-    let before = machine.store().get_outbound_group_session(room).await;
-    assert!(matches!(&before, Ok(Some(_))), "{before:?}");
-
-    let stayed = member_event(BOB, BOB, Some("invite"), "join");
-    let handled = alice.driver.on_member_event(room, &stayed).await;
-    assert!(handled.is_ok(), "{handled:?}");
-    let session = |outbound: Option<matrix_sdk_crypto::olm::OutboundGroupSession>| {
-        outbound.is_some_and(|session| session.invalidated())
-    };
-    let still = machine.store().get_outbound_group_session(room).await;
-    assert!(!still.is_ok_and(session));
-
-    let left = member_event(BOB, BOB, Some("join"), "leave");
-    let handled = alice.driver.on_member_event(room, &left).await;
-    assert!(handled.is_ok(), "{handled:?}");
-    let after = machine.store().get_outbound_group_session(room).await;
-    assert!(after.is_ok_and(session));
 }

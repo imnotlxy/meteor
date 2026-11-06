@@ -1,17 +1,15 @@
 //! What the C entry points read and route, past their string arguments.
 
 use super::{
-    accounts::manager, acquire_snapshot, issued_command, meteor_account_timeline_snapshot,
-    meteor_snapshot_item_bytes, meteor_snapshot_item_revision, meteor_snapshot_len,
-    meteor_snapshot_read_marker_index, meteor_snapshot_release, meteor_snapshot_revision,
-    test_fixture::two_accounts,
+    acquire_snapshot, issued_command, meteor_account_timeline_snapshot, meteor_snapshot_item_bytes,
+    meteor_snapshot_item_revision, meteor_snapshot_len, meteor_snapshot_read_marker_index,
+    meteor_snapshot_release, meteor_snapshot_revision, test_fixture::two_accounts,
 };
 use meteor_dto::{AccountId, ErrorCode};
 use meteor_matrix::accounts::{
     AccountManager, SyncPolicy,
     snapshots::{SnapshotItem, TimelineSnapshot},
 };
-use serde_json::json;
 use std::sync::Arc;
 
 fn snapshot(revision: u64, payload: &[u8]) -> Arc<TimelineSnapshot> {
@@ -245,26 +243,4 @@ async fn a_command_that_names_no_account_never_reaches_the_one_in_front() {
 
     let code = issued.await.err().map(|error| error.code);
     assert_eq!(code, Some(ErrorCode::SessionEnded));
-}
-
-#[tokio::test]
-async fn the_app_starts_with_the_login_page_until_accounts_can_run() {
-    let fixture = two_accounts("unported", SyncPolicy::ForegroundOnly);
-    let args = json!({"dataDir": fixture.app_dir.to_str()}).to_string();
-
-    let configured = issued_command(
-        manager(),
-        None,
-        "configure_storage".to_owned(),
-        args,
-        Vec::new(),
-    )
-    .await;
-
-    assert!(configured.is_ok());
-    assert!(manager().foreground().is_none());
-    assert_eq!(
-        crate::ffi::runtime::posted_events_for_tests("session_restored"),
-        [(None, json!(false))]
-    );
 }

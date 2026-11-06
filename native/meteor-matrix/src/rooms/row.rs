@@ -13,7 +13,7 @@ use meteor_store::{
     PreviewStatus, ReadTx, ReplayableTx, RoomRow as StoredRoom, StoreError, StoredEvent,
 };
 use ruma::{
-    OwnedRoomId, RoomId,
+    OwnedEventId, OwnedRoomId, RoomId,
     events::{
         RoomAccountDataEventType, StateEventType,
         room::member::{MembershipState, RoomMemberEventContent},
@@ -41,6 +41,8 @@ pub(crate) struct RowWork {
     /// data.
     pub(crate) details: bool,
     pub(crate) unread: UnreadWork,
+    /// The newest event of the room's first history, see [`unread::start`].
+    pub(crate) unread_start: Option<OwnedEventId>,
     pub(crate) preview: bool,
 }
 
@@ -49,6 +51,7 @@ impl RowWork {
         Self {
             details: true,
             unread: UnreadWork::Recount,
+            unread_start: None,
             preview: true,
         }
     }
@@ -64,8 +67,12 @@ impl RowWork {
         }
     }
 
-    pub(crate) fn membership_changed(&mut self) {
-        *self = Self::everything();
+    /// Nothing narrower holds any more, but where a count starts still does.
+    pub(crate) fn reach_everything(&mut self) {
+        *self = Self {
+            unread_start: self.unread_start.take(),
+            ..Self::everything()
+        };
     }
 }
 
@@ -143,13 +150,17 @@ fn refresh_room(
         room.predecessor = upgrades::predecessor_of(&view);
     }
 
-    let unread_state = match &work.unread {
-        UnreadWork::Keep => None,
-        UnreadWork::Append(fresh) => {
+    let unread_state = match (&work.unread_start, &work.unread) {
+        (Some(newest), _) => {
+            let push = RoomPush::of(tx, &room, account)?;
+            Some(unread::start(tx, &room, newest, &push, account)?)
+        }
+        (None, UnreadWork::Keep) => None,
+        (None, UnreadWork::Append(fresh)) => {
             let push = RoomPush::of(tx, &room, account)?;
             Some(unread::advance(tx, &room, fresh, &push, account)?)
         }
-        UnreadWork::Recount => {
+        (None, UnreadWork::Recount) => {
             let push = RoomPush::of(tx, &room, account)?;
             Some(unread::recount(tx, &room, &push, account)?)
         }

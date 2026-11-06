@@ -7,7 +7,7 @@
 use super::{bootstrap::OwnVerification, pause, store::CrashPointStore};
 use matrix_sdk_base::cross_process_lock::{
     CrossProcessLock, CrossProcessLockConfig, CrossProcessLockGeneration, CrossProcessLockGuard,
-    LEASE_DURATION_MS, TryLock,
+    FIRST_CROSS_PROCESS_LOCK_GENERATION, LEASE_DURATION_MS, TryLock,
 };
 use matrix_sdk_crypto::{
     BootstrapCrossSigningError, OlmError, OlmMachine, OlmMachineBuilder,
@@ -27,7 +27,7 @@ use std::{
 };
 use tokio::sync::{Mutex, Notify, watch};
 
-const LOCK_KEY: &str = "cross_process_lock";
+pub(super) const LOCK_KEY: &str = "cross_process_lock";
 pub(super) const REFRESH_LOCK_KEY: &str = "oidc_session_refresh_lock";
 
 const FIRST_LEASE_WAIT: Duration = Duration::from_millis(10);
@@ -77,6 +77,10 @@ pub enum CryptoError {
     /// The task that replaces the machine was torn down with the runtime.
     #[error("the runtime is shutting down")]
     ShuttingDown,
+    /// The driver was closed, which only something left over from an ended
+    /// account can run into.
+    #[error("the crypto store of this account was closed")]
+    Closed,
     /// The server turned down signatures, by user and signed key.
     #[error("the server turned down signatures: {0:?}")]
     SignaturesRefused(BTreeMap<OwnedUserId, BTreeMap<String, Failure>>),
@@ -97,10 +101,25 @@ impl From<Stale> for CryptoError {
     }
 }
 
+/// Whether the holder of a [`CryptoDriver`] still acts on its leases. Held
+/// over every touch of a lease, so that nothing of the driver reaches them
+/// once [`CryptoDriver::close`] returned.
+#[derive(Clone, Debug, Default)]
+pub(super) struct LeaseGate(Arc<Mutex<bool>>);
+
+impl LeaseGate {
+    async fn is_closed(&self) -> bool {
+        *self.0.lock().await
+    }
+}
+
 /// What leases are taken on. It is the store rather than a machine because
 /// building a machine already takes the lease.
 #[derive(Clone, Debug)]
-pub(super) struct LeaseStore(pub(super) Arc<DynCryptoStore>);
+pub(super) struct LeaseStore {
+    pub(super) store: Arc<DynCryptoStore>,
+    pub(super) gate: LeaseGate,
+}
 
 impl TryLock for LeaseStore {
     type LockError = CryptoStoreError;
@@ -111,7 +130,14 @@ impl TryLock for LeaseStore {
         key: &str,
         holder: &str,
     ) -> Result<Option<CrossProcessLockGeneration>, CryptoStoreError> {
-        self.0
+        let closed = self.gate.0.lock().await;
+        if *closed {
+            // All that still asks is a renewal task on its way out, which
+            // only logs an error if told no. Those who want the lease are
+            // turned away by `wait_for_lease`.
+            return Ok(Some(FIRST_CROSS_PROCESS_LOCK_GENERATION));
+        }
+        self.store
             .try_take_leased_lock(lease_duration_ms, key, holder)
             .await
     }
@@ -136,6 +162,7 @@ pub(super) struct Inner {
     device_id: OwnedDeviceId,
     holder: Holder,
     lock: CrossProcessLock<LeaseStore>,
+    pub(super) lease_gate: LeaseGate,
     generation: Mutex<Option<u64>>,
     machine: RwLock<OlmMachine>,
     slot: Arc<Mutex<Slot>>,
@@ -188,13 +215,17 @@ impl CryptoDriver {
     ) -> Result<Self, CryptoError> {
         let sqlite = SqliteCryptoStore::open(dir, None).await?;
         let store = CrashPointStore::wrapping(sqlite.into_crypto_store()).into_crypto_store();
+        let lease_gate = LeaseGate::default();
         let lock = CrossProcessLock::new(
-            LeaseStore(store.clone()),
+            LeaseStore {
+                store: store.clone(),
+                gate: lease_gate.clone(),
+            },
             LOCK_KEY.to_owned(),
             CrossProcessLockConfig::multi_process(holder.name()),
         );
 
-        let lease = wait_for_lease(&lock).await?;
+        let lease = wait_for_lease(&lock, &lease_gate).await?;
         let machine = build_machine(&store, &user_id, &device_id).await?;
         let generation = Mutex::new(None);
         machine
@@ -209,6 +240,7 @@ impl CryptoDriver {
                 device_id,
                 holder,
                 lock,
+                lease_gate,
                 generation,
                 machine: RwLock::new(machine),
                 slot: Arc::default(),
@@ -231,7 +263,7 @@ impl CryptoDriver {
         if let Some(held) = slot.held.upgrade() {
             return Ok(CryptoGuard(held));
         }
-        let lease = wait_for_lease(&self.inner.lock).await?;
+        let lease = wait_for_lease(&self.inner.lock, &self.inner.lease_gate).await?;
 
         // On a task of its own, since the counter in the store moves before
         // the machine does: stopping in between would leave a machine that
@@ -249,6 +281,33 @@ impl CryptoDriver {
         })
         .await
         .map_err(|_| CryptoError::ShuttingDown)?
+    }
+
+    /// Lets go of the leases for whoever opens the store next, this process
+    /// included. Everything that used the driver has ended by now.
+    ///
+    /// A lease's renewal task lives on for up to one renewal after its last
+    /// guard, and then ends the lease of its holder name. That name is the
+    /// same for the next [`Self::open`] of the store in this process, so left
+    /// alone the task would end a lease that is no longer its own, and another
+    /// process could take the store from under the new driver. Hence the gate:
+    /// the task only finds it closed.
+    pub async fn close(&self) {
+        let mut closed = self.inner.lease_gate.0.lock().await;
+        if std::mem::replace(&mut closed, true) {
+            return;
+        }
+        for key in [LOCK_KEY, REFRESH_LOCK_KEY] {
+            let released = self
+                .inner
+                .store
+                .try_take_leased_lock(0, key, self.holder().name())
+                .await;
+            if let Err(error) = released {
+                // It lapses by itself soon: a lease lasts half a second.
+                eprintln!("meteor: giving up a crypto lease failed: {error}");
+            }
+        }
     }
 
     /// The machine for reading what it has, such as decrypting with the keys
@@ -331,11 +390,15 @@ async fn build_machine(
 /// second, and from then on after every first attempt.
 pub(super) async fn wait_for_lease(
     lock: &CrossProcessLock<LeaseStore>,
-) -> Result<CrossProcessLockGuard, CryptoStoreError> {
+    gate: &LeaseGate,
+) -> Result<CrossProcessLockGuard, CryptoError> {
     let mut wait = FIRST_LEASE_WAIT;
     loop {
         if let Ok(state) = lock.try_lock_once().await? {
-            return Ok(state.into_guard());
+            return match gate.is_closed().await {
+                true => Err(CryptoError::Closed),
+                false => Ok(state.into_guard()),
+            };
         }
         tokio::time::sleep(wait).await;
         wait = (wait * 2).min(LONGEST_LEASE_WAIT);

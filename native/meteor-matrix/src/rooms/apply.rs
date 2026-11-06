@@ -10,9 +10,10 @@ use super::{
     state::{self, is_stripped},
     unread::is_main_timeline_receipt,
 };
+use crate::crypto::changes_key_recipients;
 use meteor_store::{
-    HeroRow, MemberRow, ReceiptRow, ReplayableTx, RoomRow as StoredRoom, StateRow, StoreError,
-    StrippedStateRow,
+    HeroRow, MemberRow, ReadTx, ReceiptRow, ReplayableTx, RoomRow as StoredRoom, StateRow,
+    StoreError, StrippedStateRow,
 };
 use meteor_sync::{RoomBatch, StateCoverage, SyncBatch};
 use ruma::{
@@ -24,7 +25,7 @@ use ruma::{
         receipt::ReceiptEventContent,
         room::{
             avatar::RoomAvatarEventContent,
-            member::{MembershipState, RoomMemberEventContent},
+            member::{MembershipState, RoomMemberEvent, RoomMemberEventContent},
             power_levels::{RoomPowerLevels, UserPowerLevel},
         },
     },
@@ -83,7 +84,9 @@ pub fn apply_batch(
     }
     if account_changed {
         for room in tx.rooms()? {
-            work.insert(room.room_id, RowWork::everything());
+            work.entry(room.room_id)
+                .or_insert_with(RowWork::default)
+                .reach_everything();
         }
     }
     let moved = outcome.membership_changes.keys().cloned().collect();
@@ -143,7 +146,7 @@ fn apply_room(
     match &entry.invite_state {
         Some(invite_state) => {
             apply_invite(tx, &mut room, invite_state, context)?;
-            work.membership_changed();
+            work.reach_everything();
         }
         None => {
             let state = apply_required_state(
@@ -158,6 +161,9 @@ fn apply_room(
             if state.reaches_push_rules {
                 work.recount();
             }
+            work.details |= apply_timeline_members(tx, room_id, &entry.timeline)?;
+            let first_history =
+                before != Some(MembershipState::Join) && tx.last_chunk_id(room_id)?.is_none();
             let appended = event_log::append_live(
                 tx,
                 room_id,
@@ -165,6 +171,9 @@ fn apply_room(
                 entry.prev_batch.as_deref(),
                 entry.limited,
             )?;
+            if first_history {
+                work.unread_start = appended.fresh.last().map(|event| event.event_id.clone());
+            }
             note_appended(&mut work, appended);
         }
     }
@@ -179,7 +188,7 @@ fn apply_room(
         outcome
             .membership_changes
             .insert(room_id.to_owned(), room.membership.clone());
-        work.membership_changed();
+        work.reach_everything();
     }
     tx.put_room(&room)?;
     Ok(work)
@@ -206,6 +215,55 @@ enum PropertiesChanged {
     Nothing,
     /// Who is in the room, which names it and goes into push conditions.
     Members,
+}
+
+/// Servers leave what the timeline shows out of the required state, and the
+/// store has to know who is in the room by the next response: that one is
+/// told apart from this one by what the store says.
+fn apply_timeline_members<T>(
+    tx: &mut ReplayableTx<'_>,
+    room_id: &RoomId,
+    timeline: &[Raw<T>],
+) -> Result<bool, StoreError> {
+    let mut power_levels = None;
+    let mut changed = false;
+    for raw in timeline {
+        let Ok(head) = raw.deserialize_as_unchecked::<StateHead>() else {
+            continue;
+        };
+        if head.event_type != StateEventType::RoomMember {
+            continue;
+        }
+        let Ok(user_id) = UserId::parse(&head.state_key) else {
+            continue;
+        };
+        let Ok(Some(content)) = raw.get_field::<RoomMemberEventContent>("content") else {
+            continue;
+        };
+        if let Some(event_id) = head.event_id {
+            tx.put_state_event(&StateRow {
+                room_id: room_id.to_owned(),
+                event_type: head.event_type,
+                state_key: head.state_key,
+                event_id,
+                raw: raw.clone().cast_unchecked(),
+            })?;
+        }
+        let levels = match &power_levels {
+            Some(levels) => levels,
+            None => power_levels.insert(state::power_levels(tx, room_id)?),
+        };
+        tx.put_member(&MemberRow {
+            room_id: room_id.to_owned(),
+            power: power_of(levels, &user_id),
+            user_id,
+            membership: content.membership,
+            display_name: content.displayname,
+            avatar: content.avatar_url,
+        })?;
+        changed = true;
+    }
+    Ok(changed)
 }
 
 fn apply_room_properties(
@@ -316,8 +374,107 @@ fn reaches_push_rules(event_type: &StateEventType) -> bool {
     )
 }
 
-/// A room outside of an invite has its state in `required_state`, and is
-/// joined unless the user's own member event says otherwise.
+/// What the store knew of a room's members when a `/members` request went out.
+/// Its answer can be older than anything sync brought since, and sync won't
+/// bring that again, so this is what tells the two apart.
+#[derive(Debug, Default)]
+pub struct MembersAsked {
+    member_events: BTreeMap<String, OwnedEventId>,
+    last_chunk: Option<i64>,
+}
+
+pub(super) fn members_asked(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<MembersAsked, StoreError> {
+    let rows = tx.state_events_of_type(room_id, &StateEventType::RoomMember)?;
+    Ok(MembersAsked {
+        member_events: rows
+            .into_iter()
+            .map(|row| (row.state_key, row.event_id))
+            .collect(),
+        last_chunk: tx.last_chunk_id(room_id)?,
+    })
+}
+
+/// What storing every member of a room found out about them.
+#[derive(Debug, Default)]
+pub struct AllMembers {
+    pub encrypted: bool,
+    /// Who can read what is sent to the room from now on.
+    pub active: BTreeSet<OwnedUserId>,
+    /// That is not who the store had: the room key in use has to go.
+    pub recipients_changed: bool,
+}
+
+fn is_active(membership: &MembershipState) -> bool {
+    matches!(membership, MembershipState::Join | MembershipState::Invite)
+}
+
+/// Takes in a `/members` answer to a request sent at `asked`. A room gone by
+/// now stays gone, and a member sync moved on since stays as sync left them:
+/// the answer may well have someone back who is gone by now.
+pub(super) fn store_all_members(
+    tx: &mut ReplayableTx<'_>,
+    room_id: &RoomId,
+    asked: &MembersAsked,
+    chunk: &[Raw<RoomMemberEvent>],
+) -> Result<AllMembers, StoreError> {
+    let Some(mut room) = tx.room(room_id)? else {
+        return Ok(AllMembers::default());
+    };
+    let power_levels = state::power_levels(tx, room_id)?;
+    let mut active = BTreeSet::new();
+    let mut recipients_changed = false;
+    for raw in chunk {
+        let Ok(head) = raw.deserialize_as_unchecked::<StateHead>() else {
+            continue;
+        };
+        let (Some(event_id), Ok(user_id)) = (head.event_id, UserId::parse(&head.state_key)) else {
+            continue;
+        };
+        let Ok(Some(content)) = raw.get_field::<RoomMemberEventContent>("content") else {
+            continue;
+        };
+        let stored = tx.state_event(room_id, &StateEventType::RoomMember, &head.state_key)?;
+        let stored = stored.map(|row| row.event_id);
+        if stored.as_ref() != asked.member_events.get(&head.state_key) {
+            if tx
+                .member(room_id, &user_id)?
+                .is_some_and(|row| is_active(&row.membership))
+            {
+                active.insert(user_id);
+            }
+            continue;
+        }
+        tx.put_state_event(&StateRow {
+            room_id: room_id.to_owned(),
+            event_type: head.event_type,
+            state_key: head.state_key,
+            event_id,
+            raw: raw.clone().cast_unchecked(),
+        })?;
+        if is_active(&content.membership) {
+            active.insert(user_id.clone());
+        }
+        let before = tx.member(room_id, &user_id)?.map(|row| row.membership);
+        recipients_changed |= changes_key_recipients(before.as_ref(), &content.membership);
+        tx.put_member(&MemberRow {
+            room_id: room_id.to_owned(),
+            power: power_of(&power_levels, &user_id),
+            user_id,
+            membership: content.membership,
+            display_name: content.displayname,
+            avatar: content.avatar_url,
+        })?;
+    }
+    // A gap since means members who changed unseen by both.
+    room.members_complete |= tx.last_chunk_id(room_id)? == asked.last_chunk;
+    tx.put_room(&room)?;
+    Ok(AllMembers {
+        encrypted: room.encrypted,
+        active,
+        recipients_changed,
+    })
+}
+
 fn apply_required_state(
     tx: &mut ReplayableTx<'_>,
     room: &mut StoredRoom,

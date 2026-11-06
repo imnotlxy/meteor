@@ -58,6 +58,14 @@ impl CommandOutput {
             })
     }
 
+    /// A result that is JSON already.
+    pub fn encoded_json(json: String) -> Self {
+        Self {
+            json: Some(json),
+            bytes: None,
+        }
+    }
+
     pub fn bytes(bytes: Vec<u8>) -> Self {
         Self {
             json: None,

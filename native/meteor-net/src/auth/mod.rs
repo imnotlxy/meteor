@@ -7,7 +7,7 @@ mod callback;
 pub(crate) mod oauth;
 mod sso;
 
-pub use browser::{BrowserLoginHost, BrowserLogins, sso_provider_icon};
+pub use browser::{BrowserLoginHost, BrowserLogins, Installing, sso_provider_icon};
 
 use crate::{
     discovery::ServerDiscovery,

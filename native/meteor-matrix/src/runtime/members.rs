@@ -1,0 +1,243 @@
+//! What the members of rooms mean for the machine, which has to know before
+//! the sync data that brought them is committed.
+
+use super::Session;
+use crate::crypto::{CryptoError, RoomMembersChange, changes_key_recipients};
+use meteor_net::{NetError, SendOptions};
+use meteor_store::StoreError;
+use meteor_sync::SyncBatch;
+use ruma::{
+    OwnedRoomId, OwnedUserId, RoomId, UserId,
+    api::client::membership::get_member_events,
+    events::{
+        TimelineEventType,
+        room::member::{MembershipState, RoomMemberEventContent},
+    },
+    serde::Raw,
+};
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum MembersError {
+    #[error(transparent)]
+    Crypto(#[from] CryptoError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Net(#[from] NetError),
+}
+
+#[derive(Deserialize)]
+struct Head {
+    #[serde(rename = "type")]
+    event_type: TimelineEventType,
+    state_key: Option<String>,
+}
+
+/// What a response says of the members of one room.
+#[derive(Default)]
+struct RoomMembers {
+    turns_encrypted: bool,
+    /// Joined or invited, going by the response's state.
+    changed: BTreeSet<OwnedUserId>,
+    /// In the order they happened, as far as a response tells that.
+    transitions: Vec<(OwnedUserId, MembershipState)>,
+}
+
+fn is_active(membership: Option<&MembershipState>) -> bool {
+    matches!(
+        membership,
+        Some(MembershipState::Join | MembershipState::Invite)
+    )
+}
+
+fn membership_in<T>(raw: &Raw<T>) -> Option<MembershipState> {
+    let content = raw.get_field::<RoomMemberEventContent>("content");
+    Some(content.ok()??.membership)
+}
+
+fn members_of<T>(required_state: &[Raw<T>], timeline: &[Raw<impl Sized>]) -> RoomMembers {
+    let mut members = RoomMembers::default();
+    for raw in required_state {
+        let Ok(head) = raw.deserialize_as_unchecked::<Head>() else {
+            continue;
+        };
+        match (head.event_type, head.state_key) {
+            (TimelineEventType::RoomEncryption, _) => members.turns_encrypted = true,
+            (TimelineEventType::RoomMember, Some(state_key)) => {
+                let Ok(user_id) = UserId::parse(&state_key) else {
+                    continue;
+                };
+                let membership = membership_in(raw);
+                if is_active(membership.as_ref()) {
+                    members.changed.insert(user_id.clone());
+                }
+                if let Some(membership) = membership {
+                    members.transitions.push((user_id, membership));
+                }
+            }
+            _ => {}
+        }
+    }
+    for raw in timeline {
+        let Ok(Head {
+            event_type: TimelineEventType::RoomMember,
+            state_key: Some(state_key),
+        }) = raw.deserialize_as_unchecked::<Head>()
+        else {
+            continue;
+        };
+        if let (Ok(user_id), Some(membership)) = (UserId::parse(&state_key), membership_in(raw)) {
+            members.transitions.push((user_id, membership));
+        }
+    }
+    members
+}
+
+/// What the store says of a room, before the response goes in.
+struct StoredMembers {
+    encrypted: bool,
+    memberships: BTreeMap<OwnedUserId, MembershipState>,
+}
+
+/// Whether anything in `transitions` changes who gets the room's keys. A
+/// member can come and go within one response, which only taking the events
+/// one by one tells.
+fn recipients_change(
+    mut memberships: BTreeMap<OwnedUserId, MembershipState>,
+    transitions: Vec<(OwnedUserId, MembershipState)>,
+) -> bool {
+    let mut changes = false;
+    for (user_id, membership) in transitions {
+        changes |= changes_key_recipients(memberships.get(&user_id), &membership);
+        memberships.insert(user_id, membership);
+    }
+    changes
+}
+
+/// Tells the machine of the members in `batch`. Rooms the batch has nothing
+/// to say about the members of cost nothing, and the store is asked once.
+pub(super) async fn follow_batch(session: &Session, batch: &SyncBatch) -> Result<(), MembersError> {
+    let by_room: BTreeMap<&OwnedRoomId, RoomMembers> = batch
+        .rooms
+        .iter()
+        .filter_map(|(room_id, room)| Some((room_id, room.room.as_ref()?)))
+        .filter(|(_, room)| room.invite_state.is_none())
+        .map(|(room_id, room)| (room_id, members_of(&room.required_state, &room.timeline)))
+        .filter(|(_, members)| members.turns_encrypted || !members.transitions.is_empty())
+        .collect();
+    if by_room.is_empty() {
+        return Ok(());
+    }
+    let wanted: Vec<(OwnedRoomId, BTreeSet<OwnedUserId>)> = by_room
+        .iter()
+        .map(|(room_id, members)| {
+            let users = members.transitions.iter().map(|(user, _)| user.clone());
+            ((*room_id).clone(), users.collect())
+        })
+        .collect();
+    let mut stored = session
+        .store
+        .read(move |tx| {
+            let mut stored = BTreeMap::new();
+            for (room_id, users) in wanted {
+                let encrypted = tx.room(&room_id)?.is_some_and(|room| room.encrypted);
+                let mut memberships = BTreeMap::new();
+                for user_id in users.into_iter().filter(|_| encrypted) {
+                    if let Some(member) = tx.member(&room_id, &user_id)? {
+                        memberships.insert(user_id, member.membership);
+                    }
+                }
+                let members = StoredMembers {
+                    encrypted,
+                    memberships,
+                };
+                stored.insert(room_id, members);
+            }
+            Ok(stored)
+        })
+        .await?;
+    for (room_id, members) in by_room {
+        let before = stored.remove(room_id);
+        let (was_encrypted, memberships) = before.map_or((false, BTreeMap::new()), |before| {
+            (before.encrypted, before.memberships)
+        });
+        let is_encrypted = was_encrypted || members.turns_encrypted;
+        let active = match is_encrypted && !was_encrypted {
+            true => active_members(session, room_id, &members.changed).await?,
+            false => BTreeSet::new(),
+        };
+        session
+            .crypto
+            .follow_room_members(RoomMembersChange {
+                is_encrypted,
+                was_encrypted,
+                changed: &members.changed,
+                active: &active,
+            })
+            .await?;
+        if was_encrypted && recipients_change(memberships, members.transitions) {
+            session.crypto.discard_room_key(room_id).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn active_members(
+    session: &Session,
+    room_id: &RoomId,
+    changed: &BTreeSet<OwnedUserId>,
+) -> Result<BTreeSet<OwnedUserId>, MembersError> {
+    let room = room_id.to_owned();
+    let stored = session.store.read(move |tx| tx.members(&room)).await?;
+    Ok(stored
+        .into_iter()
+        .filter(|member| {
+            matches!(
+                member.membership,
+                MembershipState::Join | MembershipState::Invite
+            )
+        })
+        .map(|member| member.user_id)
+        .chain(changed.iter().cloned())
+        .collect())
+}
+
+/// Fetches all members of a room. What sync brings is never all of them, so
+/// this is also how anyone who joined and left unseen comes up. Reloading says
+/// nothing by itself: the room key stays unless who gets it changed.
+pub(super) async fn reload_members(
+    session: &Session,
+    room_id: &RoomId,
+) -> Result<(), MembersError> {
+    let asked = session.rooms.members_asked(room_id).await?;
+    let request = get_member_events::v3::Request::new(room_id.to_owned());
+    let options = SendOptions::until_cancelled();
+    let response = session.net.send_with(request, options).await?;
+    let changed = session
+        .rooms
+        .store_all_members(room_id, asked, response.chunk)
+        .await?;
+    if !changed.encrypted {
+        return Ok(());
+    }
+    let no_change = BTreeSet::new();
+    session
+        .crypto
+        .follow_room_members(RoomMembersChange {
+            is_encrypted: true,
+            was_encrypted: false,
+            changed: &no_change,
+            active: &changed.active,
+        })
+        .await?;
+    if changed.recipients_changed {
+        session.crypto.discard_room_key(room_id).await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "members_tests.rs"]
+mod tests;

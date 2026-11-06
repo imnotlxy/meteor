@@ -14,7 +14,7 @@ use meteor_dto::{
 use serde_json::{Value, json};
 use std::sync::{
     Arc, Mutex, MutexGuard, OnceLock,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -40,6 +40,10 @@ struct Host {
     reports: Mutex<Vec<(u64, LoginResponse)>>,
     session_replaced: AtomicBool,
     refuses_logins: AtomicBool,
+    /// The session logins are accepted from.
+    session: AtomicU64,
+    /// What every install was told an attempt started in.
+    install_sessions: Mutex<Vec<u64>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -53,11 +57,18 @@ impl BrowserLoginHost for Host {
         locked(&self.finishing).push(attempt);
     }
 
-    fn accepts_logins(&self) -> bool {
+    fn accepts_logins(&self, started_in: u64) -> bool {
         !self.session_replaced.load(Ordering::SeqCst)
+            && started_in == self.session.load(Ordering::SeqCst)
     }
 
-    fn install(&self, login: LoggedIn, expected_user_id: Option<String>) -> Installing<'_> {
+    fn install(
+        &self,
+        login: LoggedIn,
+        expected_user_id: Option<String>,
+        started_in: u64,
+    ) -> Installing<'_> {
+        locked(&self.install_sessions).push(started_in);
         if self.refuses_logins.load(Ordering::SeqCst) {
             return Box::pin(async { Err(HubError::invalid("Not the expected user")) });
         }
@@ -176,7 +187,7 @@ async fn oauth_server_answering(
 }
 
 async fn started_login(logins: &Arc<BrowserLogins>, homeserver: &str) -> BrowserLoginUrl {
-    match logins.start_oauth(homeserver, None, page()).await {
+    match logins.start_oauth(homeserver, None, page(), 0).await {
         Ok(url) => url,
         Err(error) => panic!("starting the login failed: {error:?}"),
     }
@@ -242,7 +253,7 @@ async fn a_finished_oauth_login_is_installed_as_what_it_is() {
     let (host, logins) = logins();
     let (homeserver, requests) = oauth_server_with_tokens().await;
     let login = match logins
-        .start_oauth(&homeserver, Some("@me:localhost".to_owned()), page())
+        .start_oauth(&homeserver, Some("@me:localhost".to_owned()), page(), 0)
         .await
     {
         Ok(login) => login,
@@ -568,6 +579,46 @@ async fn a_session_replaced_during_the_exchange_gets_no_login_on_top() {
     );
 }
 
+#[tokio::test]
+async fn an_attempt_goes_by_the_session_it_started_in_when_the_session_moves_on() {
+    let (host, logins) = logins();
+    let (homeserver, requests) = oauth_server_with_tokens().await;
+    let held = requests.hold("/oauth2/token");
+    let login = started_login(&logins, &homeserver).await;
+    let exchange = begin_exchange(
+        &logins,
+        login.attempt,
+        redirect_of(&login, "code=code"),
+        &held,
+    )
+    .await;
+
+    host.session.store(1, Ordering::SeqCst);
+    held.release();
+
+    assert!(outcome_of(exchange).await.is_none());
+    assert!(locked(&host.installed).is_empty());
+}
+
+#[tokio::test]
+async fn the_install_is_told_the_session_of_the_attempt() {
+    let (host, logins) = logins();
+    host.session.store(7, Ordering::SeqCst);
+    let (homeserver, _) = oauth_server_with_tokens().await;
+    let started = logins.start_oauth(&homeserver, None, page(), 7).await;
+    let login = match started {
+        Ok(login) => login,
+        Err(error) => panic!("{error:?}"),
+    };
+
+    let outcome = logins
+        .complete(login.attempt, redirect_of(&login, "code=code"))
+        .await;
+
+    assert_eq!(outcome, Some(Ok(())));
+    assert_eq!(*locked(&host.install_sessions), [7]);
+}
+
 /// A server that only knows `m.login.sso`, whose `POST /login` answers with
 /// `login`.
 async fn legacy_sso_server(login: Route) -> (String, Requests) {
@@ -601,7 +652,7 @@ fn refusal(status: &'static str, errcode: &str) -> Route {
 
 async fn started_sso_login(logins: &Arc<BrowserLogins>, homeserver: &str) -> BrowserLoginUrl {
     match logins
-        .start_sso(homeserver, Some("rocket"), None, page())
+        .start_sso(homeserver, Some("rocket"), None, page(), 0)
         .await
     {
         Ok(url) => url,

@@ -109,6 +109,27 @@ async fn needing_backfill(name: &str) -> Result<Fixture, Box<dyn std::error::Err
 }
 
 #[tokio::test]
+async fn history_backfilled_behind_a_first_history_stays_read() -> TestResult {
+    let fixture = needing_backfill("backfill-keeps-unread").await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    let history = FakeHistory {
+        pages: BTreeMap::from([("older", (vec![text("$old", "from before")], None))]),
+        ..FakeHistory::default()
+    };
+
+    backfill_previews(&fixture.model, &history, vec![room_id(ROOM)]).await;
+
+    assert_eq!(status(&fixture).await?, PreviewStatus::Known);
+    assert_eq!(fixture.preview_body(ROOM)?.as_deref(), Some("from before"));
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    fixture
+        .global_data("m.ignored_user_list", json!({ "ignored_users": {} }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_message_before_a_gap_stays_shown_with_nothing_newer_to_show() -> TestResult {
     let fixture = Fixture::new("kept").await?;
     fixture.joined(ROOM, vec![text("$a", "shown")]).await?;

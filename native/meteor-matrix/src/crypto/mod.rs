@@ -14,15 +14,15 @@ mod refresh_lock;
 mod store;
 mod sync;
 #[cfg(test)]
-mod test_server;
+pub(crate) mod test_server;
 mod tracking;
 
 pub use bootstrap::OwnVerification;
 pub use driver::{CryptoDriver, CryptoError, CryptoGuard, Holder};
 pub use outgoing::{OutgoingHost, OutgoingRequests};
 pub use refresh_lock::LeaseRefreshLock;
-pub use sync::{E2eeChanges, E2eeHost, E2eeSync, Round, SyncEnd};
-pub use tracking::{RoomMembersChange, leaving_needs_a_new_room_key};
+pub use sync::{E2eeChanges, E2eeHost, E2eeSync, Round, SyncEnd, earliest_of, sync_failure};
+pub use tracking::{RoomMembersChange, changes_key_recipients};
 
 #[cfg(test)]
 mod bootstrap_tests;

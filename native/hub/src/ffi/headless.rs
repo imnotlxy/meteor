@@ -3,9 +3,13 @@
 //! run through the same dispatcher, and events reach a [`Listener`] at the
 //! point where they would be posted to the Dart port.
 
-use super::{accounts::manager, issued_command, runtime};
+use super::{
+    accounts::{manager, sync_on_request},
+    issued_command, runtime,
+};
 use futures_util::future::BoxFuture;
 use meteor_dto::AccountId;
+use meteor_matrix::runtime::SyncControl;
 use std::sync::Arc;
 use tokio::runtime::Handle;
 
@@ -33,6 +37,7 @@ pub struct TimelineView {
 
 /// Starts the runtime, once per process. `None` if that failed.
 pub fn start(listener: Arc<dyn Listener>) -> Option<Handle> {
+    sync_on_request();
     runtime::start_with_listener(listener)
 }
 
@@ -43,7 +48,10 @@ pub fn command(
     args: String,
     payload: Vec<u8>,
 ) -> impl Future<Output = Result<CommandOutput, HubError>> + Send + 'static {
-    issued_command(manager(), account.map(AccountId::new), name, args, payload)
+    // Unlike Dart, which always names the account it means.
+    let in_front = || manager().foreground().map(|account| account.id().clone());
+    let account = account.map(AccountId::new).or_else(in_front);
+    issued_command(manager(), account, name, args, payload)
 }
 
 pub fn timeline_snapshot(
@@ -65,8 +73,41 @@ pub fn timeline_snapshot(
 }
 
 /// The account's access token. Never log it.
-pub fn access_token(_account: Option<String>) -> Result<String, HubError> {
-    Err(not_ported("access_token"))
+pub fn access_token(account: Option<String>) -> Result<String, HubError> {
+    let issued = manager().issue(account.map(AccountId::new).as_ref());
+    issued
+        .account()?
+        .session()
+        .and_then(|session| session.net.access_token())
+        .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "Not logged in"))
+}
+
+fn sync_control(account: Option<String>) -> Result<Arc<SyncControl>, HubError> {
+    let issued = manager().issue(account.map(AccountId::new).as_ref());
+    issued
+        .account()?
+        .session()
+        .map(|session| session.sync.clone())
+        .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "Not logged in"))
+}
+
+/// Connects the account, which nothing else does in this process.
+pub fn start_sync(account: Option<String>) -> Result<(), HubError> {
+    sync_control(account)?.start_syncing();
+    Ok(())
+}
+
+/// Returns once the account is no longer connected.
+pub async fn stop_sync(account: Option<String>) -> Result<(), HubError> {
+    sync_control(account)?.stop_syncing().await;
+    Ok(())
+}
+
+/// Returns once others can find the device the foreground account just
+/// logged in as, without any sync.
+pub async fn device_published() -> Result<(), HubError> {
+    sync_control(None)?.encryption_set_up_tried().await;
+    Ok(())
 }
 
 /// The JSON of a `PushNotificationData`, `None` if the push could not be

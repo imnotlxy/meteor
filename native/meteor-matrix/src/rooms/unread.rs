@@ -157,8 +157,8 @@ fn confirmed_reads(
     Ok(confirmed)
 }
 
-/// With no read event stored all the stored events count, as nothing says the
-/// user saw any.
+/// With no read event stored all the stored events count, which only happens
+/// to what came in behind a first history that had none, see [`start`].
 pub(crate) fn walk_unread(
     tx: &ReadTx<'_>,
     room: &StoredRoom,
@@ -213,6 +213,32 @@ pub(crate) fn recount(
         unread_messages: walk.messages,
         marked_unread: room.marked_unread,
         local_read_echo,
+    })
+}
+
+/// The unread state of a room whose first history just came in, with `newest`
+/// its newest event. A receipt among those events says where the user stopped.
+/// Without one nothing says what they have seen, and how much history comes
+/// along is up to the server and the request, so counting it would make up a
+/// number that changes with each window: everything so far counts as read,
+/// and only what comes in from here on is unread. Going by the receipt alone,
+/// as messages of the user say nothing of what came after them here.
+pub(crate) fn start(
+    tx: &ReadTx<'_>,
+    room: &StoredRoom,
+    newest: &EventId,
+    push: &RoomPush<'_>,
+    account: &AccountView,
+) -> Result<UnreadState, StoreError> {
+    for read in own_receipts(tx, &room.room_id, &account.user_id)? {
+        if tx.event_position(&room.room_id, &read)?.is_some() {
+            return recount(tx, room, push, account);
+        }
+    }
+    Ok(UnreadState {
+        read_up_to: Some(newest.to_owned()),
+        marked_unread: room.marked_unread,
+        ..UnreadState::default()
     })
 }
 

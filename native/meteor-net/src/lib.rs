@@ -23,7 +23,8 @@ mod transport;
 pub mod uiaa;
 
 pub use auth::{
-    AuthFlow, BrowserLoginHost, BrowserLogins, LoggedIn, device_display_name, sso_provider_icon,
+    AuthFlow, BrowserLoginHost, BrowserLogins, Installing, LoggedIn, device_display_name,
+    sso_provider_icon,
 };
 pub use discovery::{ServerDiscovery, probe_login_types};
 pub use error::{

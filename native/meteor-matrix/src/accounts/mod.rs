@@ -14,12 +14,13 @@ pub mod legacy_layout;
 mod manager;
 mod removal;
 mod settings;
+mod sign_in;
 pub mod snapshots;
-mod stored_session;
 mod tasks;
 
 pub use account::{Account, AccountOpenError};
 pub use events::{AccountEvent, AppEvent, EventSink};
 pub use manager::{AccountManager, AccountRuntime, Issued, SyncPolicy};
 pub use settings::GlobalSettings;
+pub use sign_in::PasswordLogin;
 pub use tasks::AccountTasks;

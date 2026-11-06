@@ -80,18 +80,18 @@ async fn the_recorded_rooms_keep_their_kind() -> TestResult {
     Ok(())
 }
 
-/// Nothing of the server's counts goes in, so that they agree says the
-/// counting from events came to the right result.
+/// The first response carries no receipt of the user, so the rooms start with
+/// nothing unread, whatever the server counts: it goes by history a client
+/// has only part of.
 #[tokio::test]
-async fn unread_counts_worked_out_from_the_events_match_the_server() -> TestResult {
+async fn a_first_sync_without_receipts_starts_every_room_at_nothing_unread() -> TestResult {
     let fixture = replayed().await?;
     let counts = server_notification_counts()?;
     assert_eq!(counts.len(), 7);
     assert_eq!(counts.values().sum::<u64>(), 1);
-    for (room, server_count) in counts {
-        assert_eq!(fixture.counts(&room)?.0, server_count, "in {room}");
+    for room in counts.keys() {
+        assert_eq!(fixture.counts(room)?, (0, 0), "in {room}");
     }
-    assert_eq!(fixture.counts(TEMPLATE_TWO)?, (1, 0));
     Ok(())
 }
 
@@ -204,7 +204,7 @@ async fn without_the_own_member_event_a_room_stays_joined_and_counts_mentions() 
         }
     }
     assert_eq!(fixture.model.snapshot().rows.len(), 7);
-    assert_eq!(fixture.counts(TEMPLATE_TWO)?, (1, 0));
+    assert_eq!(fixture.counts(TEMPLATE_TWO)?, (0, 0));
     assert_eq!(
         fixture.model.membership(room_id(TEMPLATE_TWO)).await?,
         Some(ruma::events::room::member::MembershipState::Join)
@@ -214,7 +214,7 @@ async fn without_the_own_member_event_a_room_stays_joined_and_counts_mentions() 
     fixture
         .sync_room(TEMPLATE_TWO, super::update(vec![mention]))
         .await?;
-    assert_eq!(fixture.counts(TEMPLATE_TWO)?, (2, 1));
+    assert_eq!(fixture.counts(TEMPLATE_TWO)?, (1, 1));
     Ok(())
 }
 
@@ -229,9 +229,11 @@ async fn without_the_own_member_event_the_localpart_stands_in_for_the_display_na
     let entry = json!({
         "initial": true,
         "required_state": [super::member(super::BOB, "join", Some("Bob"))],
-        "timeline": [super::text("$a", "is me around?")],
+        "timeline": [],
     });
     fixture.sync_room(super::ROOM, entry).await?;
+    let mention = super::update(vec![super::text("$a", "is me around?")]);
+    fixture.sync_room(super::ROOM, mention).await?;
     assert_eq!(fixture.counts(super::ROOM)?, (1, 1));
     Ok(())
 }

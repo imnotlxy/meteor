@@ -5,10 +5,7 @@
 //! Temporary: delete this module, and its call, before the first release
 //! (tracked in #314). Nobody outside development builds has such a card.
 
-use super::{
-    layout::{self, AccountDir},
-    stored_session::StoredIdentity,
-};
+use super::layout::{self, AccountDir};
 use std::path::Path;
 
 pub(super) fn record_identities(app_dir: &Path) {
@@ -29,12 +26,12 @@ pub(super) fn record_identities(app_dir: &Path) {
         }
     };
     for dir in unrecorded {
-        let Some(identity) = StoredIdentity::read(&dir) else {
+        let Some(stored) = dir.session_store().read() else {
             continue;
         };
         let recorded = dir.update_card(|card| {
-            card.user_id = Some(identity.user_id);
-            card.homeserver_url = Some(identity.homeserver_url);
+            card.user_id = Some(stored.session.meta().user_id.to_string());
+            card.homeserver_url = Some(stored.homeserver_url);
             Ok(())
         });
         if let Err(error) = recorded {

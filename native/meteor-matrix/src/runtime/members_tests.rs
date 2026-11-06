@@ -1,0 +1,385 @@
+use super::{recipients_change, reload_members};
+use crate::crypto::test_server::{ALICE, BOB};
+use crate::runtime::Session;
+use crate::runtime::testing::{App, member, new_room};
+use matrix_sdk_crypto::EncryptionSettings;
+use ruma::{
+    OwnedUserId, RoomId, UserId, events::room::member::MembershipState, owned_user_id, room_id,
+    serde::Raw,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+const ROOM: &str = "!room:localhost";
+const CAROL: &str = "@carol:localhost";
+
+fn room() -> &'static RoomId {
+    room_id!("!room:localhost")
+}
+
+/// An encrypted room of Alice and Bob, with a room key in use.
+async fn room_with_a_key(name: &str) -> (App, Arc<Session>) {
+    let app = App::start(name).await;
+    let account = app.login("alice").await;
+    let Some(session) = account.session() else {
+        panic!("the account has no session");
+    };
+    let members = vec![
+        member(ALICE, "join", None),
+        member(BOB, "join", Some("Bob")),
+    ];
+    app.sync_rooms(json!({ ROOM: new_room(members, true) }))
+        .await;
+    share_a_key(&session).await;
+    (app, session)
+}
+
+async fn share_a_key(session: &Session) {
+    let machine = session.crypto.machine();
+    let shared = machine
+        .share_room_key(room(), std::iter::empty(), EncryptionSettings::default())
+        .await;
+    assert!(shared.is_ok(), "{shared:?}");
+}
+
+async fn key_is_in_use(session: &Session) -> bool {
+    let machine = session.crypto.machine();
+    match machine.store().get_outbound_group_session(room()).await {
+        Ok(Some(session)) => !session.invalidated(),
+        Ok(None) => false,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+fn state_update(events: Vec<Value>) -> Value {
+    json!({ ROOM: { "required_state": events, "timeline": [] } })
+}
+
+/// As a timeline event, which real servers give a `prev_content`.
+fn timeline_update(event: Value, before: &str) -> Value {
+    let mut event = event;
+    event["unsigned"] = json!({ "prev_content": { "membership": before } });
+    json!({ ROOM: { "required_state": [], "timeline": [event] } })
+}
+
+fn from(sender: &str, mut event: Value) -> Value {
+    event["sender"] = json!(sender);
+    event
+}
+
+#[tokio::test]
+async fn a_new_name_in_required_state_keeps_the_room_key() {
+    let (app, session) = room_with_a_key("name-in-state").await;
+    let renamed = member(BOB, "join", Some("Robert"));
+    app.sync_rooms(state_update(vec![renamed])).await;
+    assert!(key_is_in_use(&session).await);
+}
+
+#[tokio::test]
+async fn a_new_name_in_the_timeline_keeps_the_room_key() {
+    let (app, session) = room_with_a_key("name-in-timeline").await;
+    let renamed = member(BOB, "join", Some("Robert"));
+    app.sync_rooms(timeline_update(renamed, "join")).await;
+    assert!(key_is_in_use(&session).await);
+}
+
+#[tokio::test]
+async fn an_accepted_invite_keeps_the_room_key_as_the_recipients_stay() {
+    let (app, session) = room_with_a_key("accepted-invite").await;
+    let invited = member(CAROL, "invite", None);
+    app.sync_rooms(state_update(vec![invited])).await;
+    share_a_key(&session).await;
+    let joined = member(CAROL, "join", None);
+    app.sync_rooms(timeline_update(joined, "invite")).await;
+    assert!(key_is_in_use(&session).await);
+}
+
+#[tokio::test]
+async fn a_member_leaving_ends_the_room_key() {
+    let (app, session) = room_with_a_key("leaving").await;
+    let left = from(BOB, member(BOB, "leave", None));
+    app.sync_rooms(timeline_update(left, "join")).await;
+    assert!(!key_is_in_use(&session).await);
+}
+
+#[tokio::test]
+async fn a_member_kicked_by_the_user_ends_the_room_key() {
+    let (app, session) = room_with_a_key("kicked").await;
+    let kicked = from(ALICE, member(BOB, "leave", None));
+    app.sync_rooms(timeline_update(kicked, "join")).await;
+    assert!(!key_is_in_use(&session).await);
+}
+
+#[tokio::test]
+async fn a_member_banned_ends_the_room_key() {
+    let (app, session) = room_with_a_key("banned").await;
+    let banned = from(ALICE, member(BOB, "ban", None));
+    app.sync_rooms(state_update(vec![banned])).await;
+    assert!(!key_is_in_use(&session).await);
+}
+
+#[tokio::test]
+async fn someone_joining_ends_the_room_key() {
+    let (app, session) = room_with_a_key("joining").await;
+    let joined = from(CAROL, member(CAROL, "join", None));
+    app.sync_rooms(timeline_update(joined, "leave")).await;
+    assert!(!key_is_in_use(&session).await);
+}
+
+#[tokio::test]
+async fn someone_invited_ends_the_room_key() {
+    let (app, session) = room_with_a_key("inviting").await;
+    let invited = member(CAROL, "invite", None);
+    app.sync_rooms(state_update(vec![invited])).await;
+    assert!(!key_is_in_use(&session).await);
+}
+
+/// A timeline event reaches the store as well, or the member coming back
+/// would look like one who never left.
+#[tokio::test]
+async fn coming_back_after_leaving_in_the_timeline_ends_the_next_room_key() {
+    let (app, session) = room_with_a_key("coming-back").await;
+    let left = from(BOB, member(BOB, "leave", None));
+    app.sync_rooms(timeline_update(left, "join")).await;
+    share_a_key(&session).await;
+    assert!(key_is_in_use(&session).await);
+
+    let back = from(BOB, member(BOB, "join", Some("Bob")));
+    app.sync_rooms(state_update(vec![back])).await;
+    assert!(!key_is_in_use(&session).await);
+}
+
+#[tokio::test]
+async fn members_the_sync_brings_up_are_tracked_before_it_is_stored() {
+    let (app, session) = room_with_a_key("tracking").await;
+    let tracked = session.crypto.machine().tracked_users().await;
+    assert!(tracked.is_ok_and(|users| users.contains(&owned_user_id!("@bob:localhost"))));
+    drop(app);
+}
+
+async fn reload_answering(app: &App, session: &Session, members: Vec<Value>) {
+    app.server.state().members.insert(ROOM.to_owned(), members);
+    let reloaded = reload_members(session, room()).await;
+    assert!(reloaded.is_ok(), "{reloaded:?}");
+}
+
+async fn membership_of(session: &Session, user: &str) -> Option<MembershipState> {
+    let Ok(user_id) = UserId::parse(user) else {
+        panic!("{user}");
+    };
+    let row = session
+        .store
+        .read(move |tx| tx.member(room(), &user_id))
+        .await;
+    match row {
+        Ok(row) => row.map(|row| row.membership),
+        Err(error) => panic!("{error}"),
+    }
+}
+
+/// `update` reaches the store while the answer to a reload that found Bob
+/// joined is on its way.
+async fn reload_overtaken_by(app: &App, session: &Session, update: Value) {
+    let stale = vec![
+        member(ALICE, "join", None),
+        member(BOB, "join", Some("Bob")),
+    ];
+    app.server.state().members.insert(ROOM.to_owned(), stale);
+    let held = app.server.requests.hold("/members");
+    let reloading = reload_members(session, room());
+    let overtaking = async {
+        held.until_arrived().await;
+        app.sync_rooms(update).await;
+        held.release();
+    };
+    let (reloaded, ()) = tokio::join!(reloading, overtaking);
+    assert!(reloaded.is_ok(), "{reloaded:?}");
+}
+
+fn gone(membership: &str) -> Value {
+    member(BOB, membership, None)
+}
+
+fn message() -> Value {
+    json!({
+        "type": "m.room.message",
+        "sender": BOB,
+        "event_id": "$after-the-gap",
+        "origin_server_ts": 2,
+        "content": { "msgtype": "m.text", "body": "hello" },
+    })
+}
+
+#[tokio::test]
+async fn an_answer_older_than_a_leave_in_the_state_keeps_them_gone() {
+    let (app, session) = room_with_a_key("stale-leave").await;
+    reload_overtaken_by(&app, &session, state_update(vec![gone("leave")])).await;
+    assert_eq!(
+        membership_of(&session, BOB).await,
+        Some(MembershipState::Leave)
+    );
+    assert_recipients(&session, &[ALICE]).await;
+}
+
+#[tokio::test]
+async fn an_answer_older_than_a_ban_in_the_timeline_keeps_them_gone() {
+    let (app, session) = room_with_a_key("stale-ban").await;
+    reload_overtaken_by(&app, &session, timeline_update(gone("ban"), "join")).await;
+    assert_eq!(
+        membership_of(&session, BOB).await,
+        Some(MembershipState::Ban)
+    );
+    assert_recipients(&session, &[ALICE]).await;
+}
+
+/// Who a new room key goes to, which is who the store says is in the room.
+async fn assert_recipients(session: &Session, expected: &[&str]) {
+    let rows = session.store.read(|tx| tx.members(room())).await;
+    let Ok(rows) = rows else {
+        panic!("{rows:?}");
+    };
+    let active: Vec<String> = rows
+        .into_iter()
+        .filter(|row| {
+            matches!(
+                row.membership,
+                MembershipState::Join | MembershipState::Invite
+            )
+        })
+        .map(|row| row.user_id.to_string())
+        .collect();
+    assert_eq!(active, expected);
+}
+
+#[tokio::test]
+async fn an_overtaken_answer_still_counts_for_the_members_sync_left_alone() {
+    let (app, session) = room_with_a_key("stale-others").await;
+    let stale = vec![
+        member(ALICE, "join", None),
+        member(BOB, "join", Some("Bob")),
+        member(CAROL, "join", Some("Carol")),
+    ];
+    app.server.state().members.insert(ROOM.to_owned(), stale);
+    let held = app.server.requests.hold("/members");
+    let reloading = reload_members(&session, room());
+    let overtaking = async {
+        held.until_arrived().await;
+        app.sync_rooms(state_update(vec![gone("leave")])).await;
+        held.release();
+    };
+    let (reloaded, ()) = tokio::join!(reloading, overtaking);
+    assert!(reloaded.is_ok(), "{reloaded:?}");
+    assert_recipients(&session, &[ALICE, CAROL]).await;
+}
+
+async fn active_after_being_overtaken_by(name: &str, membership: &str) -> BTreeSet<OwnedUserId> {
+    let (app, session) = room_with_a_key(name).await;
+    let asked = session.rooms.members_asked(room()).await;
+    let Ok(asked) = asked else {
+        panic!("{asked:?}");
+    };
+    app.sync_rooms(state_update(vec![gone(membership)])).await;
+    let stale = member(BOB, "leave", None);
+    let stale = Raw::from_json_string(stale.to_string());
+    let Ok(stale) = stale else {
+        panic!("{stale:?}");
+    };
+    let stored = session
+        .rooms
+        .store_all_members(room(), asked, vec![stale])
+        .await;
+    match stored {
+        Ok(stored) => stored.active,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[tokio::test]
+async fn who_is_active_goes_by_sync_for_a_member_it_moved_on() {
+    let bob = owned_user_id!("@bob:localhost");
+    let joined = active_after_being_overtaken_by("active-joined", "join").await;
+    assert!(joined.contains(&bob), "{joined:?}");
+    let banned = active_after_being_overtaken_by("active-banned", "ban").await;
+    assert!(!banned.contains(&bob), "{banned:?}");
+}
+
+#[tokio::test]
+async fn a_gap_while_asking_leaves_the_members_incomplete() {
+    let (app, session) = room_with_a_key("stale-gap").await;
+    let gap = json!({ ROOM: {
+        "required_state": [],
+        "timeline": [message()],
+        "limited": true,
+        "prev_batch": "before-the-gap",
+    }});
+    reload_overtaken_by(&app, &session, gap).await;
+    let stored = session.store.read(|tx| tx.room(room())).await;
+    assert!(
+        matches!(&stored, Ok(Some(room)) if !room.members_complete),
+        "{stored:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_nothing_overtook_makes_the_members_complete() {
+    let (app, session) = room_with_a_key("complete").await;
+    let members = vec![
+        member(ALICE, "join", None),
+        member(BOB, "join", Some("Bob")),
+    ];
+    reload_answering(&app, &session, members).await;
+    let stored = session.store.read(|tx| tx.room(room())).await;
+    assert!(
+        matches!(&stored, Ok(Some(room)) if room.members_complete),
+        "{stored:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_full_reload_that_finds_the_same_members_keeps_the_room_key() {
+    let (app, session) = room_with_a_key("reload-same").await;
+    let members = vec![
+        member(ALICE, "join", None),
+        member(BOB, "join", Some("Robert")),
+    ];
+    reload_answering(&app, &session, members).await;
+    assert!(key_is_in_use(&session).await);
+}
+
+#[tokio::test]
+async fn a_full_reload_that_finds_someone_gone_ends_the_room_key() {
+    let (app, session) = room_with_a_key("reload-gone").await;
+    let members = vec![member(ALICE, "join", None), member(BOB, "leave", None)];
+    reload_answering(&app, &session, members).await;
+    assert!(!key_is_in_use(&session).await);
+}
+
+#[tokio::test]
+async fn a_full_reload_that_finds_someone_unseen_ends_the_room_key() {
+    let (app, session) = room_with_a_key("reload-unseen").await;
+    let members = vec![
+        member(ALICE, "join", None),
+        member(BOB, "join", Some("Bob")),
+        member(CAROL, "leave", None),
+    ];
+    reload_answering(&app, &session, members).await;
+    assert!(!key_is_in_use(&session).await);
+}
+
+#[test]
+fn someone_coming_and_going_within_a_response_counts() {
+    let bob = owned_user_id!("@bob:localhost");
+    let stored = BTreeMap::from([(bob.clone(), MembershipState::Join)]);
+    let transitions = vec![
+        (bob.clone(), MembershipState::Leave),
+        (bob.clone(), MembershipState::Join),
+    ];
+    assert!(recipients_change(stored.clone(), transitions));
+    assert!(!recipients_change(
+        stored,
+        vec![(bob, MembershipState::Join)]
+    ));
+}

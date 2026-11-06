@@ -49,6 +49,8 @@
 //! at it and locking it. The card's lock is only held for the file access of
 //! one update, and nothing is waited for under it.
 
+use meteor_net::SessionStore;
+pub use meteor_net::{SESSION_FILE, SESSION_LOCK_FILE};
 use std::{
     fs::{File, TryLockError},
     io,
@@ -69,8 +71,6 @@ const DOOMED_CHAT_BACKGROUNDS_DIR: &str = "chat_backgrounds.removing";
 const DISCARD_MARKER_FILE: &str = "meteor_discard";
 const MEDIA_CACHE_DIR: &str = "media-cache";
 pub const LAYOUT_LOCK_FILE: &str = "layout.lock";
-pub const SESSION_FILE: &str = "meteor_session.json";
-pub const SESSION_LOCK_FILE: &str = "meteor_session.lock";
 pub const DATA_DIR: &str = "data";
 pub const DOOMED_DATA_DIR: &str = "data.removing";
 pub const NATIVE_DIR: &str = "native";
@@ -122,6 +122,19 @@ impl AccountDir {
             Err(TryLockError::WouldBlock) => Err(AccountLockError::Held),
             Err(TryLockError::Error(error)) => Err(AccountLockError::Io(error)),
         }
+    }
+
+    pub fn session_store(&self) -> SessionStore {
+        SessionStore::at(&self.0)
+    }
+
+    /// Whether only a new login brings the account back, also before any
+    /// restore tried: an account that does not run may have lost its session
+    /// since it last did.
+    pub fn waits_for_sign_in(&self, card: &AccountCard) -> bool {
+        card.needs_sign_in
+            || self.lost_its_session()
+            || matches!(self.session_store().parse(), Ok(Err(_)))
     }
 
     pub fn session_file(&self) -> PathBuf {
@@ -600,6 +613,72 @@ mod tests {
         path::Path,
         sync::atomic::{AtomicBool, Ordering},
     };
+
+    fn account_with_session(app: &Path, contents: &str) -> AccountDir {
+        let account = AccountDir::at(app.join("accounts").join("a"));
+        let written = std::fs::create_dir_all(account.path())
+            .and_then(|()| std::fs::write(account.session_file(), contents));
+        assert!(written.is_ok(), "{written:?}");
+        account
+    }
+
+    #[test]
+    fn a_password_session_tells_who_it_belongs_to() {
+        let app = scratch_dir("stored-matrix");
+        let stored = serde_json::json!({
+            "homeserver_url": "https://example.org/",
+            "session": {"Matrix": {
+                "user_id": "@a:example.org",
+                "device_id": "DEVICE",
+                "access_token": "token",
+            }},
+        });
+        let account = account_with_session(&app, &stored.to_string());
+        let read = account.session_store().read();
+        assert!(read.is_some_and(|read| read.session.meta().user_id == "@a:example.org"));
+        assert!(!account.waits_for_sign_in(&AccountCard::default()));
+    }
+
+    #[test]
+    fn an_oauth_session_tells_who_it_belongs_to() {
+        let app = scratch_dir("stored-oauth");
+        let stored = serde_json::json!({
+            "homeserver_url": "https://example.org/",
+            "session": {"OAuth": {
+                "client_id": "client",
+                "user_session": {
+                    "user_id": "@a:example.org",
+                    "device_id": "DEVICE",
+                    "access_token": "token",
+                    "refresh_token": "refresh",
+                },
+            }},
+            "replaced_tokens": {"access_token": "old"},
+        });
+        let account = account_with_session(&app, &stored.to_string());
+        let read = account.session_store().read();
+        assert!(read.is_some_and(|read| read.session.meta().user_id == "@a:example.org"));
+        assert!(!account.waits_for_sign_in(&AccountCard::default()));
+    }
+
+    #[test]
+    fn a_session_that_can_never_be_read_waits_for_a_sign_in() {
+        let app = scratch_dir("stored-damaged");
+        let account = account_with_session(&app, "{\"homeserver_url\":");
+        assert!(account.session_store().read().is_none());
+        assert!(account.waits_for_sign_in(&AccountCard::default()));
+    }
+
+    #[test]
+    fn a_session_without_tokens_waits_for_a_sign_in() {
+        let app = scratch_dir("stored-no-token");
+        let stored = serde_json::json!({
+            "homeserver_url": "https://example.org/",
+            "session": {"Matrix": {"user_id": "@a:example.org"}},
+        });
+        let account = account_with_session(&app, &stored.to_string());
+        assert!(account.waits_for_sign_in(&AccountCard::default()));
+    }
 
     fn signed_in(dir: &Path) {
         let created = std::fs::create_dir_all(dir)

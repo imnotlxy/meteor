@@ -254,7 +254,7 @@ async fn an_invite_of_malformed_stripped_state_does_not_hold_up_the_others() -> 
 #[tokio::test]
 async fn power_levels_out_of_range_leave_the_room_working() -> TestResult {
     let fixture = Fixture::new("wild-power-levels").await?;
-    let mut entry = joined_room(vec![text("$a", "one")]);
+    let mut entry = joined_room(Vec::new());
     entry["required_state"]
         .as_array_mut()
         .ok_or("no state")?
@@ -268,6 +268,9 @@ async fn power_levels_out_of_range_leave_the_room_working() -> TestResult {
             }),
         ));
     fixture.sync_room(ROOM, entry).await?;
+    fixture
+        .sync_room(ROOM, update(vec![text("$a", "one")]))
+        .await?;
     assert_eq!(fixture.counts(ROOM)?, (1, 0));
     assert_eq!(fixture.preview_body(ROOM)?.as_deref(), Some("one"));
     Ok(())

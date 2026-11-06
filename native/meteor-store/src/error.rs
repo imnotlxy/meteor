@@ -50,6 +50,19 @@ impl StoreError {
     }
 }
 
+/// Whether SQLite says, anywhere in the chain of `error`, that a database is
+/// damaged: stores that are not ours wrap its errors in their own.
+pub fn is_database_damage(error: &(dyn std::error::Error + 'static)) -> bool {
+    std::iter::successors(Some(error), |error| error.source()).any(|cause| {
+        cause
+            .downcast_ref::<rusqlite::Error>()
+            .and_then(rusqlite::Error::sqlite_error_code)
+            .is_some_and(|code| {
+                matches!(code, ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
+            })
+    })
+}
+
 impl From<rusqlite::Error> for StoreError {
     fn from(error: rusqlite::Error) -> Self {
         match &error {

@@ -31,6 +31,7 @@ tokio = { version = "1.53.1", features = ["rt", "macros", "time", "sync", "net",
 libsqlite3-sys = { version = "0.38.2", features = ["bundled"] }
 meteor-dto = { path = "../meteor-dto" }
 meteor-matrix = { path = "../meteor-matrix" }
+meteor-net = { path = "../meteor-net" }
 mime = "0.3.17"
 url = "2.5.8"
 once_cell = "1.21.4"

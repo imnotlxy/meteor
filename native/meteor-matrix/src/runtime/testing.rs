@@ -1,0 +1,260 @@
+//! An app against the test server, for what only shows with everything
+//! running: real logins, real tasks and real connections.
+
+use super::MatrixRuntime;
+use crate::accounts::{
+    Account, AccountEvent, AccountManager, AccountRuntime, AppEvent, EventSink, Issued,
+    PasswordLogin, SyncPolicy,
+};
+use crate::crypto::test_server::{ALICE, TestServer};
+use crate::testing::{ScratchDir, scratch_dir};
+use meteor_dto::{AccountId, HubResult};
+use serde_json::{Value, json};
+use std::sync::{
+    Arc, OnceLock, Weak,
+    atomic::{AtomicU64, Ordering},
+};
+use tokio::sync::watch;
+
+/// An event as the user interface hears it.
+#[derive(Clone, Debug)]
+pub(crate) struct Heard {
+    pub(crate) name: &'static str,
+    pub(crate) data: Value,
+}
+
+/// What the app told so far, to wait for a condition on.
+pub(crate) struct Heards(watch::Sender<Vec<Heard>>);
+
+impl Default for Heards {
+    fn default() -> Self {
+        Self(watch::Sender::new(Vec::new()))
+    }
+}
+
+impl Heards {
+    fn add(&self, name: &'static str, json: &str) {
+        let data = serde_json::from_str(json).unwrap_or(Value::Null);
+        self.0.send_modify(|heard| {
+            heard.push(Heard { name, data });
+        });
+    }
+
+    pub(crate) fn all(&self) -> Vec<Heard> {
+        self.0.borrow().clone()
+    }
+
+    pub(crate) fn named(&self, name: &str) -> Vec<Value> {
+        let heard = self.0.borrow();
+        let named = heard.iter().filter(|heard| heard.name == name);
+        named.map(|heard| heard.data.clone()).collect()
+    }
+
+    /// Returns what made `condition` true. Only nextest's limit on a test ends
+    /// a wait for what never happens.
+    pub(crate) async fn until(&self, condition: impl Fn(&[Heard]) -> bool) {
+        let mut heard = self.0.subscribe();
+        let waited = heard.wait_for(|heard| condition(heard)).await;
+        assert!(waited.is_ok(), "the sender is `self`");
+    }
+
+    /// Waits for the latest sync state to be one `condition` accepts.
+    pub(crate) async fn until_sync_state(&self, condition: impl Fn(&Value) -> bool) {
+        self.until(|heard| {
+            let mut states = heard.iter().filter(|heard| heard.name == "sync_state");
+            states
+                .next_back()
+                .is_some_and(|heard| condition(&heard.data))
+        })
+        .await;
+    }
+
+    pub(crate) async fn until_idle(&self) {
+        self.until_sync_state(|state| state["state"] == "idle")
+            .await;
+    }
+
+    /// Waits for the room to show in a list or as a summary.
+    pub(crate) async fn until_listed(&self, room: &str) {
+        self.until(|heard| {
+            heard.iter().any(|heard| match heard.name {
+                "room_list" => heard
+                    .data
+                    .as_array()
+                    .is_some_and(|rooms| rooms.iter().any(|summary| summary["id"] == room)),
+                "room_summary" => heard.data["id"] == room,
+                _ => false,
+            })
+        })
+        .await;
+    }
+}
+
+impl EventSink for Heards {
+    fn emit(&self, _account: &AccountId, event: AccountEvent) {
+        self.add(event.name(), &event.to_json().unwrap_or_default());
+    }
+
+    fn emit_app(&self, event: AppEvent) {
+        self.add(event.name(), &event.to_json().unwrap_or_default());
+    }
+}
+
+/// What a server-ended session does in the app, which needs the manager the
+/// runtime is a part of.
+#[derive(Clone, Default)]
+pub(crate) struct SessionEnder(Arc<OnceLock<Weak<AccountManager>>>);
+
+impl SessionEnder {
+    pub(crate) fn callback(&self) -> super::OnSessionOver {
+        let manager = self.0.clone();
+        Arc::new(move |account| {
+            let manager = manager.get().and_then(Weak::upgrade);
+            tokio::spawn(async move {
+                if let Some(manager) = manager {
+                    manager.session_over(&account).await;
+                }
+            });
+        })
+    }
+}
+
+/// The app, with its data in a directory of its own.
+pub(crate) struct App {
+    pub(crate) server: TestServer,
+    pub(crate) heard: Arc<Heards>,
+    pub(crate) manager: Arc<AccountManager>,
+    pub(crate) dir: ScratchDir,
+}
+
+impl App {
+    pub(crate) async fn start(name: &str) -> Self {
+        let ender = SessionEnder::default();
+        let runtime = MatrixRuntime::new(ender.callback());
+        Self::with_runtime(name, Arc::new(runtime), ender).await
+    }
+
+    pub(crate) async fn with_runtime(
+        name: &str,
+        runtime: Arc<dyn AccountRuntime>,
+        ender: SessionEnder,
+    ) -> Self {
+        let server = TestServer::start().await;
+        server.state().sync_waits = true;
+        Self::on(server, scratch_dir(name), runtime, ender).await
+    }
+
+    /// Another run of the app on what is in `dir`.
+    pub(crate) async fn on(
+        server: TestServer,
+        dir: ScratchDir,
+        runtime: Arc<dyn AccountRuntime>,
+        ender: SessionEnder,
+    ) -> Self {
+        let heard = Arc::new(Heards::default());
+        let manager = Arc::new(AccountManager::new(
+            heard.clone(),
+            runtime,
+            SyncPolicy::ForegroundOnly,
+        ));
+        let set = ender.0.set(Arc::downgrade(&manager));
+        assert!(set.is_ok(), "a manager already took this one");
+        manager.configure(dir.to_path_buf()).await;
+        Self {
+            server,
+            heard,
+            manager,
+            dir,
+        }
+    }
+
+    pub(crate) fn password_login(&self, user: &str) -> PasswordLogin {
+        PasswordLogin {
+            homeserver_url: self.server.url.clone(),
+            username: user.to_owned(),
+            password: format!("{user}-pass"),
+            device_id: None,
+            expected_user_id: None,
+        }
+    }
+
+    pub(crate) fn issued(&self) -> Issued {
+        self.manager.issue(None)
+    }
+
+    pub(crate) async fn try_login(&self, user: &str) -> HubResult<()> {
+        let login = self.password_login(user);
+        self.manager.password_login(&self.issued(), login).await
+    }
+
+    /// Signs in and returns the account, on its way to connecting.
+    pub(crate) async fn login(&self, user: &str) -> Arc<Account> {
+        let login = self.try_login(user).await;
+        assert!(login.is_ok(), "{login:?}");
+        self.foreground()
+    }
+
+    pub(crate) fn foreground(&self) -> Arc<Account> {
+        match self.manager.foreground() {
+            Some(account) => account,
+            None => panic!("no account is running"),
+        }
+    }
+
+    /// Stops everything, leaving the data for [`Self::on`].
+    pub(crate) async fn stop(self) -> (TestServer, ScratchDir) {
+        self.manager.shutdown().await;
+        (self.server, self.dir)
+    }
+}
+
+static NEXT_EVENT: AtomicU64 = AtomicU64::new(0);
+
+/// A state event as a server sends it, without any `prev_content`.
+pub(crate) fn state_event(event_type: &str, state_key: &str, content: Value) -> Value {
+    json!({
+        "type": event_type,
+        "state_key": state_key,
+        "sender": "@alice:localhost",
+        "event_id": format!("$state{}", NEXT_EVENT.fetch_add(1, Ordering::Relaxed)),
+        "origin_server_ts": 1,
+        "content": content,
+    })
+}
+
+pub(crate) fn member(user: &str, membership: &str, name: Option<&str>) -> Value {
+    let content = match name {
+        Some(name) => json!({ "membership": membership, "displayname": name }),
+        None => json!({ "membership": membership }),
+    };
+    state_event("m.room.member", user, content)
+}
+
+/// A joined room, seen for the first time.
+pub(crate) fn new_room(members: Vec<Value>, encrypted: bool) -> Value {
+    let mut required_state = members;
+    if encrypted {
+        let content = json!({ "algorithm": "m.megolm.v1.aes-sha2" });
+        required_state.push(state_event("m.room.encryption", "", content));
+    }
+    json!({ "initial": true, "required_state": required_state, "timeline": [] })
+}
+
+impl App {
+    /// Has the rooms connection take in `rooms`, and returns with them
+    /// committed: the room that comes along shows only after that.
+    pub(crate) async fn sync_rooms(&self, rooms: Value) {
+        let marker = {
+            let mut state = self.server.state();
+            let marker = format!(
+                "!marker{}:localhost",
+                state.room_responses.len() + state.logouts.len() + self.heard.all().len()
+            );
+            let mut rooms = rooms;
+            rooms[&marker] = new_room(vec![member(ALICE, "join", None)], false);
+            state.room_responses.push_back(json!({ "rooms": rooms }));
+            marker
+        };
+        self.heard.until_listed(&marker).await;
+    }
+}

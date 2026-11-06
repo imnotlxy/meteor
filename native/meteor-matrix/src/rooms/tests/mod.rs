@@ -165,14 +165,15 @@ impl Fixture {
         self.sync(json!({ "rooms": { room: entry } })).await
     }
 
-    /// Takes a room with the user in it, with `timeline` and nothing missing
-    /// before it.
+    /// Takes a room with the user in it, then `timeline` as it happens, with
+    /// nothing missing before it.
     pub(super) async fn joined(
         &self,
         room: &str,
         timeline: Vec<Value>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        self.sync_room(room, joined_room(timeline)).await?;
+        self.sync_room(room, joined_room(Vec::new())).await?;
+        self.sync_room(room, update(timeline)).await?;
         Ok(())
     }
 

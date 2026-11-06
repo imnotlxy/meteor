@@ -3,7 +3,7 @@
 #[path = "../../hub/src/client/testing/scratch.rs"]
 mod scratch;
 
-pub(crate) use scratch::scratch_dir;
+pub(crate) use scratch::{ScratchDir, scratch_dir};
 
 use crate::accounts::layout::AccountDir;
 use std::{

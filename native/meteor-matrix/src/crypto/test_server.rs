@@ -13,7 +13,7 @@ use meteor_net::{
     testing::{Requests, Route, scripted_server},
 };
 use meteor_store::Store;
-use meteor_sync::Generation;
+use meteor_sync::{ALL_ROOMS_LIST, Generation, ROOMS_CONNECTION};
 use ruma::{
     OwnedDeviceId, OwnedUserId, RoomId,
     api::client::{message::send_message_event, to_device::send_event_to_device},
@@ -21,13 +21,15 @@ use ruma::{
 use serde_json::{Map, Value, json};
 use std::{
     any::Any,
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashSet, VecDeque},
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
-pub(super) const ALICE: &str = "@alice:localhost";
-pub(super) const BOB: &str = "@bob:localhost";
+pub(crate) const ALICE: &str = "@alice:localhost";
+pub(crate) const BOB: &str = "@bob:localhost";
+const QUIET_SYNC_WAIT: Duration = Duration::from_millis(20);
 
 #[derive(Default)]
 struct Device {
@@ -42,26 +44,38 @@ struct Device {
 
 /// What a sync request carried.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct SyncSeen {
-    pub(super) pos: Option<String>,
-    pub(super) since: Option<String>,
+pub(crate) struct SyncSeen {
+    pub(crate) pos: Option<String>,
+    pub(crate) since: Option<String>,
 }
 
 #[derive(Default)]
-pub(super) struct ServerState {
+pub(crate) struct ServerState {
     devices: BTreeMap<(String, String), Device>,
     signing_keys: BTreeMap<String, Map<String, Value>>,
     seen_transactions: HashSet<String>,
     positions: HashSet<String>,
     last_pos: u64,
-    pub(super) syncs: Vec<SyncSeen>,
+    pub(crate) syncs: Vec<SyncSeen>,
     /// One-time keys that came back with other contents: Olm state was lost.
-    pub(super) key_conflicts: Vec<String>,
+    pub(crate) key_conflicts: Vec<String>,
     /// The most events one response carries.
-    pub(super) to_device_limit: Option<usize>,
-    pub(super) requires_auth_for_signing_keys: bool,
+    pub(crate) to_device_limit: Option<usize>,
+    pub(crate) requires_auth_for_signing_keys: bool,
     /// Answers for requests containing a text, taken one at a time.
-    pub(super) failures: Vec<(&'static str, Route)>,
+    pub(crate) failures: Vec<(&'static str, Route)>,
+    /// Makes sync wait a moment when it has nothing, as a real server waits
+    /// for news: a running account would ask without end otherwise.
+    pub(crate) sync_waits: bool,
+    /// What the rooms connection gets next, each entry a whole response.
+    pub(crate) room_responses: VecDeque<Value>,
+    /// All members of a room, for those who ask.
+    pub(crate) members: BTreeMap<String, Vec<Value>>,
+    /// The devices that logged in and out, in that order.
+    pub(crate) logins: u32,
+    pub(crate) logouts: Vec<String>,
+    /// The sync connections requests came in on, in order.
+    pub(crate) connections: Vec<String>,
 }
 
 fn identity_of(token: Option<&str>) -> Option<(String, String)> {
@@ -75,25 +89,25 @@ impl ServerState {
     }
 
     /// Tells every device of `to` that the keys of `user` changed.
-    pub(super) fn announce_device_change(&mut self, user: &str) {
+    pub(crate) fn announce_device_change(&mut self, user: &str) {
         for device in self.devices.values_mut() {
             device.changed_users.push(user.to_owned());
         }
     }
 
-    pub(super) fn unacknowledged(&self, user: &str, device: &str) -> usize {
+    pub(crate) fn unacknowledged(&self, user: &str, device: &str) -> usize {
         self.devices
             .get(&(user.to_owned(), device.to_owned()))
             .map_or(0, |device| device.inbox.len())
     }
 
-    pub(super) fn one_time_key_count(&self, user: &str, device: &str) -> usize {
+    pub(crate) fn one_time_key_count(&self, user: &str, device: &str) -> usize {
         self.devices
             .get(&(user.to_owned(), device.to_owned()))
             .map_or(0, |device| device.one_time_keys.len())
     }
 
-    pub(super) fn take_one_time_keys(&mut self, user: &str, device: &str, left: usize) {
+    pub(crate) fn take_one_time_keys(&mut self, user: &str, device: &str, left: usize) {
         if let Some(device) = self.devices.get_mut(&(user.to_owned(), device.to_owned())) {
             while device.one_time_keys.len() > left {
                 device.one_time_keys.pop_first();
@@ -101,17 +115,17 @@ impl ServerState {
         }
     }
 
-    pub(super) fn forget_positions(&mut self) {
+    pub(crate) fn forget_positions(&mut self) {
         self.positions.clear();
     }
 
-    pub(super) fn has_signing_keys(&self, user: &str) -> bool {
+    pub(crate) fn has_signing_keys(&self, user: &str) -> bool {
         self.signing_keys.contains_key(user)
     }
 
     /// Whether the keys of a device carry more signatures of their owner
     /// than the one the device made itself.
-    pub(super) fn is_cross_signed(&self, user: &str, device: &str) -> bool {
+    pub(crate) fn is_cross_signed(&self, user: &str, device: &str) -> bool {
         self.devices
             .get(&(user.to_owned(), device.to_owned()))
             .and_then(|device| device.keys.as_ref())
@@ -121,7 +135,7 @@ impl ServerState {
 
     /// Makes the self-signing key of `user` one that no client accepts as
     /// signed by the master key, so that they go by the master key alone.
-    pub(super) fn break_self_signing_key(&mut self, user: &str) {
+    pub(crate) fn break_self_signing_key(&mut self, user: &str) {
         let key = self
             .signing_keys
             .get_mut(user)
@@ -131,7 +145,7 @@ impl ServerState {
         }
     }
 
-    pub(super) fn inbox(&self, user: &str, device: &str) -> Vec<Value> {
+    pub(crate) fn inbox(&self, user: &str, device: &str) -> Vec<Value> {
         self.devices
             .get(&(user.to_owned(), device.to_owned()))
             .map_or_else(Vec::new, |device| {
@@ -144,7 +158,7 @@ impl ServerState {
     }
 
     /// Puts an event in the inbox of a device as if `sender` had sent it.
-    pub(super) fn deliver(
+    pub(crate) fn deliver(
         &mut self,
         (user, device): (&str, &str),
         sender: &str,
@@ -168,7 +182,13 @@ impl ServerState {
         }
         let body: Value = serde_json::from_slice(body).unwrap_or_default();
         if line.contains("/versions") {
-            return Route::ok(json!({ "versions": ["v1.11"] }));
+            return Route::ok(json!({
+                "versions": ["v1.11"],
+                "unstable_features": { "org.matrix.simplified_msc3575": true },
+            }));
+        }
+        if line.contains("/login") {
+            return self.login(line, &body);
         }
         let Some(identity) = identity_of(token) else {
             return Route::with_status(
@@ -190,9 +210,55 @@ impl ServerState {
             self.send_to_device(&identity, line, &body)
         } else if line.contains("/sync") {
             self.sync(&identity, line, &body)
+        } else if line.contains("/logout") {
+            self.logouts.push(identity.1);
+            Route::ok(json!({}))
+        } else if line.contains("/members") {
+            self.members_of(line)
         } else {
             Route::with_status("404 Not Found", json!({ "errcode": "M_UNRECOGNIZED" }))
         }
+    }
+
+    fn login(&mut self, line: &str, body: &Value) -> Route {
+        if line.starts_with("GET") {
+            return Route::ok(json!({ "flows": [{ "type": "m.login.password" }] }));
+        }
+        if body["password"]
+            != format!(
+                "{}-pass",
+                body["identifier"]["user"].as_str().unwrap_or_default()
+            )
+        {
+            return Route::with_status(
+                "403 Forbidden",
+                json!({ "errcode": "M_FORBIDDEN", "error": "wrong password" }),
+            );
+        }
+        self.logins += 1;
+        let user = format!(
+            "@{}:localhost",
+            body["identifier"]["user"].as_str().unwrap_or_default()
+        );
+        let device = format!("DEVICE{}", self.logins);
+        Route::ok(json!({
+            "user_id": user,
+            "device_id": device,
+            "access_token": access_token(&user, &device),
+        }))
+    }
+
+    fn members_of(&self, line: &str) -> Route {
+        let chunk = self
+            .members
+            .iter()
+            .find(|(room, _)| {
+                line.contains(room.as_str())
+                    || line.contains(&room.replace('!', "%21").replace(':', "%3A"))
+            })
+            .map(|(_, members)| members.clone())
+            .unwrap_or_default();
+        Route::ok(json!({ "chunk": chunk }))
     }
 
     fn upload_keys(&mut self, identity: &(String, String), body: &Value) -> Route {
@@ -365,6 +431,8 @@ impl ServerState {
             pos: pos.clone(),
             since: since.clone(),
         });
+        let connection = body["conn_id"].as_str().unwrap_or_default().to_owned();
+        self.connections.push(connection.clone());
         if pos
             .as_ref()
             .is_some_and(|pos| !self.positions.contains(pos))
@@ -378,6 +446,9 @@ impl ServerState {
         self.last_pos += 1;
         let new_pos = format!("pos-{}", self.last_pos);
         self.positions.insert(new_pos.clone());
+        if connection == ROOMS_CONNECTION {
+            return self.room_response(new_pos);
+        }
         let limit = self.to_device_limit.unwrap_or(usize::MAX);
 
         let device = self.device(identity);
@@ -391,8 +462,9 @@ impl ServerState {
         let next_batch = events.last().map_or(acknowledged, |(number, _)| *number);
         let changed = std::mem::take(&mut device.changed_users);
         let count = device.one_time_keys.len();
+        let wait = self.quiet_wait(events.is_empty() && changed.is_empty());
 
-        Route::ok(json!({
+        let mut route = Route::ok(json!({
             "pos": new_pos,
             "extensions": {
                 "to_device": {
@@ -405,20 +477,42 @@ impl ServerState {
                     "device_unused_fallback_key_types": ["signed_curve25519"],
                 },
             },
-        }))
+        }));
+        route.delay = wait;
+        route
+    }
+
+    fn room_response(&mut self, pos: String) -> Route {
+        let next = self.room_responses.pop_front();
+        let wait = self.quiet_wait(next.is_none());
+        let mut response = next.unwrap_or_else(|| json!({}));
+        response["pos"] = json!(pos);
+        if response.get("lists").is_none() {
+            response["lists"] = json!({ ALL_ROOMS_LIST: { "count": 0 } });
+        }
+        let mut route = Route::ok(response);
+        route.delay = wait;
+        route
+    }
+
+    fn quiet_wait(&self, nothing_new: bool) -> Duration {
+        match self.sync_waits && nothing_new {
+            true => QUIET_SYNC_WAIT,
+            false => Duration::ZERO,
+        }
     }
 }
 
 /// A running test server.
 #[derive(Clone)]
-pub(super) struct TestServer {
-    pub(super) url: String,
-    pub(super) requests: Requests,
+pub(crate) struct TestServer {
+    pub(crate) url: String,
+    pub(crate) requests: Requests,
     state: Arc<Mutex<ServerState>>,
 }
 
 impl TestServer {
-    pub(super) async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let state = Arc::new(Mutex::new(ServerState::default()));
         let answering = state.clone();
         let (url, requests) = scripted_server(move |line, token, body| {
@@ -435,17 +529,17 @@ impl TestServer {
         }
     }
 
-    pub(super) fn state(&self) -> MutexGuard<'_, ServerState> {
+    pub(crate) fn state(&self) -> MutexGuard<'_, ServerState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-pub(super) fn access_token(user: &str, device: &str) -> String {
+pub(crate) fn access_token(user: &str, device: &str) -> String {
     format!("{user}/{device}")
 }
 
 /// The stored session of a device of the test server, in `dir`.
-pub(super) fn net_at(dir: &Path, url: &str, user: &str, device: &str) -> Net {
+pub(crate) fn net_at(dir: &Path, url: &str, user: &str, device: &str) -> Net {
     let store = SessionStore::at(dir);
     let session = StoredAuthSession::Matrix(UserSession {
         meta: SessionMeta {
@@ -463,7 +557,7 @@ pub(super) fn net_at(dir: &Path, url: &str, user: &str, device: &str) -> Net {
     restored_net(dir)
 }
 
-pub(super) fn restored_net(dir: &Path) -> Net {
+pub(crate) fn restored_net(dir: &Path) -> Net {
     let store = SessionStore::at(dir);
     let Some(stored) = store.read() else {
         panic!("no stored session");
@@ -475,19 +569,19 @@ pub(super) fn restored_net(dir: &Path) -> Net {
     }
 }
 
-pub(super) fn owned_user(user: &str) -> OwnedUserId {
+pub(crate) fn owned_user(user: &str) -> OwnedUserId {
     match user.try_into() {
         Ok(user) => user,
         Err(error) => panic!("{user}: {error}"),
     }
 }
 
-pub(super) fn owned_device(device: &str) -> OwnedDeviceId {
+pub(crate) fn owned_device(device: &str) -> OwnedDeviceId {
     device.into()
 }
 
 /// A process that sends no room messages, like the tests here.
-pub(super) struct NoRooms;
+pub(crate) struct NoRooms;
 
 impl OutgoingHost for NoRooms {
     fn send_room_message<'a>(
@@ -499,23 +593,23 @@ impl OutgoingHost for NoRooms {
 }
 
 /// One device with everything that runs for it.
-pub(super) struct TestDevice {
-    pub(super) driver: CryptoDriver,
-    pub(super) net: Net,
-    pub(super) outgoing: OutgoingRequests,
-    pub(super) state: Store,
+pub(crate) struct TestDevice {
+    pub(crate) driver: CryptoDriver,
+    pub(crate) net: Net,
+    pub(crate) outgoing: OutgoingRequests,
+    pub(crate) state: Store,
     _dir: Option<Box<dyn Any + Send + Sync>>,
 }
 
 impl TestDevice {
-    pub(super) async fn new(server: &TestServer, user: &str, device: &str) -> Self {
+    pub(crate) async fn new(server: &TestServer, user: &str, device: &str) -> Self {
         let dir = scratch_dir(device);
         let mut opened = Self::at(&dir, &server.url, user, device, Holder::MainApp).await;
         opened._dir = Some(Box::new(dir));
         opened
     }
 
-    pub(super) async fn at(
+    pub(crate) async fn at(
         dir: &Path,
         url: &str,
         user: &str,
@@ -526,7 +620,7 @@ impl TestDevice {
         Self::with_net(dir, net, user, device, holder).await
     }
 
-    pub(super) async fn with_net(
+    pub(crate) async fn with_net(
         dir: &Path,
         net: Net,
         user: &str,
@@ -552,7 +646,7 @@ impl TestDevice {
         }
     }
 
-    pub(super) async fn e2ee_sync(&self) -> E2eeSync {
+    pub(crate) async fn e2ee_sync(&self) -> E2eeSync {
         let sync = E2eeSync::resume(
             self.driver.clone(),
             self.net.clone(),
@@ -570,7 +664,7 @@ impl TestDevice {
 impl TestDevice {
     /// Sends `user` a new room key for `room`, the way sending a message does:
     /// one Olm-encrypted to-device event per device.
-    pub(super) async fn send_room_key(&self, user: &str, room: &RoomId) {
+    pub(crate) async fn send_room_key(&self, user: &str, room: &RoomId) {
         let result = self.try_send_room_key(user, room).await;
         assert!(result.is_ok(), "{result:?}");
     }
@@ -606,7 +700,7 @@ impl TestDevice {
         Ok(())
     }
 
-    pub(super) async fn room_key_count(&self) -> usize {
+    pub(crate) async fn room_key_count(&self) -> usize {
         match self
             .driver
             .machine()

@@ -1,1 +1,78 @@
-//! The sync runtime: connection loops and their restart policy.
+//! The sync runtime: what turns an account's files into a running account,
+//! and keeps it running.
+//!
+//! [`Session`] is what a restore makes of the files, without touching the
+//! network. [`MatrixRuntime::run`](crate::accounts::AccountRuntime::run) then
+//! starts the account's tasks, of which the two sync connections are the heart:
+//! `supervision` keeps a pair of them going whatever happens, and what the
+//! user sees of that comes from [`status`].
+
+mod members;
+mod room_list;
+mod rooms_sync;
+mod server;
+mod session;
+mod status;
+mod supervision;
+#[cfg(test)]
+pub(crate) mod testing;
+
+pub use room_list::encoded_room_list;
+pub use session::Session;
+pub use supervision::SyncControl;
+
+use crate::accounts::{Account, AccountRuntime};
+use futures_util::future::BoxFuture;
+use meteor_dto::{AccountId, ErrorCode, HubError};
+use std::sync::Arc;
+
+/// Told that the server ended the session of an account. Runs on one of the
+/// account's tasks, and ending the account waits for those, so it only starts
+/// the ending.
+pub type OnSessionOver = Arc<dyn Fn(AccountId) + Send + Sync>;
+
+/// The [`AccountRuntime`] of the app.
+pub struct MatrixRuntime {
+    on_session_over: OnSessionOver,
+    sync_on_request: bool,
+}
+
+impl MatrixRuntime {
+    pub fn new(on_session_over: OnSessionOver) -> Self {
+        Self {
+            on_session_over,
+            sync_on_request: false,
+        }
+    }
+
+    /// Accounts don't connect by themselves, for tests that need a device to
+    /// exist without it hearing anything yet.
+    #[must_use]
+    pub fn with_sync_on_request(mut self) -> Self {
+        self.sync_on_request = true;
+        self
+    }
+}
+
+impl AccountRuntime for MatrixRuntime {
+    fn restore<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
+        Box::pin(async move {
+            let session = Session::open(account).await?;
+            account.attach_session(Arc::new(session));
+            Ok(())
+        })
+    }
+
+    fn run<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
+        Box::pin(async move {
+            let session = account.session().ok_or_else(|| {
+                HubError::new(ErrorCode::SessionEnded, "The account was not restored")
+            })?;
+            if self.sync_on_request {
+                session.sync.hold_back();
+            }
+            supervision::start(account, session, self.on_session_over.clone());
+            Ok(())
+        })
+    }
+}

@@ -23,8 +23,161 @@ async fn with_three_messages(name: &str) -> Result<Fixture, Box<dyn std::error::
     Ok(fixture)
 }
 
+async fn with_a_first_history(name: &str) -> Result<Fixture, Box<dyn std::error::Error>> {
+    let fixture = Fixture::new(name).await?;
+    fixture
+        .global_data("m.push_rules", rules_with_display_name())
+        .await?;
+    let history = vec![
+        text("$a", "one"),
+        text("$b", "hello Me"),
+        text("$c", "three"),
+    ];
+    fixture.sync_room(ROOM, joined_room(history)).await?;
+    Ok(fixture)
+}
+
+fn read_receipt_of(event_id: &str) -> Value {
+    json!({ "receipts": { "rooms": { ROOM: {
+        "type": "m.receipt",
+        "content": { event_id: { "m.read": { ME: { "ts": 1 } } } },
+    } } } })
+}
+
 #[tokio::test]
-async fn without_a_receipt_everything_stored_is_unread() -> TestResult {
+async fn a_first_history_with_no_receipt_starts_with_nothing_unread() -> TestResult {
+    let fixture = with_a_first_history("first-history").await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    let state = fixture.model.unread_state(room_id(ROOM)).await?;
+    assert_eq!(state.map(|state| state.unread_messages), Some(0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn account_data_coming_along_leaves_a_first_history_where_it_starts() -> TestResult {
+    let fixture = Fixture::new("first-response").await?;
+    let history = vec![text("$a", "one"), text("$b", "two")];
+    fixture
+        .sync(json!({
+            "rooms": { ROOM: joined_room(history) },
+            "extensions": { "account_data": { "global": [{
+                "type": "m.push_rules",
+                "content": rules_with_display_name(),
+            }] } },
+        }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_comes_after_a_first_history_counts() -> TestResult {
+    let fixture = with_a_first_history("after-first-history").await?;
+    fixture
+        .sync_room(
+            ROOM,
+            update(vec![text("$d", "four"), text("$e", "hello Me")]),
+        )
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (2, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_first_history_with_its_receipt_counts_what_came_after_that() -> TestResult {
+    let fixture = Fixture::new("first-history-receipt").await?;
+    let history = vec![text("$a", "one"), text("$b", "two"), text("$c", "three")];
+    fixture
+        .sync(json!({
+            "rooms": { ROOM: joined_room(history) },
+            "extensions": read_receipt_of("$a"),
+        }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (2, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_receipt_outside_of_a_first_history_starts_it_the_same() -> TestResult {
+    let fixture = Fixture::new("first-history-old-receipt").await?;
+    let history = vec![text("$a", "one"), text("$b", "two")];
+    fixture
+        .sync(json!({
+            "rooms": { ROOM: joined_room(history) },
+            "extensions": read_receipt_of("$long-gone"),
+        }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+
+    fixture
+        .sync_room(ROOM, update(vec![text("$c", "three")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_message_of_the_user_in_a_first_history_says_nothing_of_what_followed() -> TestResult {
+    let fixture = Fixture::new("first-history-own").await?;
+    let history = vec![text_by(ME, "$a", "mine"), text("$b", "two")];
+    fixture.sync_room(ROOM, joined_room(history)).await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn more_of_a_first_history_coming_later_changes_nothing() -> TestResult {
+    let fixture = with_a_first_history("wider-window").await?;
+    fixture
+        .sync_room(
+            ROOM,
+            json!({ "initial": true, "timeline": [
+                text("$older", "older"),
+                text("$a", "one"),
+                text("$b", "hello Me"),
+                text("$c", "three"),
+            ] }),
+        )
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_start_of_the_count_survives_a_restart() -> TestResult {
+    let fixture = with_a_first_history("first-history-restart").await?;
+    fixture
+        .sync_room(ROOM, update(vec![text("$d", "four")]))
+        .await?;
+    let fixture = fixture.reopened().await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+
+    fixture
+        .global_data("m.ignored_user_list", json!({ "ignored_users": {} }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_room_joined_from_an_invite_starts_its_history_the_same() -> TestResult {
+    let fixture = Fixture::new("first-history-invite").await?;
+    let invite = json!({ "initial": true, "invite_state": [{
+        "type": "m.room.member",
+        "state_key": ME,
+        "sender": BOB,
+        "content": { "membership": "invite" },
+    }] });
+    fixture.sync_room(ROOM, invite).await?;
+    fixture
+        .sync_room(ROOM, joined_room(vec![text("$a", "from before")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn with_no_history_at_first_all_that_comes_is_unread() -> TestResult {
     let fixture = with_three_messages("no-receipt").await?;
     assert_eq!(fixture.counts(ROOM)?, (3, 0));
     Ok(())
@@ -572,16 +725,7 @@ async fn refreshing_a_room_that_is_settled_changes_nothing() -> TestResult {
 #[tokio::test]
 async fn power_levels_decide_who_can_notify_the_room() -> TestResult {
     let fixture = Fixture::new("room-mention").await?;
-    let mut entry = joined_room(vec![event(
-        BOB,
-        "$all",
-        "m.room.message",
-        json!({
-            "msgtype": "m.text",
-            "body": "@room hello",
-            "m.mentions": { "room": true },
-        }),
-    )]);
+    let mut entry = joined_room(Vec::new());
     entry["required_state"]
         .as_array_mut()
         .ok_or("no state")?
@@ -591,6 +735,17 @@ async fn power_levels_decide_who_can_notify_the_room() -> TestResult {
             json!({ "users": { BOB: 0 }, "notifications": { "room": 50 } }),
         ));
     fixture.sync_room(ROOM, entry).await?;
+    let mention = event(
+        BOB,
+        "$all",
+        "m.room.message",
+        json!({
+            "msgtype": "m.text",
+            "body": "@room hello",
+            "m.mentions": { "room": true },
+        }),
+    );
+    fixture.sync_room(ROOM, update(vec![mention])).await?;
     assert_eq!(fixture.counts(ROOM)?, (1, 0));
     fixture
         .sync_room(

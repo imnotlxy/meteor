@@ -1,0 +1,171 @@
+//! What a restore makes of an account's files: everything the account's work
+//! goes through, ready before anything connects.
+
+use super::supervision::SyncControl;
+use crate::accounts::Account;
+use crate::crypto::{CryptoDriver, CryptoError, Holder};
+use crate::rooms::{RoomRules, RoomsModel};
+use matrix_sdk_crypto::store::CryptoStoreError;
+use meteor_dto::{ErrorCode, HubError};
+use meteor_net::{Net, ProcessRole, SessionStore, StoredSession};
+use meteor_store::{Store, StoreError, is_database_damage, remove_database};
+use std::{path::Path, sync::Arc};
+
+const STATE_DATABASE: &str = "meteor.sqlite3";
+
+/// The running parts of one signed-in account.
+pub struct Session {
+    pub net: Net,
+    pub crypto: CryptoDriver,
+    pub store: Arc<Store>,
+    pub rooms: Arc<RoomsModel>,
+    pub sync: Arc<SyncControl>,
+}
+
+impl Session {
+    /// Needs nothing of the network. [`ErrorCode::NeedsSignIn`] means that only
+    /// a new login brings the account back, and marks it so.
+    pub(super) async fn open(account: &Arc<Account>) -> Result<Self, HubError> {
+        let dir = account.dir().clone();
+        let sessions = SessionStore::at(dir.path());
+        let stored = stored_session(&sessions).await;
+        let stored = match stored {
+            Ok(stored) => stored,
+            Err(error) => return Err(needs_sign_in_if_so(account, error).await),
+        };
+        let meta = stored.session.meta().clone();
+        let crypto = CryptoDriver::open(
+            &dir.store(),
+            meta.user_id.clone(),
+            meta.device_id,
+            Holder::MainApp,
+        )
+        .await;
+        let crypto = match crypto {
+            Ok(crypto) => crypto,
+            Err(error) => return Err(needs_sign_in_if_so(account, crypto_failure(error)).await),
+        };
+        let opened = open_rest(account, stored, sessions, &crypto).await;
+        if opened.is_err() {
+            crypto.close().await;
+        }
+        let (net, store, rooms) = opened?;
+        Ok(Self {
+            net,
+            crypto,
+            store,
+            rooms,
+            sync: Arc::default(),
+        })
+    }
+
+    /// Everything of the account is done by now. When this returns, nothing
+    /// holds its databases any more and they can be opened again.
+    pub(crate) async fn close(&self) {
+        if let Err(error) = self.store.close().await {
+            eprintln!("meteor: closing the store failed: {error}");
+        }
+        self.crypto.close().await;
+    }
+}
+
+async fn open_rest(
+    account: &Arc<Account>,
+    stored: StoredSession,
+    sessions: SessionStore,
+    crypto: &CryptoDriver,
+) -> Result<(Net, Arc<Store>, Arc<RoomsModel>), HubError> {
+    let store = Arc::new(open_state_store(&account.dir().native()).await?);
+    let user_id = stored.session.meta().user_id.clone();
+    let rules = RoomRules::new(account.settings().hide_unknown_events(), no_draft_wording);
+    let rooms = RoomsModel::open(store.clone(), user_id, Arc::new(rules))
+        .await
+        .map_err(store_failure)?;
+    let net = Net::restore(
+        stored,
+        sessions,
+        ProcessRole::MainApp,
+        Arc::new(crypto.refresh_lock()),
+    )
+    .map_err(|error| error.to_hub("Failed to restore the session"))?;
+    Ok((net, store, Arc::new(rooms)))
+}
+
+/// The composer that gives drafts their wording isn't there yet.
+fn no_draft_wording(_draft: &[u8]) -> Option<String> {
+    None
+}
+
+/// What the file says, off the runtime's threads.
+async fn stored_session(sessions: &SessionStore) -> Result<StoredSession, Failure> {
+    let sessions = sessions.clone();
+    let parsed = tokio::task::spawn_blocking(move || sessions.parse())
+        .await
+        .map_err(|error| Failure::Passing(HubError::new(ErrorCode::Unknown, error.to_string())))?;
+    match parsed {
+        Ok(Ok(stored)) => Ok(stored),
+        Ok(Err(error)) => Err(Failure::SessionLost(error.to_string())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(Failure::SessionLost("no stored session".to_owned()))
+        }
+        Err(error) => Err(Failure::Passing(HubError::new(
+            ErrorCode::Unknown,
+            error.to_string(),
+        ))),
+    }
+}
+
+/// How a restore failed, for the account's next start.
+enum Failure {
+    /// Only a new login brings the account back.
+    SessionLost(String),
+    /// May pass by itself.
+    Passing(HubError),
+}
+
+async fn needs_sign_in_if_so(account: &Account, failure: Failure) -> HubError {
+    match failure {
+        Failure::Passing(error) => error,
+        Failure::SessionLost(reason) => {
+            let dir = account.dir().clone();
+            let marked = tokio::task::spawn_blocking(move || dir.set_needs_sign_in(true)).await;
+            if !matches!(marked, Ok(Ok(()))) {
+                eprintln!("meteor: marking the account as signed out failed");
+            }
+            HubError::new(ErrorCode::NeedsSignIn, reason)
+        }
+    }
+}
+
+/// Unlike the state store, the crypto store can't come back from the server,
+/// so a damaged one stays for the user to decide on, as does the account.
+fn crypto_failure(error: CryptoError) -> Failure {
+    match error {
+        CryptoError::Store(CryptoStoreError::MismatchedAccount { .. }) => {
+            Failure::SessionLost(error.to_string())
+        }
+        error if is_database_damage(&error) => Failure::SessionLost(error.to_string()),
+        other => Failure::Passing(HubError::new(ErrorCode::Unknown, other.to_string())),
+    }
+}
+
+/// All of a damaged state database comes back with the next sync, except for
+/// what repairing it will have to save first: see `store_repair` once ported.
+async fn open_state_store(native_dir: &Path) -> Result<Store, HubError> {
+    std::fs::create_dir_all(native_dir)
+        .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+    let path = native_dir.join(STATE_DATABASE);
+    match Store::open(&path).await {
+        Err(error) if error.is_corrupt() => {
+            eprintln!("meteor: rebuilding a damaged state store: {error}");
+            remove_database(&path)
+                .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+            Store::open(&path).await.map_err(store_failure)
+        }
+        opened => opened.map_err(store_failure),
+    }
+}
+
+fn store_failure(error: StoreError) -> HubError {
+    HubError::new(ErrorCode::Unknown, error.to_string())
+}

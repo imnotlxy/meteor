@@ -27,7 +27,7 @@ mod store;
 mod tx;
 mod writer;
 
-pub use error::StoreError;
+pub use error::{StoreError, is_database_damage};
 pub use queries::{
     chunks::{ChunkEventPosition, ChunkRow},
     drafts::{DraftKind, DraftRow},

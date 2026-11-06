@@ -1,0 +1,298 @@
+use crate::accounts::Account;
+use crate::accounts::{AccountRuntime, layout};
+use crate::crypto::test_server::ALICE;
+use crate::runtime::MatrixRuntime;
+use crate::runtime::testing::{App, SessionEnder};
+use futures_util::future::BoxFuture;
+use meteor_dto::{ErrorCode, HubError, HubResult};
+use meteor_net::{AuthFlow, LoggedIn, testing::Route};
+use serde_json::json;
+use std::{path::Path, pin::Pin, sync::Arc};
+
+fn code<T>(result: Result<T, HubError>) -> Option<ErrorCode> {
+    result.err().map(|error| error.code)
+}
+
+fn accounts_on_disk(app: &App) -> usize {
+    layout::account_dirs(&app.dir).len()
+}
+
+#[tokio::test]
+async fn a_login_stores_the_account_and_brings_it_to_the_front() {
+    let app = App::start("login-stores").await;
+    let account = app.login("alice").await;
+
+    assert_eq!(accounts_on_disk(&app), 1);
+    let stored = account.dir().session_store().read();
+    assert!(stored.is_some_and(|stored| stored.session.meta().user_id == ALICE));
+    let card = account.dir().card();
+    assert_eq!(card.user_id.as_deref(), Some(ALICE));
+    assert!(!account.dir().waits_for_sign_in(&card));
+    assert_eq!(
+        app.heard.named("foreground_account").last(),
+        Some(&json!(account.id().to_string()))
+    );
+}
+
+#[tokio::test]
+async fn a_turned_down_password_leaves_nothing_behind() {
+    let app = App::start("wrong-password").await;
+    let mut login = app.password_login("alice");
+    login.password = "wrong".to_owned();
+    let result = app.manager.password_login(&app.issued(), login).await;
+    assert_eq!(code(result), Some(ErrorCode::IncorrectPassword));
+    assert_eq!(accounts_on_disk(&app), 0);
+}
+
+#[tokio::test]
+async fn a_login_reaching_another_user_than_asked_for_is_undone_on_the_server() {
+    let app = App::start("wrong-account").await;
+    let mut login = app.password_login("alice");
+    login.expected_user_id = Some("@bob:localhost".to_owned());
+    let result = app.manager.password_login(&app.issued(), login).await;
+
+    assert_eq!(code(result), Some(ErrorCode::WrongAccount));
+    assert_eq!(accounts_on_disk(&app), 0);
+    assert_eq!(app.server.state().logouts, ["DEVICE1"]);
+}
+
+async fn browser_login_of(app: &App, user: &str) -> LoggedIn {
+    let flow = AuthFlow::at(&app.server.url);
+    let Ok(flow) = flow else {
+        panic!("no flow");
+    };
+    match flow
+        .password_login(user, &format!("{user}-pass"), None)
+        .await
+    {
+        Ok(login) => login,
+        Err(error) => panic!("{error:?}"),
+    }
+}
+
+/// Polled once it stands in line for `moves`, which proves that whatever it
+/// checks from here on, it checks behind that lock.
+async fn in_line_for_moves(installing: Pin<&mut impl Future<Output = HubResult<()>>>) {
+    assert!(futures_util::poll!(installing).is_pending());
+}
+
+#[tokio::test]
+async fn a_browser_login_finding_a_switch_finished_ahead_of_it_stays_out() {
+    let app = App::start("browser-behind-switch").await;
+    let account = app.login("alice").await;
+    let login = browser_login_of(&app, "bob").await;
+    let started_in = app.manager.generation();
+
+    let moves = app.manager.moves.lock().await;
+    let installing = app.manager.take_up_browser_login(login, None, started_in);
+    tokio::pin!(installing);
+    in_line_for_moves(installing.as_mut()).await;
+    app.manager.leave_foreground().await;
+    drop(moves);
+
+    assert_eq!(code(installing.await), Some(ErrorCode::LoginCancelled));
+    assert!(app.manager.foreground().is_none());
+    assert_eq!(accounts_on_disk(&app), 1);
+    assert_eq!(account.dir().card().user_id.as_deref(), Some(ALICE));
+    assert!(layout::account_dirs(&app.dir).contains(account.dir()));
+}
+
+#[tokio::test]
+async fn a_browser_login_finding_a_logout_finished_ahead_of_it_stays_out() {
+    let app = App::start("browser-behind-logout").await;
+    app.login("alice").await;
+    let login = browser_login_of(&app, "bob").await;
+    let started_in = app.manager.generation();
+    let held = app.server.requests.hold("/logout");
+
+    let issued = app.issued();
+    let logout = app.manager.logout(&issued);
+    let installing = app.manager.take_up_browser_login(login, None, started_in);
+    tokio::pin!(logout, installing);
+    let logged_out = async {
+        held.until_arrived().await;
+        in_line_for_moves(installing.as_mut()).await;
+        held.release();
+    };
+    tokio::join!(logout, logged_out);
+
+    assert_eq!(code(installing.await), Some(ErrorCode::LoginCancelled));
+    assert_eq!(accounts_on_disk(&app), 0);
+}
+
+#[tokio::test]
+async fn a_browser_login_with_nothing_ahead_of_it_is_taken_up() {
+    let app = App::start("browser-in-time").await;
+    app.login("alice").await;
+    let login = browser_login_of(&app, "bob").await;
+    let started_in = app.manager.generation();
+
+    let taken_up = app
+        .manager
+        .take_up_browser_login(login, None, started_in)
+        .await;
+
+    assert!(taken_up.is_ok(), "{taken_up:?}");
+    let card = app.foreground().dir().card();
+    assert_eq!(card.user_id.as_deref(), Some("@bob:localhost"));
+}
+
+#[tokio::test]
+async fn logging_in_to_an_account_signed_in_here_is_refused_and_leaves_it_running() {
+    let app = App::start("account-exists").await;
+    let account = app.login("alice").await;
+    let result = app.try_login("alice").await;
+
+    assert_eq!(code(result), Some(ErrorCode::AccountExists));
+    assert_eq!(app.foreground().id(), account.id());
+    assert_eq!(accounts_on_disk(&app), 1);
+    assert_eq!(app.server.state().logouts, ["DEVICE2"]);
+}
+
+#[tokio::test]
+async fn a_login_issued_before_another_one_went_in_front_is_turned_down() {
+    let app = App::start("replaced-session").await;
+    let issued = app.issued();
+    app.login("alice").await;
+    let login = app.password_login("bob");
+    let result = app.manager.password_login(&issued, login).await;
+
+    assert_eq!(code(result), Some(ErrorCode::SessionEnded));
+    assert!(!app.server.requests.has("bob"));
+}
+
+#[tokio::test]
+async fn a_logout_tells_the_server_and_removes_the_account() {
+    let app = App::start("logout").await;
+    app.login("alice").await;
+    app.manager.logout(&app.issued()).await;
+
+    assert_eq!(app.server.state().logouts, ["DEVICE1"]);
+    assert_eq!(accounts_on_disk(&app), 0);
+    assert_eq!(app.heard.named("logged_out").len(), 1);
+    assert!(app.manager.foreground().is_none());
+}
+
+#[tokio::test]
+async fn a_logout_the_server_never_hears_of_still_signs_out_here() {
+    let app = App::start("logout-offline").await;
+    app.login("alice").await;
+    let failing = Route::with_status("400 Bad Request", json!({ "errcode": "M_UNKNOWN" }));
+    app.server.state().failures.push(("/logout", failing));
+    app.manager.logout(&app.issued()).await;
+
+    assert_eq!(accounts_on_disk(&app), 0);
+    assert_eq!(app.heard.named("logged_out").len(), 1);
+}
+
+#[tokio::test]
+async fn a_repeated_logout_leaves_the_next_login_alone() {
+    let app = App::start("logout-twice").await;
+    app.login("alice").await;
+    let first = app.issued();
+    let second = app.issued();
+    app.manager.logout(&first).await;
+    let next = app.login("bob").await;
+    app.manager.logout(&second).await;
+
+    assert_eq!(app.foreground().id(), next.id());
+    assert_eq!(accounts_on_disk(&app), 1);
+}
+
+#[tokio::test]
+async fn a_sign_out_goes_on_with_the_account_that_is_left() {
+    let app = App::start("sign-out-continues").await;
+    let alice = app.login("alice").await;
+    let bob = app.login("bob").await;
+    assert_eq!(app.foreground().id(), bob.id());
+    drop(alice);
+
+    app.manager.logout(&app.issued()).await;
+    assert_eq!(accounts_on_disk(&app), 1);
+    let front = app.foreground();
+    assert_eq!(front.dir().card().user_id.as_deref(), Some(ALICE));
+    let switching = app.heard.named("account_switching");
+    assert_eq!(switching.last(), Some(&json!({ "signedOut": true })));
+    assert!(app.heard.named("logged_out").is_empty());
+}
+
+fn contains_file(dir: &Path, name: &str) -> bool {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries
+        .into_iter()
+        .any(|entry| entry.file_name() == name || contains_file(&entry.path(), name))
+}
+
+#[tokio::test]
+async fn signing_in_again_keeps_the_stores_of_the_account_it_replaces() {
+    let app = App::start("sign-in-again").await;
+    let old_dir = app.login("alice").await.dir().clone();
+    let written = std::fs::write(old_dir.store().join("keep-me"), "keys found nowhere else");
+    assert!(written.is_ok(), "{written:?}");
+    let (server, dir) = app.stop().await;
+    let damaged = std::fs::write(old_dir.session_file(), "{");
+    assert!(damaged.is_ok(), "{damaged:?}");
+
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+    let app = App::on(server, dir, runtime, ender).await;
+    let login = app.try_login("alice").await;
+    assert!(login.is_ok(), "{login:?}");
+    let account = app.foreground();
+
+    assert_ne!(account.dir(), &old_dir);
+    assert_eq!(accounts_on_disk(&app), 1);
+    assert!(contains_file(account.dir().path(), "keep-me"));
+}
+
+/// Fails to bring up what a login stored.
+struct FailingRestore;
+
+impl AccountRuntime for FailingRestore {
+    fn restore<'a>(&'a self, _account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
+        Box::pin(std::future::ready(Err(HubError::new(
+            ErrorCode::Unknown,
+            "scripted",
+        ))))
+    }
+
+    fn run<'a>(&'a self, _account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
+
+#[tokio::test]
+async fn a_login_that_cannot_start_leaves_nothing_and_ends_on_the_server() {
+    let app = App::with_runtime(
+        "failed-start",
+        Arc::new(FailingRestore),
+        SessionEnder::default(),
+    )
+    .await;
+    let result = app.try_login("alice").await;
+
+    assert_eq!(code(result), Some(ErrorCode::Unknown));
+    assert_eq!(accounts_on_disk(&app), 0);
+    assert_eq!(
+        std::fs::read_dir(app.dir.join("accounts"))
+            .map(Iterator::count)
+            .ok(),
+        Some(0)
+    );
+    assert_eq!(app.server.state().logouts, ["DEVICE1"]);
+}
+
+#[tokio::test]
+async fn an_account_comes_back_after_a_restart() {
+    let app = App::start("login-restored").await;
+    let account = app.login("alice").await;
+    let id = account.id().clone();
+    drop(account);
+    let (server, dir) = app.stop().await;
+
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+    let app = App::on(server, dir, runtime, ender).await;
+    assert_eq!(app.foreground().id(), &id);
+    assert_eq!(app.heard.named("session_restored"), [json!(true)]);
+}

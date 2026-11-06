@@ -5,7 +5,6 @@ use super::{
     events::{AccountSwitching, AppEvent, EventSink},
     layout::{self, AccountCard, AccountDir},
     legacy_layout, removal,
-    stored_session::{StoredIdentity, waits_for_sign_in},
 };
 use futures_util::future::BoxFuture;
 use meteor_dto::{AccountId, AccountSummaryData, AccountsData, ErrorCode, HubError};
@@ -70,6 +69,12 @@ enum Target {
 }
 
 impl Issued {
+    /// What was in front when the command was issued, see
+    /// [`AccountManager::generation`].
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// Whether the command has no running account to act on, because the
     /// account ended or none was named. An account nobody knows does not
     /// count: that is a wrong id rather than a late command.
@@ -98,17 +103,17 @@ impl Issued {
 /// Holds every open account and owns the moves between them. See the
 /// [module documentation](super).
 pub struct AccountManager {
-    sink: Arc<dyn EventSink>,
-    runtime: Arc<dyn AccountRuntime>,
+    pub(super) sink: Arc<dyn EventSink>,
+    pub(super) runtime: Arc<dyn AccountRuntime>,
     policy: SyncPolicy,
-    settings: Arc<GlobalSettings>,
+    pub(super) settings: Arc<GlobalSettings>,
     /// Where every account's data lives, set once by Dart.
     app_dir: OnceLock<PathBuf>,
     open: RwLock<Open>,
     /// Serializes what starts or ends accounts. Held across the await of a
     /// restore, so a tokio lock, and never by anything an account's task
     /// waits for.
-    moves: Mutex<()>,
+    pub(super) moves: Mutex<()>,
 }
 
 impl AccountManager {
@@ -221,7 +226,7 @@ impl AccountManager {
     async fn start_in_background(&self, app_dir: &Path) {
         let accounts = layout::signed_in_account_dirs(app_dir);
         for (dir, card) in accounts {
-            if waits_for_sign_in(&dir, &card) || self.is_open(&dir) {
+            if dir.waits_for_sign_in(&card) || self.is_open(&dir) {
                 continue;
             }
             match self.open_and_restore(&dir).await {
@@ -271,6 +276,11 @@ impl AccountManager {
             target: Target::NoAccount,
             generation: self.read_open().generation,
         }
+    }
+
+    /// Changes with every change of what is in front.
+    pub fn generation(&self) -> u64 {
+        self.read_open().generation
     }
 
     pub fn account(&self, id: &AccountId) -> Option<Arc<Account>> {
@@ -337,13 +347,13 @@ impl AccountManager {
         let _moves = self.moves.lock().await;
         self.ensure_foreground_unchanged(issued)?;
         let (dir, card) = self.signed_in_account(account_id)?;
-        if !waits_for_sign_in(&dir, &card) {
+        if !dir.waits_for_sign_in(&card) {
             return Err(not_waiting_for_sign_in());
         }
         let removed = tokio::task::spawn_blocking(move || {
             // Again under the locks: another process may have just signed it
             // back in.
-            removal::remove_account_if(&dir, |dir| waits_for_sign_in(dir, &dir.card()))
+            removal::remove_account_if(&dir, |dir| dir.waits_for_sign_in(&dir.card()))
         })
         .await
         .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))??;
@@ -359,8 +369,12 @@ impl AccountManager {
         }
     }
 
-    fn ensure_foreground_unchanged(&self, issued: &Issued) -> Result<(), HubError> {
-        if self.read_open().generation == issued.generation {
+    pub(super) fn ensure_foreground_unchanged(&self, issued: &Issued) -> Result<(), HubError> {
+        self.ensure_generation(issued.generation)
+    }
+
+    pub(super) fn ensure_generation(&self, generation: u64) -> Result<(), HubError> {
+        if self.read_open().generation == generation {
             Ok(())
         } else {
             Err(HubError::new(
@@ -378,7 +392,7 @@ impl AccountManager {
             .ok_or_else(|| HubError::new(ErrorCode::NotFound, "No such account"))
     }
 
-    fn remember_as_active(&self, dir: &AccountDir) -> Result<(), HubError> {
+    pub(super) fn remember_as_active(&self, dir: &AccountDir) -> Result<(), HubError> {
         let Some(app_dir) = self.app_dir() else {
             return Ok(());
         };
@@ -392,7 +406,7 @@ impl AccountManager {
 
     /// Nothing is in front afterwards. Under [`SyncPolicy::ForegroundOnly`]
     /// the account that was has ended by then.
-    async fn leave_foreground(&self) {
+    pub(super) async fn leave_foreground(&self) {
         let Some(left) = self.foreground() else {
             return;
         };
@@ -402,14 +416,14 @@ impl AccountManager {
         }
     }
 
-    fn emit_switching(&self, signed_out: bool) {
+    pub(super) fn emit_switching(&self, signed_out: bool) {
         self.emit_app(AppEvent::AccountSwitching(AccountSwitching { signed_out }));
     }
 
     /// `failed` could not take over from `left`, the account that was in
     /// front before it. Nothing is in front, and Dart heard that `left` left.
     /// With nothing left behind the user is on the login page, and stays there.
-    async fn fall_back_from(&self, failed: &AccountDir, left: Option<AccountDir>) {
+    pub(super) async fn fall_back_from(&self, failed: &AccountDir, left: Option<AccountDir>) {
         self.emit_switching(false);
         let Some(left) = left else {
             self.emit_app(AppEvent::SessionRestored(false));
@@ -426,7 +440,7 @@ impl AccountManager {
     /// Brings the first of `accounts` that can start to the front. Nothing is
     /// in front and Dart heard that the last account left. Returns whether
     /// one started.
-    async fn continue_with_any_of(&self, accounts: Vec<AccountDir>) -> bool {
+    pub(super) async fn continue_with_any_of(&self, accounts: Vec<AccountDir>) -> bool {
         for account in accounts {
             // Nothing here is left to stop for: the marker only tells the next
             // launch which account to start, and any is better than none.
@@ -478,7 +492,7 @@ impl AccountManager {
         Ok(account)
     }
 
-    async fn run(&self, account: &Arc<Account>) -> Result<(), HubError> {
+    pub(super) async fn run(&self, account: &Arc<Account>) -> Result<(), HubError> {
         let ran = self.runtime.run(account).await;
         if ran.is_err() {
             // Kept on disk like any account that failed to load for a
@@ -489,7 +503,7 @@ impl AccountManager {
         ran
     }
 
-    fn install(&self, account: &Arc<Account>, to_front: bool) {
+    pub(super) fn install(&self, account: &Arc<Account>, to_front: bool) {
         {
             let mut open = self.write_open();
             open.accounts.insert(account.id().clone(), account.clone());
@@ -510,7 +524,7 @@ impl AccountManager {
 
     /// Takes the account out before ending it, so that commands issued from
     /// here on find it gone rather than ending.
-    async fn end(&self, account: &Arc<Account>) {
+    pub(super) async fn end(&self, account: &Arc<Account>) {
         let was_in_front = {
             let mut open = self.write_open();
             open.accounts.remove(account.id());
@@ -521,6 +535,10 @@ impl AccountManager {
             self.set_foreground(None);
         }
         account.end().await;
+    }
+
+    pub(super) fn is_in_front(&self, account: &Account) -> bool {
+        self.read_open().foreground.as_ref() == Some(account.id())
     }
 
     fn open_account_at(&self, dir: &AccountDir) -> Option<Arc<Account>> {
@@ -546,14 +564,14 @@ fn not_waiting_for_sign_in() -> HubError {
 
 /// The signed-in accounts other than `account` that can start, the one to go
 /// on with first.
-fn other_accounts(account: &AccountDir) -> Vec<AccountDir> {
+pub(super) fn other_accounts(account: &AccountDir) -> Vec<AccountDir> {
     let Some(app_dir) = account.app_dir() else {
         return Vec::new();
     };
     let main = layout::main_account_dir(app_dir);
     let mut accounts: Vec<AccountDir> = layout::signed_in_account_dirs(app_dir)
         .into_iter()
-        .filter(|(dir, card)| dir != account && !waits_for_sign_in(dir, card))
+        .filter(|(dir, card)| dir != account && !dir.waits_for_sign_in(card))
         .map(|(dir, _)| dir)
         .collect();
     accounts.sort_by_key(|dir| *dir != main);
@@ -565,10 +583,17 @@ fn account_summary(
     card: AccountCard,
     foreground: Option<&AccountDir>,
 ) -> Option<AccountSummaryData> {
-    let (user_id, homeserver_url) = StoredIdentity::read(dir)
-        .map(|identity| (identity.user_id, identity.homeserver_url))
+    let (user_id, homeserver_url) = dir
+        .session_store()
+        .read()
+        .map(|stored| {
+            (
+                stored.session.meta().user_id.to_string(),
+                stored.homeserver_url,
+            )
+        })
         .or_else(|| Some((card.user_id.clone()?, card.homeserver_url.clone()?)))?;
-    let needs_sign_in = waits_for_sign_in(dir, &card);
+    let needs_sign_in = dir.waits_for_sign_in(&card);
     let avatar_file = dir.avatar_file();
     let avatar_path = (card.avatar_url.is_some()
         && card.avatar_file_url == card.avatar_url

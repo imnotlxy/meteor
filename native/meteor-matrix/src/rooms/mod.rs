@@ -29,7 +29,7 @@ mod upgrades;
 #[cfg(test)]
 mod tests;
 
-pub use apply::{ApplyContext, ApplyOutcome, apply_batch};
+pub use apply::{AllMembers, ApplyContext, ApplyOutcome, MembersAsked, apply_batch};
 pub use backfill::{
     BackfillError, HistoryPage, HistoryUnavailable, RoomHistory, backfill_previews,
 };
@@ -47,7 +47,10 @@ use meteor_sync::SyncBatch;
 use row::RowWork;
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId,
-    events::{AnyRoomAccountDataEvent, RoomAccountDataEventType, room::member::MembershipState},
+    events::{
+        AnyRoomAccountDataEvent, RoomAccountDataEventType,
+        room::member::{MembershipState, RoomMemberEvent},
+    },
     serde::Raw,
 };
 use std::{
@@ -185,6 +188,31 @@ impl RoomsModel {
             })
             .await?;
         self.publish(touched.into_iter().collect()).await
+    }
+
+    /// To be taken before a `/members` request goes out, for its answer.
+    pub async fn members_asked(&self, room_id: &RoomId) -> Result<MembersAsked, StoreError> {
+        let room_id = room_id.to_owned();
+        self.store
+            .read(move |tx| apply::members_asked(tx, &room_id))
+            .await
+    }
+
+    /// Stores what `/members` said of `room_id`, all of whose members are
+    /// known from here on, as far as sync didn't move on since `asked`.
+    pub async fn store_all_members(
+        &self,
+        room_id: &RoomId,
+        asked: MembersAsked,
+        chunk: Vec<Raw<RoomMemberEvent>>,
+    ) -> Result<AllMembers, StoreError> {
+        let stored_room = room_id.to_owned();
+        let members = self
+            .store
+            .write_replayable(move |tx| apply::store_all_members(tx, &stored_room, &asked, &chunk))
+            .await?;
+        self.refresh(BTreeSet::from([room_id.to_owned()])).await?;
+        Ok(members)
     }
 
     /// The setting of whether unknown message types show changed.

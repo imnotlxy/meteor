@@ -30,6 +30,8 @@ pub const POINTS: &[&str] = &[
     "net.refresh.commit.before",
     "net.refresh.commit.after",
     "net.refresh.fallback.after",
+    "accounts.login.session.after",
+    "accounts.login.card.after",
     "crypto.save.before",
     "crypto.save.after",
     "crypto.account.save.before",

@@ -1,0 +1,410 @@
+//! How accounts come and go through the server: taking up a login and ending
+//! a session. The network stays outside of `moves`, except for telling the
+//! server of a logout, which is bounded: a login that takes its time must not
+//! keep the running account from switching or stopping.
+
+use super::{
+    Account, AccountManager, Issued,
+    events::{AccountSwitching, AppEvent},
+    layout::{self, AccountCard, AccountDir},
+    manager::other_accounts,
+    removal,
+};
+use meteor_dto::{AccountId, ErrorCode, HubError, HubResult};
+use meteor_faults::crash_point;
+use meteor_net::{AuthFlow, LoggedIn, Net, NetError, StoredAuthSession};
+use ruma::api::client::{
+    session::logout,
+    uiaa::{AuthData, MatrixUserIdentifier, Password, UserIdentifier},
+};
+use std::{fs::File, path::Path, time::Duration};
+
+const REMOTE_LOGOUT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// What a password login gets from its user.
+pub struct PasswordLogin {
+    pub homeserver_url: String,
+    pub username: String,
+    pub password: String,
+    /// Only `meteor-headless` names a device.
+    pub device_id: Option<String>,
+    /// Who the login has to turn out to be, when it brings back an account.
+    pub expected_user_id: Option<String>,
+}
+
+/// A directory made for a login, locked since before it held anything.
+struct LockedDir {
+    dir: AccountDir,
+    lock: File,
+}
+
+/// The accounts of the user a login turned out to be, and how it fits them.
+struct Identified {
+    same_user: Vec<(AccountDir, AccountCard)>,
+    added_at: u64,
+}
+
+impl AccountManager {
+    /// Signs in to an account of its own directory and switches to it. The
+    /// account running until then goes on if this fails, and stays signed in
+    /// either way.
+    pub async fn password_login(&self, issued: &Issued, login: PasswordLogin) -> HubResult<()> {
+        self.ensure_foreground_unchanged(issued)?;
+        let app_dir = self.configured_app_dir()?;
+        Self::finish_layout_migration(app_dir).await?;
+        let flow = AuthFlow::at(&login.homeserver_url)?;
+        flow.ensure_sliding_sync_supported().await?;
+        let logged_in = flow
+            .password_login(&login.username, &login.password, login.device_id.as_deref())
+            .await?;
+        let auth = password_auth(&logged_in, login.password);
+        let kept = logged_in.clone();
+        let taken_up = self
+            .take_up_login(logged_in, login.expected_user_id, auth, issued.generation())
+            .await;
+        if taken_up.is_err()
+            && let Err(error) = flow.sign_out(&kept).await
+        {
+            eprintln!("meteor: signing out a login that can't go on failed: {error}");
+        }
+        taken_up
+    }
+
+    /// [`Self::take_up_login`] for a login that came back from the browser,
+    /// which `started_in` may have stopped waiting for by then. Whatever
+    /// replaced that session reports for itself, so to a page still showing
+    /// the attempt it only ended.
+    pub async fn take_up_browser_login(
+        &self,
+        login: LoggedIn,
+        expected_user_id: Option<String>,
+        started_in: u64,
+    ) -> HubResult<()> {
+        let taken_up = self
+            .take_up_login(login, expected_user_id, None, started_in)
+            .await;
+        taken_up.map_err(|error| match error.code {
+            ErrorCode::SessionEnded => HubError::new(
+                ErrorCode::LoginCancelled,
+                "The login was replaced while it finished",
+            ),
+            _ => error,
+        })
+    }
+
+    /// Stores `login` as an account of its own and brings that to the front,
+    /// as long as what is in front is still `started_in`: a move that finished
+    /// while this waited for its turn wins. A failure leaves nothing of the
+    /// login on disk, so its session can end on the server without the two
+    /// disagreeing.
+    async fn take_up_login(
+        &self,
+        login: LoggedIn,
+        expected_user_id: Option<String>,
+        auth: Option<AuthData>,
+        started_in: u64,
+    ) -> HubResult<()> {
+        let _moves = self.moves.lock().await;
+        self.ensure_generation(started_in)?;
+        let app_dir = self.configured_app_dir()?;
+        let user_id = login.session.meta().user_id.to_string();
+        // Only the server knows which account a username or a browser login
+        // ends up in, so this can't be told before the login.
+        if let Some(expected) = expected_user_id
+            && expected != user_id
+        {
+            return Err(HubError::new(
+                ErrorCode::WrongAccount,
+                format!("This login is not {expected}"),
+            ));
+        }
+        let identified = identify(app_dir.clone(), user_id.clone()).await?;
+        if identified
+            .same_user
+            .iter()
+            .any(|(dir, card)| !dir.waits_for_sign_in(card))
+        {
+            return Err(HubError::new(
+                ErrorCode::AccountExists,
+                "This account is already signed in",
+            ));
+        }
+        let new = store_login(app_dir, login, user_id, identified.added_at).await?;
+
+        let dir = new.dir.clone();
+        let left = self.foreground().map(|left| left.dir().clone());
+        // Before anything stops: failing here leaves the running account as
+        // it is.
+        if let Err(error) = self.remember_as_active(&dir) {
+            remove_failed_login(dir).await;
+            return Err(error);
+        }
+        self.leave_foreground().await;
+        if left.is_some() {
+            self.emit_switching(false);
+        }
+        if let Err(error) = self.start_new_login(new, auth).await {
+            remove_failed_login(dir.clone()).await;
+            if left.is_some() {
+                self.fall_back_from(&dir, left).await;
+            }
+            return Err(error);
+        }
+        for (replaced, _) in identified.same_user {
+            retire_replaced_account(replaced, dir.clone()).await;
+        }
+        Ok(())
+    }
+
+    async fn start_new_login(&self, new: LockedDir, auth: Option<AuthData>) -> HubResult<()> {
+        let (settings, sink) = (self.settings.clone(), self.sink.clone());
+        let account = Account::open_new_login(new.dir, new.lock, settings, sink)?;
+        account.set_login_auth(auth);
+        if let Err(error) = self.runtime.restore(&account).await {
+            account.end().await;
+            return Err(error);
+        }
+        self.install(&account, true);
+        self.run(&account).await
+    }
+
+    /// The account `issued` runs on signs out, here and on the server. A
+    /// logout that waited behind a switch finds that account gone, and must
+    /// leave whatever replaced it as it is.
+    pub async fn logout(&self, issued: &Issued) {
+        let _moves = self.moves.lock().await;
+        if self.ensure_foreground_unchanged(issued).is_err() {
+            return;
+        }
+        let Ok(account) = issued.account() else {
+            self.emit_app(AppEvent::LoggedOut(()));
+            return;
+        };
+        let net = account.session().map(|session| session.net.clone());
+        let stored = account.dir().session_store().read();
+        let account = account.clone();
+        let was_in_front = self.is_in_front(&account);
+        self.end(&account).await;
+        if let (Some(net), Some(stored)) = (net, stored)
+            && let Err(reason) = revoke_remote_session(&net, stored.session).await
+        {
+            eprintln!("meteor: remote logout failed, signing out locally only: {reason}");
+        }
+        self.forget_ended_account(account.dir(), was_in_front).await;
+    }
+
+    /// The server ended the session of `account_id` and no other tokens
+    /// are left to try, so nothing remains to tell it. Reported by more than
+    /// one part of a running account at times, which is why it may find the
+    /// account gone.
+    pub async fn session_over(&self, account_id: &AccountId) {
+        let _moves = self.moves.lock().await;
+        let Some(account) = self.account(account_id) else {
+            return;
+        };
+        let was_in_front = self.is_in_front(&account);
+        self.end(&account).await;
+        self.forget_ended_account(account.dir(), was_in_front).await;
+    }
+
+    async fn forget_ended_account(&self, dir: &AccountDir, was_in_front: bool) {
+        let removing = dir.clone();
+        let removed =
+            tokio::task::spawn_blocking(move || removal::remove_account_if(&removing, |_| true))
+                .await;
+        match removed {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => eprintln!("meteor: removing a signed-out account failed: {error:?}"),
+            Err(error) => eprintln!("meteor: removing a signed-out account failed: {error}"),
+        }
+        if !was_in_front {
+            return;
+        }
+        let others = other_accounts(dir);
+        if others.is_empty() {
+            self.emit_app(AppEvent::LoggedOut(()));
+            return;
+        }
+        self.emit_app(AppEvent::AccountSwitching(AccountSwitching {
+            signed_out: true,
+        }));
+        if !self.continue_with_any_of(others).await {
+            self.emit_app(AppEvent::SessionRestored(false));
+        }
+    }
+
+    fn configured_app_dir(&self) -> HubResult<std::path::PathBuf> {
+        self.app_dir()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| HubError::new(ErrorCode::Unknown, "No data directory yet"))
+    }
+}
+
+/// Encryption is set up right after the login, and setting up cross-signing
+/// is the one thing that may ask for the password again.
+fn password_auth(login: &LoggedIn, password: String) -> Option<AuthData> {
+    let user_id = login.session.meta().user_id.to_string();
+    let identifier = UserIdentifier::Matrix(MatrixUserIdentifier::new(user_id));
+    Some(AuthData::Password(Password::new(identifier, password)))
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> HubResult<T> + Send + 'static,
+) -> HubResult<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?
+}
+
+fn not_persisted(error: impl std::fmt::Display) -> HubError {
+    HubError::new(
+        ErrorCode::Unknown,
+        format!("Failed to store the session: {error}"),
+    )
+}
+
+async fn identify(app_dir: std::path::PathBuf, user_id: String) -> HubResult<Identified> {
+    blocking(move || {
+        let same_user = accounts_of_user(&app_dir, &user_id);
+        let added_at = same_user.first().map_or_else(
+            || layout::added_at_for_new_account(&app_dir, layout::now_in_seconds()),
+            |(_, card)| card.added_at,
+        );
+        Ok(Identified {
+            same_user,
+            added_at,
+        })
+    })
+    .await
+}
+
+/// Every signed-in account of `user_id`, also one whose session file can only
+/// be told from its card.
+fn accounts_of_user(app_dir: &Path, user_id: &str) -> Vec<(AccountDir, AccountCard)> {
+    layout::signed_in_account_dirs(app_dir)
+        .into_iter()
+        .filter(|(dir, card)| match dir.session_store().read() {
+            Some(stored) => stored.session.meta().user_id.as_str() == user_id,
+            None => card.user_id.as_deref() == Some(user_id),
+        })
+        .collect()
+}
+
+/// The marker a new directory starts with stays until everything is written,
+/// so that a crash in between leaves something the next start cleans up.
+async fn store_login(
+    app_dir: std::path::PathBuf,
+    login: LoggedIn,
+    user_id: String,
+    added_at: u64,
+) -> HubResult<LockedDir> {
+    blocking(move || {
+        let dir = layout::new_login_dir(&app_dir);
+        let lock = lock_new_dir(&app_dir, &dir)?;
+        let stored = write_login(&dir, login, user_id, added_at);
+        if let Err(error) = stored {
+            // Nothing of it counts yet, and the next start removes what is
+            // left should this fail too: the marker is still there.
+            drop(lock);
+            if let Err(removal) = removal::remove_account_if(&dir, |_| true) {
+                eprintln!("meteor: removing a failed login failed: {removal:?}");
+            }
+            return Err(not_persisted(error));
+        }
+        Ok(LockedDir { dir, lock })
+    })
+    .await
+}
+
+fn lock_new_dir(app_dir: &Path, dir: &AccountDir) -> HubResult<File> {
+    let _layout = layout::hold_layout(app_dir).map_err(not_persisted)?;
+    Ok(dir.lock()?)
+}
+
+fn write_login(
+    dir: &AccountDir,
+    login: LoggedIn,
+    user_id: String,
+    added_at: u64,
+) -> std::io::Result<()> {
+    let homeserver_url = login.homeserver_url.clone();
+    dir.session_store().save(&homeserver_url, login.session)?;
+    crash_point!("accounts.login.session.after");
+    dir.update_card(move |card| {
+        card.added_at = added_at;
+        card.user_id = Some(user_id);
+        card.homeserver_url = Some(homeserver_url);
+        Ok(())
+    })?;
+    crash_point!("accounts.login.card.after");
+    dir.unmark_for_discard()
+}
+
+/// Marks it first: should the removal fail, the next start finishes it, and
+/// no restore ever finds a session the server has ended.
+async fn remove_failed_login(dir: AccountDir) {
+    let removed = tokio::task::spawn_blocking(move || {
+        if let Err(error) = dir.mark_for_discard() {
+            eprintln!("meteor: marking a failed login failed: {error}");
+        }
+        removal::remove_account_if(&dir, |_| true)
+    })
+    .await;
+    match removed {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => eprintln!("meteor: removing a failed login failed: {error:?}"),
+        Err(error) => eprintln!("meteor: removing a failed login failed: {error}"),
+    }
+}
+
+/// Ends `replaced`, whose user just signed in again as `successor`. Only its
+/// session goes: its stores may hold keys found nowhere else, so they move to
+/// `successor`, and the account stays as it is if that fails.
+async fn retire_replaced_account(replaced: AccountDir, successor: AccountDir) {
+    let moved = tokio::task::spawn_blocking(move || {
+        let moved = {
+            let _layout = replaced.app_dir().map(layout::take_layout).transpose()?;
+            successor.take_stores_of(&replaced)
+        };
+        moved?;
+        removal::remove_account_if(&replaced, |_| true)
+            .map(|_| ())
+            .map_err(|error| std::io::Error::other(format!("{error:?}")))
+    })
+    .await;
+    match moved {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => eprintln!("meteor: keeping the replaced stores failed: {error}"),
+        Err(error) => eprintln!("meteor: keeping the replaced stores failed: {error}"),
+    }
+}
+
+async fn revoke_remote_session(net: &Net, session: StoredAuthSession) -> Result<(), String> {
+    let revoking = async {
+        match &session {
+            StoredAuthSession::Matrix(_) => net
+                .send(logout::v3::Request::new())
+                .await
+                .map(|_| ())
+                .map_err(|error: NetError| error.to_string()),
+            StoredAuthSession::OAuth { .. } => {
+                let login = LoggedIn {
+                    homeserver_url: net.homeserver().to_string(),
+                    session: session.clone(),
+                };
+                let flow = AuthFlow::at(&login.homeserver_url).map_err(|error| error.message)?;
+                flow.sign_out(&login)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+        }
+    };
+    match tokio::time::timeout(REMOTE_LOGOUT_TIMEOUT, revoking).await {
+        Ok(revoked) => revoked,
+        Err(_) => Err(format!("no answer within {REMOTE_LOGOUT_TIMEOUT:?}")),
+    }
+}
+
+#[cfg(test)]
+#[path = "sign_in_tests.rs"]
+mod tests;

@@ -7,7 +7,9 @@ use super::{
     snapshots::TimelineSnapshots,
     tasks::AccountTasks,
 };
+use crate::runtime::Session;
 use meteor_dto::{AccountId, ErrorCode, HubError, SyncStatusData};
+use ruma::api::client::uiaa::AuthData;
 use std::{
     fmt,
     fs::File,
@@ -33,6 +35,11 @@ pub struct Account {
     timelines: TimelineSnapshots,
     /// What hot restart tells a new Dart isolate.
     sync_state: Mutex<Option<SyncStatusData>>,
+    /// `None` until restored, and again once the account has ended.
+    session: Mutex<Option<Arc<Session>>>,
+    /// The password of the login that just made this account, for setting up
+    /// its encryption, which only then can do without another prompt.
+    login_auth: Mutex<Option<AuthData>>,
     /// Keeps other openers out. `None` once the account has ended, which can
     /// be long before the last `Arc` goes, with a command still finishing.
     lock: Mutex<Option<File>>,
@@ -108,7 +115,32 @@ impl Account {
             return Err(AccountOpenError::NotSignedIn);
         }
         let lock = dir.lock()?;
-        Ok(Arc::new(Self {
+        Ok(Self::with_lock(id, dir, lock, settings, sink))
+    }
+
+    /// Opens the account a login just stored, whose lock it has held since
+    /// before the directory held anything.
+    pub(super) fn open_new_login(
+        dir: AccountDir,
+        lock: File,
+        settings: Arc<GlobalSettings>,
+        sink: Arc<dyn EventSink>,
+    ) -> Result<Arc<Self>, AccountOpenError> {
+        let id = dir
+            .id()
+            .map(AccountId::new)
+            .ok_or(AccountOpenError::NotAnAccount)?;
+        Ok(Self::with_lock(id, dir, lock, settings, sink))
+    }
+
+    fn with_lock(
+        id: AccountId,
+        dir: AccountDir,
+        lock: File,
+        settings: Arc<GlobalSettings>,
+        sink: Arc<dyn EventSink>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
             id,
             dir,
             settings,
@@ -117,8 +149,10 @@ impl Account {
             tasks: AccountTasks::new(),
             timelines: TimelineSnapshots::default(),
             sync_state: Mutex::new(None),
+            session: Mutex::new(None),
+            login_auth: Mutex::new(None),
             lock: Mutex::new(Some(lock)),
-        }))
+        })
     }
 
     pub fn id(&self) -> &AccountId {
@@ -139,6 +173,32 @@ impl Account {
 
     pub fn timelines(&self) -> &TimelineSnapshots {
         &self.timelines
+    }
+
+    /// What a restore made of the account, until it ends.
+    pub fn session(&self) -> Option<Arc<Session>> {
+        self.session
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn attach_session(&self, session: Arc<Session>) {
+        *self.session.lock().unwrap_or_else(PoisonError::into_inner) = Some(session);
+    }
+
+    pub(super) fn set_login_auth(&self, auth: Option<AuthData>) {
+        *self
+            .login_auth
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = auth;
+    }
+
+    pub fn take_login_auth(&self) -> Option<AuthData> {
+        self.login_auth
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 
     pub fn is_running(&self) -> bool {
@@ -261,6 +321,14 @@ impl Account {
         *self.outlet.write().unwrap_or_else(PoisonError::into_inner) = false;
         self.tasks.end().await;
         self.timelines.clear();
+        let session = self
+            .session
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(session) = session {
+            session.close().await;
+        }
         self.lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

@@ -361,17 +361,10 @@ impl Net {
         if timeout.is_some() {
             *request.timeout_mut() = timeout;
         }
-        let follows_redirects = matches!(*request.method(), Method::GET | Method::HEAD);
-        let client = match follows_redirects {
-            true => &self.inner.http,
-            false => &self.inner.undirected_http,
+        let response = match *request.method() {
+            Method::GET | Method::HEAD => self.inner.http.execute(request).await?,
+            _ => self.execute_undirected(request).await?,
         };
-        let response = client.execute(request).await?;
-        if !follows_redirects && response.status().is_redirection() {
-            return Err(NetError::Redirected {
-                status: response.status(),
-            });
-        }
 
         let mut answer = http::Response::builder()
             .status(response.status())
@@ -383,6 +376,32 @@ impl Net {
         answer
             .body(body)
             .map_err(|error| NetError::Request(Arc::new(error.into())))
+    }
+
+    /// The one redirect a request with a body may take is to the secure
+    /// address of the same service, see [`is_secure_upgrade`]: whatever it
+    /// carries went out in the clear to that service already, so going there
+    /// again gives away nothing, while servers commonly send all of `http://`
+    /// there. The method stays, whichever status said so.
+    async fn execute_undirected(
+        &self,
+        request: reqwest::Request,
+    ) -> Result<reqwest::Response, NetError> {
+        let resend = request.try_clone();
+        let response = self.inner.undirected_http.execute(request).await?;
+        let status = response.status();
+        if !status.is_redirection() {
+            return Ok(response);
+        }
+        let Some((mut resend, upgraded)) = resend.zip(secure_upgrade(&response)) else {
+            return Err(NetError::Redirected { status });
+        };
+        *resend.url_mut() = upgraded;
+        let response = self.inner.undirected_http.execute(resend).await?;
+        match response.status() {
+            status if status.is_redirection() => Err(NetError::Redirected { status }),
+            _ => Ok(response),
+        }
     }
 
     /// What the homeserver says about itself, asked once per connection.
@@ -423,6 +442,13 @@ impl Net {
         Ok(response.as_supported_versions())
     }
 
+    /// Whether the server answers at all, which needs no session.
+    pub async fn probe(&self, timeout: Duration) -> Result<(), NetError> {
+        self.fetch_versions(SendOptions::default().with_timeout(timeout))
+            .await
+            .map(|_| ())
+    }
+
     pub async fn supports_sliding_sync(&self) -> Result<bool, NetError> {
         let versions = self.supported_versions().await?;
         Ok(versions.features.contains(&FeatureFlag::Msc4186))
@@ -443,6 +469,30 @@ impl Net {
         )?;
         Ok(http_request.uri().to_string())
     }
+}
+
+/// Where `response` sends its request, if that only makes it secure.
+fn secure_upgrade(response: &reqwest::Response) -> Option<Url> {
+    let location = response.headers().get(http::header::LOCATION)?;
+    let target = response.url().join(location.to_str().ok()?).ok()?;
+    is_secure_upgrade(response.url(), &target).then_some(target)
+}
+
+/// Whether `target` is the service at `from`, only over TLS. A host runs more
+/// than one service, so the port has to say the same: 80 goes with 443, and
+/// any other port serves TLS on that very port. Credentials in the address
+/// would come from whoever wrote the redirect.
+fn is_secure_upgrade(from: &Url, target: &Url) -> bool {
+    let same_service = match (from.port_or_known_default(), target.port_or_known_default()) {
+        (Some(80), Some(443)) => true,
+        (from, target) => from == target,
+    };
+    from.scheme() == "http"
+        && target.scheme() == "https"
+        && from.host() == target.host()
+        && same_service
+        && target.username().is_empty()
+        && target.password().is_none()
 }
 
 fn http_client(redirects: redirect::Policy) -> Result<reqwest::Client, NetError> {

@@ -1,6 +1,6 @@
 //! What goes over the wire for a request.
 
-use super::Net;
+use super::{Net, is_secure_upgrade};
 use crate::{
     error::{NetError, TransportErrorKind},
     file_lock::FileRefreshLock,
@@ -20,8 +20,8 @@ use ruma::{
 use serde_json::json;
 use std::{
     sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicU16, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -138,6 +138,31 @@ async fn requests_starting_together_ask_for_the_versions_once() {
 
     assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
     assert_eq!(requests.count("/versions"), 1);
+}
+
+#[tokio::test]
+async fn a_probe_asks_the_server_even_with_the_versions_known() {
+    let (homeserver, requests) = server_failing_whoami(0, whoami_answer()).await;
+    let net = net_at(&homeserver);
+
+    let known = net.supported_versions().await;
+    let probed = net.probe(Duration::from_secs(5)).await;
+
+    assert!(known.is_ok() && probed.is_ok(), "{known:?} {probed:?}");
+    assert_eq!(requests.count("/versions"), 2);
+}
+
+#[tokio::test]
+async fn a_probe_fails_while_nothing_answers() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
+    let address = listener.and_then(|listener| listener.local_addr());
+    let closed_port = match address {
+        Ok(address) => address,
+        Err(error) => panic!("{error}"),
+    };
+    let net = net_at(&format!("http://{closed_port}/"));
+
+    assert!(net.probe(Duration::from_secs(5)).await.is_err());
 }
 
 #[tokio::test]
@@ -350,6 +375,186 @@ async fn a_request_with_a_body_stops_at_a_redirect() {
         "{sent:?}"
     );
     assert_eq!(followed.lines(), Vec::<String>::new());
+}
+
+#[test]
+fn a_secure_upgrade_stays_at_the_service() {
+    let upgrades = [
+        ("http://hs.test/login", "https://hs.test/login", true),
+        ("http://hs.test:80/login", "https://hs.test:443/login", true),
+        (
+            "http://hs.test:8008/login",
+            "https://hs.test:8008/login",
+            true,
+        ),
+        ("http://hs.test/login", "https://hs.test:80/login", true),
+        (
+            "http://hs.test/login",
+            "https://hs.test:9443/collect",
+            false,
+        ),
+        ("http://hs.test:8008/login", "https://hs.test/login", false),
+        (
+            "http://hs.test:8008/login",
+            "https://hs.test:9443/login",
+            false,
+        ),
+        ("http://hs.test/login", "https://other.test/login", false),
+        ("http://hs.test/login", "https://sub.hs.test/login", false),
+        ("http://hs.test/login", "http://hs.test/moved", false),
+        ("https://hs.test/login", "https://hs.test/moved", false),
+        ("http://hs.test/login", "https://me@hs.test/login", false),
+        ("http://hs.test/login", "https://me:pw@hs.test/login", false),
+        ("http://hs.test/login", "https://:pw@hs.test/login", false),
+    ];
+    for (from, target, upgrades) in upgrades {
+        let (Ok(from), Ok(target)) = (Url::parse(from), Url::parse(target)) else {
+            panic!("{from} {target}");
+        };
+        assert_eq!(is_secure_upgrade(&from, &target), upgrades, "{target}");
+    }
+}
+
+/// The scripted server speaks no TLS, so a request that went on to its port
+/// ends in a transport failure rather than the redirect being given up on.
+#[tokio::test]
+async fn a_request_with_a_body_goes_on_to_the_secure_port_of_its_service() {
+    let port = Arc::new(AtomicU16::new(0));
+    let answering = port.clone();
+    let (homeserver, _) = scripted_server(move |line, _, _| {
+        if line.contains("/versions") {
+            return versions();
+        }
+        let port = answering.load(Ordering::SeqCst);
+        Route::redirect_to(&format!("https://127.0.0.1:{port}/moved"))
+    })
+    .await;
+    port.store(port_of(&homeserver), Ordering::SeqCst);
+    let request = ruma::api::client::session::refresh_token::v3::Request::new("secret".to_owned());
+
+    let sent = net_at(&homeserver)
+        .send_as(request, SendOptions::default(), None)
+        .await;
+
+    assert!(matches!(sent, Err(NetError::Transport(_))), "{sent:?}");
+}
+
+fn port_of(address: &str) -> u16 {
+    match Url::parse(address).map(|url| url.port()) {
+        Ok(Some(port)) => port,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Listens without ever answering: a connection is all a request could leave.
+fn unauthorized_target() -> (std::net::TcpListener, u16) {
+    let bound = std::net::TcpListener::bind("127.0.0.1:0").and_then(|listener| {
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        Ok((listener, port))
+    });
+    match bound {
+        Ok(target) => target,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+fn assert_nothing_reached(target: &std::net::TcpListener) {
+    match target.accept() {
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+        accepted => panic!("something reached the target: {accepted:?}"),
+    }
+}
+
+async fn assert_body_stays_away_from(location: String, target: &std::net::TcpListener) {
+    let (homeserver, _) = scripted_server(move |line, _, _| {
+        if line.contains("/versions") {
+            return versions();
+        }
+        Route::redirect_to(&location)
+    })
+    .await;
+    let request = ruma::api::client::session::refresh_token::v3::Request::new("secret".to_owned());
+
+    let sent = net_at(&homeserver)
+        .send_as(request, SendOptions::default(), None)
+        .await;
+
+    assert!(
+        matches!(sent, Err(NetError::Redirected { status }) if status.as_u16() == 307),
+        "{sent:?}"
+    );
+    assert_nothing_reached(target);
+}
+
+#[tokio::test]
+async fn a_request_without_a_body_leaves_its_token_behind_when_redirected_away() {
+    let tokens = Arc::new(Mutex::new(Vec::new()));
+    let seen = tokens.clone();
+    let (elsewhere, followed) = scripted_server(move |_, token, _| {
+        if let Ok(mut tokens) = seen.lock() {
+            tokens.push(token.map(str::to_owned));
+        }
+        whoami_answer()
+    })
+    .await;
+    let (homeserver, _) = scripted_server(move |line, _, _| {
+        if line.contains("/versions") {
+            return versions();
+        }
+        Route::redirect_to(&format!("{elsewhere}/_matrix/client/v3/account/whoami"))
+    })
+    .await;
+
+    let sent = sent_whoami(&net_at(&homeserver), SendOptions::default()).await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(followed.count("/whoami"), 1);
+    assert!(
+        tokens.lock().is_ok_and(|tokens| *tokens == vec![None]),
+        "{tokens:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_request_with_a_body_does_not_go_to_another_port_of_its_host() {
+    let (target, port) = unauthorized_target();
+    let location = format!("https://127.0.0.1:{port}/collect");
+    assert_body_stays_away_from(location, &target).await;
+}
+
+#[tokio::test]
+async fn a_request_with_a_body_does_not_go_to_another_host() {
+    let (target, port) = unauthorized_target();
+    let location = format!("https://localhost:{port}/login");
+    assert_body_stays_away_from(location, &target).await;
+}
+
+#[tokio::test]
+async fn a_request_with_a_body_does_not_go_to_credentials_in_an_address() {
+    let (target, _) = unauthorized_target();
+    let port = Arc::new(AtomicU16::new(0));
+    let answering = port.clone();
+    let (homeserver, _) = scripted_server(move |line, _, _| {
+        if line.contains("/versions") {
+            return versions();
+        }
+        let port = answering.load(Ordering::SeqCst);
+        Route::redirect_to(&format!("https://me:pw@127.0.0.1:{port}/login"))
+    })
+    .await;
+    port.store(port_of(&homeserver), Ordering::SeqCst);
+    let request = ruma::api::client::session::refresh_token::v3::Request::new("secret".to_owned());
+
+    let sent = net_at(&homeserver)
+        .send_as(request, SendOptions::default(), None)
+        .await;
+
+    assert!(
+        matches!(sent, Err(NetError::Redirected { status }) if status.as_u16() == 307),
+        "{sent:?}"
+    );
+    assert_nothing_reached(&target);
 }
 
 /// `.well-known` files and homeservers moved to another address depend on it,

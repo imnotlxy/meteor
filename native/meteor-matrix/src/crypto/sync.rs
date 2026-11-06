@@ -13,7 +13,7 @@ use matrix_sdk_crypto::{
     DecryptionSettings, EncryptionSyncChanges, TrustRequirement, store::types::RoomKeyInfo,
 };
 use meteor_faults::crash_point;
-use meteor_net::{Net, NetError, SendOptions};
+use meteor_net::{Net, NetError, SendOptions, SessionValidity};
 use meteor_store::{Store, SyncConnection};
 use meteor_sync::{
     Backoff, Connection, EarliestRetry, Generation, Recovery, RequestInput, SyncBatch, SyncFailure,
@@ -53,8 +53,14 @@ pub enum SyncEnd {
 
 /// What the loop of [`E2eeSync::run`] needs from the running account.
 pub trait E2eeHost: Send + Sync {
+    /// Waits for the time `backoff` says, which stopping sync can cut short.
+    fn wait(&self, connection: &Connection, backoff: Backoff) -> impl Future<Output = ()> + Send;
+
     /// Returns once the server answers again.
-    fn until_reachable(&self) -> impl Future<Output = ()> + Send;
+    fn until_reachable(&self, connection: &Connection) -> impl Future<Output = ()> + Send;
+
+    /// A wait after a failure is over and the next request goes out.
+    fn resuming(&self, _connection: &Connection) {}
 
     fn deliver(&self, changes: E2eeChanges);
 }
@@ -99,11 +105,13 @@ impl E2eeSync {
                 Ok(Round::Applied(changes)) => host.deliver(changes),
                 Ok(Round::Failed(Recovery::ResetConnection)) => {}
                 Ok(Round::Failed(Recovery::Retry(backoff) | Recovery::Rejected(backoff))) => {
-                    tokio::time::sleep(wait_of(backoff, SystemTime::now())).await;
+                    host.wait(&self.connection, backoff).await;
+                    host.resuming(&self.connection);
                 }
                 Ok(Round::Failed(Recovery::Offline)) => {
-                    host.until_reachable().await;
+                    host.until_reachable(&self.connection).await;
                     self.connection.on_reachable();
+                    host.resuming(&self.connection);
                 }
                 Ok(Round::Failed(Recovery::SessionInvalid)) => return SyncEnd::SessionInvalid,
                 Err(error) => return SyncEnd::Failed(error),
@@ -194,17 +202,17 @@ impl E2eeSync {
     }
 }
 
-pub(super) fn wait_of(backoff: Backoff, now: SystemTime) -> Duration {
-    let earliest = match backoff.earliest {
+/// How long from `now` the server wants no request.
+pub fn earliest_of(backoff: Backoff, now: SystemTime) -> Duration {
+    match backoff.earliest {
         Some(EarliestRetry::After(delay)) => delay,
         Some(EarliestRetry::At(time)) => time.duration_since(now).unwrap_or_default(),
         None => Duration::ZERO,
-    };
-    backoff.delay.max(earliest)
+    }
 }
 
 /// The failure of a sync request, from the type of the error alone.
-pub(super) fn sync_failure(error: &NetError) -> SyncFailure {
+pub fn sync_failure(error: &NetError) -> SyncFailure {
     match error {
         NetError::Api(error) => SyncFailure::from_error(error),
         NetError::Throttled(throttled) => SyncFailure::RateLimited {
@@ -216,8 +224,11 @@ pub(super) fn sync_failure(error: &NetError) -> SyncFailure {
                     RetryAfter::DateTime(time) => EarliestRetry::At(*time),
                 }),
         },
-        NetError::Refresh(_) | NetError::NotSignedIn => SyncFailure::InvalidSession,
-        NetError::Transport(_) => SyncFailure::Transport,
+        NetError::NotSignedIn => SyncFailure::InvalidSession,
+        NetError::Refresh(_) if error.session_validity() == SessionValidity::Invalid => {
+            SyncFailure::InvalidSession
+        }
+        NetError::Refresh(_) | NetError::Transport(_) => SyncFailure::Transport,
         other => SyncFailure::Malformed {
             detail: other.to_string(),
         },

@@ -317,6 +317,8 @@ struct Request {
     body: Vec<u8>,
 }
 
+const TLS_HANDSHAKE_RECORD: u8 = 0x16;
+
 async fn read_request_with_token(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> Option<Request> {
     let mut chunk = [0u8; 4096];
     let header_end = loop {
@@ -328,6 +330,10 @@ async fn read_request_with_token(stream: &mut TcpStream, buffer: &mut Vec<u8>) -
             return None;
         }
         buffer.extend_from_slice(&chunk[..read]);
+        // No TLS here: hanging up fails the handshake at once.
+        if buffer.first() == Some(&TLS_HANDSHAKE_RECORD) {
+            return None;
+        }
     };
     let headers = String::from_utf8_lossy(&buffer[..header_end]).to_string();
     let header = |wanted: &str| {

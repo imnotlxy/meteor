@@ -24,7 +24,9 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-const PROTOCOL_VERSION: u64 = 2;
+const PROTOCOL_VERSION: u64 = 3;
+/// What a build from before `start_sync` says, which still has to run here.
+const LAST_VERSION_SYNCING_BY_ITSELF: u64 = 2;
 
 struct Homeserver {
     url: String,
@@ -104,6 +106,8 @@ struct Client {
     lines: Receiver<Value>,
     events: VecDeque<Value>,
     next_id: u64,
+    /// Whether it is a build of protocol version 2, see `PROTOCOL.md`.
+    syncs_by_itself: bool,
 }
 
 impl Client {
@@ -158,18 +162,32 @@ impl Client {
                 }
             }
         });
-        let client = Self {
+        let mut client = Self {
             process,
             stdin,
             lines,
             events: VecDeque::new(),
             next_id: 1,
+            syncs_by_itself: false,
         };
         let ready = client.next_line();
         assert_eq!(ready["event"], "ready", "the first line is {ready}");
         assert_eq!(ready["accountId"], Value::Null);
-        assert_eq!(ready["data"]["protocolVersion"], PROTOCOL_VERSION);
+        let version = ready["data"]["protocolVersion"].as_u64();
+        let other_build = std::env::var_os("METEOR_HEADLESS_BIN").is_some();
+        match version {
+            Some(LAST_VERSION_SYNCING_BY_ITSELF) if other_build => {}
+            version => assert_eq!(version, Some(PROTOCOL_VERSION)),
+        }
+        client.syncs_by_itself = version == Some(LAST_VERSION_SYNCING_BY_ITSELF);
         client
+    }
+
+    /// Connects the foreground account, which a version 2 build has done.
+    fn start_sync(&mut self) {
+        if !self.syncs_by_itself {
+            self.ok("start_sync", json!({}));
+        }
     }
 
     /// A client configured on `data_dir`, once it told how restoring ended.
@@ -330,6 +348,12 @@ struct SignedIn {
 }
 
 fn sign_in(test: &str, user: usize, device: &str) -> SignedIn {
+    let mut signed_in = sign_in_without_sync(test, user, device);
+    signed_in.client.start_sync();
+    signed_in
+}
+
+fn sign_in_without_sync(test: &str, user: usize, device: &str) -> SignedIn {
     let device = &unique(device);
     let dir = scratch_dir(test);
     let (mut client, restored) = Client::on(&dir);
@@ -378,10 +402,11 @@ fn http(method: &str, path: &str, token: &str, body: &str) -> Value {
         Err(error) => panic!("no connection to {host}: {error}"),
     };
     let request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
+        "{method} {path} HTTP/1.0\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
          Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len(),
     );
+    // HTTP/1.0 keeps the answer unchunked, since this reads it as one JSON text.
     let mut response = String::new();
     let exchanged = stream
         .write_all(request.as_bytes())
@@ -691,24 +716,6 @@ mod stub {
     }
 
     #[test]
-    fn login_is_not_ported() {
-        is_not_ported(
-            "login",
-            json!({
-                "homeserverUrl": "http://127.0.0.1:9",
-                "username": "nobody",
-                "password": "nothing",
-                "deviceId": "NOBODY",
-            }),
-        );
-    }
-
-    #[test]
-    fn access_token_is_not_ported() {
-        is_not_ported("access_token", json!({}));
-    }
-
-    #[test]
     fn send_message_is_not_ported() {
         is_not_ported(
             "send_message",
@@ -735,6 +742,60 @@ mod stub {
 
 mod integration {
     use super::*;
+
+    fn is_listed(client: &mut Client, room: &str) -> bool {
+        let rooms = client.ok("room_list", json!({}));
+        let rooms = rooms.as_array().map(Vec::as_slice).unwrap_or_default();
+        rooms.iter().any(|summary| summary["id"] == json!(room))
+    }
+
+    fn invited_room(owner_token: &str, invitee: &str) -> String {
+        let body = json!({ "invite": [invitee] }).to_string();
+        let created = http("POST", "/_matrix/client/v3/createRoom", owner_token, &body);
+        match created["room_id"].as_str() {
+            Some(room) => room.to_owned(),
+            None => panic!("no room: {created}"),
+        }
+    }
+
+    fn up_to_date(client: &mut Client) {
+        client.event("sync_state", |event| event["data"]["state"] == "idle");
+    }
+
+    #[test]
+    #[ignore = "needs a build that signs in, see \"Testing\" in PROTOCOL.md"]
+    fn a_device_exists_after_its_login_and_hears_only_while_it_syncs() {
+        let mut alice = sign_in("sync-on-request-a", 0, "ALWAYSONDEVICE");
+        let mut bob = sign_in_without_sync("sync-on-request-b", 1, "ONREQUESTDEVICE");
+        if bob.client.syncs_by_itself {
+            return;
+        }
+        let alice_token = access_token(&mut alice.client);
+        let query = json!({ "device_keys": { &bob.user_id: [] } }).to_string();
+        let keys = http(
+            "POST",
+            "/_matrix/client/v3/keys/query",
+            &alice_token,
+            &query,
+        );
+        assert!(
+            keys["device_keys"][&bob.user_id][unique("ONREQUESTDEVICE")].is_object(),
+            "the device is not there to send keys to: {keys}"
+        );
+
+        let first = invited_room(&alice_token, &bob.user_id);
+        assert!(!is_listed(&mut bob.client, &first));
+        bob.client.ok("start_sync", json!({}));
+        up_to_date(&mut bob.client);
+        assert!(is_listed(&mut bob.client, &first));
+
+        bob.client.ok("stop_sync", json!({}));
+        let second = invited_room(&alice_token, &bob.user_id);
+        assert!(!is_listed(&mut bob.client, &second));
+        bob.client.ok("start_sync", json!({}));
+        up_to_date(&mut bob.client);
+        assert!(is_listed(&mut bob.client, &second));
+    }
 
     #[test]
     #[ignore = "needs a build that signs in, see \"Testing\" in PROTOCOL.md"]
@@ -913,6 +974,7 @@ mod integration {
 
         let (mut restarted, restored) = Client::on(&alice.dir);
         assert!(restored);
+        restarted.start_sync();
         let accounts = restarted.ok("list_accounts", json!({}));
         assert_eq!(accounts["accounts"][0]["id"], json!(alice.account));
         let room = create_room(&mut restarted, false);

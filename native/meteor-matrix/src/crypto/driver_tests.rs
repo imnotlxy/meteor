@@ -215,3 +215,58 @@ async fn the_refresh_lock_keeps_others_out_without_touching_the_store_lease() {
     assert!(waiting.await.is_ok());
     drop(store_lease);
 }
+
+/// The renewal task of the closed driver would otherwise end the new lease
+/// of the same holder within one renewal, and this other holder take the
+/// store. A renewal comes every 50ms, so this looks for longer than that.
+#[tokio::test]
+async fn reopening_right_after_closing_keeps_the_new_lease() {
+    let dir = scratch_dir("reopen-keeps-lease");
+    let closed = opened(&dir, Holder::MainApp).await;
+    drop(guarded(&closed).await);
+    closed.close().await;
+    drop(closed);
+
+    let reopened = opened(&dir, Holder::MainApp).await;
+    let _guard = guarded(&reopened).await;
+
+    for _ in 0..20 {
+        let taken = reopened
+            .inner
+            .store
+            .try_take_leased_lock(500, super::driver::LOCK_KEY, "another-holder")
+            .await;
+        assert!(matches!(taken, Ok(None)), "{taken:?}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn closing_gives_the_lease_up_at_once_to_another_holder() {
+    let dir = scratch_dir("close-gives-up-lease");
+    let driver = opened(&dir, Holder::MainApp).await;
+    drop(guarded(&driver).await);
+
+    driver.close().await;
+
+    // A lease ends the millisecond after the one it was given up in.
+    tokio::time::sleep(Duration::from_millis(2)).await;
+    let taken = driver
+        .inner
+        .store
+        .try_take_leased_lock(500, super::driver::LOCK_KEY, "another-holder")
+        .await;
+    assert!(matches!(taken, Ok(Some(_))), "{taken:?}");
+}
+
+#[tokio::test]
+async fn nothing_gets_a_guard_from_a_closed_driver() {
+    let dir = scratch_dir("closed-no-guard");
+    let driver = opened(&dir, Holder::MainApp).await;
+    driver.close().await;
+
+    assert!(matches!(
+        driver.guard().await,
+        Err(super::CryptoError::Closed)
+    ));
+}

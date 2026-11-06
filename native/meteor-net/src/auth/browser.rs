@@ -45,15 +45,21 @@ pub trait BrowserLoginHost: Send + Sync + 'static {
     /// The attempt can no longer be cancelled.
     fn finishing(&self, attempt: u64);
 
-    /// Whether a login started now may still go ahead. `false` once the
-    /// session that started it has been replaced: whatever replaced it
-    /// reports for itself.
-    fn accepts_logins(&self) -> bool;
+    /// Whether a login started in the session `started_in` may still go
+    /// ahead. `false` once that session has been replaced: whatever replaced
+    /// it reports for itself.
+    fn accepts_logins(&self, started_in: u64) -> bool;
 
     /// Stores `login` and starts its account, which has to be
-    /// `expected_user_id`'s if that is given. A failure means that it wasn't
-    /// taken up, and ends its session on the server.
-    fn install(&self, login: LoggedIn, expected_user_id: Option<String>) -> Installing<'_>;
+    /// `expected_user_id`'s if that is given, unless the session `started_in`
+    /// turns out replaced by the time nothing else can replace it. A failure
+    /// means that it wasn't taken up, and ends its session on the server.
+    fn install(
+        &self,
+        login: LoggedIn,
+        expected_user_id: Option<String>,
+        started_in: u64,
+    ) -> Installing<'_>;
 
     /// How `attempt` ended.
     fn report(&self, attempt: u64, response: LoginResponse);
@@ -69,6 +75,9 @@ struct PendingLogin {
     flow: Flow,
     auth: AuthFlow,
     expected_user_id: Option<String>,
+    /// What the host called the session this attempt belongs to. It is the
+    /// attempt's own, as one can still be finishing when the next one starts.
+    started_in: u64,
     state: CsrfToken,
     cancel: CancellationToken,
 }
@@ -112,6 +121,7 @@ impl BrowserLogins {
         server_name_or_url: &str,
         expected_user_id: Option<String>,
         page: BrowserLoginPage,
+        started_in: u64,
     ) -> HubResult<BrowserLoginUrl> {
         self.discard_all();
         let auth = AuthFlow::discover(server_name_or_url).await?;
@@ -124,6 +134,7 @@ impl BrowserLogins {
             Flow::OAuth(Box::new(authorization.grant)),
             auth,
             expected_user_id,
+            started_in,
             authorization.state,
             listener,
             redirect_uri,
@@ -141,6 +152,7 @@ impl BrowserLogins {
         idp_id: Option<&str>,
         expected_user_id: Option<String>,
         page: BrowserLoginPage,
+        started_in: u64,
     ) -> HubResult<BrowserLoginUrl> {
         self.discard_all();
         let auth = AuthFlow::discover(server_name_or_url).await?;
@@ -162,6 +174,7 @@ impl BrowserLogins {
             Flow::LegacySso,
             auth,
             expected_user_id,
+            started_in,
             state,
             listener,
             redirect_uri,
@@ -177,6 +190,7 @@ impl BrowserLogins {
         flow: Flow,
         auth: AuthFlow,
         expected_user_id: Option<String>,
+        started_in: u64,
         state: CsrfToken,
         listener: Option<TcpListener>,
         redirect_uri: Url,
@@ -195,6 +209,7 @@ impl BrowserLogins {
                 flow,
                 auth,
                 expected_user_id,
+                started_in,
                 state,
                 cancel: cancel.clone(),
             });
@@ -274,13 +289,14 @@ impl BrowserLogins {
             flow,
             auth,
             expected_user_id,
+            started_in,
             state,
             ..
         } = pending;
         let redeemed = redeem(flow, &auth, &state, url).await;
 
         let wanted = self.attempts().redeeming.remove(&attempt);
-        if !wanted || !self.host.accepts_logins() {
+        if !wanted || !self.host.accepts_logins(started_in) {
             if let Ok(unfinished) = redeemed {
                 unfinished.give_up().await;
             }
@@ -295,7 +311,7 @@ impl BrowserLogins {
             return None;
         }
         let result = match redeemed {
-            Ok(unfinished) => self.install(unfinished, expected_user_id).await,
+            Ok(unfinished) => self.install(unfinished, expected_user_id, started_in).await,
             Err(error) => Err(error),
         };
         self.report(attempt, result.clone());
@@ -306,9 +322,10 @@ impl BrowserLogins {
         &self,
         unfinished: UnfinishedLogin,
         expected_user_id: Option<String>,
+        started_in: u64,
     ) -> HubResult<()> {
         let login = unfinished.login.clone();
-        let installed = self.host.install(login, expected_user_id).await;
+        let installed = self.host.install(login, expected_user_id, started_in).await;
         match installed {
             Ok(()) => unfinished.taken_up(),
             Err(_) => unfinished.give_up().await,
@@ -322,7 +339,7 @@ impl BrowserLogins {
         let pending = self.take_pending(attempt)?;
         // Whatever replaced the session this login waited in reports for
         // itself.
-        if !self.host.accepts_logins() {
+        if !self.host.accepts_logins(pending.started_in) {
             pending.cancel.cancel();
             return None;
         }

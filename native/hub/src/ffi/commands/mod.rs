@@ -108,7 +108,7 @@ mod tests {
     #[tokio::test]
     async fn a_command_no_domain_answers_to_fails_with_a_typed_code() {
         let call = Call {
-            name: "login",
+            name: "no_such_command",
             args: "{}",
             payload: Vec::new(),
             manager: manager(),

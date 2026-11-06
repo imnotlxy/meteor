@@ -8,7 +8,7 @@ use std::fmt;
 
 /// The version the `ready` event announces. Raised on any change a client of
 /// the protocol would have to follow.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// The opaque id of a signed-in account on this device, the name of its
 /// directory under `accounts/`. It is not the Matrix user id: the same user

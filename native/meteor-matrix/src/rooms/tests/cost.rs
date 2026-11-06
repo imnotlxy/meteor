@@ -62,7 +62,7 @@ async fn a_message_costs_the_same_among_many_rooms() -> TestResult {
     let in_few = cost_of!(few.sync_room(ROOM, message()).await?);
     let in_many = cost_of!(many.sync_room(ROOM, message()).await?);
     assert_eq!(in_few, in_many);
-    assert_eq!(many.counts(ROOM)?.0, 2);
+    assert_eq!(many.counts(ROOM)?.0, 1);
     Ok(())
 }
 

@@ -1,0 +1,575 @@
+//! Keeps an account connected: runs the pair of sync connections and starts
+//! a new pair when one goes down, for as long as the account runs. Sync never
+//! stops by itself short of the session being over, however it fails: every
+//! wait here is short, or what the server asked for, and ends early when the
+//! user says to try now.
+
+use super::{
+    OnSessionOver, Session, members, room_list,
+    rooms_sync::{self, RoomSubscriptions, SubscriptionRequest},
+    server::ServerApi,
+    status::{Cause, Link, Report, SyncHealth},
+};
+use crate::accounts::Account;
+use crate::crypto::{
+    CryptoError, E2eeChanges, E2eeHost, E2eeSync, OutgoingHost, OutgoingRequests, SyncEnd,
+    earliest_of,
+};
+use crate::rooms::{LeftElsewhereChecks, backfill_previews, mark_rooms_left_elsewhere};
+use futures_util::future::BoxFuture;
+use matrix_sdk_crypto::types::requests::RoomMessageRequest;
+use meteor_dto::{ErrorCode, SyncState};
+use meteor_net::{NetError, SessionEvent, describe_error};
+use meteor_sync::{Backoff, Connection, Generation};
+use ruma::{
+    OwnedRoomId, RoomId,
+    api::client::{message::send_message_event, uiaa::AuthData},
+};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, SystemTime},
+};
+use tokio::sync::{Mutex as AsyncMutex, broadcast, mpsc, watch};
+
+const RESTART_BASE_DELAY: Duration = Duration::from_secs(1);
+const RESTART_MAX_DELAY: Duration = Duration::from_secs(10);
+const PROBE_BASE_DELAY: Duration = Duration::from_secs(1);
+const PROBE_MAX_DELAY: Duration = Duration::from_secs(10);
+/// How long the server gets to answer a look at it, which says nothing about
+/// sync: the next look comes right after.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How an account's sync is told what to do, and tells how it is doing.
+pub struct SyncControl {
+    health: Mutex<SyncHealth>,
+    retry_now: watch::Sender<u64>,
+    /// Moves on when the room list is up to date again.
+    caught_up: watch::Sender<u64>,
+    /// Moves on when that follows a failure.
+    recoveries: watch::Sender<u64>,
+    /// Moves on with every sign of life from the server.
+    reachable: watch::Sender<u64>,
+    states: watch::Sender<SyncState>,
+    /// Whether the connections are to run. Only `meteor-headless` ever has
+    /// them not.
+    wanted: watch::Sender<bool>,
+    /// Whether they do. A stop is over when this says so.
+    connected: watch::Sender<bool>,
+    /// Encryption had its first go at setting up, however that ended.
+    set_up_tried: watch::Sender<bool>,
+    /// Keeps the connections from looking at the server at the same time.
+    probing: AsyncMutex<()>,
+    subscriptions: mpsc::UnboundedSender<SubscriptionRequest>,
+    subscription_requests: Mutex<Option<mpsc::UnboundedReceiver<SubscriptionRequest>>>,
+}
+
+impl Default for SyncControl {
+    fn default() -> Self {
+        let (subscriptions, requests) = mpsc::unbounded_channel();
+        Self {
+            health: Mutex::default(),
+            retry_now: watch::Sender::new(0),
+            caught_up: watch::Sender::new(0),
+            recoveries: watch::Sender::new(0),
+            reachable: watch::Sender::new(0),
+            states: watch::Sender::new(SyncState::Updating),
+            wanted: watch::Sender::new(true),
+            connected: watch::Sender::new(false),
+            set_up_tried: watch::Sender::new(false),
+            probing: AsyncMutex::new(()),
+            subscriptions,
+            subscription_requests: Mutex::new(Some(requests)),
+        }
+    }
+}
+
+impl SyncControl {
+    /// Ends every wait of sync that is ours to end.
+    pub fn retry_now(&self) {
+        self.retry_now.send_modify(|requests| *requests += 1);
+    }
+
+    /// Keeps the connections of an account about to start from starting.
+    pub(super) fn hold_back(&self) {
+        self.wanted.send_replace(false);
+    }
+
+    /// Connects, for an account that isn't.
+    pub fn start_syncing(&self) {
+        self.wanted.send_replace(true);
+    }
+
+    /// Returns once nothing is connected any more. What the connections had
+    /// is stored, and the next start goes on from there.
+    pub async fn stop_syncing(&self) {
+        self.wanted.send_replace(false);
+        let mut connected = self.connected.subscribe();
+        // The sender is `self`.
+        let _ = connected.wait_for(|connected| !*connected).await;
+    }
+
+    /// Returns once this device's keys had their chance to reach the server,
+    /// which needs no sync: others can find the device from then on.
+    pub async fn encryption_set_up_tried(&self) {
+        let mut tried = self.set_up_tried.subscribe();
+        // The sender is `self`.
+        let _ = tried.wait_for(|tried| *tried).await;
+    }
+
+    /// Changes whenever sync is up to date again after failing, e.g. once the
+    /// network is back.
+    pub fn subscribe_to_recoveries(&self) -> watch::Receiver<u64> {
+        self.recoveries.subscribe()
+    }
+
+    /// Tells whether it is worth asking the server for what can wait.
+    pub fn subscribe_to_states(&self) -> watch::Receiver<SyncState> {
+        self.states.subscribe()
+    }
+
+    /// Gives the room the full subscription of an opened room.
+    pub fn open_room(&self, room_id: &RoomId) {
+        let _ = self
+            .subscriptions
+            .send(SubscriptionRequest::Open(room_id.to_owned()));
+    }
+
+    /// Keeps `rooms` subscribed, however many others are opened meanwhile.
+    pub fn set_pinned_rooms(&self, rooms: BTreeSet<OwnedRoomId>) {
+        let _ = self.subscriptions.send(SubscriptionRequest::Pin(rooms));
+    }
+
+    fn take_subscription_requests(&self) -> Option<mpsc::UnboundedReceiver<SubscriptionRequest>> {
+        self.subscription_requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    fn change_health(&self, account: &Account, change: impl FnOnce(&mut SyncHealth) -> Report) {
+        let report = {
+            let mut health = self.health.lock().unwrap_or_else(PoisonError::into_inner);
+            change(&mut health)
+        };
+        self.states.send_if_modified(|state| {
+            let changed = *state != report.status.state;
+            *state = report.status.state;
+            changed
+        });
+        if account.sync_state().as_ref() != Some(&report.status) {
+            account.publish_sync_state(report.status);
+        }
+        if report.caught_up {
+            self.caught_up.send_modify(|count| *count += 1);
+        }
+        if report.recovered {
+            self.recoveries.send_modify(|count| *count += 1);
+        }
+    }
+}
+
+/// What the tasks of a running account share.
+pub(super) struct Running {
+    pub(super) account: Arc<Account>,
+    pub(super) session: Arc<Session>,
+    pub(super) left_elsewhere: LeftElsewhereChecks,
+    on_session_over: OnSessionOver,
+}
+
+impl Running {
+    fn new(account: &Arc<Account>, session: Arc<Session>, on_session_over: OnSessionOver) -> Self {
+        let left_elsewhere = LeftElsewhereChecks::spawn(account.tasks(), {
+            let rooms = session.rooms.clone();
+            let server = ServerApi(session.net.clone());
+            move || {
+                let (rooms, server) = (rooms.clone(), server.clone());
+                async move { mark_rooms_left_elsewhere(&rooms, &server).await }
+            }
+        });
+        Self {
+            account: account.clone(),
+            session,
+            left_elsewhere,
+            on_session_over,
+        }
+    }
+
+    fn control(&self) -> &SyncControl {
+        &self.session.sync
+    }
+
+    pub(super) fn report(&self, change: impl FnOnce(&mut SyncHealth) -> Report) {
+        self.control().change_health(&self.account, change);
+    }
+
+    async fn wait_unless_told_otherwise(&self, wait: Duration) {
+        let mut retry_now = self.control().retry_now.subscribe();
+        until_told_otherwise(&mut retry_now, wait).await;
+    }
+
+    /// Waits out a failure as `backoff` says, showing that sync is not getting
+    /// through meanwhile. What the server demands can't be cut short; only
+    /// the end of the account does that, which drops this.
+    pub(super) async fn wait_out(&self, link: Link, connection: &Connection, backoff: Backoff) {
+        let now = SystemTime::now();
+        let earliest = earliest_of(backoff, now);
+        let wait = backoff.delay.max(earliest);
+        let keeps_failing = connection.keeps_failing();
+        self.report(|health| health.on_waiting(link, now + wait, keeps_failing));
+        let mut retry_now = self.control().retry_now.subscribe();
+        wait_past(&mut retry_now, earliest, wait).await;
+    }
+
+    /// Returns once the server answers again, telling meanwhile why it does
+    /// not. Only the answer ends this, or the end of the account.
+    pub(super) async fn until_reachable(&self, link: Link, connection: &Connection) {
+        let keeps_failing = connection.keeps_failing();
+        self.report(|health| health.on_offline(link, keeps_failing));
+        let mut attempt = 0;
+        loop {
+            let seen = *self.control().reachable.borrow();
+            let probing = self.control().probing.lock().await;
+            if *self.control().reachable.borrow() != seen {
+                return;
+            }
+            let answered = self.session.net.probe(PROBE_TIMEOUT).await;
+            let found = answered.as_ref().err().map(cause_of);
+            drop(probing);
+            let is_up = found.is_none();
+            self.report(|health| health.on_probed(found));
+            if is_up {
+                self.control().reachable.send_modify(|count| *count += 1);
+                return;
+            }
+            self.wait_unless_told_otherwise(exponential(
+                attempt,
+                PROBE_BASE_DELAY,
+                PROBE_MAX_DELAY,
+            ))
+            .await;
+            attempt += 1;
+        }
+    }
+
+    pub(super) fn resuming(&self, link: Link, connection: &Connection) {
+        let keeps_failing = connection.keeps_failing();
+        self.report(|health| health.on_resuming(link, keeps_failing));
+    }
+
+    pub(super) fn progressed(&self, link: Link, rooms_running: bool) {
+        self.report(|health| health.on_progress(link, rooms_running));
+    }
+}
+
+/// `earliest` is what the server demands, which nobody can cut short.
+async fn wait_past(retry_now: &mut watch::Receiver<u64>, earliest: Duration, wait: Duration) {
+    tokio::time::sleep(earliest).await;
+    until_told_otherwise(retry_now, wait.saturating_sub(earliest)).await;
+}
+
+/// Also ends at once for a request made since `retry_now` last looked.
+async fn until_told_otherwise(retry_now: &mut watch::Receiver<u64>, wait: Duration) {
+    tokio::select! {
+        () = tokio::time::sleep(wait) => {}
+        _ = retry_now.changed() => {}
+    }
+}
+
+fn cause_of(error: &NetError) -> Cause {
+    (error.code(), describe_error(error))
+}
+
+fn exponential(attempt: u32, base: Duration, longest: Duration) -> Duration {
+    base.saturating_mul(1u32.checked_shl(attempt).unwrap_or(u32::MAX))
+        .min(longest)
+}
+
+/// Starts everything of `account` as its tasks. Takes no time and needs no
+/// network: nothing here may hold up whoever is starting the account.
+pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_over: OnSessionOver) {
+    let tasks = account.tasks();
+    let running = Arc::new(Running::new(account, session, on_session_over));
+    running.report(|health| health.on_unsupported(false));
+    tasks.spawn(room_list::forward_room_list(
+        account.clone(),
+        running.session.rooms.clone(),
+    ));
+    tasks.spawn(watch_session(running.clone()));
+    tasks.spawn(follow_settings(running.clone()));
+    tasks.spawn(settle_previews(running.clone()));
+    tasks.spawn(run_crypto(running.clone()));
+    tasks.spawn(keep_connected(running));
+}
+
+/// Subscribed before the first request goes out, so that a token revoked
+/// while the app was closed can't be reported before anyone listens.
+async fn watch_session(running: Arc<Running>) {
+    let mut events = running.session.net.session_events();
+    loop {
+        match events.recv().await {
+            Ok(SessionEvent::Revoked) => {
+                (running.on_session_over)(running.account.id().clone());
+                return;
+            }
+            Ok(SessionEvent::TokensChanged) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(broadcast::error::RecvError::Closed) => return,
+        }
+    }
+}
+
+async fn follow_settings(running: Arc<Running>) {
+    let mut hidden = running
+        .account
+        .settings()
+        .subscribe_to_hide_unknown_events();
+    while hidden.changed().await.is_ok() {
+        let hide = *hidden.borrow_and_update();
+        if let Err(error) = running.session.rooms.set_hide_unknown_msgtypes(hide).await {
+            eprintln!("meteor: applying the unknown events setting failed: {error}");
+        }
+    }
+}
+
+/// Goes over the previews stored events can't settle whenever the room list
+/// has caught up: rooms that failed last time get their next chance then.
+async fn settle_previews(running: Arc<Running>) {
+    let server = ServerApi(running.session.net.clone());
+    let mut caught_up = running.control().caught_up.subscribe();
+    while caught_up.changed().await.is_ok() {
+        let rooms = &running.session.rooms;
+        match rooms.rooms_needing_backfill().await {
+            Ok(needing) => {
+                backfill_previews(rooms, &server, needing).await;
+            }
+            Err(error) => eprintln!("meteor: finding previews to settle failed: {error}"),
+        }
+    }
+}
+
+/// Room messages of verifications go through the send queue, which isn't
+/// there yet.
+struct NoRoomMessages;
+
+impl OutgoingHost for NoRoomMessages {
+    fn send_room_message<'a>(
+        &'a self,
+        _request: &'a RoomMessageRequest,
+    ) -> BoxFuture<'a, Result<send_message_event::v3::Response, CryptoError>> {
+        Box::pin(std::future::ready(Err(CryptoError::NoRoomMessages)))
+    }
+}
+
+/// Sends what the machine wants sent, starting with the keys of a new device.
+/// A failure of the setup is no reason to keep the rooms from syncing, and it
+/// gets its next chance when the server is back.
+async fn run_crypto(running: Arc<Running>) {
+    let session = &running.session;
+    let outgoing = OutgoingRequests::new(
+        session.crypto.clone(),
+        session.net.clone(),
+        Arc::new(NoRoomMessages),
+    );
+    let auth = running.account.take_login_auth();
+    let setting_up = async {
+        let mut recoveries = running.control().subscribe_to_recoveries();
+        loop {
+            let set_up = set_up_crypto(session, &outgoing, auth.clone()).await;
+            running.control().set_up_tried.send_replace(true);
+            let Err(error) = set_up else {
+                return;
+            };
+            eprintln!("meteor: setting up encryption failed: {error}");
+            if recoveries.changed().await.is_err() {
+                return;
+            }
+        }
+    };
+    tokio::join!(outgoing.run(), setting_up);
+}
+
+async fn set_up_crypto(
+    session: &Session,
+    outgoing: &OutgoingRequests,
+    auth: Option<AuthData>,
+) -> Result<(), CryptoError> {
+    session.crypto.upload_device_keys(&session.net).await?;
+    session
+        .crypto
+        .bootstrap_cross_signing_if_needed(&session.net, outgoing, auth)
+        .await?;
+    session.crypto.update_own_verification().await;
+    Ok(())
+}
+
+/// A restored session skipped the check of a login, so a server that dropped
+/// sliding sync is told here instead of sync silently never working. One that
+/// can't be reached goes on, for the connections to deal with.
+async fn wait_until_sliding_sync_supported(running: &Running) {
+    let net = &running.session.net;
+    let mut retry_now = running.control().retry_now.subscribe();
+    while matches!(net.supports_sliding_sync().await, Ok(false)) {
+        running.report(|health| health.on_unsupported(true));
+        let _ = retry_now.changed().await;
+        net.forget_supported_versions().await;
+    }
+    running.report(|health| health.on_unsupported(false));
+}
+
+/// Why a pair of connections went down.
+pub(super) enum PairEnd {
+    SessionOver,
+    /// Nothing is lost: the next pair goes on from what is stored.
+    Failed(String),
+}
+
+impl From<SyncEnd> for PairEnd {
+    fn from(end: SyncEnd) -> Self {
+        match end {
+            SyncEnd::SessionInvalid => Self::SessionOver,
+            SyncEnd::Failed(error) => Self::Failed(error.to_string()),
+        }
+    }
+}
+
+struct E2eeLink<'a>(&'a Running);
+
+impl E2eeHost for E2eeLink<'_> {
+    async fn wait(&self, connection: &Connection, backoff: Backoff) {
+        self.0.wait_out(Link::E2ee, connection, backoff).await;
+    }
+
+    async fn until_reachable(&self, connection: &Connection) {
+        self.0.until_reachable(Link::E2ee, connection).await;
+    }
+
+    fn resuming(&self, connection: &Connection) {
+        self.0.resuming(Link::E2ee, connection);
+    }
+
+    fn deliver(&self, _changes: E2eeChanges) {
+        self.0.progressed(Link::E2ee, false);
+    }
+}
+
+async fn run_e2ee(running: &Running, generation: Generation) -> PairEnd {
+    let session = &running.session;
+    let sync = E2eeSync::resume(
+        session.crypto.clone(),
+        session.net.clone(),
+        (*session.store).clone(),
+        generation,
+    )
+    .await;
+    match sync {
+        Ok(sync) => sync.run(&E2eeLink(running)).await.into(),
+        Err(error) => PairEnd::Failed(error.to_string()),
+    }
+}
+
+/// Says that the connections are down, however they went: the end of the
+/// account drops them like everything else.
+struct Connected<'a>(&'a SyncControl);
+
+impl<'a> Connected<'a> {
+    fn new(control: &'a SyncControl) -> Self {
+        control.connected.send_replace(true);
+        Self(control)
+    }
+}
+
+impl Drop for Connected<'_> {
+    fn drop(&mut self) {
+        self.0.connected.send_replace(false);
+    }
+}
+
+/// Dropping a pair half way is safe at any point, as with a crash: each round
+/// is committed whole, and what is not goes out again.
+async fn keep_connected(running: Arc<Running>) {
+    let Some(requests) = running.control().take_subscription_requests() else {
+        return;
+    };
+    let mut subscriptions = RoomSubscriptions::new(requests);
+    let mut wanted = running.control().wanted.subscribe();
+    // The senders below are in `running`.
+    while wanted.wait_for(|wanted| *wanted).await.is_ok() {
+        let connected = Connected::new(running.control());
+        let pair = ConnectionPair {
+            running: &running,
+            subscriptions: &mut subscriptions,
+        };
+        let keeping = keep_pairs_running(&running, pair);
+        tokio::select! {
+            biased;
+            _ = wanted.wait_for(|wanted| !*wanted) => {}
+            () = keeping => return,
+        }
+        drop(connected);
+        running.report(SyncHealth::on_stopped);
+    }
+}
+
+/// A pair of connections, as what [`keep_pairs_running`] restarts.
+trait Pair {
+    fn run(&mut self, generation: Generation) -> impl Future<Output = PairEnd> + Send;
+}
+
+struct ConnectionPair<'a> {
+    running: &'a Arc<Running>,
+    subscriptions: &'a mut RoomSubscriptions,
+}
+
+impl Pair for ConnectionPair<'_> {
+    async fn run(&mut self, generation: Generation) -> PairEnd {
+        tokio::select! {
+            end = rooms_sync::run(self.running, generation, self.subscriptions) => end,
+            end = run_e2ee(self.running, generation) => end,
+        }
+    }
+}
+
+/// The two connections go down together: each new pair starts from what is
+/// stored under a new generation, so nothing of an old one can come back in
+/// between. Returns only when the session is over.
+async fn keep_pairs_running(running: &Arc<Running>, mut pair: impl Pair) {
+    wait_until_sliding_sync_supported(running).await;
+    let mut generation = Generation::default();
+    let mut restarts = 0;
+    loop {
+        generation = generation.next();
+        let caught_up = running.control().caught_up.subscribe();
+        let reason = match pair.run(generation).await {
+            PairEnd::SessionOver => {
+                (running.on_session_over)(running.account.id().clone());
+                return;
+            }
+            PairEnd::Failed(reason) => reason,
+        };
+        eprintln!("meteor: sync stopped and restarts: {reason}");
+        if caught_up.has_changed().unwrap_or(false) {
+            restarts = 0;
+        }
+        let delay = exponential(restarts, RESTART_BASE_DELAY, RESTART_MAX_DELAY);
+        restarts = restarts.saturating_add(1);
+        let at = SystemTime::now() + delay;
+        running.report(|health| health.on_restart_due(at, (ErrorCode::Unknown, reason)));
+        running.wait_unless_told_otherwise(delay).await;
+    }
+}
+
+/// What the rooms connection needs done outside of its loop.
+pub(super) fn reload_members_of(running: &Arc<Running>, rooms: Vec<OwnedRoomId>) {
+    for room_id in rooms {
+        let running = running.clone();
+        running.account.tasks().clone().spawn(async move {
+            if let Err(error) = members::reload_members(&running.session, &room_id).await {
+                eprintln!("meteor: fetching the members of {room_id} failed: {error}");
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+#[path = "supervision_tests.rs"]
+mod tests;

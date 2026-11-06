@@ -160,6 +160,8 @@ These are served by the process itself rather than by the app's dispatcher, beca
 | `timeline_snapshot` | `timelineKey`: a room ID or thread timeline key, plus the command's `accountId` | `null` if no snapshot is published, otherwise `{"revision":n,"readMarkerIndex":n or null,"items":[...]}`. Each item is a `ChatMessageData` object, oldest first. This is what the app reads through `meteor_account_timeline_snapshot`. |
 | `fetch_notification` | `dataDir`, `roomId`, `eventId`, optional `accountId` argument | A `PushNotificationData` object, or `null` if it could not be resolved. Same as `meteor_fetch_notification`. |
 | `notification_action` | `dataDir`, `roomId`, optional `accountId`, `readUpTo` and `reply` arguments | `{"replySent":bool}`. Same as `meteor_notification_action`. |
+| `start_sync` | none, plus the command's `accountId` | `null`, see [Sync](#sync). |
+| `stop_sync` | none, plus the command's `accountId` | `null`, once nothing of the account is connected any more. See [Sync](#sync). |
 | `access_token` | none, plus the command's `accountId` | `{"accessToken":"..."}`, the account's current token, for a test proxy to tell clients apart. It exists only in this protocol, and the process never writes it to a log. |
 
 `fetch_notification` and `notification_action` need no `configure_storage`, like the C entry points they stand for, which run in notification extensions. Running them in a separate process on the data directory of a live client is how a tool exercises that case. They block for as long as the entry points do, and other commands keep running meanwhile. In these two commands `accountId` is an argument inside `args`, as in the C entry points, and may be absent.
@@ -168,8 +170,21 @@ These are served by the process itself rather than by the app's dispatcher, beca
 
 | Command | Difference |
 |---|---|
-| `login` | Takes an optional `deviceId`, the device to sign in as. The app never sends it. |
+| `login` | Takes an optional `deviceId`, the device to sign in as. The app never sends it. Starts no sync, and answers once the device's keys had their chance to reach the server, see [Sync](#sync). |
 | `send_message` | Answers once the homeserver has accepted the message, with `{"eventId":"$..."}`, or with an error if sending failed. The app's command answers when the message is queued, and has no result. |
+
+### Sync
+
+The app connects an account as soon as it can. Here an account connects only on `start_sync`, so that a test can have a device exist on the server that hears nothing yet: keys others send it stay on the server until it asks for them.
+
+- `login` signs in and uploads the device's keys, which needs no sync. Others can find the device once `login` has answered, unless the upload failed, which only logs to stderr and gets its next chance after sync has recovered. An account brought back by `configure_storage` does not connect by itself either.
+- `start_sync` answers at once, and `sync_state` tells how it goes. It does nothing on an account that is connected.
+- `stop_sync` answers once the connections are down, and does nothing on an account that is not connected. Nothing is lost: the next `start_sync` goes on from what was stored. `sync_state` goes back to `updating`, so that the next `idle` means the account has caught up again.
+- Commands work on what is stored meanwhile, and those that go to the server go there all the same.
+
+#### Version 2
+
+A client written for both versions reads `protocolVersion` in `ready`. In version 2, `login` and `configure_storage` also start sync, and `start_sync` and `stop_sync` answer `notPorted`, so that such a client skips `start_sync`, and can't have a device that hears nothing yet. Nothing else changed between the two.
 
 ### Messages in `timeline_snapshot`
 
@@ -196,10 +211,10 @@ meteor-headless
 The process takes no required arguments and creates no files until told where to. As soon as it reads commands, it writes one line:
 
 ```json
-{"event":"ready","accountId":null,"data":{"protocolVersion":2}}
+{"event":"ready","accountId":null,"data":{"protocolVersion":3}}
 ```
 
-A client waits for `ready`, checks `protocolVersion`, and stops if it differs from the version it was written for. Commands written earlier are not lost, but a client has no reason to send them.
+A client waits for `ready`, checks `protocolVersion`, and stops if it differs from the versions it was written for. Commands written earlier are not lost, but a client has no reason to send them.
 
 Then, as in the app, the first command is `configure_storage` with a `dataDir`. It restores the signed-in accounts found there and answers once that is done; `session_restored` tells how it ended. Every other command that touches an account comes after it. A fresh data directory is a client with no accounts: `session_restored` carries `false`, and `login` signs one in.
 
@@ -257,18 +272,20 @@ The test suite in `tests/protocol.rs` runs against any build; its header says ho
 ## Example
 
 ```text
-←  {"event":"ready","accountId":null,"data":{"protocolVersion":2}}
+←  {"event":"ready","accountId":null,"data":{"protocolVersion":3}}
 →  {"id":1,"cmd":"configure_storage","args":{"dataDir":"/tmp/client-a"}}
 ←  {"id":1,"ok":null}
 ←  {"event":"session_restored","accountId":null,"data":false}
 →  {"id":2,"cmd":"login","args":{"homeserverUrl":"http://localhost:8008","username":"alice","password":"secret"}}
 ←  {"event":"login_completed","accountId":null,"data":{"attempt":null,"success":true,"error":null,"errorCode":null}}
 ←  {"id":2,"ok":null}
+→  {"id":3,"cmd":"start_sync"}
+←  {"id":3,"ok":null}
 ←  {"event":"sync_state","accountId":"k3j9","data":{...}}
-→  {"id":3,"cmd":"list_accounts"}
-←  {"id":3,"ok":{"accounts":[{"id":"k3j9","userId":"@alice:localhost",...}]}}
-→  {"id":4,"cmd":"shutdown"}
-←  {"id":4,"ok":null}
+→  {"id":4,"cmd":"list_accounts"}
+←  {"id":4,"ok":{"accounts":[{"id":"k3j9","userId":"@alice:localhost",...}]}}
+→  {"id":5,"cmd":"shutdown"}
+←  {"id":5,"ok":null}
 ```
 
 ## Testing
@@ -289,7 +306,7 @@ METEOR_HEADLESS_USERS=name:password,name:password \
 cargo nextest run -p headless --test protocol --run-ignored only -E 'test(integration::)'
 ```
 
-`METEOR_HEADLESS_BIN` points the suite at another build. A build from before the migration has neither the stubs nor account locks, so that its run says what it left out, as skipped tests:
+`METEOR_HEADLESS_BIN` points the suite at another build. A build from before the migration has neither the stubs nor account locks, so that its run says what it left out, as skipped tests. It also speaks version 2, which the suite only accepts for such a build: it signs in without `start_sync` there, because `login` already syncs, and leaves out the tests that need a device without sync:
 
 ```sh
 METEOR_HEADLESS_BIN=/path/to/meteor-headless \

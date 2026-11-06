@@ -1,10 +1,7 @@
 //! What changes in a room mean for the users and keys of the machine.
 
 use super::driver::{CryptoDriver, CryptoError};
-use ruma::{
-    OwnedUserId, RoomId, UserId,
-    events::room::member::{MembershipChange, OriginalSyncRoomMemberEvent},
-};
+use ruma::{OwnedUserId, RoomId, UserId, events::room::member::MembershipState};
 use std::collections::BTreeSet;
 
 /// What a sync says about the members of a room, for the machine to follow
@@ -32,23 +29,19 @@ impl RoomMembersChange<'_> {
     }
 }
 
-/// Whether the room key in use must not reach further messages because of
-/// `event`: someone else lost access to the room. Otherwise a user who joins
-/// and leaves between two messages could read the second one with the key of
-/// the first, which sending alone can't notice.
-pub fn leaving_needs_a_new_room_key(
-    event: &OriginalSyncRoomMemberEvent,
-    own_user_id: &UserId,
-) -> bool {
-    let stays = matches!(
-        event.membership_change(),
-        MembershipChange::Joined
-            | MembershipChange::Invited
-            | MembershipChange::KnockAccepted
-            | MembershipChange::InvitationAccepted
-            | MembershipChange::ProfileChanged { .. }
-    );
-    !stays && event.sender != own_user_id
+fn receives_room_keys(membership: &MembershipState) -> bool {
+    matches!(membership, MembershipState::Join | MembershipState::Invite)
+}
+
+/// Whether a member going from `before` to `now` ends the room key in use:
+/// who gets it changed, so a user who joins and leaves between two messages
+/// can't read the second one with the key of the first, which sending alone
+/// can't notice. The stored `before` decides rather than the event's
+/// `prev_content`, which required state often comes without. A member not
+/// stored yet came and went unseen, and with MSC4268 a key can reach those
+/// without us knowing. A new display name or avatar changes nothing here.
+pub fn changes_key_recipients(before: Option<&MembershipState>, now: &MembershipState) -> bool {
+    before.is_none_or(|before| receives_room_keys(before) != receives_room_keys(now))
 }
 
 impl CryptoDriver {
@@ -67,15 +60,9 @@ impl CryptoDriver {
         Ok(())
     }
 
-    /// Takes in a member event of a room the sync has brought.
-    pub async fn on_member_event(
-        &self,
-        room_id: &RoomId,
-        event: &OriginalSyncRoomMemberEvent,
-    ) -> Result<(), CryptoError> {
-        if leaving_needs_a_new_room_key(event, self.machine().user_id()) {
-            self.guard().await?.discard_room_key(room_id).await?;
-        }
+    /// The next message to `room_id` goes out under a new key.
+    pub async fn discard_room_key(&self, room_id: &RoomId) -> Result<(), CryptoError> {
+        self.guard().await?.discard_room_key(room_id).await?;
         Ok(())
     }
 }

@@ -8,9 +8,9 @@
 use futures_util::future::BoxFuture;
 use meteor_dto::{
     AccountId, ErrorCode, KnockRequestsData, LoginResponse, OwnMembershipData, PinnedMessagesData,
-    RoomIdentityWarningsData, RoomKeyDownloadData, RoomSummaryData, SearchIndexCoverageData,
-    SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData,
-    UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
+    RoomIdentityWarningsData, RoomKeyDownloadData, SearchIndexCoverageData, SpaceRoomData,
+    SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData, UserIdentitiesChangedData,
+    UserPresenceData, VerificationStatusResponse,
 };
 use serde::Serialize;
 
@@ -24,6 +24,37 @@ pub trait EventSink: Send + Sync {
     /// slows the loop down instead of growing a queue.
     fn room_for_events(&self) -> BoxFuture<'static, ()> {
         Box::pin(std::future::ready(()))
+    }
+}
+
+/// A payload that is JSON already, which is how the room list keeps its rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EncodedJson(String);
+
+impl EncodedJson {
+    pub fn new(json: String) -> Self {
+        Self(json)
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+/// What goes out as an event's JSON.
+trait Payload {
+    fn to_json(&self) -> serde_json::Result<String>;
+}
+
+impl<T: Serialize> Payload for T {
+    fn to_json(&self) -> serde_json::Result<String> {
+        serde_json::to_string(self)
+    }
+}
+
+impl Payload for EncodedJson {
+    fn to_json(&self) -> serde_json::Result<String> {
+        Ok(self.0.clone())
     }
 }
 
@@ -46,7 +77,7 @@ macro_rules! events {
             /// The JSON of the payload.
             pub fn to_json(&self) -> serde_json::Result<String> {
                 match self {
-                    $(Self::$variant(payload) => serde_json::to_string(payload),)*
+                    $(Self::$variant(payload) => Payload::to_json(payload),)*
                 }
             }
         }
@@ -58,8 +89,8 @@ events! {
     AccountEvent {
         SyncState(SyncStatusData) = "sync_state",
         SearchIndexCoverage(SearchIndexCoverage) = "search_index_coverage",
-        RoomList(Vec<RoomSummaryData>) = "room_list",
-        RoomSummary(Box<RoomSummaryData>) = "room_summary",
+        RoomList(EncodedJson) = "room_list",
+        RoomSummary(EncodedJson) = "room_summary",
         /// Sync changed the state of the room with this ID; its details are
         /// worth reloading.
         RoomDetailsChanged(String) = "room_details_changed",

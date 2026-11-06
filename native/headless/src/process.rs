@@ -235,6 +235,21 @@ async fn run(command: Command) -> String {
             id,
             off_the_runtime(move || notification_action(&args)).await,
         ),
+        "start_sync" => {
+            lines::value_response(id, headless::start_sync(account).map(|()| Value::Null))
+        }
+        "stop_sync" => {
+            let stopped = headless::stop_sync(account).await;
+            lines::value_response(id, stopped.map(|()| Value::Null))
+        }
+        "login" => {
+            let result = headless::command(account, cmd, args.to_string(), payload).await;
+            let result = match result {
+                Ok(output) => headless::device_published().await.map(|()| output),
+                failed => failed,
+            };
+            lines::response(Some(id), result)
+        }
         _ => {
             let result = headless::command(account, cmd, args.to_string(), payload).await;
             lines::response(Some(id), result)

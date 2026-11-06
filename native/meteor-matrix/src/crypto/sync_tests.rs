@@ -1,12 +1,12 @@
 use super::{
     E2eeChanges, E2eeHost, Round, SyncEnd,
-    sync::{sync_failure, wait_of},
+    sync::{earliest_of, sync_failure},
     test_server::{ALICE, BOB, SyncSeen, TestDevice, TestServer},
 };
 use matrix_sdk_base::deserialized_responses::ProcessedToDeviceEvent;
 use meteor_net::{NetError, testing::Route};
 use meteor_store::SyncConnection;
-use meteor_sync::{Backoff, EarliestRetry, Recovery, SyncFailure};
+use meteor_sync::{Backoff, Connection, EarliestRetry, Recovery, SyncFailure};
 use ruma::{owned_room_id, room_id, user_id};
 use serde_json::json;
 use std::{
@@ -238,6 +238,10 @@ async fn used_one_time_keys_are_replaced() {
     assert!(server.state().key_conflicts.is_empty());
 }
 
+fn wait_of(backoff: Backoff, now: SystemTime) -> Duration {
+    backoff.delay.max(earliest_of(backoff, now))
+}
+
 #[derive(Default)]
 struct CountingHost {
     delivered: AtomicUsize,
@@ -245,7 +249,11 @@ struct CountingHost {
 }
 
 impl E2eeHost for CountingHost {
-    async fn until_reachable(&self) {
+    async fn wait(&self, _connection: &Connection, backoff: Backoff) {
+        tokio::time::sleep(wait_of(backoff, SystemTime::now())).await;
+    }
+
+    async fn until_reachable(&self, _connection: &Connection) {
         self.outages.fetch_add(1, Ordering::Relaxed);
     }
 
