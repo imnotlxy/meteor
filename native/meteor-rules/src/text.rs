@@ -1,7 +1,7 @@
 //! Small helpers for text coming from users and servers.
 
 /// `text` without surrounding whitespace, or `None` when nothing is left.
-pub(in crate::client) fn trimmed_non_empty(text: Option<impl AsRef<str>>) -> Option<String> {
+pub fn trimmed_non_empty(text: Option<impl AsRef<str>>) -> Option<String> {
     let text = text?;
     let trimmed = text.as_ref().trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())

@@ -2414,7 +2414,10 @@ dependencies = [
 name = "meteor-rules"
 version = "0.1.0"
 dependencies = [
+ "meteor-dto",
  "ruma",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2447,8 +2450,11 @@ dependencies = [
 name = "meteor-timeline"
 version = "0.1.0"
 dependencies = [
+ "meteor-dto",
  "meteor-rules",
+ "parking_lot 0.13.0",
  "ruma",
+ "serde_json",
 ]
 
 [[package]]

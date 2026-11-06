@@ -2,7 +2,7 @@
 //! parse: whether an image is animated (MSC4230) and whether a video stands
 //! in for a GIF, as bridges mark the clips they convert from GIFs.
 
-use matrix_sdk::ruma::{events::AnySyncTimelineEvent, serde::Raw};
+use ruma::{events::AnySyncTimelineEvent, serde::Raw};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -16,11 +16,11 @@ const IS_ANIMATED_FIELDS: [&str; 2] = ["is_animated", "org.matrix.msc4230.is_ani
 const LOOPING_VIDEO_FIELDS: [&str; 3] = ["fi.mau.gif", "fi.mau.loop", "fi.mau.autoplay"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::client) struct MediaAnimationHints {
+pub struct MediaAnimationHints {
     /// `None` when the sender did not say, which leaves it to the mimetype.
-    pub(in crate::client) is_animated: Option<bool>,
+    pub is_animated: Option<bool>,
     /// Whether the video is meant to loop silently like a GIF.
-    pub(in crate::client) loops: bool,
+    pub loops: bool,
 }
 
 #[derive(Deserialize)]
@@ -59,7 +59,7 @@ fn hints_from_raw_event(raw: &Raw<AnySyncTimelineEvent>) -> Option<MediaAnimatio
 /// Read from the latest edit first, which the timeline shows in place of the
 /// original, then from the original. Local echoes have no JSON and so no
 /// hints.
-pub(in crate::client) fn media_animation_hints<'a>(
+pub fn media_animation_hints<'a>(
     events_newest_first: impl IntoIterator<Item = &'a Raw<AnySyncTimelineEvent>>,
 ) -> MediaAnimationHints {
     events_newest_first
@@ -71,7 +71,7 @@ pub(in crate::client) fn media_animation_hints<'a>(
 #[cfg(test)]
 mod tests {
     use super::{MediaAnimationHints, media_animation_hints};
-    use matrix_sdk::ruma::{events::AnySyncTimelineEvent, serde::Raw};
+    use ruma::{events::AnySyncTimelineEvent, serde::Raw};
 
     fn raw_event(content: serde_json::Value) -> Raw<AnySyncTimelineEvent> {
         Raw::new(&serde_json::json!({

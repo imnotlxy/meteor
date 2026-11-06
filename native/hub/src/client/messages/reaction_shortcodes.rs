@@ -47,26 +47,6 @@ static SHORTCODES_GENERATION: SessionLocal<RwLock<u64>> = SessionLocal::new(|| R
 static SENT_SHORTCODES_BY_KEY: SessionLocal<RwLock<HashMap<String, String>>> =
     SessionLocal::new(|| RwLock::new(HashMap::new()));
 
-pub(in crate::client) fn is_image_reaction_key(key: &str) -> bool {
-    key.starts_with("mxc://")
-}
-
-/// The shortcode as sent on the wire, wrapped in colons like other clients do.
-pub(in crate::client) fn wire_shortcode(shortcode: &str) -> Option<String> {
-    let name = shortcode.trim().trim_matches(':').trim();
-    (!name.is_empty()).then(|| format!(":{name}:"))
-}
-
-pub(in crate::client) fn shortcode_from_reaction_json(event: &serde_json::Value) -> Option<String> {
-    event
-        .get("content")?
-        .get(SHORTCODE_FIELD)?
-        .as_str()
-        .map(str::trim)
-        .filter(|shortcode| !shortcode.is_empty())
-        .map(str::to_owned)
-}
-
 pub(in crate::client) fn remember_sent_shortcode(key: &str, shortcode: &str) {
     if let Ok(mut shortcodes) = SENT_SHORTCODES_BY_KEY.current().write() {
         shortcodes.insert(key.to_owned(), shortcode.to_owned());
@@ -264,42 +244,6 @@ mod tests {
         if let Ok(mut by_event_id) = SHORTCODES_BY_REACTION_EVENT_ID.current().write() {
             by_event_id.insert(event_id.clone(), shortcode.map(str::to_owned));
         }
-    }
-
-    #[test]
-    fn extracts_shortcode_next_to_relation() {
-        let event = json!({
-            "type": "m.reaction",
-            "content": {
-                "m.relates_to": {
-                    "rel_type": "m.annotation",
-                    "event_id": "$target",
-                    "key": "mxc://localhost/party",
-                },
-                SHORTCODE_FIELD: " :party: ",
-            },
-        });
-        assert_eq!(
-            shortcode_from_reaction_json(&event).as_deref(),
-            Some(":party:")
-        );
-    }
-
-    #[test]
-    fn ignores_missing_or_blank_shortcode() {
-        let missing = json!({ "content": { "m.relates_to": { "key": "mxc://a/b" } } });
-        let blank = json!({ "content": { SHORTCODE_FIELD: "  " } });
-        let wrong_type = json!({ "content": { SHORTCODE_FIELD: 3 } });
-        assert_eq!(shortcode_from_reaction_json(&missing), None);
-        assert_eq!(shortcode_from_reaction_json(&blank), None);
-        assert_eq!(shortcode_from_reaction_json(&wrong_type), None);
-    }
-
-    #[test]
-    fn wraps_shortcode_in_colons_once() {
-        assert_eq!(wire_shortcode("party").as_deref(), Some(":party:"));
-        assert_eq!(wire_shortcode(":party:").as_deref(), Some(":party:"));
-        assert_eq!(wire_shortcode(" :: "), None);
     }
 
     #[test]

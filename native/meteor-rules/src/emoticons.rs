@@ -3,13 +3,13 @@
 //! The plain `body` of such a message only has the `:shortcode:`, so the
 //! preview is rebuilt from the formatted body as runs of text and emoticons.
 
-use crate::client::messages::spoilers::spoiler_fallback;
-use crate::dto::PreviewTextSpanData;
-use matrix_sdk::ruma::html::{ElementData, Html, NodeData, NodeRef};
+use crate::spoilers::spoiler_fallback;
+use meteor_dto::PreviewTextSpanData;
+use ruma::html::{ElementData, Html, NodeData, NodeRef};
 
 /// The runs of `html` with custom emoticons as images and every other markup
 /// flattened to single-line text, or `None` when it has no emoticons.
-pub(in crate::client) fn emoticon_spans(html: &str) -> Option<Vec<PreviewTextSpanData>> {
+pub fn emoticon_spans(html: &str) -> Option<Vec<PreviewTextSpanData>> {
     if !html.contains("<img") {
         return None;
     }
@@ -21,7 +21,7 @@ pub(in crate::client) fn emoticon_spans(html: &str) -> Option<Vec<PreviewTextSpa
 }
 
 /// The plain text the runs spell out, emoticons written as their shortcode.
-pub(in crate::client) fn spans_plain_text(spans: &[PreviewTextSpanData]) -> String {
+pub fn spans_plain_text(spans: &[PreviewTextSpanData]) -> String {
     spans
         .iter()
         .map(|span| match span {
@@ -178,7 +178,7 @@ fn is_shortcode(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{emoticon_spans, spans_plain_text};
-    use crate::dto::PreviewTextSpanData;
+    use meteor_dto::PreviewTextSpanData;
 
     fn text(text: &str) -> PreviewTextSpanData {
         PreviewTextSpanData::Text {

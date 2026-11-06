@@ -1,27 +1,26 @@
 //! Structured descriptions of membership, profile and room state events.
 //!
-//! The timeline (SDK items), the room list (raw cached events) and push
-//! notifications all describe these events through this module so they agree;
-//! Dart words the resulting `RoomEventData` in the current locale.
+//! The timeline, the room list and push notifications all describe these
+//! events through this module so they agree; Dart words the resulting
+//! `RoomEventData` in the current locale.
 
-use crate::dto::{RoomEventData, RoomEventKind};
-use matrix_sdk::ruma::{
-    UserId,
+use meteor_dto::{RoomEventData, RoomEventKind};
+use ruma::{
+    OwnedEventId, UserId,
     events::{
-        AnySyncStateEvent, RedactContent, RedactedStateEventContent, StateEventContentChange,
-        StateUnsigned, StaticStateEventContent, SyncStateEvent,
-        room::member::{MembershipChange as RumaMembershipChange, OriginalSyncRoomMemberEvent},
+        AnySyncStateEvent, SyncStateEvent,
+        room::{
+            member::{MembershipChange, OriginalSyncRoomMemberEvent},
+            pinned_events::{OriginalSyncRoomPinnedEventsEvent, RoomPinnedEventsEventContent},
+        },
     },
 };
-use matrix_sdk_ui::timeline::{
-    AnyOtherStateEventContentChange, MemberProfileChange, MembershipChange, RoomMembershipChange,
-    RoomPinnedEventsChange,
-};
+use std::collections::HashSet;
 
 /// A room event whose sender is not resolved yet: the room list scans raw
 /// events and only looks up the display name of the one it ends up showing.
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::client) struct RoomEventDraft {
+pub struct RoomEventDraft {
     kind: RoomEventKind,
     target: Option<RoomEventTarget>,
     value: Option<String>,
@@ -49,7 +48,7 @@ impl RoomEventDraft {
         self
     }
 
-    pub(in crate::client) fn into_data(
+    pub fn into_data(
         self,
         sender_id: &str,
         sender_name: String,
@@ -71,8 +70,8 @@ impl RoomEventDraft {
     }
 }
 
-pub(in crate::client) fn membership_event(change: &RoomMembershipChange) -> Option<RoomEventDraft> {
-    let kind = match change.change()? {
+pub fn member_event(member: &OriginalSyncRoomMemberEvent) -> Option<RoomEventDraft> {
+    let kind = match member.membership_change() {
         MembershipChange::Joined => RoomEventKind::MemberJoined,
         MembershipChange::Left => RoomEventKind::MemberLeft,
         MembershipChange::Invited => RoomEventKind::MemberInvited,
@@ -87,48 +86,7 @@ pub(in crate::client) fn membership_event(change: &RoomMembershipChange) -> Opti
         MembershipChange::KnockAccepted => RoomEventKind::KnockAccepted,
         MembershipChange::KnockRetracted => RoomEventKind::KnockRetracted,
         MembershipChange::KnockDenied => RoomEventKind::KnockDenied,
-        MembershipChange::None | MembershipChange::Error | MembershipChange::NotImplemented => {
-            return None;
-        }
-    };
-    Some(member_target_event(
-        kind,
-        change.user_id(),
-        change.display_name(),
-    ))
-}
-
-pub(in crate::client) fn profile_event(change: &MemberProfileChange) -> Option<RoomEventDraft> {
-    profile_change_event(
-        change
-            .displayname_change()
-            .map(|name| (name.old.as_deref(), name.new.as_deref())),
-        change
-            .avatar_url_change()
-            .map(|avatar| avatar.new.is_none()),
-    )
-}
-
-/// Mirrors `membership_event` and `profile_event` for a raw member event.
-pub(in crate::client) fn member_event(
-    member: &OriginalSyncRoomMemberEvent,
-) -> Option<RoomEventDraft> {
-    let kind = match member.membership_change() {
-        RumaMembershipChange::Joined => RoomEventKind::MemberJoined,
-        RumaMembershipChange::Left => RoomEventKind::MemberLeft,
-        RumaMembershipChange::Invited => RoomEventKind::MemberInvited,
-        RumaMembershipChange::InvitationAccepted => RoomEventKind::InvitationAccepted,
-        RumaMembershipChange::InvitationRejected => RoomEventKind::InvitationRejected,
-        RumaMembershipChange::InvitationRevoked => RoomEventKind::InvitationRevoked,
-        RumaMembershipChange::Kicked => RoomEventKind::MemberKicked,
-        RumaMembershipChange::Banned => RoomEventKind::MemberBanned,
-        RumaMembershipChange::Unbanned => RoomEventKind::MemberUnbanned,
-        RumaMembershipChange::KickedAndBanned => RoomEventKind::MemberKickedAndBanned,
-        RumaMembershipChange::Knocked => RoomEventKind::KnockRequested,
-        RumaMembershipChange::KnockAccepted => RoomEventKind::KnockAccepted,
-        RumaMembershipChange::KnockRetracted => RoomEventKind::KnockRetracted,
-        RumaMembershipChange::KnockDenied => RoomEventKind::KnockDenied,
-        RumaMembershipChange::ProfileChanged {
+        MembershipChange::ProfileChanged {
             displayname_change,
             avatar_url_change,
         } => {
@@ -189,50 +147,77 @@ fn profile_change_event(
 
 /// Room state events without a description stay hidden, as most of them
 /// (power levels, join rules, history visibility, ...) mean little to readers.
-pub(in crate::client) fn other_state_event(
-    state: &AnyOtherStateEventContentChange,
-) -> Option<RoomEventDraft> {
-    let draft = match state {
-        AnyOtherStateEventContentChange::RoomCreate(_) => {
-            RoomEventDraft::new(RoomEventKind::RoomCreated)
+/// Of redacted state only the creation of the room still says something.
+pub fn sync_state_event(event: &AnySyncStateEvent) -> Option<RoomEventDraft> {
+    let draft = match event {
+        AnySyncStateEvent::RoomMember(SyncStateEvent::Original(member)) => {
+            return member_event(member);
         }
-        AnyOtherStateEventContentChange::RoomEncryption(StateEventContentChange::Original {
-            ..
-        }) => RoomEventDraft::new(RoomEventKind::EncryptionEnabled),
-        AnyOtherStateEventContentChange::RoomName(StateEventContentChange::Original {
-            content,
-            ..
-        }) => text_change_event(
-            &content.name,
+        AnySyncStateEvent::RoomCreate(_) => RoomEventDraft::new(RoomEventKind::RoomCreated),
+        AnySyncStateEvent::RoomEncryption(SyncStateEvent::Original(_)) => {
+            RoomEventDraft::new(RoomEventKind::EncryptionEnabled)
+        }
+        AnySyncStateEvent::RoomName(SyncStateEvent::Original(event)) => text_change_event(
+            &event.content.name,
             RoomEventKind::RoomNameChanged,
             RoomEventKind::RoomNameRemoved,
         ),
-        AnyOtherStateEventContentChange::RoomTopic(StateEventContentChange::Original {
-            content,
-            ..
-        }) => text_change_event(
-            &content.topic,
+        AnySyncStateEvent::RoomTopic(SyncStateEvent::Original(event)) => text_change_event(
+            &event.content.topic,
             RoomEventKind::TopicChanged,
             RoomEventKind::TopicRemoved,
         ),
-        AnyOtherStateEventContentChange::RoomAvatar(StateEventContentChange::Original {
-            content,
-            ..
-        }) => RoomEventDraft::new(if content.url.is_some() {
-            RoomEventKind::RoomAvatarChanged
-        } else {
-            RoomEventKind::RoomAvatarRemoved
-        }),
-        AnyOtherStateEventContentChange::RoomPinnedEvents(change) => {
-            RoomEventDraft::new(match RoomPinnedEventsChange::from(change) {
-                RoomPinnedEventsChange::Added => RoomEventKind::MessagePinned,
-                RoomPinnedEventsChange::Removed => RoomEventKind::MessageUnpinned,
-                RoomPinnedEventsChange::Changed => RoomEventKind::PinnedMessagesChanged,
+        AnySyncStateEvent::RoomAvatar(SyncStateEvent::Original(event)) => {
+            RoomEventDraft::new(if event.content.url.is_some() {
+                RoomEventKind::RoomAvatarChanged
+            } else {
+                RoomEventKind::RoomAvatarRemoved
             })
+        }
+        AnySyncStateEvent::RoomPinnedEvents(SyncStateEvent::Original(event)) => {
+            RoomEventDraft::new(pinned_events_change(event))
+        }
+        AnySyncStateEvent::RoomPinnedEvents(SyncStateEvent::Redacted(_)) => {
+            RoomEventDraft::new(RoomEventKind::PinnedMessagesChanged)
         }
         _ => return None,
     };
     Some(draft)
+}
+
+/// What is left to say of a state event its redaction stripped. A member's
+/// change is a fact the room's history keeps; of other state only the
+/// creation of the room and that pins changed still mean something.
+pub fn redacted_state_event(event: &AnySyncStateEvent) -> Option<RoomEventDraft> {
+    match event {
+        AnySyncStateEvent::RoomMember(SyncStateEvent::Original(member)) => member_event(member),
+        AnySyncStateEvent::RoomCreate(_) => Some(RoomEventDraft::new(RoomEventKind::RoomCreated)),
+        AnySyncStateEvent::RoomPinnedEvents(_) => {
+            Some(RoomEventDraft::new(RoomEventKind::PinnedMessagesChanged))
+        }
+        _ => None,
+    }
+}
+
+/// Without previous content the first pin was just added; previous content
+/// that lost its list says nothing about what changed.
+fn pinned_events_change(event: &OriginalSyncRoomPinnedEventsEvent) -> RoomEventKind {
+    let RoomPinnedEventsEventContent { pinned, .. } = &event.content;
+    let Some(previous) = &event.unsigned.prev_content else {
+        return RoomEventKind::MessagePinned;
+    };
+    let Some(previously_pinned) = &previous.pinned else {
+        return RoomEventKind::PinnedMessagesChanged;
+    };
+    let current: HashSet<&OwnedEventId> = pinned.iter().collect();
+    let previous: HashSet<&OwnedEventId> = previously_pinned.iter().collect();
+    let added = current.difference(&previous).next().is_some();
+    let removed = previous.difference(&current).next().is_some();
+    match (added, removed) {
+        (true, false) => RoomEventKind::MessagePinned,
+        (false, true) => RoomEventKind::MessageUnpinned,
+        _ => RoomEventKind::PinnedMessagesChanged,
+    }
 }
 
 fn text_change_event(text: &str, changed: RoomEventKind, removed: RoomEventKind) -> RoomEventDraft {
@@ -244,56 +229,11 @@ fn text_change_event(text: &str, changed: RoomEventKind, removed: RoomEventKind)
     }
 }
 
-/// Mirrors the timeline's description of a raw state event.
-pub(in crate::client) fn sync_state_event(event: AnySyncStateEvent) -> Option<RoomEventDraft> {
-    let state = match event {
-        AnySyncStateEvent::RoomMember(SyncStateEvent::Original(member)) => {
-            return member_event(&member);
-        }
-        AnySyncStateEvent::RoomCreate(event) => {
-            AnyOtherStateEventContentChange::RoomCreate(content_change(event))
-        }
-        AnySyncStateEvent::RoomEncryption(event) => {
-            AnyOtherStateEventContentChange::RoomEncryption(content_change(event))
-        }
-        AnySyncStateEvent::RoomName(event) => {
-            AnyOtherStateEventContentChange::RoomName(content_change(event))
-        }
-        AnySyncStateEvent::RoomTopic(event) => {
-            AnyOtherStateEventContentChange::RoomTopic(content_change(event))
-        }
-        AnySyncStateEvent::RoomAvatar(event) => {
-            AnyOtherStateEventContentChange::RoomAvatar(content_change(event))
-        }
-        AnySyncStateEvent::RoomPinnedEvents(event) => {
-            AnyOtherStateEventContentChange::RoomPinnedEvents(content_change(event))
-        }
-        _ => return None,
-    };
-    other_state_event(&state)
-}
-
-fn content_change<C>(event: SyncStateEvent<C>) -> StateEventContentChange<C>
-where
-    C: StaticStateEventContent<
-            Unsigned = StateUnsigned<<C as StaticStateEventContent>::PossiblyRedacted>,
-        > + RedactContent,
-    C::Redacted: RedactedStateEventContent,
-{
-    match event {
-        SyncStateEvent::Original(event) => StateEventContentChange::Original {
-            content: event.content,
-            prev_content: event.unsigned.prev_content,
-        },
-        SyncStateEvent::Redacted(event) => StateEventContentChange::Redacted(event.content),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{RoomEventDraft, sync_state_event};
-    use crate::dto::{RoomEventData, RoomEventKind};
-    use matrix_sdk::ruma::{events::AnySyncStateEvent, serde::Raw};
+    use super::{RoomEventDraft, redacted_state_event, sync_state_event};
+    use meteor_dto::{RoomEventData, RoomEventKind};
+    use ruma::{events::AnySyncStateEvent, serde::Raw};
     use serde_json::{Value, json};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -320,7 +260,7 @@ mod tests {
         }
         let event: AnySyncStateEvent =
             Raw::from_json(serde_json::value::to_raw_value(&event)?).deserialize()?;
-        Ok(sync_state_event(event))
+        Ok(sync_state_event(&event))
     }
 
     fn describe(
@@ -391,6 +331,29 @@ mod tests {
     fn replaced_pin_reads_as_a_generic_change() -> TestResult {
         assert_eq!(
             pinned_kind(Some(vec!["$a:localhost"]), vec!["$b:localhost"])?,
+            RoomEventKind::PinnedMessagesChanged
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_previous_state_without_a_pin_list_reads_as_a_generic_change() -> TestResult {
+        let kind = describe(
+            "m.room.pinned_events",
+            "",
+            json!({ "pinned": ["$a:localhost"] }),
+            Some(json!({})),
+            BOB,
+        )?
+        .kind;
+        assert_eq!(kind, RoomEventKind::PinnedMessagesChanged);
+        Ok(())
+    }
+
+    #[test]
+    fn unchanged_pins_read_as_a_generic_change() -> TestResult {
+        assert_eq!(
+            pinned_kind(Some(vec!["$a:localhost"]), vec!["$a:localhost"])?,
             RoomEventKind::PinnedMessagesChanged
         );
         Ok(())
@@ -511,6 +474,52 @@ mod tests {
         assert_eq!(encrypted.kind, RoomEventKind::EncryptionEnabled);
         let avatar = describe("m.room.avatar", "", json!({}), None, ALICE)?;
         assert_eq!(avatar.kind, RoomEventKind::RoomAvatarRemoved);
+        Ok(())
+    }
+
+    #[test]
+    fn a_redaction_leaves_only_what_still_means_something() -> TestResult {
+        let redacted = |event_type: &str, state_key: &str, content: Value| {
+            let event: AnySyncStateEvent =
+                Raw::from_json(serde_json::value::to_raw_value(&json!({
+                    "type": event_type,
+                    "event_id": "$event:localhost",
+                    "sender": ALICE,
+                    "origin_server_ts": 1,
+                    "state_key": state_key,
+                    "content": content,
+                }))?)
+                .deserialize()?;
+            Ok::<_, Box<dyn std::error::Error>>(
+                redacted_state_event(&event)
+                    .map(|draft| draft.into_data(ALICE, "Alice".to_owned(), BOB).kind),
+            )
+        };
+        assert_eq!(
+            redacted("m.room.member", BOB, json!({ "membership": "invite" }))?,
+            Some(RoomEventKind::MemberInvited)
+        );
+        assert_eq!(
+            redacted("m.room.create", "", json!({ "room_version": "11" }))?,
+            Some(RoomEventKind::RoomCreated)
+        );
+        assert_eq!(
+            redacted("m.room.pinned_events", "", json!({ "pinned": [] }))?,
+            Some(RoomEventKind::PinnedMessagesChanged)
+        );
+        assert_eq!(redacted("m.room.name", "", json!({ "name": "x" }))?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_custom_join_rule_stays_hidden_without_failing() -> TestResult {
+        let event = state_event(
+            "m.room.join_rules",
+            "",
+            json!({ "join_rule": "org.example.custom", "extra": { "deep": [1, 2] } }),
+            None,
+        )?;
+        assert_eq!(event, None);
         Ok(())
     }
 

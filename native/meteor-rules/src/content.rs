@@ -3,42 +3,47 @@
 //! room media grid. Reading a message in one place keeps them from drifting
 //! apart, e.g. on which blurhash an image gets.
 
-use super::spoilers::{formatted_plain_text, media_spoiler_from_event_json};
-use crate::client::image_packs::preview_emoticons::{emoticon_spans, spans_plain_text};
-use crate::client::media::blurhash::{media_blurhash, valid_blurhash};
-use crate::dto::{MessagePreviewData, PreviewThumbnailData, RoomMediaKind};
-use matrix_sdk::ruma::{
+use crate::{
+    blurhash::{media_blurhash, valid_blurhash},
+    emoticons::{emoticon_spans, spans_plain_text},
+    html::sanitized_message_html,
+    spoilers::{formatted_plain_text, media_spoiler_from_event_json},
+};
+use meteor_dto::{MessagePreviewData, PreviewThumbnailData, RoomMediaKind};
+use ruma::{
     UInt,
     events::{
         AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
         poll::unstable_start::UnstablePollStartEventContent,
         room::{
             MediaSource,
-            message::{FormattedBody, MessageType},
+            message::{FormattedBody, MessageType, sanitize::remove_plain_reply_fallback},
         },
         sticker::StickerEventContent,
     },
+    html::RemoveReplyFallback,
     serde::Raw,
 };
+use serde_json::Value;
 use std::time::Duration;
 
 /// An image or a video, as every view of the message reads it.
-pub(in crate::client) struct VisualMedia<'a> {
-    pub(in crate::client) kind: RoomMediaKind,
-    pub(in crate::client) source: &'a MediaSource,
-    pub(in crate::client) thumbnail_source: Option<&'a MediaSource>,
+pub struct VisualMedia<'a> {
+    pub kind: RoomMediaKind,
+    pub source: &'a MediaSource,
+    pub thumbnail_source: Option<&'a MediaSource>,
     /// Only the unstable field, the one ruma parses; see
-    /// [`crate::client::media::blurhash::media_blurhash`] for the one to show.
-    pub(in crate::client) info_blurhash: Option<&'a str>,
-    pub(in crate::client) width: Option<u32>,
-    pub(in crate::client) height: Option<u32>,
-    pub(in crate::client) duration_millis: Option<u32>,
-    pub(in crate::client) file_name: &'a str,
-    pub(in crate::client) mime_type: Option<&'a str>,
-    pub(in crate::client) size: Option<u64>,
+    /// [`crate::blurhash::media_blurhash`] for the one to show.
+    pub info_blurhash: Option<&'a str>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub duration_millis: Option<u32>,
+    pub file_name: &'a str,
+    pub mime_type: Option<&'a str>,
+    pub size: Option<u64>,
 }
 
-pub(in crate::client) fn visual_media(msgtype: &MessageType) -> Option<VisualMedia<'_>> {
+pub fn visual_media(msgtype: &MessageType) -> Option<VisualMedia<'_>> {
     match msgtype {
         MessageType::Image(image) => {
             let info = image.info.as_deref();
@@ -76,12 +81,54 @@ pub(in crate::client) fn visual_media(msgtype: &MessageType) -> Option<VisualMed
     }
 }
 
+/// Whether the body (text-like messages) or caption (media messages) of a
+/// message of this type can be replaced by an edit.
+///
+/// Voice messages are excluded: they are sent without a caption and no client
+/// shows one, so an edit would only ever add invisible text.
+pub fn message_type_supports_edit(msgtype: &MessageType) -> bool {
+    match msgtype {
+        MessageType::Text(_)
+        | MessageType::Emote(_)
+        | MessageType::Notice(_)
+        | MessageType::Image(_)
+        | MessageType::File(_)
+        | MessageType::Video(_) => true,
+        MessageType::Audio(audio) => audio.voice.is_none(),
+        _ => false,
+    }
+}
+
+pub fn message_type_is_forwardable(msgtype: &MessageType) -> bool {
+    !matches!(msgtype, MessageType::VerificationRequest(_))
+}
+
+/// Thread replies carry an `m.in_reply_to` to the previous thread event only
+/// as a fallback for clients without thread support (`is_falling_back`); that
+/// is not a reply the user chose to make.
+pub fn reply_to_event_id(content: &Value) -> Option<String> {
+    let relates_to = content.get("m.relates_to")?;
+    let is_thread_fallback = relates_to.get("rel_type").and_then(Value::as_str) == Some("m.thread")
+        && relates_to
+            .get("is_falling_back")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    if is_thread_fallback {
+        return None;
+    }
+    relates_to
+        .get("m.in_reply_to")?
+        .get("event_id")?
+        .as_str()
+        .map(String::from)
+}
+
 /// The form Dart hands back to the media commands.
-pub(in crate::client) fn media_source_json(source: &MediaSource) -> Option<String> {
+pub fn media_source_json(source: &MediaSource) -> Option<String> {
     serde_json::to_string(source).ok()
 }
 
-pub(in crate::client) fn duration_millis_u32(duration: Duration) -> Option<u32> {
+pub fn duration_millis_u32(duration: Duration) -> Option<u32> {
     u32::try_from(duration.as_millis()).ok()
 }
 
@@ -89,10 +136,10 @@ fn uint_u32(value: UInt) -> Option<u32> {
     u32::try_from(value).ok()
 }
 
-/// The question of a poll the timeline shows. The SDK timeline only builds
-/// polls from unstable MSC3381 start events and hides every other poll event,
-/// so the room list and notifications ignore them as well.
-pub(in crate::client) fn poll_start_question(event: &AnySyncMessageLikeEvent) -> Option<String> {
+/// The question of a poll the timeline shows. Only unstable MSC3381 start
+/// events make a poll, so the room list and notifications ignore other poll
+/// events as well.
+pub fn poll_start_question(event: &AnySyncMessageLikeEvent) -> Option<String> {
     match event {
         AnySyncMessageLikeEvent::UnstablePollStart(SyncMessageLikeEvent::Original(start)) => {
             match &start.content {
@@ -106,26 +153,36 @@ pub(in crate::client) fn poll_start_question(event: &AnySyncMessageLikeEvent) ->
     }
 }
 
-/// What a media thumbnail needs beyond the message content: ruma models
-/// neither MSC4193 spoilers nor the stable blurhash field.
+/// What a preview needs beyond the message content: ruma models neither
+/// MSC4193 spoilers nor the stable blurhash field, and a message does not say
+/// that it is a reply.
 #[derive(Default)]
-pub(in crate::client) struct MediaPreviewHints {
-    pub(in crate::client) is_spoiler: bool,
-    /// From [`crate::client::media::blurhash::media_blurhash`]; the content's own unstable
+pub struct MediaPreviewHints {
+    pub is_spoiler: bool,
+    /// From [`crate::blurhash::media_blurhash`]; the content's own unstable
     /// field is only used without it.
-    pub(in crate::client) blurhash: Option<String>,
+    pub blurhash: Option<String>,
+    /// The content is a reply's as it was sent, with the quote of the
+    /// message it replies to, which is no part of what it says.
+    pub has_reply_fallback: bool,
 }
 
 impl MediaPreviewHints {
     /// The spoiler flag belongs to the media, so it comes from the original
     /// even when an edit is shown.
-    pub(in crate::client) fn for_event(
+    pub fn for_event(
         original: &Raw<AnySyncTimelineEvent>,
         applied_edit: Option<&Raw<AnySyncTimelineEvent>>,
     ) -> Self {
         Self {
             is_spoiler: media_spoiler_from_event_json(original.json().get()).is_some(),
             blurhash: media_blurhash(applied_edit.into_iter().chain([original]), None),
+            has_reply_fallback: applied_edit.is_none()
+                && original
+                    .get_field::<Value>("content")
+                    .ok()
+                    .flatten()
+                    .is_some_and(|content| reply_to_event_id(&content).is_some()),
         }
     }
 }
@@ -133,7 +190,7 @@ impl MediaPreviewHints {
 /// The formatted body of a message type ruma does not model, which keeps
 /// `format` and `formatted_body` among its other fields. The spec has such
 /// messages shown like `m.text`.
-pub(in crate::client) fn custom_formatted_body(msgtype: &MessageType) -> Option<FormattedBody> {
+pub fn custom_formatted_body(msgtype: &MessageType) -> Option<FormattedBody> {
     if !matches!(msgtype, MessageType::_Custom(_)) {
         return None;
     }
@@ -148,7 +205,9 @@ pub(in crate::client) fn custom_formatted_body(msgtype: &MessageType) -> Option<
 
 /// The preview of a message's content, shared by the room list (from both
 /// the open timeline and the event cache), thread previews and notifications.
-pub(in crate::client) fn room_preview_from_msgtype(
+/// Takes content as sent: its HTML goes through what a bubble's does, so that
+/// a preview never says more than the bubble.
+pub fn room_preview_from_msgtype(
     msgtype: &MessageType,
     is_edited: bool,
     hints: &MediaPreviewHints,
@@ -163,7 +222,7 @@ pub(in crate::client) fn room_preview_from_msgtype(
             MessageType::Video(video) => (video.caption(), video.formatted_caption()),
             _ => (None, None),
         };
-        let caption = media_caption(caption, formatted_caption, is_edited);
+        let caption = media_caption(caption, formatted_caption, is_edited, hints);
         return match media.kind {
             RoomMediaKind::Image => MessagePreviewData::Image {
                 caption,
@@ -197,7 +256,8 @@ pub(in crate::client) fn room_preview_from_msgtype(
         }
     };
     let is_emote = matches!(msgtype, MessageType::Emote(_));
-    let html = html_body(formatted);
+    let html = shown_html(formatted, hints);
+    let html = html.as_deref();
     if let Some(spans) = html.and_then(emoticon_spans) {
         let body = spans_plain_text(&spans);
         if !body.is_empty() {
@@ -208,7 +268,7 @@ pub(in crate::client) fn room_preview_from_msgtype(
             };
         }
     }
-    let body = preview_plain_text(body, html);
+    let body = preview_plain_text(shown_plain_text(body, hints), html);
     let body = body.trim();
     if !body.is_empty() {
         return MessagePreviewData::Text {
@@ -228,7 +288,7 @@ pub(in crate::client) fn room_preview_from_msgtype(
 
 /// Thumbnails would flatten animated stickers, but a still frame is all a
 /// preview needs, so the server is asked for one like for any image.
-pub(in crate::client) fn sticker_preview(sticker: &StickerEventContent) -> MessagePreviewData {
+pub fn sticker_preview(sticker: &StickerEventContent) -> MessagePreviewData {
     let body = collapse_whitespace(&sticker.body);
     MessagePreviewData::Sticker {
         body: (!body.is_empty()).then_some(body),
@@ -259,16 +319,31 @@ fn media_caption(
     caption: Option<&str>,
     formatted: Option<&FormattedBody>,
     is_edited: bool,
+    hints: &MediaPreviewHints,
 ) -> Option<String> {
-    let caption = preview_plain_text(caption?, html_body(formatted));
+    let html = shown_html(formatted, hints);
+    let caption = preview_plain_text(shown_plain_text(caption?, hints), html.as_deref());
     let caption = collapse_whitespace(room_preview_body(caption.trim(), is_edited));
     (!caption.is_empty()).then_some(caption)
 }
 
-fn html_body(formatted: Option<&FormattedBody>) -> Option<&str> {
+fn shown_html(formatted: Option<&FormattedBody>, hints: &MediaPreviewHints) -> Option<String> {
+    let reply_fallback = if hints.has_reply_fallback {
+        RemoveReplyFallback::Yes
+    } else {
+        RemoveReplyFallback::No
+    };
     formatted
         .filter(|formatted| formatted.format.as_str() == "org.matrix.custom.html")
-        .map(|formatted| formatted.body.as_str())
+        .map(|formatted| sanitized_message_html(&formatted.body, reply_fallback))
+}
+
+fn shown_plain_text<'a>(body: &'a str, hints: &MediaPreviewHints) -> &'a str {
+    if hints.has_reply_fallback {
+        remove_plain_reply_fallback(body)
+    } else {
+        body
+    }
 }
 
 /// The text of the HTML when there is any, so that formatting, which `body`

@@ -149,40 +149,6 @@ fn context_key(room_ctx: &PushConditionRoomCtx, ruleset: &Ruleset) -> Option<Con
     })
 }
 
-async fn highlights(context: &PushContext, event: &EventTimelineItem) -> bool {
-    if event.is_own() || event.content().is_redacted() {
-        return false;
-    }
-    let Some(current) = current_event_json(event) else {
-        return false;
-    };
-    context
-        .for_event(&current)
-        .await
-        .iter()
-        .any(Action::is_highlight)
-}
-
-/// The original event with the content its latest edit replaces it with,
-/// which is what the timeline shows; the edit event itself only carries the
-/// mentions it adds and a fallback body starting with "*".
-fn current_event_json(event: &EventTimelineItem) -> Option<Raw<AnySyncTimelineEvent>> {
-    let original = event.original_json()?;
-    let new_content = event.latest_edit_json().and_then(|edit| {
-        edit.get_field::<serde_json::Value>("content")
-            .ok()
-            .flatten()?
-            .get_mut("m.new_content")
-            .map(serde_json::Value::take)
-    });
-    let Some(new_content) = new_content else {
-        return Some(original.clone());
-    };
-    let mut current = original.deserialize_as::<serde_json::Value>().ok()?;
-    current["content"] = new_content;
-    Raw::new(&current).ok().map(Raw::cast_unchecked)
-}
-
 /// Yields whenever sync brings changed push rules, from here or another
 /// device. The handler stays registered as long as the stream lives.
 pub(in crate::client) fn subscribe_to_push_rule_changes(room: &Room) -> BoxStream<'static, ()> {

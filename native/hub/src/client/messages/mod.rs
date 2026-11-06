@@ -12,7 +12,6 @@ pub(super) mod pinned;
 pub(super) mod poll_live_tests;
 pub(super) mod poll_outcomes;
 #[cfg(test)]
-pub(super) mod poll_tests;
 pub(super) mod reaction_shortcodes;
 pub(super) mod redactions;
 pub(super) mod send_queue;

@@ -21,16 +21,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Debug, PartialEq)]
-struct Redaction {
-    redacted_by_id: OwnedUserId,
-    /// Looked up again before each projection, so a deleter whose membership
-    /// loads later or who changes their name is shown as they are now;
-    /// `None` until their membership is known.
-    redacted_by_name: Option<String>,
-    reason: Option<String>,
-}
-
 #[derive(Clone, Debug)]
 enum Entry {
     Known(Redaction),
@@ -55,59 +45,6 @@ fn retry_delay(attempts: u32) -> Duration {
 
 static REDACTIONS_BY_EVENT_ID: SessionLocal<RwLock<HashMap<OwnedEventId, Entry>>> =
     SessionLocal::new(|| RwLock::new(HashMap::new()));
-
-/// The sender and reason of the redaction in an event's
-/// `unsigned.redacted_because`.
-pub(in crate::client) fn redacted_because_from_event_json(
-    event: &serde_json::Value,
-) -> Option<(OwnedUserId, Option<String>)> {
-    let redaction = event.get("unsigned")?.get("redacted_because")?;
-    let sender = UserId::parse(redaction.get("sender")?.as_str()?).ok()?;
-    let reason = redaction
-        .get("content")
-        .and_then(|content| content.get("reason"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|reason| !reason.is_empty())
-        .map(str::to_owned);
-    Some((sender, reason))
-}
-
-/// How the projection describes a deleted message.
-pub(in crate::client) fn chat_redaction(
-    event: &EventTimelineItem,
-    own_user_id: &UserId,
-) -> ChatRedactionData {
-    let redaction = event.event_id().and_then(|event_id| {
-        match REDACTIONS_BY_EVENT_ID
-            .current()
-            .read()
-            .ok()?
-            .get(event_id)?
-        {
-            Entry::Known(redaction) => Some(redaction.clone()),
-            Entry::Failed { .. } => None,
-        }
-    });
-    match redaction {
-        Some(redaction) => ChatRedactionData {
-            is_redacted_by_me: redaction.redacted_by_id == own_user_id,
-            redacted_by_name: Some(
-                redaction
-                    .redacted_by_name
-                    .unwrap_or_else(|| redaction.redacted_by_id.to_string()),
-            ),
-            redacted_by_id: Some(redaction.redacted_by_id.to_string()),
-            reason: redaction.reason,
-        },
-        None => ChatRedactionData {
-            redacted_by_id: None,
-            redacted_by_name: None,
-            is_redacted_by_me: false,
-            reason: None,
-        },
-    }
-}
 
 /// What a resolve pass works on: the redacted events in `items` whose
 /// redaction is still to be loaded, and those already known, whose deleter's
@@ -409,43 +346,4 @@ mod tests {
         assert_eq!(retry_delay(u32::MAX), MAX_RETRY_DELAY);
     }
 
-    #[test]
-    fn reads_the_deleter_and_reason() {
-        let event = json!({
-            "unsigned": { "redacted_because": {
-                "type": "m.room.redaction",
-                "sender": "@admin:localhost",
-                "content": { "reason": " spam " },
-            } },
-        });
-        let Some((sender, reason)) = redacted_because_from_event_json(&event) else {
-            panic!("the redaction should be read");
-        };
-        assert_eq!(sender, "@admin:localhost");
-        assert_eq!(reason.as_deref(), Some("spam"));
-    }
-
-    #[test]
-    fn a_blank_reason_is_no_reason() {
-        let event = json!({
-            "unsigned": { "redacted_because": {
-                "sender": "@me:localhost",
-                "content": { "reason": "  " },
-            } },
-        });
-        assert_eq!(
-            redacted_because_from_event_json(&event).and_then(|(_, reason)| reason),
-            None
-        );
-    }
-
-    #[test]
-    fn events_without_a_redaction_have_none() {
-        assert_eq!(
-            redacted_because_from_event_json(&json!({ "unsigned": {} })),
-            None
-        );
-        let invalid_sender = json!({ "unsigned": { "redacted_because": { "sender": "nobody" } } });
-        assert_eq!(redacted_because_from_event_json(&invalid_sender), None);
-    }
 }

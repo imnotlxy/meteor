@@ -7,7 +7,6 @@
 
 use crate::client::{rooms::list::request_room_list_refresh, timeline::refilter_open_timelines};
 use matrix_sdk::ruma::events::room::message::MessageType;
-use serde::Deserialize;
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
@@ -25,15 +24,9 @@ pub(in crate::client) fn are_hidden() -> bool {
     HIDDEN.load(Ordering::Acquire)
 }
 
-/// Whether a message of `msgtype` is left out while unknown events are
-/// `hidden`.
-pub(in crate::client) fn hides_msgtype(msgtype: &MessageType, hidden: bool) -> bool {
-    hidden && matches!(msgtype, MessageType::_Custom(_))
-}
-
 /// [`hides_msgtype`] under the current setting.
 pub(in crate::client) fn hides(msgtype: &MessageType) -> bool {
-    hides_msgtype(msgtype, are_hidden())
+    meteor_rules::unknown_msgtypes::hides_msgtype(msgtype, are_hidden())
 }
 
 #[cfg(test)]
@@ -51,62 +44,8 @@ pub async fn set_hide_unknown_events(hide: bool) {
     request_room_list_refresh();
 }
 
-/// The setting as Dart last saved it, for processes that resolve a push
-/// without the app's hub, such as notification service extensions: nothing
-/// there could have been told the setting.
+/// The setting as Dart last saved it, see [`meteor_rules::unknown_msgtypes`].
 pub(in crate::client) fn hidden_in_settings_file(data_dir: &Path) -> bool {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Settings {
-        #[serde(default)]
-        hide_unknown_events: bool,
-    }
     std::fs::read(data_dir.join(SETTINGS_FILE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Settings>(&bytes).ok())
-        .is_some_and(|settings| settings.hide_unknown_events)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{hidden_in_settings_file, hides_msgtype};
-    use crate::client::testing::scratch_dir;
-    use matrix_sdk::ruma::events::room::message::MessageType;
-    use serde_json::json;
-
-    #[test]
-    fn only_unknown_msgtypes_are_hidden_and_only_while_the_setting_is_on() {
-        let custom = MessageType::new(
-            "org.example.weather",
-            "Sunny".to_owned(),
-            Default::default(),
-        );
-        let Ok(custom) = custom else {
-            panic!("a custom msgtype builds");
-        };
-        let text = MessageType::text_plain("hi");
-        assert!(hides_msgtype(&custom, true));
-        assert!(!hides_msgtype(&custom, false));
-        assert!(!hides_msgtype(&text, true));
-    }
-
-    #[test]
-    fn the_settings_file_is_read_leniently() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = scratch_dir("unknown-msgtypes");
-        let file = dir.join("settings.json");
-        assert!(!hidden_in_settings_file(&dir));
-
-        std::fs::write(&file, b"not json")?;
-        assert!(!hidden_in_settings_file(&dir));
-
-        std::fs::write(&file, serde_json::to_vec(&json!({ "themeMode": "dark" }))?)?;
-        assert!(!hidden_in_settings_file(&dir));
-
-        std::fs::write(
-            &file,
-            serde_json::to_vec(&json!({ "themeMode": "dark", "hideUnknownEvents": true }))?,
-        )?;
-        assert!(hidden_in_settings_file(&dir));
-        Ok(())
-    }
+        .is_ok_and(|bytes| meteor_rules::unknown_msgtypes::hidden_in_settings(&bytes))
 }

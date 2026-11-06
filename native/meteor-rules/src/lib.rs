@@ -1,3 +1,18 @@
 //! Pure product rules shared by the room list and the timeline: content
-//! conversion, preview text, HTML, spoilers, poll results, highlights, read
-//! rules, edit validity. No I/O.
+//! conversion, preview text, HTML, spoilers, poll results, highlights, edit
+//! validity. No I/O.
+
+pub mod animation;
+pub mod blurhash;
+pub mod content;
+pub mod edits;
+pub mod emoticons;
+pub mod highlights;
+pub mod html;
+pub mod polls;
+pub mod reactions;
+pub mod redactions;
+pub mod room_events;
+pub mod spoilers;
+pub mod text;
+pub mod unknown_msgtypes;
