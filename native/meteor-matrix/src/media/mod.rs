@@ -11,6 +11,8 @@ mod disk_cache;
 mod downloads;
 mod fetch;
 mod files;
+#[cfg(test)]
+mod heap_peak;
 mod image_metadata;
 mod images;
 mod imported;

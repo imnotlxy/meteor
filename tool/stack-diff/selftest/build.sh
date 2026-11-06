@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the binaries stack-diff's self-test compares, from a checkout of the
 # last commit that can sign in: `clean`; `planted`, which shows one unread
-# message too few; `duplicate`, which shows the newest event of a timeline twice;
+# message too many; `duplicate`, which shows the newest event of a timeline twice;
 # and `surface`, which forgets the HTML of a saved draft.
 set -euo pipefail
 

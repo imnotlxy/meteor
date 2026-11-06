@@ -16,7 +16,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from compare import BadAllowlist, Verdict, gaps, judge, load_allowlist  # noqa: E402
+from compare import (  # noqa: E402
+    BadAllowlist,
+    Verdict,
+    WindowLength,
+    gaps,
+    judge,
+    load_allowlist,
+)
+from facts import WorkloadFacts, facts_of  # noqa: E402
 from harness.homeservers import stop_cleanly_on_sigterm  # noqa: E402
 from run import Options, execute, save  # noqa: E402
 from workload import generate  # noqa: E402
@@ -40,14 +48,29 @@ def run_one(args: argparse.Namespace, binary: Path, directory: Path) -> dict:
     return execute(options, generate(args.seed, args.length))
 
 
+def window_summary(windows: list[WindowLength]) -> str:
+    longer_left = sum(window.left > window.right for window in windows)
+    longest = max(windows, key=lambda window: abs(window.left - window.right))
+    return (
+        f"windows: {len(windows)} timelines differ in length, {longer_left} longer on the left, "
+        f"{len(windows) - longer_left} on the right, at most {longest.left} against "
+        f"{longest.right} at {longest.path}; only their shared tails were compared"
+    )
+
+
 def report(verdict: Verdict) -> int:
     for difference, allowance in verdict.explained:
         print(f"explained: {difference}\n    {allowance.why}")
+    for path, allowance in verdict.dropped:
+        print(f"explained: only the {allowance.side} shows {path}\n    {allowance.why}")
     for allowance in verdict.stale:
         print(f"unused allowlist entry: {allowance.path}")
     for difference in verdict.unexplained:
         print(f"DIFFERENT: {difference}")
-    print(f"{len(verdict.unexplained)} unexplained, {len(verdict.explained)} explained")
+    if verdict.windows:
+        print(window_summary(verdict.windows))
+    explained = len(verdict.explained) + len(verdict.dropped)
+    print(f"{len(verdict.unexplained)} unexplained, {explained} explained")
     return UNEXPLAINED if verdict.unexplained else AGREEMENT
 
 
@@ -63,10 +86,23 @@ def print_open(run: dict) -> bool:
     return bool(run["blocked"] or found)
 
 
-def compare_results(left: dict, right: dict, allowlist: Path | None) -> int:
+def workload_facts(left: dict, right: dict) -> WorkloadFacts:
+    """What the steps of the two runs say, which have to be the same steps."""
+    workload = (left.get("seed"), left.get("length"))
+    other = (right.get("seed"), right.get("length"))
+    if workload != other:
+        raise BadAllowlist(f"not the same workload: {workload} and {other}")
+    if None in workload:
+        return WorkloadFacts()
+    return facts_of(generate(*workload))
+
+
+def compare_results(
+    left: dict, right: dict, allowlist: Path | None, shared_tail: bool = False
+) -> int:
     still_open = [print_open(run) for run in (left, right)]
     allowances = load_allowlist(allowlist) if allowlist else []
-    status = report(judge(left, right, allowances))
+    status = report(judge(left, right, allowances, shared_tail, workload_facts(left, right)))
     return UNFINISHED if any(still_open) else status
 
 
@@ -80,7 +116,7 @@ def command_run(args: argparse.Namespace) -> int:
 def command_compare(args: argparse.Namespace) -> int:
     left = json.loads(args.left.read_text())
     right = json.loads(args.right.read_text())
-    return compare_results(left, right, None if args.strict else args.allowlist)
+    return compare_results(left, right, None if args.strict else args.allowlist, args.shared_tail)
 
 
 def command_both(args: argparse.Namespace) -> int:
@@ -91,7 +127,7 @@ def command_both(args: argparse.Namespace) -> int:
         args.out.mkdir(parents=True, exist_ok=True)
         save(left, args.out / "left.json")
         save(right, args.out / "right.json")
-    return compare_results(left, right, None if args.strict else args.allowlist)
+    return compare_results(left, right, None if args.strict else args.allowlist, args.shared_tail)
 
 
 def add_run_options(parser: argparse.ArgumentParser) -> None:
@@ -117,6 +153,11 @@ def add_compare_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--allowlist", type=Path, default=ALLOWLIST)
     parser.add_argument(
         "--strict", action="store_true", help="ignore the allowlist, for two runs of one build"
+    )
+    parser.add_argument(
+        "--shared-tail",
+        action="store_true",
+        help="where timelines differ in length, compare what both sides hold",
     )
 
 

@@ -134,9 +134,9 @@ async fn an_encrypted_room_gets_ciphertext_that_nothing_but_the_message_opens() 
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_large_encrypted_upload_passes_through_memory_a_chunk_at_a_time() {
-    use super::super::test_server::peak_memory;
+    use super::super::heap_peak::{peak_growth, start_measuring};
     const LARGE: usize = 64 * 1024 * 1024;
-    const MOST_IT_MAY_ADD: u64 = 40 * 1024 * 1024;
+    const MOST_IT_MAY_ADD: usize = LARGE / 8;
 
     let rig = Rig::start("upload-large").await;
     rig.server.set_room_encrypted();
@@ -150,12 +150,12 @@ async fn a_large_encrypted_upload_passes_through_memory_a_chunk_at_a_time() {
     };
     assert!(recipe.source.is_some(), "a large file stays where it is");
 
-    let before = peak_memory();
+    let start = start_measuring();
     let fields = uploaded(&rig, &recipe).await;
-    let added = peak_memory().saturating_sub(before);
+    let added = peak_growth(start);
 
-    assert!(added < MOST_IT_MAY_ADD, "the peak grew by {added} bytes");
-    println!("peak grew by {added} bytes for a {LARGE} byte file");
+    assert!(added < MOST_IT_MAY_ADD, "the heap grew by {added} bytes");
+    println!("the heap grew by {added} bytes for a {LARGE} byte file");
     let file: EncryptedFile = match serde_json::from_value(fields["file"].clone()) {
         Ok(file) => file,
         Err(error) => panic!("{error}"),

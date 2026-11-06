@@ -1,18 +1,14 @@
 # Differences between two builds that somebody looked at and explained.
-#
-#   [[allow]]
-#   path = "barriers/*/rooms/*/unreadCount"
-#   left = 1
-#   right = 0
-#   why = "What changed and why it is fine."
-#
-# All four keys are required, and an entry explains one field going from `left`
-# to `right` and nothing else. In `path`, `*` stands for exactly one whole
-# segment, and the first and last segments are spelled out: `barriers/*`,
-# `**` and `barriers/1*/unreadCount` are refused. "<missing>" is a field only one
-# side has, and "<null>" a field that is null.
-#
-# A difference no entry explains fails the comparison.
+
+[[allow_fact]]
+path = "barriers/*/rooms/*/unreadCount"
+fact = "unreadMessages"
+why = "A message taken back no longer counts as unread, where the baseline kept counting it until the next receipt and counted the tombstone of a thread reply as a new message. Opening a timeline fills it from history without touching the count, where the baseline counted what it loaded of a room nobody had read. Holds where the workload took back that many, or opened that room, since the last read."
+
+[[allow_fact]]
+path = "barriers/*/rooms/*/unreadMentionsCount"
+fact = "unreadMentions"
+why = "A mention taken back no longer counts, where the baseline kept counting it until the next receipt. Holds where the workload took back that many since the last read."
 
 [[allow]]
 path = "barriers/*/rooms/*/lastMessage/isMention"
@@ -21,19 +17,50 @@ right = false
 why = "An edit that takes a mention out clears it on the preview, and the unread mention stays counted. The baseline kept the mention of the original."
 
 [[allow]]
-path = "barriers/*/rooms/room:direct/unreadCount"
-left = 4
-right = 3
-why = "A message taken back no longer counts as unread, where the baseline kept counting it until the next receipt."
+path = "barriers/*/rooms/room:ownSpace/lastMessage/preview/event/kind"
+left = "memberJoined"
+right = "topicChanged"
+why = "The preview of a room with nothing but state shows its newest event, the topic of a new space. The baseline showed the join before it in some runs of the same seed, and compared with itself differs here too."
 
 [[allow]]
-path = "barriers/*/rooms/room:direct/unreadCount"
-left = 2
-right = 1
-why = "A message taken back no longer counts as unread, where the baseline kept counting it until the next receipt."
+path = "barriers/*/rooms/room:ownSpace/lastMessage/preview/event/targetIsMe"
+left = true
+right = false
+why = "The preview of a room with nothing but state shows its newest event, the topic of a new space. The baseline showed the join before it in some runs of the same seed, and compared with itself differs here too."
 
 [[allow]]
-path = "barriers/*/rooms/room:direct/unreadCount"
-left = 1
-right = 0
-why = "A message taken back no longer counts as unread, where the baseline kept counting it until the next receipt."
+path = "barriers/*/rooms/room:ownSpace/lastMessage/preview/event/targetName"
+left = "tested"
+right = "<null>"
+why = "The preview of a room with nothing but state shows its newest event, the topic of a new space. The baseline showed the join before it in some runs of the same seed, and compared with itself differs here too."
+
+[[allow]]
+path = "barriers/*/rooms/room:ownSpace/lastMessage/preview/event/value"
+left = "<null>"
+right = "Of this run"
+why = "The preview of a room with nothing but state shows its newest event, the topic of a new space. The baseline showed the join before it in some runs of the same seed, and compared with itself differs here too."
+
+[[allow]]
+path = "barriers/*/timelines/*/items/*/readReceipts"
+left = []
+right = [{ timestamp = true, userId = "peer2" }]
+why = "A reader whose receipt is on a membership change shows on the message before it. The baseline showed that reader nowhere until the next receipt."
+
+[[allow]]
+path = "barriers/*/timelines/direct/items/direct.8/threadSummary/latestReply/eventId"
+left = "direct.15"
+right = "direct.13"
+why = "The summary of a thread names its newest reply and shows that reply as last edited. The baseline took the first edit for a reply of its own and stayed on it."
+
+[[allow]]
+path = "barriers/*/timelines/direct/items/direct.8/threadSummary/latestReply/preview/body"
+left = "edit direct.15"
+right = "edit direct.16"
+why = "The summary of a thread names its newest reply and shows that reply as last edited. The baseline took the first edit for a reply of its own and stayed on it."
+
+[[allow_item]]
+path = "barriers/*/timelines/*"
+side = "left"
+field = "redaction"
+fact = "redactedThreadReply"
+why = "A thread reply taken back leaves no tombstone in the main timeline, which never showed the reply. The baseline showed one there."

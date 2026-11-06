@@ -18,6 +18,7 @@ const perfPassword = String.fromEnvironment('PERF_PASSWORD');
 const perfSender = String.fromEnvironment('PERF_SENDER');
 const perfSenderPassword = String.fromEnvironment('PERF_SENDER_PASSWORD');
 const perfMixedRoomId = String.fromEnvironment('PERF_ROOM_MIXED');
+const perfTextRoomId = String.fromEnvironment('PERF_ROOM_TEXT');
 
 /// `login`, `save`, `restore` or empty; see [prepareDataDirectory].
 const perfDataMode = String.fromEnvironment('PERF_DATA');

@@ -29,6 +29,15 @@ a watchdog: no result depends on how fast something was.
 
 `--strict` ignores the allowlist, for two runs of one build.
 
+`--shared-tail` is for two builds that load different amounts of history, where a
+timeline holds the same events but reaches back further on one side. Items are
+aligned by their labels, and what only one side holds before everything both
+hold is left out; one `windows:` line says how many timelines that touched and by
+how much. The rest of a timeline is compared as ever, so an event missing from the
+middle, one more at the new end, a different order or a repeat still differ, and
+so do windows with nothing in common or one that is empty. It says nothing about
+the part it leaves out, which a pagination has to reach on both sides.
+
 `--peer-build` picks the build of the encrypted peer, by default the one under
 test. While a build can't do all a peer has to, compare with a peer of the
 baseline on both sides, so that only the tested client differs.
@@ -138,11 +147,15 @@ newest. A transaction ID and the source of an image only count as being there
 or not, since the source holds a random key; the image itself is compared by its
 bytes. Device IDs and verification flow IDs are dropped. The order of `room_list`
 is dropped, because it is the order of a hash map and the app sorts it itself;
-the order of a timeline is compared.
+the order of a timeline is compared. Readers of a message are compared by who they
+are and whether a time came along, because the app sorts them by name and shows a
+time only in a room of two.
 
 Nothing is merged. A timeline is a dictionary by item with its order next to it,
 and an event shown twice stays twice, the second time as `label#2`, so `[A]`
-against `[A, A]` differs in `order` and in the fields of `A#2`. The same goes for
+against `[A, A]` differs in `order` and in the fields of `A#2`. That goes for an
+event nobody labelled too, such as a member joining: it is told from another of
+its kind by the ID it had in that run, before IDs are rewritten. The same goes for
 a room listed twice.
 
 ## The allowlist
@@ -158,7 +171,35 @@ right = 0
 why = "What changed and why it is fine."
 ```
 
-All four keys are required. `*` stands for exactly one whole path segment, such as
+An `[[allow_fact]]` entry explains a count that is off by what the workload says
+it should be. `facts.py` works that out from the steps, per barrier and room, so
+the entry holds nowhere else: not where nothing was taken back, not in another
+room, and not for one more than the steps add up to. Both counts have to be
+numbers, and `unreadMessages` and `unreadMentions` are the facts there are:
+
+```toml
+[[allow_fact]]
+path = "barriers/*/rooms/*/unreadCount"
+fact = "unreadMessages"
+why = "What changed and why it is fine."
+```
+
+An `[[allow_item]]` entry explains an item of a timeline that only one side shows.
+The item has to have `field` set, and the workload has to say the same of that
+event in that room by that barrier: `redactedThreadReply` is the only fact there
+is. It comes out before the comparison, along with what it did to the rank of the
+timestamps and to the read marker. An item shown twice is never explained:
+
+```toml
+[[allow_item]]
+path = "barriers/*/timelines/*"
+side = "left"
+field = "redaction"
+fact = "redactedThreadReply"
+why = "Which items only that side shows, and why that is fine."
+```
+
+All the keys are required in each. `*` stands for exactly one whole path segment, such as
 a barrier or a room, and the path starts at a part of the run (`barriers`,
 `surfaces`, `steps`, `blocked`) and ends in a field, spelled out. `barriers/*`,
 `**`, `barriers/1*/unreadCount` and the like are refused when the file is loaded,
@@ -173,11 +214,12 @@ plant:
 
 | Build | Patch | Has to show up at |
 | --- | --- | --- |
-| `planted` | [one unread message too few](selftest/planted-difference.patch) | `barriers/…/unreadCount` |
+| `planted` | [one unread message too many](selftest/planted-difference.patch) | `barriers/…/unreadCount` |
 | `duplicate` | [the newest event of a timeline twice](selftest/planted-duplicate.patch) | the `order` of a timeline |
 | `surface` | [a draft loses its HTML](selftest/planted-surface.patch) | `surfaces/drafts/…/htmlText` |
 
-`selftest/check.sh` then requires that the same build and seed show nothing, that
+`selftest/check.sh` then requires that the same build and seed show nothing but
+what [`baseline-races.toml`](selftest/baseline-races.toml) lists, that
 each plant fails where it should, and that entries with exact values explain the
 first one and nothing else.
 
@@ -195,6 +237,8 @@ no homeserver.
 - A debug build of the Matrix SDK 0.18 stops at a `debug_assert!` in
   `linked_chunk/order_tracker.rs` for some workloads. That run reports exit
   status 2. Release builds don't have the assertion.
+- An entry for a count explains the values, not the cause, so it would also explain
+  the same numbers from a bug. `--strict` shows all of them, and the self-test uses it.
 - Differences in what the client sends to the server are only seen as far as
   they come back to it.
 - Continuwuity is noisy with the baseline build. A timeline opened right after
@@ -203,6 +247,13 @@ no homeserver.
   sometimes stays at `requested` on the side that asked, which ends as unfinished.
   Seeds 1 to 4 and 7 to 12 agreed. Synapse agreed in all 12 runs of seeds 1 to 4
   and 6 to 9, so a verdict is Synapse's.
+- The baseline on Synapse sometimes never shows a barrier's reaction in a timeline
+  opened just before it, which ends as unfinished: seed 5 at length 80 did so in
+  three of five runs, the cause unknown. It also differs from itself in the preview
+  of a new space, and a debug build of it in the summary of a thread root.
+- Unread counts are for Synapse to judge: on Continuwuity the baseline stays at 0
+  for most of them, in every run, while the tested build shows there what it shows
+  on Synapse. No allowlist entry covers those differences.
 - A plant only shows where the workload gives it something to change: seed 2 at
   length 60 on Continuwuity has no unread message at any barrier, and `planted`
   goes unnoticed there. Seeds 1, 3, 4, 7 and 8 at length 80 show it.

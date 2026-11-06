@@ -1,0 +1,87 @@
+== report.py
+cold main n 9 median 836.7 min 810 max 889 load 4.4
+cold next n 9 median 623.9 min 579 max 640 load 3.3
+warm main n 9 median 713.0 min 684 max 767 load 4.3
+warm next n 9 median 532.1 min 521 max 580 load 3.2
+idle main n 3 wakes/s [203.1, 202.9, 206.0] cpu ticks/120s [170, 160, 159] rss MB [371, 373, 368] pss [347, 348, 343] anon [205, 207, 202] threads 31 load ['3.38', '7.42', '4.45']
+    [('tokio-rt-worker', 147.6), ('meteor-hub', 55.1), ('meteor', 0.9), ('async-io', 0.1), ('io.flutter.rast', 0.1), ('gly-global-exec', 0.0)]
+idle next n 3 wakes/s [177.8, 178.8, 182.7] cpu ticks/120s [166, 170, 134] rss MB [348, 356, 353] pss [323, 331, 328] anon [201, 209, 206] threads 32 load ['3.37', '2.90', '4.28']
+    [('tokio-rt-worker', 129.6), ('meteor-hub', 49.8), ('async-io', 0.1), ('meteor-store-wr', 0.1), ('meteor', 0.0), ('gly-global-exec', 0.0)]
+send main shown ms [27.4, 28.7, 27.3] ack ms [33.1, 49.9, 34.8]
+send next shown ms [29.7, 33.4, 31.0] ack ms [40.7, 39.8, 38.6]
+== evidence_report.py
+== main
+open 1 firstMsg 34 firstBubble 70 full20 75 series [[4, 0, 0], [34, 10, 0], [70, 10, 10], [75, 57, 10], [97, 57, 15]] msgsReq 4
+open 2 firstMsg 40 firstBubble 53 full20 138 series [[6, 0, 0], [40, 10, 0], [53, 10, 10], [138, 57, 10], [163, 57, 15]] msgsReq 3
+open 3 firstMsg 25 firstBubble 45 full20 71 series [[4, 0, 0], [25, 10, 0], [45, 10, 10], [71, 57, 10], [81, 57, 15]] msgsReq 4
+fresh 1 firstMsg 17 firstBubble 35 full20 961 series [[2, 0, 0], [17, 1, 0], [35, 1, 1], [51, 10, 1], [68, 10, 10]] msgsReq 7
+fresh 2 firstMsg 37 firstBubble 75 full20 1080 series [[3, 0, 0], [37, 1, 0], [75, 1, 1], [120, 10, 1], [177, 10, 10]] msgsReq 4
+fresh 3 firstMsg 22 firstBubble 43 full20 999 series [[2, 0, 0], [22, 1, 0], [43, 1, 1], [72, 10, 1], [87, 10, 10]] msgsReq 6
+scroll-a 1 open full 73 scrollMs 17411 113 -> 603 msgsReq 21 netMs 597 bytes 787420 other 3
+scroll-a 2 open full 58 scrollMs 16850 113 -> 603 msgsReq 21 netMs 339 bytes 787420 other 3
+scroll-a 3 open full 62 scrollMs 18777 113 -> 603 msgsReq 22 netMs 651 bytes 832112 other 3
+scroll-b 1 open full 115 scrollMs 15886 193 -> 603 msgsReq 0 netMs 0 bytes 0 other 0
+scroll-b 2 open full 105 scrollMs 16453 193 -> 620 msgsReq 0 netMs 0 bytes 0 other 0
+scroll-b 3 open full 109 scrollMs 18172 193 -> 620 msgsReq 1 netMs 1 bytes 483 other 0
+== next
+open 1 firstMsg 21 firstBubble 50 full20 21 series [[2, 0, 0], [21, 64, 0], [50, 64, 15], [60, 83, 15], [76, 88, 16]] msgsReq 0
+open 2 firstMsg 23 firstBubble 43 full20 23 series [[3, 0, 0], [23, 64, 0], [43, 64, 15], [53, 83, 15], [79, 88, 16]] msgsReq 0
+open 3 firstMsg 37 firstBubble 57 full20 37 series [[2, 0, 0], [37, 64, 0], [57, 83, 15], [81, 88, 16], [107, 113, 16]] msgsReq 0
+fresh 1 firstMsg 18 firstBubble 49 full20 111 series [[2, 0, 0], [18, 1, 0], [34, 10, 0], [49, 10, 10], [111, 57, 10]] msgsReq 12
+fresh 2 firstMsg 11 firstBubble 27 full20 95 series [[2, 0, 0], [11, 1, 0], [27, 1, 1], [35, 10, 1], [50, 10, 10]] msgsReq 13
+fresh 3 firstMsg 26 firstBubble 43 full20 113 series [[4, 0, 0], [26, 1, 0], [29, 10, 0], [43, 10, 10], [113, 57, 10]] msgsReq 12
+scroll-a 1 open full 39 scrollMs 17987 188 -> 603 msgsReq 16 netMs 442 bytes 614123 other 3
+scroll-a 2 open full 19 scrollMs 16523 188 -> 603 msgsReq 17 netMs 509 bytes 658815 other 3
+scroll-a 3 open full 30 scrollMs 16534 188 -> 620 msgsReq 18 netMs 495 bytes 668744 other 3
+scroll-b 1 open full 20 scrollMs 15466 188 -> 620 msgsReq 1 netMs 2 bytes 9929 other 0
+scroll-b 2 open full 25 scrollMs 21751 188 -> 620 msgsReq 0 netMs 0 bytes 0 other 0
+scroll-b 3 open full 34 scrollMs 20912 188 -> 620 msgsReq 0 netMs 0 bytes 0 other 0
+{'db': 'scroll-a-1', 'side': 'main', 'stored': 2880, 'inChunks': 2867, 'gaps': 14}
+{'db': 'scroll-b-1', 'side': 'main', 'stored': 2880, 'inChunks': 2867, 'gaps': 14}
+{'db': 'scroll-a-1', 'side': 'next', 'tables': {'events': 3279, 'chunks': 60, 'chunk_events': 3267}}
+{'db': 'scroll-b-1', 'side': 'next', 'tables': {'events': 3300, 'chunks': 61, 'chunk_events': 3288}}
+{'db': 'scroll-a-2', 'side': 'next', 'tables': {'events': 3300, 'chunks': 61, 'chunk_events': 3288}}
+{'db': 'scroll-b-2', 'side': 'next', 'tables': {'events': 3300, 'chunks': 61, 'chunk_events': 3288}}
+{'db': 'scroll-a-2', 'side': 'main', 'stored': 2880, 'inChunks': 2867, 'gaps': 14}
+{'db': 'scroll-b-2', 'side': 'main', 'stored': 2901, 'inChunks': 2888, 'gaps': 14}
+{'db': 'scroll-a-3', 'side': 'main', 'stored': 2901, 'inChunks': 2888, 'gaps': 14}
+{'db': 'scroll-b-3', 'side': 'main', 'stored': 2901, 'inChunks': 2888, 'gaps': 13}
+{'db': 'scroll-a-3', 'side': 'next', 'tables': {'events': 3300, 'chunks': 61, 'chunk_events': 3288}}
+{'db': 'scroll-b-3', 'side': 'next', 'tables': {'events': 3300, 'chunks': 61, 'chunk_events': 3288}}
+== jump_report.py
+main-jump-a-1 to 620 lastStep [13395, 620] nsteps 19 msgsReq 23 netMs 373 t@400 10068 t@600 13395
+main-jump-a-2 to 620 lastStep [14246, 620] nsteps 19 msgsReq 23 netMs 389 t@400 10627 t@600 14246
+main-jump-a-3 to 620 lastStep [12229, 620] nsteps 20 msgsReq 24 netMs 657 t@400 8811 t@600 12212
+main-jump-b-1 to 620 lastStep [633, 620] nsteps 13 msgsReq 0 netMs 0 t@400 402 t@600 633
+main-jump-b-2 to 620 lastStep [558, 620] nsteps 13 msgsReq 0 netMs 0 t@400 365 t@600 558
+main-jump-b-3 to 620 lastStep [625, 620] nsteps 13 msgsReq 0 netMs 0 t@400 406 t@600 625
+next-jump-a-1 to 620 lastStep [837, 620] nsteps 16 msgsReq 18 netMs 335 t@400 517 t@600 812
+next-jump-a-2 to 620 lastStep [975, 620] nsteps 16 msgsReq 18 netMs 472 t@400 614 t@600 925
+next-jump-a-3 to 620 lastStep [906, 620] nsteps 16 msgsReq 18 netMs 453 t@400 614 t@600 873
+next-jump-b-1 to 620 lastStep [443, 620] nsteps 16 msgsReq 0 netMs 0 t@400 235 t@600 443
+next-jump-b-2 to 620 lastStep [451, 620] nsteps 16 msgsReq 0 netMs 0 t@400 246 t@600 451
+== direct_report.py
+main-direct-a-1 calls 38 total 12073 median 257.0 max 858 msgs 113 -> 620 req 42 netMs 608
+main-direct-a-2 calls 38 total 11410 median 249.5 max 741 msgs 113 -> 620 req 42 netMs 384
+main-direct-b-1 calls 34 total 679 median 20.5 max 38 msgs 188 -> 603 req 0 netMs 0
+main-direct-b-2 calls 34 total 581 median 17.5 max 30 msgs 188 -> 603 req 0 netMs 0
+next-direct-a-1 calls 27 total 1118 median 33 max 152 msgs 188 -> 620 req 35 netMs 733
+next-direct-a-2 calls 27 total 826 median 23 max 92 msgs 188 -> 620 req 35 netMs 493
+next-direct-b-1 calls 24 total 163 median 6.5 max 11 msgs 188 -> 620 req 0 netMs 0
+next-direct-b-2 calls 24 total 165 median 6.0 max 17 msgs 188 -> 620 req 0 netMs 0
+== backfill_report.py
+== main
+1 span 12285 {'request': (5926, 14), 'index_commit': (776, 12), 'doc_build': (283, 1001), 'net_messages': (254, 14), 'take_page': (79, 14), 'save_progress': (71, 14), 'catch_up': (12, 14), 'net_room_keys': (7, 15), 'joins_check': (4, 13), 'filter_indexed': (1, 14)} msgBytes 882022
+2 span 12504 {'request': (6666, 14), 'doc_build': (1281, 1001), 'take_page': (1239, 14), 'index_commit': (882, 13), 'net_messages': (289, 14), 'save_progress': (64, 14), 'catch_up': (14, 14), 'net_room_keys': (7, 15), 'joins_check': (4, 13), 'filter_indexed': (2, 14)} msgBytes 882022
+3 span 11657 {'request': (5267, 14), 'index_commit': (794, 11), 'take_page': (545, 14), 'doc_build': (275, 1001), 'net_messages': (218, 14), 'catch_up': (170, 14), 'save_progress': (67, 14), 'net_room_keys': (7, 14), 'joins_check': (5, 13), 'filter_indexed': (1, 14)} msgBytes 882022
+== next
+1 span 5356 {'index_commit': (315, 5), 'store_write': (313, 14), 'request': (284, 14), 'net_messages': (277, 14), 'take_page': (134, 14), 'save_progress': (67, 14), 'doc_build': (10, 27), 'net_room_keys': (6, 13), 'catch_up': (4, 14), 'decrypt_read': (4, 14), 'joins_check': (2, 14), 'filter_indexed': (1, 14)} msgBytes 880975
+2 span 5405 {'store_write': (352, 14), 'index_commit': (250, 4), 'request': (210, 14), 'net_messages': (203, 14), 'take_page': (134, 14), 'save_progress': (68, 14), 'doc_build': (12, 26), 'decrypt_read': (3, 14), 'net_room_keys': (3, 12), 'joins_check': (1, 14), 'filter_indexed': (1, 14), 'catch_up': (0, 14)} msgBytes 880975
+3 span 5359 {'store_write': (299, 14), 'index_commit': (270, 4), 'request': (219, 14), 'net_messages': (211, 14), 'take_page': (123, 14), 'save_progress': (65, 14), 'net_room_keys': (12, 12), 'doc_build': (9, 24), 'decrypt_read': (4, 14), 'joins_check': (1, 14), 'filter_indexed': (1, 14), 'catch_up': (0, 14)} msgBytes 880975
+--- by phase, split at the first room_keys/keys request
+main 1 first stage->keys 5003 keys->last stage 7282 searchable after recover 7847 post {'request': 1080, 'index_commit': 776, 'doc_build': 283, 'take_page': 27, 'save_progress': 26} pre {'request': 4846, 'take_page': 52, 'save_progress': 46, 'catch_up': 12}
+main 2 first stage->keys 4724 keys->last stage 7780 searchable after recover 8132 post {'request': 2094, 'doc_build': 1281, 'take_page': 1197, 'index_commit': 882, 'save_progress': 28} pre {'request': 4572, 'take_page': 41, 'save_progress': 36, 'catch_up': 13}
+main 3 first stage->keys 4780 keys->last stage 6878 searchable after recover 7270 post {'index_commit': 794, 'request': 637, 'take_page': 497, 'doc_build': 275, 'catch_up': 160} pre {'request': 4629, 'take_page': 48, 'save_progress': 41, 'catch_up': 10}
+next 1 first stage->keys 4922 keys->last stage 434 searchable after recover 614 post {'index_commit': 252, 'doc_build': 9} pre {'store_write': 313, 'request': 284, 'take_page': 134, 'save_progress': 67}
+next 2 first stage->keys 4924 keys->last stage 481 searchable after recover 681 post {'index_commit': 189, 'doc_build': 12} pre {'store_write': 352, 'request': 210, 'take_page': 134, 'save_progress': 68}
+next 3 first stage->keys 4896 keys->last stage 463 searchable after recover 719 post {'index_commit': 216, 'doc_build': 8} pre {'store_write': 299, 'request': 219, 'take_page': 123, 'save_progress': 65}

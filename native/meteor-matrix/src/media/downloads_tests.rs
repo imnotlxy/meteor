@@ -366,16 +366,14 @@ async fn a_download_left_behind_by_the_last_run_is_cleared() {
     assert!(!left.exists());
 }
 
-/// Whatever a file weighs, the first transfer of a process adds the same 26 MiB
-/// or so of pools and buffers (measured with 16, 64 and 256 MiB), so a file a
-/// good deal larger than that shows if it is held. It stays small
-/// enough to hash and decrypt well within the time of a test.
+/// Measures the heap, so what it shows is what the download holds on to. A held
+/// file would show as all of its bytes, and chunks in flight as a few of them.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_large_encrypted_download_passes_through_memory_a_chunk_at_a_time() {
-    use super::super::test_server::peak_memory;
+    use super::super::heap_peak::{peak_growth, start_measuring};
     const LARGE: usize = 64 * 1024 * 1024;
-    const MOST_IT_MAY_ADD: u64 = 40 * 1024 * 1024;
+    const MOST_IT_MAY_ADD: usize = LARGE / 8;
 
     let rig = Rig::start("save-large").await;
     let original = rig.path("original");
@@ -384,15 +382,15 @@ async fn a_large_encrypted_download_passes_through_memory_a_chunk_at_a_time() {
     rig.server
         .serve("file", Content::File(rig.path("ciphertext")));
 
-    let before = peak_memory();
+    let start = start_measuring();
     let id = save(&rig, source, "saved.bin");
     let ended = until_ended(&rig, &id).await;
-    let added = peak_memory().saturating_sub(before);
+    let added = peak_growth(start);
 
     assert_eq!(ended.phase, TransferPhase::Completed, "{ended:?}");
     assert_eq!(file_sha256(&rig.path("saved.bin")), file_sha256(&original));
-    assert!(added < MOST_IT_MAY_ADD, "the peak grew by {added} bytes");
-    println!("peak grew by {added} bytes for a {LARGE} byte file");
+    assert!(added < MOST_IT_MAY_ADD, "the heap grew by {added} bytes");
+    println!("the heap grew by {added} bytes for a {LARGE} byte file");
 }
 
 #[cfg(target_os = "linux")]

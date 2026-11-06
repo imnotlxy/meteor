@@ -591,21 +591,6 @@ impl Rig {
     }
 }
 
-/// The most this process ever held in memory, in bytes.
-#[cfg(target_os = "linux")]
-pub(crate) fn peak_memory() -> u64 {
-    let status = match std::fs::read_to_string("/proc/self/status") {
-        Ok(status) => status,
-        Err(error) => panic!("{error}"),
-    };
-    let line = status.lines().find(|line| line.starts_with("VmHWM:"));
-    let kilobytes = line.and_then(|line| line.split_whitespace().nth(1));
-    match kilobytes.and_then(|kilobytes| kilobytes.parse::<u64>().ok()) {
-        Some(kilobytes) => kilobytes * 1024,
-        None => panic!("no peak in {status}"),
-    }
-}
-
 /// Bytes that aren't all alike, without holding them.
 pub(crate) fn write_pattern_file(path: &Path, size: usize) {
     use std::io::Write;

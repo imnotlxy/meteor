@@ -18,6 +18,7 @@ same setup also runs the memory soak scenarios from issue #226; see
 | `perf_app.dart` | Helpers both tests share: the snapshot, the window, finding rooms |
 | `perf_driver.dart` | Writes a `TimelineSummary` per scenario, and `metrics.json` |
 | `analyze.py` | Median tables, branch comparisons, slow-frame breakdowns and memory tables |
+| `g6/` | The comparison of two stacks built on this, with its raw results; see [its README](g6/README.md) |
 
 The Dart files live here rather than in `integration_test/` because they need a
 seeded server and produce numbers rather than pass/fail results: `flutter test`

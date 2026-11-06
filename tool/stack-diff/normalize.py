@@ -70,7 +70,7 @@ def _timestamp_slots(value: Any, path: str, slots: dict[str, list], labels: Labe
             _timestamp_slots(item, path, slots, labels)
     elif isinstance(value, dict):
         for key, item in value.items():
-            if key in TIMESTAMP_KEYS and isinstance(item, (int, float)):
+            if key in TIMESTAMP_KEYS and type(item) in (int, float):
                 group = slots.setdefault(f"{path}/{key}", [])
                 made = labels.sequence.get(value.get("eventId"), len(labels.sequence))
                 group.append((item, made, len(group), value, key))
@@ -78,17 +78,18 @@ def _timestamp_slots(value: Any, path: str, slots: dict[str, list], labels: Labe
                 _timestamp_slots(item, f"{path}/{key}", slots, labels)
 
 
-def rank_timestamps(container: Any, labels: Labels) -> None:
+def rank_timestamps(container: Any, labels: Labels, newest_is_largest: bool = True) -> None:
     """Replaces every timestamp in `container` by its place among those of the
     same field, counted from the newest, so that one more old item leaves the
     others as they are. Equal ones go by the order the workload made them in,
     because whether two events landed in the same millisecond is an accident of
     the run. Timestamps of different fields are not ranked together: how a receipt
-    and a message fell in time is not something the client decides."""
+    and a message fell in time is not something the client decides. Ranking what
+    is ranked already, with some items gone, takes `newest_is_largest=False`."""
     slots: dict[str, list] = {}
     _timestamp_slots(container, "", slots, labels)
     for group in slots.values():
-        ordered = sorted(group, key=lambda slot: slot[:3], reverse=True)
+        ordered = sorted(group, key=lambda slot: slot[:3], reverse=newest_is_largest)
         for rank, (_, _, _, holder, key) in enumerate(ordered):
             holder[key] = rank
 
@@ -107,17 +108,27 @@ def strip_run_specifics(value: Any) -> Any:
     return value
 
 
-def item_key(item: dict, seen: dict[str, int]) -> str:
+def item_key(
+    item: dict, identity: str | None, seen: dict[str, int], given: dict[str, str]
+) -> str:
     """What a timeline item is called. A labelled event goes by its label. An
     event the workload did not create, such as a membership change, goes by what
-    it is, numbered, so that one extra item doesn't rename all the others."""
+    it is, numbered, so that one extra item doesn't rename all the others. Only
+    `identity`, its ID as the client reported it, tells one event shown twice
+    from two of a kind: the second gets the name of the first, which is what
+    `keyed_by` marks."""
     label = item.get("eventId")
     if isinstance(label, str) and not label.startswith("$"):
         return label
+    if identity in given:
+        return given[identity]
     room_event = item.get("roomEvent") or {}
     kind = f"{item.get('senderId')}:{room_event.get('kind', 'item')}"
     seen[kind] = seen.get(kind, 0) + 1
-    return f"{kind}:{seen[kind]}"
+    key = f"{kind}:{seen[kind]}"
+    if identity:
+        given[identity] = key
+    return key
 
 
 def keyed_by(entries: list[dict], key_of: Callable[[dict], str]) -> dict[str, dict]:
@@ -132,12 +143,20 @@ def keyed_by(entries: list[dict], key_of: Callable[[dict], str]) -> dict[str, di
     return keyed
 
 
+def comparable_receipts(receipts: list[dict]) -> list[dict]:
+    """The app sorts the readers of a message by name and shows a time only in a
+    room of two, so who read it counts, and whether that came with a time."""
+    kept = [receipt | {"timestamp": receipt.get("timestamp") is not None} for receipt in receipts]
+    return sorted(kept, key=lambda receipt: receipt["userId"])
+
+
 def normalize_timeline(snapshot: dict | None, labels: Labels) -> dict | None:
     """A timeline as a dictionary by item, and their order as a list of its own,
     so that a moved item is one difference and not one per item after it."""
     if snapshot is None:
         return None
-    items = strip_run_specifics(rewrite_ids(snapshot.get("items", []), labels))
+    reported = snapshot.get("items", [])
+    items = strip_run_specifics(rewrite_ids(reported, labels))
     for item in items:
         item["reactions"] = [
             reaction
@@ -147,8 +166,18 @@ def normalize_timeline(snapshot: dict | None, labels: Labels) -> dict | None:
     # Ties among the items of a timeline go by the order it lists them in, which
     # is compared on its own.
     rank_timestamps(items, Labels())
+    for item in items:
+        if "readReceipts" in item:
+            item["readReceipts"] = comparable_receipts(item["readReceipts"])
+    # Numbered from the newest, so that a longer window leaves the numbers of the
+    # items both windows hold as they are.
     seen: dict[str, int] = {}
-    keyed = keyed_by(items, lambda item: item_key(item, seen))
+    given: dict[str, str] = {}
+    keys = [
+        item_key(item, original.get("eventId"), seen, given)
+        for item, original in zip(reversed(items), reversed(reported))
+    ]
+    keyed = keyed_by(items, lambda _: keys.pop())
     return {
         "order": list(keyed),
         "readMarkerIndex": snapshot.get("readMarkerIndex"),

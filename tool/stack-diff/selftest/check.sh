@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Same build and seed twice has to show nothing, each planted difference has to
-# fail the comparison where it was planted, and only an explanation of exactly
-# that field and those values lets one through. The peer stays the clean build,
-# so that only the tested client differs.
+# Same build and seed twice has to show nothing but the races the baseline is
+# known for, in what both runs hold of a timeline. Each planted difference has
+# to fail the comparison where it was planted, and only an explanation of
+# exactly that field and those values lets one through. The peer stays the clean
+# build, so that only the tested client differs.
 set -euo pipefail
 
 if [ $# -lt 1 ]; then
@@ -16,7 +17,8 @@ results=$(mktemp -d)
 trap 'rm -rf "$results"' EXIT
 stack_diff=(python3 "$here/../stack_diff.py")
 
-"${stack_diff[@]}" both --strict --left "$built/clean" --right "$built/clean" "$@"
+"${stack_diff[@]}" both --shared-tail --allowlist "$here/baseline-races.toml" \
+    --left "$built/clean" --right "$built/clean" "$@"
 
 caught() {
     local status=0
@@ -41,16 +43,23 @@ caught duplicate 'barriers/[0-9]+/timelines/[^/]+/order|surfaces/[^/]+/export/ti
 caught surface 'surfaces/drafts/export/message/htmlText' "$@"
 
 # An entry per count, the only way to explain what the planted build does.
-for count in $(seq 1 200); do
+cp "$here/baseline-races.toml" "$results/allowlist.toml"
+for count in $(seq 0 200); do
     cat >> "$results/allowlist.toml" <<TOML
 [[allow]]
 path = "barriers/*/rooms/*/unreadCount"
 left = $count
-right = $((count - 1))
-why = "The planted build shows one unread message too few."
+right = $((count + 1))
+why = "The planted build shows one unread message too many."
+
+[[allow]]
+path = "surfaces/favouritesAndFolders/export/*/unreadCount"
+left = $count
+right = $((count + 1))
+why = "The planted build shows one unread message too many."
 TOML
 done
-"${stack_diff[@]}" compare --allowlist "$results/allowlist.toml" \
+"${stack_diff[@]}" compare --shared-tail --allowlist "$results/allowlist.toml" \
     "$results/planted/left.json" "$results/planted/right.json" > "$results/explained.txt"
 tail -1 "$results/explained.txt"
 echo "the planted differences were caught, and only an explanation lets one through"

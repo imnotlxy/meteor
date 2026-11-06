@@ -1,0 +1,157 @@
+# What two runs of the baseline may differ in, for the first step of check.sh.
+
+[[allow]]
+path = "barriers/*/rooms/room:ownSpace/lastMessage/preview/event/kind"
+left = "topicChanged"
+right = "memberJoined"
+why = "The baseline shows either of two events as the preview of a new space, whichever way a run goes, so two runs of it differ here. Nothing else may."
+
+[[allow]]
+path = "barriers/*/rooms/room:ownSpace/lastMessage/preview/event/kind"
+left = "memberJoined"
+right = "topicChanged"
+why = "The baseline shows either of two events as the preview of a new space, whichever way a run goes, so two runs of it differ here. Nothing else may."
+
+[[allow]]
+path = "barriers/*/rooms/room:ownSpace/lastMessage/preview/event/targetIsMe"
+left = false
+right = true
+why = "The baseline shows either of two events as the preview of a new space, whichever way a run goes, so two runs of it differ here. Nothing else may."
+
+[[allow]]
+path = "barriers/*/rooms/room:ownSpace/lastMessage/preview/event/targetIsMe"
+left = true
+right = false
+why = "The baseline shows either of two events as the preview of a new space, whichever way a run goes, so two runs of it differ here. Nothing else may."
+
+[[allow]]
+path = "barriers/*/rooms/room:ownSpace/lastMessage/preview/event/targetName"
+left = "<null>"
+right = "tested"
+why = "The baseline shows either of two events as the preview of a new space, whichever way a run goes, so two runs of it differ here. Nothing else may."
+
+[[allow]]
+path = "barriers/*/rooms/room:ownSpace/lastMessage/preview/event/targetName"
+left = "tested"
+right = "<null>"
+why = "The baseline shows either of two events as the preview of a new space, whichever way a run goes, so two runs of it differ here. Nothing else may."
+
+[[allow]]
+path = "barriers/*/rooms/room:ownSpace/lastMessage/preview/event/value"
+left = "Of this run"
+right = "<null>"
+why = "The baseline shows either of two events as the preview of a new space, whichever way a run goes, so two runs of it differ here. Nothing else may."
+
+[[allow]]
+path = "barriers/*/rooms/room:ownSpace/lastMessage/preview/event/value"
+left = "<null>"
+right = "Of this run"
+why = "The baseline shows either of two events as the preview of a new space, whichever way a run goes, so two runs of it differ here. Nothing else may."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary"
+left = "<missing>"
+right = "<null>"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary"
+left = "<null>"
+right = "<missing>"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/latestReply/eventId"
+left = "own.theirs"
+right = "<missing>"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/latestReply/eventId"
+left = "<missing>"
+right = "own.theirs"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/latestReply/preview/body"
+left = "theirs in the thread"
+right = "<missing>"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/latestReply/preview/body"
+left = "<missing>"
+right = "theirs in the thread"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/latestReply/preview/type"
+left = "text"
+right = "<missing>"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/latestReply/preview/type"
+left = "<missing>"
+right = "text"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/latestReply/senderAvatarUrl"
+left = "<null>"
+right = "<missing>"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/latestReply/senderAvatarUrl"
+left = "<missing>"
+right = "<null>"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/latestReply/senderId"
+left = "peer"
+right = "<missing>"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/latestReply/senderId"
+left = "<missing>"
+right = "peer"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/latestReply/senderName"
+left = "peer"
+right = "<missing>"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/latestReply/senderName"
+left = "<missing>"
+right = "peer"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/latestReply/timestampMillis"
+left = 0
+right = "<missing>"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/latestReply/timestampMillis"
+left = "<missing>"
+right = 0
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/numReplies"
+left = 2
+right = "<missing>"
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/numReplies"
+left = "<missing>"
+right = 2
+why = "The baseline, in a debug build, shows the root of a thread with or without its summary, whichever way a run goes."

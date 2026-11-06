@@ -16,11 +16,15 @@ from compare import (  # noqa: E402
     Allowance,
     BadAllowlist,
     Difference,
+    FactAllowance,
+    ItemAllowance,
+    WindowLength,
     differences,
     gaps,
     judge,
     load_allowlist,
 )
+from facts import LOADED_AT_FIRST_LOOK, UnreadGap, WorkloadFacts, facts_of  # noqa: E402
 from normalize import (  # noqa: E402
     Labels,
     normalize_rooms,
@@ -46,6 +50,10 @@ from workload import ACTS_ON_WHAT_IS_SHOWN, generate  # noqa: E402
 def run_of(unread: int) -> dict:
     barrier = {"rooms": {"room:a": {"unreadCount": unread}}}
     return {"blocked": None, "steps": 1, "barriers": {"0": barrier}, "surfaces": {}}
+
+
+NO_FACTS = WorkloadFacts()
+ALLOWLIST = Path(__file__).resolve().parent.parent / "allowlist.toml"
 
 
 def item(event_id: str, sender: str = "@a:s") -> dict:
@@ -173,6 +181,457 @@ def quietly(left: dict, right: dict) -> int:
         return compare_results(left, right, None)
 
 
+def windowed(*event_ids: str, marker: int | None = None) -> dict:
+    items = {event_id: {"body": event_id} for event_id in event_ids}
+    return {"order": list(event_ids), "readMarkerIndex": marker, "items": items}
+
+
+def windowed_run(timeline: dict) -> dict:
+    barrier = {"timelines": {"room": timeline}}
+    return {"blocked": None, "steps": {}, "barriers": {"0": barrier}, "surfaces": {}}
+
+
+class SharedTail(unittest.TestCase):
+    def verdict(self, left: dict, right: dict):
+        return judge(windowed_run(left), windowed_run(right), [], shared_tail=True)
+
+    def paths(self, left: dict, right: dict) -> list[str]:
+        return [difference.path for difference in self.verdict(left, right).unexplained]
+
+    def test_a_longer_window_is_no_difference_but_is_summed_up(self):
+        verdict = self.verdict(windowed("a", "b", "c"), windowed("b", "c"))
+        self.assertEqual(verdict.unexplained, [])
+        self.assertEqual(
+            verdict.windows, [WindowLength("barriers/0/timelines/room", 3, 2)]
+        )
+
+    def test_it_is_a_difference_unless_asked_for(self):
+        left, right = windowed_run(windowed("a", "b")), windowed_run(windowed("b"))
+        self.assertTrue(judge(left, right, []).unexplained)
+
+    def test_a_field_of_a_shared_item_still_differs(self):
+        right = windowed("b", "c")
+        right["items"]["c"]["body"] = "changed"
+        self.assertEqual(
+            self.paths(windowed("a", "b", "c"), right),
+            ["barriers/0/timelines/room/items/c/body"],
+        )
+
+    def test_an_event_missing_from_the_middle_still_differs(self):
+        paths = self.paths(windowed("a", "b", "c", "d"), windowed("b", "d"))
+        self.assertIn("barriers/0/timelines/room/items/c/body", paths)
+        self.assertIn("barriers/0/timelines/room/order", paths)
+
+    def test_one_more_at_the_new_end_still_differs(self):
+        self.assertIn(
+            "barriers/0/timelines/room/items/d/body",
+            self.paths(windowed("a", "b", "c", "d"), windowed("b", "c")),
+        )
+
+    def test_a_changed_order_still_differs(self):
+        self.assertEqual(
+            self.paths(windowed("a", "b", "c"), windowed("c", "b")),
+            ["barriers/0/timelines/room/order"],
+        )
+
+    def test_a_repeat_older_than_the_shared_part_still_differs(self):
+        self.assertTrue(self.paths(windowed("a", "a#2", "b"), windowed("b")))
+
+    def test_windows_without_anything_shared_still_differ(self):
+        self.assertTrue(self.paths(windowed("a", "b"), windowed("c")))
+
+    def test_an_empty_window_still_differs(self):
+        self.assertTrue(self.paths(windowed("a", "b"), windowed()))
+
+    def test_a_read_marker_counts_from_the_shared_part(self):
+        left = windowed("a", "b", "c", marker=2)
+        self.assertEqual(self.paths(left, windowed("b", "c", marker=1)), [])
+        self.assertEqual(
+            self.paths(left, windowed("b", "c", marker=0)),
+            ["barriers/0/timelines/room/readMarkerIndex"],
+        )
+
+    def test_a_read_marker_older_than_the_shared_part_is_not_compared(self):
+        self.assertEqual(self.paths(windowed("a", "b", "c", marker=0), windowed("b", "c")), [])
+
+    def test_the_runs_themselves_stay_as_they_were(self):
+        left = windowed_run(windowed("a", "b"))
+        judge(left, windowed_run(windowed("b")), [], shared_tail=True)
+        self.assertEqual(left["barriers"]["0"]["timelines"]["room"]["order"], ["a", "b"])
+
+    def test_items_nobody_labelled_keep_their_number_in_a_longer_window(self):
+        def order(*senders: str) -> list[str]:
+            items = [item(f"$unknown{n}", sender) for n, sender in enumerate(senders)]
+            return normalize_timeline({"items": items}, Labels())["order"]
+
+        self.assertEqual(order("@a:s", "@a:s")[-1:], order("@a:s"))
+
+
+class ItemEntries(unittest.TestCase):
+    entry = dict(
+        path="barriers/*/timelines/*",
+        side="left",
+        field="redaction",
+        fact="redactedThreadReply",
+        why="w",
+    )
+    facts = WorkloadFacts(redacted_thread_replies={"0": {"room": frozenset({"b"})}})
+
+    def run_pair(self, left, right, entry=None, facts=None, shared_tail=False):
+        allowance = ItemAllowance(**(entry or self.entry))
+        return judge(
+            windowed_run(left),
+            windowed_run(right),
+            [allowance],
+            shared_tail,
+            facts or self.facts,
+        )
+
+    def tombstone(self) -> dict:
+        timeline = windowed("a", "b", "c")
+        timeline["items"]["b"]["redaction"] = {"redactedById": "peer"}
+        return timeline
+
+    def test_an_item_only_one_side_shows_is_explained_by_what_it_has(self):
+        verdict = self.run_pair(self.tombstone(), windowed("a", "c"))
+        self.assertEqual(verdict.unexplained, [])
+        self.assertEqual([path for path, _ in verdict.dropped], [
+            "barriers/0/timelines/room/items/b"
+        ])
+
+    def test_an_item_without_that_field_stays_a_difference(self):
+        self.assertTrue(self.run_pair(windowed("a", "b", "c"), windowed("a", "c")).unexplained)
+
+    def test_the_other_side_is_not_explained(self):
+        self.assertTrue(self.run_pair(windowed("a", "c"), self.tombstone()).unexplained)
+
+    def test_an_item_both_sides_show_stays_compared(self):
+        verdict = self.run_pair(self.tombstone(), windowed("a", "b", "c"))
+        self.assertIn(
+            "barriers/0/timelines/room/items/b/redaction/redactedById",
+            [difference.path for difference in verdict.unexplained],
+        )
+
+    def test_another_timeline_is_not_explained(self):
+        entry = self.entry | {"path": "barriers/*/timelines/other"}
+        self.assertTrue(self.run_pair(self.tombstone(), windowed("a", "c"), entry).unexplained)
+
+    def test_the_others_keep_their_places(self):
+        left, right = self.tombstone(), windowed("a", "c")
+        for rank, key in enumerate(("c", "b", "a")):
+            left["items"][key]["timestampMillis"] = rank
+        right["items"]["c"]["timestampMillis"] = 0
+        right["items"]["a"]["timestampMillis"] = 1
+        self.assertEqual(self.run_pair(left, right).unexplained, [])
+
+    def test_a_read_marker_after_it_moves_with_the_others(self):
+        left = self.tombstone()
+        left["readMarkerIndex"] = 2
+        self.assertEqual(self.run_pair(left, windowed("a", "c", marker=1)).unexplained, [])
+
+    def test_a_plain_redacted_message_that_went_missing_stays_a_difference(self):
+        nothing_taken_back_in_a_thread = WorkloadFacts(
+            redacted_thread_replies={"0": {"room": frozenset()}}
+        )
+        verdict = self.run_pair(
+            self.tombstone(), windowed("a", "c"), facts=nothing_taken_back_in_a_thread
+        )
+        self.assertTrue(verdict.unexplained)
+        self.assertEqual(verdict.dropped, [])
+
+    def test_a_thread_reply_of_another_room_explains_nothing(self):
+        elsewhere = WorkloadFacts(redacted_thread_replies={"0": {"other": frozenset({"b"})}})
+        self.assertTrue(
+            self.run_pair(self.tombstone(), windowed("a", "c"), facts=elsewhere).unexplained
+        )
+
+    def test_a_thread_reply_of_a_later_barrier_explains_nothing(self):
+        later = WorkloadFacts(redacted_thread_replies={"1": {"room": frozenset({"b"})}})
+        self.assertTrue(
+            self.run_pair(self.tombstone(), windowed("a", "c"), facts=later).unexplained
+        )
+
+    def test_a_redacted_thread_reply_shown_twice_stays_a_difference(self):
+        twice = windowed("a", "b", "b#2", "c")
+        for key in ("b", "b#2"):
+            twice["items"][key]["redaction"] = {"redactedById": "peer"}
+        verdict = self.run_pair(twice, self.tombstone())
+        self.assertIn(
+            "barriers/0/timelines/room/order",
+            [difference.path for difference in verdict.unexplained],
+        )
+        self.assertEqual(verdict.dropped, [])
+
+    def test_a_redacted_thread_reply_shown_twice_against_none_stays_a_difference(self):
+        twice = windowed("a", "b", "b#2", "c")
+        for key in ("b", "b#2"):
+            twice["items"][key]["redaction"] = {"redactedById": "peer"}
+        verdict = self.run_pair(twice, windowed("a", "c"))
+        self.assertIn(
+            "barriers/0/timelines/room/items/b#2",
+            [
+                "/".join(difference.path.split("/")[:6])
+                for difference in verdict.unexplained
+            ],
+        )
+
+    def test_a_side_is_left_or_right(self):
+        with self.assertRaises(BadAllowlist):
+            ItemAllowance(**self.entry | {"side": "both"})
+
+    def test_a_path_starts_at_a_part_of_a_run(self):
+        with self.assertRaises(BadAllowlist):
+            ItemAllowance(**self.entry | {"path": "timelines/*"})
+
+    def test_a_fact_is_one_that_is_known(self):
+        with self.assertRaises(BadAllowlist):
+            ItemAllowance(**self.entry | {"fact": "somethingElse"})
+
+
+class RepeatedSystemEvents(unittest.TestCase):
+    """Membership changes carry no label, so what tells them apart is the ID
+    they had before it was rewritten."""
+
+    def timeline(self, *event_ids: str) -> dict:
+        snapshot = {"items": [item(event_id) for event_id in event_ids]}
+        normalized = normalize_timeline(snapshot, Labels())
+        return normalized | {"readMarkerIndex": None}
+
+    def verdict(self, left: dict, right: dict):
+        return judge(windowed_run(left), windowed_run(right), [], shared_tail=True)
+
+    def test_one_event_shown_twice_is_marked(self):
+        self.assertEqual(
+            self.timeline("$join", "$join")["order"], ["@a:s:item:1", "@a:s:item:1#2"]
+        )
+
+    def test_two_events_of_a_kind_are_not(self):
+        self.assertEqual(
+            self.timeline("$join", "$other")["order"], ["@a:s:item:2", "@a:s:item:1"]
+        )
+
+    def test_a_repeat_does_not_rename_what_came_before(self):
+        self.assertEqual(
+            self.timeline("$old", "$join", "$join")["order"][0],
+            self.timeline("$old", "$join")["order"][0],
+        )
+
+    def test_items_without_an_id_are_not_one_event(self):
+        snapshot = {"items": [item(None), item(None)]}
+        self.assertEqual(
+            normalize_timeline(snapshot, Labels())["order"], ["@a:s:item:2", "@a:s:item:1"]
+        )
+
+    def test_a_repeat_among_what_both_hold_is_a_difference(self):
+        verdict = self.verdict(self.timeline("$join", "$join"), self.timeline("$join"))
+        self.assertTrue(verdict.unexplained)
+
+    def test_a_repeat_older_than_what_both_hold_is_not_trimmed_away(self):
+        left = self.timeline("$join", "$join", "$shared")
+        right = self.timeline("$shared")
+        self.assertEqual(left["order"][-1], right["order"][-1])
+        self.assertTrue(self.verdict(left, right).unexplained)
+
+    def test_an_event_only_a_longer_window_holds_is_trimmed(self):
+        left = self.timeline("$join", "$shared")
+        self.assertEqual(self.verdict(left, self.timeline("$shared")).unexplained, [])
+
+
+def steps_of(*steps: tuple) -> list[dict]:
+    """Steps of one room, closed by a barrier: `(op, label, more...)`."""
+    keys = ("op", "label")
+    made = [{"room": "room"} | dict(zip(keys, step[:2])) | dict(step[2:]) for step in steps]
+    return made + [{"op": "barrier", "index": 7}]
+
+
+class Facts(unittest.TestCase):
+    def gap(self, *steps: tuple) -> UnreadGap:
+        return facts_of(steps_of(*steps)).gap("7", "room")
+
+    def test_nothing_taken_back_leaves_no_gap(self):
+        self.assertEqual(self.gap(("peer_message", "a")), UnreadGap())
+
+    def test_a_message_taken_back_is_one_message(self):
+        self.assertEqual(
+            self.gap(("peer_message", "a"), ("peer_redact", "r", ("target", "a"))),
+            UnreadGap(1, 0),
+        )
+
+    def test_a_mention_taken_back_is_one_of_each(self):
+        self.assertEqual(
+            self.gap(
+                ("peer_message", "a", ("mention", True)),
+                ("peer_redact", "r", ("target", "a")),
+            ),
+            UnreadGap(1, 1),
+        )
+
+    def test_a_thread_reply_taken_back_is_one_message(self):
+        self.assertEqual(
+            self.gap(("peer_thread", "t"), ("peer_redact", "r", ("target", "t"))),
+            UnreadGap(1, 0),
+        )
+
+    def test_what_was_read_before_it_was_taken_back_is_not_a_gap(self):
+        self.assertEqual(
+            self.gap(
+                ("peer_message", "a"),
+                ("tested_read", "x"),
+                ("peer_redact", "r", ("target", "a")),
+            ),
+            UnreadGap(),
+        )
+
+    def test_reading_afterwards_closes_the_gap(self):
+        self.assertEqual(
+            self.gap(
+                ("peer_message", "a"),
+                ("peer_redact", "r", ("target", "a")),
+                ("tested_send", "x"),
+            ),
+            UnreadGap(),
+        )
+
+    def test_a_barrier_holds_what_was_true_at_it(self):
+        steps = [
+            {"op": "peer_message", "room": "room", "label": "a"},
+            {"op": "barrier", "index": 1},
+            {"op": "peer_redact", "room": "room", "label": "r", "target": "a"},
+            {"op": "barrier", "index": 3},
+        ]
+        facts = facts_of(steps)
+        self.assertEqual(facts.gap("1", "room"), UnreadGap())
+        self.assertEqual(facts.gap("3", "room"), UnreadGap(1, 0))
+
+    def test_the_run_ends_with_a_barrier_of_its_own(self):
+        steps = steps_of(("peer_message", "a"), ("peer_redact", "r", ("target", "a")))
+        self.assertEqual(facts_of(steps).gap(str(len(steps)), "room"), UnreadGap(1, 0))
+
+    def test_opening_the_room_with_history_nobody_read(self):
+        steps = [{"op": "tested_open", "room": "history"}, {"op": "barrier", "index": 1}]
+        self.assertEqual(
+            facts_of(steps).gap("1", "history"), UnreadGap(LOADED_AT_FIRST_LOOK, 0)
+        )
+
+    def test_opening_the_room_with_history_after_reading_it(self):
+        steps = [
+            {"op": "tested_read", "room": "history"},
+            {"op": "tested_open", "room": "history"},
+            {"op": "barrier", "index": 2},
+        ]
+        self.assertEqual(facts_of(steps).gap("2", "history"), UnreadGap())
+
+    def test_opening_any_other_room_loads_nothing_it_counts(self):
+        self.assertEqual(self.gap(("tested_open", "x")), UnreadGap())
+
+    def test_only_a_thread_reply_is_noted_as_one(self):
+        facts = facts_of(
+            steps_of(
+                ("peer_message", "a"),
+                ("peer_thread", "t"),
+                ("peer_redact", "r", ("target", "a")),
+                ("peer_redact", "s", ("target", "t")),
+            )
+        )
+        self.assertTrue(facts.is_redacted_thread_reply("7", "room", "t"))
+        self.assertFalse(facts.is_redacted_thread_reply("7", "room", "a"))
+
+
+class UnreadGaps(unittest.TestCase):
+    """Against the allowlist in use, so that a broad entry can't creep back."""
+
+    def counts(self, room: str, count: int, mentions: int = 0) -> dict:
+        return {
+            "blocked": None,
+            "steps": {},
+            "surfaces": {},
+            "barriers": {
+                "0": {
+                    "rooms": {
+                        f"room:{room}": {"unreadCount": count, "unreadMentionsCount": mentions}
+                    }
+                }
+            },
+        }
+
+    def unexplained(self, left: dict, right: dict, facts: WorkloadFacts) -> list[str]:
+        verdict = judge(left, right, load_allowlist(ALLOWLIST), facts=facts)
+        return [difference.path for difference in verdict.unexplained]
+
+    def gaps(self, **rooms: UnreadGap) -> WorkloadFacts:
+        return WorkloadFacts(unread_gaps={"0": rooms})
+
+    def test_the_gap_the_workload_says(self):
+        facts = self.gaps(quiet=UnreadGap(2, 1))
+        self.assertEqual(
+            self.unexplained(self.counts("quiet", 5, 1), self.counts("quiet", 3, 0), facts), []
+        )
+
+    def test_a_missed_message_where_nothing_was_taken_back(self):
+        self.assertEqual(
+            self.unexplained(self.counts("quiet", 1), self.counts("quiet", 0), self.gaps()),
+            ["barriers/0/rooms/room:quiet/unreadCount"],
+        )
+
+    def test_a_missed_message_on_top_of_one_taken_back(self):
+        facts = self.gaps(quiet=UnreadGap(1, 0))
+        self.assertTrue(
+            self.unexplained(self.counts("quiet", 2), self.counts("quiet", 0), facts)
+        )
+
+    def test_a_message_taken_back_in_another_room(self):
+        facts = self.gaps(other=UnreadGap(1, 0))
+        self.assertTrue(
+            self.unexplained(self.counts("quiet", 1), self.counts("quiet", 0), facts)
+        )
+
+    def test_a_message_taken_back_after_that_barrier(self):
+        facts = WorkloadFacts(unread_gaps={"1": {"quiet": UnreadGap(1, 0)}})
+        self.assertTrue(
+            self.unexplained(self.counts("quiet", 1), self.counts("quiet", 0), facts)
+        )
+
+    def test_the_new_stack_counting_more_is_not_the_gap(self):
+        facts = self.gaps(quiet=UnreadGap(1, 0))
+        self.assertTrue(
+            self.unexplained(self.counts("quiet", 0), self.counts("quiet", 1), facts)
+        )
+
+    def test_a_mention_missed_where_none_was_taken_back(self):
+        facts = self.gaps(quiet=UnreadGap(1, 0))
+        self.assertEqual(
+            self.unexplained(self.counts("quiet", 1, 1), self.counts("quiet", 0, 0), facts),
+            ["barriers/0/rooms/room:quiet/unreadMentionsCount"],
+        )
+
+    def test_a_fact_is_one_that_is_known(self):
+        with self.assertRaises(BadAllowlist):
+            FactAllowance("barriers/*/rooms/*/unreadCount", "somethingElse", "w")
+
+    def test_a_count_outside_a_barrier_explains_nothing(self):
+        entry = FactAllowance("surfaces/*/unreadCount", "unreadMessages", "w")
+        found = Difference("surfaces/x/unreadCount", 1, 0)
+        self.assertFalse(entry.explains(found, self.gaps(x=UnreadGap(1, 0))))
+
+
+class Receipts(unittest.TestCase):
+    def receipts(self, *receipts: dict) -> list[dict]:
+        snapshot = {"items": [item("$a") | {"readReceipts": list(receipts)}]}
+        (shown,) = normalize_timeline(snapshot, Labels())["items"].values()
+        return shown["readReceipts"]
+
+    def test_their_order_is_not_compared(self):
+        one = {"userId": "a", "timestamp": 5}
+        other = {"userId": "b", "timestamp": 9}
+        self.assertEqual(self.receipts(one, other), self.receipts(other, one))
+
+    def test_a_reader_without_a_time_differs(self):
+        self.assertNotEqual(
+            self.receipts({"userId": "a", "timestamp": 5}),
+            self.receipts({"userId": "a", "timestamp": None}),
+        )
+
+
 class RequiredSurfaces(unittest.TestCase):
     def uncovered(self) -> dict:
         run = finished_run()
@@ -298,38 +757,38 @@ class AllowlistEntries(unittest.TestCase):
         return Difference(path, left, right)
 
     def test_a_wildcard_matches_one_segment(self):
-        self.assertTrue(self.entry().explains(self.difference()))
+        self.assertTrue(self.entry().explains(self.difference(), NO_FACTS))
 
     def test_a_wildcard_does_not_span_segments(self):
         deeper = self.difference("barriers/0/rooms/room:a/extra/unreadCount")
-        self.assertFalse(self.entry().explains(deeper))
+        self.assertFalse(self.entry().explains(deeper, NO_FACTS))
 
     def test_a_wildcard_does_not_match_nothing(self):
-        self.assertFalse(self.entry().explains(self.difference("barriers/0/rooms/unreadCount")))
+        self.assertFalse(self.entry().explains(self.difference("barriers/0/rooms/unreadCount"), NO_FACTS))
 
     def test_another_field_is_not_explained(self):
         other = self.difference("barriers/0/rooms/room:a/unreadMentionsCount")
-        self.assertFalse(self.entry().explains(other))
+        self.assertFalse(self.entry().explains(other, NO_FACTS))
 
     def test_other_left_value_is_not_explained(self):
-        self.assertFalse(self.entry().explains(self.difference(left=2)))
+        self.assertFalse(self.entry().explains(self.difference(left=2), NO_FACTS))
 
     def test_other_right_value_is_not_explained(self):
-        self.assertFalse(self.entry().explains(self.difference(right=1)))
+        self.assertFalse(self.entry().explains(self.difference(right=1), NO_FACTS))
 
     def test_a_field_only_one_side_has(self):
         entry = self.entry(right=MISSING)
-        self.assertTrue(entry.explains(self.difference(right=MISSING)))
+        self.assertTrue(entry.explains(self.difference(right=MISSING), NO_FACTS))
 
     def test_null_has_a_spelling(self):
         entry = self.entry(left=NULL)
-        self.assertTrue(entry.explains(self.difference(left=None)))
+        self.assertTrue(entry.explains(self.difference(left=None), NO_FACTS))
 
     def test_a_slash_in_a_key_stays_inside_its_segment(self):
         left = {"barriers": {"a/b": {"unreadCount": 1}}}
         right = {"barriers": {"a/b": {"unreadCount": 0}}}
         (found,) = differences(left, right)
-        self.assertTrue(Allowance("barriers/*/unreadCount", "why", 1, 0).explains(found))
+        self.assertTrue(Allowance("barriers/*/unreadCount", "why", 1, 0).explains(found, NO_FACTS))
 
     def test_broad_paths_are_refused(self):
         for path in (
