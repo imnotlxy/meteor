@@ -60,8 +60,16 @@ impl Heards {
     /// a wait for what never happens.
     pub(crate) async fn until(&self, condition: impl Fn(&[Heard]) -> bool) {
         let mut heard = self.0.subscribe();
-        let waited = heard.wait_for(|heard| condition(heard)).await;
-        assert!(waited.is_ok(), "the sender is `self`");
+        loop {
+            // Outside of the lock of the list: a timeline publishing holds
+            // its snapshots while telling this, and conditions read those.
+            let so_far = heard.borrow_and_update().clone();
+            if condition(&so_far) {
+                return;
+            }
+            let changed = heard.changed().await;
+            assert!(changed.is_ok(), "the sender is `self`");
+        }
     }
 
     /// Waits for the latest sync state to be one `condition` accepts.
@@ -263,6 +271,11 @@ impl App {
     /// Has the rooms connection take in `rooms`, and returns with them
     /// committed: the room that comes along shows only after that.
     pub(crate) async fn sync_rooms(&self, rooms: Value) {
+        self.sync_response(rooms, json!({})).await;
+    }
+
+    /// As [`Self::sync_rooms`], with `extensions` in the same response.
+    pub(crate) async fn sync_response(&self, rooms: Value, extensions: Value) {
         let marker = {
             let mut state = self.server.state();
             let marker = format!(
@@ -271,7 +284,9 @@ impl App {
             );
             let mut rooms = rooms;
             rooms[&marker] = new_room(vec![member(ALICE, "join", None)], false);
-            state.room_responses.push_back(json!({ "rooms": rooms }));
+            state
+                .room_responses
+                .push_back(json!({ "rooms": rooms, "extensions": extensions }));
             marker
         };
         self.heard.until_listed(&marker).await;

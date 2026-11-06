@@ -32,6 +32,13 @@ pub struct RoomMediaItemData {
     pub timestamp_millis: i64,
 }
 
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomMediaPageData {
+    pub items: Vec<RoomMediaItemData>,
+    pub reached_boundary: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RoomMediaKind {

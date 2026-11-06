@@ -31,7 +31,7 @@ pub use error::{StoreError, is_database_damage};
 pub use queries::{
     chunks::{ChunkEventPosition, ChunkRow},
     drafts::{DraftKind, DraftRow},
-    events::StoredEvent,
+    events::{SenderEncryptionInfo, StoredEvent},
     members::MemberRow,
     meta::{MetaKey, SyncConnection},
     receipts::{PendingReadRow, ReceiptRow},

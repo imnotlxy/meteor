@@ -4,11 +4,11 @@ use super::{
     GlobalSettings,
     events::{AccountEvent, AppEvent, EventSink, MediaFileProgress},
     layout::{self, AccountCard, AccountDir, AccountLockError},
-    snapshots::TimelineSnapshots,
     tasks::AccountTasks,
 };
 use crate::runtime::{Session, encoded_room_list};
 use meteor_dto::{AccountId, AccountUnreadData, ErrorCode, HubError, SyncStatusData};
+use meteor_timeline::snapshot::SnapshotStore;
 use ruma::api::client::uiaa::AuthData;
 use std::{
     fmt,
@@ -32,7 +32,7 @@ pub struct Account {
     /// ended nothing of it comes out any more.
     outlet: RwLock<bool>,
     tasks: AccountTasks,
-    timelines: TimelineSnapshots,
+    timelines: Arc<SnapshotStore>,
     /// What hot restart tells a new Dart isolate.
     sync_state: Mutex<Option<SyncStatusData>>,
     /// `None` until the room list was first looked at.
@@ -149,7 +149,7 @@ impl Account {
             sink,
             outlet: RwLock::new(true),
             tasks: AccountTasks::new(),
-            timelines: TimelineSnapshots::default(),
+            timelines: Arc::default(),
             sync_state: Mutex::new(None),
             unread: Mutex::new(None),
             session: Mutex::new(None),
@@ -170,11 +170,15 @@ impl Account {
         &self.settings
     }
 
+    pub(crate) fn global_settings(&self) -> Arc<GlobalSettings> {
+        self.settings.clone()
+    }
+
     pub fn tasks(&self) -> &AccountTasks {
         &self.tasks
     }
 
-    pub fn timelines(&self) -> &TimelineSnapshots {
+    pub fn timelines(&self) -> &Arc<SnapshotStore> {
         &self.timelines
     }
 

@@ -24,6 +24,7 @@ from harness.fences import item_by_event, settled_item, to_device_fence
 from harness.headless import Client, CommandFailed, Launch
 from harness.matrix import PASSWORD, quote
 from normalize import (
+    TIMESTAMP_KEYS,
     keyed_by,
     normalize_timeline,
     normalize_verification,
@@ -56,6 +57,7 @@ IDENTITY_RESET = "identityReset"
 ORGANIZING = "favouritesAndFolders"
 SPACES = "spaces"
 KNOCKING = "knocking"
+THREADS = "threadsEditsAndPins"
 # In the order they run. The last two change identities for good.
 REQUIRED_SURFACES = (
     CONVERSATION,
@@ -70,6 +72,7 @@ REQUIRED_SURFACES = (
     ATTACHMENTS,
     OFFLINE,
     NOTIFICATIONS,
+    THREADS,
     PUSH_RULES,
     KEY_BACKUP,
     BACKUP_RESTORE,
@@ -90,6 +93,7 @@ BUILDS_ON = {
     IDENTITY_CHANGE: (SAS,),
     ORGANIZING: (MEMBERS,),
     SPACES: (MEMBERS,),
+    THREADS: (MEMBERS,),
 }
 
 SECRET_ROOM = "e2ee"
@@ -161,6 +165,15 @@ def identity_reset(client: Client) -> dict:
     asked = client.command("start_identity_reset")
     done = client.command("submit_identity_reset_password", {"password": PASSWORD})
     return {"asked": asked, "done": done}
+
+
+def without_times(value: Any) -> Any:
+    if isinstance(value, list):
+        return [without_times(item) for item in value]
+    if isinstance(value, dict):
+        kept = {key: item for key, item in value.items() if key not in TIMESTAMP_KEYS}
+        return {key: without_times(item) for key, item in kept.items()}
+    return value
 
 
 def rooms_of(client: Client) -> list[dict]:
@@ -1038,6 +1051,69 @@ class Surfaces:
             "members": self.members_of(room),
         }
 
+    def thread_reply(self, client: Client, room: str, root: str, body: str, label: str) -> str:
+        answer = client.command(
+            "send_message",
+            {"roomId": room, "threadRootEventId": root, "body": body, "mentions": []},
+        )
+        return self.label(answer["eventId"], label)
+
+    def threads(self) -> dict:
+        """A thread as its own timeline, the versions of an edited message and
+        the pins of the room, in the room of the tested client."""
+        room = self.run.room_ids[OWN_ROOM]
+        self.tested.command("timeline_open", {"roomId": room})
+        answer = self.tested.command(
+            "send_message", {"roomId": room, "body": "thread root", "mentions": []}
+        )
+        root = self.label(answer["eventId"], "own.root")
+        self.tested.command("timeline_open", {"roomId": room, "threadRootEventId": root})
+        self.thread_reply(self.tested, room, root, "mine in the thread", "own.mine")
+        theirs = self.thread_reply(self.peer, room, root, "theirs in the thread", "own.theirs")
+        thread_key = f"{room}|thread|{root}"
+
+        def shows(key: str, event_id: str, body: str | None = None) -> dict | None:
+            snapshot = self.tested.snapshot(key) or {"items": []}
+            items = [item for item in snapshot["items"] if item.get("eventId") == event_id]
+            return next((i for i in items if body is None or i["body"] == body), None)
+
+        self.tested.until(lambda: shows(thread_key, theirs), "waiting for the reply in the thread")
+        self.tested.until(
+            lambda: (shows(room, root) or {}).get("threadSummary"), "waiting for the summary"
+        )
+        self.tested.command(
+            "edit_message",
+            {"roomId": room, "eventId": root, "body": "thread root, edited", "mentions": []},
+        )
+        self.tested.until(
+            lambda: (shows(room, root, "thread root, edited") or {}).get("latestEditEventId"),
+            "waiting for the edit to come back",
+        )
+        self.tested.command("pin_message", {"roomId": room, "eventId": root})
+
+        def pin_came_back() -> bool:
+            snapshot = self.tested.snapshot(room) or {"items": []}
+            events = [item.get("roomEvent") or {} for item in snapshot["items"]]
+            return any(event.get("kind") == "messagePinned" for event in events)
+
+        self.tested.until(pin_came_back, "waiting for the pin to come back")
+        self.tested.command(
+            "timeline_load_previous",
+            {"roomId": room, "threadRootEventId": root, "limit": 30},
+        )
+        self.tested.until(lambda: shows(thread_key, root), "waiting for the root in the thread")
+        history = self.tested.command(
+            "message_edit_history",
+            {"roomId": room, "eventId": root, "shownEditEventId": None},
+        )
+        pins = self.tested.command("pinned_messages", {"roomId": room})
+        return {
+            "thread": normalize_timeline(self.tested.snapshot(thread_key), self.run.labels),
+            "main": normalize_timeline(self.tested.snapshot(room), self.run.labels),
+            "editHistory": without_times(self.exported(history)),
+            "pins": without_times(self.exported(pins)),
+        }
+
 
 def start_peer(run: "Run", options: Any) -> Client:
     data = options.directory / "peer"
@@ -1064,6 +1140,7 @@ STEPS: dict[str, Callable[[Surfaces], dict]] = {
     SPACES: Surfaces.spaces,
     KNOCKING: Surfaces.knocking,
     NOTIFICATIONS: Surfaces.notifications,
+    THREADS: Surfaces.threads,
     PUSH_RULES: Surfaces.push_rules,
     KEY_BACKUP: Surfaces.key_backup,
     BACKUP_RESTORE: Surfaces.backup_restore,

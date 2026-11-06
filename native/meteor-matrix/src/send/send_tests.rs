@@ -1,6 +1,7 @@
 //! The queue at work in a running account, judged by what reaches the server
 //! and what another device makes of it.
 
+use super::events::known_event;
 use super::{
     OutgoingText, PollDraft, RoomMessages, SendFailure, SendOutcome, SendTarget, SendUpdate,
 };
@@ -21,6 +22,7 @@ use matrix_sdk_crypto::{
 };
 use meteor_dto::{ImagePackImageData, JoinRuleData, NewRoomAccessData};
 use meteor_net::testing::Route;
+use meteor_store::RoomEncryption;
 use ruma::{
     EventId, OwnedEventId, RoomId, TransactionId,
     events::{AnyMessageLikeEventContent, room::message::RoomMessageEventContent},
@@ -789,6 +791,37 @@ async fn a_message_in_a_thread_belongs_to_its_root() {
     let content = chat.event(&event_id).content;
     assert_eq!(content["m.relates_to"]["rel_type"], "m.thread");
     assert_eq!(content["m.relates_to"]["event_id"], root.as_str());
+}
+
+#[tokio::test]
+async fn a_message_on_its_way_back_counts_as_encrypted_unless_the_room_is_known_to_be_clear() {
+    let chat = Chat::in_room("send-just-sent-encryption", false).await;
+    let event_id = chat.sent("sent").await;
+    let room = target().room_id;
+    let was_encrypted = || async {
+        let known = known_event(&chat.session, &chat.session.send, &room, &event_id).await;
+        match known {
+            Ok(known) => known.encrypted,
+            Err(error) => panic!("{error:?}"),
+        }
+    };
+    assert!(!was_encrypted().await);
+
+    let forgotten = room.clone();
+    let written = chat
+        .session
+        .store
+        .write_replayable(move |tx| {
+            let Some(mut stored) = tx.room(&forgotten)? else {
+                panic!("the room is gone");
+            };
+            stored.encryption = RoomEncryption::Unknown;
+            tx.put_room(&stored)
+        })
+        .await;
+    assert!(written.is_ok(), "{written:?}");
+
+    assert!(was_encrypted().await);
 }
 
 /// Until a row settles the queue knows the clear content, and after that only

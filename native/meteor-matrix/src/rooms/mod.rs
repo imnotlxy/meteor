@@ -11,11 +11,11 @@
 //! revision.
 
 mod accepted;
-mod account;
+pub(crate) mod account;
 mod apply;
 mod backfill;
 mod created;
-mod event_log;
+pub(crate) mod event_log;
 mod knocks;
 mod left_elsewhere;
 mod list;
@@ -29,22 +29,22 @@ mod preview;
 mod push;
 mod reads;
 mod route;
-mod row;
+pub(crate) mod row;
 mod rules;
 mod settings;
 mod spaces;
-mod state;
+pub(crate) mod state;
 mod tags;
-mod unread;
+pub(crate) mod unread;
 mod upgrades;
 
 #[cfg(test)]
 mod tests;
 
 pub use accepted::AcceptedWrites;
-pub use apply::{AllMembers, ApplyContext, ApplyOutcome, MembersAsked, apply_batch};
+pub use apply::{AllMembers, Appended, ApplyContext, ApplyOutcome, MembersAsked, apply_batch};
 pub use backfill::{
-    BackfillError, HistoryPage, HistoryUnavailable, RoomHistory, backfill_previews,
+    BackfillError, Backfilled, HistoryPage, HistoryUnavailable, RoomHistory, backfill_previews,
 };
 pub use created::{CreatedRoom, DirectChat};
 pub(crate) use event_log::effective_raw;
@@ -53,7 +53,7 @@ pub use left_elsewhere::{
     CheckOutcome, INVITE_CHECK_LIST, InvitePage, InvitesUnknown, JoinedRoomsUnknown,
     LeftElsewhereChecks, RoomCountWatch, ServerRooms, invite_check_body, mark_rooms_left_elsewhere,
 };
-pub use marks::{MarkRequests, MarkWrite, UnreadMarkWrites, mark_requests, unstable_mark_is_set};
+pub use marks::{MarkRequests, MarkWrite, UnreadMarkWrites, mark_requests};
 pub use members::RoomRoster;
 pub use own_state::StateAsked;
 pub use packs::{PackRevisions, ROOM_EMOTES};
@@ -64,7 +64,7 @@ pub(crate) use row::new_room;
 pub use row::{MARKED_UNREAD, UNSTABLE_MARKED_UNREAD};
 pub use rules::{DraftWording, RoomRules};
 pub use settings::{RoomAddresses, RoomDetails, RoomSecurity, SuccessorRoom};
-pub(crate) use settings::{is_known_encrypted, stored_encryption};
+pub(crate) use settings::{is_known_clear, is_known_encrypted, stored_encryption};
 pub use spaces::{KnownRoom, LeavableRoom};
 pub(crate) use state::power_levels;
 pub use tags::{FAVOURITE_TAG, LOW_PRIORITY_TAG, TaggedRoom, Tags, USER_TAG_PREFIX};
@@ -85,13 +85,13 @@ use ruma::{
     serde::Raw,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
 };
-use tokio::sync::broadcast;
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, broadcast};
 
 /// A row of the room list.
 #[derive(Debug)]
@@ -146,12 +146,40 @@ pub struct RoomsModel {
     /// so that an answer asked for before one can't pass for complete.
     members_outdated: Arc<AtomicU64>,
     accepted: Arc<AcceptedWrites>,
+    /// One request to fill a room's gaps at a time, whoever asks: what comes
+    /// back rewires the chunk chain around the gap it was asked for.
+    gap_turns: Mutex<HashMap<OwnedRoomId, Arc<AsyncMutex<()>>>>,
     /// Holds a publish back between its read and taking the result in.
     #[cfg(test)]
     read_pause: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl RoomsModel {
+    /// Waits for the room's turn to fill a gap, which lasts as long as the
+    /// guard does.
+    pub(crate) async fn gap_turn(&self, room_id: &RoomId) -> OwnedMutexGuard<()> {
+        let turn = self
+            .gap_turns
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(room_id.to_owned())
+            .or_default()
+            .clone();
+        turn.lock_owned().await
+    }
+
+    /// Those holding the room's gap turn or waiting for it.
+    #[cfg(test)]
+    pub(crate) fn gap_turn_takers(&self, room_id: &RoomId) -> usize {
+        let turns = self
+            .gap_turns
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        turns
+            .get(room_id)
+            .map_or(0, |turn| Arc::strong_count(turn) - 1)
+    }
+
     pub async fn open(
         store: Arc<Store>,
         user_id: OwnedUserId,
@@ -167,11 +195,20 @@ impl RoomsModel {
             members_outdated: Arc::default(),
             accepted: Arc::default(),
             changes,
+            gap_turns: Mutex::default(),
             #[cfg(test)]
             read_pause: Mutex::default(),
         };
         model.publish_all().await?;
         Ok(model)
+    }
+
+    pub(crate) fn hides_unknown_msgtypes(&self) -> bool {
+        self.rules.hides_unknown_msgtypes()
+    }
+
+    pub(crate) fn rules(&self) -> Arc<RoomRules> {
+        self.rules.clone()
     }
 
     pub(crate) fn store(&self) -> &Store {
@@ -424,23 +461,26 @@ impl RoomsModel {
     }
 
     /// Runs `write` and refreshes the room in the same transaction.
-    pub(crate) async fn write_and_publish(
+    pub(crate) async fn write_and_publish<T: Send + 'static>(
         &self,
         room_id: OwnedRoomId,
-        write: impl FnOnce(&mut ReplayableTx<'_>) -> Result<(), StoreError> + Send + 'static,
-    ) -> Result<(), StoreError> {
+        write: impl FnOnce(&mut ReplayableTx<'_>) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
         let user_id = self.user_id.clone();
         let rules = self.rules.clone();
-        let touched = self
+        let (written, touched) = self
             .store
             .write_replayable(move |tx| {
-                write(tx)?;
+                let written = write(tx)?;
                 let account = AccountView::read(tx, &user_id)?;
                 let work = BTreeMap::from([(room_id, RowWork::everything())]);
-                row::refresh_rooms(tx, work, BTreeSet::new(), rules.as_ref(), &account)
+                let touched =
+                    row::refresh_rooms(tx, work, BTreeSet::new(), rules.as_ref(), &account)?;
+                Ok((written, touched))
             })
             .await?;
-        self.publish(touched.into_iter().collect()).await
+        self.publish(touched.into_iter().collect()).await?;
+        Ok(written)
     }
 
     pub(crate) async fn publish_left(

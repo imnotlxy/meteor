@@ -5,7 +5,7 @@ use crate::{
     sql::{Json, Parsed, Timestamp, json_bytes, stored_timestamp},
 };
 use ruma::{
-    EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId,
+    EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId,
     events::{AnySyncTimelineEvent, TimelineEventType, relation::RelationType},
     serde::Raw,
 };
@@ -65,6 +65,13 @@ pub(crate) fn related_events_sql() -> String {
     )
 }
 
+/// A redaction event leaves its target's row as it is, and only a redacted
+/// copy of the target sets `redacted`, so both have to be looked at.
+const IS_REDACTED: &str = "(redacted OR EXISTS (
+    SELECT 1 FROM events AS redaction
+    WHERE redaction.room_id = events.room_id AND redaction.relates_to = events.event_id
+        AND redaction.type = 'm.room.redaction'))";
+
 pub(crate) fn thread_events_sql() -> String {
     format!("SELECT {EVENT_COLUMNS} FROM events WHERE room_id = ?1 AND thread_root = ?2")
 }
@@ -88,7 +95,47 @@ fn stored_event(row: &Row<'_>) -> rusqlite::Result<StoredEvent> {
     })
 }
 
+/// What decrypting said of a sender's events in a room, for all that it said
+/// the same of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SenderEncryptionInfo {
+    pub room_id: OwnedRoomId,
+    pub sender: OwnedUserId,
+    pub encryption_info: Vec<u8>,
+}
+
+fn sender_encryption_info(row: &Row<'_>) -> rusqlite::Result<SenderEncryptionInfo> {
+    Ok(SenderEncryptionInfo {
+        room_id: row.get::<_, Parsed<_>>(0)?.0,
+        sender: row.get::<_, Parsed<_>>(1)?.0,
+        encryption_info: row.get(2)?,
+    })
+}
+
 impl ReadTx<'_> {
+    /// What decrypting said of the events of `sender`.
+    pub fn encryption_infos_of(
+        &self,
+        sender: &UserId,
+    ) -> Result<Vec<SenderEncryptionInfo>, StoreError> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT DISTINCT room_id, sender, encryption_info FROM events
+             WHERE sender = ?1 AND encryption_info IS NOT NULL",
+        )?;
+        let rows = statement.query_map(params![sender.as_str()], sender_encryption_info)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// What decrypting said of anyone's events.
+    pub fn encryption_infos(&self) -> Result<Vec<SenderEncryptionInfo>, StoreError> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT DISTINCT room_id, sender, encryption_info FROM events
+             WHERE encryption_info IS NOT NULL",
+        )?;
+        let rows = statement.query_map([], sender_encryption_info)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub fn event(
         &self,
         room_id: &RoomId,
@@ -157,6 +204,108 @@ impl ReadTx<'_> {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Every session some stored event waits for the key of. Keys another
+    /// process stored raise no signal here, so this is what gets checked
+    /// against the crypto store after such a change, and after a restart.
+    pub fn undecrypted_sessions(&self) -> Result<Vec<(OwnedRoomId, String)>, StoreError> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT DISTINCT room_id, utd_session_id FROM events
+             WHERE utd_session_id IS NOT NULL",
+        )?;
+        let rows =
+            statement.query_map([], |row| Ok((row.get::<_, Parsed<_>>(0)?.0, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The newest reply stored of the thread.
+    pub fn thread_latest(
+        &self,
+        room_id: &RoomId,
+        thread_root: &EventId,
+    ) -> Result<Option<StoredEvent>, StoreError> {
+        let mut statement = self.connection.prepare_cached(&format!(
+            "{} ORDER BY ts DESC, event_id DESC LIMIT 1",
+            thread_events_sql()
+        ))?;
+        Ok(statement
+            .query_row(
+                params![room_id.as_str(), thread_root.as_str()],
+                stored_event,
+            )
+            .optional()?)
+    }
+
+    /// Whether the store holds the event and nothing redacted it.
+    pub fn event_stands(&self, room_id: &RoomId, event_id: &EventId) -> Result<bool, StoreError> {
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT EXISTS (SELECT 1 FROM events
+             WHERE room_id = ?1 AND event_id = ?2 AND NOT {IS_REDACTED})"
+        ))?;
+        Ok(
+            statement.query_row(params![room_id.as_str(), event_id.as_str()], |row| {
+                row.get(0)
+            })?,
+        )
+    }
+
+    /// The newest stored reply of the thread that was not redacted.
+    pub fn thread_latest_unredacted(
+        &self,
+        room_id: &RoomId,
+        thread_root: &EventId,
+    ) -> Result<Option<StoredEvent>, StoreError> {
+        let mut statement = self.connection.prepare_cached(&format!(
+            "{} AND NOT {IS_REDACTED} ORDER BY ts DESC, event_id DESC LIMIT 1",
+            thread_events_sql()
+        ))?;
+        Ok(statement
+            .query_row(
+                params![room_id.as_str(), thread_root.as_str()],
+                stored_event,
+            )
+            .optional()?)
+    }
+
+    /// How many redacted replies stored of the thread are no newer than
+    /// `until`.
+    pub fn thread_redacted_until(
+        &self,
+        room_id: &RoomId,
+        thread_root: &EventId,
+        until: MilliSecondsSinceUnixEpoch,
+    ) -> Result<u64, StoreError> {
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT COUNT(*) FROM events
+             WHERE room_id = ?1 AND thread_root = ?2 AND ts <= ?3 AND {IS_REDACTED}"
+        ))?;
+        Ok(statement.query_row(
+            params![
+                room_id.as_str(),
+                thread_root.as_str(),
+                stored_timestamp(until)
+            ],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// How many replies stored of the thread are newer than `after`.
+    pub fn thread_replies_after(
+        &self,
+        room_id: &RoomId,
+        thread_root: &EventId,
+        after: Option<MilliSecondsSinceUnixEpoch>,
+    ) -> Result<u64, StoreError> {
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT COUNT(*) FROM events
+             WHERE room_id = ?1 AND thread_root = ?2 AND ts > ?3 AND NOT {IS_REDACTED}"
+        ))?;
+        let after = after.map_or(i64::MIN, stored_timestamp);
+        Ok(statement.query_row(
+            params![room_id.as_str(), thread_root.as_str(), after],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn thread_events(
         &self,
         room_id: &RoomId,
@@ -218,6 +367,30 @@ const REPLACE_UNLESS_REDACTED: &str = "DO UPDATE SET
     WHERE NOT events.redacted OR excluded.redacted";
 
 impl ReplayableTx<'_> {
+    /// Replaces what `stored` says with `encryption_info`, and returns the
+    /// events that said it.
+    pub fn replace_encryption_info(
+        &mut self,
+        stored: &SenderEncryptionInfo,
+        encryption_info: &[u8],
+    ) -> Result<Vec<OwnedEventId>, StoreError> {
+        let mut statement = self.connection.prepare_cached(
+            "UPDATE events SET encryption_info = ?4
+             WHERE room_id = ?1 AND sender = ?2 AND encryption_info = ?3
+             RETURNING event_id",
+        )?;
+        let rows = statement.query_map(
+            params![
+                stored.room_id.as_str(),
+                stored.sender.as_str(),
+                stored.encryption_info,
+                encryption_info,
+            ],
+            |row| Ok(row.get::<_, Parsed<_>>(0)?.0),
+        )?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Stores `event`, replacing the row of the same ID. A redacted row stays
     /// as it is, whatever is in flight for it, such as a decryption that
     /// began before the redaction arrived.

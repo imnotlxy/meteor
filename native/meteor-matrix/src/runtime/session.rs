@@ -11,6 +11,7 @@ use crate::ops::{
 };
 use crate::rooms::{RoomRules, RoomsModel};
 use crate::send::{MachineMessages, RoomGates, SendQueue, draft_wording};
+use crate::timelines::{TimelineParts, Timelines};
 use matrix_sdk_crypto::store::CryptoStoreError;
 use meteor_dto::{ErrorCode, HubError};
 use meteor_net::{Net, ProcessRole, SessionStore, StoredSession};
@@ -29,6 +30,7 @@ pub struct Session {
     pub rooms: Arc<RoomsModel>,
     pub sync: Arc<SyncControl>,
     pub direct_chats: DirectChatLocks,
+    pub timelines: Timelines,
     pub send: Arc<SendQueue>,
     pub media: Media,
     pub account: AccountOps,
@@ -88,12 +90,26 @@ impl Session {
             &dir.native().join("media"),
         );
         media.recover_from_last_run().await;
-        let send = SendQueue::new(
+        let sync = Arc::<SyncControl>::default();
+        let send = Arc::new(SendQueue::new(
             store.clone(),
             rooms.clone(),
             user_id,
             Arc::new(media.clone()),
             gates,
+        ));
+        let timelines = Timelines::new(
+            account,
+            TimelineParts {
+                own_user_id: meta.user_id,
+                store: store.clone(),
+                rooms: rooms.clone(),
+                crypto: crypto.clone(),
+                security: security.clone(),
+                net: net.clone(),
+                sync: sync.clone(),
+                send: send.clone(),
+            },
         );
         Ok(Self {
             net,
@@ -101,9 +117,10 @@ impl Session {
             security,
             store,
             rooms,
-            sync: Arc::default(),
+            sync,
             direct_chats: DirectChatLocks::default(),
-            send: Arc::new(send),
+            timelines,
+            send,
             media,
             account: AccountOps::default(),
             power_level_writes: KeyedLocks::default(),

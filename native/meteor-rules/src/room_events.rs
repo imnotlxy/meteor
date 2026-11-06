@@ -54,16 +54,16 @@ impl RoomEventDraft {
         sender_name: String,
         own_user_id: &str,
     ) -> RoomEventData {
-        let target_is_me = self
-            .target
-            .as_ref()
-            .is_some_and(|target| target.user_id == own_user_id);
+        let (target_name, target_id) = self.target.map_or((None, None), |target| {
+            (Some(target.name), Some(target.user_id))
+        });
         RoomEventData {
             kind: self.kind,
             sender_name,
             sender_is_me: sender_id == own_user_id,
-            target_name: self.target.map(|target| target.name),
-            target_is_me,
+            target_is_me: target_id.as_deref() == Some(own_user_id),
+            target_name,
+            target_id,
             value: self.value,
             previous_value: self.previous_value,
         }
@@ -376,6 +376,7 @@ mod tests {
                 sender_is_me: true,
                 target_name: Some("Alice".to_owned()),
                 target_is_me: true,
+                target_id: Some(ALICE.to_owned()),
                 value: None,
                 previous_value: None,
             }

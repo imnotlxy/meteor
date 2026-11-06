@@ -948,10 +948,12 @@ impl Contacts {
     }
 
     async fn shown(&self) {
-        self.alice
-            .security
-            .follow_identities_while_shown(room(), true)
-            .await;
+        let security = &self.alice.security;
+        let mut rescans = security.identity_rescans();
+        let before = *rescans.borrow_and_update();
+        security.follow_identities_while_shown(room(), true);
+        let rescanned = rescans.wait_for(|rescans| *rescans > before).await;
+        assert!(rescanned.is_ok());
     }
 
     async fn acknowledged(&self) {
@@ -1056,12 +1058,27 @@ async fn only_a_shown_room_is_followed() {
     contacts
         .alice
         .security
-        .follow_identities_while_shown(room(), false)
-        .await;
+        .follow_identities_while_shown(room(), false);
     contacts.acknowledged().await;
     contacts.alice.security.on_members_changed(room()).await;
 
     assert!(!contacts.warnings().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_second_view_of_a_shown_room_leaves_its_list_alone() {
+    let contacts = Contacts::new().await;
+    contacts.bob_resets().await;
+    contacts.shown().await;
+    assert!(!contacts.warnings().await.is_empty());
+
+    contacts
+        .alice
+        .security
+        .follow_identities_while_shown(room(), true);
+
+    assert!(!contacts.warnings().await.is_empty());
+    drop(contacts.server);
 }
 
 #[tokio::test]
@@ -1072,8 +1089,7 @@ async fn showing_a_room_again_drops_the_list_of_the_last_visit() {
     contacts
         .alice
         .security
-        .follow_identities_while_shown(room(), false)
-        .await;
+        .follow_identities_while_shown(room(), false);
     contacts.acknowledged().await;
 
     contacts.shown().await;

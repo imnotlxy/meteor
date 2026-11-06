@@ -66,6 +66,10 @@ impl RoomRules {
         }
     }
 
+    pub(crate) fn hides_unknown_msgtypes(&self) -> bool {
+        self.hide_unknown_msgtypes.load(Ordering::SeqCst)
+    }
+
     pub(crate) fn set_hide_unknown_msgtypes(&self, hidden: bool) {
         self.hide_unknown_msgtypes.store(hidden, Ordering::SeqCst);
     }

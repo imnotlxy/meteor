@@ -113,6 +113,7 @@ pub(crate) struct UnreadWalk {
 struct UnreadPass<'a> {
     confirmed: &'a BTreeSet<OwnedEventId>,
     echo: Option<&'a EventId>,
+    floor: Option<&'a EventId>,
     redacted: BTreeSet<OwnedEventId>,
     push: &'a RoomPush<'a>,
     account: &'a AccountView,
@@ -143,6 +144,9 @@ impl UnreadPass<'_> {
         if !hidden {
             self.walk.count(event, self.push);
         }
+        if self.floor == Some(event.event_id.as_ref()) {
+            return ControlFlow::Break(None);
+        }
         ControlFlow::Continue(())
     }
 }
@@ -157,8 +161,7 @@ fn confirmed_reads(
     Ok(confirmed)
 }
 
-/// With no read event stored all the stored events count, which only happens
-/// to what came in behind a first history that had none, see [`start`].
+/// With no read event stored the count goes down to the room's floor.
 pub(crate) fn walk_unread(
     tx: &ReadTx<'_>,
     room: &StoredRoom,
@@ -169,6 +172,7 @@ pub(crate) fn walk_unread(
     let mut pass = UnreadPass {
         confirmed: &confirmed,
         echo: room.local_read_echo.as_deref(),
+        floor: room.unread_floor.as_deref(),
         redacted: BTreeSet::new(),
         push,
         account,
@@ -216,32 +220,6 @@ pub(crate) fn recount(
     })
 }
 
-/// The unread state of a room whose first history just came in, with `newest`
-/// its newest event. A receipt among those events says where the user stopped.
-/// Without one nothing says what they have seen, and how much history comes
-/// along is up to the server and the request, so counting it would make up a
-/// number that changes with each window: everything so far counts as read,
-/// and only what comes in from here on is unread. Going by the receipt alone,
-/// as messages of the user say nothing of what came after them here.
-pub(crate) fn start(
-    tx: &ReadTx<'_>,
-    room: &StoredRoom,
-    newest: &EventId,
-    push: &RoomPush<'_>,
-    account: &AccountView,
-) -> Result<UnreadState, StoreError> {
-    for read in own_receipts(tx, &room.room_id, &account.user_id)? {
-        if tx.event_position(&room.room_id, &read)?.is_some() {
-            return recount(tx, room, push, account);
-        }
-    }
-    Ok(UnreadState {
-        read_up_to: Some(newest.to_owned()),
-        marked_unread: room.marked_unread,
-        ..UnreadState::default()
-    })
-}
-
 /// The unread state with `fresh` added behind what is counted, oldest first.
 /// Only as good as nothing older changed: none of `fresh` may be a redaction.
 /// A receipt or a message of the user among them starts the count over from
@@ -261,6 +239,7 @@ pub(crate) fn advance(
     let mut pass = UnreadPass {
         confirmed: &confirmed,
         echo: None,
+        floor: None,
         redacted: BTreeSet::new(),
         push,
         account,
@@ -336,7 +315,9 @@ pub fn unread_mentions(
                 Some(original_id) => tx.event(room_id, original_id)?,
                 None => None,
             };
+            // A message in a thread shows there rather than in the main view.
             original
+                .filter(|original| original.thread_root.is_none() && !original.redacted)
                 .filter(|original| rules.edit_applies(original, event))
                 .map(|original| original.event_id)
         } else {

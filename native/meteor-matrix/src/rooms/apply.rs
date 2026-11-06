@@ -16,7 +16,7 @@ use super::{
 use crate::crypto::changes_key_recipients;
 use meteor_store::{
     HeroRow, MemberRow, ReadTx, ReceiptRow, ReplayableTx, RoomEncryption, RoomRow as StoredRoom,
-    StateRow, StoreError, StrippedStateRow,
+    StateRow, StoreError, StoredEvent, StrippedStateRow,
 };
 use meteor_sync::{RoomBatch, StateCoverage, SyncBatch};
 use ruma::{
@@ -51,6 +51,43 @@ pub struct ApplyOutcome {
     pub changed_account_data: Vec<GlobalAccountDataEventType>,
     /// Rooms whose stored image packs changed.
     pub changed_packs: BTreeSet<OwnedRoomId>,
+    /// What each room's timeline took in.
+    pub appended: BTreeMap<OwnedRoomId, Appended>,
+    /// Who reads differently in each room. Servers repeat the member events of
+    /// senders with their messages, so that one came says nothing yet.
+    pub changed_members: BTreeMap<OwnedRoomId, BTreeSet<OwnedUserId>>,
+}
+
+/// What a response did to a room's timeline, for the views on it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Appended {
+    /// New to the room, oldest first.
+    pub fresh: Vec<OwnedEventId>,
+    /// Of `fresh`, those waiting to be decrypted.
+    pub encrypted: Vec<OwnedEventId>,
+    /// Events stood elsewhere in the timeline than they do now.
+    pub moved: bool,
+    /// Stored events that a copy showed to have been redacted.
+    pub redacted: Vec<OwnedEventId>,
+    pub gap_added: bool,
+}
+
+impl Appended {
+    fn of(appended: &event_log::LiveAppend) -> Self {
+        let ids = |events: &mut dyn Iterator<Item = &StoredEvent>| {
+            events.map(|event| event.event_id.clone()).collect()
+        };
+        Self {
+            fresh: ids(&mut appended.fresh.iter()),
+            encrypted: ids(&mut appended
+                .fresh
+                .iter()
+                .filter(|event| event_log::is_undecrypted(event))),
+            moved: appended.moved,
+            redacted: appended.redacted.clone(),
+            gap_added: appended.gap_added,
+        }
+    }
 }
 
 /// The inputs of one application of a response.
@@ -183,7 +220,7 @@ fn apply_room(
             if state.reaches_push_rules {
                 work.recount();
             }
-            work.details |= apply_timeline_members(tx, room_id, &entry.timeline)?;
+            work.details |= apply_timeline_members(tx, room_id, &entry.timeline, outcome)?;
             if apply_timeline_packs(tx, room_id, &entry.timeline, context.pack_revisions)? {
                 outcome.changed_packs.insert(room_id.to_owned());
             }
@@ -197,8 +234,11 @@ fn apply_room(
                 entry.limited,
             )?;
             if first_history {
-                work.unread_start = appended.fresh.last().map(|event| event.event_id.clone());
+                work.unread_floor = appended.fresh.first().map(|event| event.event_id.clone());
             }
+            outcome
+                .appended
+                .insert(room_id.to_owned(), Appended::of(&appended));
             note_appended(&mut work, appended);
         }
     }
@@ -224,9 +264,11 @@ fn apply_room(
 fn note_appended(work: &mut RowWork, appended: event_log::LiveAppend) {
     let event_log::LiveAppend {
         fresh,
-        rewritten,
+        moved,
+        redacted,
         gap_added,
     } = appended;
+    let rewritten = moved || !redacted.is_empty();
     work.preview |= !fresh.is_empty() || rewritten || gap_added;
     if rewritten || fresh.iter().any(|event| redaction_target(event).is_some()) {
         work.recount();
@@ -249,6 +291,7 @@ fn apply_timeline_members<T>(
     tx: &mut ReplayableTx<'_>,
     room_id: &RoomId,
     timeline: &[Raw<T>],
+    outcome: &mut ApplyOutcome,
 ) -> Result<bool, StoreError> {
     let mut power_levels = None;
     let mut changed = false;
@@ -278,17 +321,39 @@ fn apply_timeline_members<T>(
             Some(levels) => levels,
             None => power_levels.insert(state::power_levels(tx, room_id)?),
         };
-        tx.put_member(&MemberRow {
+        let member = MemberRow {
             room_id: room_id.to_owned(),
             power: power_of(levels, &user_id),
             user_id,
             membership: content.membership,
             display_name: content.displayname,
             avatar: content.avatar_url,
-        })?;
+        };
+        put_member_of_sync(tx, member, outcome)?;
         changed = true;
     }
     Ok(changed)
+}
+
+fn put_member_of_sync(
+    tx: &mut ReplayableTx<'_>,
+    member: MemberRow,
+    outcome: &mut ApplyOutcome,
+) -> Result<(), StoreError> {
+    let stored = tx.member(&member.room_id, &member.user_id)?;
+    let reads_the_same = stored.is_some_and(|stored| {
+        stored.membership == member.membership
+            && stored.display_name == member.display_name
+            && stored.avatar == member.avatar
+    });
+    if !reads_the_same {
+        outcome
+            .changed_members
+            .entry(member.room_id.clone())
+            .or_default()
+            .insert(member.user_id.clone());
+    }
+    tx.put_member(&member)
 }
 
 fn apply_room_properties(
@@ -602,7 +667,7 @@ fn apply_required_state(
         ) {
             joined_or_invited.insert(user_id.clone());
         }
-        tx.put_member(&MemberRow {
+        let member = MemberRow {
             room_id: room_id.clone(),
             power: power_levels
                 .as_ref()
@@ -611,7 +676,8 @@ fn apply_required_state(
             membership: content.membership,
             display_name: content.displayname,
             avatar: content.avatar_url,
-        })?;
+        };
+        put_member_of_sync(tx, member, outcome)?;
     }
     if let Some(power_levels) = &power_levels
         && change.reaches_push_rules

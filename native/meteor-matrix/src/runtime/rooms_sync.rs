@@ -12,6 +12,7 @@ use super::{
 use crate::crypto::RoomTimeline;
 use crate::ops::publish_account_changes;
 use crate::rooms::{ApplyOutcome, RoomCountWatch};
+use crate::timelines::Commit;
 use meteor_dto::{OwnMembershipData, SpaceRoomMembershipData};
 use meteor_net::SendOptions;
 use meteor_store::SyncConnection;
@@ -247,9 +248,13 @@ async fn store_batch(
 fn after_commit(
     running: &Running,
     batch: &SyncBatch,
-    outcome: ApplyOutcome,
+    mut outcome: ApplyOutcome,
     count_watch: &mut RoomCountWatch,
 ) {
+    running
+        .session
+        .timelines
+        .committed(Commit::of(batch, &mut outcome));
     for (room_id, membership) in outcome.membership_changes {
         running
             .account

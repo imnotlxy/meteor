@@ -57,17 +57,12 @@ pub(crate) fn stored_event(
     raw: &Raw<AnySyncTimelineEvent>,
 ) -> Option<StoredEvent> {
     let head = raw.deserialize_as_unchecked::<EventHead>().ok()?;
-    let relation = head.content.relation;
-    let (relates_to, rel_type) = relation.map_or((None, None), |relation| {
-        (relation.event_id, relation.rel_type)
-    });
-    let thread_root = relates_to
-        .clone()
-        .filter(|_| rel_type == Some(RelationType::Thread));
+    let (relates_to, rel_type) = relation_of(head.content.relation);
+    let thread_root = thread_root_of(relates_to.as_ref(), rel_type.as_ref());
     let utd_session_id = (head.event_type == TimelineEventType::RoomEncrypted)
         .then_some(head.content.session_id)
         .flatten();
-    Some(StoredEvent {
+    let mut event = StoredEvent {
         room_id: room_id.to_owned(),
         event_id: head.event_id,
         sender: head.sender,
@@ -82,7 +77,54 @@ pub(crate) fn stored_event(
         thread_root,
         push_actions: None,
         redacted: head.unsigned.redacted_because.is_some(),
+    };
+    // Listed with what relates to the target: whoever loads the target has to
+    // know of the redaction, whichever order the two arrived in.
+    event.relates_to = event.relates_to.take().or_else(|| redaction_target(&event));
+    Some(event)
+}
+
+fn relation_of(relation: Option<RelationHead>) -> (Option<OwnedEventId>, Option<RelationType>) {
+    relation.map_or((None, None), |relation| {
+        (relation.event_id, relation.rel_type)
     })
+}
+
+fn thread_root_of(
+    relates_to: Option<&OwnedEventId>,
+    rel_type: Option<&RelationType>,
+) -> Option<OwnedEventId> {
+    relates_to
+        .filter(|_| rel_type == Some(&RelationType::Thread))
+        .cloned()
+}
+
+/// Takes in what decrypting `event` gave. The clear event says what it relates
+/// to, as the wire event need not: reactions and edits can be anything once
+/// decrypted. Where the wire event names a relation the clear one lost, the
+/// wire's stands, so that decrypting never takes an event out of its thread.
+pub(crate) fn with_decrypted(
+    event: &StoredEvent,
+    decrypted: Raw<AnySyncTimelineEvent>,
+    encryption_info: Vec<u8>,
+) -> StoredEvent {
+    let relation = decrypted
+        .deserialize_as_unchecked::<EventHead>()
+        .ok()
+        .and_then(|head| head.content.relation);
+    let (relates_to, rel_type) = match relation_of(relation) {
+        (Some(relates_to), rel_type) => (Some(relates_to), rel_type),
+        (None, _) => (event.relates_to.clone(), event.rel_type.clone()),
+    };
+    StoredEvent {
+        thread_root: thread_root_of(relates_to.as_ref(), rel_type.as_ref()),
+        relates_to,
+        rel_type,
+        decrypted: Some(decrypted),
+        utd_session_id: None,
+        encryption_info: Some(encryption_info),
+        ..event.clone()
+    }
 }
 
 /// The event as readers should see it: decrypted where that worked.
@@ -171,17 +213,20 @@ fn merge_content(tx: &mut ReplayableTx<'_>, copy: &StoredEvent) -> Result<Merged
 pub(crate) struct LiveAppend {
     /// Events new to the timeline, oldest first.
     pub(crate) fresh: Vec<StoredEvent>,
-    /// Something other than the end of the timeline changed: an event moved
-    /// or lost its content.
-    pub(crate) rewritten: bool,
+    /// Events stood elsewhere in the timeline than they do now.
+    pub(crate) moved: bool,
+    /// Stored events that a copy showed to have been redacted.
+    pub(crate) redacted: Vec<OwnedEventId>,
     pub(crate) gap_added: bool,
 }
 
 /// Adds what a sync response brought to the end of the room's timeline.
 /// Events it knows already move to the end, as the server now puts them
 /// there, and keep what decrypting them gave. A `limited` answer skipped
-/// events, which `prev_batch` leads back to. A batch of nothing but known
-/// events keeps their places: servers repeat the latest events on reconnecting.
+/// events, which `prev_batch` leads back to, as it does to all of a history
+/// not begun yet. Without either it skipped nothing: an answer for the receipts
+/// of a room carries the token too. A batch of nothing but known events keeps
+/// their places: servers repeat the latest events on reconnecting.
 pub(crate) fn append_live(
     tx: &mut ReplayableTx<'_>,
     room_id: &RoomId,
@@ -202,7 +247,9 @@ pub(crate) fn append_live(
             positions.insert(copy.event_id.clone(), position);
         }
         let merged = merge_content(tx, &copy)?;
-        appended.rewritten |= merged == Merged::Redacted;
+        if merged == Merged::Redacted {
+            appended.redacted.push(copy.event_id.clone());
+        }
         if merged != Merged::New {
             stored_before.insert(copy.event_id.clone());
         }
@@ -221,9 +268,10 @@ pub(crate) fn append_live(
     for position in &known {
         tx.remove_chunk_event(room_id, *position)?;
     }
-    appended.rewritten |= !known.is_empty();
+    appended.moved |= !known.is_empty();
 
-    let gap = prev_batch.filter(|_| limited || copies.is_empty());
+    let history_unknown = copies.is_empty() && tx.last_chunk(room_id)?.is_none();
+    let gap = prev_batch.filter(|_| limited || history_unknown);
     if let Some(token) = gap {
         append_gap(tx, room_id, token)?;
         appended.gap_added = true;
@@ -236,7 +284,7 @@ pub(crate) fn append_live(
         } else if positions.get(&copy.event_id) == Some(&None) {
             // Fetched on its own earlier, so what the store holds may be more
             // than this copy.
-            appended.rewritten = true;
+            appended.moved = true;
         }
     }
     Ok(appended)
@@ -267,11 +315,23 @@ fn append_chunk(
     Ok(chunk_id)
 }
 
+/// What stands at the end with nothing after it is one hole with the new gap:
+/// events moved out of it, and its tokens only lead over them again.
 fn append_gap(tx: &mut ReplayableTx<'_>, room_id: &RoomId, token: &str) -> Result<(), StoreError> {
-    let tail = tx.last_chunk(room_id)?;
-    if let Some(mut tail) = tail.filter(|chunk| chunk.gap_token.is_some()) {
-        tail.gap_token = Some(token.to_owned());
-        return tx.put_chunk(&tail);
+    while let Some(tail) = tx.last_chunk(room_id)? {
+        if tail.gap_token.is_none() && tx.chunk_fill(room_id, tail.chunk_id)?.0 > 0 {
+            break;
+        }
+        if let Some(mut before) = tail
+            .prev
+            .map(|prev| tx.chunk(room_id, prev))
+            .transpose()?
+            .flatten()
+        {
+            before.next = None;
+            tx.put_chunk(&before)?;
+        }
+        tx.remove_chunk(room_id, tail.chunk_id)?;
     }
     append_chunk(tx, room_id, Some(token.to_owned())).map(|_| ())
 }
@@ -363,34 +423,116 @@ pub(crate) fn oldest_gap(
 
 /// Stores an event on its own, outside of the timeline's order, for what
 /// relates to it. Its place comes when the timeline gets that far.
+///
+/// Returns whether the event turned out to have been redacted.
 pub(crate) fn store_unplaced(
     tx: &mut ReplayableTx<'_>,
     event: &StoredEvent,
-) -> Result<(), StoreError> {
-    merge_content(tx, event).map(|_| ())
+) -> Result<bool, StoreError> {
+    Ok(merge_content(tx, event)? == Merged::Redacted)
+}
+
+/// The gap standing for all of a room's history, for a room whose log hasn't
+/// started: its token is empty, as the server starts from the end.
+pub(crate) fn gap_of_empty_log(
+    tx: &mut ReplayableTx<'_>,
+    room_id: &RoomId,
+) -> Result<ChunkRow, StoreError> {
+    let chunk_id = fresh_chunk_id(tx, room_id)?;
+    let gap = ChunkRow {
+        room_id: room_id.to_owned(),
+        chunk_id,
+        prev: None,
+        next: None,
+        gap_token: Some(String::new()),
+    };
+    tx.put_chunk(&gap)?;
+    Ok(gap)
+}
+
+/// Where in the page the chunks before `gap` begin.
+fn first_of_older_chunks(
+    tx: &ReadTx<'_>,
+    gap: &ChunkRow,
+    newest_first: &[Raw<AnySyncTimelineEvent>],
+) -> Result<Option<usize>, StoreError> {
+    let room_id = gap.room_id.as_ref();
+    let chunks: BTreeMap<i64, ChunkRow> = tx
+        .chunks(room_id)?
+        .into_iter()
+        .map(|chunk| (chunk.chunk_id, chunk))
+        .collect();
+    let mut older = BTreeSet::new();
+    let mut next = gap.prev;
+    while let Some(chunk) = next.and_then(|prev| chunks.get(&prev)) {
+        older.insert(chunk.chunk_id);
+        next = chunk.prev;
+    }
+    for (index, raw) in newest_first.iter().enumerate() {
+        let Some(event) = stored_event(room_id, raw) else {
+            continue;
+        };
+        let placed = tx.event_position(room_id, &event.event_id)?;
+        if placed.is_some_and(|placed| older.contains(&placed.chunk_id)) {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the log still is as it was when `gap` was read from it, `None`
+/// standing for a log with nothing in it. A page asked for then fits nowhere
+/// else: sync moves and removes gaps while the request is under way.
+pub(crate) fn gap_stands(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    gap: Option<&ChunkRow>,
+) -> Result<bool, StoreError> {
+    Ok(match gap {
+        Some(gap) => tx.chunk(room_id, gap.chunk_id)?.as_ref() == Some(gap),
+        None => tx.last_chunk(room_id)?.is_none(),
+    })
+}
+
+/// What became of a page of history.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct FilledGap {
+    /// Stored events that the page showed to have been redacted.
+    pub(crate) redacted: Vec<OwnedEventId>,
 }
 
 /// Puts a page of history in place of `gap`, its events given newest first
 /// as `/messages` lists them, and a new gap in front while `end` leads
-/// further back.
+/// further back. An event of the page that older chunks already hold closes
+/// the gap: what the page has beyond it belongs before those chunks, where
+/// the log gets to it on its own. A gap that no longer stands leaves the page
+/// unused.
 pub(crate) fn fill_gap(
     tx: &mut ReplayableTx<'_>,
     gap: &ChunkRow,
     newest_first: &[Raw<AnySyncTimelineEvent>],
     end: Option<&str>,
-) -> Result<(), StoreError> {
+) -> Result<FilledGap, StoreError> {
     let room_id = gap.room_id.as_ref();
+    let mut outcome = FilledGap::default();
+    if !gap_stands(tx, room_id, Some(gap))? {
+        return Ok(outcome);
+    }
     let mut filled = gap.clone();
     filled.gap_token = None;
     tx.put_chunk(&filled)?;
+    let reached_known = first_of_older_chunks(tx, gap, newest_first)?;
+    let inside_gap = reached_known.map_or(newest_first.len(), |index| index + 1);
     let mut position = 0;
-    for raw in newest_first.iter().rev() {
+    for raw in newest_first[..inside_gap].iter().rev() {
         let Some(event) = stored_event(room_id, raw) else {
             continue;
         };
-        let placed = tx.event_position(room_id, &event.event_id)?.is_some();
-        merge_content(tx, &event)?;
-        if placed {
+        let placed = tx.event_position(room_id, &event.event_id)?;
+        if merge_content(tx, &event)? == Merged::Redacted {
+            outcome.redacted.push(event.event_id.clone());
+        }
+        if placed.is_some() {
             continue;
         }
         let at = ChunkEventPosition {
@@ -400,8 +542,8 @@ pub(crate) fn fill_gap(
         tx.put_chunk_event(room_id, at, &event.event_id)?;
         position += 1;
     }
-    let Some(end) = end else {
-        return Ok(());
+    let Some(end) = end.filter(|_| reached_known.is_none()) else {
+        return Ok(outcome);
     };
     let older_id = fresh_chunk_id(tx, room_id)?;
     tx.put_chunk(&ChunkRow {
@@ -418,5 +560,6 @@ pub(crate) fn fill_gap(
         tx.put_chunk(&before)?;
     }
     filled.prev = Some(older_id);
-    tx.put_chunk(&filled)
+    tx.put_chunk(&filled)?;
+    Ok(outcome)
 }

@@ -81,7 +81,7 @@ pub fn mark_requests(write: MarkWrite, marked: bool, unstable_marked: bool) -> M
 
 /// The row goes by the stable flag once there is one, so a clear has to look
 /// up a leftover unstable mark itself.
-pub fn unstable_mark_is_set(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<bool, StoreError> {
+pub(super) fn unstable_mark_is_set(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<bool, StoreError> {
     let event_type = RoomAccountDataEventType::from(UNSTABLE_MARKED_UNREAD);
     Ok(tx
         .room_account_data(room_id, &event_type)?

@@ -19,6 +19,7 @@ use crate::crypto::{
 use crate::ops::{keep_own_presence_alive, push_presence_changes, retry_read_receipts};
 use crate::rooms::{LeftElsewhereChecks, backfill_previews, mark_rooms_left_elsewhere};
 use crate::send::{self, RoomMessages};
+use crate::timelines;
 use meteor_dto::{ErrorCode, SyncState, UserIdentitiesChangedData};
 use meteor_net::{Net, NetError, SendOptions, SessionEvent, describe_error};
 use meteor_sync::{Backoff, Connection, Generation};
@@ -344,6 +345,7 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
     tasks.spawn(watch_session(running.clone()));
     tasks.spawn(follow_settings(running.clone()));
     tasks.spawn(settle_previews(running.clone()));
+    tasks.spawn(timelines::run(running.session.timelines.clone()));
     tasks.spawn(run_crypto(running.clone()));
     tasks.spawn(send::follow_uploads(RoomMessages::new(
         running.session.clone(),
@@ -389,6 +391,7 @@ async fn follow_settings(running: Arc<Running>) {
         if let Err(error) = running.session.rooms.set_hide_unknown_msgtypes(hide).await {
             eprintln!("meteor: applying the unknown events setting failed: {error}");
         }
+        running.session.timelines.rules_changed();
     }
 }
 
@@ -411,7 +414,14 @@ async fn settle_previews(running: Arc<Running>) {
         let rooms = &running.session.rooms;
         match rooms.rooms_needing_backfill().await {
             Ok(needing) => {
-                backfill_previews(rooms, &server, needing).await;
+                let backfilled = backfill_previews(rooms, &server, needing).await;
+                for (room_id, redacted) in backfilled.redacted {
+                    running
+                        .session
+                        .timelines
+                        .show_redacted(&room_id, redacted)
+                        .await;
+                }
             }
             Err(error) => eprintln!("meteor: finding previews to settle failed: {error}"),
         }

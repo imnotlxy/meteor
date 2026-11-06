@@ -93,6 +93,7 @@ when that line is gone and the comparison against the baseline passes.
 | `media` | An encrypted image each way, compared by SHA-256 with what was sent, and the timeline with both. | T13, T16 |
 | `attachments` | A video, an audio message and a file each way, compared by SHA-256 with what was sent; which error a file gets that no server allows; the timeline with all of them. | T16 |
 | `offlineRecovery` | The connection goes; the client writes a message and the peer two. Afterwards the written one arrives once, the missed ones show up without pagination and are readable. | T13, T14 |
+| `threadsEditsAndPins` | In the room of the tested client: a thread as its own timeline with a reply from each side, the main timeline with its summary, the versions of an edited message and the pins. | T14 |
 | `notificationMode` | The tested client changes the mode of its room. What `RoomDetailsData` then says. | T18 |
 | `favouritesAndFolders` | The tested client pins its room, orders it, puts it in a folder, renames and deletes folders and marks it unread. Its `RoomSummaryData` after each. | T17 |
 | `spaces` | The tested client creates a space and adds its room. `space_list`, `SpaceRoomListData` and what leaving would take along. | T17 |
@@ -103,8 +104,8 @@ when that line is gone and the comparison against the baseline passes.
 | `identityChange` | The verified peer resets its identity. The trust export while that stands out, and after the verification is withdrawn. | T15 |
 | `identityReset` | The tested client resets its identity, and what its status says afterwards. | T15 |
 
-Not asked for yet, so a build that lacks them still passes: threads as their own
-timeline, edit history, pins, server search (T14). The task that ports one of these adds its surface here.
+Not asked for yet, so a build that lacks them still passes: server search (T20,
+which ports `message_search`). The task that ports one of these adds its surface here.
 
 ## Barriers
 

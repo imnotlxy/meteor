@@ -1,0 +1,827 @@
+//! Decrypting as events and keys arrive, in either order, and from whichever
+//! process took the key in.
+
+use super::{Chat, ROOM, Writer, must, room, text, thread_of};
+use crate::crypto::{
+    CryptoDriver, Holder, OutgoingRequests,
+    test_server::{ALICE, BOB, NoRooms, TestDevice, TestServer, owned_device, owned_user},
+};
+use crate::runtime::{
+    MatrixRuntime,
+    testing::{App, SessionEnder},
+};
+use futures_util::StreamExt;
+use matrix_sdk_crypto::{
+    DecryptionSettings, EncryptionSettings, EncryptionSyncChanges, RoomEventDecryptionResult,
+    TrustRequirement, UserIdentity,
+};
+use meteor_net::{SendOptions, testing::Route};
+use meteor_sync::ROOMS_CONNECTION;
+use ruma::{
+    api::client::{sync::sync_events::DeviceLists, to_device::send_event_to_device},
+    event_id,
+    events::{AnyToDeviceEvent, room::message::RoomMessageEventContent},
+    serde::Raw,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+fn plain(body: &str) -> Value {
+    json!({ "msgtype": "m.text", "body": body })
+}
+
+fn utd(message: &Value) -> bool {
+    message["isUnableToDecrypt"] == true
+}
+
+/// Holds back to-device events, as if the key had yet to arrive.
+fn hold_keys(chat: &Chat) {
+    chat.app.server.state().to_device_limit = Some(0);
+}
+
+fn release_keys(chat: &Chat) {
+    chat.app.server.state().to_device_limit = None;
+}
+
+#[tokio::test]
+async fn a_message_reads_as_soon_as_its_key_arrives() {
+    let chat = Chat::start("late-key", true).await;
+    let bob = Writer::new(&chat).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+    chat.say(vec![event]).await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| shown.len() == 1 && utd(&shown[0]))
+        .await;
+
+    release_keys(&chat);
+
+    chat.until_bodies(&target, &["secret"]).await;
+    assert!(!utd(&chat.shown(&target)[0]));
+}
+
+#[tokio::test]
+async fn a_key_retries_only_the_events_of_its_session() {
+    let chat = Chat::start("exact-key", true).await;
+    let bob = Writer::new(&chat).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (first, first_session) = bob.encrypted("$first", plain("first"), 1).await;
+    release_keys(&chat);
+    let target = chat.open().await;
+    chat.say(vec![first]).await;
+    chat.until_bodies(&target, &["first"]).await;
+
+    bob.new_session().await;
+    let (second, second_session) = bob.encrypted("$second", plain("second"), 2).await;
+    assert_ne!(first_session, second_session);
+    chat.say(vec![second]).await;
+    chat.until_shown(&target, |shown| shown.len() == 2).await;
+
+    let waiting = must(
+        chat.session
+            .store
+            .read(|tx| tx.undecrypted_sessions())
+            .await,
+    );
+    assert_eq!(waiting, [(room().to_owned(), second_session)]);
+    assert!(utd(&chat.shown(&target)[1]));
+}
+
+/// Takes in what the server keeps for the device, as a push process would.
+async fn take_in_elsewhere(chat: &Chat, device: &str) {
+    take_in_at(&chat.app.server, &chat.account.dir().store(), device).await;
+}
+
+async fn take_in_at(server: &TestServer, store: &Path, device: &str) {
+    let events = server.state().inbox(ALICE, device);
+    let events: Vec<Raw<AnyToDeviceEvent>> = must(serde_json::from_value(json!(events)));
+    assert!(!events.is_empty());
+    let elsewhere = must(
+        CryptoDriver::open(store, owned_user(ALICE), owned_device(device), Holder::Push).await,
+    );
+    let guard = must(elsewhere.guard().await);
+    let (_, keys) = must(
+        guard
+            .receive_sync_changes_msc4186(
+                EncryptionSyncChanges {
+                    to_device_events: events,
+                    changed_devices: &DeviceLists::new(),
+                    one_time_keys_counts: &BTreeMap::new(),
+                    unused_fallback_keys: None,
+                    next_batch_token: None,
+                },
+                &DecryptionSettings {
+                    sender_device_trust_requirement: TrustRequirement::Untrusted,
+                },
+            )
+            .await,
+    );
+    assert_eq!(keys.len(), 1);
+    drop(guard);
+    elsewhere.close().await;
+}
+
+fn own_device(chat: &Chat) -> String {
+    chat.session.crypto.machine().device_id().to_string()
+}
+
+/// Keeps the e2ee connection away from the server, and so from the lease, the
+/// way a suspended app is while its push process runs.
+fn suspend_e2ee_sync(chat: &Chat) -> Arc<AtomicBool> {
+    let suspended = Arc::new(AtomicBool::new(true));
+    let still_suspended = suspended.clone();
+    chat.answer(move |line, body| {
+        (line.contains("/sync")
+            && body["conn_id"] != ROOMS_CONNECTION
+            && still_suspended.load(Ordering::SeqCst))
+        .then(|| {
+            Route::with_status(
+                "429 Too Many Requests",
+                json!({ "errcode": "M_LIMIT_EXCEEDED", "retry_after_ms": 10 }),
+            )
+        })
+    });
+    suspended
+}
+
+#[tokio::test]
+async fn a_key_tries_no_event_of_another_session() {
+    let chat = Chat::start("exact-attempts", true).await;
+    let bob = Writer::new(&chat).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (first, _) = bob.encrypted("$first", plain("first"), 1).await;
+    bob.new_session().await;
+    let (second, _) = bob.encrypted("$second", plain("second"), 2).await;
+    chat.say(vec![first, second]).await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| shown.len() == 2 && shown.iter().all(utd))
+        .await;
+    chat.all_taken().await;
+    let attempts = chat.session.timelines.decrypt_attempts();
+
+    release_keys(&chat);
+    chat.until_shown(&target, |shown| shown[0]["body"] == "first")
+        .await;
+
+    assert_eq!(chat.session.timelines.decrypt_attempts(), attempts + 1);
+}
+
+#[tokio::test]
+async fn a_key_another_process_stored_decrypts_what_waits_for_it() {
+    let chat = Chat::start("key-elsewhere", true).await;
+    let bob = Writer::new(&chat).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+    chat.say(vec![event]).await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| shown.len() == 1 && utd(&shown[0]))
+        .await;
+
+    let suspended = suspend_e2ee_sync(&chat);
+    take_in_elsewhere(&chat, &own_device(&chat)).await;
+    suspended.store(false, Ordering::SeqCst);
+
+    chat.until_bodies(&target, &["secret"]).await;
+}
+
+/// The key of a thread reply says it is one only once it is read: the wire
+/// event can keep its relation inside the ciphertext.
+fn hide_relation(event: &mut Value) {
+    if let Some(content) = event["content"].as_object_mut() {
+        content.remove("m.relates_to");
+    }
+}
+
+#[tokio::test]
+async fn a_reply_that_reads_as_one_only_decrypted_moves_into_its_thread() {
+    let chat = Chat::start("late-thread", true).await;
+    let bob = Writer::new(&chat).await;
+    chat.say(vec![text("$root", "root", 1)]).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let content = json!({
+        "msgtype": "m.text",
+        "body": "in the thread",
+        "m.relates_to": { "rel_type": "m.thread", "event_id": "$root" },
+    });
+    let (mut reply, _) = bob.encrypted("$reply", content, 2).await;
+    hide_relation(&mut reply);
+    chat.say(vec![reply]).await;
+    let main = chat.open().await;
+    let thread = thread_of("$root");
+    chat.open_target(&thread).await;
+    chat.until_shown(&main, |shown| shown.len() == 2).await;
+
+    release_keys(&chat);
+
+    chat.until_bodies(&main, &["root"]).await;
+    chat.until_bodies(&thread, &["root", "in the thread"]).await;
+    let row = must(
+        chat.session
+            .store
+            .read(|tx| tx.event(room(), event_id!("$reply")))
+            .await,
+    );
+    let Some(row) = row else {
+        panic!("the reply is gone");
+    };
+    assert_eq!(row.thread_root.as_deref(), Some(event_id!("$root")));
+    assert_eq!(row.relates_to.as_deref(), Some(event_id!("$root")));
+}
+
+#[tokio::test]
+async fn a_reply_that_reads_as_one_only_decrypted_counts_in_the_thread_list() {
+    let chat = Chat::start("late-thread-list", true).await;
+    let bob = Writer::new(&chat).await;
+    let mut root = text("$root", "root", 1);
+    root["unsigned"] = json!({
+        "m.relations": {
+            "m.thread": {
+                "latest_event": text("$first", "first", 2),
+                "count": 1,
+                "current_user_participated": false,
+            },
+        },
+    });
+    chat.answer(move |line, _| {
+        line.contains("/threads").then(|| {
+            Route::ok(if line.contains("from=") {
+                json!({ "chunk": [] })
+            } else {
+                json!({ "chunk": [root.clone()], "next_batch": "more" })
+            })
+        })
+    });
+    must(chat.session.timelines.room_threads(room(), false).await);
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let content = json!({
+        "msgtype": "m.text",
+        "body": "late",
+        "m.relates_to": { "rel_type": "m.thread", "event_id": "$root" },
+    });
+    let (mut reply, _) = bob.encrypted("$late", content, 3).await;
+    hide_relation(&mut reply);
+    chat.say(vec![reply]).await;
+    chat.all_taken().await;
+    let page = must(chat.session.timelines.room_threads(room(), true).await);
+    assert_eq!(page.threads[0].num_replies, 1);
+
+    let thread = thread_of("$root");
+    chat.open_target(&thread).await;
+    release_keys(&chat);
+    chat.until_shown(&thread, |shown| {
+        shown.iter().any(|message| message["body"] == "late")
+    })
+    .await;
+
+    let page = must(chat.session.timelines.room_threads(room(), true).await);
+    let listed = must(serde_json::to_value(&page.threads[0]));
+    assert_eq!(listed["numReplies"], 2, "{listed}");
+    assert_eq!(listed["latestReply"]["eventId"], "$late", "{listed}");
+}
+
+#[tokio::test]
+async fn an_edit_that_reads_as_one_only_decrypted_changes_its_message() {
+    let chat = Chat::start("late-edit", true).await;
+    let bob = Writer::new(&chat).await;
+    chat.say(vec![text("$a", "before", 1)]).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let content = json!({
+        "msgtype": "m.text",
+        "body": "* after",
+        "m.new_content": { "msgtype": "m.text", "body": "after" },
+        "m.relates_to": { "rel_type": "m.replace", "event_id": "$a" },
+    });
+    let (mut edit, _) = bob.encrypted("$edit", content, 2).await;
+    hide_relation(&mut edit);
+    chat.say(vec![edit]).await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| shown.len() == 2).await;
+
+    release_keys(&chat);
+
+    chat.until_bodies(&target, &["after"]).await;
+}
+
+#[tokio::test]
+async fn the_room_list_reads_what_a_late_key_opened() {
+    let chat = Chat::start("late-preview", true).await;
+    let bob = Writer::new(&chat).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+    chat.say(vec![event]).await;
+
+    release_keys(&chat);
+
+    chat.app
+        .heard
+        .until(|heard| {
+            heard.iter().any(|heard| {
+                heard.name == "room_summary"
+                    && heard.data["id"] == ROOM
+                    && heard.data.to_string().contains("secret")
+            })
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_page_from_the_server_arrives_decrypted() {
+    let chat = Chat::start("page-keys", true).await;
+    let bob = Writer::new(&chat).await;
+    bob.device.send_room_key(ALICE, room()).await;
+    let (old, session) = bob.encrypted("$old", plain("old"), 1).await;
+    let known = chat.session.crypto.clone();
+    let mut keys = known.machine().store().room_keys_received_stream();
+    while !must(
+        known
+            .machine()
+            .store()
+            .get_inbound_group_session(room(), &session)
+            .await,
+    )
+    .is_some()
+    {
+        keys.next().await;
+    }
+    chat.deliver(json!({
+        "timeline": [text("$new", "new", 2)],
+        "prev_batch": "t1",
+        "limited": true,
+    }))
+    .await;
+    chat.answer(move |line, _| {
+        line.contains("from=t1")
+            .then(|| Route::ok(json!({ "chunk": [old.clone()], "start": "t1" })))
+    });
+    let target = chat.open().await;
+
+    let paged = chat.session.timelines.load_previous(&target, 20).await;
+
+    assert!(paged.is_ok(), "{paged:?}");
+    chat.until_bodies(&target, &["old", "new"]).await;
+}
+
+mod shields {
+    use super::*;
+    use crate::timelines::tests::event;
+
+    #[tokio::test]
+    async fn a_message_in_a_room_without_encryption_has_no_shield() {
+        let chat = Chat::start("shield-plain", false).await;
+        chat.say(vec![text("$a", "a", 1)]).await;
+        let target = chat.open().await;
+        chat.until_bodies(&target, &["a"]).await;
+
+        assert!(chat.shown(&target)[0]["shield"].is_null());
+    }
+
+    #[tokio::test]
+    async fn a_message_sent_in_the_clear_in_an_encrypted_room_is_marked() {
+        let chat = Chat::start("shield-clear", true).await;
+        chat.say(vec![event("$a", BOB, 1, plain("clear"))]).await;
+        let target = chat.open().await;
+        chat.until_bodies(&target, &["clear"]).await;
+
+        let expected = json!({ "colour": "red", "code": "sentInClear" });
+        assert_eq!(chat.shown(&target)[0]["shield"], expected);
+    }
+
+    #[tokio::test]
+    async fn a_message_that_could_not_be_decrypted_has_no_shield() {
+        let chat = Chat::start("shield-utd", true).await;
+        let bob = Writer::new(&chat).await;
+        hold_keys(&chat);
+        bob.device.send_room_key(ALICE, room()).await;
+        let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+        chat.say(vec![event]).await;
+        let target = chat.open().await;
+        chat.until_shown(&target, |shown| shown.len() == 1 && utd(&shown[0]))
+            .await;
+
+        assert!(chat.shown(&target)[0]["shield"].is_null());
+    }
+
+    #[tokio::test]
+    async fn a_decrypted_message_takes_its_shield_from_the_sending_device() {
+        let chat = Chat::start("shield-device", true).await;
+        let bob = Writer::new(&chat).await;
+        bob.device.send_room_key(ALICE, room()).await;
+        let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+        chat.say(vec![event]).await;
+        let target = chat.open().await;
+        chat.until_bodies(&target, &["secret"]).await;
+
+        let expected = json!({ "colour": "red", "code": "unsignedDevice" });
+        assert_eq!(chat.shown(&target)[0]["shield"], expected);
+    }
+
+    fn has_shield(shown: &[Value], code: &str) -> bool {
+        shown
+            .first()
+            .is_some_and(|message| message["shield"]["code"] == code)
+    }
+
+    fn has_no_shield(shown: &[Value]) -> bool {
+        shown
+            .first()
+            .is_some_and(|message| message["shield"].is_null())
+    }
+
+    async fn bootstrapped(device: &TestDevice) {
+        must(
+            device
+                .driver
+                .bootstrap_cross_signing_if_needed(&device.net, &device.outgoing, None)
+                .await,
+        );
+    }
+
+    /// Has Alice fetch the keys of `user`, and returns once she took them in.
+    async fn learn_keys_of(chat: &Chat, user: &str) {
+        let machine = chat.session.crypto.machine();
+        let mut changes = machine.store().identities_stream_raw().boxed();
+        drop(machine);
+        chat.app.server.state().announce_device_change(user);
+        chat.app.sync_rooms(json!({})).await;
+        while let Some((identities, devices)) = changes.next().await {
+            let identities = identities
+                .new
+                .iter()
+                .chain(&identities.changed)
+                .chain(&identities.unchanged);
+            let devices = devices.new.iter().chain(&devices.changed);
+            if identities
+                .map(|identity| identity.user_id())
+                .any(|id| id == user)
+                || devices.map(|device| device.user_id()).any(|id| id == user)
+            {
+                return;
+            }
+        }
+    }
+
+    async fn identity_of(chat: &Chat, user: &str) -> UserIdentity {
+        let machine = chat.session.crypto.machine();
+        let identity = must(machine.get_identity(&owned_user(user), None).await);
+        identity.unwrap_or_else(|| panic!("no identity of {user}"))
+    }
+
+    /// A device of Alice that makes her a new identity, and with it signs
+    /// the identity of Bob.
+    async fn new_identity_trusting_bob(chat: &Chat, device: &str) -> TestDevice {
+        let device = TestDevice::new(&chat.app.server, ALICE, device).await;
+        bootstrapped(&device).await;
+        let bob = owned_user(BOB);
+        let guard = must(device.driver.guard().await);
+        must(guard.update_tracked_users([&*bob]).await);
+        drop(guard);
+        must(device.outgoing.send_pending().await);
+        let machine = device.driver.machine();
+        let identity = must(machine.get_identity(&bob, None).await);
+        drop(machine);
+        let Some(UserIdentity::Other(identity)) = identity else {
+            panic!("the new device knows nothing of Bob");
+        };
+        let signature = must(identity.verify().await);
+        must(
+            device
+                .net
+                .send_with(signature, SendOptions::until_cancelled())
+                .await,
+        );
+        device
+    }
+
+    /// As after verifying herself, which only a device with the keys can
+    /// follow up on with a signature.
+    async fn trust_own_identity(chat: &Chat) {
+        let UserIdentity::Own(identity) = identity_of(chat, ALICE).await else {
+            panic!("Alice is someone else");
+        };
+        let _no_keys_to_sign_with = identity.verify().await;
+    }
+
+    /// Leaves Alice having verified Bob, which she will remember.
+    async fn verified_bob(chat: &Chat) {
+        learn_keys_of(chat, BOB).await;
+        let UserIdentity::Other(identity) = identity_of(chat, BOB).await else {
+            panic!("Bob is Alice");
+        };
+        let signature = must(identity.verify().await);
+        must(
+            chat.session
+                .net
+                .send_with(signature, SendOptions::until_cancelled())
+                .await,
+        );
+        learn_keys_of(chat, BOB).await;
+        assert!(identity_of(chat, BOB).await.is_verified());
+    }
+
+    #[tokio::test]
+    async fn a_device_its_owner_signs_loses_its_warning_without_decrypting_again() {
+        let chat = Chat::start("shield-signed", true).await;
+        let bob = Writer::new(&chat).await;
+        bob.device.send_room_key(ALICE, room()).await;
+        let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+        chat.say(vec![event]).await;
+        let target = chat.open().await;
+        chat.until_shown(&target, |shown| has_shield(shown, "unsignedDevice"))
+            .await;
+        let attempts = chat.session.timelines.decrypt_attempts();
+
+        bootstrapped(&bob.device).await;
+        learn_keys_of(&chat, BOB).await;
+
+        chat.until_shown(&target, has_no_shield).await;
+        assert_eq!(chat.session.timelines.decrypt_attempts(), attempts);
+    }
+
+    #[tokio::test]
+    async fn a_new_identity_of_someone_verified_turns_the_warning_to_a_violation() {
+        let chat = Chat::start("shield-violation", true).await;
+        let bob = Writer::new(&chat).await;
+        bootstrapped(&bob.device).await;
+        verified_bob(&chat).await;
+        let phone = Writer {
+            device: TestDevice::new(&chat.app.server, BOB, "BOBPHONE").await,
+        };
+        must(phone.device.outgoing.send_pending().await);
+        learn_keys_of(&chat, BOB).await;
+        phone.device.send_room_key(ALICE, room()).await;
+        let (event, _) = phone.encrypted("$a", plain("secret"), 1).await;
+        chat.say(vec![event]).await;
+        let target = chat.open().await;
+        chat.until_shown(&target, |shown| has_shield(shown, "unsignedDevice"))
+            .await;
+        let attempts = chat.session.timelines.decrypt_attempts();
+
+        chat.app.server.state().forget_signing_keys(BOB);
+        bootstrapped(&phone.device).await;
+        learn_keys_of(&chat, BOB).await;
+
+        chat.until_shown(&target, |shown| has_shield(shown, "verificationViolation"))
+            .await;
+
+        must(identity_of(&chat, BOB).await.withdraw_verification().await);
+
+        chat.until_shown(&target, has_no_shield).await;
+        assert_eq!(chat.session.timelines.decrypt_attempts(), attempts);
+    }
+
+    #[tokio::test]
+    async fn verifying_a_new_identity_of_ones_own_clears_those_it_trusts() {
+        let chat = Chat::start("shield-own", true).await;
+        let bob = Writer::new(&chat).await;
+        bootstrapped(&bob.device).await;
+        verified_bob(&chat).await;
+        chat.app.server.state().forget_signing_keys(ALICE);
+        let _alices_tablet = new_identity_trusting_bob(&chat, "ALICETABLET").await;
+        learn_keys_of(&chat, ALICE).await;
+        learn_keys_of(&chat, BOB).await;
+        assert!(identity_of(&chat, BOB).await.was_previously_verified());
+        assert!(!identity_of(&chat, BOB).await.is_verified());
+        bob.device.send_room_key(ALICE, room()).await;
+        let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+        chat.say(vec![event]).await;
+        let target = chat.open().await;
+        chat.until_shown(&target, |shown| has_shield(shown, "verificationViolation"))
+            .await;
+        let attempts = chat.session.timelines.decrypt_attempts();
+
+        trust_own_identity(&chat).await;
+
+        chat.until_shown(&target, has_no_shield).await;
+        assert_eq!(chat.session.timelines.decrypt_attempts(), attempts);
+    }
+
+    #[tokio::test]
+    async fn a_new_device_signed_under_a_known_identity_loses_its_warning() {
+        let chat = Chat::start("shield-signed-later", true).await;
+        let bob = Writer::new(&chat).await;
+        bootstrapped(&bob.device).await;
+        learn_keys_of(&chat, BOB).await;
+        let phone = Writer {
+            device: TestDevice::new(&chat.app.server, BOB, "BOBPHONE").await,
+        };
+        phone.device.send_room_key(ALICE, room()).await;
+        let (event, _) = phone.encrypted("$a", plain("secret"), 1).await;
+        chat.say(vec![event]).await;
+        let target = chat.open().await;
+        chat.until_shown(&target, |shown| has_shield(shown, "unsignedDevice"))
+            .await;
+
+        let bobs_machine = bob.device.driver.machine();
+        must(bobs_machine.update_tracked_users([&*owned_user(BOB)]).await);
+        must(bobs_machine.mark_all_tracked_users_as_dirty().await);
+        must(bob.device.outgoing.send_pending().await);
+        let phones_keys = must(
+            bobs_machine
+                .get_device(&owned_user(BOB), &owned_device("BOBPHONE"), None)
+                .await,
+        );
+        let Some(phones_keys) = phones_keys else {
+            panic!("Bob's device knows nothing of his phone");
+        };
+        let signature = must(phones_keys.verify().await);
+        must(
+            bob.device
+                .net
+                .send_with(signature, SendOptions::until_cancelled())
+                .await,
+        );
+        learn_keys_of(&chat, BOB).await;
+
+        chat.until_shown(&target, has_no_shield).await;
+    }
+
+    #[tokio::test]
+    async fn trust_keeps_being_followed_after_another_process_had_the_store() {
+        let chat = Chat::start("shield-rebuilt", true).await;
+        let bob = Writer::new(&chat).await;
+        bob.device.send_room_key(ALICE, room()).await;
+        let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+        chat.say(vec![event]).await;
+        let target = chat.open().await;
+        chat.until_shown(&target, |shown| has_shield(shown, "unsignedDevice"))
+            .await;
+        let mut rebuilds = chat.session.crypto.rebuilds();
+
+        hold_keys(&chat);
+        bob.new_session().await;
+        bob.device.send_room_key(ALICE, room()).await;
+        let suspended = suspend_e2ee_sync(&chat);
+        take_in_elsewhere(&chat, &own_device(&chat)).await;
+        suspended.store(false, Ordering::SeqCst);
+        release_keys(&chat);
+        chat.app.sync_rooms(json!({})).await;
+        must(rebuilds.changed().await);
+        bootstrapped(&bob.device).await;
+        chat.app.server.state().announce_device_change(BOB);
+        chat.app.sync_rooms(json!({})).await;
+
+        chat.until_shown(&target, has_no_shield).await;
+    }
+}
+
+#[tokio::test]
+async fn what_stayed_undecrypted_reads_after_a_restart_once_the_key_is_there() {
+    let chat = Chat::start("restart-retry", true).await;
+    let bob = Writer::new(&chat).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+    chat.say(vec![event]).await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| shown.len() == 1 && utd(&shown[0]))
+        .await;
+
+    let device = own_device(&chat);
+    let store = chat.account.dir().store();
+    let Chat {
+        app,
+        session,
+        account,
+    } = chat;
+    drop((session, account));
+    let (server, dir) = app.stop().await;
+    take_in_at(&server, &store, &device).await;
+
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+    let app = App::on(server, dir, runtime, ender).await;
+    app.heard.until_listed(ROOM).await;
+    let account = app.foreground();
+    let Some(session) = account.session() else {
+        panic!("the account has no session");
+    };
+    let chat = Chat {
+        app,
+        account,
+        session,
+    };
+    chat.open_target(&target).await;
+
+    chat.until_bodies(&target, &["secret"]).await;
+}
+
+/// Bob's keys went up before anyone shared a room with him, so no device list
+/// change will ever speak of him: joining alone has to bring him to Alice's
+/// attention, for her to encrypt to him.
+#[tokio::test]
+async fn a_member_who_uploaded_keys_before_being_invited_gets_the_room_key() {
+    let app = App::start("keys-before-invite").await;
+    let bob = TestDevice::new(&app.server, BOB, "BOBDEVICE").await;
+    must(bob.outgoing.send_pending().await);
+    let chat = Chat::on(app, true).await;
+
+    let bob_id = owned_user(BOB);
+    let net = chat.session.net.clone();
+    let machine = chat.session.crypto.machine();
+    let mut devices = machine.store().devices_stream();
+    while must(
+        machine
+            .get_device(&bob_id, &owned_device("BOBDEVICE"), None)
+            .await,
+    )
+    .is_none()
+    {
+        devices.next().await;
+    }
+    let outgoing =
+        OutgoingRequests::new(chat.session.crypto.clone(), net.clone(), Arc::new(NoRooms));
+    must(
+        outgoing
+            .establish_sessions([bob_id.as_ref()].into_iter())
+            .await,
+    );
+
+    let guard = must(chat.session.crypto.guard().await);
+    let requests = must(
+        guard
+            .share_room_key(
+                room(),
+                [bob_id.as_ref()].into_iter(),
+                EncryptionSettings::default(),
+            )
+            .await,
+    );
+    assert!(!requests.is_empty(), "Alice doesn't know of Bob's device");
+    for request in requests {
+        let response = must(
+            net.send(send_event_to_device::v3::Request::new_raw(
+                request.event_type.clone(),
+                request.txn_id.clone(),
+                request.messages.clone(),
+            ))
+            .await,
+        );
+        must(guard.mark_request_as_sent(&request.txn_id, &response).await);
+    }
+    let content: RoomMessageEventContent = must(serde_json::from_value(plain("hello")));
+    let encrypted = must(guard.encrypt_room_event(room(), content).await);
+    drop(guard);
+
+    let events = chat.app.server.state().inbox(BOB, "BOBDEVICE");
+    let events: Vec<Raw<AnyToDeviceEvent>> = must(serde_json::from_value(json!(events)));
+    let guard = must(bob.driver.guard().await);
+    must(
+        guard
+            .receive_sync_changes_msc4186(
+                EncryptionSyncChanges {
+                    to_device_events: events,
+                    changed_devices: &DeviceLists::new(),
+                    one_time_keys_counts: &BTreeMap::new(),
+                    unused_fallback_keys: None,
+                    next_batch_token: None,
+                },
+                &DecryptionSettings {
+                    sender_device_trust_requirement: TrustRequirement::Untrusted,
+                },
+            )
+            .await,
+    );
+    drop(guard);
+    let wire = json!({
+        "type": "m.room.encrypted",
+        "event_id": "$hello",
+        "sender": ALICE,
+        "origin_server_ts": 1,
+        "room_id": ROOM,
+        "content": must(serde_json::from_str::<Value>(encrypted.content.json().get())),
+    });
+    let wire: Raw<matrix_sdk_crypto::types::events::room::encrypted::EncryptedEvent> =
+        must(serde_json::from_value(wire));
+    let decrypted = must(
+        bob.driver
+            .machine()
+            .try_decrypt_room_event(
+                &wire,
+                room(),
+                &DecryptionSettings {
+                    sender_device_trust_requirement: TrustRequirement::Untrusted,
+                },
+            )
+            .await,
+    );
+    let RoomEventDecryptionResult::Decrypted(decrypted) = decrypted else {
+        panic!("Bob can't read what Alice sent him");
+    };
+    let decrypted: Value = must(decrypted.event.deserialize_as_unchecked());
+    assert_eq!(decrypted["content"]["body"], "hello");
+}

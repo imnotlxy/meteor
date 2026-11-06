@@ -109,9 +109,9 @@ async fn needing_backfill(name: &str) -> Result<Fixture, Box<dyn std::error::Err
 }
 
 #[tokio::test]
-async fn history_backfilled_behind_a_first_history_stays_read() -> TestResult {
+async fn history_backfilled_behind_a_first_history_counts_nothing() -> TestResult {
     let fixture = needing_backfill("backfill-keeps-unread").await?;
-    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
     let history = FakeHistory {
         pages: BTreeMap::from([("older", (vec![text("$old", "from before")], None))]),
         ..FakeHistory::default()
@@ -121,11 +121,11 @@ async fn history_backfilled_behind_a_first_history_stays_read() -> TestResult {
 
     assert_eq!(status(&fixture).await?, PreviewStatus::Known);
     assert_eq!(fixture.preview_body(ROOM)?.as_deref(), Some("from before"));
-    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
     fixture
         .global_data("m.ignored_user_list", json!({ "ignored_users": {} }))
         .await?;
-    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
     Ok(())
 }
 
@@ -197,7 +197,9 @@ async fn recovering_fetches_past_pages_of_hidden_events() -> TestResult {
     };
     let rooms = fixture.model.rooms_needing_backfill().await?;
     assert_eq!(rooms, [room_id(ROOM)]);
-    let failed = backfill_previews(&fixture.model, &history, rooms).await;
+    let failed = backfill_previews(&fixture.model, &history, rooms)
+        .await
+        .failed;
     assert!(failed.is_empty());
     assert_eq!(fixture.preview_body(ROOM)?.as_deref(), Some("found"));
     assert_eq!(status(&fixture).await?, PreviewStatus::Known);
@@ -237,7 +239,9 @@ async fn a_failed_recovery_is_handed_back_and_resumes_where_it_stopped() -> Test
         ..FakeHistory::default()
     };
     let rooms = fixture.model.rooms_needing_backfill().await?;
-    let failed = backfill_previews(&fixture.model, &first, rooms).await;
+    let failed = backfill_previews(&fixture.model, &first, rooms)
+        .await
+        .failed;
     assert!(failed.contains(&room_id(ROOM)));
     assert_eq!(status(&fixture).await?, PreviewStatus::NeedsBackfill);
 
@@ -246,7 +250,9 @@ async fn a_failed_recovery_is_handed_back_and_resumes_where_it_stopped() -> Test
         ..FakeHistory::default()
     };
     let rooms = fixture.model.rooms_needing_backfill().await?;
-    let failed = backfill_previews(&fixture.model, &second, rooms).await;
+    let failed = backfill_previews(&fixture.model, &second, rooms)
+        .await
+        .failed;
     assert!(failed.is_empty());
     assert_eq!(fixture.preview_body(ROOM)?.as_deref(), Some("found"));
     Ok(())
@@ -322,7 +328,9 @@ async fn an_edit_gets_its_text_once_its_original_is_fetched() -> TestResult {
         events: BTreeMap::from([("$gone", Some(text("$gone", "original")))]),
         ..FakeHistory::default()
     };
-    let failed = backfill_previews(&fixture.model, &history, vec![room_id(ROOM)]).await;
+    let failed = backfill_previews(&fixture.model, &history, vec![room_id(ROOM)])
+        .await
+        .failed;
 
     assert!(failed.is_empty());
     assert_eq!(fixture.preview_body(ROOM)?.as_deref(), Some("edited"));
@@ -378,7 +386,9 @@ async fn an_original_the_server_does_not_have_is_asked_for_once() -> TestResult 
         events: BTreeMap::from([("$gone", None)]),
         ..FakeHistory::default()
     };
-    let failed = backfill_previews(&fixture.model, &history, vec![room_id(ROOM)]).await;
+    let failed = backfill_previews(&fixture.model, &history, vec![room_id(ROOM)])
+        .await
+        .failed;
     assert!(failed.is_empty());
     assert_eq!(status(&fixture).await?, PreviewStatus::Known);
     assert_eq!(fixture.preview_event(ROOM)?.as_deref(), Some("$gone"));
@@ -401,7 +411,9 @@ async fn a_server_out_of_reach_leaves_the_original_to_be_asked_for_again() -> Te
         .joined(ROOM, vec![edit_by(super::BOB, "$edit", "$gone", "edited")])
         .await?;
     let offline = FakeHistory::default();
-    let failed = backfill_previews(&fixture.model, &offline, vec![room_id(ROOM)]).await;
+    let failed = backfill_previews(&fixture.model, &offline, vec![room_id(ROOM)])
+        .await
+        .failed;
     assert_eq!(failed.len(), 1);
     assert_eq!(status(&fixture).await?, PreviewStatus::NeedsBackfill);
 
@@ -409,7 +421,9 @@ async fn a_server_out_of_reach_leaves_the_original_to_be_asked_for_again() -> Te
         events: BTreeMap::from([("$gone", Some(text("$gone", "original")))]),
         ..FakeHistory::default()
     };
-    let failed = backfill_previews(&fixture.model, &online, vec![room_id(ROOM)]).await;
+    let failed = backfill_previews(&fixture.model, &online, vec![room_id(ROOM)])
+        .await
+        .failed;
     assert!(failed.is_empty());
     assert_eq!(fixture.preview_body(ROOM)?.as_deref(), Some("edited"));
     Ok(())
@@ -470,8 +484,12 @@ async fn a_redacted_copy_from_history_takes_the_place_of_what_was_decrypted() ->
         pages: BTreeMap::from([("older", (vec![copy, text("$old", "older")], None))]),
         ..FakeHistory::default()
     };
-    backfill_previews(&fixture.model, &history, vec![room_id(ROOM)]).await;
+    let backfilled = backfill_previews(&fixture.model, &history, vec![room_id(ROOM)]).await;
 
+    assert_eq!(
+        backfilled.redacted[&room_id(ROOM)],
+        [ruma::event_id!("$secret").to_owned()]
+    );
     let room = room_id(ROOM);
     let stored = fixture
         .store

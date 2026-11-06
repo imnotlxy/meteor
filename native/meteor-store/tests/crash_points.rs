@@ -77,6 +77,7 @@ fn apply_batch(tx: &mut ReplayableTx<'_>, batch: u32) -> Result<(), StoreError> 
         marked_unread: false,
         read_up_to: None,
         local_read_echo: None,
+        unread_floor: None,
         invite_seen_at: None,
         sync_generation: 0,
         successor: None,

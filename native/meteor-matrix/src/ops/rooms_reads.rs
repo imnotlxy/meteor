@@ -5,33 +5,21 @@
 //! room read while offline does not keep its badge once the server is back.
 
 use super::locks::KeyedLocks;
-use super::support::{StepError, joined_room, own_user, session_of, store_failure, while_running};
+use super::support::{joined_room, session_of, store_failure, while_running};
 use crate::accounts::Account;
-use crate::rooms::{
-    MARKED_UNREAD, MarkWrite, UNSTABLE_MARKED_UNREAD, UnreadMarkWrites, mark_requests,
-};
 use crate::runtime::Session;
 use meteor_dto::HubError;
 use meteor_faults::crash_point;
 use meteor_store::PendingReadRow;
 use ruma::{
     OwnedEventId, OwnedRoomId, RoomId,
-    api::client::{
-        config::set_room_account_data,
-        receipt::create_receipt::{self, v3::ReceiptType},
-    },
-    events::{
-        AnyRoomAccountDataEvent, AnyRoomAccountDataEventContent, RoomAccountDataEventType,
-        receipt::ReceiptThread,
-    },
-    serde::Raw,
+    api::client::receipt::create_receipt::{self, v3::ReceiptType},
+    events::receipt::ReceiptThread,
 };
-use serde_json::json;
 use std::{
-    collections::BTreeMap,
     future::Future,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -52,7 +40,6 @@ pub struct ReadReceipts {
     /// not find the echo of a newer one in place, and the server gets them in
     /// the order they were read.
     turns: KeyedLocks<OwnedRoomId>,
-    marks: Mutex<BTreeMap<OwnedRoomId, Arc<UnreadMarkWrites>>>,
     retries: RetryRequests,
 }
 
@@ -61,11 +48,6 @@ impl ReadReceipts {
     /// unless sync just recovered from a failure.
     pub fn retry_failed(&self, sync_recovered: bool) {
         self.retries.request(sync_recovered);
-    }
-
-    fn mark_writes(&self, room_id: &RoomId) -> Arc<UnreadMarkWrites> {
-        let mut marks = self.marks.lock().unwrap_or_else(PoisonError::into_inner);
-        marks.entry(room_id.to_owned()).or_default().clone()
     }
 }
 
@@ -85,8 +67,11 @@ async fn read_room(account: &Account, session: &Session, room_id: &RoomId) -> Re
         .await
         .map_err(store_failure)?;
     match read {
-        Some(read) => deliver_read(session, read).await,
-        None => write_unread_mark(session, room_id, false).await,
+        Some(read) => {
+            read_echo_moved(session, room_id).await?;
+            deliver_read(session, read).await
+        }
+        None => session.timelines.set_unread_mark(room_id, false).await,
     }
 }
 
@@ -104,8 +89,17 @@ async fn resume_read(session: &Session, room_id: &RoomId) -> Result<(), HubError
             .mark_read_locally(room_id, event_id.clone())
             .await
             .map_err(store_failure)?;
+        read_echo_moved(session, room_id).await?;
     }
     deliver_read(session, read).await
+}
+
+async fn read_echo_moved(session: &Session, room_id: &RoomId) -> Result<(), HubError> {
+    session
+        .timelines
+        .read_echo_moved(room_id)
+        .await
+        .map_err(store_failure)
 }
 
 async fn deliver_read(session: &Session, read: PendingReadRow) -> Result<(), HubError> {
@@ -120,11 +114,12 @@ async fn deliver_read(session: &Session, read: PendingReadRow) -> Result<(), Hub
                 .restore_local_read(room_id, read.echo_before)
                 .await
                 .map_err(store_failure)?;
+            read_echo_moved(session, room_id).await?;
             return Err(error);
         }
     }
     if read.clears_mark {
-        write_unread_mark(session, room_id, false).await?;
+        session.timelines.set_unread_mark(room_id, false).await?;
     }
     session
         .rooms
@@ -173,60 +168,7 @@ pub async fn set_room_marked_unread(
             .await
             .map_err(store_failure)?;
     }
-    while_running(account, write_unread_mark(&session, &room_id, unread)).await?
-}
-
-async fn write_unread_mark(
-    session: &Session,
-    room_id: &RoomId,
-    unread: bool,
-) -> Result<(), HubError> {
-    let writes = session.reads.mark_writes(room_id);
-    writes
-        .run(unread, |write| async move {
-            put_mark(session, room_id, write)
-                .await
-                .map_err(|error| error.to_hub("Failed to write the unread mark"))
-        })
-        .await
-}
-
-async fn put_mark(session: &Session, room_id: &RoomId, write: MarkWrite) -> Result<(), StepError> {
-    let stored = session.rooms.stored_mark(room_id.to_owned()).await?;
-    let requests = mark_requests(write, stored.marked, stored.unstable_marked);
-    if let Some(unread) = requests.stable {
-        put_flag(session, room_id, MARKED_UNREAD, unread).await?;
-    }
-    if let Some(unread) = requests.unstable {
-        put_flag(session, room_id, UNSTABLE_MARKED_UNREAD, unread).await?;
-    }
-    Ok(())
-}
-
-async fn put_flag(
-    session: &Session,
-    room_id: &RoomId,
-    name: &str,
-    unread: bool,
-) -> Result<(), StepError> {
-    let event_type = RoomAccountDataEventType::from(name);
-    let content = json!({"unread": unread});
-    let raw = Raw::<AnyRoomAccountDataEventContent>::from_json_string(content.to_string())?;
-    let own_user = own_user(session).map_err(|_| StepError::SessionEnded)?;
-    let request = set_room_account_data::v3::Request::new_raw(
-        own_user,
-        room_id.to_owned(),
-        event_type.clone(),
-        raw,
-    );
-    session.net.send(request).await?;
-    let event = json!({"type": name, "content": content});
-    let raw = Raw::<AnyRoomAccountDataEvent>::from_json_string(event.to_string())?;
-    session
-        .rooms
-        .accept_room_account_data(room_id, event_type, raw)
-        .await?;
-    Ok(())
+    while_running(account, session.timelines.set_unread_mark(&room_id, unread)).await?
 }
 
 /// Runs for as long as the account does, sending what waits: what failed, and

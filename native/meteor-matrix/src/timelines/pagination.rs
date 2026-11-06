@@ -1,0 +1,361 @@
+//! Reading the room's history out of the store's chunk chain, and loading
+//! what it doesn't hold from the server, a gap at a time.
+
+use super::{Timelines, room::Revealed, target::TimelineTarget};
+use crate::rooms::event_log;
+use meteor_dto::{HubError, HubResult};
+use meteor_store::{ChunkRow, ReadTx, StoreError, StoredEvent};
+use ruma::{
+    EventId, OwnedEventId, RoomId,
+    api::{Direction, client::message::get_message_events},
+    events::AnySyncTimelineEvent,
+    serde::Raw,
+};
+use tokio_util::sync::CancellationToken;
+
+/// The most a page asks for, whatever Dart wants.
+const MAX_PAGE_EVENTS: usize = 100;
+/// Pages to close a gap in the middle of a timeline with, which no one waits
+/// for page by page.
+const CARRIED_HISTORY_BATCH: u32 = 100;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) enum OlderEnd {
+    /// There is more right behind.
+    #[default]
+    Limit,
+    /// History goes on at the server. `None` when nothing is stored at all.
+    Gap(Option<ChunkRow>),
+    /// There is nothing older.
+    Start,
+}
+
+/// Events from the stored past, newest first.
+pub(super) struct Older {
+    pub(super) events: Vec<StoredEvent>,
+    pub(super) end: OlderEnd,
+}
+
+/// Reads up to `limit` events older than `before`, or the newest ones. Stops
+/// at a gap, since what lies beyond it isn't connected to what the view shows.
+pub(super) fn read_older(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    before: Option<&EventId>,
+    limit: usize,
+) -> Result<Older, StoreError> {
+    let position = before
+        .map(|event_id| tx.event_position(room_id, event_id))
+        .transpose()?
+        .flatten();
+    let (mut chunk, mut cursor) = match position {
+        Some(position) => (
+            tx.chunk(room_id, position.chunk_id)?,
+            Some(position.position),
+        ),
+        None => (tx.last_chunk(room_id)?, None),
+    };
+    let mut events = Vec::new();
+    if chunk.is_none() {
+        return Ok(Older {
+            events,
+            end: OlderEnd::Gap(None),
+        });
+    }
+    while let Some(row) = chunk {
+        if row.gap_token.is_some() {
+            return Ok(Older {
+                events,
+                end: OlderEnd::Gap(Some(row)),
+            });
+        }
+        let wanted = limit - events.len();
+        let page = tx.chunk_events_newest_first(
+            room_id,
+            row.chunk_id,
+            cursor,
+            u32::try_from(wanted).unwrap_or(u32::MAX),
+        )?;
+        cursor = page.last().map(|(position, _)| *position).or(cursor);
+        let is_last_page = page.len() < wanted;
+        events.extend(page.into_iter().map(|(_, event)| event));
+        if events.len() == limit {
+            return Ok(Older {
+                events,
+                end: OlderEnd::Limit,
+            });
+        }
+        chunk = match (is_last_page, row.prev) {
+            (false, _) => Some(row),
+            (true, Some(prev)) => {
+                cursor = None;
+                tx.chunk(room_id, prev)?
+            }
+            (true, None) => None,
+        };
+    }
+    Ok(Older {
+        events,
+        end: OlderEnd::Start,
+    })
+}
+
+/// Everything stored from `oldest` on, gaps or not, oldest first.
+pub(super) fn window_after(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    oldest: &EventId,
+) -> Result<Vec<StoredEvent>, StoreError> {
+    let mut events = Vec::new();
+    let mut chunk = tx.last_chunk(room_id)?;
+    let reached = tx.event_position(room_id, oldest)?;
+    while let Some(row) = chunk {
+        let mut page = tx.chunk_events_newest_first(room_id, row.chunk_id, None, u32::MAX)?;
+        if reached.is_some_and(|position| position.chunk_id == row.chunk_id) {
+            page.retain(|(_, event)| {
+                reached.is_some_and(|reached| {
+                    tx.event_position(room_id, &event.event_id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|position| position.position >= reached.position)
+                })
+            });
+            events.extend(page.into_iter().map(|(_, event)| event));
+            break;
+        }
+        events.extend(page.into_iter().map(|(_, event)| event));
+        chunk = match row.prev {
+            Some(prev) => tx.chunk(room_id, prev)?,
+            None => None,
+        };
+    }
+    events.reverse();
+    Ok(events)
+}
+
+/// The newest gap within the range from `oldest` on.
+fn newest_gap_after(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    oldest: &EventId,
+) -> Result<Option<ChunkRow>, StoreError> {
+    let Some(reached) = tx.event_position(room_id, oldest)? else {
+        return Ok(None);
+    };
+    let mut chunk = tx.last_chunk(room_id)?;
+    while let Some(row) = chunk {
+        if row.chunk_id == reached.chunk_id {
+            return Ok(None);
+        }
+        if row.gap_token.is_some() {
+            return Ok(Some(row));
+        }
+        chunk = match row.prev {
+            Some(prev) => tx.chunk(room_id, prev)?,
+            None => None,
+        };
+    }
+    Ok(None)
+}
+
+/// A page of `/messages`, newest first when going back.
+pub(super) struct Page {
+    pub(super) events: Vec<Raw<AnySyncTimelineEvent>>,
+    pub(super) end: Option<String>,
+}
+
+impl Timelines {
+    pub(super) async fn messages(
+        &self,
+        room_id: &RoomId,
+        from: Option<&str>,
+        direction: Direction,
+        limit: u32,
+    ) -> HubResult<Page> {
+        let mut request = match direction {
+            Direction::Backward => get_message_events::v3::Request::backward(room_id.to_owned()),
+            Direction::Forward => get_message_events::v3::Request::forward(room_id.to_owned()),
+        };
+        request.from = from.map(str::to_owned);
+        request.limit = limit.into();
+        let response = self
+            .inner
+            .net
+            .send(request)
+            .await
+            .map_err(|error| error.to_hub("Failed to load messages"))?;
+        // A server that has nothing further answers with where it started.
+        let end = response.end.filter(|end| Some(end.as_str()) != from);
+        Ok(Page {
+            events: response
+                .chunk
+                .into_iter()
+                .map(Raw::cast_unchecked)
+                .collect(),
+            end,
+        })
+    }
+
+    /// Fetches the page behind `gap` into the chain. Whoever went first may
+    /// have closed it by the time it is this one's turn, and sync may change
+    /// what is around it during the request: the page is then left unused,
+    /// and those going on read the chain anew.
+    async fn fill(&self, room_id: &RoomId, gap: Option<ChunkRow>, limit: u32) -> HubResult<()> {
+        let turn = self.inner.rooms.gap_turn(room_id).await;
+        let (read_room, read_gap) = (room_id.to_owned(), gap.clone());
+        let stands = self
+            .inner
+            .store
+            .read(move |tx| event_log::gap_stands(tx, &read_room, read_gap.as_ref()))
+            .await
+            .map_err(store_error)?;
+        if !stands {
+            return Ok(());
+        }
+        let from = gap.as_ref().and_then(|gap| gap.gap_token.clone());
+        let from = from.filter(|token| !token.is_empty());
+        let page = self
+            .messages(room_id, from.as_deref(), Direction::Backward, limit)
+            .await?;
+        let owned_room = room_id.to_owned();
+        let page_events = page.events.clone();
+        let filled = self
+            .inner
+            .store
+            .write_replayable(move |tx| {
+                let gap = match gap {
+                    Some(gap) => gap,
+                    None if event_log::gap_stands(tx, &owned_room, None)? => {
+                        event_log::gap_of_empty_log(tx, &owned_room)?
+                    }
+                    None => return Ok(event_log::FilledGap::default()),
+                };
+                event_log::fill_gap(tx, &gap, &page_events, page.end.as_deref())
+            })
+            .await
+            .map_err(store_error)?;
+        drop(turn);
+        self.decrypt_page(room_id, &page.events).await;
+        if !filled.redacted.is_empty() {
+            self.show_rewritten(room_id, filled.redacted).await;
+        }
+        Ok(())
+    }
+
+    /// Goes back further in a timeline. Returns whether its start is reached.
+    pub async fn load_previous(&self, target: &TimelineTarget, limit: u32) -> HubResult<bool> {
+        let limit = usize::try_from(limit)
+            .unwrap_or(MAX_PAGE_EVENTS)
+            .clamp(1, MAX_PAGE_EVENTS);
+        self.with_paging(&target.key(), async |paging| {
+            if target.focused.is_some() {
+                self.page_focused(target, paging, limit, Direction::Backward)
+                    .await
+            } else if target.thread_root.is_some() {
+                self.page_thread(target, paging, limit).await
+            } else {
+                self.page_live(target, limit).await
+            }
+        })
+        .await
+    }
+
+    async fn page_live(&self, target: &TimelineTarget, limit: usize) -> HubResult<bool> {
+        self.close_gaps_of(target).await?;
+        // A page of what doesn't show, such as reactions alone, is no reason
+        // for the user to find nothing happened.
+        loop {
+            let revealed = self.reveal(target, limit).await?;
+            if revealed.any_shows {
+                return Ok(revealed.end == OlderEnd::Start);
+            }
+            match revealed.end {
+                OlderEnd::Start => return Ok(true),
+                OlderEnd::Limit => return Ok(false),
+                OlderEnd::Gap(gap) => {
+                    let room_id = target.room_id.clone();
+                    let asked = u32::try_from(limit).unwrap_or(u32::MAX);
+                    self.fill(&room_id, gap, asked).await?;
+                }
+            }
+        }
+    }
+
+    async fn reveal(&self, target: &TimelineTarget, limit: usize) -> HubResult<Revealed> {
+        let key = target.key();
+        self.with_core(&target.room_id, move |core, tx, sink| {
+            core.reveal_older(tx, &key, limit, sink)
+        })
+        .await
+    }
+
+    /// Closes the gaps within a live main timeline's range: what a limited
+    /// sync response left between what it shows and what came after. Dart
+    /// hears how that went by itself.
+    pub(super) async fn close_gaps_of(&self, target: &TimelineTarget) -> HubResult<()> {
+        let key = target.key();
+        loop {
+            let room_id = target.room_id.clone();
+            let gap_key = key.clone();
+            let gap = self
+                .with_core(&target.room_id, move |core, tx, _| {
+                    let oldest = core
+                        .views
+                        .get(&gap_key)
+                        .and_then(|entry| entry.view.oldest_event().cloned());
+                    match oldest {
+                        Some(oldest) => newest_gap_after(tx, &room_id, &oldest),
+                        None => Ok(None),
+                    }
+                })
+                .await?;
+            let Some(gap) = gap else {
+                return Ok(());
+            };
+            self.fill(&target.room_id, Some(gap), CARRIED_HISTORY_BATCH)
+                .await?;
+            let reload_key = key.clone();
+            self.with_core(&target.room_id, move |core, tx, sink| {
+                core.reload_window(tx, &reload_key, None, sink)
+            })
+            .await?;
+        }
+    }
+
+    /// Closes what `close_gaps_of` closes on its own time, tries again with
+    /// the next recovery of sync, and tells Dart.
+    pub(super) fn close_gaps_in_background(&self, target: TimelineTarget) {
+        let this = self.clone();
+        let cancel: CancellationToken = self.inner.cancel.child_token();
+        self.inner.tasks.spawn(async move {
+            let mut recoveries = this.inner.sync.subscribe_to_recoveries();
+            loop {
+                let closed = tokio::select! {
+                    closed = this.close_gaps_of(&target) => closed,
+                    () = cancel.cancelled() => return,
+                };
+                this.note_gap(&target, closed.is_ok());
+                if closed.is_ok() {
+                    return;
+                }
+                tokio::select! {
+                    recovered = recoveries.changed() => if recovered.is_err() { return },
+                    () = cancel.cancelled() => return,
+                }
+            }
+        });
+    }
+}
+
+pub(super) fn store_error(error: StoreError) -> HubError {
+    HubError::new(meteor_dto::ErrorCode::Unknown, error.to_string())
+}
+
+/// What a page of history holds that is new, by id.
+pub(super) fn ids_of(room_id: &RoomId, events: &[Raw<AnySyncTimelineEvent>]) -> Vec<OwnedEventId> {
+    events
+        .iter()
+        .filter_map(|raw| event_log::stored_event(room_id, raw))
+        .map(|event| event.event_id)
+        .collect()
+}

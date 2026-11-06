@@ -19,7 +19,7 @@ use meteor_dto::{
 use ruma::{OwnedRoomId, OwnedUserId, RoomId, UserId, events::room::member::MembershipState};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Mutex as StdMutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError},
 };
 use tokio::sync::watch;
 
@@ -29,6 +29,8 @@ pub(super) struct WarningsSide {
     published: StdMutex<BTreeMap<OwnedRoomId, Vec<IdentityWarningData>>>,
     unannounced: StdMutex<BTreeSet<OwnedRoomId>>,
     changes: watch::Sender<u64>,
+    #[cfg(test)]
+    rescans: watch::Sender<u64>,
 }
 
 impl Default for WarningsSide {
@@ -38,6 +40,8 @@ impl Default for WarningsSide {
             published: StdMutex::default(),
             unannounced: StdMutex::default(),
             changes: watch::Sender::new(0),
+            #[cfg(test)]
+            rescans: watch::Sender::new(0),
         }
     }
 }
@@ -138,15 +142,33 @@ impl Security {
     }
 
     /// For the chat view, as it shows or stops showing an encrypted room. A
-    /// list left from an earlier visit may be stale, and goes first.
-    pub async fn follow_identities_while_shown(&self, room_id: &RoomId, is_shown: bool) {
+    /// list left from an earlier visit may be stale, and goes first. Following
+    /// starts before this returns, so that a close right after finds it; the
+    /// new list takes crypto work nobody waits for.
+    pub fn follow_identities_while_shown(self: &Arc<Self>, room_id: &RoomId, is_shown: bool) {
         if !is_shown {
             self.warnings.followed().remove(room_id);
             return;
         }
-        self.warnings.followed().insert(room_id.to_owned());
+        if !self.warnings.followed().insert(room_id.to_owned()) {
+            return;
+        }
         self.warnings.publish(room_id, Vec::new());
-        self.rescan_warnings(room_id).await;
+        let security = self.clone();
+        let room_id = room_id.to_owned();
+        self.tasks.spawn(async move {
+            security.on_members_changed(&room_id).await;
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn follows_identities_of(&self, room_id: &RoomId) -> bool {
+        self.warnings.followed().contains(room_id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn identity_rescans(&self) -> watch::Receiver<u64> {
+        self.warnings.rescans.subscribe()
     }
 
     /// The room's members changed, in sync or by loading them.
@@ -168,6 +190,8 @@ impl Security {
             Ok(warnings) => self.warnings.publish(room_id, warnings),
             Err(error) => eprintln!("meteor: reading identity warnings failed: {error}"),
         }
+        #[cfg(test)]
+        self.warnings.rescans.send_modify(|rescans| *rescans += 1);
     }
 
     async fn warnings_of(&self, room_id: &RoomId) -> Result<Vec<IdentityWarningData>, String> {

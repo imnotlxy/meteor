@@ -178,6 +178,7 @@ pub(super) async fn leave_one(
         Err(error) => return Err(error.into()),
     }
     session.rooms.mark_left(room_id).await?;
+    session.timelines.forget_room(room_id);
     tell_membership(account, room_id, SpaceRoomMembershipData::Left);
     if *membership == MembershipState::Invite {
         forget_invite(session, room_id).await;

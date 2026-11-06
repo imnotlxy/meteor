@@ -10,7 +10,7 @@ use meteor_dto::{
     ChatMessageData, ChatReadReceiptData, ChatReplyDetailsData, ChatThreadSummaryData,
 };
 use ruma::{
-    EventId, OwnedEventId, UserId,
+    EventId, OwnedEventId, OwnedUserId, UserId,
     events::room::power_levels::{
         RoomPowerLevels, RoomPowerLevelsEventContent, RoomPowerLevelsSource,
     },
@@ -254,6 +254,7 @@ pub(crate) struct Room {
     pub(crate) aggregator: Aggregator,
     pub(crate) power_levels: Option<RoomPowerLevels>,
     pub(crate) hide_unknown_msgtypes: bool,
+    pub(crate) ignored: BTreeSet<OwnedUserId>,
 }
 
 impl Room {
@@ -262,6 +263,7 @@ impl Room {
             aggregator: Aggregator::default(),
             power_levels: Some(power_levels()),
             hide_unknown_msgtypes: false,
+            ignored: BTreeSet::new(),
         }
     }
 
@@ -279,6 +281,7 @@ impl Room {
             power_levels: self.power_levels.as_ref(),
             push: None,
             hide_unknown_msgtypes: self.hide_unknown_msgtypes,
+            ignored: &self.ignored,
         }
     }
 
@@ -295,6 +298,7 @@ impl Room {
                 power_levels: power_levels.as_ref(),
                 push: None,
                 hide_unknown_msgtypes: self.hide_unknown_msgtypes,
+                ignored: &self.ignored,
             },
         );
         self.power_levels = power_levels;
@@ -310,6 +314,7 @@ impl Room {
             power_levels: power_levels.as_ref(),
             push: None,
             hide_unknown_msgtypes: self.hide_unknown_msgtypes,
+            ignored: &self.ignored,
         });
         self.power_levels = power_levels;
         dirty

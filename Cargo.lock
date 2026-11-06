@@ -1596,6 +1596,7 @@ dependencies = [
  "meteor-dto",
  "meteor-matrix",
  "meteor-net",
+ "meteor-timeline",
  "mime",
  "once_cell",
  "parking_lot 0.13.0",

@@ -25,7 +25,9 @@ mod test_fixture;
 use accounts::manager;
 use allo_isolate::ffi::DartPostCObjectFnType;
 use meteor_dto::{AccountId, HubError};
-use meteor_matrix::accounts::{AccountManager, snapshots::TimelineSnapshot};
+use meteor_matrix::accounts::AccountManager;
+use meteor_matrix::rooms::RoomListSnapshot;
+use meteor_timeline::snapshot::TimelineSnapshot;
 use std::ffi::{CString, c_char};
 use std::sync::Arc;
 
@@ -239,6 +241,71 @@ pub unsafe extern "C" fn meteor_snapshot_item_bytes(
 pub unsafe extern "C" fn meteor_snapshot_release(snapshot: *const TimelineSnapshot) {
     if !snapshot.is_null() {
         drop(unsafe { Arc::from_raw(snapshot) });
+    }
+}
+
+/// Acquires the account's room list as of now, or null without one. The
+/// caller owns the result and must call `meteor_room_list_snapshot_release`.
+/// Takes no tokio lock, so Dart can call this from `build()`.
+///
+/// # Safety
+/// The string must point to as many valid UTF-8 bytes as its length says.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_room_list_snapshot(
+    account_id: *const u8,
+    account_id_len: usize,
+) -> *const RoomListSnapshot {
+    let Some(account) = (unsafe { utf8_arg(account_id, account_id_len) }) else {
+        return std::ptr::null();
+    };
+    manager()
+        .account(&AccountId::new(account))
+        .and_then(|account| account.session())
+        .map_or(std::ptr::null(), |session| {
+            Box::into_raw(Box::new(session.rooms.snapshot()))
+        })
+}
+
+/// # Safety
+/// `snapshot` must come from `meteor_room_list_snapshot` and not yet be released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_room_list_snapshot_revision(
+    snapshot: *const RoomListSnapshot,
+) -> u64 {
+    unsafe { snapshot.as_ref() }.map_or(0, |snapshot| snapshot.revision)
+}
+
+/// # Safety
+/// `snapshot` must come from `meteor_room_list_snapshot` and not yet be released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_room_list_snapshot_len(snapshot: *const RoomListSnapshot) -> u32 {
+    unsafe { snapshot.as_ref() }.map_or(0, |snapshot| snapshot.rows.len() as u32)
+}
+
+/// Returns the JSON-encoded `RoomSummaryData` of a row. The slice stays valid
+/// until the snapshot is released.
+///
+/// # Safety
+/// `snapshot` must come from `meteor_room_list_snapshot` and not yet be released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_room_list_snapshot_row_bytes(
+    snapshot: *const RoomListSnapshot,
+    index: u32,
+) -> MeteorSlice {
+    unsafe { snapshot.as_ref() }
+        .and_then(|snapshot| snapshot.rows.get(index as usize))
+        .map_or(MeteorSlice::EMPTY, |row| MeteorSlice {
+            ptr: row.encoded.as_ptr(),
+            len: row.encoded.len() as u32,
+        })
+}
+
+/// # Safety
+/// `snapshot` must come from `meteor_room_list_snapshot` and be released once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_room_list_snapshot_release(snapshot: *const RoomListSnapshot) {
+    if !snapshot.is_null() {
+        drop(unsafe { Box::from_raw(snapshot.cast_mut()) });
     }
 }
 

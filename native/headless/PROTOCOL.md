@@ -199,6 +199,7 @@ An item is a `ChatMessageData` object, which has these keys for tools:
 |---|---|
 | `shield` | Present if something speaks against the message's authenticity: `{"colour":"grey" or "red","code":...}`, the code being one of `authenticityNotGuaranteed`, `unknownDevice`, `unsignedDevice`, `unverifiedIdentity`, `verificationViolation`, `mismatchedSender` and `sentInClear`. Absent for a message that is fine, a local echo, an undecryptable message and any message of an unencrypted room. Unverified senders count as fine, as in the lax check of the crypto library. |
 | `isUnableToDecrypt` | The message cannot be read at the moment. |
+| `roomEvent.targetId` | The user a membership change applies to, where `roomEvent.targetName` is the name the app shows. Absent from other room events. |
 | `decryption` | Present if and only if `isUnableToDecrypt` is true. `decrypting` while the client downloads missing keys or retries decryption for that room; `failed` once no attempt is running. |
 
 `decryption` is only in this command's result, because it is worked out when the snapshot is read. Each attempt ends with a `room_key_download` event for the room, sent after the state left `decrypting`. A tool that needs a settled state reads the snapshot, and on `decrypting` waits for that event and reads it again.

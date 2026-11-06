@@ -48,6 +48,9 @@ pub struct RoomEventData {
     pub sender_is_me: bool,
     pub target_name: Option<String>,
     pub target_is_me: bool,
+    /// For tools, which go by user ids: the app shows the name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
     /// New display name, room name or topic.
     pub value: Option<String>,
     /// Previous display name.
@@ -149,6 +152,7 @@ mod tests {
                 sender_is_me: false,
                 target_name: None,
                 target_is_me: false,
+                target_id: None,
                 value: Some("Alicia".to_owned()),
                 previous_value: Some("Alice".to_owned()),
             },

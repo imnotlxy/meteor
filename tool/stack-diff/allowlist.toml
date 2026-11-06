@@ -13,3 +13,27 @@
 # side has, and "<null>" a field that is null.
 #
 # A difference no entry explains fails the comparison.
+
+[[allow]]
+path = "barriers/*/rooms/*/lastMessage/isMention"
+left = true
+right = false
+why = "An edit that takes a mention out clears it on the preview, and the unread mention stays counted. The baseline kept the mention of the original."
+
+[[allow]]
+path = "barriers/*/rooms/room:direct/unreadCount"
+left = 4
+right = 3
+why = "A message taken back no longer counts as unread, where the baseline kept counting it until the next receipt."
+
+[[allow]]
+path = "barriers/*/rooms/room:direct/unreadCount"
+left = 2
+right = 1
+why = "A message taken back no longer counts as unread, where the baseline kept counting it until the next receipt."
+
+[[allow]]
+path = "barriers/*/rooms/room:direct/unreadCount"
+left = 1
+right = 0
+why = "A message taken back no longer counts as unread, where the baseline kept counting it until the next receipt."

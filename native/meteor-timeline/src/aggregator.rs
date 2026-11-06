@@ -78,6 +78,15 @@ pub struct RoomContext<'a> {
     /// highlighted.
     pub push: Option<&'a PushEvaluator>,
     pub hide_unknown_msgtypes: bool,
+    /// Whom the account ignores: what they sent stays stored and stops
+    /// showing, so that it is back as soon as they are no longer ignored.
+    pub ignored: &'a BTreeSet<OwnedUserId>,
+}
+
+impl RoomContext<'_> {
+    fn is_ignored(&self, sender: &UserId) -> bool {
+        sender != self.own_user_id && self.ignored.contains(sender)
+    }
 }
 
 /// A row of the send queue that has an item of its own.
@@ -432,6 +441,13 @@ impl Aggregator {
         dirty
     }
 
+    /// Whether a row of the send queue went out and its event is yet to come.
+    pub fn awaits_its_event(&self, transaction_id: &OwnedTransactionId) -> bool {
+        self.local_events
+            .get(transaction_id)
+            .is_some_and(|local| matches!(local.send_state, LocalSendState::Sent(_)))
+    }
+
     /// Drops a row of the send queue, e.g. when its sending was cancelled.
     pub fn remove_local_event(&mut self, transaction_id: &OwnedTransactionId) -> DirtySet {
         self.local_aggregations
@@ -532,6 +548,12 @@ impl Aggregator {
         self.mark_with_dependents(&event, dirty);
     }
 
+    /// Who sent an event, and when.
+    pub fn sender_of(&self, event_id: &EventId) -> Option<(&UserId, MilliSecondsSinceUnixEpoch)> {
+        let header = &self.events.get(event_id)?.header;
+        Some((&header.sender, header.timestamp))
+    }
+
     /// Every item that may be shown, in no particular order. A change of
     /// what [`RoomContext`] holds, like new push rules, touches all of them.
     pub fn item_ids(&self) -> impl Iterator<Item = ItemId> + '_ {
@@ -549,6 +571,10 @@ impl Aggregator {
                 (&local.entry, Some(local.send_state.clone()))
             }
         };
+        // As servers filter it: state goes on showing what became of the room.
+        if !entry.header.is_state && ctx.is_ignored(&entry.header.sender) {
+            return None;
+        }
         let resolved = self.resolve(id, entry, ctx)?;
         let is_highlighted = entry.header.sender != ctx.own_user_id
             && !matches!(resolved.content, ItemContent::Redacted(_))
@@ -791,7 +817,7 @@ impl Aggregator {
                 let Some(key) = reaction_key(entry) else {
                     continue;
                 };
-                if self.is_event_redacted(entry) {
+                if self.is_event_redacted(entry) || ctx.is_ignored(&entry.header.sender) {
                     continue;
                 }
                 let reaction = Reaction {
@@ -877,7 +903,7 @@ impl Aggregator {
                 }
                 AnySyncMessageLikeEvent::UnstablePollResponse(SyncMessageLikeEvent::Original(
                     response,
-                )) => relations.responses.push(PollResponse {
+                )) if !ctx.is_ignored(&response.sender) => relations.responses.push(PollResponse {
                     sender: response.sender,
                     timestamp: response.origin_server_ts,
                     answers: response.content.poll_response.answers,

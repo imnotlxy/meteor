@@ -3,9 +3,9 @@
 
 use meteor_store::{ReadTx, StateRow, StoreError, StrippedStateRow};
 use ruma::{
-    OwnedRoomId, OwnedUserId, RoomId, RoomVersionId,
+    OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, RoomVersionId,
     events::{
-        StateEventType,
+        RoomAccountDataEventType, StateEventType,
         room::{
             canonical_alias::RoomCanonicalAliasEventContent,
             member::MembershipState,
@@ -51,6 +51,22 @@ pub(crate) fn content<C: DeserializeOwned>(
         return Ok(None);
     };
     Ok(row.raw.get_field("content").ok().flatten())
+}
+
+/// The event the user's `m.fully_read` marker names.
+pub(crate) fn fully_read(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+) -> Result<Option<OwnedEventId>, StoreError> {
+    Ok(tx
+        .room_account_data(room_id, &RoomAccountDataEventType::FullyRead)?
+        .and_then(|raw| raw.get_field::<FullyReadContent>("content").ok().flatten())
+        .map(|content| content.event_id))
+}
+
+#[derive(Deserialize)]
+struct FullyReadContent {
+    event_id: OwnedEventId,
 }
 
 fn stripped_content<C: DeserializeOwned>(

@@ -416,6 +416,12 @@ impl RoomMessages {
     }
 
     /// Queues a message, and is done once it is safe on disk.
+    /// Has sync bring the whole of what happens in the room: at one event a
+    /// batch, what follows a message right away hides it from the room list.
+    pub fn follow_room(&self, target: &SendTarget) {
+        self.session().sync.open_room(&target.room_id);
+    }
+
     pub async fn send_text(
         &self,
         target: &SendTarget,

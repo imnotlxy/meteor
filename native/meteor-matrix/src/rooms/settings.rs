@@ -118,6 +118,15 @@ pub(crate) fn is_known_encrypted(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<bo
     })
 }
 
+/// A room nothing is known of may well be encrypted, which is what counts
+/// where taking it for clear would let unprotected content pass.
+pub(crate) fn is_known_clear(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<bool, StoreError> {
+    Ok(match tx.room(room_id)? {
+        Some(room) => stored_encryption(tx, &room)? == RoomEncryption::NotEncrypted,
+        None => false,
+    })
+}
+
 fn joined_spaces(tx: &ReadTx<'_>, own_user: &UserId) -> Result<Vec<SpaceChoiceData>, StoreError> {
     let mut spaces = Vec::new();
     for room in tx.rooms()? {

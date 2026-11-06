@@ -1568,3 +1568,32 @@ fn a_notice_stays_a_notice_through_an_edit_that_says_so() {
     ]);
     assert_eq!(room.message("$m").text_kind, ChatTextKind::Notice);
 }
+
+fn ignoring(room: &mut Room, user_id: &str) {
+    room.ignored.insert(user(user_id).to_owned());
+}
+
+#[test]
+fn state_stays_when_its_sender_is_ignored() {
+    let mut topic = event("m.room.topic", "$topic", ALICE, 1, json!({ "topic": "t" }));
+    topic["state_key"] = json!("");
+    let mut room = Room::with(&[topic, text("$text", ALICE, 2, "hello")]);
+    ignoring(&mut room, ALICE);
+
+    assert!(room.item(&item_id("$text")).is_none());
+    assert!(room.item(&item_id("$topic")).is_some());
+}
+
+#[test]
+fn the_vote_of_someone_ignored_does_not_count() {
+    let mut room = Room::with(&[
+        poll_start("$p", ALICE, 1, DISCLOSED, 1),
+        vote("$bob", BOB, 2, "$p", &["yes"]),
+        vote("$me", ME, 3, "$p", &["yes"]),
+    ]);
+    assert_eq!(voters(&poll_of(&room, "$p"), "yes").len(), 2);
+
+    ignoring(&mut room, BOB);
+
+    assert_eq!(voters(&poll_of(&room, "$p"), "yes"), [ME]);
+}

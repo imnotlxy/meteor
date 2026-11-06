@@ -10,6 +10,7 @@ use super::{
 use futures_util::future::BoxFuture;
 use meteor_dto::AccountId;
 use meteor_matrix::{crypto::Security, runtime::SyncControl};
+use ruma::RoomId;
 use std::sync::Arc;
 use tokio::runtime::Handle;
 
@@ -59,7 +60,15 @@ pub fn timeline_snapshot(
     timeline_key: &str,
 ) -> Result<Option<TimelineView>, HubError> {
     let issued = manager().issue(account.map(AccountId::new).as_ref());
-    let snapshot = issued.account()?.timelines().current(timeline_key);
+    let account = issued.account()?;
+    let snapshot = account.timelines().current(timeline_key);
+    let room_of_key = timeline_key
+        .split('|')
+        .next()
+        .and_then(|room| RoomId::parse(room).ok());
+    let decrypting = account.session().is_some_and(|session| {
+        room_of_key.is_some_and(|room_id| session.timelines.is_decrypting(&room_id))
+    });
     Ok(snapshot.map(|snapshot| TimelineView {
         revision: snapshot.revision,
         read_marker_index: snapshot.read_marker_index,
@@ -68,7 +77,7 @@ pub fn timeline_snapshot(
             .iter()
             .map(|item| item.encoded.clone())
             .collect(),
-        decrypting: false,
+        decrypting,
     }))
 }
 

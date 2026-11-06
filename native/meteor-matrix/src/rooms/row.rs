@@ -42,8 +42,9 @@ pub(crate) struct RowWork {
     /// data.
     pub(crate) details: bool,
     pub(crate) unread: UnreadWork,
-    /// The newest event of the room's first history, see [`unread::start`].
-    pub(crate) unread_start: Option<OwnedEventId>,
+    /// The oldest event of the room's first history: what the server sent
+    /// along counts, and what comes in behind it later does not.
+    pub(crate) unread_floor: Option<OwnedEventId>,
     pub(crate) preview: bool,
 }
 
@@ -52,7 +53,7 @@ impl RowWork {
         Self {
             details: true,
             unread: UnreadWork::Recount,
-            unread_start: None,
+            unread_floor: None,
             preview: true,
         }
     }
@@ -71,7 +72,7 @@ impl RowWork {
     /// Nothing narrower holds any more, but where a count starts still does.
     pub(crate) fn reach_everything(&mut self) {
         *self = Self {
-            unread_start: self.unread_start.take(),
+            unread_floor: self.unread_floor.take(),
             ..Self::everything()
         };
     }
@@ -151,17 +152,21 @@ fn refresh_room(
         room.predecessor = upgrades::predecessor_of(&view);
     }
 
-    let unread_state = match (&work.unread_start, &work.unread) {
-        (Some(newest), _) => {
+    let starts_counting = work.unread_floor.is_some();
+    if starts_counting {
+        room.unread_floor = work.unread_floor.clone();
+    }
+    let unread_state = match (starts_counting, &work.unread) {
+        (true, _) => {
             let push = RoomPush::of(tx, &room, account)?;
-            Some(unread::start(tx, &room, newest, &push, account)?)
+            Some(unread::recount(tx, &room, &push, account)?)
         }
-        (None, UnreadWork::Keep) => None,
-        (None, UnreadWork::Append(fresh)) => {
+        (false, UnreadWork::Keep) => None,
+        (false, UnreadWork::Append(fresh)) => {
             let push = RoomPush::of(tx, &room, account)?;
             Some(unread::advance(tx, &room, fresh, &push, account)?)
         }
-        (None, UnreadWork::Recount) => {
+        (false, UnreadWork::Recount) => {
             let push = RoomPush::of(tx, &room, account)?;
             Some(unread::recount(tx, &room, &push, account)?)
         }
@@ -244,6 +249,7 @@ pub(crate) fn new_room(room_id: OwnedRoomId) -> StoredRoom {
         marked_unread: false,
         read_up_to: None,
         local_read_echo: None,
+        unread_floor: None,
         invite_seen_at: None,
         sync_generation: 0,
         successor: None,

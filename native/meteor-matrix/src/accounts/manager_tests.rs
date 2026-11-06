@@ -4,11 +4,11 @@ use super::{AccountManager, AccountRuntime, SyncPolicy};
 use crate::accounts::{
     Account, AccountEvent, AppEvent, EventSink,
     layout::{self, AccountCard, AccountDir},
-    snapshots::TimelineSnapshot,
 };
 use crate::testing::{OtherProcess, scratch_dir};
 use futures_util::future::BoxFuture;
 use meteor_dto::{AccountId, ErrorCode, HubError, SyncState, SyncStatusData};
+use meteor_timeline::snapshot::SnapshotItems;
 use serde_json::json;
 use std::{
     collections::HashMap,
@@ -275,12 +275,16 @@ fn account_of(manager: &AccountManager, name: &str) -> Arc<Account> {
     }
 }
 
-fn snapshot(revision: u64) -> Arc<TimelineSnapshot> {
-    Arc::new(TimelineSnapshot {
-        revision,
-        items: Vec::new(),
-        read_marker_index: None,
-    })
+/// Returns the revision it published.
+fn publish_empty_timeline(account: &Account, key: &str) -> u64 {
+    let mut published = 0;
+    SnapshotItems::from_messages(&[]).publish(
+        account.timelines(),
+        key,
+        || false,
+        |revision| published = revision,
+    );
+    published
 }
 
 const RESTORED: &str = "session_restored:true";
@@ -335,11 +339,11 @@ async fn two_accounts_run_at_once_without_mixing_commands_events_or_snapshots() 
         ]
     );
 
-    a.timelines().publish("!same:x".to_owned(), snapshot(1));
-    b.timelines().publish("!same:x".to_owned(), snapshot(2));
+    let of_a = publish_empty_timeline(a, "!same:x");
+    let of_b = publish_empty_timeline(b, "!same:x");
     let revision = |account: &Account| account.timelines().current("!same:x").map(|s| s.revision);
-    assert_eq!(revision(a), Some(1));
-    assert_eq!(revision(b), Some(2));
+    assert_eq!(revision(a), Some(of_a));
+    assert_eq!(revision(b), Some(of_b));
 
     assert_eq!(fixture.script.live_tasks.load(Ordering::SeqCst), 2);
     assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("a"));
@@ -534,7 +538,7 @@ async fn an_ending_account_takes_all_its_tasks_and_its_lock_with_it() {
     let fixture = fixture(SyncPolicy::ForegroundOnly);
     fixture.manager.configure(app.to_path_buf()).await;
     let a = account_of(&fixture.manager, "a");
-    a.timelines().publish("!r:x".to_owned(), snapshot(1));
+    publish_empty_timeline(&a, "!r:x");
     assert_eq!(fixture.script.live_tasks.load(Ordering::SeqCst), 1);
 
     let switch = fixture.manager.issue(None);

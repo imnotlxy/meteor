@@ -45,16 +45,16 @@ fn read_receipt_of(event_id: &str) -> Value {
 }
 
 #[tokio::test]
-async fn a_first_history_with_no_receipt_starts_with_nothing_unread() -> TestResult {
+async fn a_first_history_with_no_receipt_counts_what_the_server_sent() -> TestResult {
     let fixture = with_a_first_history("first-history").await?;
-    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    assert_eq!(fixture.counts(ROOM)?, (3, 1));
     let state = fixture.model.unread_state(room_id(ROOM)).await?;
-    assert_eq!(state.map(|state| state.unread_messages), Some(0));
+    assert_eq!(state.map(|state| state.unread_messages), Some(3));
     Ok(())
 }
 
 #[tokio::test]
-async fn account_data_coming_along_leaves_a_first_history_where_it_starts() -> TestResult {
+async fn account_data_coming_along_counts_a_first_history_all_the_same() -> TestResult {
     let fixture = Fixture::new("first-response").await?;
     let history = vec![text("$a", "one"), text("$b", "two")];
     fixture
@@ -66,7 +66,7 @@ async fn account_data_coming_along_leaves_a_first_history_where_it_starts() -> T
             }] } },
         }))
         .await?;
-    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    assert_eq!(fixture.counts(ROOM)?, (2, 0));
     Ok(())
 }
 
@@ -79,7 +79,7 @@ async fn what_comes_after_a_first_history_counts() -> TestResult {
             update(vec![text("$d", "four"), text("$e", "hello Me")]),
         )
         .await?;
-    assert_eq!(fixture.counts(ROOM)?, (2, 1));
+    assert_eq!(fixture.counts(ROOM)?, (5, 2));
     Ok(())
 }
 
@@ -107,21 +107,25 @@ async fn a_receipt_outside_of_a_first_history_starts_it_the_same() -> TestResult
             "extensions": read_receipt_of("$long-gone"),
         }))
         .await?;
-    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    assert_eq!(fixture.counts(ROOM)?, (2, 0));
 
     fixture
         .sync_room(ROOM, update(vec![text("$c", "three")]))
         .await?;
-    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+    assert_eq!(fixture.counts(ROOM)?, (3, 0));
     Ok(())
 }
 
 #[tokio::test]
-async fn a_message_of_the_user_in_a_first_history_says_nothing_of_what_followed() -> TestResult {
+async fn a_message_of_the_user_in_a_first_history_reads_what_came_before() -> TestResult {
     let fixture = Fixture::new("first-history-own").await?;
-    let history = vec![text_by(ME, "$a", "mine"), text("$b", "two")];
+    let history = vec![
+        text("$a", "one"),
+        text_by(ME, "$b", "mine"),
+        text("$c", "three"),
+    ];
     fixture.sync_room(ROOM, joined_room(history)).await?;
-    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
     Ok(())
 }
 
@@ -139,7 +143,7 @@ async fn more_of_a_first_history_coming_later_changes_nothing() -> TestResult {
             ] }),
         )
         .await?;
-    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    assert_eq!(fixture.counts(ROOM)?, (3, 1));
     Ok(())
 }
 
@@ -150,12 +154,12 @@ async fn the_start_of_the_count_survives_a_restart() -> TestResult {
         .sync_room(ROOM, update(vec![text("$d", "four")]))
         .await?;
     let fixture = fixture.reopened().await?;
-    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+    assert_eq!(fixture.counts(ROOM)?, (4, 1));
 
     fixture
         .global_data("m.ignored_user_list", json!({ "ignored_users": {} }))
         .await?;
-    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+    assert_eq!(fixture.counts(ROOM)?, (4, 1));
     Ok(())
 }
 
@@ -172,7 +176,7 @@ async fn a_room_joined_from_an_invite_starts_its_history_the_same() -> TestResul
     fixture
         .sync_room(ROOM, joined_room(vec![text("$a", "from before")]))
         .await?;
-    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
     Ok(())
 }
 

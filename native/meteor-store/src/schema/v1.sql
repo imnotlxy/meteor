@@ -26,7 +26,8 @@ CREATE TABLE rooms(
     successor TEXT,
     predecessor TEXT,
     preview BLOB,
-    preview_status INTEGER NOT NULL
+    preview_status INTEGER NOT NULL,
+    unread_floor TEXT
 ) STRICT;
 CREATE INDEX rooms_preview_backfill ON rooms(preview_status) WHERE preview_status = 2;
 CREATE INDEX rooms_successor ON rooms(successor) WHERE successor IS NOT NULL;
@@ -114,6 +115,7 @@ CREATE TABLE events(
 CREATE INDEX events_utd ON events(room_id, utd_session_id) WHERE utd_session_id IS NOT NULL;
 CREATE INDEX events_rel ON events(room_id, relates_to, rel_type) WHERE relates_to IS NOT NULL;
 CREATE INDEX events_thread ON events(room_id, thread_root) WHERE thread_root IS NOT NULL;
+CREATE INDEX events_decrypted_sender ON events(sender) WHERE encryption_info IS NOT NULL;
 
 CREATE TABLE chunks(
     room_id TEXT NOT NULL,

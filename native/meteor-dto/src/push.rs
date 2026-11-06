@@ -171,6 +171,7 @@ mod tests {
                     sender_is_me: false,
                     target_name: Some("Alice".to_owned()),
                     target_is_me: false,
+                    target_id: None,
                     value: None,
                     previous_value: None,
                 },

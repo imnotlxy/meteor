@@ -80,17 +80,16 @@ async fn the_recorded_rooms_keep_their_kind() -> TestResult {
     Ok(())
 }
 
-/// The first response carries no receipt of the user, so the rooms start with
-/// nothing unread, whatever the server counts: it goes by history a client
-/// has only part of.
+/// The first response carries no receipt of the user, so what it brings counts
+/// as unread, as main has it, whatever the server counts.
 #[tokio::test]
-async fn a_first_sync_without_receipts_starts_every_room_at_nothing_unread() -> TestResult {
+async fn a_first_sync_without_receipts_counts_what_it_brings() -> TestResult {
     let fixture = replayed().await?;
     let counts = server_notification_counts()?;
     assert_eq!(counts.len(), 7);
     assert_eq!(counts.values().sum::<u64>(), 1);
-    for room in counts.keys() {
-        assert_eq!(fixture.counts(room)?, (0, 0), "in {room}");
+    for (room, count) in &counts {
+        assert_eq!(fixture.counts(room)?.0, *count, "in {room}");
     }
     Ok(())
 }
@@ -204,7 +203,7 @@ async fn without_the_own_member_event_a_room_stays_joined_and_counts_mentions() 
         }
     }
     assert_eq!(fixture.model.snapshot().rows.len(), 7);
-    assert_eq!(fixture.counts(TEMPLATE_TWO)?, (0, 0));
+    assert_eq!(fixture.counts(TEMPLATE_TWO)?, (1, 0));
     assert_eq!(
         fixture.model.membership(room_id(TEMPLATE_TWO)).await?,
         Some(ruma::events::room::member::MembershipState::Join)
@@ -214,7 +213,7 @@ async fn without_the_own_member_event_a_room_stays_joined_and_counts_mentions() 
     fixture
         .sync_room(TEMPLATE_TWO, super::update(vec![mention]))
         .await?;
-    assert_eq!(fixture.counts(TEMPLATE_TWO)?, (1, 1));
+    assert_eq!(fixture.counts(TEMPLATE_TWO)?, (2, 1));
     Ok(())
 }
 

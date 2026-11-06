@@ -10,7 +10,10 @@ use super::{RoomsModel, event_log, preview};
 use futures_util::{StreamExt, stream};
 use meteor_store::{ChunkRow, PreviewStatus, ReadTx, StoreError};
 use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId, events::AnySyncTimelineEvent, serde::Raw};
-use std::{collections::BTreeSet, future::Future};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    future::Future,
+};
 
 const PAGE_SIZE: u16 = 20;
 /// An ignore list change hits every room at once, which must not become as
@@ -28,6 +31,16 @@ pub struct HistoryPage {
 /// The request failed; asking again later may succeed.
 #[derive(Debug)]
 pub struct HistoryUnavailable;
+
+/// How a run over the rooms ended.
+#[derive(Debug, Default)]
+pub struct Backfilled {
+    /// Rooms that are still to do.
+    pub failed: BTreeSet<OwnedRoomId>,
+    /// Stored events whose copies in the history showed them redacted, for
+    /// the timelines showing them.
+    pub redacted: BTreeMap<OwnedRoomId, Vec<OwnedEventId>>,
+}
 
 /// `GET /rooms/{room_id}/messages` going backwards.
 pub trait RoomHistory: Send + Sync {
@@ -92,6 +105,7 @@ async fn fetch_original(
     history: &impl RoomHistory,
     room_id: &RoomId,
     target: OwnedEventId,
+    redacted: &mut Vec<OwnedEventId>,
 ) -> Result<(), BackfillError> {
     let found = history
         .event(room_id, &target)
@@ -100,12 +114,15 @@ async fn fetch_original(
         .and_then(|raw| event_log::stored_event(room_id, &raw))
         .filter(|event| event.event_id == target);
     let write_room = room_id.to_owned();
-    model
+    let copy_was_redacted = model
         .write_and_publish(room_id.to_owned(), move |tx| match found {
             Some(event) => event_log::store_unplaced(tx, &event),
-            None => preview::note_original_unavailable(tx, &write_room),
+            None => preview::note_original_unavailable(tx, &write_room).map(|()| false),
         })
         .await?;
+    if copy_was_redacted {
+        redacted.push(target);
+    }
     Ok(())
 }
 
@@ -113,8 +130,10 @@ async fn backfill_room(
     model: &RoomsModel,
     history: &impl RoomHistory,
     room_id: &RoomId,
+    redacted: &mut Vec<OwnedEventId>,
 ) -> Result<(), BackfillError> {
     loop {
+        let turn = model.gap_turn(room_id).await;
         let owned_room_id = room_id.to_owned();
         let next = model
             .store()
@@ -122,37 +141,50 @@ async fn backfill_room(
             .await?;
         match next {
             Wanted::Nothing => return Ok(()),
-            Wanted::Original(target) => fetch_original(model, history, room_id, target).await?,
+            Wanted::Original(target) => {
+                drop(turn);
+                fetch_original(model, history, room_id, target, redacted).await?;
+            }
             Wanted::History { gap, token } => {
                 let page = history
                     .page(room_id, &token, PAGE_SIZE)
                     .await
                     .map_err(BackfillError::History)?;
-                model
+                let filled = model
                     .write_and_publish(room_id.to_owned(), move |tx| {
                         event_log::fill_gap(tx, &gap, &page.events, page.end.as_deref())
                     })
                     .await?;
+                redacted.extend(filled.redacted);
             }
         }
     }
 }
 
-/// Works through the rooms and returns those that are still to do.
+/// Works through the rooms.
 pub async fn backfill_previews(
     model: &RoomsModel,
     history: &impl RoomHistory,
     rooms: Vec<OwnedRoomId>,
-) -> BTreeSet<OwnedRoomId> {
+) -> Backfilled {
     stream::iter(rooms)
         .map(|room_id| async move {
-            backfill_room(model, history, &room_id)
-                .await
-                .err()
-                .map(|_| room_id)
+            let mut redacted = Vec::new();
+            let result = backfill_room(model, history, &room_id, &mut redacted).await;
+            (room_id, result, redacted)
         })
         .buffer_unordered(CONCURRENT_BACKFILLS)
-        .filter_map(|failed| async move { failed })
-        .collect()
+        .fold(
+            Backfilled::default(),
+            |mut outcome, (room_id, result, redacted)| async move {
+                if !redacted.is_empty() {
+                    outcome.redacted.insert(room_id.clone(), redacted);
+                }
+                if result.is_err() {
+                    outcome.failed.insert(room_id);
+                }
+                outcome
+            },
+        )
         .await
 }

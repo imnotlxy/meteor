@@ -1,27 +1,36 @@
 //! What the C entry points read and route, past their string arguments.
 
 use super::{
-    acquire_snapshot, issued_command, meteor_account_timeline_snapshot, meteor_snapshot_item_bytes,
-    meteor_snapshot_item_revision, meteor_snapshot_len, meteor_snapshot_read_marker_index,
-    meteor_snapshot_release, meteor_snapshot_revision, test_fixture::two_accounts,
+    acquire_snapshot, issued_command, meteor_account_timeline_snapshot, meteor_room_list_snapshot,
+    meteor_room_list_snapshot_len, meteor_room_list_snapshot_release,
+    meteor_room_list_snapshot_revision, meteor_room_list_snapshot_row_bytes,
+    meteor_snapshot_item_bytes, meteor_snapshot_item_revision, meteor_snapshot_len,
+    meteor_snapshot_read_marker_index, meteor_snapshot_release, meteor_snapshot_revision,
+    test_fixture::two_accounts,
 };
-use meteor_dto::{AccountId, ErrorCode};
-use meteor_matrix::accounts::{
-    AccountManager, SyncPolicy,
-    snapshots::{SnapshotItem, TimelineSnapshot},
-};
-use std::sync::Arc;
+use meteor_dto::{AccountId, ErrorCode, plain_chat_message};
+use meteor_matrix::accounts::{Account, AccountManager, SyncPolicy};
+use meteor_timeline::snapshot::{SnapshotItems, TimelineSnapshot};
 
-fn snapshot(revision: u64, payload: &[u8]) -> Arc<TimelineSnapshot> {
-    Arc::new(TimelineSnapshot {
-        revision,
-        items: vec![Arc::new(SnapshotItem {
-            revision: revision + 1,
-            message_id: "$e".to_owned(),
-            encoded: payload.to_vec(),
-        })],
-        read_marker_index: Some(0),
-    })
+/// Publishes one message reading `body` with the marker before it, and
+/// returns the revision.
+fn publish(account: &Account, key: &str, body: &str) -> u64 {
+    let message = plain_chat_message(
+        Some("$e".to_owned()),
+        "@a:x".to_owned(),
+        "a".to_owned(),
+        body.to_owned(),
+    );
+    let mut items = SnapshotItems::from_messages(&[message]);
+    items.set_read_marker(Some(0));
+    let mut published = 0;
+    items.publish(
+        account.timelines(),
+        key,
+        || false,
+        |revision| published = revision,
+    );
+    published
 }
 
 fn release(snapshot: *const TimelineSnapshot) {
@@ -38,26 +47,26 @@ async fn snapshots_are_read_per_account() {
     let (Some(account_a), Some(account_b)) = (manager.account(&a), manager.account(&b)) else {
         panic!("both accounts run");
     };
-    account_a
-        .timelines()
-        .publish("!r:x".to_owned(), snapshot(10, b"from a"));
-    account_b
-        .timelines()
-        .publish("!r:x".to_owned(), snapshot(20, b"from b"));
+    let revision_a = publish(&account_a, "!r:x", "from a");
+    let revision_b = publish(&account_b, "!r:x", "from b");
 
     let of_a = acquire_snapshot(manager, &a, "!r:x");
     let of_b = acquire_snapshot(manager, &b, "!r:x");
 
     unsafe {
-        assert_eq!(meteor_snapshot_revision(of_b), 20);
-        assert_eq!(meteor_snapshot_revision(of_a), 10);
+        assert_eq!(meteor_snapshot_revision(of_b), revision_b);
+        assert_eq!(meteor_snapshot_revision(of_a), revision_a);
         assert_eq!(meteor_snapshot_len(of_b), 1);
         assert_eq!(meteor_snapshot_read_marker_index(of_b), 0);
-        assert_eq!(meteor_snapshot_item_revision(of_b, 0), 21);
+        assert_ne!(meteor_snapshot_item_revision(of_b, 0), 0);
         assert_eq!(meteor_snapshot_item_revision(of_b, 1), 0);
         let bytes = meteor_snapshot_item_bytes(of_b, 0);
         let bytes = std::slice::from_raw_parts(bytes.ptr, bytes.len as usize);
-        assert_eq!(bytes, b"from b");
+        let shown: serde_json::Value = match serde_json::from_slice(bytes) {
+            Ok(shown) => shown,
+            Err(error) => panic!("the item is unreadable: {error}"),
+        };
+        assert_eq!(shown["body"], "from b");
     }
     release(of_a);
     release(of_b);
@@ -71,14 +80,12 @@ async fn a_snapshot_held_by_dart_outlives_the_account_that_published_it() {
     let Some(account) = manager.foreground() else {
         panic!("an account runs");
     };
-    account
-        .timelines()
-        .publish("!r:x".to_owned(), snapshot(10, b"kept"));
+    let revision = publish(&account, "!r:x", "kept");
     let held = acquire_snapshot(manager, account.id(), "!r:x");
 
     manager.shutdown().await;
 
-    assert_eq!(unsafe { meteor_snapshot_revision(held) }, 10);
+    assert_eq!(unsafe { meteor_snapshot_revision(held) }, revision);
     assert!(acquire_snapshot(manager, account.id(), "!r:x").is_null());
     release(held);
 }
@@ -99,6 +106,19 @@ fn no_snapshot_reads_as_null_and_its_accessors_as_empty() {
         assert_eq!(meteor_snapshot_len(snapshot), 0);
         assert_eq!(meteor_snapshot_read_marker_index(snapshot), -1);
         assert_eq!(meteor_snapshot_item_bytes(snapshot, 0).len, 0);
+    }
+}
+
+#[test]
+fn no_room_list_reads_as_null_and_its_accessors_as_empty() {
+    let account = b"nobody";
+    unsafe {
+        let snapshot = meteor_room_list_snapshot(account.as_ptr(), account.len());
+        assert!(snapshot.is_null());
+        assert_eq!(meteor_room_list_snapshot_revision(snapshot), 0);
+        assert_eq!(meteor_room_list_snapshot_len(snapshot), 0);
+        assert_eq!(meteor_room_list_snapshot_row_bytes(snapshot, 0).len, 0);
+        meteor_room_list_snapshot_release(snapshot);
     }
 }
 

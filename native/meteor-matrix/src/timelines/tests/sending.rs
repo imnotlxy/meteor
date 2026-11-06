@@ -1,0 +1,245 @@
+//! What the send queue holds, in the timelines of its room.
+
+use super::{Chat, event, must, room, text, thread_of};
+use crate::send::{LocalEcho, OutgoingText, RoomMessages, SendTarget, SendUpdate};
+use meteor_store::SendKind;
+use meteor_timeline::item::LocalSendState;
+use ruma::OwnedTransactionId;
+use ruma::{MilliSecondsSinceUnixEpoch, TransactionId, UInt, owned_event_id};
+use serde_json::{Value, json};
+
+fn hello() -> OutgoingText {
+    OutgoingText {
+        body: "hello".to_owned(),
+        formatted_body: None,
+        mentions: Vec::new(),
+        is_emote: false,
+    }
+}
+
+fn target() -> SendTarget {
+    SendTarget::room(room().to_owned())
+}
+
+async fn send_hello(chat: &Chat, target: &SendTarget) -> OwnedTransactionId {
+    let messages = RoomMessages::new(chat.session.clone());
+    must(messages.send_text(target, hello(), None).await)
+}
+
+fn has_hello(shown: &[Value]) -> bool {
+    shown.iter().any(|message| message["body"] == "hello")
+}
+
+fn hello_state(shown: &[Value]) -> Option<&Value> {
+    let hello = shown.iter().find(|message| message["body"] == "hello")?;
+    hello.get("sendState").filter(|state| !state.is_null())
+}
+
+/// The event a send becomes, as sync brings it back.
+fn came_back(transaction_id: &TransactionId) -> Value {
+    let mut sent = event(
+        "$sent",
+        crate::crypto::test_server::ALICE,
+        50,
+        json!({ "msgtype": "m.text", "body": "hello" }),
+    );
+    sent["unsigned"] = json!({ "transaction_id": transaction_id.as_str() });
+    sent
+}
+
+/// A row the queue has yet to send, kept away from any server.
+fn queued_hello() -> SendUpdate {
+    SendUpdate::Echo(LocalEcho {
+        room_id: room().to_owned(),
+        transaction_id: "queued".into(),
+        kind: SendKind::Message,
+        event_type: "m.room.message".to_owned(),
+        content: json!({ "msgtype": "m.text", "body": "hello" }),
+        timestamp: MilliSecondsSinceUnixEpoch(UInt::MIN),
+        state: LocalSendState::Queued,
+        target: None,
+    })
+}
+
+#[tokio::test]
+async fn a_message_shows_at_once_and_stays_one_row_when_it_comes_back() {
+    let chat = Chat::start("timeline-send-echo", false).await;
+    let target_view = chat.open().await;
+    let transaction_id = send_hello(&chat, &target()).await;
+    chat.until_shown(&target_view, has_hello).await;
+    chat.until_shown(&target_view, |shown| hello_state(shown).is_none())
+        .await;
+
+    chat.say(vec![came_back(&transaction_id)]).await;
+    chat.settled(&target_view).await;
+
+    let hellos = chat.bodies(&target_view);
+    assert_eq!(hellos.iter().filter(|body| *body == "hello").count(), 1);
+    assert!(
+        chat.shown(&target_view)
+            .iter()
+            .any(|message| message["eventId"] == "$sent"),
+    );
+}
+
+#[tokio::test]
+async fn what_went_out_before_the_room_opened_shows_when_it_does() {
+    let chat = Chat::start("timeline-send-before-open", false).await;
+    send_hello(&chat, &target()).await;
+    chat.app
+        .heard
+        .until(|_| !chat.requests_with("/send/").is_empty())
+        .await;
+
+    let target_view = chat.open().await;
+
+    chat.until_shown(&target_view, has_hello).await;
+}
+
+#[tokio::test]
+async fn a_message_to_a_thread_shows_in_the_thread_alone() {
+    let chat = Chat::start("timeline-send-thread", false).await;
+    chat.say(vec![text("$root", "root", 1)]).await;
+    let main = chat.open().await;
+    let thread = thread_of("$root");
+    chat.open_target(&thread).await;
+    let in_thread = SendTarget {
+        room_id: room().to_owned(),
+        thread_root: Some(owned_event_id!("$root")),
+    };
+
+    let transaction_id = send_hello(&chat, &in_thread).await;
+
+    chat.until_shown(&thread, has_hello).await;
+    chat.all_taken().await;
+    assert!(!has_hello(&chat.shown(&main)));
+
+    let gone = SendUpdate::Gone {
+        room_id: room().to_owned(),
+        transaction_id,
+    };
+    chat.session.timelines.take_send_update(gone).await;
+    assert!(!has_hello(&chat.shown(&thread)));
+}
+
+#[tokio::test]
+async fn a_paused_queue_shows_its_messages_as_waiting_until_it_goes_on() {
+    let chat = Chat::start("timeline-send-paused", false).await;
+    let target_view = chat.open().await;
+    chat.all_taken().await;
+    let timelines = &chat.session.timelines;
+    timelines.take_send_update(queued_hello()).await;
+    assert_eq!(
+        hello_state(&chat.shown(&target_view)),
+        Some(&json!("sending"))
+    );
+    let pause = |paused| SendUpdate::Paused {
+        room_id: room().to_owned(),
+        paused,
+    };
+
+    timelines.take_send_update(pause(true)).await;
+    assert_eq!(
+        hello_state(&chat.shown(&target_view)),
+        Some(&json!("waiting"))
+    );
+
+    timelines.take_send_update(pause(false)).await;
+    assert_eq!(
+        hello_state(&chat.shown(&target_view)),
+        Some(&json!("sending"))
+    );
+}
+
+#[tokio::test]
+async fn a_row_that_left_unseen_goes_when_the_queue_is_read_again() {
+    let chat = Chat::start("timeline-send-lost-update", false).await;
+    let target_view = chat.open().await;
+    chat.all_taken().await;
+    let timelines = &chat.session.timelines;
+    timelines.take_send_update(queued_hello()).await;
+    assert!(has_hello(&chat.shown(&target_view)));
+
+    timelines.send_updates_lost().await;
+
+    assert!(!has_hello(&chat.shown(&target_view)));
+}
+
+#[tokio::test]
+async fn a_message_a_limited_batch_skipped_stays_until_a_page_brings_it() {
+    let chat = Chat::start("timeline-send-limited", false).await;
+    chat.say(vec![text("$1", "before", 1)]).await;
+    let target_view = chat.open().await;
+    let transaction_id = send_hello(&chat, &target()).await;
+    chat.until_shown(&target_view, |shown| {
+        has_hello(shown) && hello_state(shown).is_none()
+    })
+    .await;
+
+    chat.deliver(
+        json!({ "timeline": [text("$2", "after", 60)], "limited": true, "prev_batch": "gap" }),
+    )
+    .await;
+    chat.app
+        .heard
+        .until(|_| !chat.requests_with("/messages").is_empty())
+        .await;
+    chat.all_taken().await;
+    let gone = SendUpdate::Gone {
+        room_id: room().to_owned(),
+        transaction_id: transaction_id.clone(),
+    };
+    chat.session.timelines.take_send_update(gone).await;
+    assert!(has_hello(&chat.shown(&target_view)));
+
+    chat.say(vec![came_back(&transaction_id)]).await;
+    chat.settled(&target_view).await;
+    let hellos = chat.bodies(&target_view);
+    assert_eq!(hellos.iter().filter(|body| *body == "hello").count(), 1);
+}
+
+const IMAGE_KEY: &str = "mxc://localhost/party";
+
+fn party_shortcode(shown: &[Value]) -> Option<&Value> {
+    shown
+        .iter()
+        .find(|message| message["eventId"] == "$1")?
+        .get("reactions")?
+        .as_array()?
+        .iter()
+        .find(|reaction| reaction["key"] == IMAGE_KEY)?
+        .get("shortcode")
+}
+
+#[tokio::test]
+async fn an_image_reaction_keeps_its_name_from_the_echo_to_its_event() {
+    let chat = Chat::start("timeline-send-shortcode", false).await;
+    chat.say(vec![text("$1", "party?", 1)]).await;
+    let target_view = chat.open().await;
+    let messages = RoomMessages::new(chat.session.clone());
+    let added = messages
+        .toggle_reaction(&target(), &owned_event_id!("$1"), IMAGE_KEY, Some("party"))
+        .await;
+    assert_eq!(added.ok(), Some(true));
+    chat.until_shown(&target_view, |shown| {
+        party_shortcode(shown) == Some(&json!(":party:"))
+    })
+    .await;
+
+    let mut reaction = event(
+        "$reaction",
+        crate::crypto::test_server::ALICE,
+        2,
+        json!({
+            "m.relates_to": { "rel_type": "m.annotation", "event_id": "$1", "key": IMAGE_KEY },
+            "com.beeper.reaction.shortcode": ":party:",
+        }),
+    );
+    reaction["type"] = json!("m.reaction");
+    chat.say(vec![reaction]).await;
+    chat.settled(&target_view).await;
+    assert_eq!(
+        party_shortcode(&chat.shown(&target_view)),
+        Some(&json!(":party:")),
+    );
+}

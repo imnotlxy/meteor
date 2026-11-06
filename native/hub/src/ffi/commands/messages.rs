@@ -392,6 +392,7 @@ async fn send_message(messages: RoomMessages, args: &str) -> CommandResult {
     let args: SendMessageArgs = parse(args)?;
     let target = args.timeline.target()?;
     let reply_to = optional_event_id(args.reply_to_event_id.as_deref())?;
+    messages.follow_room(&target);
     messages
         .send_text(&target, args.text(), reply_to.as_deref())
         .await
@@ -404,6 +405,7 @@ async fn send_message_accepted(messages: RoomMessages, args: &str) -> CommandRes
     let args: SendMessageArgs = parse(args)?;
     let target = args.timeline.target()?;
     let reply_to = optional_event_id(args.reply_to_event_id.as_deref())?;
+    messages.follow_room(&target);
     match messages
         .send_text_and_wait(&target, args.text(), reply_to.as_deref())
         .await?

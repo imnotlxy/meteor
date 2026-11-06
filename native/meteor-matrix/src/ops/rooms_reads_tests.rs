@@ -4,7 +4,7 @@ use crate::runtime::testing::{App, member, new_room};
 use meteor_dto::ErrorCode;
 use meteor_net::testing::Route;
 use meteor_store::PendingReadRow;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::{
     Mutex as StdMutex,
     atomic::{AtomicUsize, Ordering as Atomic},

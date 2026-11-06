@@ -21,6 +21,9 @@ PRESENCE_ONLY_KEYS = frozenset(
 # The id of a timeline item is an implementation detail of a build; what it
 # stands for is the event, which `eventId` compares.
 ITEM_IDENTITY_KEYS = frozenset({"id"})
+# What the headless protocol added for the crypto test suite: `targetId` tells
+# whom a member event is about, and the baseline has no such field.
+ADDED_FOR_THE_PROTOCOL_KEYS = frozenset({"targetId"})
 # A barrier's own reaction, on whichever message was newest when it ran.
 BARRIER_REACTION_PREFIX = "barrier "
 
@@ -98,7 +101,7 @@ def strip_run_specifics(value: Any) -> Any:
         for key, item in value.items():
             if key in PRESENCE_ONLY_KEYS:
                 kept[key] = item is not None
-            elif key not in ITEM_IDENTITY_KEYS:
+            elif key not in ITEM_IDENTITY_KEYS | ADDED_FOR_THE_PROTOCOL_KEYS:
                 kept[key] = strip_run_specifics(item)
         return kept
     return value

@@ -33,6 +33,7 @@ meteor-dto = { path = "../meteor-dto" }
 meteor-matrix = { path = "../meteor-matrix" }
 ruma = { workspace = true }
 meteor-net = { path = "../meteor-net" }
+meteor-timeline = { path = "../meteor-timeline" }
 mime = "0.3.17"
 url = "2.5.8"
 once_cell = "1.21.4"

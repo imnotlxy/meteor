@@ -77,6 +77,8 @@ pub(crate) struct SyncSeen {
     pub(crate) since: Option<String>,
 }
 
+pub(crate) type RoomsApi = Box<dyn FnMut(&str, &Value) -> Option<Route> + Send>;
+
 #[derive(Default)]
 pub(crate) struct ServerState {
     devices: BTreeMap<(String, String), Device>,
@@ -94,6 +96,8 @@ pub(crate) struct ServerState {
     pub(crate) requires_auth_for_signing_keys: bool,
     /// Answers for requests containing a text, taken one at a time.
     pub(crate) failures: Vec<(&'static str, Route)>,
+    /// Answers what the room endpoints get, by the request line and its body.
+    pub(crate) rooms_api: Option<RoomsApi>,
     /// Answers for requests containing a text in their line or body, for as
     /// long as they stay here.
     pub(crate) outages: Vec<(String, Route)>,
@@ -107,6 +111,9 @@ pub(crate) struct ServerState {
     /// What the connection of the room packs gets next, and what it asked.
     pub(crate) pack_responses: VecDeque<Route>,
     pub(crate) pack_requests: Vec<Value>,
+    /// The response last given, until a request carries on from its `pos`: a
+    /// client that dropped the request asks from the old one again.
+    room_response_unconfirmed: Option<(String, Value)>,
     /// All members of a room, for those who ask.
     pub(crate) members: BTreeMap<String, Vec<Value>>,
     /// Each event once, however often its transaction came in.
@@ -229,6 +236,12 @@ impl ServerState {
         }
     }
 
+    /// Drops the cross-signing keys of `user`, for them to start over with
+    /// another identity.
+    pub(crate) fn forget_signing_keys(&mut self, user: &str) {
+        self.signing_keys.remove(user);
+    }
+
     pub(crate) fn inbox(&self, user: &str, device: &str) -> Vec<Value> {
         self.devices
             .get(&(user.to_owned(), device.to_owned()))
@@ -282,6 +295,11 @@ impl ServerState {
             return Route::ok(json!({ "content_uri": uri }));
         }
         let body: Value = serde_json::from_slice(body).unwrap_or_default();
+        if let Some(rooms_api) = &mut self.rooms_api
+            && let Some(route) = rooms_api(line, &body)
+        {
+            return route;
+        }
         if line.contains("/versions") {
             return Route::ok(json!({
                 "versions": ["v1.11"],
@@ -643,8 +661,8 @@ impl ServerState {
         Route::ok(json!({}))
     }
 
-    /// Signatures go onto the device keys they are for, which is what a later
-    /// query shows.
+    /// Signatures go onto the device or master keys they are for, which is
+    /// what a later query shows.
     fn upload_signatures(&mut self, body: &Value) -> Route {
         for (user, signed) in body.as_object().into_iter().flatten() {
             for (id, object) in signed.as_object().into_iter().flatten() {
@@ -743,7 +761,7 @@ impl ServerState {
         let new_pos = format!("pos-{}", self.last_pos);
         self.positions.insert(new_pos.clone());
         if connection == ROOMS_CONNECTION {
-            return self.room_response(new_pos);
+            return self.room_response(pos.as_deref(), new_pos);
         }
         let limit = self.to_device_limit.unwrap_or(usize::MAX);
 
@@ -778,9 +796,17 @@ impl ServerState {
         route
     }
 
-    fn room_response(&mut self, pos: String) -> Route {
+    fn room_response(&mut self, asked_from: Option<&str>, pos: String) -> Route {
+        if let Some((given, response)) = self.room_response_unconfirmed.take()
+            && asked_from.is_some_and(|asked_from| asked_from != given)
+        {
+            self.room_responses.push_front(response);
+        }
         let next = self.room_responses.pop_front();
         let wait = self.quiet_wait(next.is_none());
+        if let Some(next) = &next {
+            self.room_response_unconfirmed = Some((pos.clone(), next.clone()));
+        }
         let mut response = next.unwrap_or_else(|| json!({}));
         response["pos"] = json!(pos);
         if response.get("lists").is_none() {
