@@ -11,7 +11,6 @@ mod backup;
 mod backup_stream;
 mod bootstrap;
 mod driver;
-mod fence;
 mod identity_reset;
 mod identity_warnings;
 mod key_downloads;

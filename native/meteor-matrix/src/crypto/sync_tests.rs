@@ -3,9 +3,9 @@ use super::{
     sync::{earliest_of, sync_failure, take_in_waiting_keys},
     test_server::{ALICE, BOB, SyncSeen, TestDevice, TestServer},
 };
-use matrix_sdk_base::deserialized_responses::ProcessedToDeviceEvent;
+use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
 use matrix_sdk_crypto::store::CryptoStore;
-use matrix_sdk_sqlite::SqliteCryptoStore;
+use meteor_crypto_store::OlmStore;
 use meteor_net::{NetError, testing::Route};
 use meteor_store::SyncConnection;
 use meteor_sync::{Backoff, Connection, EarliestRetry, Recovery, SyncFailure};
@@ -355,7 +355,7 @@ fn being_signed_out_ends_the_session_of_the_connection() {
 /// What another process does when this one slept through its lease: it took
 /// over, and counted up the generation that says so.
 async fn another_process_takes_over(dir: &std::path::Path) {
-    let sqlite = SqliteCryptoStore::open(dir, None).await;
+    let sqlite = OlmStore::open(dir, "another-process").await;
     let Ok(sqlite) = sqlite else {
         panic!("opening the store failed");
     };
@@ -366,6 +366,59 @@ async fn another_process_takes_over(dir: &std::path::Path) {
     )
     .await;
     assert!(set.is_ok(), "{set:?}");
+}
+
+fn rename_lease_table(dir: &std::path::Path, from: &str, to: &str) {
+    let connection = rusqlite::Connection::open(dir.join(meteor_crypto_store::DATABASE_NAME));
+    let renamed = connection.and_then(|connection| {
+        connection.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
+    });
+    assert!(renamed.is_ok(), "{renamed:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lease_that_cannot_be_read_fails_the_round_and_the_next_one_starts_over() {
+    let server = TestServer::start().await;
+    let dir = crate::testing::scratch_dir("unreadable-lease-round");
+    let alice = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::MainApp).await;
+    let bob = TestDevice::new(&server, BOB, "BOB").await;
+    for device in [&alice, &bob] {
+        let sent = device.outgoing.send_pending().await;
+        assert!(sent.is_ok(), "{sent:?}");
+    }
+    bob.send_room_key(ALICE, room_id!("!room:localhost")).await;
+    let mut sync = alice.e2ee_sync().await;
+    let answer = server.requests.hold("/sync");
+
+    let round = sync.round();
+    let (round, ()) = tokio::join!(round, async {
+        answer.until_arrived().await;
+        rename_lease_table(&dir, "lease_locks", "lease_locks_away");
+        answer.release();
+    });
+
+    assert!(matches!(round, Err(CryptoError::Store(_))), "{round:?}");
+    assert!(!alice.driver.lost_turn());
+    assert_eq!(alice.room_key_count().await, 0);
+
+    rename_lease_table(&dir, "lease_locks_away", "lease_locks");
+    let next = sync.round().await;
+    assert!(matches!(next, Ok(Round::Applied(_))), "{next:?}");
+    assert_eq!(alice.room_key_count().await, 1);
+}
+
+#[test]
+fn damage_under_the_lease_is_told_as_damage() {
+    let damage = rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+        None,
+    );
+    let store_error =
+        meteor_crypto_store::StoreError::from(meteor_crypto_store::LeaseFault::from(damage));
+
+    let error = CryptoError::Store(store_error.into());
+
+    assert!(meteor_store::is_database_damage(&error));
 }
 
 #[tokio::test(flavor = "multi_thread")]

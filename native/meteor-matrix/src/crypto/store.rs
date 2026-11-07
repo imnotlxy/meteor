@@ -1,4 +1,4 @@
-//! The crypto store as `OlmMachine` sees it: `SqliteCryptoStore` with crash
+//! The crypto store as `OlmMachine` sees it: `OlmStore` with crash
 //! points around everything that commits Olm state.
 //!
 //! The wrapper is what makes the coverage structural. All of the crypto
@@ -6,7 +6,7 @@
 
 use super::pause;
 use async_trait::async_trait;
-use matrix_sdk_base::cross_process_lock::CrossProcessLockGeneration;
+use matrix_sdk_common::cross_process_lock::CrossProcessLockGeneration;
 use matrix_sdk_crypto::{
     Account, DeviceData, GossipRequest, SecretInfo, UserIdentityData,
     olm::{

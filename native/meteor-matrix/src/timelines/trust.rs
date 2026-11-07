@@ -12,7 +12,7 @@
 use super::Timelines;
 use super::pagination::store_error;
 use futures_util::{FutureExt, StreamExt};
-use matrix_sdk_base::deserialized_responses::EncryptionInfo;
+use matrix_sdk_common::deserialized_responses::EncryptionInfo;
 use matrix_sdk_crypto::store::types::{DeviceChanges, IdentityChanges};
 use meteor_store::SenderEncryptionInfo;
 use ruma::{OwnedEventId, OwnedRoomId, OwnedUserId, UserId};

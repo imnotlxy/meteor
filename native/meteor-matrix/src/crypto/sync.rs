@@ -11,7 +11,7 @@ use super::{
     driver::{CryptoDriver, CryptoError},
     pause,
 };
-use matrix_sdk_base::deserialized_responses::ProcessedToDeviceEvent;
+use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
 use matrix_sdk_crypto::{EncryptionSyncChanges, store::types::RoomKeyInfo};
 use meteor_faults::crash_point;
 use meteor_net::{Net, NetError, SendOptions, SessionValidity};

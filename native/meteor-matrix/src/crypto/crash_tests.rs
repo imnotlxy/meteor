@@ -13,7 +13,7 @@ use super::{
     test_server::{ALICE, BOB, TestDevice, TestServer},
 };
 use crate::testing::scratch_dir;
-use matrix_sdk_base::deserialized_responses::ProcessedToDeviceEvent;
+use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
 use meteor_faults::POINTS;
 use ruma::RoomId;
 use std::{

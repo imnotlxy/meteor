@@ -3,8 +3,9 @@
 
 use super::{RoomQueue, failure_of, import_acting_row, target_of};
 use crate::import::legacy::LegacyDependent;
+use crate::import::sdk_types::DependentQueuedRequestKind;
 use crate::send::{SendFailure, Target};
-use matrix_sdk_base::store::{DependentQueuedRequestKind, QueueWedgeError, SentRequestKey};
+use matrix_sdk_base::store::{QueueWedgeError, SentRequestKey};
 use meteor_store::{SendDependencyKind, SendKind};
 use ruma::{
     OwnedRoomId, OwnedTransactionId, events::AnyMessageLikeEventContent, owned_device_id,

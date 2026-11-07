@@ -22,7 +22,7 @@ use super::{
 };
 use crate::accounts::AccountTasks;
 use futures_util::{StreamExt, future::BoxFuture};
-use matrix_sdk_base::deserialized_responses::ProcessedToDeviceEvent;
+use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
 use matrix_sdk_crypto::types::requests::RoomMessageRequest;
 use meteor_dto::{
     KeyBackupStateData, OwnDeviceVerificationStatusData, VerificationDeviceData,

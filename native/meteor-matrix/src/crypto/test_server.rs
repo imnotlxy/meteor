@@ -9,7 +9,7 @@ use futures_util::future::BoxFuture;
 use matrix_sdk_crypto::{
     EncryptionSettings, store::CryptoStore, types::requests::RoomMessageRequest,
 };
-use matrix_sdk_sqlite::SqliteCryptoStore;
+use meteor_crypto_store::OlmStore;
 use meteor_net::{
     FileRefreshLock, Net, ProcessRole, SessionMeta, SessionStore, SessionTokens, StoredAuthSession,
     UserSession,
@@ -1075,7 +1075,7 @@ pub(crate) async fn refresh_lease_as_another_process(dir: &Path, duration_ms: u3
 }
 
 async fn take_lease_as_another_process(dir: &Path, key: &str, duration_ms: u32) {
-    let store = SqliteCryptoStore::open(dir, None).await;
+    let store = OlmStore::open(dir, "another-process").await;
     let store = match store {
         Ok(store) => store,
         Err(error) => panic!("opening the crypto store failed: {error}"),

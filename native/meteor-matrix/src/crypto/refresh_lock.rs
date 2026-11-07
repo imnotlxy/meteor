@@ -1,12 +1,12 @@
 //! The token refresh lock for platforms where a file lock can't work.
 
-use super::{
-    driver::{CryptoDriver, Holder, LeaseGate, LeaseStore, REFRESH_LOCK_KEY, wait_for_lease},
-    fence::Fence,
+use super::driver::{
+    CryptoDriver, Holder, LeaseGate, LeaseStore, REFRESH_LOCK_KEY, wait_for_lease,
 };
-use matrix_sdk_base::cross_process_lock::{CrossProcessLock, CrossProcessLockConfig};
-use matrix_sdk_base::cross_process_lock::{CrossProcessLockGeneration, CrossProcessLockGuard};
+use matrix_sdk_common::cross_process_lock::{CrossProcessLock, CrossProcessLockConfig};
+use matrix_sdk_common::cross_process_lock::{CrossProcessLockGeneration, CrossProcessLockGuard};
 use matrix_sdk_crypto::store::DynCryptoStore;
+use meteor_crypto_store::Fence;
 use meteor_net::{HeldRefreshLock, RefreshLease, RefreshLock, refresh::Acquiring};
 use std::{
     io,

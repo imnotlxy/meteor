@@ -19,9 +19,6 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "sync"] }
 
 [dev-dependencies]
-matrix-sdk-base = { workspace = true }
-matrix-sdk-crypto = { workspace = true }
-matrix-sdk-sqlite = { workspace = true }
 meteor-faults = { path = "../meteor-faults", features = ["crash-points"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }

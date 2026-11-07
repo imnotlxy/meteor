@@ -4,7 +4,7 @@
 
 use super::{ImportError, LegacyHandle};
 use crate::rooms::event_log::{stored_event, with_decrypted};
-use matrix_sdk_base::deserialized_responses::{AlgorithmInfo, TimelineEvent, TimelineEventKind};
+use matrix_sdk_common::deserialized_responses::{AlgorithmInfo, TimelineEvent, TimelineEventKind};
 use meteor_store::{ChunkEventPosition, ChunkRow, ReplayableTx, Store, StoreError, StoredEvent};
 use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId, events::AnySyncTimelineEvent, serde::Raw};
 use serde_json::{Map, Value, json};

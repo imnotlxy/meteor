@@ -2,7 +2,7 @@ use super::{CryptoDriver, Holder, pause, processes_tests::encrypt_a_message};
 use crate::testing::scratch_dir;
 use futures_util::FutureExt;
 use matrix_sdk_crypto::{OlmMachine, store::CryptoStoreError};
-use matrix_sdk_sqlite::SqliteCryptoStore;
+use meteor_crypto_store::OlmStore;
 use meteor_net::RefreshLock;
 use ruma::{device_id, owned_device_id, owned_user_id, user_id};
 use std::{path::Path, pin::pin, time::Duration};
@@ -135,7 +135,7 @@ async fn giving_up_on_a_guard_never_keeps_an_outdated_machine() {
 #[tokio::test]
 async fn the_counter_of_an_earlier_version_goes_on() {
     let dir = scratch_dir("earlier-counter");
-    let sqlite = SqliteCryptoStore::open(&*dir, None).await;
+    let sqlite = OlmStore::open(&*dir, "another-process").await;
     let Ok(sqlite) = sqlite else {
         panic!("opening the store failed");
     };

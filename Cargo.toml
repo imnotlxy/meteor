@@ -8,12 +8,14 @@ resolver = "3"
 members = ["native/*", "packages/meteor_gstreamer/rust"]
 
 # Every crate takes these from here, because `matrix-sdk-crypto` fixes the ruma
-# version and the rusqlite version has to match `matrix-sdk-sqlite`'s for
-# `libsqlite3-sys` to link once.
+# version and the rusqlite version has to match `matrix-sdk-sqlite`'s, which
+# the crypto store's compatibility tests hold it against, for `libsqlite3-sys`
+# to link once. `matrix-sdk-base` and `matrix-sdk-sqlite` are for tests alone.
 [workspace.dependencies]
-matrix-sdk-base = { version = "0.19.1", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "experimental-push-secrets"] }
+matrix-sdk-base = { version = "0.19.1", default-features = false }
+matrix-sdk-common = { version = "0.19.1", default-features = false }
 matrix-sdk-crypto = { version = "0.19.1", default-features = false, features = ["automatic-room-key-forwarding", "experimental-push-secrets"] }
-matrix-sdk-sqlite = { version = "0.19.1", default-features = false, features = ["crypto-store", "state-store", "event-cache-store", "media-store", "bundled"] }
+matrix-sdk-sqlite = { version = "0.19.1", default-features = false, features = ["crypto-store", "bundled"] }
 oauth2 = { version = "5.0.0", default-features = false, features = ["timing-resistant-secret-traits"] }
 oauth2-reqwest = { version = "0.1.0-alpha.3", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = ["stream", "gzip", "http2", "rustls"] }

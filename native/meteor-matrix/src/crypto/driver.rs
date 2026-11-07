@@ -6,23 +6,22 @@
 
 use super::{
     bootstrap::OwnVerification,
-    fence::Fence,
     pause,
     refresh_lock::{LeaseRefreshLock, RefreshTurn},
     store::CrashPointStore,
 };
 use crate::uninterrupted::{AccountLease, uninterrupted};
-use matrix_sdk_base::cross_process_lock::{
+use matrix_sdk_common::cross_process_lock::{
     CrossProcessLock, CrossProcessLockConfig, CrossProcessLockGeneration, CrossProcessLockGuard,
     FIRST_CROSS_PROCESS_LOCK_GENERATION, LEASE_DURATION_MS, TryLock,
 };
-use matrix_sdk_base::deserialized_responses::ProcessedToDeviceEvent;
+use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
 use matrix_sdk_crypto::{
     BootstrapCrossSigningError, DecryptionSettings, EncryptionSyncChanges, MegolmError, OlmError,
     OlmMachine, OlmMachineBuilder, TrustRequirement,
     store::{CryptoStoreError, DynCryptoStore, IntoCryptoStore, types::RoomKeyInfo},
 };
-use matrix_sdk_sqlite::{OpenStoreError, SqliteCryptoStore};
+use meteor_crypto_store::{Fence, OlmStore, StoreError as OlmStoreError};
 use meteor_net::NetError;
 use meteor_store::StoreError;
 use meteor_sync::{Busy, Stale};
@@ -38,7 +37,7 @@ use std::{
 };
 use tokio::sync::{Mutex, Notify, watch};
 
-pub(super) const LOCK_KEY: &str = "cross_process_lock";
+pub(super) use meteor_crypto_store::LOCK_KEY;
 pub(super) const REFRESH_LOCK_KEY: &str = "oidc_session_refresh_lock";
 /// Where `OlmMachine` keeps the counter of [`CryptoDriver::machine_is_current`].
 const GENERATION_KEY: &str = "generation-counter";
@@ -70,9 +69,7 @@ impl Holder {
 #[derive(Debug, thiserror::Error)]
 pub enum CryptoError {
     #[error("the crypto store could not be opened: {0}")]
-    Open(#[from] OpenStoreError),
-    #[error("the crypto store could not be reached: {0}")]
-    Reach(#[from] std::io::Error),
+    Open(#[from] OlmStoreError),
     #[error(transparent)]
     Store(#[from] CryptoStoreError),
     #[error(transparent)]
@@ -176,8 +173,8 @@ impl TryLock for LeaseStore {
         match &self.refresh_turn {
             Some(turn) => turn.answered(taken),
             None => match taken {
-                Some(generation) => self.fence.lease_taken(holder, generation),
-                None => self.fence.lease_refused(holder),
+                Some(generation) => self.fence.lease_taken(generation),
+                None => self.fence.lease_refused(),
             },
         }
         Ok(taken)
@@ -245,21 +242,20 @@ impl CryptoStoreAccess {
         device_id: OwnedDeviceId,
         holder: Holder,
     ) -> Result<Self, CryptoError> {
-        let (sqlite, fence) = open_sqlite(dir, None, holder).await?;
-        Ok(Self::on(sqlite, fence, user_id, device_id, holder))
+        let store = open_store(dir, None, holder).await?;
+        Ok(Self::on(store, user_id, device_id, holder))
     }
 
     fn on(
-        sqlite: SqliteCryptoStore,
-        fence: Arc<Fence>,
+        store: OlmStore,
         user_id: OwnedUserId,
         device_id: OwnedDeviceId,
         holder: Holder,
     ) -> Self {
         Self {
-            store: CrashPointStore::wrapping(sqlite.into_crypto_store()).into_crypto_store(),
+            fence: store.fence(),
+            store: CrashPointStore::wrapping(store.into_crypto_store()).into_crypto_store(),
             gate: LeaseGate::default(),
-            fence,
             user_id,
             device_id,
             holder,
@@ -331,7 +327,7 @@ impl CryptoStoreAccess {
         lock: CrossProcessLock<LeaseStore>,
         lease: CrossProcessLockGuard,
     ) -> Result<CryptoDriver, CryptoError> {
-        self.fence.begin_turn(self.holder.name());
+        self.fence.begin_turn();
         let machine = build_machine(&self.store, &self.user_id, &self.device_id).await?;
         let generation = Mutex::new(None);
         machine
@@ -395,20 +391,18 @@ impl Deref for CryptoGuard {
 }
 
 /// Opening is what upgrades a store from an earlier version of the SDK.
-async fn open_sqlite(
+async fn open_store(
     dir: &Path,
     lease: Option<&AccountLease>,
     holder: Holder,
-) -> Result<(SqliteCryptoStore, Arc<Fence>), CryptoError> {
-    let fence = Fence::of(dir)?;
-    fence.forget(holder.name());
+) -> Result<OlmStore, CryptoError> {
     let dir = dir.to_owned();
-    let open = async move { SqliteCryptoStore::open(dir, None).await };
+    let open = async move { OlmStore::open(dir, holder.name()).await };
     let opened = match lease {
         Some(lease) => lease.run(open).await,
         None => uninterrupted(open).await,
     };
-    Ok((opened.map_err(|_| CryptoError::ShuttingDown)??, fence))
+    Ok(opened.map_err(|_| CryptoError::ShuttingDown)??)
 }
 
 impl CryptoDriver {
@@ -436,8 +430,8 @@ impl CryptoDriver {
         device_id: OwnedDeviceId,
         holder: Holder,
     ) -> Result<Self, CryptoError> {
-        let (sqlite, fence) = open_sqlite(dir, Some(lease), holder).await?;
-        CryptoStoreAccess::on(sqlite, fence, user_id, device_id, holder)
+        let store = open_store(dir, Some(lease), holder).await?;
+        CryptoStoreAccess::on(store, user_id, device_id, holder)
             .driver()
             .await
     }
@@ -459,7 +453,7 @@ impl CryptoDriver {
             };
         }
         let lease = wait_for_lease(&self.inner.lock, &self.inner.lease_gate).await?;
-        slot.outdated |= self.inner.fence.begin_turn(self.holder().name());
+        slot.outdated |= self.inner.fence.begin_turn();
 
         // On a task of its own, since the counter in the store moves before
         // the machine does: stopping in between would leave a machine that
@@ -503,13 +497,13 @@ impl CryptoDriver {
     /// Whether the store moved on from this process's turn, in which case
     /// nothing guards of that turn save reaches it.
     pub fn lost_turn(&self) -> bool {
-        self.inner.fence.is_lost(self.holder().name())
+        self.inner.fence.is_lost()
     }
 
     /// What a renewal finding the lease with someone else does.
     #[cfg(test)]
     pub(super) fn lose_turn(&self) {
-        self.inner.fence.lease_refused(self.holder().name());
+        self.inner.fence.lease_refused();
     }
 
     /// Hands `changes` to `machine`, which has to be of a guard. A refused
@@ -529,10 +523,13 @@ impl CryptoDriver {
             .receive_sync_changes_msc4186(changes, &settings)
             .await;
         drop(flow_steps);
-        match self.lost_turn() {
-            true => Err(CryptoError::Outrun),
-            false => Ok(received?),
+        if self.lost_turn() {
+            return Err(CryptoError::Outrun);
         }
+        if let Some(fault) = self.inner.fence.fault() {
+            return Err(CryptoError::Store(OlmStoreError::from(fault).into()));
+        }
+        Ok(received?)
     }
 
     /// Returns once no guard is left of the turn this process lost, which
@@ -551,7 +548,7 @@ impl CryptoDriver {
 
     /// Whether the store is still as this process left it, to save the work
     /// of taking in what could not be saved. This is no protection: it takes
-    /// a [`super::fence`], as a process can be suspended right after looking.
+    /// a [`Fence`], as a process can be suspended right after looking.
     pub async fn machine_is_current(&self) -> Result<bool, CryptoError> {
         let known = *self.inner.generation.lock().await;
         let stored = self.inner.store.get_custom_value(GENERATION_KEY).await?;
@@ -635,7 +632,7 @@ async fn close_leases(
             eprintln!("meteor: giving up a crypto lease failed: {error}");
         }
     }
-    fence.forget(holder.name());
+    fence.forget();
 }
 
 async fn build_machine(

@@ -39,6 +39,7 @@ mod account;
 mod legacy;
 mod queue;
 mod rooms;
+mod sdk_types;
 mod timeline;
 
 #[cfg(test)]

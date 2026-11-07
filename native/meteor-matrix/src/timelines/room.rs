@@ -19,7 +19,7 @@ use crate::rooms::{
     unread::UnreadState,
 };
 use crate::send::{LocalEcho, SendUpdate, apply_to_aggregator};
-use matrix_sdk_base::deserialized_responses::{EncryptionInfo, ShieldState, ShieldStateCode};
+use matrix_sdk_common::deserialized_responses::{EncryptionInfo, ShieldState, ShieldStateCode};
 use matrix_sdk_crypto::types::events::room::encrypted::EncryptedEvent;
 use meteor_dto::{
     ChatMessageData, ChatReadReceiptData, ChatReplyDetailsData, ChatThreadSummaryData,

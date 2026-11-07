@@ -32,7 +32,7 @@
 
 use super::security::{Security, ToDeviceHead};
 use futures_util::{Stream, StreamExt};
-use matrix_sdk_base::deserialized_responses::DecryptedRoomEvent;
+use matrix_sdk_common::deserialized_responses::DecryptedRoomEvent;
 use matrix_sdk_crypto::{
     CryptoStoreError, DecryptionSettings, RoomEventDecryptionResult, Sas, SasState,
     TrustRequirement, VerificationRequest, VerificationRequestState,

@@ -12,7 +12,7 @@
 
 use super::{CryptoError, E2eeChanges, Holder, Round, test_server::TestDevice};
 use crate::testing::scratch_dir;
-use matrix_sdk_base::deserialized_responses::ProcessedToDeviceEvent;
+use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
 use meteor_net::{AuthFlow, NetError, SessionStore};
 use ruma::{
     OwnedUserId, RoomId,

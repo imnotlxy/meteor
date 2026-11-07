@@ -1,0 +1,17 @@
+//! The crypto store: what `OlmMachine` keeps of an account, and the lease that
+//! says which process of the account may change it.
+//!
+//! The file is the one `matrix-sdk-sqlite` writes, table for table and byte for
+//! byte, so stores from earlier versions open as they are. Nothing in it is
+//! encrypted: neither the SDK's store nor this one was ever given a passphrase.
+
+mod connections;
+mod error;
+mod fence;
+mod migrations;
+mod store;
+
+pub use connections::WRITE_LOCK_NAME;
+pub use error::{LeaseFault, StoreError};
+pub use fence::{Fence, LOCK_KEY};
+pub use store::{DATABASE_NAME, OlmStore};

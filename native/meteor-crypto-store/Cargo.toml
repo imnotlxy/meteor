@@ -1,0 +1,35 @@
+[package]
+name = "meteor-crypto-store"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[features]
+# `cryptostore_integration_tests!` looks at this crate's features, not at those
+# of `matrix-sdk-crypto`, and leaves tests out without them.
+default = ["experimental-push-secrets"]
+experimental-push-secrets = []
+
+[dependencies]
+async-trait = "0.1.92"
+matrix-sdk-common = { workspace = true }
+matrix-sdk-crypto = { workspace = true }
+rmp-serde = "1.3.1"
+ruma = { workspace = true }
+rusqlite = { workspace = true, features = ["cache", "fallible_uint"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = "2.0.21"
+tokio = { version = "1.53.1", features = ["rt", "sync"] }
+zeroize = "1"
+
+[dev-dependencies]
+assert_matches = "1.5.0"
+# Only to prove that the files stay readable both ways.
+matrix-sdk-crypto = { workspace = true, features = ["testing"] }
+matrix-sdk-sqlite = { workspace = true }
+matrix-sdk-test = "0.19.1"
+tempfile = "3.27.0"
+tokio = { version = "1.53.1", features = ["fs", "macros", "rt-multi-thread", "time"] }

@@ -13,9 +13,9 @@ bytes = "1"
 blurhash = { version = "0.2.3", default-features = false }
 http = "1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
-matrix-sdk-base = { workspace = true }
+matrix-sdk-common = { workspace = true }
 matrix-sdk-crypto = { workspace = true }
-matrix-sdk-sqlite = { workspace = true }
+meteor-crypto-store = { path = "../meteor-crypto-store" }
 meteor-dto = { path = "../meteor-dto" }
 meteor-faults = { path = "../meteor-faults" }
 meteor-net = { path = "../meteor-net" }
@@ -42,6 +42,8 @@ unicode-segmentation = "1.13.3"
 zeroize = "1"
 
 [dev-dependencies]
+# Writes what the SDK left behind, for the importer to read.
+matrix-sdk-base = { workspace = true }
 meteor-dto = { path = "../meteor-dto", features = ["testing"] }
 meteor-faults = { path = "../meteor-faults", features = ["crash-points"] }
 meteor-net = { path = "../meteor-net", features = ["testing"] }

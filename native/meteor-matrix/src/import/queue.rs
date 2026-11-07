@@ -6,14 +6,14 @@ use super::{
     ImportError, LegacyHandle,
     legacy::{LegacyDependent, LegacySend},
     rooms::ImportedRooms,
+    sdk_types::{
+        DependentQueuedRequestKind, FinishUploadThumbnailInfo, QueueWedgeError, QueuedRequestKind,
+        SentMediaInfo, SentRequestKey, SerializableEventContent,
+    },
 };
 use crate::accounts::layout::AccountDir;
 use crate::media::{ImportedAttachment, stage_imported};
 use crate::send::{QueuedRequest, SendFailure, Target};
-use matrix_sdk_base::store::{
-    DependentQueuedRequestKind, FinishUploadThumbnailInfo, QueueWedgeError, QueuedRequestKind,
-    SentMediaInfo, SentRequestKey, SerializableEventContent,
-};
 use meteor_store::{SendDependencyKind, SendKind, SendRow, SendStage, Store};
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedRoomId, OwnedTransactionId, TransactionId, UInt,

@@ -12,7 +12,7 @@ use crate::rooms::{account::AccountView, event_log, push::RoomPush, unread};
 use matrix_sdk_base::store::{
     DependentQueuedRequestKind, SentRequestKey, SerializableEventContent,
 };
-use matrix_sdk_sqlite::SqliteCryptoStore;
+use meteor_crypto_store::OlmStore;
 use meteor_store::{MetaKey, ReadTx, RoomRow, SendKind, SendRow, Store, SyncConnection};
 use ruma::{
     OwnedEventId, OwnedRoomId, OwnedUserId,
@@ -222,7 +222,7 @@ async fn the_position_outlives_the_upgrade_of_the_crypto_store() {
     let stored: Value = must(serde_json::from_slice(&stored));
 
     must(check_old_stores(&lease_of(&dir), &dir, &user_id).await);
-    drop(must(SqliteCryptoStore::open(dir.store(), None).await));
+    drop(must(OlmStore::open(dir.store(), "main").await));
     assert_eq!(position_in_store(), None, "the upgrade no longer drops it");
     import(&dir, &user_id).await;
 

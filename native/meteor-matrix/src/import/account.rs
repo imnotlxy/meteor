@@ -1,11 +1,11 @@
 //! What is kept per account rather than per room: account data, and the small
 //! values the SDK kept by key: drafts, seen knocks, the account's own name.
 
+use super::sdk_types::{ComposerDraft, ComposerDraftType};
 use super::{ImportError, LegacyHandle};
 use crate::accounts::layout::AccountDir;
 use crate::rooms::store_seen_knocks;
 use crate::send::imported_draft;
-use matrix_sdk_base::store::{ComposerDraft, ComposerDraftType};
 use meteor_dto::{ComposerDraftData, ComposerDraftSlotData, ComposerDraftTargetData};
 use meteor_store::{DraftRow, Store};
 use ruma::{OwnedEventId, OwnedRoomId, OwnedUserId, events::GlobalAccountDataEventType};
