@@ -154,15 +154,22 @@ async fn a_probe_asks_the_server_even_with_the_versions_known() {
 
 #[tokio::test]
 async fn a_probe_fails_while_nothing_answers() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
-    let address = listener.and_then(|listener| listener.local_addr());
-    let closed_port = match address {
-        Ok(address) => address,
+    // Bound but not listening: a port let go of could be another test's by now.
+    let socket = tokio::net::TcpSocket::new_v4().and_then(|socket| {
+        socket.bind(([127, 0, 0, 1], 0).into())?;
+        Ok(socket)
+    });
+    let (socket, closed_port) = match socket.and_then(|socket| {
+        let address = socket.local_addr()?;
+        Ok((socket, address))
+    }) {
+        Ok(bound) => bound,
         Err(error) => panic!("{error}"),
     };
     let net = net_at(&format!("http://{closed_port}/"));
 
     assert!(net.probe(Duration::from_secs(5)).await.is_err());
+    drop(socket);
 }
 
 #[tokio::test]
@@ -221,7 +228,13 @@ fn a_stored_homeserver_that_is_no_url_cannot_restore_the_session() {
     };
 
     let lock = Arc::new(FileRefreshLock::at(&dir));
-    let restored = Net::restore(stored, store, ProcessRole::MainApp, lock);
+    let restored = Net::restore(
+        stored,
+        store,
+        ProcessRole::MainApp,
+        lock,
+        crate::AccountTasks::new(),
+    );
 
     assert!(
         matches!(restored, Err(NetError::InvalidServerAddress)),

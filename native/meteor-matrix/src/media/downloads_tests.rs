@@ -2,9 +2,13 @@
 //! doesn't: resuming, cancelling and what either leaves on disk.
 
 use super::{
-    super::test_server::{BodyEnd, Content, HeldBody, Rig, file_sha256, write_pattern_file},
+    super::{
+        fetch::{OPENED_THE_DOWNLOAD, OPENING_THE_DOWNLOAD},
+        test_server::{BodyEnd, Content, HeldBody, Rig, file_sha256, write_pattern_file},
+    },
     *,
 };
+use crate::crypto::pause;
 use matrix_sdk_crypto::AttachmentEncryptor;
 use meteor_dto::{TransferData, TransferFailure};
 use ruma::{OwnedMxcUri, events::room::EncryptedFile, owned_room_id};
@@ -295,6 +299,46 @@ async fn a_cancelled_download_can_be_retried_from_the_start() {
 
     assert_eq!(read(&rig.path("saved.bin")), body());
     assert_eq!(rig.server.ranges(), [None, None]);
+}
+
+#[tokio::test]
+async fn an_attempt_cancelled_before_opening_its_file_leaves_the_retry_alone() {
+    let rig = Rig::start("save-cancel-unopened").await;
+    rig.server.serve("file", Content::bytes(body()));
+    let opening = pause::arm(OPENING_THE_DOWNLOAD);
+    let id = save(&rig, plain("file"), "saved.bin");
+    opening.until_arrived().await;
+    assert!(rig.media.cancel_download(&id));
+
+    let held = Arc::new(HeldBody::default());
+    rig.server
+        .end_next_body("file", BodyEnd::Pause(100_000, held.clone()));
+    if let Err(error) = rig.media.retry_download(&id) {
+        panic!("{error:?}");
+    }
+    rig.until(&id, |data| data.transferred_bytes > 0).await;
+
+    let opened = pause::arm(OPENED_THE_DOWNLOAD);
+    opening.release();
+    opened.until_arrived().await;
+    opened.release();
+    held.release();
+    rig.until_phase(&id, TransferPhase::Completed).await;
+
+    assert_eq!(read(&rig.path("saved.bin")), body());
+}
+
+#[tokio::test]
+async fn a_failed_attempt_leaves_only_what_the_retry_resumes() {
+    let rig = Rig::start("save-failed-leftovers").await;
+    rig.server.serve("file", Content::bytes(body()));
+    rig.server.end_next_body("file", BodyEnd::CutAt(100_000));
+    let id = save(&rig, plain("file"), "saved.bin");
+    until_ended(&rig, &id).await;
+
+    let left = temporary_files(&rig);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].ends_with(".partial"), "{left:?}");
 }
 
 #[tokio::test]

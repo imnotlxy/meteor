@@ -7,6 +7,8 @@ use super::{
     disk_cache::create_private_file,
     transfers::{Step, TransferError},
 };
+use crate::accounts::AccountTasks;
+use futures_util::{Stream, StreamExt, stream};
 use http::{StatusCode, header};
 use matrix_sdk_crypto::{AttachmentDecryptor, MediaEncryptionInfo};
 use meteor_dto::{TransferFailure, TransferPhase};
@@ -20,9 +22,16 @@ use ruma::{
 use std::{
     fs::File,
     io::{BufReader, ErrorKind, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
-use tokio::{io::AsyncWriteExt, time::Duration};
+use tokio::{
+    io::{AsyncWrite, AsyncWriteExt},
+    time::Duration,
+};
 
 /// A download that receives nothing for this long has stalled.
 pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -209,44 +218,89 @@ pub(super) fn local_failure(error: &std::io::Error) -> TransferFailure {
 /// progress and can stop it.
 pub(super) async fn fetch(
     net: &Net,
+    tasks: &AccountTasks,
     source: &MediaSource,
     declared_size: Option<u64>,
-    path: &Path,
-    mut report: impl FnMut(Step) -> Result<(), DownloadError>,
+    places: &FetchPlaces<'_>,
+    report: impl FnMut(Step) -> Result<(), DownloadError>,
 ) -> Result<(), DownloadError> {
     let url = media_url(net, uri_of(source), Copy::File).await?;
-    let held = tokio::fs::metadata(path)
-        .await
-        .map_or(0, |metadata| metadata.len());
+    let partial = places.partial.to_owned();
+    let (working, held) = blocking(tasks, move || WorkingFile::taking_over(&partial)).await?;
+    let working = Arc::new(working);
+    let received = receive(net, tasks, &url, declared_size, &working, held, report).await;
+    if matches!(received, Err(DownloadError::Stopped)) {
+        return received;
+    }
+    let target = match received {
+        Ok(()) => places.finished,
+        Err(_) => places.partial,
+    }
+    .to_owned();
+    let published = blocking(tasks, move || working.publish_as(&target)).await?;
+    received?;
+    published.map_err(|error| store_error(&error).into())
+}
+
+/// Where a fetch finds and leaves its file.
+pub(super) struct FetchPlaces<'a> {
+    /// What the last attempt got, and where a failed one leaves its part for
+    /// the next. A dropped attempt may still publish here, which does no harm
+    /// as all of it is the start of the file.
+    pub(super) partial: &'a Path,
+    /// Only ever receives the whole file.
+    pub(super) finished: &'a Path,
+}
+
+/// Runs `work` for as long as the account does, which then waits for it.
+async fn blocking<T: Send + 'static>(
+    tasks: &AccountTasks,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, DownloadError> {
+    tasks.run_blocking(work).await.ok_or(DownloadError::Stopped)
+}
+
+async fn receive(
+    net: &Net,
+    tasks: &AccountTasks,
+    url: &Url,
+    declared_size: Option<u64>,
+    working: &Arc<WorkingFile>,
+    held: u64,
+    mut report: impl FnMut(Step) -> Result<(), DownloadError>,
+) -> Result<(), DownloadError> {
     report(progress(held, None))?;
     let Body {
         mut response,
         offset,
         total,
-    } = open(net, &url, held)
+    } = open(net, url, held)
         .await
         .map_err(|error| TransferError::from_net("Download failed", &error))?;
     let expected = total.or(declared_size);
     // Lets `report` refuse a body it knows to be too large before any of it
     // arrives.
     report(progress(offset, expected))?;
-    let store_error = |error: std::io::Error| local_error("Could not store the download", &error);
-    let mut file =
-        tokio::fs::File::from_std(partial_file(path, offset).await.map_err(store_error)?);
+    let opening = working.clone();
+    let mut file = tokio::fs::File::from_std(
+        blocking(tasks, move || opening.open_at(offset))
+            .await?
+            .map_err(|error| store_error(&error))?,
+    );
     let mut transferred = offset;
-    loop {
-        let Some(chunk) = next_chunk(&mut response).await? else {
-            break;
-        };
-        file.write_all(&chunk).await.map_err(store_error)?;
-        transferred += chunk.len() as u64;
-        // A declared size can be wrong; past it, the size is unknown.
-        report(progress(
-            transferred,
-            expected.filter(|total| transferred <= *total),
-        ))?;
-    }
-    file.flush().await.map_err(store_error)?;
+    write_chunks(
+        &mut file,
+        std::pin::pin!(chunks_of(&mut response)),
+        |written| {
+            transferred += written as u64;
+            // A declared size can be wrong; past it, the size is unknown.
+            report(progress(
+                transferred,
+                expected.filter(|total| transferred <= *total),
+            ))
+        },
+    )
+    .await?;
     if total.is_some_and(|total| total != transferred) {
         return Err(TransferError::new(
             TransferFailure::Network,
@@ -257,20 +311,121 @@ pub(super) async fn fetch(
     Ok(())
 }
 
-/// The file to write at `offset`: what the last attempt got, or a new one.
-async fn partial_file(path: &Path, offset: u64) -> std::io::Result<File> {
-    let path = path.to_path_buf();
-    let opened = tokio::task::spawn_blocking(move || {
-        if offset > 0 {
-            return File::options().append(true).open(path);
+fn store_error(error: &std::io::Error) -> TransferError {
+    local_error("Could not store the download", error)
+}
+
+fn chunks_of(response: &mut Response) -> impl Stream<Item = Result<bytes::Bytes, TransferError>> {
+    stream::try_unfold(response, async |response| {
+        let chunk = next_chunk(response).await?;
+        Ok(chunk.map(|chunk| (chunk, response)))
+    })
+}
+
+/// Writes `chunks` until they end or fail. The writes of a `tokio::fs::File`
+/// land in the background, even after it is dropped, so they all have to be
+/// in however this ends: the next attempt goes on from the length of the file,
+/// and a write landing after that misplaces what follows.
+async fn write_chunks(
+    file: &mut (impl AsyncWrite + Unpin),
+    mut chunks: impl Stream<Item = Result<bytes::Bytes, TransferError>> + Unpin,
+    mut written: impl FnMut(usize) -> Result<(), DownloadError>,
+) -> Result<(), DownloadError> {
+    let mut outcome = Ok(());
+    while let Some(chunk) = chunks.next().await {
+        outcome = match chunk {
+            Ok(chunk) => match file.write_all(&chunk).await {
+                Ok(()) => written(chunk.len()),
+                Err(error) => Err(store_error(&error).into()),
+            },
+            Err(error) => Err(error.into()),
+        };
+        if outcome.is_err() {
+            break;
         }
-        match std::fs::remove_file(&path) {
+    }
+    let landed = file.flush().await.map_err(|error| store_error(&error));
+    outcome.and(landed.map_err(DownloadError::from))
+}
+
+static WORKING_FILES: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+pub(super) const OPENING_THE_DOWNLOAD: &str = "media.download.open";
+#[cfg(test)]
+pub(super) const OPENED_THE_DOWNLOAD: &str = "media.download.opened";
+
+/// Copies `local` to `finished` the way a download gets there.
+pub(super) fn copy_whole(local: &Path, finished: &Path) -> std::io::Result<()> {
+    let working = WorkingFile::beside(finished);
+    std::fs::copy(local, &working.path)?;
+    working.publish_as(finished)
+}
+
+/// What one attempt writes to, under a name no other attempt uses. An attempt
+/// that was dropped can't take back the blocking work it started, or the
+/// writes of a file it let go of, so nothing of it may reach what a later
+/// attempt works on. Holders of an `Arc` of this are that work: the file goes
+/// with the last of them, unless it was published.
+struct WorkingFile {
+    path: PathBuf,
+}
+
+impl WorkingFile {
+    fn beside(target: &Path) -> Self {
+        let attempt = WORKING_FILES.fetch_add(1, Ordering::Relaxed);
+        let mut name = target.as_os_str().to_owned();
+        // Holds all of `target`'s name, which is how the clean-up after an
+        // earlier run knows it.
+        name.push(format!(".{attempt}"));
+        Self { path: name.into() }
+    }
+
+    /// Takes what the last attempt left out of the way of any other, and says
+    /// how much it is.
+    fn taking_over(partial: &Path) -> (Self, u64) {
+        let working = Self::beside(partial);
+        let held = std::fs::rename(partial, &working.path)
+            .and_then(|()| std::fs::metadata(&working.path))
+            .map_or(0, |metadata| metadata.len());
+        (working, held)
+    }
+
+    /// The file to write at `offset`: what the last attempt got, or a new one.
+    fn open_at(&self, offset: u64) -> std::io::Result<File> {
+        #[cfg(test)]
+        tokio::runtime::Handle::current().block_on(crate::crypto::pause::at(OPENING_THE_DOWNLOAD));
+        let opened = self.opened_at(offset);
+        #[cfg(test)]
+        tokio::runtime::Handle::current().block_on(crate::crypto::pause::at(OPENED_THE_DOWNLOAD));
+        opened
+    }
+
+    fn opened_at(&self, offset: u64) -> std::io::Result<File> {
+        if offset > 0 {
+            return File::options().append(true).open(&self.path);
+        }
+        match std::fs::remove_file(&self.path) {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        create_private_file(&path)
-    });
-    opened.await.map_err(std::io::Error::other)?
+        create_private_file(&self.path)
+    }
+
+    /// Hands what is in the file on. An attempt that failed before it got to
+    /// the file has nothing to hand on.
+    fn publish_as(&self, target: &Path) -> std::io::Result<()> {
+        match std::fs::rename(&self.path, target) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Drop for WorkingFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 async fn next_chunk(response: &mut Response) -> Result<Option<bytes::Bytes>, TransferError> {
@@ -377,3 +532,7 @@ fn progress(transferred: u64, total: Option<u64>) -> Step {
         total,
     }
 }
+
+#[cfg(test)]
+#[path = "fetch_tests.rs"]
+mod tests;

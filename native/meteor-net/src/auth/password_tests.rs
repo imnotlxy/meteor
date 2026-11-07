@@ -379,7 +379,13 @@ async fn live_bare_username_logs_in_on_a_real_homeserver() {
         panic!("the session was not stored");
     };
     let lock = Arc::new(FileRefreshLock::at(&dir));
-    let net = match Net::restore(stored, store, ProcessRole::MainApp, lock) {
+    let net = match Net::restore(
+        stored,
+        store,
+        ProcessRole::MainApp,
+        lock,
+        crate::AccountTasks::new(),
+    ) {
         Ok(net) => net,
         Err(error) => panic!("{error}"),
     };

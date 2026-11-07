@@ -14,7 +14,7 @@
 //! the token is still the stored one. Everyone else waits for the flight to
 //! end instead of deciding from a lapsed lease, as the server's answer, or the
 //! request itself, may yet be on its way. See
-//! [`crate::SessionStore::hold_flight`], [`crate::SessionStore::begin_refresh`]
+//! [`crate::SessionStore::flight_lock_file`], [`crate::SessionStore::begin_refresh`]
 //! and [`crate::SessionStore::finish_refresh`], the last of which is the fence
 //! on the answer.
 //!
@@ -26,6 +26,9 @@
 //!
 //! In a process, requests rejected together share one run of all that, which
 //! is a task of its own: a caller giving up must not lose a rotated token.
+//! It is one of the account's tasks, as nothing may touch the session's files
+//! once the account ended. An answer that this leaves unheard costs nothing:
+//! its flight stays on record, and the next start spends the token again.
 //!
 //! The session only ends with the server turning down every token there is,
 //! as [`SessionEvent::Revoked`]. Everything else leaves it as it is.
@@ -37,8 +40,9 @@ use crate::{
     retry::SendOptions,
     session::{
         FlightEnd, FlightStart, RefreshFlight, SessionMeta, SessionStore, SessionTokens,
-        StoredAuthSession, StoredSession, TokenAdoption,
+        StoredAuthSession, StoredSession, TokenAdoption, hold_lock,
     },
+    tasks::AccountTasks,
     transport::Net,
 };
 use meteor_faults::crash_point;
@@ -135,6 +139,7 @@ pub(crate) struct ActiveSession {
     store: SessionStore,
     refreshes: bool,
     lock: Arc<dyn RefreshLock>,
+    tasks: AccountTasks,
     /// What a refresh returned and a failed write kept from the disk. Its
     /// refresh token is the one to go on with, and only storing it makes its
     /// access token usable.
@@ -167,6 +172,7 @@ impl ActiveSession {
         store: SessionStore,
         role: ProcessRole,
         lock: Arc<dyn RefreshLock>,
+        tasks: AccountTasks,
     ) -> Self {
         let refreshes =
             role == ProcessRole::MainApp || !only_the_main_app_refreshes(&stored.session);
@@ -176,6 +182,7 @@ impl ActiveSession {
             store,
             refreshes,
             lock,
+            tasks,
             unstored: Mutex::new(None),
             revoked: AtomicBool::new(false),
             recovering: Mutex::new(None),
@@ -241,7 +248,8 @@ impl ActiveSession {
         let outcome = outcome.wait_for(Option::is_some).await;
         match outcome.as_deref() {
             Ok(Some(outcome)) => outcome.clone(),
-            _ => Err(io::Error::other("the token refresh task ended early").into()),
+            // Only the end of the account drops the task.
+            _ => Err(NetError::NotSignedIn),
         }
     }
 
@@ -258,7 +266,7 @@ impl ActiveSession {
         let (outcome, running) = watch::channel(None);
         *recovering = Some(running.clone());
         let session = self.clone();
-        tokio::spawn(async move {
+        self.tasks.spawn(async move {
             let result = session
                 .run_recovery(&net, &rejected_access_token, spending)
                 .await;
@@ -319,13 +327,18 @@ impl ActiveSession {
         };
 
         let store = self.store.clone();
-        let held = blocking(move || store.hold_flight()).await?;
+        let flight_lock = self.local(move || store.flight_lock_file()).await?;
+        // Not local work: the end of the account can't wait for a request of
+        // another process, and waiting does nothing to the files.
+        let held = blocking(move || hold_lock(flight_lock)).await?;
         if lease.as_ref().is_some_and(|lease| lease.is_lost()) {
             return Ok(None);
         }
         let store = self.store.clone();
         let (meta, expected) = (self.meta.clone(), spent.clone());
-        let started = blocking(move || store.begin_refresh(&meta, &expected)).await?;
+        let started = self
+            .local(move || store.begin_refresh(&meta, &expected))
+            .await?;
         let flight = match started {
             FlightStart::Started(flight) => flight,
             FlightStart::TokensMoved => {
@@ -356,7 +369,7 @@ impl ActiveSession {
     /// here or replaced: spending its tokens could bring nothing good.
     async fn adopt_stored_tokens(&self) -> Result<bool, NetError> {
         let store = self.store.clone();
-        let stored = blocking(move || store.load()).await?;
+        let stored = self.local(move || store.load()).await?;
         let Some(stored) = stored.filter(|stored| *stored.session.meta() == self.meta) else {
             return Err(NetError::NotSignedIn);
         };
@@ -376,7 +389,9 @@ impl ActiveSession {
         crash_point!("net.refresh.commit.before");
         let store = self.store.clone();
         let (flight, tokens) = (unstored.flight.clone(), unstored.tokens.clone());
-        let stored = blocking(move || store.finish_refresh(&flight, tokens)).await;
+        let stored = self
+            .local(move || store.finish_refresh(&flight, tokens))
+            .await;
         match stored {
             Ok(FlightEnd::Stored) => {
                 crash_point!("net.refresh.commit.after");
@@ -385,9 +400,10 @@ impl ActiveSession {
                 Ok(Recovery::Refreshed)
             }
             Ok(FlightEnd::Superseded) => self.after_superseded_flight().await,
+            Err(NetError::NotSignedIn) => Err(NetError::NotSignedIn),
             Err(error) => {
                 *self.unstored() = Some(unstored);
-                Err(error.into())
+                Err(error)
             }
         }
     }
@@ -407,12 +423,14 @@ impl ActiveSession {
         rejection: RefreshError,
     ) -> Result<Recovery, NetError> {
         let store = self.store.clone();
-        let adoption = blocking(move || Ok(store.adopt_other_tokens(&spent))).await?;
+        let adoption = self
+            .local(move || Ok(store.adopt_other_tokens(&spent)))
+            .await?;
         match adoption {
             TokenAdoption::Adopted => {
                 crash_point!("net.refresh.fallback.after");
                 let store = self.store.clone();
-                let stored = blocking(move || store.load()).await?;
+                let stored = self.local(move || store.load()).await?;
                 let Some(stored) = stored else {
                     return Err(NetError::NotSignedIn);
                 };
@@ -431,6 +449,21 @@ impl ActiveSession {
             }
         }
     }
+
+    /// All this does to the session's files goes through here, so that the
+    /// end of the account waits for it and nothing comes after. A directory
+    /// that is gone is an account that is.
+    async fn local<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> io::Result<T> + Send + 'static,
+    ) -> Result<T, NetError> {
+        let done = self.tasks.run_blocking(work).await;
+        done.ok_or(NetError::NotSignedIn)?
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => NetError::NotSignedIn,
+                _ => error.into(),
+            })
+    }
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -439,7 +472,7 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The session file blocks on the disk and on other processes.
+/// A file lock blocks on other processes.
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {

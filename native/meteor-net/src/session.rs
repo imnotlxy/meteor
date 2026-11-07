@@ -20,7 +20,8 @@ use std::{
 
 pub const SESSION_FILE: &str = "meteor_session.json";
 pub const SESSION_LOCK_FILE: &str = "meteor_session.lock";
-const REFRESH_FLIGHT_LOCK_FILE: &str = "meteor_session.flight.lock";
+pub const REFRESH_FLIGHT_LOCK_FILE: &str = "meteor_session.flight.lock";
+pub const REFRESH_LOCK_FILE: &str = "meteor_session.refresh.lock";
 
 static SESSION_TEMPORARY_FILES: AtomicU64 = AtomicU64::new(0);
 static REFRESH_FLIGHTS: AtomicU64 = AtomicU64::new(0);
@@ -213,13 +214,16 @@ impl SessionStore {
     /// request, and the lease can't tell that from a dead one.
     ///
     /// Held from before [`Self::begin_refresh`] until the answer is stored.
-    pub fn hold_flight(&self) -> io::Result<File> {
-        lock_file(&self.dir, REFRESH_FLIGHT_LOCK_FILE)
+    /// This only opens the file, which is all of it that touches the account's
+    /// directory: [`hold_lock`] then does the waiting, which can take as long
+    /// as a request of another process.
+    pub fn flight_lock_file(&self) -> io::Result<File> {
+        open_lock_file(&self.dir, REFRESH_FLIGHT_LOCK_FILE)
     }
 
     /// Records that `spent` is about to go to the server, unless the stored
     /// session no longer has those tokens. The caller holds
-    /// [`Self::hold_flight`].
+    /// [`Self::flight_lock_file`].
     ///
     /// A flight still on record then is one its process did not finish, whose
     /// process is gone or gave up on the answer. Going on replaces it: the
@@ -316,7 +320,6 @@ impl SessionStore {
     /// The caller holds [`Self::lock`]. Once this returns, the session is
     /// safe from a power cut too, so its tokens may be used.
     pub fn write(&self, stored: &StoredSession) -> io::Result<()> {
-        fs::create_dir_all(&self.dir)?;
         let json = serde_json::to_string(stored).map_err(io::Error::other)?;
         let path = self.dir.join(SESSION_FILE);
         let tmp_path = path.with_extension(format!(
@@ -409,12 +412,22 @@ pub(crate) fn replaced_tokens_after_writing(
 
 /// Blocks until the kernel grants the lock on `name` in `dir`.
 pub(crate) fn lock_file(dir: &Path, name: &str) -> io::Result<File> {
-    fs::create_dir_all(dir)?;
-    let file = OpenOptions::new()
+    hold_lock(open_lock_file(dir, name)?)
+}
+
+/// Fails with [`io::ErrorKind::NotFound`] without `dir`. Logging in makes that
+/// directory, and from then on its absence means that the account is gone,
+/// which a late write must not undo.
+fn open_lock_file(dir: &Path, name: &str) -> io::Result<File> {
+    OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(dir.join(name))?;
+        .open(dir.join(name))
+}
+
+/// Blocks until the kernel grants the lock on `file`.
+pub(crate) fn hold_lock(file: File) -> io::Result<File> {
     loop {
         match file.lock() {
             Ok(()) => return Ok(file),

@@ -209,7 +209,13 @@ fn net_with_lock_of(driver: &CryptoDriver, dir: &Path) -> Net {
         panic!("no stored session");
     };
     let lock = Arc::new(driver.refresh_lock());
-    must(Net::restore(stored, store, ProcessRole::MainApp, lock))
+    must(Net::restore(
+        stored,
+        store,
+        ProcessRole::MainApp,
+        lock,
+        meteor_net::AccountTasks::new(),
+    ))
 }
 
 /// A server that hands out new tokens for each refresh, and holds back the

@@ -7,14 +7,12 @@
 
 use crate::{
     refresh::{Acquiring, RefreshLease, RefreshLock},
-    session::lock_file,
+    session::{REFRESH_LOCK_FILE, lock_file},
 };
 use std::{
     io,
     path::{Path, PathBuf},
 };
-
-const REFRESH_LOCK_FILE: &str = "meteor_session.refresh.lock";
 
 /// A lock on a file next to the session, which the kernel releases along with
 /// a process that dies. Waiting takes no polling and no timeout.

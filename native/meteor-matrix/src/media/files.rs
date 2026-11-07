@@ -6,7 +6,7 @@
 use super::{
     Media,
     disk_cache::{DiskCache, digest_name, touch},
-    fetch::{self, DownloadError, uri_of},
+    fetch::{self, DownloadError, FetchPlaces, uri_of},
     transfers::Step,
 };
 use crate::accounts::events::MediaFileProgress;
@@ -197,12 +197,17 @@ impl Media {
                 )
             })?;
         let partial = cache.partial_path_of(&name);
+        let fetched = cache.fetched_path_of(&name);
+        let places = FetchPlaces {
+            partial: &partial,
+            finished: &fetched,
+        };
         let mut too_much = false;
         let mut last_report = None::<Instant>;
         let emitter = self.inner.emitter.clone();
         let source_json = request.source_json;
         let fetched = self
-            .fetch_file(&request.source, request.declared_size, &partial, |step| {
+            .fetch_file(&request.source, request.declared_size, &places, |step| {
                 let Step::Progress {
                     transferred, total, ..
                 } = step
@@ -238,23 +243,23 @@ impl Media {
     }
 }
 
-/// Puts the partial file under its final name, decrypted if it has to be.
+/// Puts the fetched file under its final name, decrypted if it has to be.
 fn land(
     cache: &Arc<DiskCache>,
     name: &str,
     source: &MediaSource,
     path: &Path,
 ) -> Result<(), HubError> {
-    let partial = cache.partial_path_of(name);
+    let fetched = cache.fetched_path_of(name);
     let plain = match source {
-        MediaSource::Plain(_) => partial.clone(),
+        MediaSource::Plain(_) => fetched.clone(),
         MediaSource::Encrypted(file) => {
             let decrypted = cache.decrypted_path_of(name);
             let info = file.as_ref().clone().into();
-            let result = fetch::decrypt(&partial, &decrypted, info, |_| Ok(()));
+            let result = fetch::decrypt(&fetched, &decrypted, info, |_| Ok(()));
             if let Err(error) = result {
                 let _ = std::fs::remove_file(&decrypted);
-                let _ = std::fs::remove_file(&partial);
+                let _ = std::fs::remove_file(&fetched);
                 return Err(hub_error(error));
             }
             decrypted
@@ -267,14 +272,16 @@ fn land(
             format!("Could not store the media: {error}"),
         )
     })?;
-    let _ = std::fs::remove_file(&partial);
+    let _ = std::fs::remove_file(&fetched);
     cache.grew_by(size);
     Ok(())
 }
 
 fn hub_error(error: DownloadError) -> HubError {
     match error {
-        DownloadError::Stopped => HubError::new(ErrorCode::Unknown, "The download stopped"),
+        // A file too large is told apart before this, which leaves the end of
+        // the account.
+        DownloadError::Stopped => session_ended(),
         DownloadError::Failed(error) => error.into(),
     }
 }

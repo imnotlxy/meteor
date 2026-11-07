@@ -906,7 +906,13 @@ pub(crate) fn restored_net(dir: &Path) -> Net {
         panic!("no stored session");
     };
     let lock = Arc::new(FileRefreshLock::at(dir));
-    match Net::restore(stored, store, ProcessRole::MainApp, lock) {
+    match Net::restore(
+        stored,
+        store,
+        ProcessRole::MainApp,
+        lock,
+        meteor_net::AccountTasks::new(),
+    ) {
         Ok(net) => net,
         Err(error) => panic!("{error}"),
     }

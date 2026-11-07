@@ -95,6 +95,10 @@ impl DiskCache {
         self.folder.join(format!("{name}{PARTIAL_MARKER}"))
     }
 
+    pub(super) fn fetched_path_of(&self, name: &str) -> PathBuf {
+        self.folder.join(format!("{name}{PARTIAL_MARKER}.fetched"))
+    }
+
     pub(super) fn decrypted_path_of(&self, name: &str) -> PathBuf {
         self.folder.join(format!("{name}{PARTIAL_MARKER}.plain"))
     }

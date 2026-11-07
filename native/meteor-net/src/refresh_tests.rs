@@ -7,7 +7,9 @@
 //! The suspended main app holds a [`LapsedLock`]: that stands in for its lease
 //! lapsing. Everyone else holds the real lock.
 
-use super::{Acquiring, HeldRefreshLock, ProcessRole, RefreshLease, RefreshLock, SessionEvent};
+use super::{
+    Acquiring, ActiveSession, HeldRefreshLock, ProcessRole, RefreshLease, RefreshLock, SessionEvent,
+};
 use crate::{
     error::{NetError, RefreshError, RefreshRejection},
     file_lock::FileRefreshLock,
@@ -16,6 +18,7 @@ use crate::{
         FlightStart, SESSION_FILE, SESSION_LOCK_FILE, SessionMeta, SessionStore, SessionTokens,
         StoredAuthSession, StoredSession, UserSession,
     },
+    tasks::AccountTasks,
     testing::{HeldAnswers, Requests, Route, ScratchDir, scratch_dir, scripted_server},
     transport::Net,
 };
@@ -314,12 +317,21 @@ fn assert_only_the_race_replayed_a_refresh_token(server: &Mutex<AuthServer>) {
 }
 
 fn restored(dir: &Path, role: ProcessRole, lock: Option<Arc<dyn RefreshLock>>) -> Net {
+    restored_in(dir, role, lock, AccountTasks::new())
+}
+
+fn restored_in(
+    dir: &Path,
+    role: ProcessRole,
+    lock: Option<Arc<dyn RefreshLock>>,
+    tasks: AccountTasks,
+) -> Net {
     let store = SessionStore::at(dir);
     let Some(stored) = store.read() else {
         panic!("no stored session");
     };
     let lock = lock.unwrap_or_else(|| Arc::new(FileRefreshLock::at(dir)));
-    match Net::restore(stored, store, role, lock) {
+    match Net::restore(stored, store, role, lock, tasks) {
         Ok(net) => net,
         Err(error) => panic!("{error}"),
     }
@@ -886,6 +898,97 @@ async fn requests_rejected_together_share_one_refresh() {
 
     assert_eq!(refreshes_issued(&server), 1);
     assert_eq!(stored_tokens(&dir).0, Some(issued(1)));
+}
+
+#[tokio::test]
+async fn the_end_of_the_account_drops_a_refresh_and_the_next_run_repeats_it() {
+    let (server, dir) = expired_session("ended-refresh").await;
+    let tasks = AccountTasks::new();
+    let net = restored_in(&dir, ProcessRole::MainApp, None, tasks.clone());
+    let held = hold_refresh(&server, "R1");
+    let request = {
+        let net = net.clone();
+        tokio::spawn(async move { whoami(&net).await })
+    };
+    held.until_arrived().await;
+
+    tasks.end().await;
+
+    assert!(matches!(request.await, Ok(Err(NetError::NotSignedIn))));
+    held.until_hung_up().await;
+    held.release();
+    assert_eq!(stored_tokens(&dir).0, Some(tokens("A1", "R1")));
+
+    let next_run = main_app(&dir);
+    let answered = whoami(&next_run).await;
+    assert!(answered.is_ok(), "{answered:?}");
+    assert_eq!(rejected_tokens(&server), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn an_answer_for_an_account_gone_from_the_disk_brings_nothing_back() {
+    let (server, dir) = expired_session("deleted-refresh").await;
+    let net = main_app(&dir);
+    let held = hold_refresh(&server, "R1");
+    let request = {
+        let net = net.clone();
+        tokio::spawn(async move { whoami(&net).await })
+    };
+    held.until_arrived().await;
+
+    assert!(std::fs::remove_dir_all(&*dir).is_ok());
+    held.release();
+
+    assert!(matches!(request.await, Ok(Err(NetError::NotSignedIn))));
+    assert!(!dir.exists());
+}
+
+#[tokio::test]
+async fn the_end_of_the_account_waits_for_local_work_and_turns_away_the_rest() {
+    let (_server, dir) = expired_session("ended-local-work").await;
+    let store = SessionStore::at(&*dir);
+    let Some(stored) = store.read() else {
+        panic!("no stored session");
+    };
+    let tasks = AccountTasks::new();
+    let lock = Arc::new(FileRefreshLock::at(&dir));
+    let session = Arc::new(ActiveSession::new(
+        stored,
+        store,
+        ProcessRole::MainApp,
+        lock,
+        tasks.clone(),
+    ));
+    let (entered, work_entered) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let local_work = {
+        let session = session.clone();
+        tokio::spawn(async move {
+            session
+                .local(move || {
+                    let _ = entered.send(());
+                    let _ = released.recv();
+                    Ok(())
+                })
+                .await
+        })
+    };
+    let arrived = tokio::task::spawn_blocking(move || work_entered.recv().is_ok()).await;
+    assert!(arrived.is_ok_and(|arrived| arrived));
+
+    let mut end = Box::pin(tasks.end());
+    let ended_early = tokio::select! {
+        biased;
+        () = end.as_mut() => true,
+        () = std::future::ready(()) => false,
+    };
+    assert!(!ended_early);
+
+    assert!(release.send(()).is_ok());
+    end.await;
+    assert!(matches!(local_work.await, Ok(Ok(()))));
+    let refused = session.local(|| Ok(())).await;
+    assert!(matches!(refused, Err(NetError::NotSignedIn)));
 }
 
 #[tokio::test]

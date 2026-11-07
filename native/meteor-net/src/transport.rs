@@ -5,6 +5,7 @@ use crate::{
     refresh::{ActiveSession, ProcessRole, Recovery, RefreshLock, SessionEvent, Spending},
     retry::{Retry, RetryState, SendOptions},
     session::{SessionMeta, SessionStore, SessionTokens, StoredSession},
+    tasks::AccountTasks,
 };
 use http::Method;
 use reqwest::redirect;
@@ -123,10 +124,11 @@ impl Net {
         store: SessionStore,
         role: ProcessRole,
         lock: Arc<dyn RefreshLock>,
+        tasks: AccountTasks,
     ) -> Result<Self, NetError> {
         let homeserver =
             Url::parse(&stored.homeserver_url).map_err(|_| NetError::InvalidServerAddress)?;
-        let session = ActiveSession::new(stored, store, role, lock);
+        let session = ActiveSession::new(stored, store, role, lock, tasks);
         Self::build(homeserver, Some(Arc::new(session)))
     }
 

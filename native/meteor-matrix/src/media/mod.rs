@@ -192,20 +192,29 @@ impl Media {
             .await;
     }
 
-    /// Brings the media at `source` to `path`, as [`fetch::fetch`] does. What
-    /// is yet to reach the server comes from the outbox.
+    /// Brings the media at `source` to where `places` says, as
+    /// [`fetch::fetch`] does. What is yet to reach the server comes from the
+    /// outbox.
     async fn fetch_file(
         &self,
         source: &MediaSource,
         declared_size: Option<u64>,
-        path: &Path,
+        places: &fetch::FetchPlaces<'_>,
         report: impl FnMut(transfers::Step) -> Result<(), fetch::DownloadError>,
     ) -> Result<(), fetch::DownloadError> {
         let Some(local) = self.inner.outbox.local_file(fetch::uri_of(source)) else {
-            return fetch::fetch(&self.inner.net, source, declared_size, path, report).await;
+            let (net, tasks) = (&self.inner.net, &self.inner.tasks);
+            return fetch::fetch(net, tasks, source, declared_size, places, report).await;
         };
         let local = local.map_err(transfers::TransferError::from)?;
-        tokio::fs::copy(local, path).await.map_err(|error| {
+        let finished = places.finished.to_owned();
+        let copied = self
+            .inner
+            .tasks
+            .run_blocking(move || fetch::copy_whole(&local, &finished))
+            .await
+            .ok_or(fetch::DownloadError::Stopped)?;
+        copied.map_err(|error| {
             let message = format!("Could not read the attachment: {error}");
             transfers::TransferError::new(fetch::local_failure(&error), message)
         })?;

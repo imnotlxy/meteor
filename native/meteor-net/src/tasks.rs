@@ -84,7 +84,6 @@ impl AccountTasks {
 #[cfg(test)]
 mod tests {
     use super::AccountTasks;
-    use futures_util::FutureExt;
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -137,7 +136,12 @@ mod tests {
         let _ = caller.await;
 
         let mut end = Box::pin(tasks.end());
-        assert!(end.as_mut().now_or_never().is_none());
+        let ended_early = tokio::select! {
+            biased;
+            () = end.as_mut() => true,
+            () = std::future::ready(()) => false,
+        };
+        assert!(!ended_early);
 
         assert!(release.send(()).is_ok());
         end.await;

@@ -139,7 +139,13 @@ async fn run_workload(dir: &Path) -> TestResult {
         return Err("no stored session".into());
     };
     let lock = Arc::new(FileRefreshLock::at(dir));
-    let net = Net::restore(stored, store, ProcessRole::MainApp, lock)?;
+    let net = Net::restore(
+        stored,
+        store,
+        ProcessRole::MainApp,
+        lock,
+        meteor_net::AccountTasks::new(),
+    )?;
     net.send(whoami::v3::Request::new()).await?;
     for _ in 0..REFRESHES {
         net.refresh_access_token().await?;

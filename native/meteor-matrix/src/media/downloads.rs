@@ -10,7 +10,7 @@
 use super::{
     Media,
     disk_cache::create_private_folder,
-    fetch::{self, COPY_CHUNK_SIZE, DownloadError, local_failure},
+    fetch::{self, COPY_CHUNK_SIZE, DownloadError, FetchPlaces, local_failure},
     transfers::{Control, DownloadControl, Outcome, Step, TransferError, TransferMachine},
 };
 use meteor_dto::{TransferFailure, TransferPhase};
@@ -199,39 +199,44 @@ impl Media {
             partial,
             attempt: folder,
         } = self.download_paths(id, attempt);
-        let folder = Arc::new(AttemptFolder::create(&folder).map_err(|error| {
-            TransferError::new(
-                local_failure(&error),
-                format!("Could not prepare the download: {error}"),
-            )
-        })?);
-        self.fetch_file(&request.source, request.declared_size, &partial, |step| {
+        let folder = self
+            .run_blocking(move || {
+                AttemptFolder::create(&folder).map_err(|error| {
+                    TransferError::new(
+                        local_failure(&error),
+                        format!("Could not prepare the download: {error}"),
+                    )
+                    .into()
+                })
+            })
+            .await?;
+        let folder = Arc::new(folder);
+        let fetched = folder.path.join("fetched");
+        let places = FetchPlaces {
+            partial: &partial,
+            finished: &fetched,
+        };
+        self.fetch_file(&request.source, request.declared_size, &places, |step| {
             self.report(id, attempt, step)
         })
         .await?;
 
         let plain = match &request.source {
-            MediaSource::Plain(_) => partial.clone(),
+            MediaSource::Plain(_) => fetched,
             MediaSource::Encrypted(file) => {
                 let decrypted = folder.path.join("decrypted");
                 let info = file.as_ref().clone().into();
-                let (media, id, input, output, folder) = (
+                let (media, id, output, folder) = (
                     self.clone(),
                     id.to_owned(),
-                    partial.clone(),
                     decrypted.clone(),
                     folder.clone(),
                 );
                 let decrypted_file = self.run_blocking(move || {
                     let _folder = folder;
-                    let decrypted = fetch::decrypt(&input, &output, info, |step| {
+                    fetch::decrypt(&fetched, &output, info, |step| {
                         media.report(&id, attempt, step)
-                    });
-                    if matches!(&decrypted, Err(DownloadError::Failed(error)) if error.failure == TransferFailure::Decryption)
-                    {
-                        let _ = std::fs::remove_file(&input);
-                    }
-                    decrypted
+                    })
                 });
                 decrypted_file.await?;
                 decrypted

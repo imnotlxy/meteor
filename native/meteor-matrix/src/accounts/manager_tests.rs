@@ -1,10 +1,12 @@
 //! The moves between accounts, against a scripted [`AccountRuntime`].
 
 use super::{AccountManager, AccountRuntime, SyncPolicy};
+use crate::accounts::account::CREATING_THE_CHAT_BACKGROUNDS;
 use crate::accounts::{
     Account, AccountEvent, AppEvent, EventSink,
     layout::{self, AccountCard, AccountDir, AccountLockError},
 };
+use crate::crypto::pause;
 use crate::testing::{OtherProcess, scratch_dir};
 use futures_util::{FutureExt, future::BoxFuture};
 use meteor_dto::{AccountId, ErrorCode, HubError, SyncState, SyncStatusData};
@@ -1214,15 +1216,35 @@ async fn each_account_gets_its_own_chat_backgrounds_while_it_runs() {
     fixture.manager.configure(app.to_path_buf()).await;
     let running = account_of(&fixture.manager, "a");
 
-    let directory = running.chat_background_dir();
+    let directory = running.chat_background_dir().await;
     assert_eq!(directory.ok().as_deref(), a.chat_backgrounds().to_str());
     assert!(a.chat_backgrounds().is_dir());
 
     fixture.manager.shutdown().await;
     assert_eq!(
-        code(running.chat_background_dir()),
+        code(running.chat_background_dir().await),
         Some(ErrorCode::SessionEnded)
     );
+}
+
+#[tokio::test]
+async fn the_end_of_an_account_has_to_wait_for_its_chat_backgrounds_being_created() {
+    let app = scratch_dir("backgrounds-admitted");
+    signed_in(&app, "a", 1);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    fixture.manager.configure(app.to_path_buf()).await;
+    let running = account_of(&fixture.manager, "a");
+    let tasks = running.tasks().clone();
+    let others = tasks.running_tasks();
+
+    let creating = pause::arm(CREATING_THE_CHAT_BACKGROUNDS);
+    let created = tokio::spawn(async move { running.chat_background_dir().await });
+    creating.until_arrived().await;
+
+    assert_eq!(tasks.running_tasks(), others + 1);
+    creating.release();
+    assert!(matches!(created.await, Ok(Ok(_))));
+    fixture.manager.shutdown().await;
 }
 
 #[tokio::test]

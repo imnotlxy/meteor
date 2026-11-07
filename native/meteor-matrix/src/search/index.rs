@@ -223,9 +223,14 @@ fn schema() -> (Schema, Fields) {
 
 impl MessageIndex {
     /// Opens the index at `path`, creating it when there is none. Fails on
-    /// files that do not read as an index.
+    /// files that do not read as an index, and when the folder that holds the
+    /// index is gone, as that means the account is.
     pub(super) fn open(path: &Path) -> tantivy::Result<Self> {
-        std::fs::create_dir_all(path)?;
+        match std::fs::create_dir(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
         let directory = MmapDirectory::open(path)?;
         let (schema, fields) = schema();
         let index = Index::open_or_create(directory.clone(), schema)?;
@@ -474,6 +479,10 @@ impl MessageIndex {
 
     pub(super) fn write_progress(&self, progress: &IndexProgress) -> std::io::Result<()> {
         let contents = serde_json::to_vec(progress).map_err(std::io::Error::other)?;
+        let writer = self.writer.lock();
+        if writer.is_none() {
+            return Ok(());
+        }
         self.directory
             .atomic_write(Path::new(PROGRESS_FILE), &contents)
     }

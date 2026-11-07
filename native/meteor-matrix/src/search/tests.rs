@@ -5,6 +5,7 @@
 mod backfill;
 mod criteria;
 mod indexing;
+mod lifecycle;
 mod progress_fixture;
 
 use super::indexer::AccountSearchIndex;

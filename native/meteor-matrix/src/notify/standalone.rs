@@ -40,7 +40,7 @@ use crate::runtime::probe_backoff;
 use crate::send::draft_wording;
 use crate::timelines::decrypt_event;
 use meteor_dto::{PushNotificationData, PushNotificationStatus};
-use meteor_net::{Net, NetError, ProcessRole, SendOptions, StoredSession};
+use meteor_net::{AccountTasks, Net, NetError, ProcessRole, SendOptions, StoredSession};
 use meteor_store::{Store, StoredEvent, remove_database};
 use meteor_sync::{Connection, Generation, Recovery, RequestInput, SyncFailure};
 use ruma::{
@@ -141,6 +141,7 @@ pub(super) async fn resolve(
         dir.session_store(),
         ProcessRole::Background,
         refresh_lock,
+        AccountTasks::new(),
     );
     drop(turn);
     let net = match net {

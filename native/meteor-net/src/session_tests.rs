@@ -257,6 +257,26 @@ fn a_session_file_that_can_never_be_parsed_has_no_other_tokens() {
 }
 
 #[test]
+fn only_a_login_makes_the_directory_of_an_account() {
+    let dir = scratch_dir("session-no-directory");
+    let gone = dir.join("account");
+    let store = SessionStore::at(&gone);
+
+    let locked = store.lock().map(|_| ());
+    let flight = store.flight_lock_file().map(|_| ());
+
+    assert_eq!(
+        locked.err().map(|e| e.kind()),
+        Some(io::ErrorKind::NotFound)
+    );
+    assert_eq!(
+        flight.err().map(|e| e.kind()),
+        Some(io::ErrorKind::NotFound)
+    );
+    assert!(!gone.exists());
+}
+
+#[test]
 fn a_missing_session_is_nothing_stored() {
     let dir = scratch_dir("missing-session");
 

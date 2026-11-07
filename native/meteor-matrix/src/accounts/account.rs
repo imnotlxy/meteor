@@ -1,10 +1,9 @@
 //! One signed-in account while it is open.
 
 use super::{
-    GlobalSettings,
+    AccountTasks, GlobalSettings,
     events::{AccountEvent, AppEvent, EventSink, MediaFileProgress},
     layout::{self, AccountCard, AccountDir, AccountLockError},
-    tasks::AccountTasks,
 };
 use crate::runtime::{Session, encoded_room_list};
 use crate::search::BackfillTurns;
@@ -19,6 +18,9 @@ use std::{
     sync::{Arc, Mutex, PoisonError, RwLock},
 };
 use tokio_util::task::TaskTracker;
+
+#[cfg(test)]
+pub(crate) const CREATING_THE_CHAT_BACKGROUNDS: &str = "accounts.chat_backgrounds";
 
 /// An open account: everything that belongs to it lives here and ends with it.
 ///
@@ -344,11 +346,29 @@ impl Account {
     /// Where Dart keeps the account's chat backgrounds, so that they leave
     /// with the account. Created here, while the account runs, as Dart must
     /// not create it, see `removal::remove_chat_backgrounds`.
-    pub fn chat_background_dir(&self) -> Result<String, HubError> {
+    pub async fn chat_background_dir(&self) -> Result<String, HubError> {
         self.ensure_running()?;
         let directory = self.dir.chat_backgrounds();
-        std::fs::create_dir_all(&directory)
-            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+        let creating = directory.clone();
+        let created = self
+            .tasks
+            .run_blocking(move || {
+                #[cfg(test)]
+                tokio::runtime::Handle::current()
+                    .block_on(crate::crypto::pause::at(CREATING_THE_CHAT_BACKGROUNDS));
+                match std::fs::create_dir(creating) {
+                    Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => Err(error),
+                    _ => Ok(()),
+                }
+            })
+            .await
+            .ok_or_else(|| {
+                HubError::new(
+                    ErrorCode::SessionEnded,
+                    "The account the command was issued for has ended",
+                )
+            })?;
+        created.map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
         Ok(directory.to_string_lossy().into_owned())
     }
 

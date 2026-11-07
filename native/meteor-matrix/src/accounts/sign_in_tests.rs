@@ -1,11 +1,17 @@
 use crate::accounts::Account;
+use crate::accounts::account::CREATING_THE_CHAT_BACKGROUNDS;
 use crate::accounts::{AccountRuntime, PasswordLogin, SyncPolicy, layout};
+use crate::crypto::pause;
 use crate::crypto::test_server::{ALICE, TestServer, lease_as_another_process};
 use crate::runtime::MatrixRuntime;
 use crate::runtime::testing::{App, SessionEnder};
+use crate::search::OPENING_THE_INDEX;
 use futures_util::future::BoxFuture;
 use meteor_dto::{ErrorCode, HubError, HubResult};
-use meteor_net::{AuthFlow, LoggedIn, testing::Route};
+use meteor_net::{
+    AuthFlow, LoggedIn, NetError, SessionTokens,
+    testing::{HeldAnswers, Route},
+};
 use serde_json::json;
 use std::{path::Path, pin::Pin, sync::Arc};
 
@@ -173,6 +179,104 @@ async fn a_logout_tells_the_server_and_removes_the_account() {
     assert_eq!(accounts_on_disk(&app), 0);
     assert_eq!(app.heard.named("logged_out").len(), 1);
     assert!(app.manager.foreground().is_none());
+}
+
+#[tokio::test]
+async fn a_logout_leaves_nothing_of_the_account_on_disk() {
+    let app = App::start("logout-disk").await;
+    let account = app.login("alice").await;
+    let folder = account.dir().path().to_owned();
+    assert!(folder.exists());
+
+    app.manager.logout(&app.issued()).await;
+
+    assert!(!folder.exists());
+}
+
+#[tokio::test]
+async fn a_logout_during_the_opening_of_the_search_index_leaves_nothing_on_disk() {
+    let app = App::start("logout-opening").await;
+    let opening = pause::arm(OPENING_THE_INDEX);
+    let account = app.login("alice").await;
+    let folder = account.dir().path().to_owned();
+    opening.until_arrived().await;
+
+    let issued = app.issued();
+    let logout = app.manager.logout(&issued);
+    let release = async {
+        account.tasks().token().cancelled().await;
+        opening.release();
+    };
+    tokio::join!(logout, release);
+
+    assert!(!folder.exists());
+}
+
+#[tokio::test]
+async fn a_refresh_answered_after_a_logout_leaves_nothing_on_disk() {
+    let app = App::start("logout-refresh").await;
+    let account = app.login("alice").await;
+    let store = account.dir().session_store();
+    drop(account);
+    let (server, dir) = app.stop().await;
+    let Some(mut stored) = store.read() else {
+        panic!("the session was not stored");
+    };
+    let access_token = stored.session.tokens().access_token.clone();
+    stored.session.set_tokens(SessionTokens {
+        access_token: access_token.clone(),
+        refresh_token: Some("first-refresh-token".to_owned()),
+    });
+    assert!(store.write(&stored).is_ok());
+
+    let held = HeldAnswers::default();
+    let refreshed =
+        json!({ "access_token": access_token, "refresh_token": "second-refresh-token" });
+    server
+        .state()
+        .failures
+        .push(("/refresh", Route::ok(refreshed).held_by(&held)));
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+    let app = App::on(server, dir, runtime, ender).await;
+    let account = app.foreground();
+    let folder = account.dir().path().to_owned();
+    let Some(session) = account.session() else {
+        panic!("the account has no session");
+    };
+    let net = session.net.clone();
+    let refreshing = tokio::spawn(async move { net.refresh_access_token().await });
+    held.until_arrived().await;
+
+    app.manager.logout(&app.issued()).await;
+    held.release();
+
+    assert!(matches!(refreshing.await, Ok(Err(NetError::NotSignedIn))));
+    assert!(!folder.exists());
+}
+
+#[tokio::test]
+async fn a_logout_waits_for_the_chat_backgrounds_being_created() {
+    let app = App::start("logout-backgrounds").await;
+    let account = app.login("alice").await;
+    let folder = account.dir().path().to_owned();
+    let creating = pause::arm(CREATING_THE_CHAT_BACKGROUNDS);
+    let created = {
+        let account = account.clone();
+        tokio::spawn(async move { account.chat_background_dir().await })
+    };
+    creating.until_arrived().await;
+
+    let issued = app.issued();
+    let logout = app.manager.logout(&issued);
+    let release = async {
+        account.tasks().token().cancelled().await;
+        creating.release();
+    };
+    tokio::join!(logout, release);
+
+    assert!(matches!(created.await, Ok(Ok(_))));
+    assert!(!folder.exists());
 }
 
 #[tokio::test]

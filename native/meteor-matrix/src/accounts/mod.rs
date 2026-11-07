@@ -16,14 +16,13 @@ mod removal;
 mod settings;
 mod sign_in;
 mod standalone;
-mod tasks;
 
 pub use account::{Account, AccountOpenError};
 pub use events::{
     AccountEvent, AppEvent, EventSink, TimelineChanged, TimelineHistoryGap, TimelineKey,
 };
 pub use manager::{AccountManager, AccountRuntime, Issued, SyncPolicy};
+pub use meteor_net::AccountTasks;
 pub use settings::GlobalSettings;
 pub use sign_in::PasswordLogin;
 pub(crate) use standalone::ActionAccount;
-pub use tasks::AccountTasks;

@@ -17,6 +17,7 @@ pub mod legacy_password_refresh;
 pub mod refresh;
 mod retry;
 mod session;
+mod tasks;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 mod transport;
@@ -36,7 +37,9 @@ pub use file_lock::FileRefreshLock;
 pub use refresh::{HeldRefreshLock, ProcessRole, RefreshLease, RefreshLock, SessionEvent};
 pub use retry::{Retry, RetryState, SendOptions};
 pub use session::{
-    FlightEnd, FlightStart, RefreshFlight, SESSION_FILE, SESSION_LOCK_FILE, SessionMeta,
-    SessionStore, SessionTokens, StoredAuthSession, StoredSession, TokenAdoption, UserSession,
+    FlightEnd, FlightStart, REFRESH_FLIGHT_LOCK_FILE, REFRESH_LOCK_FILE, RefreshFlight,
+    SESSION_FILE, SESSION_LOCK_FILE, SessionMeta, SessionStore, SessionTokens, StoredAuthSession,
+    StoredSession, TokenAdoption, UserSession,
 };
+pub use tasks::AccountTasks;
 pub use transport::{AuthInput, Net, PathInput, SLIDING_SYNC_UNSUPPORTED};

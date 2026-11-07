@@ -86,7 +86,7 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             CommandOutput::json(&call.manager.list_accounts().await)
         })),
         "chat_background_dir" => Ok(Box::pin(async move {
-            CommandOutput::json(&call.account()?.chat_background_dir()?)
+            CommandOutput::json(&call.account()?.chat_background_dir().await?)
         })),
         "switch_account" => Ok(Box::pin(async move {
             let a: AccountArgs = parse(call.args)?;

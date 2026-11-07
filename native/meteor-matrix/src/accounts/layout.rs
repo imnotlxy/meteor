@@ -51,7 +51,9 @@
 
 use meteor_dto::AccountUnreadData;
 use meteor_net::SessionStore;
-pub use meteor_net::{SESSION_FILE, SESSION_LOCK_FILE};
+pub use meteor_net::{
+    REFRESH_FLIGHT_LOCK_FILE, REFRESH_LOCK_FILE, SESSION_FILE, SESSION_LOCK_FILE,
+};
 use std::{
     fs::{File, TryLockError},
     io,
@@ -585,6 +587,8 @@ pub fn remove_if_empty(dir: &AccountDir) {
         dir.path().join(ACCOUNT_CARD_LOCK_FILE),
         dir.avatar_file(),
         dir.session_lock_file(),
+        dir.path().join(REFRESH_FLIGHT_LOCK_FILE),
+        dir.path().join(REFRESH_LOCK_FILE),
         dir.path().join(ACCOUNT_LOCK_FILE),
         dir.discard_marker(),
     ]);

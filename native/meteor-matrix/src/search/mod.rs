@@ -26,10 +26,11 @@ pub(crate) use source::{
 pub use turns::BackfillTurns;
 pub(crate) use turns::{BackfillSeat, ForegroundWork};
 
-use crate::accounts::{Account, AccountEvent, events::SearchIndexCoverage};
+use crate::accounts::{Account, AccountEvent, AccountTasks, events::SearchIndexCoverage};
 use crate::crypto::Security;
 use crate::runtime::{Session, SyncControl};
 use crate::timelines::{ServerSearchRequest, ServerSearchVerdict, Timelines, WindowSearch};
+use index::MessageIndex;
 use indexer::AccountSearchIndex;
 use meteor_dto::{
     ChatMessageData, HubError, HubResult, MessageSearchFilterData, MessageSearchPage,
@@ -66,6 +67,14 @@ pub struct MessageSearchRequest {
 
 type RoomSearches = HashMap<OwnedRoomId, (u64, CancellationToken)>;
 
+#[cfg(test)]
+pub(crate) const OPENING_THE_INDEX: &str = "search.index.open";
+
+/// The index once it is open, for closing it. Whoever waits for the opening
+/// may be dropped with the account's tasks, and the opening goes on without
+/// them, so this is set by the opening itself.
+type OpenedIndex = Arc<parking_lot::Mutex<Option<Arc<MessageIndex>>>>;
+
 /// See the module's introduction.
 pub struct Search {
     timelines: Timelines,
@@ -76,6 +85,8 @@ pub struct Search {
     /// Opened by the first of the indexer and a search to need it, and `None`
     /// if that failed, when searches do without it.
     index: OnceCell<Option<Arc<AccountSearchIndex>>>,
+    opened_index: OpenedIndex,
+    tasks: AccountTasks,
     /// One search per room: the search page only shows its latest request, so
     /// a new one supersedes whatever is still going on.
     searches: Mutex<RoomSearches>,
@@ -115,6 +126,8 @@ impl Search {
             index_path: account.dir().search_index(),
             backfill_seat: account.backfill_turns().seat(account.id().clone()),
             index: OnceCell::new(),
+            opened_index: OpenedIndex::default(),
+            tasks: account.tasks().clone(),
             searches: Mutex::default(),
             next_search_id: AtomicU64::new(0),
         }
@@ -153,21 +166,23 @@ impl Search {
     }
 
     async fn open_index(&self) -> Option<Arc<AccountSearchIndex>> {
-        let path = self.index_path.clone();
         let source: Arc<dyn IndexSource> = Arc::new(self.timelines.clone());
-        let inbox = self.inbox.clone();
-        let opened =
-            tokio::task::spawn_blocking(move || AccountSearchIndex::open(&path, source, inbox))
-                .await;
+        let opened = open_for_account(
+            &self.tasks,
+            self.index_path.clone(),
+            source,
+            self.inbox.clone(),
+            self.opened_index.clone(),
+        )
+        .await;
         match opened {
-            Ok(Ok(index)) => Some(Arc::new(index)),
-            Ok(Err(error)) => {
+            Some(Ok(index)) => Some(index),
+            Some(Err(error)) => {
                 eprintln!("meteor: opening the search index failed: {error}");
                 self.inbox.close();
                 None
             }
-            Err(error) => {
-                eprintln!("meteor: opening the search index failed: {error}");
+            None => {
                 self.inbox.close();
                 None
             }
@@ -353,13 +368,37 @@ impl Search {
         for (_, cancel) in self.locked_searches().values() {
             cancel.cancel();
         }
-        let Some(Some(account_index)) = self.index.get().cloned() else {
-            return;
-        };
-        let index = account_index.index.clone();
-        if let Err(error) = tokio::task::spawn_blocking(move || index.close()).await {
-            eprintln!("meteor: closing the search index failed: {error}");
-        }
+        close_opened(&self.opened_index).await;
+    }
+}
+
+/// Opens the index unless the account has ended, which gives `None`. The end
+/// of the account waits for an opening under way, so that its folder can go
+/// and the index can be opened again from then on.
+async fn open_for_account(
+    tasks: &AccountTasks,
+    path: PathBuf,
+    source: Arc<dyn IndexSource>,
+    inbox: Arc<IndexInbox>,
+    opened: OpenedIndex,
+) -> Option<Result<Arc<AccountSearchIndex>, tantivy::TantivyError>> {
+    tasks
+        .run_blocking(move || {
+            #[cfg(test)]
+            tokio::runtime::Handle::current().block_on(crate::crypto::pause::at(OPENING_THE_INDEX));
+            let index = Arc::new(AccountSearchIndex::open(&path, source, inbox)?);
+            *opened.lock() = Some(index.index.clone());
+            Ok(index)
+        })
+        .await
+}
+
+async fn close_opened(opened: &OpenedIndex) {
+    let Some(index) = opened.lock().take() else {
+        return;
+    };
+    if let Err(error) = tokio::task::spawn_blocking(move || index.close()).await {
+        eprintln!("meteor: closing the search index failed: {error}");
     }
 }
 
