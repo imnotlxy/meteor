@@ -2,9 +2,11 @@
 
 use crate::{
     error::{EndpointFailure, NetError, RefreshError, Throttled, TransportError, response_failure},
-    refresh::{ActiveSession, ProcessRole, Recovery, RefreshLock, SessionEvent, Spending},
+    refresh::{
+        ActiveSession, Admission, ProcessRole, Recovery, RefreshLock, SessionEvent, Spending,
+    },
     retry::{Retry, RetryState, SendOptions},
-    session::{SessionMeta, SessionStore, SessionTokens, StoredSession},
+    session::{SessionMeta, SessionStore, SessionTokens, StoredAuthSession, StoredSession},
     tasks::AccountTasks,
 };
 use http::Method;
@@ -185,11 +187,40 @@ impl Net {
         }
     }
 
+    /// From here on the session takes no requests but [`Self::send_last`], and
+    /// nothing but that starts a refresh: all that goes on is ending it.
+    /// Requests fail with [`NetError::NotSignedIn`], at their next attempt if
+    /// they were under way.
+    pub fn close_to_requests(&self) {
+        if let Some(session) = &self.inner.session {
+            session.close_to_requests();
+        }
+    }
+
+    /// Runs `work` on the tokens the session ends up with, for what has to
+    /// name them to the server. A session still taking requests can move on
+    /// from them meanwhile, see [`Self::close_to_requests`]; other processes
+    /// can't. `work` sends no [`Self::send_last`]: it would wait for itself
+    /// if its token turned out expired.
+    pub async fn with_last_session<T, Work>(
+        &self,
+        work: impl FnOnce(StoredAuthSession) -> Work,
+    ) -> Result<T, NetError>
+    where
+        Work: Future<Output = T>,
+    {
+        let session = self.inner.session.as_ref().ok_or(NetError::NotSignedIn)?;
+        session.clone().with_last_session(self.clone(), work).await
+    }
+
     /// For a request sent past [`Self::send`]: the server rejected
     /// `sent_access_token`, so try to get another one. `Ok` means that the
     /// request can go out again with [`Self::access_token`].
     pub async fn recover_rejected_token(&self, sent_access_token: &str) -> Result<(), NetError> {
         let session = self.inner.session.as_ref().ok_or(NetError::NotSignedIn)?;
+        if !session.admits(Admission::Ordinary) {
+            return Err(NetError::NotSignedIn);
+        }
         let recovery = session
             .clone()
             .recover(
@@ -240,7 +271,38 @@ impl Net {
         R::PathBuilder: PathInput,
         R::EndpointError: EndpointFailure,
     {
-        self.with_recovery(options.retry, |access_token| {
+        self.send_admitted(Admission::Ordinary, request, options)
+            .await
+    }
+
+    /// [`Self::send_with`], also for a session closed to requests.
+    pub async fn send_last<R>(
+        &self,
+        request: R,
+        options: SendOptions,
+    ) -> Result<R::IncomingResponse, NetError>
+    where
+        R: OutgoingRequest,
+        R::Authentication: AuthInput,
+        R::PathBuilder: PathInput,
+        R::EndpointError: EndpointFailure,
+    {
+        self.send_admitted(Admission::Last, request, options).await
+    }
+
+    async fn send_admitted<R>(
+        &self,
+        admission: Admission,
+        request: R,
+        options: SendOptions,
+    ) -> Result<R::IncomingResponse, NetError>
+    where
+        R: OutgoingRequest,
+        R::Authentication: AuthInput,
+        R::PathBuilder: PathInput,
+        R::EndpointError: EndpointFailure,
+    {
+        self.with_recovery(options.retry, admission, |access_token| {
             let request = request.clone();
             async move {
                 self.send_once(request, options, access_token.as_deref())
@@ -261,7 +323,8 @@ impl Net {
         build: impl Fn(&reqwest::Client, Option<&str>) -> reqwest::RequestBuilder,
     ) -> Result<reqwest::Response, NetError> {
         let build = &build;
-        self.with_recovery(retry, |access_token| async move {
+        let admission = Admission::Ordinary;
+        self.with_recovery(retry, admission, |access_token| async move {
             let request = build(self.http(), access_token.as_deref());
             let response = request
                 .send()
@@ -280,6 +343,7 @@ impl Net {
     async fn with_recovery<T, F, Attempt>(
         &self,
         retry: Retry,
+        admission: Admission,
         mut attempt: Attempt,
     ) -> Result<T, NetError>
     where
@@ -290,6 +354,9 @@ impl Net {
         let mut refreshed_to = None;
         loop {
             if let Some(session) = &self.inner.session {
+                if !session.admits(admission) {
+                    return Err(NetError::NotSignedIn);
+                }
                 session.clone().store_unstored_tokens(self.clone()).await?;
             }
             let access_token = self.access_token();
@@ -302,7 +369,7 @@ impl Net {
                 &self.inner.session,
                 access_token,
             ) {
-                (true, Some(session), Some(sent)) => {
+                (true, Some(session), Some(sent)) if session.admits(admission) => {
                     let spending = if refreshed_to.as_ref() == Some(&sent) {
                         Spending::OnlyStoredTokens
                     } else {

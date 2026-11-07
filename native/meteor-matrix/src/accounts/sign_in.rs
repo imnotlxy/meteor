@@ -10,9 +10,10 @@ use super::{
     manager::other_accounts,
     removal,
 };
+use crate::runtime::Session;
 use meteor_dto::{AccountId, ErrorCode, HubError, HubResult};
 use meteor_faults::crash_point;
-use meteor_net::{AuthFlow, LoggedIn, Net, NetError, StoredAuthSession};
+use meteor_net::{AuthFlow, LoggedIn, Net, NetError, SendOptions, StoredAuthSession};
 use ruma::api::client::{
     session::logout,
     uiaa::{AuthData, MatrixUserIdentifier, Password, UserIdentifier},
@@ -182,16 +183,12 @@ impl AccountManager {
             self.emit_app(AppEvent::LoggedOut(()));
             return;
         };
-        let net = account.session().map(|session| session.net.clone());
-        let stored = account.dir().session_store().read();
         let account = account.clone();
         let was_in_front = self.is_in_front(&account);
-        self.end(&account).await;
-        if let (Some(net), Some(stored)) = (net, stored)
-            && let Err(reason) = revoke_remote_session(&net, stored.session).await
-        {
-            eprintln!("meteor: remote logout failed, signing out locally only: {reason}");
+        if let Some(session) = account.session() {
+            leave_the_server(&account, &session).await;
         }
+        self.end(&account).await;
         self.forget_ended_account(account.dir(), was_in_front).await;
     }
 
@@ -398,30 +395,53 @@ async fn retire_replaced_account(replaced: AccountDir, successor: AccountDir) {
     }
 }
 
-async fn revoke_remote_session(net: &Net, session: StoredAuthSession) -> Result<(), String> {
+/// Before the account ends, as an access token that expired takes a refresh,
+/// and that takes a live session. Everything else stops first: the server hears
+/// nothing more from this device once it is told that the device is leaving.
+/// Being signed out here is what matters, so a failure stays a log line.
+async fn leave_the_server(account: &Account, session: &Session) {
+    account.stop_work().await;
+    let Some(stored) = account.dir().session_store().read() else {
+        return;
+    };
+    if let Err(reason) = revoke_remote_session(&session.net, &stored.session).await {
+        eprintln!("meteor: remote logout failed, signing out locally only: {reason}");
+    }
+}
+
+async fn revoke_remote_session(net: &Net, session: &StoredAuthSession) -> Result<(), String> {
     let revoking = async {
-        match &session {
+        match session {
+            // `/logout` ends the device whichever of its tokens it comes with,
+            // so a refresh going on at the same time does it no harm.
             StoredAuthSession::Matrix(_) => net
-                .send(logout::v3::Request::new())
+                .send_last(logout::v3::Request::new(), SendOptions::until_cancelled())
                 .await
                 .map(|_| ())
                 .map_err(|error: NetError| error.to_string()),
-            StoredAuthSession::OAuth { .. } => {
-                let login = LoggedIn {
-                    homeserver_url: net.homeserver().to_string(),
-                    session: session.clone(),
-                };
-                let flow = AuthFlow::at(&login.homeserver_url).map_err(|error| error.message)?;
-                flow.sign_out(&login)
-                    .await
-                    .map_err(|error| error.to_string())
-            }
+            // Revoking names a token, and one that was refreshed away is gone
+            // already, leaving the session of its successor alive.
+            StoredAuthSession::OAuth { .. } => net
+                .with_last_session(async |session| revoke_oauth_session(net, session).await)
+                .await
+                .map_err(|error| error.to_string())?,
         }
     };
     match tokio::time::timeout(REMOTE_LOGOUT_TIMEOUT, revoking).await {
         Ok(revoked) => revoked,
         Err(_) => Err(format!("no answer within {REMOTE_LOGOUT_TIMEOUT:?}")),
     }
+}
+
+async fn revoke_oauth_session(net: &Net, session: StoredAuthSession) -> Result<(), String> {
+    let login = LoggedIn {
+        homeserver_url: net.homeserver().to_string(),
+        session,
+    };
+    let flow = AuthFlow::at(&login.homeserver_url).map_err(|error| error.message)?;
+    flow.sign_out(&login)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

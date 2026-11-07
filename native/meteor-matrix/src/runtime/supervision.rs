@@ -113,6 +113,18 @@ impl SyncControl {
         let _ = connected.wait_for(|connected| !*connected).await;
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_connected(&self) -> bool {
+        *self.connected.borrow()
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn until_connected(&self) {
+        let mut connected = self.connected.subscribe();
+        // The sender is `self`.
+        let _ = connected.wait_for(|connected| *connected).await;
+    }
+
     /// Returns once this device's keys had their chance to reach the server,
     /// which needs no sync: others can find the device from then on.
     pub async fn encryption_set_up_tried(&self) {

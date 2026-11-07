@@ -88,6 +88,17 @@ class Actor {
     );
   }
 
+  /// The devices the server knows of, which this actor sees like any other
+  /// signed-in device.
+  Future<Set<String>> deviceIds() async {
+    final answer = await _request('GET', '$_clientApi/devices');
+    final devices = answer['devices'] as List<Object?>;
+    return {
+      for (final device in devices.cast<Map<String, Object?>>())
+        device['device_id'] as String,
+    };
+  }
+
   /// A token that signs in as this actor once, as an SSO login hands out.
   Future<String> mintLoginToken() async {
     const path = '/_matrix/client/v1/login/get_token';

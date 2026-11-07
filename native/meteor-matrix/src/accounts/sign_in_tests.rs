@@ -2,16 +2,20 @@ use crate::accounts::Account;
 use crate::accounts::account::CREATING_THE_CHAT_BACKGROUNDS;
 use crate::accounts::{AccountRuntime, PasswordLogin, SyncPolicy, layout};
 use crate::crypto::pause;
-use crate::crypto::test_server::{ALICE, TestServer, lease_as_another_process};
+use crate::crypto::test_server::{
+    ALICE, TestServer, lease_as_another_process, refresh_lease_as_another_process,
+};
 use crate::runtime::MatrixRuntime;
 use crate::runtime::testing::{App, SessionEnder};
 use crate::search::OPENING_THE_INDEX;
+use crate::send::{OutgoingText, RoomMessages, SendTarget};
 use futures_util::future::BoxFuture;
 use meteor_dto::{ErrorCode, HubError, HubResult};
 use meteor_net::{
-    AuthFlow, LoggedIn, NetError, SessionTokens,
+    AuthFlow, LoggedIn, NetError, SessionTokens, StoredAuthSession, StoredSession,
     testing::{HeldAnswers, Route},
 };
+use ruma::{OwnedRoomId, api::client::account::whoami};
 use serde_json::json;
 use std::{path::Path, pin::Pin, sync::Arc};
 
@@ -214,31 +218,14 @@ async fn a_logout_during_the_opening_of_the_search_index_leaves_nothing_on_disk(
 
 #[tokio::test]
 async fn a_refresh_answered_after_a_logout_leaves_nothing_on_disk() {
-    let app = App::start("logout-refresh").await;
-    let account = app.login("alice").await;
-    let store = account.dir().session_store();
-    drop(account);
-    let (server, dir) = app.stop().await;
-    let Some(mut stored) = store.read() else {
-        panic!("the session was not stored");
-    };
-    let access_token = stored.session.tokens().access_token.clone();
-    stored.session.set_tokens(SessionTokens {
-        access_token: access_token.clone(),
-        refresh_token: Some("first-refresh-token".to_owned()),
-    });
-    assert!(store.write(&stored).is_ok());
-
+    let (app, access_token) = app_with_a_refresh_token("logout-refresh").await;
     let held = HeldAnswers::default();
     let refreshed =
         json!({ "access_token": access_token, "refresh_token": "second-refresh-token" });
-    server
+    app.server
         .state()
         .failures
         .push(("/refresh", Route::ok(refreshed).held_by(&held)));
-    let ender = SessionEnder::default();
-    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
-    let app = App::on(server, dir, runtime, ender).await;
     let account = app.foreground();
     let folder = account.dir().path().to_owned();
     let Some(session) = account.session() else {
@@ -289,6 +276,283 @@ async fn a_logout_the_server_never_hears_of_still_signs_out_here() {
 
     assert_eq!(accounts_on_disk(&app), 0);
     assert_eq!(app.heard.named("logged_out").len(), 1);
+}
+
+/// An account back from a restart that holds a refresh token, as password
+/// logins here come without one. Gives the app and its access token.
+async fn app_with_a_refresh_token(name: &str) -> (App, String) {
+    app_with_tokens(name, |_| {}).await
+}
+
+async fn app_with_tokens(name: &str, change: impl FnOnce(&mut StoredSession)) -> (App, String) {
+    let app = App::start(name).await;
+    let account = app.login("alice").await;
+    let store = account.dir().session_store();
+    drop(account);
+    let (server, dir) = app.stop().await;
+    let Some(mut stored) = store.read() else {
+        panic!("the session was not stored");
+    };
+    let access_token = stored.session.tokens().access_token.clone();
+    stored.session.set_tokens(SessionTokens {
+        access_token: access_token.clone(),
+        refresh_token: Some("first-refresh-token".to_owned()),
+    });
+    change(&mut stored);
+    assert!(store.write(&stored).is_ok());
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+    (App::on(server, dir, runtime, ender).await, access_token)
+}
+
+const ROOM: &str = "!room:localhost";
+
+fn must_room_id() -> OwnedRoomId {
+    match OwnedRoomId::try_from(ROOM) {
+        Ok(room) => room,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+fn text(body: &str) -> OutgoingText {
+    OutgoingText {
+        body: body.to_owned(),
+        formatted_body: None,
+        mentions: Vec::new(),
+        is_emote: false,
+    }
+}
+
+fn expired_token() -> Route {
+    Route::with_status(
+        "401 Unauthorized",
+        json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "expired", "soft_logout": true }),
+    )
+}
+
+fn answer_logout_with_an_expired_token(app: &App, refresh: Route) {
+    let mut state = app.server.state();
+    state.failures.push(("/logout", expired_token()));
+    state.failures.push(("/refresh", refresh));
+}
+
+fn session_requests(app: &App) -> Vec<&'static str> {
+    let state = app.server.state();
+    let lines = state.requests.iter().map(|(line, _)| line);
+    lines
+        .filter_map(|line| {
+            ["/logout", "/refresh"]
+                .into_iter()
+                .find(|path| line.contains(path))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_logout_on_an_expired_token_refreshes_and_removes_the_device() {
+    let (app, access_token) = app_with_a_refresh_token("logout-expired").await;
+    let fresh_token = format!("{access_token}-fresh");
+    let refreshed = json!({ "access_token": fresh_token, "refresh_token": "second" });
+    answer_logout_with_an_expired_token(&app, Route::ok(refreshed));
+
+    app.manager.logout(&app.issued()).await;
+
+    assert_eq!(
+        session_requests(&app),
+        ["/logout", "/refresh", "/logout"],
+        "the second try has to come after the refresh"
+    );
+    let Some((_, device_and_token)) = fresh_token.split_once('/') else {
+        panic!("the access token names no device");
+    };
+    assert_eq!(app.server.state().logouts, [device_and_token]);
+    assert_eq!(accounts_on_disk(&app), 0);
+    assert_eq!(app.heard.named("logged_out").len(), 1);
+}
+
+/// A notification being handled can hold the refresh lock when the logout
+/// needs it: the account has to be there still once its turn comes.
+#[tokio::test]
+async fn a_logout_takes_its_turn_at_the_refresh_lock_of_another_process() {
+    let (app, access_token) = app_with_a_refresh_token("logout-refresh-turn").await;
+    let store = app.foreground().dir().store();
+    refresh_lease_as_another_process(&store, 200).await;
+    let refreshed = json!({ "access_token": format!("{access_token}-fresh") });
+    answer_logout_with_an_expired_token(&app, Route::ok(refreshed));
+
+    app.manager.logout(&app.issued()).await;
+
+    assert_eq!(session_requests(&app), ["/logout", "/refresh", "/logout"]);
+    assert_eq!(app.server.state().logouts.len(), 1);
+    assert_eq!(accounts_on_disk(&app), 0);
+}
+
+#[tokio::test]
+async fn a_logout_whose_refresh_is_refused_still_signs_out_here() {
+    let (app, _) = app_with_a_refresh_token("logout-refresh-refused").await;
+    let refused = Route::with_status(
+        "401 Unauthorized",
+        json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "gone" }),
+    );
+    answer_logout_with_an_expired_token(&app, refused);
+
+    app.manager.logout(&app.issued()).await;
+
+    assert_eq!(session_requests(&app), ["/logout", "/refresh"]);
+    assert!(app.server.state().logouts.is_empty());
+    assert_eq!(accounts_on_disk(&app), 0);
+    assert_eq!(app.heard.named("logged_out").len(), 1);
+}
+
+#[tokio::test]
+async fn a_logout_on_a_lost_connection_signs_out_here_at_once() {
+    let app = App::start("logout-unreachable").await;
+    app.login("alice").await;
+    app.server
+        .state()
+        .failures
+        .push(("/logout", Route::hang_up()));
+
+    app.manager.logout(&app.issued()).await;
+
+    assert_eq!(session_requests(&app), ["/logout"]);
+    assert!(app.server.state().logouts.is_empty());
+    assert_eq!(accounts_on_disk(&app), 0);
+    assert_eq!(app.heard.named("logged_out").len(), 1);
+}
+
+#[tokio::test]
+async fn a_logout_waits_out_a_rate_limit_to_reach_the_server() {
+    let app = App::start("logout-rate-limited").await;
+    app.login("alice").await;
+    let limited = Route::with_status(
+        "429 Too Many Requests",
+        json!({ "errcode": "M_LIMIT_EXCEEDED", "retry_after_ms": 1 }),
+    );
+    app.server.state().failures.push(("/logout", limited));
+
+    app.manager.logout(&app.issued()).await;
+
+    assert_eq!(app.server.state().logouts.len(), 1);
+    assert_eq!(accounts_on_disk(&app), 0);
+}
+
+/// Queued work and everything else that could reach the server has to be
+/// over when it hears of the logout, with the account still there to refresh.
+#[tokio::test]
+async fn the_server_hears_nothing_but_the_logout_once_the_account_is_leaving() {
+    let app = Arc::new(App::start("logout-alone").await);
+    let account = app.login("alice").await;
+    let Some(session) = account.session() else {
+        panic!("the account has no session");
+    };
+    session.sync.until_connected().await;
+    let member = json!({
+        "type": "m.room.member",
+        "state_key": ALICE,
+        "sender": ALICE,
+        "event_id": "$alice",
+        "origin_server_ts": 1,
+        "content": { "membership": "join" },
+    });
+    app.sync_rooms(json!({ ROOM: { "initial": true, "required_state": [member] } }))
+        .await;
+    let held = HeldAnswers::default();
+    let answer = Route::ok(json!({})).held_by(&held);
+    app.server.state().failures.push(("/logout", answer));
+
+    let logging_out = Arc::clone(&app);
+    let logout =
+        tokio::spawn(async move { logging_out.manager.logout(&logging_out.issued()).await });
+    held.until_arrived().await;
+
+    assert!(!session.sync.is_connected());
+    assert_eq!(account.tasks().running_tasks(), 0);
+    assert!(!account.session_tasks().is_ended());
+    assert!(app.issued().account().is_err());
+    assert_eq!(accounts_on_disk(&app), 1);
+    assert!(app.heard.named("logged_out").is_empty());
+
+    let messages = RoomMessages::new(session.clone());
+    let target = SendTarget::room(must_room_id());
+    let queued = messages.send_text(&target, text("too late"), None).await;
+    assert!(queued.is_ok(), "{queued:?}");
+    let whoami = session.net.send(whoami::v3::Request::new()).await;
+    assert!(matches!(whoami, Err(NetError::NotSignedIn)), "{whoami:?}");
+    held.release();
+    assert!(logout.await.is_ok());
+
+    assert_eq!(app.server.requests.count("/send/"), 0);
+    assert_eq!(app.server.requests.count("/whoami"), 0);
+    assert!(account.session_tasks().is_ended());
+    assert_eq!(accounts_on_disk(&app), 0);
+}
+
+/// The answer to the refresh comes in after the logout looked for the token
+/// to revoke: the one to end is the one it stored.
+#[tokio::test]
+async fn an_oauth_logout_revokes_the_token_of_a_refresh_under_way() {
+    let (app, access_token) = app_with_tokens("logout-oauth-refresh", |stored| {
+        stored.session = StoredAuthSession::OAuth {
+            client_id: "client".to_owned(),
+            user_session: stored.session.user_session().clone(),
+        };
+    })
+    .await;
+    let app = Arc::new(app);
+    let base = app.server.url.trim_end_matches('/').to_owned();
+    let metadata = json!({
+        "issuer": format!("{base}/"),
+        "authorization_endpoint": format!("{base}/authorize"),
+        "token_endpoint": format!("{base}/oauth2/token"),
+        "revocation_endpoint": format!("{base}/oauth2/revoke"),
+        "registration_endpoint": format!("{base}/oauth2/registration"),
+        "response_types_supported": ["code"],
+        "response_modes_supported": ["query", "fragment"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "code_challenge_methods_supported": ["S256"],
+    });
+    let held = HeldAnswers::default();
+    let fresh_token = format!("{access_token}-fresh");
+    let refreshed = json!({
+        "access_token": fresh_token,
+        "token_type": "Bearer",
+        "refresh_token": "second-refresh-token",
+    });
+    app.server.state().failures.extend([
+        ("auth_metadata", Route::ok(metadata.clone())),
+        ("auth_metadata", Route::ok(metadata)),
+        ("/oauth2/token", Route::ok(refreshed).held_by(&held)),
+        ("/oauth2/revoke", Route::ok(json!({}))),
+    ]);
+    let account = app.foreground();
+    let Some(session) = account.session() else {
+        panic!("the account has no session");
+    };
+    let net = session.net.clone();
+    let refreshing = tokio::spawn(async move { net.refresh_access_token().await });
+    held.until_arrived().await;
+
+    let logging_out = Arc::clone(&app);
+    let logout =
+        tokio::spawn(async move { logging_out.manager.logout(&logging_out.issued()).await });
+    account.tasks().token().cancelled().await;
+    held.release();
+
+    assert!(matches!(refreshing.await, Ok(Ok(()))));
+    assert!(logout.await.is_ok());
+    let revoked = app.server.requests.text_body("/oauth2/revoke");
+    let Some(revoked) = revoked else {
+        panic!("nothing was revoked");
+    };
+    let form: Vec<(String, String)> = url::form_urlencoded::parse(revoked.as_bytes())
+        .into_owned()
+        .collect();
+    assert!(
+        form.contains(&("token".to_owned(), fresh_token)),
+        "{form:?}"
+    );
+    assert_eq!(accounts_on_disk(&app), 0);
 }
 
 #[tokio::test]

@@ -126,11 +126,15 @@ impl Chat {
     }
 
     async fn reacted(&self, event_id: &OwnedEventId, key: &str) {
+        // What was sent just before may tell so only now: its outcome can be
+        // read from its row ahead of the update.
+        let earlier = self.events();
+        let is_earlier = |sent: &OwnedEventId| earlier.iter().any(|e| e.event_id == sent.as_str());
         let mut updates = self.session.send.subscribe();
         self.toggle(event_id, key).await;
         loop {
             match updates.recv().await {
-                Ok(SendUpdate::Sent { .. }) => return,
+                Ok(SendUpdate::Sent { event_id, .. }) if !is_earlier(&event_id) => return,
                 Ok(_) => {}
                 Err(error) => panic!("{error}"),
             }

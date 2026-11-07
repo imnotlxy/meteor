@@ -131,6 +131,14 @@ pub(crate) enum Spending {
     OnlyStoredTokens,
 }
 
+/// Who a request is for, once a session was closed to requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Admission {
+    Ordinary,
+    /// What ends the session, the only request it still takes.
+    Last,
+}
+
 type Recovering = watch::Receiver<Option<Result<Recovery, NetError>>>;
 
 /// The session of a [`Net`].
@@ -145,6 +153,7 @@ pub(crate) struct ActiveSession {
     /// access token usable.
     unstored: Mutex<Option<Unstored>>,
     revoked: AtomicBool,
+    closed_to_requests: AtomicBool,
     recovering: Mutex<Option<Recovering>>,
     events: broadcast::Sender<SessionEvent>,
     meta: SessionMeta,
@@ -185,6 +194,7 @@ impl ActiveSession {
             tasks,
             unstored: Mutex::new(None),
             revoked: AtomicBool::new(false),
+            closed_to_requests: AtomicBool::new(false),
             recovering: Mutex::new(None),
             events: broadcast::channel(16).0,
         }
@@ -196,6 +206,14 @@ impl ActiveSession {
 
     pub(crate) fn tokens(&self) -> SessionTokens {
         self.current().tokens().clone()
+    }
+
+    pub(crate) fn close_to_requests(&self) {
+        self.closed_to_requests.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn admits(&self, admission: Admission) -> bool {
+        admission == Admission::Last || !self.closed_to_requests.load(Ordering::Acquire)
     }
 
     pub(crate) fn subscribe(&self) -> broadcast::Receiver<SessionEvent> {
@@ -234,6 +252,34 @@ impl ActiveSession {
         self.recover(net, current, Spending::Allowed)
             .await
             .map(|_| ())
+    }
+
+    /// Runs `work` on the session as it ends up. Refreshes under way finish
+    /// first, in this process through `recovering` and in others at the flight
+    /// lock. That lock stays held, so no flight can start while `work` runs,
+    /// which therefore can't take up the lock itself.
+    pub(crate) async fn with_last_session<T, Work>(
+        self: Arc<Self>,
+        net: Net,
+        work: impl FnOnce(StoredAuthSession) -> Work,
+    ) -> Result<T, NetError>
+    where
+        Work: Future<Output = T>,
+    {
+        let running = self.recovering().clone();
+        if let Some(mut running) = running {
+            // Whatever it came to is in the store, which is read below.
+            let _ = running.wait_for(Option::is_some).await;
+        }
+        self.clone().store_unstored_tokens(net).await?;
+        let store = self.store.clone();
+        let flight_lock = self.local(move || store.flight_lock_file()).await?;
+        let _held = blocking(move || hold_lock(flight_lock)).await?;
+        let store = self.store.clone();
+        let stored = self.local(move || store.load()).await?;
+        let stored = stored.filter(|stored| *stored.session.meta() == self.meta);
+        let stored = stored.ok_or(NetError::NotSignedIn)?;
+        Ok(work(stored.session).await)
     }
 
     /// Deals with the server having rejected `rejected_access_token`, or joins

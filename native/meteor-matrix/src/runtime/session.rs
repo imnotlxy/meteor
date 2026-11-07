@@ -232,7 +232,7 @@ async fn open_rest(
         sessions,
         role.process(),
         Arc::new(crypto.refresh_lock()),
-        account.tasks().clone(),
+        account.session_tasks().clone(),
     )
     .map_err(|error| error.to_hub("Failed to restore the session"))?;
     Ok((net, store, Arc::new(rooms)))

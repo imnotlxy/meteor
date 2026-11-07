@@ -38,6 +38,9 @@ pub struct Account {
     /// ended nothing of it comes out any more.
     outlet: RwLock<bool>,
     tasks: AccountTasks,
+    /// What keeps the session itself going, like a token refresh. They end
+    /// last: [`Self::stop_work`] leaves them to whoever tells the server.
+    session_tasks: AccountTasks,
     timelines: Arc<SnapshotStore>,
     /// What hot restart tells a new Dart isolate.
     sync_state: Mutex<Option<SyncStatusData>>,
@@ -175,6 +178,7 @@ impl Account {
             sink,
             outlet: RwLock::new(true),
             tasks: AccountTasks::new(),
+            session_tasks: AccountTasks::new(),
             timelines: Arc::default(),
             sync_state: Mutex::new(None),
             unread: Mutex::new(None),
@@ -207,6 +211,10 @@ impl Account {
 
     pub fn tasks(&self) -> &AccountTasks {
         &self.tasks
+    }
+
+    pub(crate) fn session_tasks(&self) -> &AccountTasks {
+        &self.session_tasks
     }
 
     pub fn timelines(&self) -> &Arc<SnapshotStore> {
@@ -419,6 +427,18 @@ impl Account {
         }
     }
 
+    /// Everything but the session comes to a halt: commands are turned away,
+    /// the session takes no requests but the last, and what worked with it has
+    /// finished. Only [`Self::end`] may follow, with what the session still
+    /// has to do in between. Like that, none of its tasks may call this.
+    pub(super) async fn stop_work(&self) {
+        *self.outlet.write().unwrap_or_else(PoisonError::into_inner) = false;
+        if let Some(session) = self.session() {
+            session.net.close_to_requests();
+        }
+        self.tasks.end().await;
+    }
+
     /// Ends the account: when this returns nothing of it reaches the user
     /// interface or runs or writes any more, commands still finishing aside,
     /// which only fail, and the account can be opened again. Nothing that runs in one of
@@ -426,6 +446,7 @@ impl Account {
     pub(super) async fn end(&self) {
         *self.outlet.write().unwrap_or_else(PoisonError::into_inner) = false;
         self.tasks.end().await;
+        self.session_tasks.end().await;
         self.timelines.clear();
         let session = self
             .session

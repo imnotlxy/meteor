@@ -1067,13 +1067,21 @@ impl TestDevice {
 /// Takes the lease of the crypto store in `dir` as another process would, or
 /// shortens it to end at once.
 pub(crate) async fn lease_as_another_process(dir: &Path, duration_ms: u32) {
+    take_lease_as_another_process(dir, super::driver::LOCK_KEY, duration_ms).await;
+}
+
+pub(crate) async fn refresh_lease_as_another_process(dir: &Path, duration_ms: u32) {
+    take_lease_as_another_process(dir, super::driver::REFRESH_LOCK_KEY, duration_ms).await;
+}
+
+async fn take_lease_as_another_process(dir: &Path, key: &str, duration_ms: u32) {
     let store = SqliteCryptoStore::open(dir, None).await;
     let store = match store {
         Ok(store) => store,
         Err(error) => panic!("opening the crypto store failed: {error}"),
     };
     let taken = store
-        .try_take_leased_lock(duration_ms, super::driver::LOCK_KEY, "another-process")
+        .try_take_leased_lock(duration_ms, key, "another-process")
         .await;
     assert!(matches!(taken, Ok(Some(_))), "{taken:?}");
 }

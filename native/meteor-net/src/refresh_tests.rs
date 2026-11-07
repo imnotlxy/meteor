@@ -13,7 +13,7 @@ use super::{
 use crate::{
     error::{NetError, RefreshError, RefreshRejection},
     file_lock::FileRefreshLock,
-    retry::Retry,
+    retry::{Retry, SendOptions},
     session::{
         FlightStart, SESSION_FILE, SESSION_LOCK_FILE, SessionMeta, SessionStore, SessionTokens,
         StoredAuthSession, StoredSession, UserSession,
@@ -26,13 +26,18 @@ use ruma::{api::client::account::whoami, owned_device_id, owned_user_id};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
+    fs::TryLockError,
     path::Path,
     sync::{
         Arc, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
-use tokio::{sync::broadcast, task::JoinHandle};
+use tokio::{
+    sync::{broadcast, watch},
+    task::JoinHandle,
+};
 
 #[derive(Debug)]
 struct LapsedLock;
@@ -124,6 +129,7 @@ struct AuthServer {
     redemptions: HashMap<String, u32>,
     rejected: Vec<String>,
     held: HashMap<String, HeldAnswers>,
+    held_whoami: Option<HeldAnswers>,
 }
 
 impl AuthServer {
@@ -190,7 +196,7 @@ impl AuthServer {
             return self.answer_refresh(body);
         }
         let Some(access) = bearer.filter(|token| self.active_access.contains(*token)) else {
-            return Route::with_status(
+            let rejected = Route::with_status(
                 "401 Unauthorized",
                 json!({
                     "errcode": "M_UNKNOWN_TOKEN",
@@ -198,6 +204,10 @@ impl AuthServer {
                     "soft_logout": false,
                 }),
             );
+            return match self.held_whoami.take() {
+                Some(held) if path.ends_with("/account/whoami") => rejected.held_by(&held),
+                _ => rejected,
+            };
         };
         self.used_access.insert(access.to_owned());
         if path.ends_with("/account/whoami") {
@@ -480,6 +490,159 @@ async fn nobody_spends_a_token_while_its_flight_is_under_way() {
     assert_eq!(late_push.tokens(), Some(issued(1)));
     let stored = SessionStore::at(dir.to_path_buf()).read();
     assert_eq!(stored.and_then(|s| s.refresh_in_flight), None);
+}
+
+async fn last_access_token(net: &Net) -> String {
+    let token = net
+        .with_last_session(async |session| session.tokens().access_token.clone())
+        .await;
+    match token {
+        Ok(token) => token,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[tokio::test]
+async fn the_last_session_comes_after_a_refresh_of_this_process() {
+    let (server, dir) = expired_session("last-session-own-refresh").await;
+    let held = hold_refresh(&server, "R1");
+    let net = main_app(&dir);
+    let refresh = refreshing(&net);
+    held.until_arrived().await;
+
+    net.close_to_requests();
+    let leaving = net.clone();
+    let last = tokio::spawn(async move { last_access_token(&leaving).await });
+    tokio::task::yield_now().await;
+    held.release();
+
+    finished(refresh).await;
+    assert_eq!(last.await.ok(), Some(issued(1).access_token));
+}
+
+/// Lets a refresh get as far as the lock and no further until opened.
+#[derive(Debug)]
+struct ClosedLock {
+    file: FileRefreshLock,
+    reached: watch::Sender<bool>,
+    open: watch::Sender<bool>,
+}
+
+impl RefreshLock for ClosedLock {
+    fn acquire(&self) -> Acquiring<'_> {
+        Box::pin(async move {
+            self.reached.send_replace(true);
+            let mut open = self.open.subscribe();
+            // The sender is `self`.
+            let _ = open.wait_for(|open| *open).await;
+            self.file.acquire().await
+        })
+    }
+}
+
+/// Ahead of the flight lock, such a refresh would come after the revocation
+/// and start a session nobody ends.
+#[tokio::test]
+async fn the_last_session_comes_after_a_refresh_still_waiting_for_its_lock() {
+    let (_server, dir) = expired_session("last-session-waiting-refresh").await;
+    let lock = Arc::new(ClosedLock {
+        file: FileRefreshLock::at(&dir),
+        reached: watch::Sender::new(false),
+        open: watch::Sender::new(false),
+    });
+    let net = restored(&dir, ProcessRole::MainApp, Some(lock.clone()));
+    let refresh = refreshing(&net);
+    let mut reached = lock.reached.subscribe();
+    assert!(reached.wait_for(|reached| *reached).await.is_ok());
+
+    net.close_to_requests();
+    let leaving = net.clone();
+    let mut last = tokio::spawn(async move { last_access_token(&leaving).await });
+    // Only what must not happen can use this up, which no wait can prove.
+    let early = tokio::time::timeout(Duration::from_millis(50), &mut last).await;
+    assert!(early.is_err(), "{early:?}");
+    lock.open.send_replace(true);
+
+    finished(refresh).await;
+    assert_eq!(last.await.ok(), Some(issued(1).access_token));
+}
+
+#[tokio::test]
+async fn the_last_session_comes_after_a_refresh_of_another_process() {
+    let (server, dir) = expired_session("last-session-other-refresh").await;
+    let held = hold_refresh(&server, "R1");
+    let other_process = push(&dir);
+    let refresh = refreshing(&other_process);
+    held.until_arrived().await;
+
+    let net = main_app(&dir);
+    net.close_to_requests();
+    let leaving = net.clone();
+    let last = tokio::spawn(async move { last_access_token(&leaving).await });
+    tokio::task::yield_now().await;
+    held.release();
+
+    finished(refresh).await;
+    assert_eq!(last.await.ok(), Some(issued(1).access_token));
+}
+
+#[tokio::test]
+async fn no_flight_can_start_while_the_last_session_is_in_use() {
+    let (_server, dir) = expired_session("last-session-no-flight").await;
+    let net = main_app(&dir);
+    let flight_lock = SessionStore::at(dir.to_path_buf()).flight_lock_file();
+    let Ok(flight_lock) = flight_lock else {
+        panic!("the flight lock can't be opened");
+    };
+
+    let taken = net
+        .with_last_session(async |_| flight_lock.try_lock())
+        .await;
+
+    assert!(
+        matches!(taken, Ok(Err(TryLockError::WouldBlock))),
+        "{taken:?}"
+    );
+    assert!(flight_lock.try_lock().is_ok());
+}
+
+#[tokio::test]
+async fn a_session_closed_to_requests_takes_only_the_last_one() {
+    let (server, dir) = expired_session("closed-to-requests").await;
+    let net = main_app(&dir);
+    net.close_to_requests();
+
+    assert!(matches!(whoami(&net).await, Err(NetError::NotSignedIn)));
+    assert!(matches!(
+        net.refresh_access_token().await,
+        Err(NetError::NotSignedIn)
+    ));
+    assert_eq!(refreshes_issued(&server), 0);
+
+    let last = net
+        .send_last(whoami::v3::Request::new(), SendOptions::default())
+        .await;
+    assert!(last.is_ok(), "{last:?}");
+    assert_eq!(refreshes_issued(&server), 1);
+}
+
+/// A request that was on its way when the session closed gets no refresh out
+/// of being rejected, and doesn't go out again.
+#[tokio::test]
+async fn a_request_under_way_when_the_session_closes_ends_there() {
+    let (server, dir) = expired_session("closed-under-way").await;
+    let held = HeldAnswers::default();
+    locked(&server).held_whoami = Some(held.clone());
+    let net = main_app(&dir);
+    let requesting = net.clone();
+    let request = tokio::spawn(async move { whoami(&requesting).await });
+    held.until_arrived().await;
+
+    net.close_to_requests();
+    held.release();
+
+    assert!(matches!(request.await, Ok(Err(_))));
+    assert_eq!(refreshes_issued(&server), 0);
 }
 
 /// The only way to learn what became of a token whose process died is to
