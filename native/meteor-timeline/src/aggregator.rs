@@ -496,11 +496,17 @@ impl Aggregator {
         dirty
     }
 
-    /// Whether the event of `transaction_id` took over from the send queue.
-    fn is_settled(&self, transaction_id: &OwnedTransactionId) -> bool {
+    /// The event that took over from the send queue's `transaction_id`. A
+    /// view that doesn't hold it yet has only the row to show it by.
+    pub fn settled_as(&self, transaction_id: &OwnedTransactionId) -> Option<&OwnedEventId> {
         self.echoes
             .get(transaction_id)
-            .is_some_and(|event_id| self.events.contains_key(event_id))
+            .filter(|event_id| self.events.contains_key(*event_id))
+    }
+
+    /// Whether the event of `transaction_id` took over from the send queue.
+    fn is_settled(&self, transaction_id: &OwnedTransactionId) -> bool {
+        self.settled_as(transaction_id).is_some()
     }
 
     /// An aggregation sent against a local echo follows it to its event,
@@ -518,7 +524,18 @@ impl Aggregator {
     /// Must run before the event is stored: an event that is new, or takes
     /// over a row, goes by the transaction id from here on, while one shown
     /// already keeps the id it has.
+    ///
+    /// A transaction id names one item. A server that lost track of a send
+    /// makes a second event of it, which then goes by its own id.
     fn link_echo(&mut self, transaction_id: OwnedTransactionId, event_id: &EventId) {
+        if let Some(linked) = self.echoes.get(&transaction_id).cloned()
+            && linked != event_id
+        {
+            if self.events.contains_key(&linked) {
+                return;
+            }
+            self.echo_transactions.remove(&linked);
+        }
         if self.local_events.contains_key(&transaction_id) || !self.events.contains_key(event_id) {
             self.echo_transactions
                 .entry(event_id.to_owned())

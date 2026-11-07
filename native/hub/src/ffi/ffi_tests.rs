@@ -24,12 +24,13 @@ fn publish(account: &Account, key: &str, body: &str) -> u64 {
     let mut items = SnapshotItems::from_messages(&[message]);
     items.set_read_marker(Some(0));
     let mut published = 0;
-    items.publish(
+    let outcome = items.publish(
         account.timelines(),
         key,
         || false,
         |revision| published = revision,
     );
+    assert!(outcome.is_ok());
     published
 }
 

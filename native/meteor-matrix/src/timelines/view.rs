@@ -5,7 +5,7 @@
 use meteor_dto::ChatMessageData;
 use meteor_timeline::{
     item::ItemId,
-    snapshot::{MessageListDiff, SnapshotItems},
+    snapshot::{MessageListDiff, RepeatedId, SnapshotItems, SnapshotStore},
 };
 use ruma::{OwnedEventId, OwnedTransactionId};
 use std::collections::HashMap;
@@ -285,8 +285,38 @@ impl View {
         change
     }
 
-    pub(super) fn items(&self) -> &SnapshotItems {
-        &self.items
+    /// Publishes what changed. What cannot be published counts as changed
+    /// still, so the next refresh tries again.
+    pub(super) fn publish(
+        &mut self,
+        snapshots: &SnapshotStore,
+        key: &str,
+        notify: impl FnOnce(u64),
+    ) -> Result<(), RepeatedId> {
+        if !self.take_change() {
+            return Ok(());
+        }
+        let published = self.items.publish(snapshots, key, || false, notify);
+        self.changed = published.is_err();
+        published
+    }
+
+    /// The local rows shown, which come after everything else.
+    pub(super) fn local_rows(&self) -> Vec<OwnedTransactionId> {
+        let newest_first = self.shown.iter().rev().map_while(|shown| match &shown.id {
+            ItemId::Local(transaction_id) => Some(transaction_id.clone()),
+            ItemId::Event(_) => None,
+        });
+        newest_first.collect()
+    }
+
+    /// What shows with the message id, for telling what went wrong.
+    pub(super) fn items_with_id(&self, message_id: &str) -> Vec<&ItemId> {
+        let shown = self.shown();
+        shown
+            .filter(|(_, message)| message.id == message_id)
+            .map(|(id, _)| id)
+            .collect()
     }
 }
 
@@ -294,7 +324,10 @@ impl View {
 mod tests {
     use super::View;
     use meteor_dto::{ChatMessageData, plain_chat_message};
-    use meteor_timeline::item::ItemId;
+    use meteor_timeline::{
+        item::ItemId,
+        snapshot::{RepeatedId, SnapshotStore},
+    };
     use ruma::{EventId, OwnedEventId};
 
     fn id(name: &str) -> OwnedEventId {
@@ -388,6 +421,44 @@ mod tests {
         show(&mut view, "b");
 
         assert_eq!(shown(&view), ["a", "b", "local"]);
+    }
+
+    #[test]
+    fn what_could_not_be_published_goes_out_once_it_can() {
+        let snapshots = SnapshotStore::default();
+        let mut view = with(&["a"]);
+        let local = ItemId::Local("t".into());
+        view.place(&local, Some(message("a")));
+
+        let refused = view.publish(&snapshots, "room", |_| {});
+        assert_eq!(refused, Err(RepeatedId("a".to_owned())));
+        let event = ItemId::Event(id("a"));
+        assert_eq!(view.items_with_id("a"), [&event, &local]);
+        let refused_again = view.publish(&snapshots, "room", |_| {});
+        assert_eq!(refused_again, Err(RepeatedId("a".to_owned())));
+        assert_eq!(shown(&view), ["a", "a"]);
+
+        view.place(&local, None);
+        assert_eq!(view.publish(&snapshots, "room", |_| {}), Ok(()));
+        let published = snapshots
+            .current("room")
+            .map(|snapshot| snapshot.items.len());
+        assert_eq!(published, Some(1));
+    }
+
+    #[test]
+    fn nothing_new_is_not_published_again() {
+        let snapshots = SnapshotStore::default();
+        let mut view = with(&["a"]);
+        assert_eq!(view.publish(&snapshots, "room", |_| {}), Ok(()));
+
+        let notified = std::cell::Cell::new(false);
+        assert_eq!(
+            view.publish(&snapshots, "room", |_| notified.set(true)),
+            Ok(())
+        );
+
+        assert!(!notified.get());
     }
 
     #[test]

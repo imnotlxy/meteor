@@ -40,6 +40,11 @@ pub struct SnapshotItem {
     pub encoded: Vec<u8>,
 }
 
+/// A message id two items share. Dart keys its rows by id, and a list with
+/// one key twice takes the whole timeline down.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RepeatedId(pub String);
+
 /// Position-based edit to the visible message list.
 pub enum MessageListDiff {
     Reset(Vec<ChatMessageData>),
@@ -168,26 +173,31 @@ impl SnapshotItems {
     /// revision to `notify`, unless the timeline `is_closed`. Both happen
     /// under the lock [`SnapshotStore::remove`] takes, so once a closed
     /// timeline's snapshot is removed, nothing of it reappears or reaches
-    /// Dart.
+    /// Dart. Items that break what Dart relies on stay unpublished, which
+    /// leaves the previous snapshot in place.
     pub fn publish(
         &self,
         store: &SnapshotStore,
         timeline_key: &str,
         is_closed: impl FnOnce() -> bool,
         notify: impl FnOnce(u64),
-    ) {
+    ) -> Result<(), RepeatedId> {
         let snapshot = Arc::new(TimelineSnapshot {
             revision: next_revision(),
             items: self.items.iter().chain(&self.pending).cloned().collect(),
             read_marker_index: self.read_marker_index,
         });
+        if let Some(id) = repeated_id(&snapshot.items) {
+            return Err(RepeatedId(id.to_owned()));
+        }
         let revision = snapshot.revision;
         let mut snapshots = store.snapshots.write();
         if is_closed() {
-            return;
+            return Ok(());
         }
         snapshots.insert(timeline_key.to_owned(), snapshot);
         notify(revision);
+        Ok(())
     }
 
     /// Rebuilds from scratch while keeping stamps of byte-identical items, so a
@@ -219,13 +229,21 @@ fn encode_item(message: &ChatMessageData) -> Arc<SnapshotItem> {
     })
 }
 
+fn repeated_id(items: &[Arc<SnapshotItem>]) -> Option<&str> {
+    let mut seen = std::collections::HashSet::with_capacity(items.len());
+    items
+        .iter()
+        .map(|item| item.message_id.as_str())
+        .find(|id| !seen.insert(*id))
+}
+
 fn next_revision() -> u64 {
     NEXT_REVISION.fetch_add(1, Ordering::Relaxed)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MessageListDiff, SnapshotItems, SnapshotStore, TimelineSnapshot};
+    use super::{MessageListDiff, RepeatedId, SnapshotItems, SnapshotStore, TimelineSnapshot};
     use meteor_dto::{ChatMessageData, plain_chat_message};
     use std::{cell::Cell, sync::Arc};
 
@@ -243,7 +261,7 @@ mod tests {
 
     fn published(items: &SnapshotItems) -> Arc<TimelineSnapshot> {
         let store = SnapshotStore::default();
-        items.publish(&store, "room", || false, |_| {});
+        assert_eq!(items.publish(&store, "room", || false, |_| {}), Ok(()));
         match store.current("room") {
             Some(snapshot) => snapshot,
             None => panic!("publishing stores the snapshot"),
@@ -327,6 +345,25 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_id_keeps_the_previous_snapshot_and_tells_no_one() {
+        let store = SnapshotStore::default();
+        let good = SnapshotItems::from_messages(&[message("a", "a")]);
+        assert_eq!(good.publish(&store, "room", || false, |_| {}), Ok(()));
+        let before = store.current("room");
+
+        let repeating = SnapshotItems::from_messages(&[message("a", "row"), message("a", "event")]);
+        let notified = Cell::new(false);
+        let published = repeating.publish(&store, "room", || false, |_| notified.set(true));
+
+        assert_eq!(published, Err(RepeatedId("a".to_owned())));
+        assert!(!notified.get());
+        match (before, store.current("room")) {
+            (Some(before), Some(after)) => assert!(Arc::ptr_eq(&before, &after)),
+            _ => panic!("the previous snapshot stays"),
+        }
+    }
+
+    #[test]
     fn only_a_moved_read_marker_counts() {
         let mut items = SnapshotItems::from_messages(&[message("a", "a")]);
         assert!(items.set_read_marker(Some(0)));
@@ -339,11 +376,13 @@ mod tests {
         let store = SnapshotStore::default();
         let items = SnapshotItems::from_messages(&[message("a", "a")]);
         let notified = Cell::new(false);
-        items.publish(&store, "room", || true, |_| notified.set(true));
+        let closed = items.publish(&store, "room", || true, |_| notified.set(true));
+        assert_eq!(closed, Ok(()));
         assert!(store.current("room").is_none());
         assert!(!notified.get());
 
-        items.publish(&store, "room", || false, |_| notified.set(true));
+        let open = items.publish(&store, "room", || false, |_| notified.set(true));
+        assert_eq!(open, Ok(()));
         assert!(notified.get());
         assert_eq!(store.keys(), ["room"]);
         store.remove("room");

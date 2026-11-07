@@ -338,12 +338,13 @@ fn account_of(manager: &AccountManager, name: &str) -> Arc<Account> {
 /// Returns the revision it published.
 fn publish_empty_timeline(account: &Account, key: &str) -> u64 {
     let mut published = 0;
-    SnapshotItems::from_messages(&[]).publish(
+    let outcome = SnapshotItems::from_messages(&[]).publish(
         account.timelines(),
         key,
         || false,
         |revision| published = revision,
     );
+    assert!(outcome.is_ok());
     published
 }
 

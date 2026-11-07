@@ -1,12 +1,21 @@
 //! What the send queue holds, in the timelines of its room.
 
 use super::{Chat, event, must, room, text, thread_of};
+use crate::runtime::testing::state_event;
 use crate::send::{LocalEcho, OutgoingText, RoomMessages, SendTarget, SendUpdate};
+use meteor_net::testing::Route;
 use meteor_store::SendKind;
 use meteor_timeline::item::LocalSendState;
 use ruma::OwnedTransactionId;
 use ruma::{MilliSecondsSinceUnixEpoch, TransactionId, UInt, owned_event_id};
 use serde_json::{Value, json};
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 fn hello() -> OutgoingText {
     OutgoingText {
@@ -24,6 +33,11 @@ fn target() -> SendTarget {
 async fn send_hello(chat: &Chat, target: &SendTarget) -> OwnedTransactionId {
     let messages = RoomMessages::new(chat.session.clone());
     must(messages.send_text(target, hello(), None).await)
+}
+
+fn unique_ids(shown: &[Value]) -> usize {
+    let ids = shown.iter().map(|message| message["id"].to_string());
+    ids.collect::<HashSet<_>>().len()
 }
 
 fn has_hello(shown: &[Value]) -> bool {
@@ -85,6 +99,31 @@ async fn a_message_shows_at_once_and_stays_one_row_when_it_comes_back() {
             .iter()
             .any(|message| message["eventId"] == "$sent"),
     );
+}
+
+/// Reconnecting brings the room's state along with what was sent meanwhile,
+/// and new state projects every item again.
+#[tokio::test]
+async fn a_message_coming_back_along_with_new_state_stays_one_row() {
+    let chat = Chat::start("timeline-send-echo-with-state", false).await;
+    let target_view = chat.open().await;
+    let transaction_id = send_hello(&chat, &target()).await;
+    chat.until_shown(&target_view, |shown| {
+        has_hello(shown) && hello_state(shown).is_none()
+    })
+    .await;
+
+    let pins = state_event("m.room.pinned_events", "", json!({ "pinned": ["$a"] }));
+    chat.deliver(json!({
+        "required_state": [pins],
+        "timeline": [came_back(&transaction_id)],
+    }))
+    .await;
+    chat.settled(&target_view).await;
+
+    let shown = chat.shown(&target_view);
+    assert_eq!(shown.iter().filter(|m| m["body"] == "hello").count(), 1);
+    assert_eq!(unique_ids(&shown), shown.len(), "{shown:?}");
 }
 
 #[tokio::test]
@@ -305,6 +344,97 @@ async fn a_failure_holds_back_only_what_stands_behind_it() {
         hello_state(&chat.shown(&target_view)),
         Some(&json!("sending"))
     );
+}
+
+fn hello_rows(shown: &[Value]) -> Vec<&Value> {
+    let hellos = shown.iter().filter(|message| message["body"] == "hello");
+    hellos.collect()
+}
+
+/// Pins fetch what they miss, which takes the event in far from where it
+/// belongs: the view only gets to it through the gap in front of it.
+#[tokio::test]
+async fn a_message_loaded_ahead_of_its_place_shows_throughout_and_lands_there() {
+    let chat = Chat::start("timeline-send-loaded-ahead", false).await;
+    chat.say(vec![text("$1", "before", 1)]).await;
+    let target_view = chat.open().await;
+    let transaction_id = send_hello(&chat, &target()).await;
+    chat.until_shown(&target_view, |shown| {
+        has_hello(shown) && hello_state(shown).is_none()
+    })
+    .await;
+    let shown = chat.shown(&target_view);
+    let sent_id = hello_rows(&shown)[0]["eventId"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let row_id = hello_rows(&shown)[0]["id"].clone();
+
+    let sent = event(
+        &sent_id,
+        crate::crypto::test_server::ALICE,
+        50,
+        json!({ "msgtype": "m.text", "body": "hello" }),
+    );
+    let gap_is_open = Arc::new(AtomicBool::new(false));
+    let (fetched, page, can_page) = (sent.clone(), sent, gap_is_open.clone());
+    chat.answer(move |line, _| {
+        if line.contains("/event/") {
+            return Some(Route::ok(fetched.clone()));
+        }
+        (line.contains("/messages") && can_page.load(Ordering::SeqCst)).then(|| {
+            Route::ok(json!({ "chunk": [page.clone()], "start": "gap", "end": "gap-end" }))
+        })
+    });
+    chat.deliver(
+        json!({ "timeline": [text("$2", "after", 60)], "limited": true, "prev_batch": "gap" }),
+    )
+    .await;
+    chat.all_taken().await;
+
+    let pins = state_event("m.room.pinned_events", "", json!({ "pinned": [&sent_id] }));
+    chat.deliver(json!({ "required_state": [pins] })).await;
+    chat.app
+        .heard
+        .until(|_| !chat.requests_with("/event/").is_empty())
+        .await;
+    chat.app
+        .heard
+        .until(|heard| {
+            let mut pins = heard.iter().filter(|heard| heard.name == "pinned_messages");
+            pins.next_back()
+                .is_some_and(|pins| pins.data["messages"][0]["message"]["body"] == "hello")
+        })
+        .await;
+    chat.settled(&target_view).await;
+
+    let shown = chat.shown(&target_view);
+    let rows = hello_rows(&shown);
+    assert_eq!(rows.len(), 1, "{shown:?}");
+    assert_eq!(rows[0]["id"], row_id);
+    assert_eq!(rows[0]["eventId"], sent_id.as_str());
+    assert!(hello_state(&shown).is_none());
+
+    let gone = SendUpdate::Gone {
+        room_id: room().to_owned(),
+        transaction_id,
+    };
+    chat.session.timelines.take_send_update(gone).await;
+    chat.settled(&target_view).await;
+    assert_eq!(hello_rows(&chat.shown(&target_view)).len(), 1);
+
+    gap_is_open.store(true, Ordering::SeqCst);
+    must(chat.session.timelines.load_previous(&target_view, 20).await);
+    chat.until_shown(&target_view, |shown| {
+        shown.iter().position(|message| message["body"] == "hello") == Some(1)
+    })
+    .await;
+
+    let shown = chat.shown(&target_view);
+    let rows = hello_rows(&shown);
+    assert_eq!(rows.len(), 1, "{shown:?}");
+    assert_eq!(rows[0]["id"], row_id);
+    assert_eq!(chat.bodies(&target_view)[..3], ["before", "hello", "after"]);
 }
 
 #[tokio::test]

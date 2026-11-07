@@ -37,6 +37,7 @@ use meteor_timeline::{
         thread_event_preview,
     },
     receipts::{ReceiptPosition, Receipts},
+    snapshot::RepeatedId,
 };
 use ruma::{
     EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedTransactionId,
@@ -890,10 +891,20 @@ impl RoomCore {
         }
         self.prepare(tx, &dirty, sink)?;
         let mut views = std::mem::take(&mut self.views);
-        for (key, entry) in &mut views {
-            self.refresh_view(tx, key, entry, &dirty, sink);
-        }
+        let refused: Vec<String> = views
+            .iter_mut()
+            .filter_map(|(key, entry)| {
+                let RepeatedId(id) = self.refresh_view(tx, key, entry, &dirty, sink).err()?;
+                let items = entry.view.items_with_id(&id);
+                Some(format!("{key}: {items:?} share the id {id}"))
+            })
+            .collect();
         self.views = views;
+        for refusal in &refused {
+            eprintln!("meteor: not publishing timeline {refusal}");
+        }
+        #[cfg(test)]
+        assert!(refused.is_empty(), "{refused:?}");
         Ok(())
     }
 
@@ -1064,13 +1075,14 @@ impl RoomCore {
         entry: &mut Entry,
         dirty: &DirtySet,
         sink: &Sink,
-    ) {
+    ) -> Result<(), RepeatedId> {
         for id in dirty {
             if self.is_in_range(entry, id) {
                 let message = self.message(tx, entry, id);
                 entry.view.place(id, message);
             }
         }
+        self.hand_over_settled_rows(tx, entry);
         if entry.view.take_reshaped() {
             for id in self.place_receipts(entry) {
                 let message = self.message(tx, entry, &id);
@@ -1083,18 +1095,31 @@ impl RoomCore {
         if entry.follows_read_marker() {
             entry.view.set_read_marker(self.read_marker_index(entry));
         }
-        if entry.view.take_change() {
-            entry.view.items().publish(
-                &sink.snapshots,
-                key,
-                || false,
-                |revision| {
-                    (sink.emit)(AccountEvent::TimelineChanged(TimelineChanged {
-                        timeline_key: key.to_owned(),
-                        revision,
-                    }));
-                },
-            );
+        entry.view.publish(&sink.snapshots, key, |revision| {
+            (sink.emit)(AccountEvent::TimelineChanged(TimelineChanged {
+                timeline_key: key.to_owned(),
+                revision,
+            }));
+        })
+    }
+
+    /// Any event taken in can settle a row, whoever took it in and whatever
+    /// they went on to refresh, so this looks at the rows themselves. A row
+    /// shows its event for as long as the view doesn't hold that, and gives
+    /// way to it in the same snapshot.
+    fn hand_over_settled_rows(&self, tx: &ReadTx<'_>, entry: &mut Entry) {
+        for transaction_id in entry.view.local_rows() {
+            let Some(event_id) = self.aggregator.settled_as(&transaction_id) else {
+                continue;
+            };
+            let row = ItemId::Local(transaction_id);
+            if entry.view.contains(event_id) {
+                let event = ItemId::Event(event_id.clone());
+                let message = self.message(tx, entry, &event);
+                entry.view.place(&event, message);
+            }
+            let message = self.message(tx, entry, &row);
+            entry.view.place(&row, message);
         }
     }
 
@@ -1117,6 +1142,15 @@ impl RoomCore {
     }
 
     fn message(&self, tx: &ReadTx<'_>, entry: &Entry, id: &ItemId) -> Option<ChatMessageData> {
+        if let ItemId::Local(transaction_id) = id
+            && let Some(event_id) = self.aggregator.settled_as(transaction_id)
+        {
+            return if entry.view.contains(event_id) {
+                None
+            } else {
+                self.message(tx, entry, &ItemId::Event(event_id.clone()))
+            };
+        }
         if self.is_hidden_from(entry, id) {
             return None;
         }

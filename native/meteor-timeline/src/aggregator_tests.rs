@@ -1074,6 +1074,44 @@ fn a_local_echo_keeps_its_message_id_through_its_remote_echo() {
 }
 
 #[test]
+fn a_row_is_settled_once_its_event_is_there_and_not_when_it_went_out() {
+    let mut room = Room::new();
+    room.aggregator.set_local_event(local_text("t1", "hi"));
+    room.aggregator
+        .mark_sent(txn("t1"), crate::testing::event_id("$m"));
+    assert_eq!(room.aggregator.settled_as(&txn("t1")), None);
+
+    room.apply(&text("$m", ME, 2, "hi"));
+
+    let settled = room.aggregator.settled_as(&txn("t1"));
+    assert_eq!(settled, Some(&crate::testing::event_id("$m")));
+}
+
+#[test]
+fn a_transaction_a_server_made_two_events_of_names_only_the_first() {
+    let mut room = Room::new();
+    room.aggregator.set_local_event(local_text("t1", "hi"));
+    room.apply(&own_echo("$first", "t1", "hi"));
+    room.apply(&own_echo("$second", "t1", "hi"));
+
+    assert_eq!(room.message("$first").id, "t1");
+    assert_eq!(room.message("$second").id, "$second");
+}
+
+#[test]
+fn a_transaction_keeps_one_name_when_another_event_beats_the_one_it_went_out_as() {
+    let mut room = Room::new();
+    room.aggregator.set_local_event(local_text("t1", "hi"));
+    room.aggregator
+        .mark_sent(txn("t1"), crate::testing::event_id("$sent"));
+    room.apply(&own_echo("$other", "t1", "hi"));
+    room.apply(&text("$sent", ME, 2, "hi"));
+
+    assert_eq!(room.message("$other").id, "t1");
+    assert_eq!(room.message("$sent").id, "$sent");
+}
+
+#[test]
 fn a_late_send_queue_update_does_not_bring_a_local_echo_back() {
     let mut room = Room::with(&[own_echo("$m", "t1", "hi")]);
     let dirty = room.aggregator.set_local_event(local_text("t1", "hi"));
