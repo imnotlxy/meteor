@@ -108,6 +108,28 @@ impl CryptoDriver {
         Ok(())
     }
 
+    /// Has the machine let go of verifications that are over, which it does
+    /// only when taking in a sync. One that is done still counts as going on,
+    /// and the next request of its user would cancel both, while in-room flows
+    /// give the e2ee connection nothing to answer for a whole poll.
+    pub(super) async fn forget_finished_verifications(&self) -> Result<(), CryptoError> {
+        let guard = self.guard().await?;
+        self.receive_sync(
+            &guard,
+            EncryptionSyncChanges {
+                to_device_events: Vec::new(),
+                changed_devices: &DeviceLists::new(),
+                one_time_keys_counts: &BTreeMap::new(),
+                unused_fallback_keys: None,
+                next_batch_token: None,
+            },
+        )
+        .await?;
+        drop(guard);
+        self.wake_outgoing();
+        Ok(())
+    }
+
     /// The next message to `room_id` goes out under a new key.
     pub async fn discard_room_key(&self, room_id: &RoomId) -> Result<(), CryptoError> {
         self.guard().await?.discard_room_key(room_id).await?;

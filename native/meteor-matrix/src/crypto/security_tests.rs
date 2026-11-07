@@ -653,6 +653,26 @@ async fn gap_seen(account: &Account) {
         .await;
 }
 
+#[tokio::test]
+async fn a_finished_flow_is_gone_from_the_machine_without_waiting_for_sync() {
+    let (_server, bob) = asked_to_verify().await;
+    bob.security
+        .on_room_timeline(RoomTimeline {
+            room_id: verification_room(),
+            events: &room_events(&[cancel_from_alice()]),
+            gap_before: None,
+        })
+        .await;
+
+    let machine = bob.device.driver.machine();
+    while machine
+        .get_verification_request(user_id!("@alice:localhost"), REQUEST_ID)
+        .is_some()
+    {
+        tokio::task::yield_now().await;
+    }
+}
+
 async fn until_room_released(account: &Account) {
     let mut rooms = account.security.verification_rooms();
     let released = rooms.wait_for(|rooms| rooms.is_empty()).await;

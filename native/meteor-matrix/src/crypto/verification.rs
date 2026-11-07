@@ -720,6 +720,9 @@ impl Security {
             };
             self.status_changed();
             if flow.outcome.is_some() {
+                if let Err(error) = self.driver.forget_finished_verifications().await {
+                    eprintln!("meteor: letting go of a verification failed: {error}");
+                }
                 return;
             }
 
