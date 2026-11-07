@@ -194,12 +194,13 @@ pub(super) fn state_head<T>(event: &Raw<T>) -> Option<(StateEventType, String, O
 }
 
 /// What the server bundled of the thread an event starts.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct BundledThread {
     pub(crate) count: u64,
     /// When the latest reply it knew of was sent. Some homeservers only give
     /// that reply's content.
     pub(crate) latest: Option<MilliSecondsSinceUnixEpoch>,
+    pub(crate) latest_id: Option<OwnedEventId>,
 }
 
 #[derive(Deserialize)]
@@ -227,6 +228,7 @@ struct BundledSummary {
 
 #[derive(Deserialize)]
 struct BundledLatest {
+    event_id: Option<OwnedEventId>,
     origin_server_ts: Option<MilliSecondsSinceUnixEpoch>,
 }
 
@@ -237,11 +239,13 @@ pub(crate) fn bundled_thread_of(raw: &Raw<AnySyncTimelineEvent>) -> Option<Bundl
         .unsigned?
         .relations?
         .thread?;
+    let (latest_id, latest) = summary.latest_event.map_or((None, None), |latest| {
+        (latest.event_id, latest.origin_server_ts)
+    });
     Some(BundledThread {
         count: summary.count.unwrap_or_default(),
-        latest: summary
-            .latest_event
-            .and_then(|latest| latest.origin_server_ts),
+        latest,
+        latest_id,
     })
 }
 
@@ -288,8 +292,8 @@ fn merge_content(
 ) -> Result<Merged, StoreError> {
     if tx.insert_event(copy)? {
         if let Some(bundled) = bundled_thread_of(&copy.raw) {
-            let count =
-                thread_count_of(tx, &copy.room_id, &copy.event_id, bundled, bundled.latest)?;
+            let until = bundled.latest;
+            let count = thread_count_of(tx, &copy.room_id, &copy.event_id, bundled, until)?;
             tx.put_thread_count(&count)?;
         }
         apply_stored_redaction(tx, copy, own_user)?;

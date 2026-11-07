@@ -5,7 +5,7 @@ use crate::crypto::test_server::ALICE;
 use crate::timelines::room::RoomChange;
 use crate::timelines::{Commit, Retention, RoomCommit, TimelineTarget};
 use meteor_dto::ErrorCode;
-use meteor_net::testing::Route;
+use meteor_net::testing::{HeldAnswers, Route};
 use ruma::{OwnedEventId, OwnedRoomId, RoomId};
 use serde_json::{Value, json};
 use std::{
@@ -557,11 +557,20 @@ async fn a_summary_nothing_can_bound_yet_keeps_its_count() {
 fn answering_as_of(chat: &Chat, count: u32, latest: Value) {
     chat.answer(move |line, _| {
         if line.contains("/relations/") {
-            return Some(Route::ok(json!({ "chunk": [latest] })));
+            return Some(listing(count, &latest));
         }
         line.contains("/event/")
             .then(|| Route::ok(root_counting(count)))
     });
+}
+
+/// `/relations` of a thread with `count` replies, `latest` the newest.
+fn listing(count: u32, latest: &Value) -> Route {
+    let mut replies = vec![latest.clone()];
+    replies.extend(
+        (1..count).map(|number| in_thread(text(&format!("$older-{number}"), "older", 1), "$root")),
+    );
+    Route::ok(json!({ "chunk": replies }))
 }
 
 fn redaction_of(target: &str, ts: u64) -> Value {
@@ -711,7 +720,7 @@ async fn a_count_the_server_could_not_bound_is_asked_about_at_the_next_reply() {
     let latest = in_thread(text("$f", "f", 7), "$root");
     chat.answer(move |line, _| {
         if line.contains("/relations/") {
-            return Some(Route::ok(json!({ "chunk": [latest] })));
+            return Some(listing(6, &latest));
         }
         if !line.contains("/event/") {
             return None;
@@ -734,6 +743,184 @@ async fn a_count_the_server_could_not_bound_is_asked_about_at_the_next_reply() {
 
     chat.until_shown(&target, |shown| summary_says(shown, 6))
         .await;
+}
+
+#[tokio::test]
+async fn a_reply_landing_between_the_count_and_its_bound_counts_once() {
+    let chat = Chat::start("thread-bound-race", false).await;
+    let (first, second, landed) = (
+        in_thread(text("$a", "a", 2), "$root"),
+        in_thread(text("$b", "b", 3), "$root"),
+        in_thread(text("$c", "c", 4), "$root"),
+    );
+    let listed = vec![landed.clone(), second.clone(), first.clone()];
+    chat.answer(move |line, _| {
+        if line.contains("/relations/") {
+            return Some(Route::ok(json!({ "chunk": listed })));
+        }
+        line.contains("/event/")
+            .then(|| Route::ok(root_counting(2)))
+    });
+    chat.say(vec![root_counting(2), first, second]).await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| summary_says(shown, 3))
+        .await;
+
+    chat.say(vec![landed]).await;
+    chat.say(vec![in_thread(text("$d", "d", 5), "$root")]).await;
+
+    chat.until_shown(&target, |shown| summary_says(shown, 4))
+        .await;
+}
+
+#[tokio::test]
+async fn a_thread_that_never_goes_quiet_is_counted_all_the_same() {
+    let chat = Chat::start("thread-bound-busy", false).await;
+    let newest = AtomicUsize::new(10);
+    let (first, second) = (
+        in_thread(text("$a", "a", 2), "$root"),
+        in_thread(text("$b", "b", 3), "$root"),
+    );
+    chat.answer(move |line, _| {
+        if line.contains("/event/") {
+            return Some(Route::ok(root_counting(2)));
+        }
+        if !line.contains("/relations/") {
+            return None;
+        }
+        if line.contains("from=older") {
+            return Some(Route::ok(json!({ "chunk": [second, first] })));
+        }
+        let ts = newest.fetch_add(1, Ordering::SeqCst) as u64;
+        let reply = in_thread(text(&format!("$new-{ts}"), "new", ts), "$root");
+        Some(Route::ok(
+            json!({ "chunk": [reply, second], "next_batch": "older" }),
+        ))
+    });
+    chat.say(vec![root_counting(2)]).await;
+
+    let target = chat.open().await;
+
+    chat.until_shown(&target, |shown| summary_says(shown, 3))
+        .await;
+    assert_eq!(chat.requests_with("/relations/").len(), 2);
+}
+
+#[tokio::test]
+async fn a_latest_reply_known_by_its_id_alone_bounds_the_count_of_its_answer() {
+    let chat = Chat::start("thread-bound-id", false).await;
+    let mut named = root_counting(3);
+    named["unsigned"]["m.relations"]["m.thread"]["latest_event"]["event_id"] = json!("$c");
+    chat.answer(move |line, _| line.contains("/event/").then(|| Route::ok(named.clone())));
+    chat.say(vec![
+        root_counting(2),
+        in_thread(text("$c", "c", 4), "$root"),
+    ])
+    .await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| summary_says(shown, 3))
+        .await;
+
+    chat.say(vec![in_thread(text("$d", "d", 5), "$root")]).await;
+
+    chat.until_shown(&target, |shown| summary_says(shown, 4))
+        .await;
+    assert!(chat.requests_with("/relations/").is_empty());
+}
+
+fn three_replies() -> Vec<Value> {
+    vec![
+        in_thread(text("$a", "a", 2), "$root"),
+        in_thread(text("$b", "b", 3), "$root"),
+        in_thread(text("$c", "c", 4), "$root"),
+    ]
+}
+
+/// `$a` is redacted while `held` keeps back the answer that still counts it.
+async fn redacting_during_an_answer(chat: &Chat, held: &HeldAnswers) {
+    chat.say([vec![root_counting(3)], three_replies()].concat())
+        .await;
+    let target = chat.open().await;
+    held.until_arrived().await;
+
+    chat.say(vec![redaction_of("$a", 9)]).await;
+    chat.all_taken().await;
+    held.release();
+
+    chat.until_shown(&target, |shown| summary_says(shown, 2))
+        .await;
+}
+
+#[tokio::test]
+async fn a_redaction_after_the_server_counted_comes_off_its_count() {
+    let chat = Chat::start("thread-redacted-stated", false).await;
+    let held = HeldAnswers::default();
+    let holding = held.clone();
+    let latest = in_thread(text("$c", "c", 4), "$root");
+    chat.answer(move |line, _| {
+        line.contains("/event/")
+            .then(|| Route::ok(root_counting_until(3, latest.clone())).held_by(&holding))
+    });
+
+    redacting_during_an_answer(&chat, &held).await;
+}
+
+#[tokio::test]
+async fn a_redaction_after_the_replies_were_listed_comes_off_them() {
+    let chat = Chat::start("thread-redacted-listed", false).await;
+    let held = HeldAnswers::default();
+    let holding = held.clone();
+    let mut listed = three_replies();
+    listed.reverse();
+    chat.answer(move |line, _| {
+        if line.contains("/relations/") {
+            return Some(Route::ok(json!({ "chunk": listed })).held_by(&holding));
+        }
+        line.contains("/event/")
+            .then(|| Route::ok(root_counting(3)))
+    });
+
+    redacting_during_an_answer(&chat, &held).await;
+}
+
+#[tokio::test]
+async fn a_thread_slow_to_answer_holds_up_no_other() {
+    let chat = Chat::start("thread-bound-side-by-side", false).await;
+    let held = HeldAnswers::default();
+    let holding = held.clone();
+    let mut other = root_counting(1);
+    other["event_id"] = json!("$other");
+    let answered = other.clone();
+    let reply = in_thread(text("$o", "o", 6), "$other");
+    let listed = reply.clone();
+    chat.answer(move |line, _| {
+        if line.contains("/relations/") {
+            return Some(Route::ok(json!({ "chunk": [listed, listed] })));
+        }
+        if !line.contains("/event/") {
+            return None;
+        }
+        Some(if line.contains("other") {
+            Route::ok(answered.clone())
+        } else {
+            Route::ok(root_counting(2)).held_by(&holding)
+        })
+    });
+    chat.say(vec![root_counting(2)]).await;
+    let target = chat.open().await;
+    held.until_arrived().await;
+
+    chat.say(vec![other, reply]).await;
+    chat.say(vec![in_thread(text("$p", "p", 7), "$other")])
+        .await;
+
+    chat.until_shown(&target, |shown| {
+        shown.iter().any(|message| {
+            message["eventId"] == "$other" && message["threadSummary"]["numReplies"] == 2
+        })
+    })
+    .await;
+    held.release();
 }
 
 #[tokio::test]

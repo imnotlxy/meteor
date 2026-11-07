@@ -47,8 +47,10 @@ fi
 
 mapfile -t scenarios <"$E2E_RUN_STATE/scenarios"
 for scenario in "${scenarios[@]}"; do
-  # Exactly one mkdir of a name succeeds, in whichever session.
-  mkdir "$E2E_RUN_STATE/claimed/$scenario" 2>/dev/null || continue
+  # O_EXCL has exactly one winner, in whichever session. mkdir need not: the
+  # one of uutils looks for the name before making it, and of sessions racing
+  # for a name several can succeed.
+  (set -o noclobber && : >"$E2E_RUN_STATE/claimed/$scenario") 2>/dev/null || continue
   scenario_out=$E2E_OUT/$scenario
   mkdir -p "$scenario_out"
   work_dir=/tmp/$scenario
@@ -64,7 +66,8 @@ for scenario in "${scenarios[@]}"; do
     timeout --foreground 30m flutter test --no-pub -d linux \
     "integration_test/${scenario}_test.dart" \
     2>&1 | tee "$scenario_out/app.log" >&4 || status=$?
-  echo "$status $((SECONDS - started))" >"$E2E_RUN_STATE/results/$scenario"
+  # Appended so that run.sh sees a scenario that ran twice.
+  echo "$status $((SECONDS - started))" >>"$E2E_RUN_STATE/results/$scenario"
   [ "$E2E_JOBS" = 1 ] || {
     [ "$status" = 0 ] && echo "ok $scenario" || echo "FAILED $scenario"
   }

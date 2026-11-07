@@ -147,11 +147,17 @@ done
 
 failed=()
 unfinished=()
+repeated=()
 new_durations=$(mktemp "$durations.XXXXXX")
 while read -r scenario; do
   result=$E2E_RUN_STATE/results/$scenario
-  if [ ! -e "$result" ]; then
+  if [ ! -s "$result" ]; then
     unfinished+=("$scenario")
+    continue
+  fi
+  # Runs of one scenario share its output directory, so none of them counts.
+  if [ "$(wc -l <"$result")" != 1 ]; then
+    repeated+=("$scenario")
     continue
   fi
   read -r status seconds <"$result"
@@ -167,10 +173,13 @@ echo "output: $E2E_OUT"
 if [ ${#unfinished[@]} != 0 ]; then
   echo "a session died, unfinished: ${unfinished[*]}" >&2
 fi
+if [ ${#repeated[@]} != 0 ]; then
+  echo "ran more than once: ${repeated[*]}" >&2
+fi
 if [ ${#failed[@]} != 0 ]; then
   echo "failed: ${failed[*]}" >&2
 fi
-if [ ${#failed[@]} != 0 ] || [ ${#unfinished[@]} != 0 ]; then
+if [ ${#failed[@]} != 0 ] || [ ${#unfinished[@]} != 0 ] || [ ${#repeated[@]} != 0 ]; then
   exit 1
 fi
 echo "$scenario_count scenario(s) passed"
