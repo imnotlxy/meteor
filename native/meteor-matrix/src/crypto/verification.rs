@@ -27,10 +27,16 @@
 //! whose key is missing is held until its key arrives, for as long as a
 //! verification can live at all: it may be a request or a step.
 //!
+//! A flow that timed out ends when [`verification_timeout`] says so, not with
+//! whichever sync comes next.
+//!
 //! Finished flows stay until the UI dismisses them, so their outcome cannot be
 //! missed.
 
-use super::security::{Security, ToDeviceHead};
+use super::{
+    security::{Security, ToDeviceHead},
+    verification_timeout,
+};
 use futures_util::{Stream, StreamExt};
 use matrix_sdk_common::deserialized_responses::DecryptedRoomEvent;
 use matrix_sdk_crypto::{
@@ -61,6 +67,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{Notify, watch};
+use tokio_util::sync::CancellationToken;
 
 const REQUEST_TO_DEVICE: &str = "m.key.verification.request";
 const READY: &str = "m.key.verification.ready";
@@ -114,6 +121,28 @@ pub(super) struct VerificationSide {
     held_events: StdMutex<Vec<HeldEvent>>,
     /// For a key that came while its event was on the way to `held_events`.
     held_event_late: Notify,
+    /// How many flows are followed, for tests to wait for them to stop.
+    #[cfg(test)]
+    pub(super) running_flows: watch::Sender<usize>,
+}
+
+/// Counts a flow as followed while it lives.
+#[cfg(test)]
+struct RunningFlow(watch::Sender<usize>);
+
+#[cfg(test)]
+impl RunningFlow {
+    fn enter(running: &watch::Sender<usize>) -> Self {
+        running.send_modify(|running| *running += 1);
+        Self(running.clone())
+    }
+}
+
+#[cfg(test)]
+impl Drop for RunningFlow {
+    fn drop(&mut self) {
+        self.0.send_modify(|running| *running -= 1);
+    }
 }
 
 /// An encrypted room event that may turn out to belong to a verification.
@@ -139,6 +168,8 @@ impl Default for VerificationSide {
             fed_events: StdMutex::default(),
             held_events: StdMutex::default(),
             held_event_late: Notify::new(),
+            #[cfg(test)]
+            running_flows: watch::Sender::new(0),
         }
     }
 }
@@ -562,7 +593,7 @@ impl Security {
             .cloned()
             .collect();
         for flow in flows {
-            self.fail_flow(&flow.request, failure(MISSED_STEPS)).await;
+            self.fail_flow(&flow.request, failure(MISSED_STEPS));
         }
     }
 
@@ -577,8 +608,7 @@ impl Security {
             .cloned()
             .collect();
         for flow in flows {
-            self.fail_flow(&flow.request, failure(MACHINE_REPLACED))
-                .await;
+            self.fail_flow(&flow.request, failure(MACHINE_REPLACED));
         }
     }
 
@@ -601,12 +631,12 @@ impl Security {
                 let this = self.clone();
                 self.tasks.spawn(async move {
                     if let Err(error) = this.send_verification(outgoing).await {
-                        this.fail_flow(&request, error).await;
+                        this.fail_flow(&request, error);
                     }
                 });
             }
             Ok(None) => {}
-            Err(error) => self.fail_flow(&request, error).await,
+            Err(error) => self.fail_flow(&request, error),
         }
     }
 
@@ -662,7 +692,11 @@ impl Security {
 
     /// Follows one flow until it ends, its slot is cleared or the account ends.
     async fn drive_flow(self: Arc<Self>, request: VerificationRequest) {
+        #[cfg(test)]
+        let _running = RunningFlow::enter(&self.verification.running_flows);
         let mut request_changes = Box::pin(request.changes());
+        let flow_over = CancellationToken::new();
+        let _flow_over = flow_over.clone().drop_guard();
         loop {
             // The streamed states can lag behind, so what counts is the
             // current one. Each transition may hand over another SAS, so it is
@@ -683,16 +717,14 @@ impl Security {
                         request.flow_id().as_str(),
                         |flow| flow.sas = Some(current),
                     );
-                    if let Err(error) = self.accept_sas_if_started(sas).await {
-                        self.fail_flow(&request, error).await;
-                    }
+                    self.accept_sas_if_started(&request, sas, &flow_over);
                 }
                 (VerificationRequestState::Transitioned { .. }, None) => {
                     let error = HubError::new(
                         ErrorCode::Unsupported,
                         "The other device chose an unsupported verification method",
                     );
-                    self.fail_flow(&request, error).await;
+                    self.fail_flow(&request, error);
                 }
                 (VerificationRequestState::Done, _) => {
                     self.finish_flow(&request, FlowOutcome::Done);
@@ -720,9 +752,7 @@ impl Security {
             };
             self.status_changed();
             if flow.outcome.is_some() {
-                if let Err(error) = self.driver.forget_finished_verifications().await {
-                    eprintln!("meteor: letting go of a verification failed: {error}");
-                }
+                self.go_over_verifications().await;
                 return;
             }
 
@@ -733,7 +763,16 @@ impl Security {
                     }
                 }
                 Some(_) = next_sas_change(&mut sas_changes) => {}
+                () = verification_timeout::of_flow(&request, sas.as_ref()) => {
+                    self.go_over_verifications().await;
+                }
             }
+        }
+    }
+
+    async fn go_over_verifications(&self) {
+        if let Err(error) = self.driver.go_over_verifications().await {
+            eprintln!("meteor: going over verifications failed: {error}");
         }
     }
 
@@ -769,7 +808,7 @@ impl Security {
 
     /// Ends a flow that can't continue because of a local error and cancels
     /// the request, so neither side keeps waiting.
-    async fn fail_flow(&self, request: &VerificationRequest, error: HubError) {
+    fn fail_flow(&self, request: &VerificationRequest, error: HubError) {
         let cancelled = VerificationCancellationData {
             user_id: request.other_user().to_string(),
             flow_id: request.flow_id().as_str().to_owned(),
@@ -779,7 +818,17 @@ impl Security {
             reason: error.message,
         };
         self.finish_flow(request, FlowOutcome::Cancelled(cancelled));
-        let _ = self.send_verification_if_any(request.cancel()).await;
+        self.send_cancel(request.cancel());
+    }
+
+    /// The other side is owed a cancel however long the network stays away,
+    /// and long after the flow is over here, so it goes out with what the
+    /// machine has to send, which is offered again with every sync round.
+    fn send_cancel(&self, cancel: Option<OutgoingVerificationRequest>) {
+        match cancel {
+            Some(cancel) => self.outgoing.owe(cancel.into()),
+            None => self.driver.wake_outgoing(),
+        }
     }
 
     fn cancellation(
@@ -836,11 +885,31 @@ impl Security {
     }
 
     /// Accepts the other side's start; our own SAS waits for them instead.
-    async fn accept_sas_if_started(&self, sas: &Sas) -> Result<(), HubError> {
-        if matches!(sas.state(), SasState::Started { .. }) {
-            self.send_verification_if_any(sas.accept()).await?;
+    /// The accept goes out beside the flow, which has to go on following its
+    /// state and its time while the network is away, and is pointless once
+    /// the flow is over.
+    fn accept_sas_if_started(
+        self: &Arc<Self>,
+        request: &VerificationRequest,
+        sas: &Sas,
+        flow_over: &CancellationToken,
+    ) {
+        if !matches!(sas.state(), SasState::Started { .. }) {
+            return;
         }
-        Ok(())
+        self.driver.wake_outgoing();
+        let Some(accept) = sas.accept() else {
+            return;
+        };
+        let this = self.clone();
+        let request = request.clone();
+        let flow_over = flow_over.clone();
+        self.tasks.spawn(async move {
+            let sent = flow_over.run_until_cancelled(this.send_verification(accept));
+            if let Some(Err(error)) = sent.await {
+                this.fail_flow(&request, error);
+            }
+        });
     }
 
     async fn send_verification(
@@ -964,7 +1033,7 @@ impl Security {
             Err(error) => Err(error),
         };
         if let Err(error) = sent {
-            self.fail_flow(&flow.request, error.clone()).await;
+            self.fail_flow(&flow.request, error.clone());
             return Err(error);
         }
         Ok(())
@@ -972,9 +1041,12 @@ impl Security {
 
     /// Declines, withdraws or aborts the flow at whatever stage it is; the
     /// other side is told either way.
-    pub async fn cancel_verification(&self, user_id: &str, flow_id: &str) {
-        if let Ok(flow) = self.flow(user_id, flow_id) {
-            let _ = self.send_verification_if_any(flow.request.cancel()).await;
+    pub fn cancel_verification(&self, user_id: &str, flow_id: &str) {
+        if let Ok(flow) = self.flow(user_id, flow_id)
+            && flow.outcome.is_none()
+            && !flow.request.is_cancelled()
+        {
+            self.send_cancel(flow.request.cancel());
         }
     }
 
@@ -1004,7 +1076,7 @@ impl Security {
         Ok(())
     }
 
-    pub async fn report_sas_mismatch(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
+    pub fn report_sas_mismatch(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
         let flow = self.flow(user_id, flow_id)?;
         let sas = flow.sas.ok_or_else(no_sas)?;
         // Marked before sending: the flow's task may see the cancel first.
@@ -1012,8 +1084,8 @@ impl Security {
             .update(&flow.user_id, &flow.flow_id, |flow| {
                 flow.reported_mismatch = true;
             });
-        self.send_verification_if_any(sas.cancel_with_code(CancelCode::MismatchedSas))
-            .await
+        self.send_cancel(sas.cancel_with_code(CancelCode::MismatchedSas));
+        Ok(())
     }
 
     /// Forgets a finished flow once the UI has shown its outcome.

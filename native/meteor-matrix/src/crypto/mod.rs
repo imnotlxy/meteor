@@ -29,6 +29,7 @@ mod sync;
 pub(crate) mod test_server;
 mod tracking;
 mod verification;
+mod verification_timeout;
 
 pub use backup::{BackedUpKey, BackupPhase, ImportedKeys};
 pub use bootstrap::OwnVerification;
@@ -73,3 +74,5 @@ mod security_tests;
 mod sync_tests;
 #[cfg(test)]
 mod tracking_tests;
+#[cfg(test)]
+mod verification_driving_tests;

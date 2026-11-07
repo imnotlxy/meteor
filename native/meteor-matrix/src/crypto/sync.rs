@@ -123,12 +123,14 @@ impl E2eeSync {
                 Ok(Round::Failed(Recovery::Retry(backoff) | Recovery::Rejected(backoff))) => {
                     self.driver.catch_up().unreachable();
                     host.wait(&self.connection, backoff).await;
+                    self.driver.wake_outgoing();
                     host.resuming(&self.connection);
                 }
                 Ok(Round::Failed(Recovery::Offline)) => {
                     self.driver.catch_up().unreachable();
                     host.until_reachable(&self.connection).await;
                     self.connection.on_reachable();
+                    self.driver.wake_outgoing();
                     host.resuming(&self.connection);
                 }
                 Ok(Round::Failed(Recovery::SessionInvalid)) => return SyncEnd::SessionInvalid,

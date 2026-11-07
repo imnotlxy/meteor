@@ -108,11 +108,12 @@ impl CryptoDriver {
         Ok(())
     }
 
-    /// Has the machine let go of verifications that are over, which it does
-    /// only when taking in a sync. One that is done still counts as going on,
-    /// and the next request of its user would cancel both, while in-room flows
-    /// give the e2ee connection nothing to answer for a whole poll.
-    pub(super) async fn forget_finished_verifications(&self) -> Result<(), CryptoError> {
+    /// Has the machine go over its verifications, which it does only when
+    /// taking in a sync: it lets go of those that are over and cancels those
+    /// that timed out. One that is done still counts as going on, and the next
+    /// request of its user would cancel both, while in-room flows give the e2ee
+    /// connection nothing to answer for a whole poll.
+    pub(super) async fn go_over_verifications(&self) -> Result<(), CryptoError> {
         let guard = self.guard().await?;
         self.receive_sync(
             &guard,

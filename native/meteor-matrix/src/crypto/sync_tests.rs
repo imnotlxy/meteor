@@ -5,6 +5,7 @@ use super::{
         ALICE, BOB, SyncSeen, TestDevice, TestServer, lease_as_another_process_once_free,
     },
 };
+use futures_util::FutureExt;
 use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
 use matrix_sdk_crypto::store::CryptoStore;
 use meteor_crypto_store::OlmStore;
@@ -294,6 +295,50 @@ async fn the_loop_waits_for_the_server_and_ends_with_the_session() {
     assert!(matches!(end, SyncEnd::SessionInvalid), "{end:?}");
     assert_eq!(host.outages.load(Ordering::Relaxed), 1);
     assert_eq!(host.delivered.load(Ordering::Relaxed), 1);
+}
+
+/// Takes the wake [`E2eeSync::run`] starts with, then notes whether going on
+/// after the outage came with one of its own.
+struct WakeWatchingHost {
+    driver: super::CryptoDriver,
+    woken_on_return: AtomicUsize,
+}
+
+impl E2eeHost for WakeWatchingHost {
+    async fn wait(&self, _connection: &Connection, backoff: Backoff) {
+        tokio::time::sleep(wait_of(backoff, SystemTime::now())).await;
+    }
+
+    async fn until_reachable(&self, _connection: &Connection) {
+        self.driver.inner.wake.notified().await;
+    }
+
+    fn resuming(&self, _connection: &Connection) {
+        if self.driver.inner.wake.notified().now_or_never().is_some() {
+            self.woken_on_return.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    async fn deliver(&self, _changes: E2eeChanges) {}
+}
+
+#[tokio::test]
+async fn coming_back_from_an_outage_sends_what_waited_for_the_network() {
+    let server = TestServer::start().await;
+    let (alice, _bob) = two_devices(&server).await;
+    server.state().failures = vec![
+        ("/sync", Route::page("200 OK", "not a sync response")),
+        ("/sync", revoked()),
+    ];
+    let host = WakeWatchingHost {
+        driver: alice.driver.clone(),
+        woken_on_return: AtomicUsize::new(0),
+    };
+
+    let end = alice.e2ee_sync().await.run(&host).await;
+
+    assert!(matches!(end, SyncEnd::SessionInvalid), "{end:?}");
+    assert_eq!(host.woken_on_return.load(Ordering::Relaxed), 1);
 }
 
 #[tokio::test]

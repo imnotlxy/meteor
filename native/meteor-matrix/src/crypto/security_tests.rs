@@ -569,14 +569,14 @@ async fn a_device_left_without_the_key_asks_again_when_it_restarts() {
     assert!(secret_requests(&server) > asked_before);
 }
 
-const REQUEST_ID: &str = "$request";
+pub(super) const REQUEST_ID: &str = "$request";
 const GAP_START: &str = "t-gap";
 
-fn verification_room() -> &'static RoomId {
+pub(super) fn verification_room() -> &'static RoomId {
     room_id!("!verification:localhost")
 }
 
-fn room_events(events: &[Value]) -> Vec<Raw<AnySyncTimelineEvent>> {
+pub(super) fn room_events(events: &[Value]) -> Vec<Raw<AnySyncTimelineEvent>> {
     events
         .iter()
         .map(|event| match Raw::from_json_string(event.to_string()) {
@@ -602,7 +602,7 @@ fn request_from_alice() -> Value {
     })
 }
 
-fn cancel_from_alice() -> Value {
+pub(super) fn cancel_from_alice() -> Value {
     json!({
         "type": "m.key.verification.cancel",
         "sender": ALICE,
@@ -618,7 +618,7 @@ fn cancel_from_alice() -> Value {
 }
 
 /// Bob, who was asked by Alice to verify in a room.
-async fn asked_to_verify() -> (TestServer, Account) {
+pub(super) async fn asked_to_verify() -> (TestServer, Account) {
     let server = TestServer::start().await;
     let _alice = Account::new(&server, ALICE, "ALICE").await;
     let bob = Account::new(&server, BOB, "BOB").await;
@@ -679,7 +679,7 @@ async fn until_room_released(account: &Account) {
     assert!(released.is_ok());
 }
 
-fn start_from_alice() -> AnyMessageLikeEvent {
+pub(super) fn start_from_alice() -> AnyMessageLikeEvent {
     let event = json!({
         "type": "m.key.verification.start",
         "sender": ALICE,

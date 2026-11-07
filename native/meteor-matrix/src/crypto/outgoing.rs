@@ -2,7 +2,8 @@
 //!
 //! The loop runs when woken, never by a clock. A request that fails stays with
 //! the machine, which offers it again: [`CryptoDriver::wake_outgoing`] comes
-//! with every sync round, so being back online is what gets it out.
+//! with every sync round and as soon as sync finds the server answering again,
+//! so being back online is what gets it out.
 
 use super::{
     driver::{CryptoDriver, CryptoError, CryptoGuard},
@@ -31,7 +32,7 @@ use ruma::{
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     iter, panic,
-    sync::Arc,
+    sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError},
 };
 use tokio::{
     sync::{OwnedMutexGuard, Semaphore},
@@ -152,11 +153,28 @@ pub struct OutgoingRequests {
     driver: CryptoDriver,
     net: Net,
     host: Arc<dyn OutgoingHost>,
+    owed: Arc<StdMutex<Vec<OutgoingRequest>>>,
 }
 
 impl OutgoingRequests {
     pub fn new(driver: CryptoDriver, net: Net, host: Arc<dyn OutgoingHost>) -> Self {
-        Self { driver, net, host }
+        Self {
+            driver,
+            net,
+            host,
+            owed: Arc::default(),
+        }
+    }
+
+    /// Has a request the machine handed over go out with those it keeps, so
+    /// that it is offered again until it is through, as they are.
+    pub(super) fn owe(&self, request: OutgoingRequest) {
+        self.owed_requests().push(request);
+        self.driver.wake_outgoing();
+    }
+
+    fn owed_requests(&self) -> MutexGuard<'_, Vec<OutgoingRequest>> {
+        self.owed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Sends pending requests whenever woken, until dropped, which cancels
@@ -214,12 +232,18 @@ impl OutgoingRequests {
         // however long a query takes, so that second query is the price.
         let mut requests = guard.outgoing_requests().await?;
         drop(guard);
+        requests.extend(self.owed_requests().iter().cloned());
         requests.retain(|outgoing| !in_flight.has(outgoing));
         for outgoing in requests {
             let id = outgoing.request_id().to_owned();
             let kind = Kind::of(&outgoing);
             let this = self.clone();
-            in_flight.start(id, kind, async move { this.send(outgoing).await });
+            in_flight.start(id.clone(), kind, async move {
+                this.send(outgoing).await?;
+                this.owed_requests()
+                    .retain(|owed| *owed.request_id() != *id);
+                Ok(())
+            });
         }
         Ok(())
     }

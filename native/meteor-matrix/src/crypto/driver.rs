@@ -523,6 +523,7 @@ impl CryptoDriver {
             sender_device_trust_requirement: TrustRequirement::Untrusted,
         };
         let flow_steps = self.inner.flow_steps.lock().await;
+        pause::at("crypto.sync.taking_in").await;
         let received = machine
             .receive_sync_changes_msc4186(changes, &settings)
             .await;
