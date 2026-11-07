@@ -25,5 +25,5 @@ serde_json = { workspace = true }
 tokio = { version = "1.53.1", features = ["macros", "rt", "sync"] }
 
 [dev-dependencies]
-tempfile = "3.27.0"
+meteor-net = { path = "../meteor-net", features = ["testing"] }
 tokio = { version = "1.53.1", features = ["rt-multi-thread"] }

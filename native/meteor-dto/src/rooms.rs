@@ -125,7 +125,7 @@ pub struct RoomMessageBriefData {
     /// Whether this event itself highlights the current user per their push
     /// rules, unlike the room's cumulative unread mention count.
     pub is_mention: bool,
-    /// The SDK's latest event was an edit whose original is not loaded: the
+    /// The latest event was an edit whose original is not loaded: the
     /// event id is the original's but the timestamp is the edit's, so this is
     /// no new message.
     pub is_replacement: bool,

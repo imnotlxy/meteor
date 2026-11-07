@@ -147,7 +147,7 @@ class VerificationCancellation {
   final bool cancelledByUs;
   final VerificationCancelCode code;
 
-  /// The SDK's English reason, or the error message for
+  /// The crypto library's English reason, or the error message for
   /// [VerificationCancelCode.failed].
   final String reason;
 

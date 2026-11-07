@@ -19,6 +19,6 @@ mod pipeline_tests;
 mod player;
 mod probe;
 #[cfg(test)]
-#[path = "../../../../native/hub/src/client/testing/scratch.rs"]
+#[path = "../../../../native/meteor-net/src/testing/scratch.rs"]
 mod scratch;
 mod texture;

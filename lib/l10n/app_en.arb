@@ -1223,7 +1223,7 @@
       },
       "reason": {
         "type": "String",
-        "description": "English reason from the Matrix SDK."
+        "description": "English reason from the crypto library."
       }
     }
   },
@@ -1240,7 +1240,7 @@
       },
       "reason": {
         "type": "String",
-        "description": "English reason from the Matrix SDK."
+        "description": "English reason from the crypto library."
       }
     }
   },
@@ -1257,7 +1257,7 @@
       },
       "reason": {
         "type": "String",
-        "description": "English reason from the Matrix SDK."
+        "description": "English reason from the crypto library."
       }
     }
   },

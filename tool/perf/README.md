@@ -388,7 +388,7 @@ To tell them apart:
 2. If it is unclear, run again with twice the N. A one-off step gives the same
    end value; a leak doubles its total growth.
 3. Find the owner by column. Growth in Dart heap or Dart ext is on the Dart
-   side; Rust or SQLite is in the hub or the Matrix SDK; other malloc with flat
+   side; Rust or SQLite is in the Rust crates; other malloc with flat
    Rust and SQLite is the engine or embedder. RSS alone also moves with glibc's
    arenas and the GPU driver, so do not judge by RSS only.
 

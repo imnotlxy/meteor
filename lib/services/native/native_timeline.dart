@@ -98,7 +98,7 @@ class NativeTimeline implements ChatTimelineSource {
   static final _decodedByKey = <String, Map<int, ChatMessage>>{};
 
   /// Mirrors `MAX_RETAINED_MAIN_TIMELINES` in
-  /// `native/hub/src/client/timeline/retention.rs`, but evicts by last read
+  /// `native/meteor-matrix/src/timelines/mod.rs`, but evicts by last read
   /// and counts thread and focused timelines too: a miss only costs one
   /// decode of the snapshot, which does not justify mirroring Rust's policy.
   static const _maxRetainedDecodes = 10;
@@ -119,7 +119,7 @@ class NativeTimeline implements ChatTimelineSource {
   String get _viewKey =>
       '${_hub.accountId}|${_key(roomId, threadRootEventId, focusedEventId)}';
 
-  /// Mirrors `TimelineTarget::key` in `native/hub/src/client/timeline/mod.rs`.
+  /// Mirrors `TimelineTarget::key` in `native/meteor-matrix/src/timelines/target.rs`.
   static String _key(
     String roomId,
     String? threadRootEventId,

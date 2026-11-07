@@ -35,7 +35,7 @@ class _FakeTimeline extends FakeTimeline {
   /// Makes [fetchReplyDetails] fail, as when the timeline is gone.
   bool failFetching = false;
 
-  /// What the SDK reports once [fetchReplyDetails] was called.
+  /// What Rust reports once [fetchReplyDetails] was called.
   ChatReplyDetails? fetchedDetails;
   int _revision = 0;
 

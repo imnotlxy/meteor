@@ -30,7 +30,7 @@ typedef MediaByteFetch = Future<Uint8List?> Function({required bool refetch});
 /// when media is reachable again: another download succeeds, or sync
 /// recovers (see [start]). Failures that will not, such as a missing file,
 /// and copies that did not decode wait for the user to ask again. Evicted
-/// copies are cheap to restore since the SDK keeps media in its disk store.
+/// copies are cheap to restore since Rust keeps media in its disk cache.
 class MediaByteCache {
   static const int maxCachedBytes = 96 * 1024 * 1024;
 

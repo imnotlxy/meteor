@@ -52,7 +52,7 @@ that never crashed.
 A send the crash interrupted has an unknown outcome and isn't repeated: the
 client's own queue has to finish it, which is what the check looks at.
 
-SDK state like the sync position is only kept by a process started with rooms in
+State like the sync position is only kept by a process started with rooms in
 its store, so a crash in the process that signed in tests something else than a
 crash after a restart. Each case therefore names its phase, `fresh` or `restored`:
 the workload includes a clean restart, and passings are counted and armed apart

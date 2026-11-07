@@ -16,8 +16,7 @@ import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/status_view.dart';
 
 /// The rooms and subspaces of one space, loaded page by page from the
-/// server's `/hierarchy` through the SDK's `SpaceRoomList` (Element X's space
-/// screen).
+/// server's `/hierarchy` (Element X's space screen).
 class SpaceRoomListView extends StatefulWidget {
   /// What is already known about the space, shown until the hierarchy loads.
   final SpaceRoom space;
@@ -53,9 +52,9 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
   bool _isDeclinePending = false;
   final Set<String> _pendingJoinRoomIds = <String>{};
 
-  /// Memberships gained here, shown until the hierarchy entry catches up: the
-  /// SDK only refreshes entries on sync updates, which may lag (or, for
-  /// knocks, never come on some servers).
+  /// Memberships gained here, shown until the hierarchy entry catches up: an
+  /// entry takes its membership from the store, which may lag the server (or,
+  /// for knocks, never hear of it on some servers).
   final Map<String, SpaceRoomMembership> _membershipOverrides = {};
 
   final _scrollController = ScrollController();

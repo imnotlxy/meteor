@@ -2,7 +2,7 @@
 
 ## Building the Rust library
 
-The app's Rust code (`native/hub`) and the GStreamer plugin's (`packages/meteor_gstreamer/rust`) are built by Dart build hooks (`hook/build.dart` of each package, using `packages/meteor_cargo`) whenever Flutter builds the app: `flutter run` and `flutter build` invoke cargo themselves, and the libraries are bundled as native assets. Only [rustup](https://rustup.rs) (or another Rust toolchain on `PATH`) is needed, plus the standard library of every target the app is built for:
+The app's Rust code (the crates in `native`, linked into `native/hub`) and the GStreamer plugin's (`packages/meteor_gstreamer/rust`) are built by Dart build hooks (`hook/build.dart` of each package, using `packages/meteor_cargo`) whenever Flutter builds the app: `flutter run` and `flutter build` invoke cargo themselves, and the libraries are bundled as native assets. Only [rustup](https://rustup.rs) (or another Rust toolchain on `PATH`) is needed, plus the standard library of every target the app is built for:
 
 | Platform | Targets |
 | --- | --- |

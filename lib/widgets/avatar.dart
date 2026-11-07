@@ -11,7 +11,7 @@ import 'package:meteor/widgets/user_presence.dart';
 /// Displays a Matrix room or user avatar with a themed initial fallback.
 ///
 /// When a Matrix room avatar URL is provided, the widget asks Rust to fetch a
-/// cached thumbnail through the Matrix SDK so authenticated media works without
+/// cached thumbnail so authenticated media works without
 /// exposing access tokens to Flutter image providers. With [presenceUserId]
 /// it overlays that user's presence dot and follows its changes.
 class Avatar extends StatefulWidget {

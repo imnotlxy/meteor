@@ -177,7 +177,7 @@ pub struct MessageSearchFilterData {
 }
 
 /// Also served to Dart pre-encoded through the hand-written FFI snapshot
-/// (`client::timeline::snapshot`), so its layout must stay in sync with
+/// (`meteor_timeline::snapshot`), so its layout must stay in sync with
 /// `ChatMessage.fromJson` on the Dart side.
 #[derive(Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -254,7 +254,7 @@ pub struct ChatMessageData {
     /// (main or thread) it is projected into.
     pub read_receipts: Vec<ChatReadReceiptData>,
     pub reply_to_event_id: Option<String>,
-    /// What the SDK knows of the replied-to message, which the reply block
+    /// What is known of the replied-to message, which the reply block
     /// shows when that message is not loaded itself.
     pub reply_details: Option<ChatReplyDetailsData>,
     /// Set on thread roots in the room's main timeline.
@@ -383,7 +383,7 @@ pub struct ChatReadReceiptData {
     pub timestamp: Option<u64>,
 }
 
-/// The replied-to message of a reply, mirroring the SDK's `TimelineDetails`.
+/// The replied-to message of a reply, as far as it was fetched.
 #[derive(Clone, PartialEq, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum ChatReplyDetailsData {

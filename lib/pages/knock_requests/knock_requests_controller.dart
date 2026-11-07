@@ -39,7 +39,7 @@ class KnockRequestsSource {
   );
 }
 
-/// The pending requests to join one room, kept current by the SDK's knock
+/// The pending requests to join one room, kept current by Rust's knock
 /// request updates, together with the progress of the user's answers.
 ///
 /// An answered request stays hidden until the update that drops it arrives,
@@ -54,7 +54,7 @@ class KnockRequestsController extends ChangeNotifier {
   bool _isDisposed = false;
   final Set<String> _answeredEventIds = {};
 
-  /// Marked as seen here, until the SDK's update confirms it.
+  /// Marked as seen here, until Rust's update confirms it.
   final Set<String> _seenEventIds = {};
   final Set<String> _busyEventIds = {};
   final Map<String, (KnockAnswer, HubException)> _failures = {};
@@ -158,7 +158,7 @@ class KnockRequestsController extends ChangeNotifier {
   }
 
   /// Marks the requests as seen, so the room's banner no longer announces
-  /// them. Seen state lives in the SDK's store, which confirms it with the
+  /// them. Seen state lives in the account's store, which confirms it with the
   /// next update.
   Future<void> markSeen(List<KnockRequest> requests) async {
     final newlySeen = [

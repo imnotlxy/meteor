@@ -16,9 +16,6 @@
 //! of a reaction that is still being sent, or the message of an upload. Marking
 //! a row sent completes those in the same transaction, so a crash finds them
 //! either still waiting or ready to go.
-//!
-//! This replaces the SDK's send queue, `Timeline::send` and its handles, and
-//! the backoff around them, for which the queue had to be disabled and resumed.
 
 mod actions;
 mod attachments;

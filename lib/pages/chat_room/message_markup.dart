@@ -498,7 +498,7 @@ class _MessageMarkupBuilder {
         offset: _buffer.length,
         url: src,
         alt: alt,
-        // The SDK's HTML sanitizer drops `data-mx-emoticon`, so the
+        // ruma's HTML sanitizer drops `data-mx-emoticon`, so the
         // `:shortcode:` alt or title that MSC2545 senders also write is
         // accepted as the marker.
         isEmoticon:

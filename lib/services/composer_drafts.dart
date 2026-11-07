@@ -1,7 +1,8 @@
 /// Persistence of unsent composer content per room and thread.
 ///
-/// Drafts live in the account's Rust state store (`native/hub/src/client/
-/// messages/drafts.rs`), so they survive restarts and never leak into another account.
+/// Drafts live in the account's Rust state store
+/// (`native/meteor-matrix/src/send/drafts.rs`), so they survive restarts and
+/// never leak into another account.
 /// Each room and thread has two of them (see [ComposerDraftSlot]): the
 /// message being written and an uncommitted edit.
 library;

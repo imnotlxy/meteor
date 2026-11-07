@@ -60,8 +60,8 @@ class SignOutController {
   final void Function() _resetAccountState;
 
   /// Removing the pusher is a courtesy (the homeserver drops a device's
-  /// pushers on logout anyway) and the SDK retries it for a long time against
-  /// a failing server, so it must never hold up leaving the account.
+  /// pushers on logout anyway) and a rate limited request waits for as long
+  /// as the server asks, so it must never hold up leaving the account.
   final Duration _pusherRemovalBudget;
   StreamSubscription<void>? _subscription;
   StreamSubscription<bool>? _restoreSubscription;

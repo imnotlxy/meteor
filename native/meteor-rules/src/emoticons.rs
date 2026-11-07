@@ -77,7 +77,7 @@ impl SpanBuilder {
             .or_else(|| attribute(element, "title"))
             .unwrap_or_default();
         let url = attribute(element, "src").filter(|src| src.starts_with("mxc://"));
-        // The SDK's HTML sanitizer drops `data-mx-emoticon` from timeline
+        // ruma's HTML sanitizer drops `data-mx-emoticon` from timeline
         // items, so a `:shortcode:` alt also marks an emoticon, as in
         // `message_text.dart`.
         let is_emoticon = attribute(element, "data-mx-emoticon").is_some()

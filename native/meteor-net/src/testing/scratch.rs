@@ -7,8 +7,8 @@
 //! anyone can take marks a directory nobody owns, with no process ids or
 //! timeouts to get wrong.
 //!
-//! `meteor_gstreamer` compiles a copy of this file into its tests, which is why
-//! it depends on nothing else.
+//! `meteor_gstreamer` compiles this same file into its tests, which is why it
+//! depends on nothing else in this crate.
 
 use std::{
     fs::{self, File, TryLockError},

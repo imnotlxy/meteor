@@ -14,12 +14,8 @@
 //! Each test registers users of its own, since a backup or an identity belongs
 //! to the whole account.
 
-#[allow(dead_code, reason = "the tests take only directories from it")]
-#[path = "../../hub/src/client/testing/scratch.rs"]
-mod scratch;
-
 mod live_tests {
-    use super::scratch::{ScratchDir, scratch_dir};
+    use meteor_net::testing::{ScratchDir, scratch_dir};
     use serde_json::{Value, json};
     use std::{
         collections::VecDeque,
@@ -392,8 +388,8 @@ mod live_tests {
         second.status(|status| status["ownDeviceStatus"] == "verified");
     }
 
-    /// The SDK keeps the start of the side sorting first, whichever of the
-    /// two sent the request.
+    /// The crypto library keeps the start of the side sorting first, whichever
+    /// of the two sent the request.
     fn both_sides_start(test: &str, requester_device: &str, peer_device: &str) {
         let user = registered(test);
         let mut requester = Device::new(&format!("{test}-a"), &user, requester_device);

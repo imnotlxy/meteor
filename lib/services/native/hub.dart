@@ -747,7 +747,7 @@ abstract base class AccountCommands {
 
   /// Fetches an image addressed only by its mxc URI, such as an inline
   /// emoticon; [original] skips thumbnailing so animations survive. With
-  /// [refetch] (and in [messageImage]), copies in the SDK's media store are
+  /// [refetch] (and in [messageImage]), copies in Rust's media cache are
   /// dropped first, for when the stored copy did not decode.
   Future<Uint8List?> mxcImage({
     required String url,

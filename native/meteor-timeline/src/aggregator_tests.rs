@@ -561,7 +561,7 @@ fn stripped(event_type: &str, id: &str) -> Value {
 }
 
 /// The first the client hears of these is a page of history, redacted: what
-/// they related to is gone, and like the SDK's timeline it cannot hide them.
+/// they related to is gone, so it cannot hide them.
 #[test]
 fn a_stripped_event_of_unknown_relation_shows_as_deleted() {
     for event_type in [

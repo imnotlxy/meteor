@@ -438,9 +438,8 @@ class AppSettingsController extends ChangeNotifier {
   /// this device. Some servers cannot find words in CJK text.
   bool get useServerMessageSearch => _get(_useServerMessageSearch);
 
-  /// Whether messages of a type Meteor does not know are left out, as the
-  /// Matrix SDK would, rather than shown by their text. Rust reads the saved
-  /// value too, for notifications resolved without the app running.
+  /// Whether messages of a type Meteor does not know are left out rather than
+  /// shown by their text. Rust reads the saved value too, for notifications resolved without the app running.
   bool get hideUnknownEvents => _get(_hideUnknownEvents);
 
   /// Whether a voice message that ends goes on to the next one in the same

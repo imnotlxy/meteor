@@ -7,6 +7,3 @@ mod ffi;
 pub use ffi::headless;
 #[cfg(feature = "memdebug")]
 mod memdebug;
-#[cfg(test)]
-#[path = "client/testing/scratch.rs"]
-mod scratch;

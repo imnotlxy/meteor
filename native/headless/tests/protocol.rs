@@ -11,11 +11,7 @@
 //!
 //! `METEOR_HEADLESS_BIN` picks the build, by default the one of this workspace.
 
-#[allow(dead_code, reason = "the tests take only directories from it")]
-#[path = "../../hub/src/client/testing/scratch.rs"]
-mod scratch;
-
-use scratch::{ScratchDir, scratch_dir};
+use meteor_net::testing::{ScratchDir, scratch_dir};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};

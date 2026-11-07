@@ -3,9 +3,8 @@
 //! A page says how a thread stood when the server answered. What came since
 //! is in the store, and is worked out whenever the list is read: replies newer
 //! than the newest the server knew of count on top of its count, and those it
-//! counted that were redacted since come off it. Like the list of the SDK this
-//! replaces, the list keeps its order and takes in no new threads until it is
-//! reloaded.
+//! counted that were redacted since come off it. The list keeps its order and
+//! takes in no new threads until it is reloaded.
 
 use super::{
     Timelines, lock,

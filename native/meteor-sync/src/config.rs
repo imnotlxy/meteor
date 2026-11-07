@@ -1,6 +1,6 @@
 //! What Meteor asks of the server: the sliding sync settings of both
-//! connections, field for field those of the SDK's `RoomListService` and
-//! `EncryptionSyncService`, except for naming the user instead of `$ME`.
+//! connections, field for field those of the builds on matrix-sdk-ui, which
+//! `tests/sdk_parity.rs` compares, except for naming the user instead of `$ME`.
 
 use ruma::{UserId, api::client::sync::sync_events::v5, events::StateEventType};
 use std::time::Duration;

@@ -192,8 +192,8 @@ class _MessageListState extends State<_MessageList> {
   int? _replyLookupRevision;
   Map<String, ChatMessage> _replyLookupByEventId = const {};
 
-  /// Replies whose quote was requested while the SDK had none; a reply is
-  /// dropped once the SDK has one. Both sets hold for the timeline instance
+  /// Replies whose quote was requested while Rust had none; a reply is
+  /// dropped once Rust has one. Both sets hold for the timeline instance
   /// of the row inputs' `timelineGeneration` only.
   final Set<String> _replyDetailsRequested = {};
 

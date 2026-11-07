@@ -2,10 +2,10 @@
 //! shell: everything but the [`AccountRuntime`] is the app's.
 
 use super::events::DartEvents;
-use crate::scratch::{ScratchDir, scratch_dir};
 use futures_util::future::BoxFuture;
 use meteor_dto::{HubError, SyncState, SyncStatusData};
 use meteor_matrix::accounts::{Account, AccountManager, AccountRuntime, SyncPolicy};
+use meteor_net::testing::{ScratchDir, scratch_dir};
 use serde_json::json;
 use std::sync::Arc;
 use tokio::sync::Semaphore;

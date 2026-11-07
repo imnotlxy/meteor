@@ -372,8 +372,8 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
   }
 
   /// The app-wide verification dialog takes over once the flow exists. A
-  /// second request to the same device would make the SDK cancel both, so
-  /// the device stays busy until the first one is out.
+  /// second request to the same device would make the crypto library cancel
+  /// both, so the device stays busy until the first one is out.
   Future<void> _verifyDevice(DeviceInfo device) async {
     final deviceId = device.deviceId;
     if (_busyDeviceIds.contains(deviceId)) return;
