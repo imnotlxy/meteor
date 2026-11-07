@@ -73,7 +73,7 @@ const MEDIA_STORE: &str = "matrix-sdk-media.sqlite3";
 const CRYPTO_STORE: &str = "matrix-sdk-crypto.sqlite3";
 const TEMPORARY_SUFFIX: &str = ".importing";
 const POSITION_FILE: &str = "meteor-room-list-position";
-const MIGRATION_LOCK: &str = "migration.lock";
+pub(crate) const MIGRATION_LOCK: &str = "migration.lock";
 
 /// Why an import did not finish. The old stores are all still there, and the
 /// next start of the account tries again.

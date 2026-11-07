@@ -49,6 +49,7 @@
 //! at it and locking it. The card's lock is only held for the file access of
 //! one update, and nothing is waited for under it.
 
+use crate::import::MIGRATION_LOCK;
 use meteor_dto::AccountUnreadData;
 use meteor_net::SessionStore;
 pub use meteor_net::{
@@ -589,6 +590,7 @@ pub fn remove_if_empty(dir: &AccountDir) {
         dir.session_lock_file(),
         dir.path().join(REFRESH_FLIGHT_LOCK_FILE),
         dir.path().join(REFRESH_LOCK_FILE),
+        dir.path().join(MIGRATION_LOCK),
         dir.path().join(ACCOUNT_LOCK_FILE),
         dir.discard_marker(),
     ]);

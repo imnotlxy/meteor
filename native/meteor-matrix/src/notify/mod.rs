@@ -31,6 +31,8 @@ mod standalone;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use inbox::INBOX_DIR;
+
 pub use actions::ActionOutcome;
 pub use inbox::keep_taking_in_actions;
 

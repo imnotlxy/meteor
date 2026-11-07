@@ -4,6 +4,7 @@ use super::layout::{
     self, AccountDir, AccountLockError, DATA_DIR, DOOMED_DATA_DIR, DOOMED_NATIVE_DIR, NATIVE_DIR,
     REPLACED_STORES_DIR,
 };
+use crate::notify::INBOX_DIR;
 use std::{io, path::Path};
 
 /// Removes `account` with everything stored of it if `wanted` says so of the
@@ -38,6 +39,7 @@ fn discard_account(account: &AccountDir) -> io::Result<()> {
     let _ = std::fs::remove_file(account.session_file());
     drop(session);
     remove_stores(account.path());
+    remove_dir_if_present(&account.path().join(INBOX_DIR));
     remove_chat_backgrounds(account);
     remove_media_cache_without_accounts(account);
     layout::remove_if_empty(account);
@@ -166,6 +168,8 @@ mod tests {
     use crate::accounts::layout::{
         self, AccountDir, AccountLockError, DOOMED_DATA_DIR, SESSION_FILE,
     };
+    use crate::import::MIGRATION_LOCK;
+    use crate::notify::INBOX_DIR;
     use crate::testing::{OtherProcess, scratch_dir};
     use std::path::Path;
 
@@ -193,6 +197,21 @@ mod tests {
 
         assert!(!gone.path().exists());
         assert!(kept.has_session() && kept.store().exists());
+    }
+
+    #[test]
+    fn a_removed_account_leaves_no_notification_action_or_import_lock() {
+        let app = scratch_dir("remove-leftovers");
+        let gone = account(&app, "gone");
+        let inbox = gone.path().join(INBOX_DIR);
+        let prepared = std::fs::create_dir_all(&inbox)
+            .and_then(|()| std::fs::write(inbox.join("reply.json"), "{}"))
+            .and_then(|()| std::fs::write(gone.path().join(MIGRATION_LOCK), ""));
+        assert!(prepared.is_ok(), "{prepared:?}");
+
+        assert!(remove_account(&gone).is_ok());
+
+        assert!(!gone.path().exists());
     }
 
     #[test]

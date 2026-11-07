@@ -23,7 +23,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const INBOX_DIR: &str = "notification-actions";
+pub(crate) const INBOX_DIR: &str = "notification-actions";
 const ENTRY_EXTENSION: &str = "json";
 
 /// Sessions of one account in this process don't overlap, but the ways into
