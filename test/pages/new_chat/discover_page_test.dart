@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/space.dart';
@@ -55,6 +56,7 @@ void main() {
             required String homeserver,
             required String query,
             required bool spacesOnly,
+            CommandCancellation? cancellation,
           }) async => directory,
           lookupRoomAddress: (query) async => null,
           joinRoom: (roomIdOrAlias, {via = const []}) async {

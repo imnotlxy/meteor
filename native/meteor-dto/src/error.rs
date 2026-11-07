@@ -36,6 +36,8 @@ pub enum ErrorCode {
     UserLocked,
     /// The user turned a login down in the browser.
     LoginCancelled,
+    /// Whoever issued the command no longer wants its answer.
+    Cancelled,
     /// A login signed in to an account the app is already signed in to.
     AccountExists,
     /// The account is open already, usually in another running process.
@@ -75,7 +77,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 28] = [
+    pub(crate) const ALL: [Self; 29] = [
         Self::Network,
         Self::Timeout,
         Self::RateLimited,
@@ -90,6 +92,7 @@ impl ErrorCode {
         Self::UserDeactivated,
         Self::UserLocked,
         Self::LoginCancelled,
+        Self::Cancelled,
         Self::AccountExists,
         Self::AccountInUse,
         Self::RefreshTokensRequired,
@@ -172,6 +175,7 @@ mod tests {
                 "userDeactivated",
                 "userLocked",
                 "loginCancelled",
+                "cancelled",
                 "accountExists",
                 "accountInUse",
                 "refreshTokensRequired",
@@ -199,6 +203,7 @@ mod tests {
                 ErrorCode::UserDeactivated
                 | ErrorCode::UserLocked
                 | ErrorCode::LoginCancelled
+                | ErrorCode::Cancelled
                 | ErrorCode::AccountExists
                 | ErrorCode::RefreshTokensRequired
                 | ErrorCode::NeedsSignIn
@@ -217,4 +222,14 @@ mod tests {
             assert_eq!(kept, expected, "{code:?}");
         }
     }
+}
+
+/// A running command failed for now and is trying again: what its caller shows
+/// until the answer comes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandTroubleData {
+    pub request_id: u64,
+    pub error_code: String,
+    pub message: String,
 }

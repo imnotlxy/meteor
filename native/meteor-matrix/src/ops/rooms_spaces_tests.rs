@@ -485,15 +485,15 @@ async fn a_failed_page_is_reported_and_ends_the_loading() {
     );
     unwrapped(open_space_room_list(&account, SPACE).await);
     until_list(&app, loaded).await;
-    let broken = json!({ "errcode": "M_UNKNOWN", "error": "broken" });
-    let route = Route::with_status("500 Internal Server Error", broken);
+    let refused = json!({ "errcode": "M_FORBIDDEN", "error": "no" });
+    let route = Route::with_status("403 Forbidden", refused);
     answer(&app, "from=next", route);
 
     let paginated = paginate_space_room_list(&account, SPACE).await;
 
     assert_eq!(
         paginated.map_err(|error| error.code),
-        Err(ErrorCode::Server)
+        Err(ErrorCode::Forbidden)
     );
     let list = until_list(&app, loaded).await;
     assert_eq!(list["isLoading"], false);

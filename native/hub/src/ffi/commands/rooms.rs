@@ -152,9 +152,14 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
         "discover_rooms" => Ok(Box::pin(async move {
             let args: DiscoverRoomsArgs = parse(call.args)?;
             let account = call.account()?;
-            let rooms =
-                ops::discover_rooms(account, &args.homeserver, &args.query, args.spaces_only)
-                    .await?;
+            let rooms = ops::discover_rooms(
+                account,
+                &args.homeserver,
+                &args.query,
+                args.spaces_only,
+                &call.retries,
+            )
+            .await?;
             CommandOutput::json(&rooms)
         })),
         "lookup_room_address" => Ok(Box::pin(async move {
@@ -196,7 +201,9 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
         })),
         "search_direct_chat_users" => Ok(Box::pin(async move {
             let args: QueryArgs = parse(call.args)?;
-            CommandOutput::json(&ops::search_direct_chat_users(call.account()?, &args.query).await?)
+            let users =
+                ops::search_direct_chat_users(call.account()?, &args.query, &call.retries).await?;
+            CommandOutput::json(&users)
         })),
         "lookup_direct_chat_user" => Ok(Box::pin(async move {
             let args: QueryArgs = parse(call.args)?;

@@ -97,11 +97,15 @@ class _RoomListPageState extends State<RoomListPage>
     const {},
   );
   final Map<String, Route<Object?>> _leaveRoomRoutesToPop = {};
-  final OptimisticRoomField<bool> _pinned = OptimisticRoomField(
+  final PageCommands _tagWrites = PageCommands();
+  late final OptimisticRoomField<bool> _pinned = OptimisticRoomField(
     read: (room) => room.isPinned,
     apply: (room, isPinned) => room.copyWith(isPinned: isPinned),
     toggled: (isPinned) => !isPinned,
-    write: Hub.setRoomPinned,
+    write: (roomId, isPinned) => _tagWrites.run(
+      (cancellation) =>
+          Hub.setRoomPinned(roomId, isPinned, cancellation: cancellation),
+    ),
     failureMessage: (l10n) => l10n.roomListPinFailed,
   );
   final OptimisticRoomField<bool> _direct = OptimisticRoomField(
@@ -143,7 +147,10 @@ class _RoomListPageState extends State<RoomListPage>
     _markedUnread,
   ];
   late final FavouriteOrderWrites _favouriteOrders = FavouriteOrderWrites(
-    write: Hub.setRoomFavouriteOrders,
+    write: (orders) => _tagWrites.run(
+      (cancellation) =>
+          Hub.setRoomFavouriteOrders(orders, cancellation: cancellation),
+    ),
     onWritten: _handleFavouriteOrdersWritten,
   );
 
@@ -313,6 +320,7 @@ class _RoomListPageState extends State<RoomListPage>
 
   @override
   void dispose() {
+    _tagWrites.cancelAll();
     MatrixLinkRouter.instance.detach(this);
     widget.pendingNotificationTarget?.removeListener(_handlePendingOpenRoom);
     _notificationCoordinator?.setActiveRoom(null);
@@ -1942,10 +1950,13 @@ class _RoomListPageState extends State<RoomListPage>
     }
     final error = await _writeFolders(
       {roomId: change},
-      () => Hub.setRoomFolders(
-        roomId,
-        added: change.added.toList(),
-        removed: change.removed.toList(),
+      () => _tagWrites.run(
+        (cancellation) => Hub.setRoomFolders(
+          roomId,
+          added: change.added.toList(),
+          removed: change.removed.toList(),
+          cancellation: cancellation,
+        ),
       ),
     );
     if (mounted && error != null) {
@@ -1971,7 +1982,8 @@ class _RoomListPageState extends State<RoomListPage>
       rooms: _folderCandidates,
       folderNames: _folderNames,
       interrupted: interrupted,
-      onSave: (save) => _saveFolder(folderName, save),
+      onSave: (save, cancellation) =>
+          _saveFolder(folderName, save, cancellation),
       onDelete: () {
         if (folderName != null) {
           unawaited(_deleteFolder(folderName, confirmed: true));
@@ -1995,6 +2007,7 @@ class _RoomListPageState extends State<RoomListPage>
   Future<HubException?> _saveFolder(
     String? previousName,
     RoomFolderSave save,
+    CommandCancellation cancellation,
   ) async {
     final previousFolder = _folder;
     final previousFilter = _filter;
@@ -2013,6 +2026,7 @@ class _RoomListPageState extends State<RoomListPage>
         name: save.name,
         addedRoomIds: save.addedRoomIds.toList(),
         removedRoomIds: save.removedRoomIds.toList(),
+        cancellation: cancellation,
       ),
     );
     if (mounted && error != null) {
@@ -2037,7 +2051,10 @@ class _RoomListPageState extends State<RoomListPage>
     }
     final error = await _writeFolders(
       roomFolderChanges(_rooms, previousName: name),
-      () => Hub.deleteRoomFolder(name),
+      () => _tagWrites.run(
+        (cancellation) =>
+            Hub.deleteRoomFolder(name, cancellation: cancellation),
+      ),
     );
     if (mounted && error != null) {
       showHubErrorSnackBar(

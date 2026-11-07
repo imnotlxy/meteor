@@ -10,6 +10,7 @@
 //! Edits say what the user changed, never the whole outcome: a room the user
 //! was not offered, such as a space another client filed, stays as it is.
 
+use super::KeyedLocks;
 use super::support::{joined_room, own_user, session_of, store_failure, while_running};
 use crate::accounts::Account;
 use crate::rooms::{FAVOURITE_TAG, LOW_PRIORITY_TAG, TaggedRoom, Tags, USER_TAG_PREFIX};
@@ -29,7 +30,11 @@ use ruma::{
 };
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+use tokio::sync::OwnedMutexGuard;
 
 /// The spec limits tag names to 255 bytes.
 const MAX_TAG_BYTES: usize = 255;
@@ -37,9 +42,47 @@ const MAX_TAG_BYTES: usize = 255;
 /// How many rooms one folder edit changes at a time.
 const CONCURRENT_ROOM_EDITS: usize = 8;
 
-/// Held by every folder edit from reading the tags until its last write.
+/// What keeps folder edits apart. A write can go on for as long as the server
+/// fails, so nothing here is shared by all edits while one is on the network:
+/// a room in trouble only holds back the edits that need that room, or that
+/// folder, and an edit given up on lets go of both.
 #[derive(Default)]
-pub struct FolderEdits(tokio::sync::Mutex<InterruptedSaves>);
+pub struct FolderEdits {
+    /// A save holds its names from checking them to its last write, by their
+    /// lower case as names told apart only by case look like one folder.
+    folders: KeyedLocks<String>,
+    /// Held from reading a room's tags to writing what follows from them.
+    rooms: KeyedLocks<OwnedRoomId>,
+    /// Never held across an `await`.
+    interrupted: Mutex<InterruptedSaves>,
+}
+
+impl FolderEdits {
+    /// In the order of the names, so that two renames between the same
+    /// folders can't wait for each other.
+    async fn hold_folders(&self, names: &[Option<&str>]) -> Vec<OwnedMutexGuard<()>> {
+        let names: BTreeSet<String> = names
+            .iter()
+            .flatten()
+            .map(|name| name.to_lowercase())
+            .collect();
+        let mut held = Vec::with_capacity(names.len());
+        for name in names {
+            held.push(self.folders.of(&name).lock_owned().await);
+        }
+        held
+    }
+
+    async fn hold_room(&self, room_id: &RoomId) -> OwnedMutexGuard<()> {
+        self.rooms.of(room_id).lock_owned().await
+    }
+
+    fn interrupted(&self) -> MutexGuard<'_, InterruptedSaves> {
+        self.interrupted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 /// Saves that reached only some of their rooms, by the tag they save. Their
 /// tag exists now, which must not read as another folder's.
@@ -87,7 +130,7 @@ async fn fetched_tags(session: &Session, room_id: &RoomId) -> Result<Tags, HubEr
         own_user(session)?,
         room_id.to_owned(),
     ));
-    let response = session.net.send(request).await;
+    let response = session.send_while_wanted(request).await;
     Ok(response
         .map_err(|error| error.to_hub("Failed to read room tags"))?
         .tags)
@@ -110,7 +153,7 @@ async fn put_tag(
         tag: tag.clone(),
     };
     tag_written(
-        session.net.send(request).await.map(|_| ()),
+        session.send_while_wanted(request).await.map(|_| ()),
         "Failed to update room tag",
     )?;
     session
@@ -124,7 +167,7 @@ async fn remove_tag(session: &Session, room_id: &RoomId, name: &str) -> Result<(
     let request =
         delete_tag::v3::Request::new(own_user(session)?, room_id.to_owned(), name.to_owned());
     tag_written(
-        session.net.send(request).await.map(|_| ()),
+        session.send_while_wanted(request).await.map(|_| ()),
         "Failed to remove room tag",
     )?;
     session
@@ -274,7 +317,7 @@ pub async fn set_room_folders(
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     while_running(account, async {
-        let _edits = session.folders.0.lock().await;
+        let _room = session.folders.hold_room(&room_id).await;
         edit_room_folders(&session, &room_id, added, removed).await
     })
     .await?
@@ -343,17 +386,54 @@ pub struct FolderSave<'a> {
 pub async fn save_room_folder(account: &Account, save: FolderSave<'_>) -> Result<(), HubError> {
     let session = session_of(account)?;
     while_running(account, async {
-        let mut interrupted = session.folders.0.lock().await;
-        save_folder(&session, &mut interrupted, save).await
+        let names = [save.previous_name, Some(save.name)];
+        let _folders = session.folders.hold_folders(&names).await;
+        save_folder(&session, save).await
     })
     .await?
 }
 
-async fn save_folder(
-    session: &Session,
-    interrupted: &mut InterruptedSaves,
-    save: FolderSave<'_>,
-) -> Result<(), HubError> {
+/// What a save has not reached yet. Given up on or failed part way, whichever
+/// way it ends, this leaves the record that lets saving again carry on.
+struct SaveUnderWay<'a> {
+    edits: &'a FolderEdits,
+    tag: String,
+    previous_tag: Option<String>,
+    is_new_name: bool,
+    added: BTreeSet<String>,
+    removed: BTreeSet<String>,
+    reached_some_room: bool,
+    is_complete: bool,
+}
+
+impl SaveUnderWay<'_> {
+    fn reached(&mut self, room_id: &RoomId) {
+        self.added.remove(room_id.as_str());
+        self.removed.remove(room_id.as_str());
+        self.reached_some_room = true;
+    }
+
+    fn complete(mut self) {
+        self.is_complete = true;
+        self.edits.interrupted().0.remove(&self.tag);
+    }
+}
+
+impl Drop for SaveUnderWay<'_> {
+    fn drop(&mut self) {
+        if !self.is_complete && self.is_new_name && self.reached_some_room {
+            let save = InterruptedSave {
+                previous_tag: self.previous_tag.take(),
+                added: std::mem::take(&mut self.added),
+                removed: std::mem::take(&mut self.removed),
+            };
+            let tag = std::mem::take(&mut self.tag);
+            self.edits.interrupted().0.insert(tag, save);
+        }
+    }
+}
+
+async fn save_folder(session: &Session, save: FolderSave<'_>) -> Result<(), HubError> {
     let previous_tag = save.previous_name.map(folder_tag).transpose()?;
     let is_new_name = save.previous_name != Some(save.name);
     let tag = if is_new_name {
@@ -370,9 +450,11 @@ async fn save_folder(
             .joined_rooms_with_tags()
             .await
             .map_err(store_failure)?;
-        if !interrupted.resumes(&tag, previous_tag.as_deref())
-            && name_is_taken(save.name, save.previous_name, &visible_folder_names(&rooms))
-        {
+        let resumes = session
+            .folders
+            .interrupted()
+            .resumes(&tag, previous_tag.as_deref());
+        if !resumes && name_is_taken(save.name, save.previous_name, &visible_folder_names(&rooms)) {
             return Err(HubError::new(
                 ErrorCode::FolderExists,
                 format!("Another folder is named {}", save.name),
@@ -383,7 +465,17 @@ async fn save_folder(
         listed_rooms(session, added.iter().chain(&removed)).await?
     };
 
-    let results = stream::iter(rooms.iter().cloned())
+    let mut under_way = SaveUnderWay {
+        edits: &session.folders,
+        tag: tag.clone(),
+        previous_tag: previous_tag.clone(),
+        is_new_name,
+        added: added.clone(),
+        removed: removed.clone(),
+        reached_some_room: false,
+        is_complete: false,
+    };
+    let mut moves = stream::iter(rooms)
         .map(|room_id| {
             let previous_tag = previous_tag.as_deref();
             let tag = tag.as_str();
@@ -393,34 +485,24 @@ async fn save_folder(
                 (room_id, moved)
             }
         })
-        .buffer_unordered(CONCURRENT_ROOM_EDITS)
-        .collect::<Vec<_>>()
-        .await;
+        .buffer_unordered(CONCURRENT_ROOM_EDITS);
 
-    let mut failed = BTreeSet::new();
     let mut first_error = None;
-    for (room_id, moved) in results {
-        if let Err(error) = moved {
-            failed.insert(room_id.to_string());
-            first_error.get_or_insert(error);
+    while let Some((room_id, moved)) = moves.next().await {
+        match moved {
+            Ok(()) => under_way.reached(&room_id),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
         }
     }
-    let reached_some_room = failed.len() < rooms.len();
-    let Some(error) = first_error else {
-        interrupted.0.remove(&tag);
-        return Ok(());
-    };
-    if is_new_name && reached_some_room {
-        interrupted.0.insert(
-            tag,
-            InterruptedSave {
-                previous_tag,
-                added: added.intersection(&failed).cloned().collect(),
-                removed: removed.intersection(&failed).cloned().collect(),
-            },
-        );
+    match first_error {
+        Some(error) => Err(error),
+        None => {
+            under_way.complete();
+            Ok(())
+        }
     }
-    Err(error)
 }
 
 fn membership_in_save(
@@ -444,6 +526,7 @@ async fn move_room(
     tag: &str,
     membership: Membership,
 ) -> Result<(), HubError> {
+    let _room = session.folders.hold_room(room_id).await;
     let tags = fetched_tags(session, room_id).await?;
     let changes = folder_changes(&tags, previous_tag, tag, membership);
     apply_changes(session, room_id, changes).await
@@ -566,8 +649,7 @@ pub async fn interrupted_room_folder_save(
 ) -> Result<Option<InterruptedRoomFolderSaveData>, HubError> {
     let previous_tag = folder_tag(previous_name)?;
     let session = session_of(account)?;
-    let interrupted = while_running(account, session.folders.0.lock()).await?;
-    Ok(interrupted.of_previous(&previous_tag))
+    Ok(session.folders.interrupted().of_previous(&previous_tag))
 }
 
 /// Takes folder `name` off every room, also the ones the room list does not
@@ -576,7 +658,7 @@ pub async fn delete_room_folder(account: &Account, name: &str) -> Result<(), Hub
     let tag = folder_tag(name)?;
     let session = session_of(account)?;
     while_running(account, async {
-        let mut interrupted = session.folders.0.lock().await;
+        let _folder = session.folders.hold_folders(&[Some(name)]).await;
         let rooms = session
             .rooms
             .joined_rooms_with_tags()
@@ -588,11 +670,14 @@ pub async fn delete_room_folder(account: &Account, name: &str) -> Result<(), Hub
             .map(|room| room.room_id);
         let (session, tag) = (&session, tag.as_str());
         let results = stream::iter(carrying)
-            .map(|room_id| async move { remove_tag(session, &room_id, tag).await })
+            .map(|room_id| async move {
+                let _room = session.folders.hold_room(&room_id).await;
+                remove_tag(session, &room_id, tag).await
+            })
             .buffer_unordered(CONCURRENT_ROOM_EDITS)
             .collect::<Vec<_>>()
             .await;
-        interrupted.forget(tag);
+        session.folders.interrupted().forget(tag);
         results.into_iter().collect()
     })
     .await?

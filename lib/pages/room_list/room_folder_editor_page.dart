@@ -24,7 +24,10 @@ class RoomFolderSave {
 }
 
 /// Stores [RoomFolderSave], resolving to why it failed, or null once stored.
-typedef RoomFolderSaver = Future<HubException?> Function(RoomFolderSave save);
+typedef RoomFolderSaver = Future<HubException?> Function(
+  RoomFolderSave save,
+  CommandCancellation cancellation,
+);
 
 /// Opens the editor for folder [folderName], or for a new folder when it is
 /// null: a full-screen dialog on narrow layouts and a dialog on wide ones,
@@ -150,6 +153,10 @@ class _RoomFolderEditorPageState extends State<RoomFolderEditorPage> {
   /// knows only the folders from when the editor opened.
   final Set<String> _takenNames = {};
   bool _isSaving = false;
+
+  /// Saving goes on for as long as the server fails, so leaving gives up on
+  /// it; what it reached by then stays, and saving again carries on.
+  CommandCancellation? _saving;
   HubException? _saveError;
 
   bool get _isEditing => widget.folderName != null;
@@ -162,6 +169,7 @@ class _RoomFolderEditorPageState extends State<RoomFolderEditorPage> {
 
   @override
   void dispose() {
+    _saving?.cancel();
     _nameController.dispose();
     super.dispose();
   }
@@ -209,16 +217,19 @@ class _RoomFolderEditorPageState extends State<RoomFolderEditorPage> {
       _isSaving = true;
       _saveError = null;
     });
+    final saving = _saving = CommandCancellation();
     final error = await widget.onSave(
       RoomFolderSave(
         name: name,
         addedRoomIds: _selectedRoomIds.difference(_initialRoomIds),
         removedRoomIds: _initialRoomIds.difference(_selectedRoomIds),
       ),
+      saving,
     );
     if (!mounted) {
       return;
     }
+    _saving = null;
     if (error == null) {
       setState(() => _isSaving = false);
       Navigator.of(context).pop();
@@ -262,117 +273,114 @@ class _RoomFolderEditorPageState extends State<RoomFolderEditorPage> {
 
     final saveError = _saveError;
 
-    return PopScope(
-      canPop: !_isSaving,
-      child: Scaffold(
-        appBar: AppBar(
-          leading: const CloseButton(),
-          title: Text(_isEditing ? l10n.roomFolderEdit : l10n.roomFolderNew),
-          actions: [
-            if (_isEditing)
-              IconButton(
-                tooltip: l10n.roomFolderDelete,
-                icon: const Icon(Icons.delete_outline),
-                onPressed: _isSaving ? null : _delete,
-              ),
-            Padding(
-              padding: const EdgeInsetsDirectional.only(start: 4, end: 12),
-              child: FilledButton(
-                onPressed: _canSave(l10n) ? _save : null,
-                child: Text(l10n.save),
-              ),
+    return Scaffold(
+      appBar: AppBar(
+        leading: const CloseButton(),
+        title: Text(_isEditing ? l10n.roomFolderEdit : l10n.roomFolderNew),
+        actions: [
+          if (_isEditing)
+            IconButton(
+              tooltip: l10n.roomFolderDelete,
+              icon: const Icon(Icons.delete_outline),
+              onPressed: _isSaving ? null : _delete,
             ),
-          ],
-          bottom: _isSaving
-              ? const PreferredSize(
-                  preferredSize: Size.fromHeight(4),
-                  child: LinearProgressIndicator(),
-                )
-              : null,
-        ),
-        body: CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: TextField(
-                  controller: _nameController,
-                  autofocus: !_isEditing,
-                  textInputAction: TextInputAction.done,
-                  decoration: InputDecoration(
-                    labelText: l10n.roomFolderNameLabel,
-                    hintText: l10n.roomFolderNameHint,
-                    errorText: _nameError(l10n),
-                    prefixIcon: const Icon(Icons.folder_outlined),
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-              ),
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 4, end: 12),
+            child: FilledButton(
+              onPressed: _canSave(l10n) ? _save : null,
+              child: Text(l10n.save),
             ),
-            if (saveError != null)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Text(
-                    hubErrorMessage(
-                      l10n,
-                      l10n.roomListFolderSaveFailed,
-                      saveError,
-                    ),
-                    style: Theme.of(context).textTheme.bodyMedium
-                        ?.copyWith(color: Theme.of(context).colorScheme.error),
-                  ),
-                ),
-              ),
-            SliverToBoxAdapter(
-              child: _ChatsHeader(selectedCount: _selectedRoomIds.length),
-            ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: SearchBar(
-                  hintText: l10n.roomSearchHint,
-                  leading: const Icon(Icons.search),
-                  onChanged: (query) => setState(() => _query = query),
-                ),
-              ),
-            ),
-            if (rooms.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(
-                  child: Text(
-                    l10n.roomListNoResults,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
+          ),
+        ],
+        bottom: _isSaving
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(4),
+                child: LinearProgressIndicator(),
               )
-            else
-              SliverList.builder(
-                itemCount: rooms.length,
-                itemBuilder: (context, index) {
-                  final room = rooms[index];
-                  return CheckboxListTile(
-                    key: ValueKey(room.id),
-                    value: _selectedRoomIds.contains(room.id),
-                    onChanged: (_) => _toggle(room.id),
-                    secondary: Avatar(
-                      name: room.name,
-                      avatarUrl: room.avatarUrl,
-                      roomId: room.id,
-                    ),
-                    title: Text(
-                      room.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  );
-                },
+            : null,
+      ),
+      body: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: TextField(
+                controller: _nameController,
+                autofocus: !_isEditing,
+                textInputAction: TextInputAction.done,
+                decoration: InputDecoration(
+                  labelText: l10n.roomFolderNameLabel,
+                  hintText: l10n.roomFolderNameHint,
+                  errorText: _nameError(l10n),
+                  prefixIcon: const Icon(Icons.folder_outlined),
+                  border: const OutlineInputBorder(),
+                ),
               ),
-          ],
-        ),
+            ),
+          ),
+          if (saveError != null)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                  hubErrorMessage(
+                    l10n,
+                    l10n.roomListFolderSaveFailed,
+                    saveError,
+                  ),
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            ),
+          SliverToBoxAdapter(
+            child: _ChatsHeader(selectedCount: _selectedRoomIds.length),
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: SearchBar(
+                hintText: l10n.roomSearchHint,
+                leading: const Icon(Icons.search),
+                onChanged: (query) => setState(() => _query = query),
+              ),
+            ),
+          ),
+          if (rooms.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Text(
+                  l10n.roomListNoResults,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            )
+          else
+            SliverList.builder(
+              itemCount: rooms.length,
+              itemBuilder: (context, index) {
+                final room = rooms[index];
+                return CheckboxListTile(
+                  key: ValueKey(room.id),
+                  value: _selectedRoomIds.contains(room.id),
+                  onChanged: (_) => _toggle(room.id),
+                  secondary: Avatar(
+                    name: room.name,
+                    avatarUrl: room.avatarUrl,
+                    roomId: room.id,
+                  ),
+                  title: Text(
+                    room.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                );
+              },
+            ),
+        ],
       ),
     );
   }

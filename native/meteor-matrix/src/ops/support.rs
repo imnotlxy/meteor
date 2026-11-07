@@ -198,7 +198,7 @@ pub(super) async fn send_state(
         state_key.to_owned(),
         raw,
     );
-    let event_id = session.net.send(request).await?.event_id;
+    let event_id = session.send_waiting_out_limits(request).await?.event_id;
     let own_user = own_user(session).map_err(|_| StepError::SessionEnded)?;
     let sent = asked.sent_event(&event_id, &own_user, &content)?;
     session
@@ -225,7 +225,7 @@ pub(super) async fn upload_avatar(
     let content_type = avatar_mime(content_type)?;
     let mut request = create_content::v3::Request::new(data);
     request.content_type = Some(content_type.to_string());
-    let response = session.net.send(request).await;
+    let response = session.send_waiting_out_limits(request).await;
     Ok(response.map_err(|error| error.to_hub(failure))?.content_uri)
 }
 

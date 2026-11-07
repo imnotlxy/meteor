@@ -351,8 +351,7 @@ pub async fn kick_room_member(
     request.reason = trimmed_non_empty(reason);
     target
         .session
-        .net
-        .send(request)
+        .send_waiting_out_limits(request)
         .await
         .map_err(|error| error.to_hub("Failed to remove member"))?;
     target.after_removal("Failed to remove member").await
@@ -372,8 +371,7 @@ pub async fn ban_room_member(
     request.reason = trimmed_non_empty(reason);
     target
         .session
-        .net
-        .send(request)
+        .send_waiting_out_limits(request)
         .await
         .map_err(|error| error.to_hub("Failed to ban member"))?;
     target.after_removal("Failed to ban member").await
@@ -391,8 +389,7 @@ pub async fn unban_room_member(
     let request = unban_user::v3::Request::new(target.room.clone(), target.user.clone());
     target
         .session
-        .net
-        .send(request)
+        .send_waiting_out_limits(request)
         .await
         .map_err(|error| error.to_hub("Failed to unban member"))?;
     reload_after_change(&target.session, &target.room).await;

@@ -96,7 +96,7 @@ async fn change_state(
 
 async fn global_display_name(session: &Session) -> Result<Option<String>, HubError> {
     let request = get_profile::v3::Request::new(own_user(session)?);
-    match session.net.send(request).await {
+    match session.send_until_answered(request).await {
         Ok(profile) => Ok(profile.get_static::<DisplayName>().ok().flatten()),
         Err(error) if matches!(error.api_kind(), Some(ErrorKind::NotFound)) => Ok(None),
         Err(error) => Err(error.to_hub("Failed to load account display name")),
@@ -614,8 +614,9 @@ pub async fn set_room_directory_visibility(
         false => Visibility::Private,
     };
     let request = set_room_visibility::v3::Request::new(room_id, visibility);
-    while_running(account, session.net.send(request))
-        .await?
+    session
+        .send_waiting_out_limits(request)
+        .await
         .map(|_| ())
         .map_err(|error| error.to_hub("Failed to change the directory visibility"))
 }
@@ -692,8 +693,7 @@ async fn publish_alias(
 ) -> Result<bool, HubError> {
     let failure = "Failed to add the address";
     let resolved = session
-        .net
-        .send(get_alias::v3::Request::new(alias.to_owned()))
+        .send_until_answered(get_alias::v3::Request::new(alias.to_owned()))
         .await;
     match resolved {
         Ok(resolved) => return Ok(resolved.room_id == room_id),
@@ -702,8 +702,7 @@ async fn publish_alias(
     }
     let request = create_alias::v3::Request::new(alias.to_owned(), room_id.to_owned());
     session
-        .net
-        .send(request)
+        .send_waiting_out_limits(request)
         .await
         .map_err(|error| error.to_hub(failure))?;
     Ok(true)
@@ -734,8 +733,7 @@ pub async fn remove_room_alias(
             write_addresses(&session, &room_id, kept).await?;
         }
         match session
-            .net
-            .send(delete_alias::v3::Request::new(alias.clone()))
+            .send_waiting_out_limits(delete_alias::v3::Request::new(alias.clone()))
             .await
         {
             Ok(_) => Ok(()),
@@ -827,7 +825,7 @@ pub async fn join_successor_room(account: &Account, room_id: &str) -> Result<Str
     let target = OwnedRoomOrAliasId::from(successor.room_id);
     let mut request = join_room_by_id_or_alias::v3::Request::new(target);
     request.via = successor.via.into_iter().collect();
-    let joined = while_running(account, session.net.send(request)).await?;
+    let joined = session.send_until_answered(request).await;
     let joined = joined.map_err(|error| error.to_hub("Failed to join the new room"))?;
     finish_join(account, &session, &joined.room_id).await?;
     Ok(joined.room_id.to_string())
@@ -853,7 +851,7 @@ pub async fn upgrade_room(account: &Account, room_id: &str) -> Result<String, Hu
         let target = RoomVersionId::try_from(offer.target_version)
             .map_err(|error| HubError::invalid(format!("Invalid room version: {error}")))?;
         let request = upgrade_room::v3::Request::new(room_id.clone(), target);
-        let response = session.net.send(request).await;
+        let response = session.send_waiting_out_limits(request).await;
         let response = response.map_err(|error| error.to_hub("Failed to upgrade the room"))?;
         let replacement = response.replacement_room;
         // The server already made the user a member of the new room. It counts

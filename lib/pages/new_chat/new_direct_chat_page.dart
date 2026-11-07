@@ -12,14 +12,22 @@ import 'package:meteor/widgets/error_snack_bar.dart';
 /// New direct chat page backed by Matrix user directory search and DM creation.
 class NewDirectChatPage extends StatefulWidget {
   @visibleForTesting
-  final Future<List<DirectChatUserEntry>> Function(String query) searchUsers;
+  final Future<List<DirectChatUserEntry>> Function(
+    String query, {
+    CommandCancellation? cancellation,
+  })
+  searchUsers;
 
   @visibleForTesting
   final Future<DirectChatUserEntry?> Function(String query) lookupUser;
 
   NewDirectChatPage({
     super.key,
-    Future<List<DirectChatUserEntry>> Function(String query)? searchUsers,
+    Future<List<DirectChatUserEntry>> Function(
+      String query, {
+      CommandCancellation? cancellation,
+    })?
+    searchUsers,
     Future<DirectChatUserEntry?> Function(String query)? lookupUser,
   }) : searchUsers = searchUsers ?? Hub.searchDirectChatUsers,
        lookupUser = lookupUser ?? Hub.lookupDirectChatUser;
@@ -57,7 +65,8 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
       return;
     }
     _search.search(
-      directory: () => widget.searchUsers(query),
+      directory: (cancellation) =>
+          widget.searchUsers(query, cancellation: cancellation),
       lookup: () => widget.lookupUser(query),
     );
   }
@@ -129,7 +138,7 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
 
     final items = _search.items;
     final error = _search.error;
-    if (items.isEmpty && _search.isLoading) {
+    if (items.isEmpty && _search.isLoading && error == null) {
       return const Center(child: CircularProgressIndicator());
     }
     if (error == null && items.isEmpty) {
@@ -140,7 +149,10 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
       children: [
         if (_search.isLoading) const LinearProgressIndicator(),
         if (error != null) ...[
-          DirectorySearchError(error: error, onRetry: _sendRequest),
+          DirectorySearchError(
+            error: error,
+            onRetry: () => _search.retry(_sendRequest),
+          ),
           const SizedBox(height: 8),
         ],
         Expanded(

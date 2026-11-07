@@ -37,7 +37,10 @@ void main() {
       tester,
     ) async {
       final queries = <String>[];
-      Future<List<DirectChatUserEntry>> search(String query) async {
+      Future<List<DirectChatUserEntry>> search(
+        String query, {
+        CommandCancellation? cancellation,
+      }) async {
         queries.add(query);
         throw _offline;
       }
@@ -57,10 +60,68 @@ void main() {
       expect(queries, ['bob', 'bob']);
     });
 
+    testWidgets('a search going on through a failure shows it, and the '
+        'results replace it', (tester) async {
+      final answer = Completer<List<DirectChatUserEntry>>();
+      CommandCancellation? running;
+      Future<List<DirectChatUserEntry>> search(
+        String query, {
+        CommandCancellation? cancellation,
+      }) {
+        running = cancellation;
+        return answer.future;
+      }
+
+      await tester.pumpWidget(
+        _app(NewDirectChatPage(searchUsers: search, lookupUser: _noUserLookup)),
+      );
+      await tester.enterText(find.byType(SearchBar), 'bob');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+
+      running?.onTrouble?.call(_offline);
+      await tester.pump();
+
+      expect(find.text('Search failed: No network connection'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      answer.complete(const [_bob]);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Search failed: No network connection'), findsNothing);
+      expect(find.text('Bob'), findsOneWidget);
+    });
+
+    testWidgets('leaving a search cancels it', (tester) async {
+      CommandCancellation? running;
+      Future<List<DirectChatUserEntry>> search(
+        String query, {
+        CommandCancellation? cancellation,
+      }) {
+        running = cancellation;
+        return Completer<List<DirectChatUserEntry>>().future;
+      }
+
+      await tester.pumpWidget(
+        _app(NewDirectChatPage(searchUsers: search, lookupUser: _noUserLookup)),
+      );
+      await tester.enterText(find.byType(SearchBar), 'bob');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(running?.isCancelled, isFalse);
+
+      await tester.pumpWidget(const SizedBox());
+
+      expect(running?.isCancelled, isTrue);
+    });
+
     testWidgets('a full user ID stays usable when the directory fails', (
       tester,
     ) async {
-      Future<List<DirectChatUserEntry>> search(String query) async {
+      Future<List<DirectChatUserEntry>> search(
+        String query, {
+        CommandCancellation? cancellation,
+      }) async {
         throw _offline;
       }
 
@@ -88,7 +149,7 @@ void main() {
       await tester.pumpWidget(
         _app(
           NewDirectChatPage(
-            searchUsers: (_) => directory.future,
+            searchUsers: (_, {cancellation}) => directory.future,
             lookupUser: lookup,
           ),
         ),
@@ -114,7 +175,7 @@ void main() {
       await tester.pumpWidget(
         _app(
           NewDirectChatPage(
-            searchUsers: (_) async => const [_bob],
+            searchUsers: (_, {cancellation}) async => const [_bob],
             lookupUser: (_) => lookup.future,
           ),
         ),
@@ -137,7 +198,10 @@ void main() {
       tester,
     ) async {
       final staleFailure = Completer<List<DirectChatUserEntry>>();
-      Future<List<DirectChatUserEntry>> search(String query) {
+      Future<List<DirectChatUserEntry>> search(
+        String query, {
+        CommandCancellation? cancellation,
+      }) {
         if (query == 'bo') {
           return staleFailure.future;
         }
@@ -161,7 +225,10 @@ void main() {
         'one', (tester) async {
       final first = Completer<List<DirectChatUserEntry>>();
       var calls = 0;
-      Future<List<DirectChatUserEntry>> search(String query) {
+      Future<List<DirectChatUserEntry>> search(
+        String query, {
+        CommandCancellation? cancellation,
+      }) {
         calls++;
         if (calls == 1) return first.future;
         return Future.value(const [_bob]);
@@ -193,6 +260,7 @@ void main() {
         required String homeserver,
         required String query,
         required bool spacesOnly,
+        CommandCancellation? cancellation,
       }) async {
         calls++;
         throw _offline;
@@ -223,6 +291,7 @@ void main() {
         required String homeserver,
         required String query,
         required bool spacesOnly,
+        CommandCancellation? cancellation,
       }) async {
         throw _offline;
       }
@@ -257,6 +326,7 @@ void main() {
         required String homeserver,
         required String query,
         required bool spacesOnly,
+        CommandCancellation? cancellation,
       }) {
         calls++;
         if (calls == 2) return first.future;

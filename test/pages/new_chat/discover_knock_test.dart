@@ -57,6 +57,7 @@ void main() {
             required String homeserver,
             required String query,
             required bool spacesOnly,
+            CommandCancellation? cancellation,
           }) async => [_club],
           lookupRoomAddress: (query) async => null,
           knockRoom: knock,

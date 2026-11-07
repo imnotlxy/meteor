@@ -14,6 +14,7 @@ use meteor_matrix::{
     notify::{ActionOutcome, Resolving},
     runtime::SyncControl,
 };
+use meteor_net::RetryWatch;
 use ruma::RoomId;
 use std::{sync::Arc, time::Duration};
 use tokio::runtime::Handle;
@@ -57,7 +58,14 @@ pub fn command(
     // Unlike Dart, which always names the account it means.
     let in_front = || manager().foreground().map(|account| account.id().clone());
     let account = account.map(AccountId::new).or_else(in_front);
-    issued_command(manager(), account, name, args, payload)
+    issued_command(
+        manager(),
+        account,
+        name,
+        args,
+        payload,
+        RetryWatch::default(),
+    )
 }
 
 pub fn timeline_snapshot(

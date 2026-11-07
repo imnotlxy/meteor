@@ -8,7 +8,10 @@ import 'package:meteor/services/native/hub.dart';
 /// around.
 ///
 /// Every [search] and [reset] starts a new generation; answers of earlier
-/// generations are dropped, even when they were for the same query.
+/// generations are dropped, even when they were for the same query, and a
+/// directory search still running is cancelled: it would go on for as long as
+/// the server fails. While it does, [error] says so and [retry] asks for the
+/// next attempt; the answer that comes in the end replaces both.
 class DirectorySearchController<T> extends ChangeNotifier {
   /// Whether two items are the same room or user. The directory entry wins
   /// over the exact lookup, which may be a bare, unpreviewed address.
@@ -23,6 +26,7 @@ class DirectorySearchController<T> extends ChangeNotifier {
   bool _isDirectoryPending = false;
   bool _isLookupPending = false;
   bool _isDisposed = false;
+  CommandCancellation? _directorySearch;
 
   /// The exact match first, then the directory entries.
   List<T> get items {
@@ -52,6 +56,7 @@ class DirectorySearchController<T> extends ChangeNotifier {
   /// the page shows progress until the next [search].
   void reset({bool isLoading = false}) {
     _generation++;
+    _cancelDirectorySearch();
     _exactMatch = null;
     _listed = const [];
     _error = null;
@@ -61,7 +66,7 @@ class DirectorySearchController<T> extends ChangeNotifier {
   }
 
   void search({
-    required Future<List<T>> Function() directory,
+    required Future<List<T>> Function(CommandCancellation) directory,
     required Future<T?> Function() lookup,
   }) {
     reset(isLoading: true);
@@ -71,16 +76,42 @@ class DirectorySearchController<T> extends ChangeNotifier {
     _runLookup(generation, lookup);
   }
 
+  void _cancelDirectorySearch() {
+    _directorySearch?.cancel();
+    _directorySearch = null;
+  }
+
+  /// Makes the search still going try again now, showing progress until that
+  /// attempt fails too, or starts it over with [restart] when it has given up.
+  void retry(VoidCallback restart) {
+    final running = _directorySearch;
+    if (running != null && _isDirectoryPending) {
+      _error = null;
+      notifyListeners();
+      running.retryNow();
+    } else {
+      restart();
+    }
+  }
+
   bool _isCurrent(int generation) => !_isDisposed && generation == _generation;
 
   Future<void> _runDirectory(
     int generation,
-    Future<List<T>> Function() directory,
+    Future<List<T>> Function(CommandCancellation) directory,
   ) async {
     List<T> listed = const [];
     HubException? error;
+    final cancellation = _directorySearch = CommandCancellation(
+      onTrouble: (failure) {
+        if (_isCurrent(generation)) {
+          _error = failure;
+          notifyListeners();
+        }
+      },
+    );
     try {
-      listed = await directory();
+      listed = await directory(cancellation);
     } on HubException catch (exception) {
       error = exception;
     }
@@ -113,6 +144,7 @@ class DirectorySearchController<T> extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    _cancelDirectorySearch();
     super.dispose();
   }
 }

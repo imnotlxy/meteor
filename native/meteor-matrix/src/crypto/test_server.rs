@@ -96,6 +96,8 @@ pub(crate) struct ServerState {
     /// The most events one response carries.
     pub(crate) to_device_limit: Option<usize>,
     pub(crate) requires_auth_for_signing_keys: bool,
+    /// As a homeserver that keeps profiles from strangers does.
+    pub(crate) requires_auth_for_profiles: bool,
     /// Answers for requests containing a text, taken one at a time.
     pub(crate) failures: Vec<(&'static str, Route)>,
     /// Answers what the room endpoints get, by the request line and its body.
@@ -300,6 +302,12 @@ impl ServerState {
             return Route::ok(json!({ "content_uri": uri }));
         }
         let body: Value = serde_json::from_slice(body).unwrap_or_default();
+        if self.requires_auth_for_profiles && line.contains("/profile/") && token.is_none() {
+            return Route::with_status(
+                "401 Unauthorized",
+                json!({ "errcode": "M_MISSING_TOKEN", "error": "no token" }),
+            );
+        }
         if let Some(rooms_api) = &mut self.rooms_api
             && let Some(route) = rooms_api(line, &body)
         {

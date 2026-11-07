@@ -10,6 +10,7 @@ use super::{
 };
 use meteor_dto::{AccountId, ErrorCode, plain_chat_message};
 use meteor_matrix::accounts::{Account, AccountManager, SyncPolicy};
+use meteor_net::RetryWatch;
 use meteor_timeline::snapshot::{SnapshotItems, TimelineSnapshot};
 
 /// Publishes one message reading `body` with the marker before it, and
@@ -134,6 +135,7 @@ async fn an_issued_command_is_bound_to_the_account_before_it_runs() {
         "chat_background_dir".to_owned(),
         String::new(),
         Vec::new(),
+        RetryWatch::default(),
     );
 
     manager.shutdown().await;
@@ -155,6 +157,7 @@ async fn a_command_for_an_account_that_just_ended_outlived_its_session() {
         "chat_background_dir".to_owned(),
         String::new(),
         Vec::new(),
+        RetryWatch::default(),
     );
 
     let code = issued.await.err().map(|error| error.code);
@@ -184,6 +187,7 @@ fn issue(
         name.to_owned(),
         String::new(),
         Vec::new(),
+        RetryWatch::default(),
     );
     async move { issued.await.err().map(|error| error.code) }
 }
@@ -261,6 +265,7 @@ async fn a_command_that_names_no_account_never_reaches_the_one_in_front() {
         "chat_background_dir".to_owned(),
         String::new(),
         Vec::new(),
+        RetryWatch::default(),
     );
 
     let code = issued.await.err().map(|error| error.code);

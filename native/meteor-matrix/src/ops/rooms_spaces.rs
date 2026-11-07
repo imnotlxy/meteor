@@ -542,7 +542,7 @@ async fn load_page(
     let mut request = get_hierarchy::v1::Request::new(space.to_owned());
     request.max_depth = Some(uint!(1));
     request.from = from;
-    let answer = session.net.send(request).await;
+    let answer = session.send_until_answered(request).await;
 
     let mut lists = session.spaces.lists.lock().await;
     let Some(list) = lists.get_mut(space).filter(|list| list.epoch == epoch) else {

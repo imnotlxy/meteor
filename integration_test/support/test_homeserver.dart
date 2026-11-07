@@ -198,6 +198,19 @@ log = "warn"
     }
   }
 
+  /// Answers requests to paths ending in [pathEnding] with a server error for
+  /// as long as [fails] holds.
+  void failWhile(String pathEnding, bool Function() fails) {
+    _proxy.standIns[pathEnding] = (_, _) => fails()
+        ? (
+            status: HttpStatus.serviceUnavailable,
+            json: {'errcode': 'M_UNKNOWN', 'error': 'Unavailable'},
+            bytes: null,
+            location: null,
+          )
+        : null;
+  }
+
   /// Refuses every message sent for as long as [refuses] holds.
   void refuseMessagesWhile(bool Function() refuses) {
     _proxy.standIns[''] = (_, url) =>

@@ -17,10 +17,13 @@ use crate::timelines::{TimelineParts, Timelines};
 use crate::uninterrupted::AccountLease;
 use matrix_sdk_crypto::store::CryptoStoreError;
 use meteor_dto::{ErrorCode, HubError};
-use meteor_net::{Net, ProcessRole, SessionStore, StoredSession};
+use meteor_net::{
+    AccountTasks, AuthInput, EndpointFailure, Net, NetError, PathInput, ProcessRole, RetryWatch,
+    SendOptions, SessionStore, StoredSession,
+};
 use meteor_store::{Store, StoreError, is_database_damage, remove_database};
-use ruma::OwnedRoomId;
-use std::{path::Path, sync::Arc};
+use ruma::{OwnedRoomId, api::OutgoingRequest};
+use std::{path::Path, sync::Arc, time::Duration};
 
 pub(crate) const STATE_DATABASE: &str = "meteor.sqlite3";
 
@@ -69,9 +72,96 @@ pub struct Session {
     pub reads: ReadReceipts,
     pub folders: FolderEdits,
     pub room_versions: RoomVersions,
+    tasks: AccountTasks,
 }
 
 impl Session {
+    /// For what a person waits for and the server may safely be asked again:
+    /// rate limits and server errors are waited out, a lost connection is
+    /// reported.
+    pub async fn send_until_answered<R>(&self, request: R) -> Result<R::IncomingResponse, NetError>
+    where
+        R: OutgoingRequest,
+        R::Authentication: AuthInput,
+        R::PathBuilder: PathInput,
+        R::EndpointError: EndpointFailure,
+    {
+        self.send_while_running(request, SendOptions::until_cancelled())
+            .await
+    }
+
+    /// For what a person waits for and must not happen twice: only a rate
+    /// limit says that the server did nothing.
+    pub async fn send_waiting_out_limits<R>(
+        &self,
+        request: R,
+    ) -> Result<R::IncomingResponse, NetError>
+    where
+        R: OutgoingRequest,
+        R::Authentication: AuthInput,
+        R::PathBuilder: PathInput,
+        R::EndpointError: EndpointFailure,
+    {
+        self.send_while_running(request, SendOptions::waiting_out_rate_limits())
+            .await
+    }
+
+    /// For what can safely happen twice and ends when the person waiting for
+    /// it moves on, which drops the future.
+    pub async fn send_while_wanted<R>(&self, request: R) -> Result<R::IncomingResponse, NetError>
+    where
+        R: OutgoingRequest,
+        R::Authentication: AuthInput,
+        R::PathBuilder: PathInput,
+        R::EndpointError: EndpointFailure,
+    {
+        self.send_while_running(request, SendOptions::while_wanted())
+            .await
+    }
+
+    /// [`Self::send_while_wanted`] for a query whose failures its owner shows
+    /// and whose next attempt the owner can ask for through `watch`. One
+    /// attempt ends after `attempt_timeout`, which only leads to the next.
+    pub async fn send_watched<R>(
+        &self,
+        request: R,
+        attempt_timeout: Duration,
+        watch: &RetryWatch,
+    ) -> Result<R::IncomingResponse, NetError>
+    where
+        R: OutgoingRequest,
+        R::Authentication: AuthInput,
+        R::PathBuilder: PathInput,
+        R::EndpointError: EndpointFailure,
+    {
+        let options = SendOptions::while_wanted().with_timeout(attempt_timeout);
+        self.tasks
+            .token()
+            .run_until_cancelled(self.net.send_watched(request, options, watch))
+            .await
+            .unwrap_or(Err(NetError::NotSignedIn))
+    }
+
+    /// A server can ask for a wait of any length, which must not outlast the
+    /// account: the session stays held for as long as this runs.
+    async fn send_while_running<R>(
+        &self,
+        request: R,
+        options: SendOptions,
+    ) -> Result<R::IncomingResponse, NetError>
+    where
+        R: OutgoingRequest,
+        R::Authentication: AuthInput,
+        R::PathBuilder: PathInput,
+        R::EndpointError: EndpointFailure,
+    {
+        self.tasks
+            .token()
+            .run_until_cancelled(self.net.send_with(request, options))
+            .await
+            .unwrap_or(Err(NetError::NotSignedIn))
+    }
+
     /// Needs nothing of the network. [`ErrorCode::NeedsSignIn`] means that only
     /// a new login brings the account back, and marks it so.
     pub(crate) async fn open(account: &Arc<Account>, role: SessionRole) -> Result<Self, HubError> {
@@ -151,6 +241,7 @@ impl Session {
         );
         let search = Arc::new(Search::new(account, timelines.clone(), search_inbox));
         Ok(Self {
+            tasks: account.tasks().clone(),
             net,
             crypto,
             security,

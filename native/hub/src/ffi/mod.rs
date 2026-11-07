@@ -28,6 +28,7 @@ use meteor_dto::{AccountId, HubError};
 use meteor_matrix::accounts::AccountManager;
 use meteor_matrix::notify::{ActionOutcome, Resolving};
 use meteor_matrix::rooms::RoomListSnapshot;
+use meteor_net::RetryWatch;
 use meteor_timeline::snapshot::TimelineSnapshot;
 use std::ffi::{CStr, CString, c_char};
 use std::sync::Arc;
@@ -108,10 +109,28 @@ fn run_command(
         );
         return;
     };
-    let command = issued_command(manager(), account, name, args, payload);
+    let running =
+        runtime::RunningCommand::register(request_id, commands::ends_with_its_isolate(&name));
+    let command = issued_command(manager(), account, name, args, payload, running.retries());
     runtime::spawn_command(request_id, async move {
-        runtime::post_command_result(request_id, command.await);
+        let result = running.until_cancelled(command).await;
+        runtime::post_command_result(request_id, result);
     });
+}
+
+/// Ends a command whose answer no longer matters, which then answers with
+/// [`ErrorCode::Cancelled`]. A command that has finished is left alone. The
+/// command is known from the moment it was issued, so this can't overtake it.
+#[unsafe(no_mangle)]
+pub extern "C" fn meteor_cancel_command(request_id: u64) {
+    runtime::cancel_command(request_id);
+}
+
+/// Asks a command waiting to try again for its next attempt now. What the
+/// server asked for stands, and a command that has finished is left alone.
+#[unsafe(no_mangle)]
+pub extern "C" fn meteor_retry_command(request_id: u64) {
+    runtime::retry_command_now(request_id);
 }
 
 /// Runs a command as issued now, by the current isolate, on `account`.
@@ -121,6 +140,7 @@ fn issued_command(
     name: String,
     args: String,
     payload: Vec<u8>,
+    retries: RetryWatch,
 ) -> impl Future<Output = Result<runtime::CommandOutput, HubError>> + Send + use<'_> {
     let port = runtime::port_generation();
     let issued = match &account {
@@ -134,6 +154,7 @@ fn issued_command(
             payload,
             manager,
             issued,
+            retries,
         };
         commands::dispatch(call).await
     })

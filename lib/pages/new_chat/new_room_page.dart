@@ -92,7 +92,8 @@ class _NewRoomPageState extends State<NewRoomPage> {
       return;
     }
     _search.search(
-      directory: () => Hub.searchDirectChatUsers(query),
+      directory: (cancellation) =>
+          Hub.searchDirectChatUsers(query, cancellation: cancellation),
       lookup: () => Hub.lookupDirectChatUser(query),
     );
   }
@@ -280,7 +281,7 @@ class _NewRoomPageState extends State<NewRoomPage> {
                 searchResults: _search.items,
                 searchError: _search.error,
                 isSearching: _search.isLoading,
-                onRetrySearch: _sendInviteSearchRequest,
+                onRetrySearch: () => _search.retry(_sendInviteSearchRequest),
                 controller: _inviteSearchController,
                 onSearchChanged: _onInviteSearchChanged,
                 onAddInvitee: _addInvitee,
@@ -458,14 +459,14 @@ class _InviteeSearchResults extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isSearching && results.isEmpty) {
+    final error = this.error;
+    if (isSearching && results.isEmpty && error == null) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 12),
         child: Center(child: CircularProgressIndicator()),
       );
     }
 
-    final error = this.error;
     if (error != null && results.isEmpty) {
       return DirectorySearchError(error: error, onRetry: onRetry);
     }

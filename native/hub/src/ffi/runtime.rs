@@ -8,6 +8,7 @@
 //!
 //! Mirrored in `lib/services/native/meteor_native.dart`.
 
+use super::events::emit_command_trouble;
 use allo_isolate::{
     IntoDart, Isolate, ZeroCopyBuffer, ffi::DartCObject, ffi::DartPostCObjectFnType,
     store_dart_post_cobject,
@@ -15,11 +16,14 @@ use allo_isolate::{
 #[cfg(feature = "headless")]
 use futures_util::future::BoxFuture;
 use meteor_dto::{AccountId, ErrorCode, HubError};
-use std::sync::Mutex;
+use meteor_net::RetryWatch;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 #[cfg(feature = "headless")]
 use std::sync::{Arc, OnceLock};
+use std::sync::{LazyLock, Mutex};
 use tokio::runtime::{Builder, Handle};
+use tokio_util::sync::CancellationToken;
 
 const TAG_COMMAND_RESULT: i32 = 0;
 const TAG_EVENT: i32 = 1;
@@ -90,7 +94,9 @@ pub unsafe fn initialize(post_cobject: DartPostCObjectFnType, port: i64) -> u32 
     unsafe { store_dart_post_cobject(post_cobject) };
     lock_ignoring_poison(&DART_PORT).replace(Isolate::new(port));
     ensure_runtime();
-    next_port_generation()
+    let generation = next_port_generation();
+    cancel_commands_owned_before(generation);
+    generation
 }
 
 fn next_port_generation() -> u32 {
@@ -159,6 +165,91 @@ fn start_hub_runtime() -> Option<Handle> {
 /// Handle of the hub runtime, if it has been started by `meteor_init`.
 pub(crate) fn handle() -> Option<Handle> {
     lock_ignoring_poison(&RUNTIME).clone()
+}
+
+/// What Dart can reach of a running command, by the id of its request.
+struct Reachable {
+    cancelled: CancellationToken,
+    retries: RetryWatch,
+    /// The port generation of the isolate whose page owns the command, which
+    /// is the only one that can end it.
+    owning_port: Option<u32>,
+}
+
+static RUNNING_COMMANDS: LazyLock<Mutex<HashMap<u64, Reachable>>> = LazyLock::new(Mutex::default);
+
+/// A command from being issued to being answered.
+pub(super) struct RunningCommand {
+    request_id: u64,
+    cancelled: CancellationToken,
+    retries: RetryWatch,
+}
+
+impl RunningCommand {
+    /// With `ends_with_its_isolate`, a hot restart ends the command: nobody
+    /// is left to do that when it goes on for as long as the server fails.
+    pub(super) fn register(request_id: u64, ends_with_its_isolate: bool) -> Self {
+        let cancelled = CancellationToken::new();
+        let retries = RetryWatch::new(move |failure| {
+            emit_command_trouble(request_id, failure.to_hub("Trying again"));
+        });
+        let reachable = Reachable {
+            cancelled: cancelled.clone(),
+            retries: retries.clone(),
+            owning_port: ends_with_its_isolate.then(port_generation),
+        };
+        lock_ignoring_poison(&RUNNING_COMMANDS).insert(request_id, reachable);
+        Self {
+            request_id,
+            cancelled,
+            retries,
+        }
+    }
+
+    pub(super) fn retries(&self) -> RetryWatch {
+        self.retries.clone()
+    }
+
+    pub(super) async fn until_cancelled<T>(
+        self,
+        command: impl Future<Output = Result<T, HubError>>,
+    ) -> Result<T, HubError> {
+        self.cancelled
+            .run_until_cancelled(command)
+            .await
+            .unwrap_or_else(|| {
+                Err(HubError::new(
+                    ErrorCode::Cancelled,
+                    "The command was cancelled",
+                ))
+            })
+    }
+}
+
+impl Drop for RunningCommand {
+    fn drop(&mut self) {
+        lock_ignoring_poison(&RUNNING_COMMANDS).remove(&self.request_id);
+    }
+}
+
+pub(super) fn cancel_command(request_id: u64) {
+    if let Some(command) = lock_ignoring_poison(&RUNNING_COMMANDS).get(&request_id) {
+        command.cancelled.cancel();
+    }
+}
+
+pub(super) fn retry_command_now(request_id: u64) {
+    if let Some(command) = lock_ignoring_poison(&RUNNING_COMMANDS).get(&request_id) {
+        command.retries.try_now();
+    }
+}
+
+fn cancel_commands_owned_before(port: u32) {
+    for command in lock_ignoring_poison(&RUNNING_COMMANDS).values() {
+        if command.owning_port.is_some_and(|owner| owner < port) {
+            command.cancelled.cancel();
+        }
+    }
 }
 
 /// Spawns a command on the hub runtime. Without a runtime the command fails
@@ -255,8 +346,115 @@ fn lock_ignoring_poison<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 mod tests {
     use super::*;
     use allo_isolate::ffi::{DartCObjectType, DartPort};
+    use meteor_net::NetError;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicI64};
+
+    fn is_registered(request_id: u64) -> bool {
+        lock_ignoring_poison(&RUNNING_COMMANDS).contains_key(&request_id)
+    }
+
+    fn is_cancelled(running: &RunningCommand) -> bool {
+        running.cancelled.is_cancelled()
+    }
+
+    #[test]
+    fn a_new_isolate_ends_what_the_pages_of_the_old_one_left_running() {
+        let owned_by_page = RunningCommand::register(81, true);
+        let owned_by_account = RunningCommand::register(82, false);
+
+        unsafe { initialize(record_port, 1) };
+
+        assert!(is_cancelled(&owned_by_page));
+        assert!(!is_cancelled(&owned_by_account));
+    }
+
+    #[test]
+    fn a_new_isolate_leaves_alone_what_it_issued_itself() {
+        let generation = next_port_generation();
+        let issued_by_new_isolate = RunningCommand::register(83, true);
+
+        cancel_commands_owned_before(generation);
+
+        assert!(!is_cancelled(&issued_by_new_isolate));
+    }
+
+    #[test]
+    fn a_failure_a_command_goes_on_from_reaches_dart_under_its_id() {
+        let running = RunningCommand::register(85, false);
+
+        running.retries().report(&NetError::NotSignedIn);
+
+        let troubles = posted_events_for_tests("command_trouble");
+        assert_eq!(troubles.len(), 1);
+        assert!(
+            troubles
+                .iter()
+                .all(|(_, trouble)| trouble["requestId"] == 85)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_command_cancelled_as_it_finishes_answers_once_and_is_forgotten() {
+        let running = RunningCommand::register(84, true);
+
+        let answer = running
+            .until_cancelled(async {
+                cancel_command(84);
+                Ok::<_, HubError>(7)
+            })
+            .await;
+
+        assert_eq!(answer, Ok(7));
+        assert!(!is_registered(84));
+        cancel_command(84);
+        retry_command_now(84);
+    }
+
+    #[tokio::test]
+    async fn a_command_can_be_told_to_try_now_by_its_id() {
+        let running = RunningCommand::register(85, false);
+        let retries = running.retries();
+
+        retry_command_now(85);
+
+        retries.next_attempt_wanted().await;
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_command_ends_and_says_so() {
+        let running = RunningCommand::register(71, false);
+
+        cancel_command(71);
+
+        let answer = running
+            .until_cancelled(std::future::pending::<Result<(), HubError>>())
+            .await;
+        assert_eq!(
+            answer.map_err(|error| error.code),
+            Err(ErrorCode::Cancelled)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_finished_command_is_forgotten() {
+        let running = RunningCommand::register(72, false);
+
+        let answer = running
+            .until_cancelled(async { Ok::<_, HubError>(()) })
+            .await;
+
+        assert!(answer.is_ok());
+        assert!(!lock_ignoring_poison(&RUNNING_COMMANDS).contains_key(&72));
+        cancel_command(72);
+    }
+
+    #[test]
+    fn a_command_that_never_ran_is_forgotten() {
+        drop(RunningCommand::register(73, false));
+
+        assert!(!lock_ignoring_poison(&RUNNING_COMMANDS).contains_key(&73));
+    }
 
     static LAST_PORT_POSTED_TO: AtomicI64 = AtomicI64::new(0);
     static LAST_ACCOUNT_FIELD: Mutex<Option<Option<String>>> = Mutex::new(None);

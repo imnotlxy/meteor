@@ -118,11 +118,16 @@ pub struct TransportError {
 pub enum TransportErrorKind {
     Timeout,
     Network,
+    /// The two ends can't agree on TLS: a certificate that isn't trusted, or
+    /// nothing in common to speak. The same attempt gets the same refusal.
+    TlsRefused,
 }
 
 impl From<reqwest::Error> for TransportError {
     fn from(error: reqwest::Error) -> Self {
-        let kind = if error.is_timeout() {
+        let kind = if is_tls_refusal(&error) {
+            TransportErrorKind::TlsRefused
+        } else if error.is_timeout() {
             TransportErrorKind::Timeout
         } else {
             TransportErrorKind::Network
@@ -132,6 +137,32 @@ impl From<reqwest::Error> for TransportError {
             source: Arc::new(error),
         }
     }
+}
+
+/// A connection broken off during the handshake is an `io::Error` of its own
+/// and no refusal.
+fn is_tls_refusal(error: &(dyn StdError + 'static)) -> bool {
+    let mut cause = Some(error);
+    while let Some(error) = cause {
+        if let Some(tls) = error.downcast_ref::<rustls::Error>() {
+            return matches!(
+                tls,
+                rustls::Error::InvalidCertificate(_)
+                    | rustls::Error::InvalidCertRevocationList(_)
+                    | rustls::Error::NoCertificatesPresented
+                    | rustls::Error::PeerIncompatible(_)
+            );
+        }
+        // `io::Error::source` skips the error it wraps.
+        cause = match error
+            .downcast_ref::<io::Error>()
+            .and_then(io::Error::get_ref)
+        {
+            Some(wrapped) => Some(wrapped as &(dyn StdError + 'static)),
+            None => error.source(),
+        };
+    }
+    false
 }
 
 impl From<reqwest::Error> for NetError {
@@ -436,7 +467,7 @@ impl NetError {
 fn transport_code(kind: TransportErrorKind) -> ErrorCode {
     match kind {
         TransportErrorKind::Timeout => ErrorCode::Timeout,
-        TransportErrorKind::Network => ErrorCode::Network,
+        TransportErrorKind::Network | TransportErrorKind::TlsRefused => ErrorCode::Network,
     }
 }
 

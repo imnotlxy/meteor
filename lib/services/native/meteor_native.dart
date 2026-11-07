@@ -23,7 +23,7 @@ import 'package:meta/meta.dart';
 /// Typed wrappers live in `hub.dart`; UI code should not use this class
 /// directly.
 class MeteorNative {
-  MeteorNative._() {
+  MeteorNative._() : _isStandIn = false {
     _port.listen(dispatch);
     final generation = _meteorInit(
       NativeApi.postCObject,
@@ -35,7 +35,7 @@ class MeteorNative {
   /// A stand-in for widget tests, which never call into the Rust library;
   /// subclasses override [command] and [events].
   @visibleForTesting
-  MeteorNative.forTesting() {
+  MeteorNative.forTesting() : _isStandIn = true {
     _port.close();
   }
 
@@ -65,6 +65,7 @@ class MeteorNative {
 
   static const _foregroundAccountEvent = 'foreground_account';
 
+  final bool _isStandIn;
   final ReceivePort _port = ReceivePort('meteor_native');
   final Map<int, Completer<NativeCommandResult>> _pendingCommands = {};
   final StreamController<NativeEvent> _events = StreamController.broadcast();
@@ -110,6 +111,34 @@ class MeteorNative {
 
   /// All Rust-initiated events; filter by [NativeEvent.name] at the call site.
   Stream<NativeEvent> get events => _events.stream;
+
+  /// As [command], along with the id to reach it by while it runs.
+  (Future<NativeCommandResult>, int) reachableCommand(
+    String name, [
+    Map<String, Object?> args = const {},
+    Uint8List? payload,
+    String? accountId,
+  ]) {
+    final requestId = _nextRequestId;
+    final answer = command(name, args, payload, accountId);
+    return (answer, requestId);
+  }
+
+  /// Ends a command: it then answers with a failure. Ending it after its
+  /// answer does nothing. Stand-ins answer on their own, so there is nothing
+  /// to end.
+  void cancelCommand(int requestId) {
+    if (!_isStandIn) {
+      _meteorCancelCommand(requestId);
+    }
+  }
+
+  /// Asks a command waiting to try again for its next attempt now.
+  void retryCommand(int requestId) {
+    if (!_isStandIn) {
+      _meteorRetryCommand(requestId);
+    }
+  }
 
   /// Sends [name] with camelCase JSON [args] and an optional raw [payload],
   /// for [accountId] or for no account at all. Completes with the Rust
@@ -202,6 +231,12 @@ class MeteorNative {
     }
   }
 }
+
+@Native<Void Function(Uint64)>(symbol: 'meteor_cancel_command', isLeaf: true)
+external void _meteorCancelCommand(int requestId);
+
+@Native<Void Function(Uint64)>(symbol: 'meteor_retry_command', isLeaf: true)
+external void _meteorRetryCommand(int requestId);
 
 @Native<
   Uint32 Function(

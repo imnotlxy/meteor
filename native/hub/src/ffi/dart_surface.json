@@ -190,6 +190,7 @@
     "account_unread",
     "accounts_changed",
     "browser_login_finishing",
+    "command_trouble",
     "ignored_users",
     "image_packs_changed",
     "knock_requests",
@@ -219,5 +220,7 @@
     "verification_status"
   ],
   "unresolved": {},
-  "eventsWithoutProducer": {}
+  "eventsWithoutProducer": {
+    "command_trouble": "Posted by the FFI runtime for a running command, not an AppEvent of the account"
+  }
 }

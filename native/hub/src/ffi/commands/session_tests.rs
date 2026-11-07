@@ -5,6 +5,7 @@ use crate::ffi::runtime::posted_events_for_tests;
 use crate::ffi::test_fixture::{Fixture, two_accounts};
 use meteor_dto::{AccountId, ErrorCode, HubError};
 use meteor_matrix::accounts::{AccountManager, SyncPolicy};
+use meteor_net::RetryWatch;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -22,6 +23,7 @@ async fn run(
         payload: Vec::new(),
         manager,
         issued: manager.issue(account.as_ref()),
+        retries: RetryWatch::default(),
     };
     dispatch(call).await
 }
@@ -103,6 +105,7 @@ async fn a_command_issued_before_a_switch_fails_instead_of_acting_on_the_next_ac
         payload: Vec::new(),
         manager,
         issued: manager.issue(None),
+        retries: RetryWatch::default(),
     };
 
     let switched = run(manager, None, "switch_account", json!({"accountId": "b"})).await;

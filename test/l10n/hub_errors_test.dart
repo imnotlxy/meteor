@@ -13,11 +13,15 @@ void main() {
 
   test('describeHubError has a non-empty wording for every code', () {
     for (final l10n in [english, chinese]) {
+      // Nobody is left to read that a command they cancelled was cancelled.
+      final shown = HubErrorCode.values.where(
+        (code) => code != HubErrorCode.cancelled,
+      );
       final descriptions = {
-        for (final code in HubErrorCode.values)
+        for (final code in shown)
           describeHubError(l10n, HubException('raw', code: code)),
       };
-      expect(descriptions, hasLength(HubErrorCode.values.length));
+      expect(descriptions, hasLength(shown.length));
       expect(descriptions, everyElement(isNotEmpty));
     }
   });

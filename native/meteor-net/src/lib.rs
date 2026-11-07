@@ -35,7 +35,7 @@ pub use error::{
 #[cfg(not(target_os = "ios"))]
 pub use file_lock::FileRefreshLock;
 pub use refresh::{HeldRefreshLock, ProcessRole, RefreshLease, RefreshLock, SessionEvent};
-pub use retry::{Retry, RetryState, SendOptions};
+pub use retry::{EarlyEnd, Retry, RetryState, RetryWait, RetryWatch, SendOptions};
 pub use session::{
     FlightEnd, FlightStart, REFRESH_FLIGHT_LOCK_FILE, REFRESH_LOCK_FILE, RefreshFlight,
     SESSION_FILE, SESSION_LOCK_FILE, SessionMeta, SessionStore, SessionTokens, StoredAuthSession,

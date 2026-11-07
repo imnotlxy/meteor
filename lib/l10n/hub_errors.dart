@@ -38,7 +38,7 @@ String describeHubErrorCode(AppLocalizations l10n, HubErrorCode code) {
     HubErrorCode.serverNotFound => l10n.errorServerNotFound,
     HubErrorCode.notMatrixServer => l10n.errorNotMatrixServer,
     HubErrorCode.syncKeepsFailing => l10n.errorSyncKeepsFailing,
-    HubErrorCode.unknown => l10n.errorUnknown,
+    HubErrorCode.cancelled || HubErrorCode.unknown => l10n.errorUnknown,
   };
 }
 

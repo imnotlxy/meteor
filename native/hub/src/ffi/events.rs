@@ -7,7 +7,7 @@ use super::runtime::post_event;
 use super::runtime::room_for_events;
 #[cfg(feature = "headless")]
 use futures_util::future::BoxFuture;
-use meteor_dto::AccountId;
+use meteor_dto::{AccountId, CommandTroubleData, HubError};
 use meteor_matrix::accounts::{AccountEvent, AppEvent, EventSink};
 
 /// The [`EventSink`] of the app.
@@ -26,6 +26,16 @@ impl EventSink for DartEvents {
     fn room_for_events(&self) -> BoxFuture<'static, ()> {
         room_for_events()
     }
+}
+
+/// The command `request_id` failed with `error` and is trying again.
+pub(super) fn emit_command_trouble(request_id: u64, error: HubError) {
+    let trouble = CommandTroubleData {
+        request_id,
+        error_code: error.code.wire_name().to_owned(),
+        message: error.message,
+    };
+    post("command_trouble", serde_json::to_string(&trouble), None);
 }
 
 fn post(name: &str, json: serde_json::Result<String>, account: Option<&AccountId>) {

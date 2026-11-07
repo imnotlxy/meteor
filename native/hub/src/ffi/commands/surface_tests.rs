@@ -9,6 +9,7 @@
 use super::{Call, route};
 use crate::ffi::accounts::manager;
 use meteor_matrix::accounts::{AccountEvent, AppEvent};
+use meteor_net::RetryWatch;
 use proc_macro2::{TokenStream, TokenTree};
 use serde::Deserialize;
 use std::{
@@ -45,6 +46,7 @@ fn without_a_route(commands: &[String]) -> Vec<&str> {
             payload: Vec::new(),
             manager: manager(),
             issued: manager().issue(None),
+            retries: RetryWatch::default(),
         };
         route(call).is_err()
     };

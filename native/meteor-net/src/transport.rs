@@ -5,7 +5,7 @@ use crate::{
     refresh::{
         ActiveSession, Admission, ProcessRole, Recovery, RefreshLock, SessionEvent, Spending,
     },
-    retry::{Retry, RetryState, SendOptions},
+    retry::{EarlyEnd, Retry, RetryState, RetryWait, RetryWatch, SendOptions},
     session::{SessionMeta, SessionStore, SessionTokens, StoredAuthSession, StoredSession},
     tasks::AccountTasks,
 };
@@ -109,6 +109,9 @@ struct Inner {
     session: Option<Arc<ActiveSession>>,
     /// Moves on with every answer of the server, whatever it says.
     answers: watch::Sender<u64>,
+    /// Moves on with every answer that is a success: sync's first one after
+    /// an outage says that the server can be reached again.
+    successes: watch::Sender<u64>,
 }
 
 impl Net {
@@ -143,6 +146,7 @@ impl Net {
                 versions: Mutex::new(None),
                 session,
                 answers: watch::Sender::new(0),
+                successes: watch::Sender::new(0),
             }),
         })
     }
@@ -271,7 +275,24 @@ impl Net {
         R::PathBuilder: PathInput,
         R::EndpointError: EndpointFailure,
     {
-        self.send_admitted(Admission::Ordinary, request, options)
+        self.send_admitted(Admission::Ordinary, request, options, None)
+            .await
+    }
+
+    /// [`Self::send_with`] for a request someone follows through `watch`.
+    pub async fn send_watched<R>(
+        &self,
+        request: R,
+        options: SendOptions,
+        watch: &RetryWatch,
+    ) -> Result<R::IncomingResponse, NetError>
+    where
+        R: OutgoingRequest,
+        R::Authentication: AuthInput,
+        R::PathBuilder: PathInput,
+        R::EndpointError: EndpointFailure,
+    {
+        self.send_admitted(Admission::Ordinary, request, options, Some(watch))
             .await
     }
 
@@ -287,7 +308,8 @@ impl Net {
         R::PathBuilder: PathInput,
         R::EndpointError: EndpointFailure,
     {
-        self.send_admitted(Admission::Last, request, options).await
+        self.send_admitted(Admission::Last, request, options, None)
+            .await
     }
 
     async fn send_admitted<R>(
@@ -295,6 +317,7 @@ impl Net {
         admission: Admission,
         request: R,
         options: SendOptions,
+        watch: Option<&RetryWatch>,
     ) -> Result<R::IncomingResponse, NetError>
     where
         R: OutgoingRequest,
@@ -302,7 +325,7 @@ impl Net {
         R::PathBuilder: PathInput,
         R::EndpointError: EndpointFailure,
     {
-        self.with_recovery(options.retry, admission, |access_token| {
+        self.with_recovery(options.retry, admission, watch, |access_token| {
             let request = request.clone();
             async move {
                 self.send_once(request, options, access_token.as_deref())
@@ -324,7 +347,7 @@ impl Net {
     ) -> Result<reqwest::Response, NetError> {
         let build = &build;
         let admission = Admission::Ordinary;
-        self.with_recovery(retry, admission, |access_token| async move {
+        self.with_recovery(retry, admission, None, |access_token| async move {
             let request = build(self.http(), access_token.as_deref());
             let response = request
                 .send()
@@ -344,6 +367,7 @@ impl Net {
         &self,
         retry: Retry,
         admission: Admission,
+        watch: Option<&RetryWatch>,
         mut attempt: Attempt,
     ) -> Result<T, NetError>
     where
@@ -352,7 +376,9 @@ impl Net {
     {
         let mut retries = RetryState::new(retry);
         let mut refreshed_to = None;
+        let mut successes = self.inner.successes.subscribe();
         loop {
+            successes.mark_unchanged();
             if let Some(session) = &self.inner.session {
                 if !session.admits(admission) {
                     return Err(NetError::NotSignedIn);
@@ -396,9 +422,14 @@ impl Net {
                 }
                 _ => failure,
             };
-            match retries.delay_after(&failure) {
-                Some(delay) => tokio::time::sleep(delay).await,
-                None => return Err(failure),
+            let Some(wait) = retries.wait_after(&failure) else {
+                return Err(failure);
+            };
+            if let Some(watch) = watch {
+                watch.report(&failure);
+            }
+            if sit_out(wait, watch, &mut successes).await == WaitEnd::Recovered {
+                retries.woken_by_recovery();
             }
         }
     }
@@ -422,8 +453,8 @@ impl Net {
         loop {
             match self.send_once(request.clone(), options, access_token).await {
                 Ok(response) => return Ok(response),
-                Err(failure) => match retries.delay_after(&failure) {
-                    Some(delay) => tokio::time::sleep(delay).await,
+                Err(failure) => match retries.wait_after(&failure) {
+                    Some(wait) => tokio::time::sleep(wait.delay).await,
                     None => return Err(failure),
                 },
             }
@@ -487,6 +518,9 @@ impl Net {
             _ => self.execute_undirected(request).await?,
         };
         self.inner.answers.send_modify(|count| *count += 1);
+        if response.status().is_success() {
+            self.inner.successes.send_modify(|count| *count += 1);
+        }
 
         let mut answer = http::Response::builder()
             .status(response.status())
@@ -590,6 +624,40 @@ impl Net {
             R::PathBuilder::input(Some(&versions)),
         )?;
         Ok(http_request.uri().to_string())
+    }
+}
+
+#[derive(PartialEq)]
+enum WaitEnd {
+    Recovered,
+    Other,
+}
+
+async fn sit_out(
+    wait: RetryWait,
+    watch: Option<&RetryWatch>,
+    successes: &mut watch::Receiver<u64>,
+) -> WaitEnd {
+    let elapsed = tokio::time::sleep(wait.delay);
+    if wait.ends_early == EarlyEnd::Nothing {
+        elapsed.await;
+        return WaitEnd::Other;
+    }
+    let asked = async {
+        match watch {
+            Some(watch) => watch.next_attempt_wanted().await,
+            None => std::future::pending().await,
+        }
+    };
+    let recovered = async {
+        if wait.ends_early != EarlyEnd::WhenAskedOrRecovered || successes.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        () = elapsed => WaitEnd::Other,
+        () = asked => WaitEnd::Other,
+        () = recovered => WaitEnd::Recovered,
     }
 }
 

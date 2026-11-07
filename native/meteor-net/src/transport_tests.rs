@@ -4,8 +4,9 @@ use super::{Net, is_secure_upgrade};
 use crate::{
     error::{NetError, TransportErrorKind},
     file_lock::FileRefreshLock,
+    refresh::Admission,
     refresh::ProcessRole,
-    retry::{Retry, SendOptions},
+    retry::{Retry, RetryWatch, SendOptions},
     session::{
         SessionMeta, SessionStore, SessionTokens, StoredAuthSession, StoredSession, UserSession,
     },
@@ -14,7 +15,10 @@ use crate::{
 use http::StatusCode;
 use meteor_dto::ErrorCode;
 use ruma::{
-    api::{client::account::whoami, error::RetryAfter},
+    api::{
+        client::{account::whoami, session::get_login_types},
+        error::RetryAfter,
+    },
     owned_device_id, owned_user_id,
 };
 use serde_json::json;
@@ -124,6 +128,263 @@ async fn a_timeout_of_its_own_ends_a_request_as_a_timeout() {
         other => panic!("{other:?}"),
     }
     held.until_hung_up().await;
+}
+
+#[tokio::test]
+async fn a_wanted_query_tries_again_after_an_attempt_timed_out() {
+    let (homeserver, requests) = server_failing_whoami(0, whoami_answer()).await;
+    let held = requests.hold("/whoami");
+    let options = SendOptions::while_wanted().with_timeout(Duration::from_millis(50));
+    let net = net_at(&homeserver);
+    let sending = tokio::spawn(async move { sent_whoami(&net, options).await });
+
+    held.until_hung_up().await;
+    held.release();
+
+    let sent = sending.await;
+    assert!(sent.is_ok_and(|sent| sent.is_ok()));
+    assert!(requests.count("/whoami") >= 2);
+}
+
+fn server_error() -> NetError {
+    NetError::Api(ruma::api::error::Error::new(
+        StatusCode::BAD_GATEWAY,
+        ruma::api::error::ErrorBody::Standard(ruma::api::error::StandardErrorBody::new(
+            ruma::api::error::ErrorKind::Unknown,
+            "broken".to_owned(),
+        )),
+    ))
+}
+
+fn asked_to_wait(seconds: u64) -> NetError {
+    NetError::Throttled(crate::error::Throttled {
+        status: StatusCode::TOO_MANY_REQUESTS,
+        retry_after: Some(RetryAfter::Delay(Duration::from_secs(seconds))),
+        matrix: None,
+    })
+}
+
+/// Sends through the retries until `failures` ran out, and has `during` happen
+/// in every failing attempt, on a clock that only moves for the waits.
+async fn time_to_answer(
+    net: &Net,
+    watch: &RetryWatch,
+    failures: Vec<NetError>,
+    during: impl Fn(),
+) -> Duration {
+    let failures = Mutex::new(failures.into_iter());
+    let started = tokio::time::Instant::now();
+    let sent = net
+        .with_recovery(Retry::WhileWanted, Admission::Ordinary, Some(watch), |_| {
+            let next = lock(&failures).next();
+            if next.is_some() {
+                during();
+            }
+            std::future::ready(next.map_or(Ok(()), Err))
+        })
+        .await;
+    assert!(sent.is_ok(), "{sent:?}");
+    started.elapsed()
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_request_succeeding_ends_the_wait_for_the_next_attempt() {
+    let net = net_at("http://localhost/");
+    let elapsed = time_to_answer(&net, &RetryWatch::default(), vec![server_error()], || {
+        net.inner.successes.send_modify(|count| *count += 1);
+    })
+    .await;
+
+    assert_eq!(elapsed, Duration::ZERO);
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_a_recovery_the_backoff_runs_its_course() {
+    let net = net_at("http://localhost/");
+    let elapsed = time_to_answer(&net, &RetryWatch::default(), vec![server_error()], || {}).await;
+
+    assert_eq!(elapsed, Duration::from_millis(500));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_success_before_the_attempt_says_nothing_about_it() {
+    let net = net_at("http://localhost/");
+    net.inner.successes.send_modify(|count| *count += 1);
+
+    let elapsed = time_to_answer(&net, &RetryWatch::default(), vec![server_error()], || {}).await;
+
+    assert_eq!(elapsed, Duration::from_millis(500));
+}
+
+#[tokio::test(start_paused = true)]
+async fn being_asked_ends_the_wait_for_the_next_attempt() {
+    let net = net_at("http://localhost/");
+    let watch = RetryWatch::default();
+
+    let elapsed = time_to_answer(&net, &watch, vec![server_error()], || watch.try_now()).await;
+
+    assert_eq!(elapsed, Duration::ZERO);
+}
+
+#[tokio::test(start_paused = true)]
+async fn neither_a_recovery_nor_being_asked_ends_what_the_server_asked_for() {
+    let net = net_at("http://localhost/");
+    let watch = RetryWatch::default();
+
+    let elapsed = time_to_answer(&net, &watch, vec![asked_to_wait(60)], || {
+        watch.try_now();
+        net.inner.successes.send_modify(|count| *count += 1);
+    })
+    .await;
+
+    assert_eq!(elapsed, Duration::from_secs(60));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_failing_on_its_own_is_not_sent_with_every_answer_to_others() {
+    let net = net_at("http://localhost/");
+    let failures = vec![server_error(), server_error()];
+
+    let elapsed = time_to_answer(&net, &RetryWatch::default(), failures, || {
+        net.inner.successes.send_modify(|count| *count += 1);
+    })
+    .await;
+
+    assert_eq!(elapsed, Duration::from_secs(1));
+}
+
+#[tokio::test]
+async fn whoever_watches_hears_of_each_failure_another_attempt_follows() {
+    let seen = Arc::new(AtomicUsize::new(0));
+    let (homeserver, _requests) = scripted_server(move |line, _, _| {
+        if line.contains("/versions") {
+            return versions();
+        }
+        if seen.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Route::with_status("503 Service Unavailable", json!({}));
+        }
+        Route::ok(json!({ "flows": [] }))
+    })
+    .await;
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let watch = RetryWatch::new({
+        let heard = heard.clone();
+        move |failure| lock(&heard).push(failure.code())
+    });
+    let net = net_at(&homeserver);
+
+    let sent = net
+        .send_watched(
+            get_login_types::v3::Request::new(),
+            SendOptions::while_wanted(),
+            &watch,
+        )
+        .await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(*lock(&heard), [ErrorCode::Server]);
+}
+
+/// Made for this test alone, for an address nothing trusts.
+const UNTRUSTED_CERTIFICATE: &str = r"-----BEGIN CERTIFICATE-----
+MIIBkzCCATqgAwIBAgIUYjaJvl2vkQbwAIgFa7WxHFbAET4wCgYIKoZIzj0EAwIw
+FjEUMBIGA1UEAwwLbWV0ZW9yLXRlc3QwIBcNMjYxMTA3MTIzODMyWhgPMjEyNjEw
+MTQxMjM4MzJaMBYxFDASBgNVBAMMC21ldGVvci10ZXN0MFkwEwYHKoZIzj0CAQYI
+KoZIzj0DAQcDQgAEEXUHyB1Agx8uO+ZCghLcYJl+khYCcZ/WvX1Zvb5rhzlQ3IGC
+phGEXA8AZM5v/64A2h6fkO/Khfq3iqMn83JzPKNkMGIwHQYDVR0OBBYEFNwCuCxq
+1eaPyA/dIGa0+74uQ1MDMB8GA1UdIwQYMBaAFNwCuCxq1eaPyA/dIGa0+74uQ1MD
+MA8GA1UdEwEB/wQFMAMBAf8wDwYDVR0RBAgwBocEfwAAATAKBggqhkjOPQQDAgNH
+ADBEAiAX3kGVAOWqepiltu6BFcpKjo4cCqUERRDKYss6anpHQQIgGUWNp+HTVhRa
+YLlQyrKjYbLu5Y1yOA29xwGlxBWsWCY=
+-----END CERTIFICATE-----";
+const UNTRUSTED_KEY: &str = r"-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgw03vJUipbW/PVt0V
+9ciV4DGt5lSCscsAtRfAT8SEKfyhRANCAAQRdQfIHUCDHy475kKCEtxgmX6SFgJx
+n9a9fVm9vmuHOVDcgYKmEYRcDwBkzm//rgDaHp+Q78qF+reKoyfzcnM8
+-----END PRIVATE KEY-----";
+
+fn untrusted_tls_server() -> String {
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+    let listener = match std::net::TcpListener::bind("127.0.0.1:0") {
+        Ok(listener) => listener,
+        Err(error) => panic!("{error}"),
+    };
+    let address = listener.local_addr().map(|address| address.port());
+    let certificate = CertificateDer::from_pem_slice(UNTRUSTED_CERTIFICATE.as_bytes());
+    let key = PrivateKeyDer::from_pem_slice(UNTRUSTED_KEY.as_bytes());
+    let (Ok(port), Ok(certificate), Ok(key)) = (address, certificate, key) else {
+        panic!("the test's address, certificate or key is broken");
+    };
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .and_then(|config| {
+        config
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate], key)
+    });
+    let config = match config {
+        Ok(config) => Arc::new(config),
+        Err(error) => panic!("{error}"),
+    };
+    std::thread::spawn(move || {
+        for connection in listener.incoming().flatten() {
+            let mut connection = connection;
+            if let Ok(mut server) = rustls::ServerConnection::new(config.clone()) {
+                while server.is_handshaking() {
+                    if server.complete_io(&mut connection).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    format!("https://127.0.0.1:{port}/")
+}
+
+#[tokio::test]
+async fn a_certificate_nothing_trusts_ends_even_a_wanted_query() {
+    let net = net_at(&untrusted_tls_server());
+
+    let sent = sent_whoami(&net, SendOptions::while_wanted()).await;
+
+    match sent {
+        Err(NetError::Transport(error)) => {
+            assert_eq!(error.kind, TransportErrorKind::TlsRefused);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_connection_lost_in_the_handshake_is_no_refusal() {
+    let listener = match tokio::net::TcpListener::bind("127.0.0.1:0").await {
+        Ok(listener) => listener,
+        Err(error) => panic!("{error}"),
+    };
+    let port = listener.local_addr().map_or(0, |address| address.port());
+    tokio::spawn(async move {
+        while let Ok(connection) = listener.accept().await {
+            drop(connection);
+        }
+    });
+    let net = net_at(&format!("https://127.0.0.1:{port}/"));
+
+    let sent = sent_whoami(&net, SendOptions::default()).await;
+
+    match sent {
+        Err(NetError::Transport(error)) => {
+            assert_eq!(error.kind, TransportErrorKind::Network);
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[tokio::test]

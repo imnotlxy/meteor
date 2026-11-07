@@ -33,6 +33,7 @@ class DiscoverPage extends StatefulWidget {
     required String homeserver,
     required String query,
     required bool spacesOnly,
+    CommandCancellation? cancellation,
   })
   discoverRooms;
 
@@ -55,6 +56,7 @@ class DiscoverPage extends StatefulWidget {
       required String homeserver,
       required String query,
       required bool spacesOnly,
+      CommandCancellation? cancellation,
     })?
     discoverRooms,
     Future<DiscoverRoomEntry?> Function(String query)? lookupRoomAddress,
@@ -140,10 +142,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
   void _sendDiscoverRequest() {
     final (homeserver, query) = _searchedInputs = _inputs();
     _search.search(
-      directory: () => widget.discoverRooms(
+      directory: (cancellation) => widget.discoverRooms(
         homeserver: homeserver,
         query: query,
         spacesOnly: widget.spacesOnly,
+        cancellation: cancellation,
       ),
       lookup: () => widget.lookupRoomAddress(query),
     );
@@ -357,7 +360,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   Widget _buildResults(AppLocalizations l10n) {
     final results = _search.items;
-    if (results.isEmpty && _search.isLoading) {
+    if (results.isEmpty && _search.isLoading && _search.error == null) {
       return const Center(child: CircularProgressIndicator());
     }
     final error = _search.error;
@@ -365,7 +368,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
       children: [
         if (_search.isLoading) const LinearProgressIndicator(),
         if (error != null) ...[
-          DirectorySearchError(error: error, onRetry: _sendDiscoverRequest),
+          DirectorySearchError(
+            error: error,
+            onRetry: () => _search.retry(_sendDiscoverRequest),
+          ),
           const SizedBox(height: 8),
         ],
         if (results.isEmpty && error == null && !_search.isLoading)

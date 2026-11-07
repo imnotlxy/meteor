@@ -48,7 +48,7 @@ void main() {
     RoomFolderSave? saved;
     await _pumpEditor(
       tester,
-      onSave: (save) async {
+      onSave: (save, _) async {
         saved = save;
         return null;
       },
@@ -70,7 +70,7 @@ void main() {
   ) async {
     await _pumpEditor(
       tester,
-      onSave: (_) async => const HubException(
+      onSave: (_, _) async => const HubException(
         'Another folder is named Job',
         code: HubErrorCode.folderExists,
       ),
@@ -99,7 +99,7 @@ void main() {
     var attempts = 0;
     await _pumpEditor(
       tester,
-      onSave: (_) async {
+      onSave: (_, _) async {
         attempts++;
         return const HubException('down', code: HubErrorCode.network);
       },
@@ -119,9 +119,9 @@ void main() {
     expect(attempts, 2);
   });
 
-  testWidgets('cannot be saved twice or left while saving', (tester) async {
+  testWidgets('cannot be saved twice while saving', (tester) async {
     final finished = Completer<HubException?>();
-    await _pumpEditor(tester, onSave: (_) => finished.future);
+    await _pumpEditor(tester, onSave: (_, _) => finished.future);
 
     await tester.tap(find.text('Gamma'));
     await tester.pump();
@@ -130,9 +130,32 @@ void main() {
 
     expect(_canSave(tester), isFalse);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
-    expect(tester.widget<PopScope>(find.byType(PopScope)).canPop, isFalse);
 
     finished.complete(const HubException('down'));
+    await tester.pump();
+  });
+
+  testWidgets('leaving while saving gives the save up', (tester) async {
+    final finished = Completer<HubException?>();
+    CommandCancellation? saving;
+    await _pumpEditor(
+      tester,
+      onSave: (_, cancellation) {
+        saving = cancellation;
+        return finished.future;
+      },
+    );
+
+    await tester.tap(find.text('Gamma'));
+    await tester.pump();
+    await tester.tap(_saveButton);
+    await tester.pump();
+    expect(saving?.isCancelled, isFalse);
+
+    await tester.pumpWidget(const SizedBox());
+
+    expect(saving?.isCancelled, isTrue);
+    finished.complete(const HubException('cancelled'));
     await tester.pump();
   });
 
@@ -146,7 +169,7 @@ void main() {
         addedRoomIds: ['!c'],
         removedRoomIds: ['!b'],
       ),
-      onSave: (save) async {
+      onSave: (save, _) async {
         saved = save;
         return null;
       },

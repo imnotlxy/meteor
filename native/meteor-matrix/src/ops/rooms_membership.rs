@@ -38,8 +38,7 @@ pub async fn invite_user_to_room(
         invite_user::v3::InvitationRecipient::UserId(invite_user::v3::InviteUserId::new(user_id));
     let request = invite_user::v3::Request::new(room_id.clone(), recipient);
     session
-        .net
-        .send(request)
+        .send_waiting_out_limits(request)
         .await
         .map_err(|error| error.to_hub("Failed to invite user"))?;
     members_changed(&session, &room_id, false)
@@ -57,8 +56,7 @@ pub async fn accept_room_invite(account: &Arc<Account>, room_id: &str) -> Result
         .map_err(store_failure)?;
     let request = join_room_by_id::v3::Request::new(room_id.clone());
     session
-        .net
-        .send(request)
+        .send_until_answered(request)
         .await
         .map_err(|error| error.to_hub("Failed to accept invite"))?;
     finish_join(account, &session, &room_id).await?;
@@ -170,7 +168,7 @@ pub(super) async fn leave_one(
     membership: &MembershipState,
 ) -> Result<(), StepError> {
     let request = leave_request::v3::Request::new(room_id.clone());
-    match session.net.send(request).await {
+    match session.send_waiting_out_limits(request).await {
         Ok(_) => {}
         Err(error) if not_allowed_to_leave(&error) => {
             eprintln!("meteor: the server does not let {room_id} be left: {error}");
@@ -215,8 +213,7 @@ pub async fn report_room(
     let session = session_of(account)?;
     let request = report_request::v3::Request::new(parse_room(room_id)?, reason.trim().to_owned());
     session
-        .net
-        .send(request)
+        .send_waiting_out_limits(request)
         .await
         .map_err(|error| error.to_hub("Failed to report room"))?;
     Ok(())

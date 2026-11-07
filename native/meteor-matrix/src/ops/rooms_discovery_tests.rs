@@ -1,8 +1,10 @@
 use super::*;
+use crate::accounts::SyncPolicy;
 use crate::crypto::test_server::ALICE;
 use crate::runtime::testing::{App, member, new_room, state_event};
 use meteor_dto::ErrorCode;
-use meteor_net::testing::Route;
+use meteor_net::RetryWatch;
+use meteor_net::testing::{HeldAnswers, Route};
 use ruma::directory::RoomTypeFilter;
 use serde_json::{Value, json};
 
@@ -31,6 +33,10 @@ fn answer(app: &App, text: &'static str, route: Route) {
 fn server_error() -> Route {
     let body = json!({ "errcode": "M_UNKNOWN", "error": "broken" });
     Route::with_status("500 Internal Server Error", body)
+}
+
+fn forbidden() -> Route {
+    error_route("403 Forbidden", "M_FORBIDDEN")
 }
 
 fn error_route(status: &'static str, errcode: &str) -> Route {
@@ -65,21 +71,22 @@ fn directory_filter_limits_to_spaces_on_request() {
 #[tokio::test]
 async fn a_failed_user_search_is_reported_instead_of_empty() {
     let (app, account) = signed_in("a_failed_user_search_is_reported_instead_of_empty").await;
-    answer(&app, "/user_directory/search", server_error());
+    answer(&app, "/user_directory/search", forbidden());
 
-    let searched = search_direct_chat_users(&account, "bob").await;
+    let searched = search_direct_chat_users(&account, "bob", &RetryWatch::default()).await;
 
     assert_eq!(
         searched.map(|_| ()).map_err(|error| error.code),
-        Err(ErrorCode::Server)
+        Err(ErrorCode::Forbidden)
     );
+    assert_eq!(requests(&app, "/user_directory/search").len(), 1);
 }
 
 #[tokio::test]
 async fn a_blank_user_search_asks_nobody() {
     let (app, account) = signed_in("a_blank_user_search_asks_nobody").await;
 
-    let searched = search_direct_chat_users(&account, "   ").await;
+    let searched = search_direct_chat_users(&account, "   ", &RetryWatch::default()).await;
 
     assert!(searched.is_ok_and(|users| users.is_empty()));
     assert!(requests(&app, "/user_directory/").is_empty());
@@ -101,30 +108,269 @@ async fn a_full_user_id_is_offered_when_its_profile_fails() {
     );
 }
 
-#[tokio::test]
-async fn a_hanging_room_directory_is_given_up_on_at_the_deadline() {
-    let (app, account) = signed_in("a_hanging_room_directory").await;
-    let _held = app.server.requests.hold("/publicRooms");
-
-    let searched = discover_rooms_within(&account, "", "book", false, SHORT_DEADLINE).await;
-
-    assert_eq!(
-        searched.err().map(|error| error.code),
-        Some(ErrorCode::Timeout)
-    );
+/// What a server in trouble says, with the time it asks for where it does.
+fn passing_troubles() -> [(&'static str, Route); 4] {
+    let limited = |body| Route::with_status("429 Too Many Requests", body);
+    [
+        (
+            "unavailable",
+            Route::with_status("503 Service Unavailable", json!({})),
+        ),
+        (
+            "limited",
+            limited(json!({ "errcode": "M_LIMIT_EXCEEDED", "retry_after_ms": 1 })),
+        ),
+        ("limited_by_a_proxy", limited(json!({}))),
+        ("disconnected", Route::hang_up()),
+    ]
 }
 
 #[tokio::test]
-async fn a_hanging_user_directory_is_given_up_on_at_the_deadline() {
-    let (app, account) = signed_in("a_hanging_user_directory").await;
-    let _held = app.server.requests.hold("/user_directory/search");
+async fn a_room_search_outlasts_passing_trouble() {
+    for (name, trouble) in passing_troubles() {
+        let (app, account) = signed_in(&format!("a_room_search_outlasts_{name}")).await;
+        answer(&app, "/publicRooms", trouble);
+        answer(&app, "/publicRooms", one_public_room());
 
-    let searched = search_direct_chat_users_within(&account, "bob", SHORT_DEADLINE).await;
+        let rooms = discover_rooms(&account, "", "book", false, &RetryWatch::default()).await;
 
-    assert_eq!(
-        searched.err().map(|error| error.code),
-        Some(ErrorCode::Timeout)
+        assert_eq!(rooms.map(|rooms| rooms.len()), Ok(1), "{name}");
+        assert_eq!(requests(&app, "/publicRooms").len(), 2, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_user_search_outlasts_passing_trouble() {
+    let found = Route::ok(json!({
+        "limited": false,
+        "results": [{ "user_id": "@bob:example.org" }],
+    }));
+    for (name, trouble) in passing_troubles() {
+        let (app, account) = signed_in(&format!("a_user_search_outlasts_{name}")).await;
+        answer(&app, "/user_directory/search", trouble);
+        answer(&app, "/user_directory/search", found.clone());
+
+        let users = search_direct_chat_users(&account, "bob", &RetryWatch::default()).await;
+
+        assert_eq!(users.map(|users| users.len()), Ok(1), "{name}");
+        assert_eq!(requests(&app, "/user_directory/search").len(), 2, "{name}");
+    }
+}
+
+fn always_limited(app: &App, text: &str) {
+    let body = json!({ "errcode": "M_LIMIT_EXCEEDED", "retry_after_ms": 1 });
+    let limited = Route::with_status("429 Too Many Requests", body);
+    app.server.state().outages.push((text.to_owned(), limited));
+}
+
+async fn until_asked_twice(app: &App, text: &str) {
+    while requests(app, text).len() < 2 {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_search_asks_no_more() {
+    let (app, account) = signed_in("a_dropped_search_asks_no_more").await;
+    always_limited(&app, "/publicRooms");
+    let searching = tokio::spawn({
+        let account = account.clone();
+        async move { discover_rooms(&account, "", "book", false, &RetryWatch::default()).await }
+    });
+    until_asked_twice(&app, "/publicRooms").await;
+
+    searching.abort();
+    assert!(searching.await.is_err_and(|error| error.is_cancelled()));
+    let asked = requests(&app, "/publicRooms").len();
+
+    // It waited a millisecond between attempts, so these would be seen.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(requests(&app, "/publicRooms").len(), asked);
+}
+
+#[tokio::test]
+async fn a_search_ends_with_the_account() {
+    let (app, account) = signed_in("a_search_ends_with_the_account").await;
+    always_limited(&app, "/user_directory/search");
+    let searching = tokio::spawn({
+        let account = account.clone();
+        async move { search_direct_chat_users(&account, "bob", &RetryWatch::default()).await }
+    });
+    while requests(&app, "/user_directory/search").is_empty() {
+        tokio::task::yield_now().await;
+    }
+
+    account.tasks().token().cancel();
+
+    assert!(searching.await.is_ok_and(|searched| searched.is_err()));
+}
+
+#[tokio::test]
+async fn a_search_ends_with_a_logout() {
+    let (app, account) = signed_in("a_search_ends_with_a_logout").await;
+    always_limited(&app, "/user_directory/search");
+    let searching = tokio::spawn({
+        let account = account.clone();
+        async move { search_direct_chat_users(&account, "bob", &RetryWatch::default()).await }
+    });
+    while requests(&app, "/user_directory/search").is_empty() {
+        tokio::task::yield_now().await;
+    }
+
+    app.manager.logout(&app.issued()).await;
+
+    assert!(searching.await.is_ok_and(|searched| searched.is_err()));
+}
+
+#[tokio::test]
+async fn a_search_of_an_account_left_in_a_switch_ends_with_it() {
+    let app = App::start_under(
+        "a_search_of_an_account_left_in_a_switch_ends_with_it",
+        SyncPolicy::ForegroundOnly,
+    )
+    .await;
+    let account = app.login("alice").await;
+    always_limited(&app, "/user_directory/search");
+    let searching = tokio::spawn({
+        let account = account.clone();
+        async move { search_direct_chat_users(&account, "bob", &RetryWatch::default()).await }
+    });
+    while requests(&app, "/user_directory/search").is_empty() {
+        tokio::task::yield_now().await;
+    }
+
+    app.login("bob").await;
+
+    assert!(searching.await.is_ok_and(|searched| searched.is_err()));
+}
+
+#[tokio::test]
+async fn a_failing_search_tells_its_watcher_and_still_answers() {
+    let (app, account) = signed_in("a_failing_search_tells_its_watcher_and_still_answers").await;
+    answer(
+        &app,
+        "/user_directory/search",
+        Route::with_status("503 Service Unavailable", json!({})),
     );
+    answer(
+        &app,
+        "/user_directory/search",
+        Route::ok(json!({ "results": [], "limited": false })),
+    );
+    let heard = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let watch = RetryWatch::new({
+        let heard = heard.clone();
+        move |_| {
+            heard.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+
+    let users = search_direct_chat_users(&account, "bob", &watch).await;
+
+    assert!(users.is_ok_and(|users| users.is_empty()));
+    assert_eq!(heard.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_search_the_server_sits_on_moves_on_to_the_next_attempt() {
+    let (app, account) = signed_in("a_search_the_server_sits_on_moves_on").await;
+    let never_released = HeldAnswers::default();
+    let answered = json!({ "results": [], "limited": false });
+    answer(
+        &app,
+        "/user_directory/search",
+        Route::ok(json!({})).held_by(&never_released),
+    );
+    answer(&app, "/user_directory/search", Route::ok(answered));
+
+    let users = search_direct_chat_users(&account, "bob", &RetryWatch::default()).await;
+
+    assert!(users.is_ok_and(|users| users.is_empty()));
+}
+
+#[tokio::test]
+async fn a_lookup_outlasts_passing_trouble() {
+    let (app, account) = signed_in("a_lookup_outlasts_passing_trouble").await;
+    let body = json!({ "room_id": "!club:example.org", "servers": [] });
+    answer(
+        &app,
+        "/directory/room/",
+        Route::with_status("503 Service Unavailable", json!({})),
+    );
+    answer(&app, "/directory/room/", Route::ok(body));
+    answer(
+        &app,
+        "/summary",
+        Route::with_status("503 Service Unavailable", json!({})),
+    );
+    let summary = json!({
+        "room_id": "!club:example.org",
+        "name": "Book Club",
+        "num_joined_members": 3,
+        "world_readable": false,
+        "guest_can_join": false,
+        "join_rule": "public",
+    });
+    answer(&app, "/summary", Route::ok(summary));
+
+    let room = lookup_room_address(&account, "#club:example.org", &[]).await;
+
+    assert_eq!(found(room).name, "Book Club");
+}
+
+#[tokio::test]
+async fn a_lookup_while_disconnected_offers_what_was_typed_at_once() {
+    let (app, account) = signed_in("a_lookup_while_disconnected").await;
+    answer(&app, "/directory/room/", Route::hang_up());
+
+    let room = lookup_room_address(&account, "#club:example.org", &[]).await;
+
+    assert_eq!(found(room).alias, "#club:example.org");
+    assert_eq!(requests(&app, "/directory/room/").len(), 1);
+}
+
+#[tokio::test]
+async fn a_user_lookup_outlasts_passing_trouble_and_shows_who_it_is() {
+    let (app, account) = signed_in("a_user_lookup_outlasts_passing_trouble").await;
+    answer(
+        &app,
+        "/profile/",
+        Route::with_status("503 Service Unavailable", json!({})),
+    );
+    app.server.state().requires_auth_for_profiles = true;
+    app.server.state().rooms_api = Some(Box::new(|line, _| {
+        line.contains("/profile/")
+            .then(|| Route::ok(json!({ "displayname": "Bob" })))
+    }));
+
+    let user = lookup_direct_chat_user(&account, "@bob:example.org").await;
+
+    assert_eq!(found(user).display_name, "Bob");
+}
+
+#[tokio::test]
+async fn a_join_outlasts_a_failing_server_but_reports_a_refusal() {
+    let (app, account) = signed_in("a_join_outlasts_a_failing_server").await;
+    let room = "!asked:example.org";
+    answer(
+        &app,
+        "/join/",
+        Route::with_status("503 Service Unavailable", json!({})),
+    );
+    answer(&app, "/join/", Route::ok(json!({ "room_id": room })));
+
+    let joined = join_discovered_room(&account, room, &[]).await;
+
+    assert_eq!(joined.as_deref(), Ok(room));
+    assert_eq!(requests(&app, "/join/").len(), 2);
+
+    answer(&app, "/join/", forbidden());
+    let joined = join_discovered_room(&account, room, &[]).await;
+    assert_eq!(
+        joined.map(|_| ()).map_err(|error| error.code),
+        Err(ErrorCode::Forbidden)
+    );
+    assert_eq!(requests(&app, "/join/").len(), 3);
 }
 
 #[tokio::test]
@@ -143,14 +389,15 @@ async fn an_exact_lookup_on_a_hanging_server_still_offers_what_was_typed() {
 #[tokio::test]
 async fn a_failed_room_search_is_reported_instead_of_empty() {
     let (app, account) = signed_in("a_failed_room_search_is_reported_instead_of_empty").await;
-    answer(&app, "/publicRooms", server_error());
+    answer(&app, "/publicRooms", forbidden());
 
-    let searched = discover_rooms(&account, "", "book club", false).await;
+    let searched = discover_rooms(&account, "", "book club", false, &RetryWatch::default()).await;
 
     assert_eq!(
         searched.map(|_| ()).map_err(|error| error.code),
-        Err(ErrorCode::Server)
+        Err(ErrorCode::Forbidden)
     );
+    assert_eq!(requests(&app, "/publicRooms").len(), 1);
 }
 
 #[tokio::test]
@@ -214,7 +461,14 @@ async fn rooms_from_another_directory_are_joined_through_its_server() {
         signed_in("rooms_from_another_directory_are_joined_through_its_server").await;
     answer(&app, "/publicRooms", one_public_room());
 
-    let rooms = discover_rooms(&account, "https://example.org/", "", false).await;
+    let rooms = discover_rooms(
+        &account,
+        "https://example.org/",
+        "",
+        false,
+        &RetryWatch::default(),
+    )
+    .await;
 
     let via = rooms.map(|rooms| rooms[0].via.clone());
     assert_eq!(via, Ok(vec!["example.org".to_owned()]));
@@ -222,7 +476,7 @@ async fn rooms_from_another_directory_are_joined_through_its_server() {
 
     answer(&app, "/publicRooms", one_public_room());
 
-    let rooms = discover_rooms(&account, "", "", false).await;
+    let rooms = discover_rooms(&account, "", "", false, &RetryWatch::default()).await;
 
     assert_eq!(rooms.map(|rooms| rooms[0].via.len()), Ok(0));
 }
@@ -232,7 +486,7 @@ async fn a_directory_ignoring_the_filter_still_lists_only_spaces() {
     let (app, account) = signed_in("a_directory_ignoring_the_filter_still_lists_only_spaces").await;
     answer(&app, "/publicRooms", one_public_room());
 
-    let rooms = discover_rooms(&account, "", "", true).await;
+    let rooms = discover_rooms(&account, "", "", true, &RetryWatch::default()).await;
 
     assert_eq!(rooms.map(|rooms| rooms.len()), Ok(0));
 }
@@ -269,7 +523,6 @@ async fn only_a_refused_join_falls_back_to_knocking() {
             true,
         ),
         ("not_found", "404 Not Found", "M_NOT_FOUND", false),
-        ("broken", "500 Internal Server Error", "M_UNKNOWN", false),
     ];
     for (name, status, errcode, knocks) in cases {
         let test = format!("only_a_refused_join_falls_back_to_knocking_{name}");

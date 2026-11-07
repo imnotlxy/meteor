@@ -1,6 +1,6 @@
 //! When a failed request goes out again.
 
-use super::{Retry, RetryState};
+use super::{EarlyEnd, Retry, RetryState};
 use crate::error::{NetError, RefreshError, Throttled};
 use http::StatusCode;
 use ruma::api::error::{
@@ -188,4 +188,98 @@ fn a_rate_limit_behind_a_failed_refresh_counts_as_one() {
     let refresh = |failure| NetError::Refresh(RefreshError::Failed(Box::new(failure)));
     assert!(retries.delay_after(&refresh(rate_limit(None))).is_some());
     assert_eq!(retries.delay_after(&refresh(server_error())), None);
+}
+
+#[tokio::test]
+async fn a_wanted_query_goes_on_through_everything_that_passes() {
+    let connection = dropped_connection().await;
+    let mut retries = RetryState::new(Retry::WhileWanted);
+    let refresh = |failure| NetError::Refresh(RefreshError::Failed(Box::new(failure)));
+    for _ in 0..1000 {
+        assert!(retries.delay_after(&server_error()).is_some());
+        assert!(retries.delay_after(&rate_limit(None)).is_some());
+        assert!(retries.delay_after(&connection).is_some());
+        assert!(retries.delay_after(&refresh(connection.clone())).is_some());
+    }
+}
+
+#[test]
+fn a_wanted_query_takes_the_time_the_server_asks_for() {
+    let mut retries = RetryState::new(Retry::WhileWanted);
+    let asked = Duration::from_secs(7);
+
+    assert_eq!(
+        retries.delay_after(&rate_limit(Some(RetryAfter::Delay(asked)))),
+        Some(asked)
+    );
+}
+
+#[test]
+fn a_wanted_query_stops_at_what_won_t_pass() {
+    let mut retries = RetryState::new(Retry::WhileWanted);
+
+    assert_eq!(
+        retries.delay_after(&api_error(StatusCode::FORBIDDEN, ErrorKind::Forbidden)),
+        None
+    );
+    assert_eq!(retries.delay_after(&NetError::NotSignedIn), None);
+}
+
+#[tokio::test]
+async fn a_query_that_may_end_is_told_of_a_lost_connection() {
+    let connection = dropped_connection().await;
+    let mut retries = RetryState::new(Retry::UntilCancelled);
+
+    assert_eq!(retries.delay_after(&connection), None);
+}
+
+#[test]
+fn nothing_shortens_what_the_server_asked_for() {
+    let mut retries = RetryState::new(Retry::WhileWanted);
+    let asked = rate_limit(Some(RetryAfter::Delay(Duration::from_secs(7))));
+
+    let ends_early = retries.wait_after(&asked).map(|wait| wait.ends_early);
+
+    assert_eq!(ends_early, Some(EarlyEnd::Nothing));
+}
+
+#[test]
+fn nothing_shortens_a_rate_limit_that_named_no_time() {
+    let mut retries = RetryState::new(Retry::WhileWanted);
+
+    let ends_early = retries
+        .wait_after(&rate_limit(None))
+        .map(|wait| wait.ends_early);
+
+    assert_eq!(ends_early, Some(EarlyEnd::Nothing));
+}
+
+#[test]
+fn an_answer_for_others_stops_waking_a_request_the_server_keeps_failing() {
+    let mut retries = RetryState::new(Retry::WhileWanted);
+    let ends_early = |retries: &mut RetryState| {
+        retries
+            .wait_after(&server_error())
+            .map(|wait| wait.ends_early)
+    };
+
+    assert_eq!(
+        ends_early(&mut retries),
+        Some(EarlyEnd::WhenAskedOrRecovered)
+    );
+    retries.woken_by_recovery();
+    assert_eq!(ends_early(&mut retries), Some(EarlyEnd::WhenAsked));
+    assert_eq!(ends_early(&mut retries), Some(EarlyEnd::WhenAsked));
+}
+
+#[tokio::test]
+async fn a_connection_lost_again_after_a_recovery_can_recover_again() {
+    let connection = dropped_connection().await;
+    let mut retries = RetryState::new(Retry::WhileWanted);
+
+    retries.wait_after(&connection);
+    retries.woken_by_recovery();
+    let ends_early = retries.wait_after(&connection).map(|wait| wait.ends_early);
+
+    assert_eq!(ends_early, Some(EarlyEnd::WhenAskedOrRecovered));
 }

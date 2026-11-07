@@ -101,7 +101,7 @@ class _Indexer extends RecursiveAstVisitor<void> {
     final isOfNative =
         _isNative(target) ||
         (target is SimpleIdentifier && _aliases.contains(target.name));
-    if (name == 'command' && isOfNative) {
+    if ((name == 'command' || name == 'reachableCommand') && isOfNative) {
       index.commandCalls.add(_Located(path, node));
     }
     index.calls

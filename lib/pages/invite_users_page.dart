@@ -54,7 +54,8 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
       return;
     }
     _search.search(
-      directory: () => Hub.searchDirectChatUsers(query),
+      directory: (cancellation) =>
+          Hub.searchDirectChatUsers(query, cancellation: cancellation),
       lookup: () => Hub.lookupDirectChatUser(query),
     );
   }
@@ -136,11 +137,11 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
 
   Widget _buildResults() {
     final results = _search.items;
-    if (results.isEmpty && _search.isLoading) {
+    final error = _search.error;
+    if (results.isEmpty && _search.isLoading && error == null) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    final error = _search.error;
     if (error == null && results.isEmpty) {
       return const _EmptyInviteSearchState();
     }
@@ -149,7 +150,10 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
       children: [
         if (_search.isLoading) const LinearProgressIndicator(),
         if (error != null) ...[
-          DirectorySearchError(error: error, onRetry: _sendSearchRequest),
+          DirectorySearchError(
+            error: error,
+            onRetry: () => _search.retry(_sendSearchRequest),
+          ),
           const SizedBox(height: 8),
         ],
         Expanded(child: _buildResultList(results)),

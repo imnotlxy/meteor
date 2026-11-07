@@ -199,8 +199,7 @@ pub async fn accept_knock_request(
     let recipient =
         invite_user::v3::InvitationRecipient::UserId(invite_user::v3::InviteUserId::new(user));
     session
-        .net
-        .send(invite_user::v3::Request::new(room.clone(), recipient))
+        .send_waiting_out_limits(invite_user::v3::Request::new(room.clone(), recipient))
         .await
         .map_err(|error| error.to_hub("Failed to accept the request to join"))?;
     after_answer(account, &session, room).await;
@@ -226,8 +225,7 @@ pub async fn decline_knock_request(
         let mut request = ban_user::v3::Request::new(room.clone(), user);
         request.reason = reason;
         session
-            .net
-            .send(request)
+            .send_waiting_out_limits(request)
             .await
             .map_err(|error| error.to_hub("Failed to decline and ban"))?;
     } else {
@@ -237,8 +235,7 @@ pub async fn decline_knock_request(
         let mut request = kick_user::v3::Request::new(room.clone(), user);
         request.reason = reason;
         session
-            .net
-            .send(request)
+            .send_waiting_out_limits(request)
             .await
             .map_err(|error| error.to_hub("Failed to decline the request to join"))?;
     }

@@ -37,6 +37,68 @@ import 'package:meteor/models/user_presence.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
+/// Ends a command once its answer no longer matters. A search that the server
+/// keeps failing goes on until then, so whoever starts one has to cancel it.
+class CommandCancellation {
+  /// Hears of every failure the command goes on from, which [cancel] or its
+  /// answer ends.
+  final void Function(HubException failure)? onTrouble;
+
+  CommandCancellation({this.onTrouble});
+
+  MeteorNative? _native;
+  int? _requestId;
+  bool _isCancelled = false;
+
+  bool get isCancelled => _isCancelled;
+
+  void cancel() {
+    _isCancelled = true;
+    final requestId = _requestId;
+    if (requestId != null) {
+      _native?.cancelCommand(requestId);
+    }
+  }
+
+  /// Ends the command's wait for its next attempt, unless the server asked
+  /// for that wait.
+  void retryNow() {
+    final requestId = _requestId;
+    if (requestId != null) {
+      _native?.retryCommand(requestId);
+    }
+  }
+
+  void _attach(MeteorNative native, int requestId) {
+    _native = native;
+    _requestId = requestId;
+    if (_isCancelled) {
+      native.cancelCommand(requestId);
+    }
+  }
+}
+
+/// The commands a page leaves running, to give up on them when it goes.
+class PageCommands {
+  final Set<CommandCancellation> _running = {};
+
+  Future<T> run<T>(Future<T> Function(CommandCancellation) command) async {
+    final cancellation = CommandCancellation();
+    _running.add(cancellation);
+    try {
+      return await command(cancellation);
+    } finally {
+      _running.remove(cancellation);
+    }
+  }
+
+  void cancelAll() {
+    for (final cancellation in _running) {
+      cancellation.cancel();
+    }
+  }
+}
+
 /// The typed commands of an account, over the Rust hub.
 ///
 /// Every method maps 1:1 to a command handled in
@@ -54,13 +116,33 @@ abstract base class AccountCommands {
     String name, [
     Map<String, Object?> args = const {},
     Uint8List? payload,
+    CommandCancellation? cancellation,
   ]) async {
-    final result = await MeteorNative.instance.command(
+    final native = MeteorNative.instance;
+    final (answer, requestId) = native.reachableCommand(
       name,
       args,
       payload,
       accountId,
     );
+    cancellation?._attach(native, requestId);
+    final onTrouble = cancellation?.onTrouble;
+    final troubles = onTrouble == null
+        ? null
+        : native.events
+              .where((event) => event.name == 'command_trouble')
+              .map((event) => event.payload as JsonMap)
+              .where((trouble) => trouble['requestId'] == requestId)
+              .listen(
+                (trouble) => onTrouble(
+                  HubException(
+                    trouble['message'] as String,
+                    code: HubErrorCode.fromWire(trouble['errorCode'] as String),
+                  ),
+                ),
+              );
+    final result = await answer;
+    unawaited(troubles?.cancel());
     if (!result.ok) {
       throw HubException.fromResult(name, result);
     }
@@ -71,8 +153,9 @@ abstract base class AccountCommands {
     String name, [
     Map<String, Object?> args = const {},
     Uint8List? payload,
+    CommandCancellation? cancellation,
   ]) async {
-    await _run(name, args, payload);
+    await _run(name, args, payload, cancellation);
   }
 
   Future<T> _decode<T>(
@@ -87,9 +170,10 @@ abstract base class AccountCommands {
   Future<List<T>> _decodeList<T>(
     String name,
     Map<String, Object?> args,
-    T Function(JsonMap) decode,
-  ) async {
-    final result = await _run(name, args);
+    T Function(JsonMap) decode, {
+    CommandCancellation? cancellation,
+  }) async {
+    final result = await _run(name, args, null, cancellation);
     return (result.value as List<Object?>)
         .map((item) => decode(item as JsonMap))
         .toList();
@@ -149,18 +233,33 @@ abstract base class AccountCommands {
   Future<void> leaveRoom(String roomId) =>
       _call('leave_room', {'roomId': roomId});
 
-  Future<void> setRoomPinned(String roomId, bool isPinned) =>
-      _call('set_room_pinned', {'roomId': roomId, 'isPinned': isPinned});
+  Future<void> setRoomPinned(
+    String roomId,
+    bool isPinned, {
+    CommandCancellation? cancellation,
+  }) => _call(
+    'set_room_pinned',
+    {'roomId': roomId, 'isPinned': isPinned},
+    null,
+    cancellation,
+  );
 
   /// Writes each room's place among the favourites, [orders] mapping room
   /// IDs to their new `m.favourite` tag order.
-  Future<void> setRoomFavouriteOrders(Map<String, double> orders) =>
-      _call('set_room_favourite_orders', {
-        'orders': [
-          for (final MapEntry(key: roomId, value: order) in orders.entries)
-            {'roomId': roomId, 'order': order},
-        ],
-      });
+  Future<void> setRoomFavouriteOrders(
+    Map<String, double> orders, {
+    CommandCancellation? cancellation,
+  }) => _call(
+    'set_room_favourite_orders',
+    {
+      'orders': [
+        for (final MapEntry(key: roomId, value: order) in orders.entries)
+          {'roomId': roomId, 'order': order},
+      ],
+    },
+    null,
+    cancellation,
+  );
 
   /// Puts the room in the custom folders [added] and takes it out of
   /// [removed], kept as its `u.*` tags. Its other folders stay.
@@ -168,11 +267,13 @@ abstract base class AccountCommands {
     String roomId, {
     required List<String> added,
     required List<String> removed,
-  }) => _call('set_room_folders', {
-    'roomId': roomId,
-    'added': added,
-    'removed': removed,
-  });
+    CommandCancellation? cancellation,
+  }) => _call(
+    'set_room_folders',
+    {'roomId': roomId, 'added': added, 'removed': removed},
+    null,
+    cancellation,
+  );
 
   /// Creates folder [name], or edits folder [previousName], renaming it to
   /// [name] on every room it is on, even those the user was not offered:
@@ -183,12 +284,18 @@ abstract base class AccountCommands {
     required String name,
     required List<String> addedRoomIds,
     required List<String> removedRoomIds,
-  }) => _call('save_room_folder', {
-    'previousName': previousName,
-    'name': name,
-    'addedRoomIds': addedRoomIds,
-    'removedRoomIds': removedRoomIds,
-  });
+    CommandCancellation? cancellation,
+  }) => _call(
+    'save_room_folder',
+    {
+      'previousName': previousName,
+      'name': name,
+      'addedRoomIds': addedRoomIds,
+      'removedRoomIds': removedRoomIds,
+    },
+    null,
+    cancellation,
+  );
 
   /// What is left of a rename of folder [previousName] that stopped part way
   /// in this session, or null when there is none. Saving it finishes the
@@ -204,8 +311,10 @@ abstract base class AccountCommands {
   }
 
   /// Takes folder [name] off every room. The rooms themselves stay.
-  Future<void> deleteRoomFolder(String name) =>
-      _call('delete_room_folder', {'name': name});
+  Future<void> deleteRoomFolder(
+    String name, {
+    CommandCancellation? cancellation,
+  }) => _call('delete_room_folder', {'name': name}, null, cancellation);
 
   Future<void> setRoomNotificationMode(
     String roomId,
@@ -1263,11 +1372,13 @@ abstract base class AccountCommands {
     required String homeserver,
     required String query,
     bool spacesOnly = false,
-  }) => _decodeList('discover_rooms', {
-    'homeserver': homeserver,
-    'query': query,
-    'spacesOnly': spacesOnly,
-  }, DiscoverRoomEntry.fromJson);
+    CommandCancellation? cancellation,
+  }) => _decodeList(
+    'discover_rooms',
+    {'homeserver': homeserver, 'query': query, 'spacesOnly': spacesOnly},
+    DiscoverRoomEntry.fromJson,
+    cancellation: cancellation,
+  );
 
   /// The room an entered address or ID points to, or `null` when [query] is
   /// neither. Offered even when the room cannot be previewed. [via] names
@@ -1344,10 +1455,15 @@ abstract base class AccountCommands {
     RoomPermalinkTarget.fromJson,
   );
 
-  Future<List<DirectChatUserEntry>> searchDirectChatUsers(String query) =>
-      _decodeList('search_direct_chat_users', {
-        'query': query,
-      }, DirectChatUserEntry.fromJson);
+  Future<List<DirectChatUserEntry>> searchDirectChatUsers(
+    String query, {
+    CommandCancellation? cancellation,
+  }) => _decodeList(
+    'search_direct_chat_users',
+    {'query': query},
+    DirectChatUserEntry.fromJson,
+    cancellation: cancellation,
+  );
 
   /// The user an entered full user ID names, or `null` when [query] is not
   /// one. Offered even when the profile cannot be fetched.
@@ -2175,6 +2291,7 @@ enum HubErrorCode {
   userDeactivated,
   userLocked,
   loginCancelled,
+  cancelled,
   accountExists,
   accountInUse,
   refreshTokensRequired,

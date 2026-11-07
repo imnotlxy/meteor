@@ -149,7 +149,8 @@ async fn only_an_invite_can_be_accepted() {
 #[tokio::test]
 async fn a_failed_join_leaves_the_invite_as_it_was() {
     let (app, account) = invited("accept-failed", false).await;
-    answer(&app, "/join ", server_error());
+    let refused = json!({ "errcode": "M_FORBIDDEN", "error": "no" });
+    answer(&app, "/join ", Route::with_status("403 Forbidden", refused));
 
     assert!(accept_room_invite(&account, ROOM).await.is_err());
 
@@ -157,6 +158,16 @@ async fn a_failed_join_leaves_the_invite_as_it_was() {
         membership(&account, ROOM).await,
         Some(MembershipState::Invite)
     );
+}
+
+#[tokio::test]
+async fn accepting_an_invite_outlasts_a_failing_server() {
+    let (app, account) = invited("accept-outlasts", false).await;
+    answer(&app, "/join ", server_error());
+
+    let accepted = accept_room_invite(&account, ROOM).await;
+
+    assert!(accepted.is_ok(), "{accepted:?}");
 }
 
 #[tokio::test]

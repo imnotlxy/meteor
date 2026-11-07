@@ -8,6 +8,7 @@ use ruma::api::{
 };
 use serde_json::json;
 use std::sync::Arc;
+use tokio::task::JoinHandle;
 
 const ROOM: &str = "!room:localhost";
 const OTHER: &str = "!other:localhost";
@@ -674,4 +675,129 @@ async fn deleting_a_folder_right_after_saving_it_reaches_the_server() {
     assert_eq!(saved, Ok(()));
     assert_eq!(deleted, Ok(()));
     assert!(on_server(&app, ROOM).is_empty());
+}
+
+/// The path of the tags of `room` is what the server fails from now on.
+fn keep_failing(app: &App, room: &str) -> String {
+    let path = format!("{room}/tags");
+    let failing = Route::with_status("503 Service Unavailable", json!({}));
+    app.server.state().outages.push((path.clone(), failing));
+    path
+}
+
+fn stop_failing(app: &App) {
+    app.server.state().outages.clear();
+}
+
+async fn until_asked(app: &App, path: &str) {
+    let is_asked = || {
+        let state = app.server.state();
+        state.requests.iter().any(|(line, _)| line.contains(path))
+    };
+    while !is_asked() {
+        tokio::task::yield_now().await;
+    }
+}
+
+fn editing_folders(account: &Arc<Account>, room: &'static str) -> JoinHandle<Result<(), HubError>> {
+    let account = account.clone();
+    tokio::spawn(async move { set_room_folders(&account, room, &names(&["Work"]), &[]).await })
+}
+
+#[tokio::test]
+async fn a_room_the_server_keeps_failing_holds_back_no_edit_of_another() {
+    let (app, account) = tagged_room(
+        "a_room_the_server_keeps_failing_holds_back_no_edit_of_another",
+        json!({}),
+    )
+    .await;
+    let failing = keep_failing(&app, ROOM);
+    let stuck = editing_folders(&account, ROOM);
+    until_asked(&app, &failing).await;
+
+    let edited = set_room_folders(&account, OTHER, &names(&["Fun"]), &[]).await;
+    let rooms = names(&[OTHER]);
+    let saved = save_room_folder(&account, save(None, "Gig", &rooms, &[])).await;
+    let interrupted = interrupted_of(&account, "Work").await;
+
+    assert_eq!(edited, Ok(()));
+    assert_eq!(saved, Ok(()));
+    assert_eq!(interrupted, None);
+    assert!(!stuck.is_finished());
+    stuck.abort();
+}
+
+#[tokio::test]
+async fn an_edit_given_up_on_lets_go_of_its_room() {
+    let (app, account) = tagged_room("an_edit_given_up_on_lets_go_of_its_room", json!({})).await;
+    let failing = keep_failing(&app, ROOM);
+    let stuck = editing_folders(&account, ROOM);
+    until_asked(&app, &failing).await;
+    let queued = editing_folders(&account, ROOM);
+
+    stuck.abort();
+    stop_failing(&app);
+
+    assert!(queued.await.is_ok_and(|edited| edited.is_ok()));
+    assert_eq!(on_server(&app, ROOM), ["u.Work"]);
+}
+
+#[tokio::test]
+async fn a_save_given_up_on_leaves_what_saving_again_carries_on_with() {
+    let (app, account) = tagged_room(
+        "a_save_given_up_on_leaves_what_saving_again_carries_on_with",
+        json!({"u.Work": {}}),
+    )
+    .await;
+    let failing = keep_failing(&app, OTHER);
+    let added = names(&[OTHER]);
+    let saving = tokio::spawn({
+        let (account, added) = (account.clone(), added.clone());
+        async move { save_room_folder(&account, save(Some("Work"), "Job", &added, &[])).await }
+    });
+    until_asked(&app, &failing).await;
+    let Some(session) = account.session() else {
+        panic!("the account has no session");
+    };
+    let room = parse(ROOM);
+    // The room's lock goes in the poll that counts the room as reached.
+    while on_server(&app, ROOM) != ["u.Job"] || session.folders.rooms.of(&room).try_lock().is_err()
+    {
+        tokio::task::yield_now().await;
+    }
+
+    saving.abort();
+    assert!(saving.await.is_err_and(|error| error.is_cancelled()));
+
+    assert_eq!(
+        interrupted_of(&account, "Work").await,
+        Some(vec!["Job".to_owned()])
+    );
+
+    stop_failing(&app);
+    let finished = save_room_folder(&account, save(Some("Work"), "Job", &added, &[])).await;
+
+    assert_eq!(finished, Ok(()));
+    assert_eq!(on_server(&app, OTHER), ["u.Job"]);
+    assert_eq!(interrupted_of(&account, "Work").await, None);
+}
+
+#[tokio::test]
+async fn a_tag_write_outlasts_a_failing_server() {
+    let (app, account) = tagged_room(
+        "a_tag_write_outlasts_a_failing_server",
+        json!({"m.lowpriority": {}}),
+    )
+    .await;
+    let failing = Route::with_status("503 Service Unavailable", json!({}));
+    {
+        let mut state = app.server.state();
+        state.failures.push(("/tags/m.favourite", failing.clone()));
+        state.failures.push(("/tags/m.lowpriority", failing));
+    }
+
+    let pinned = set_room_pinned(&account, ROOM, true).await;
+
+    assert_eq!(pinned, Ok(()));
+    assert_eq!(on_server(&app, ROOM), ["m.favourite"]);
 }

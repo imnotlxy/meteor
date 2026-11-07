@@ -31,6 +31,7 @@ use super::runtime::CommandOutput;
 use futures_util::future::BoxFuture;
 use meteor_dto::{ErrorCode, HubError};
 use meteor_matrix::accounts::{Account, AccountManager, Issued};
+use meteor_net::RetryWatch;
 use std::sync::Arc;
 
 type CommandResult = Result<CommandOutput, HubError>;
@@ -46,6 +47,24 @@ pub(super) struct Call<'a> {
     pub(super) payload: Vec<u8>,
     pub(super) manager: &'a AccountManager,
     pub(super) issued: Issued,
+    /// How the caller follows the command's requests.
+    pub(super) retries: RetryWatch,
+}
+
+/// Commands that go on for as long as the server fails, until the page they
+/// belong to gives up on them. Everything else survives a hot restart.
+const ENDED_BY_THEIR_PAGE: [&str; 7] = [
+    "discover_rooms",
+    "search_direct_chat_users",
+    "set_room_pinned",
+    "set_room_favourite_orders",
+    "set_room_folders",
+    "save_room_folder",
+    "delete_room_folder",
+];
+
+pub(super) fn ends_with_its_isolate(command: &str) -> bool {
+    ENDED_BY_THEIR_PAGE.contains(&command)
 }
 
 impl Call<'_> {
@@ -109,9 +128,26 @@ mod surface_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, dispatch};
+    use super::{Call, ENDED_BY_THEIR_PAGE, dispatch, route};
     use crate::ffi::accounts::manager;
     use meteor_dto::ErrorCode;
+    use meteor_net::RetryWatch;
+
+    /// What a hot restart ends has to be what a page can cancel.
+    #[test]
+    fn what_ends_with_its_isolate_is_a_command() {
+        for name in ENDED_BY_THEIR_PAGE {
+            let call = Call {
+                name,
+                args: "{}",
+                payload: Vec::new(),
+                manager: manager(),
+                issued: manager().issue(None),
+                retries: RetryWatch::default(),
+            };
+            assert!(route(call).is_ok(), "{name}");
+        }
+    }
 
     #[tokio::test]
     async fn a_command_no_domain_answers_to_fails_with_a_typed_code() {
@@ -121,6 +157,7 @@ mod tests {
             payload: Vec::new(),
             manager: manager(),
             issued: manager().issue(None),
+            retries: RetryWatch::default(),
         };
         let code = dispatch(call).await.err().map(|error| error.code);
         assert_eq!(code, Some(ErrorCode::NotPorted));

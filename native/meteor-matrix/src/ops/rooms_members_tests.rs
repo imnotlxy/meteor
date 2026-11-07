@@ -738,3 +738,38 @@ fn creators_of_v12_rooms_outrank_everyone_and_keep_their_level() {
         MemberActions::default()
     );
 }
+
+#[tokio::test]
+async fn a_rate_limit_holds_a_removal_back_but_a_failing_server_is_not_asked_twice() {
+    let (app, account) = moderation_room("removal-under-trouble", 100).await;
+    let limited = json!({ "errcode": "M_LIMIT_EXCEEDED", "retry_after_ms": 1 });
+    answer(
+        &app,
+        "/kick",
+        Route::with_status("429 Too Many Requests", limited),
+    );
+    answer(&app, "/kick", Route::ok(json!({})));
+
+    let kicked = kick_room_member(&account, ROOM, MEMBER, None).await;
+
+    assert!(kicked.is_ok(), "{kicked:?}");
+    assert_eq!(writes_to(&app, "/kick"), 2);
+
+    let broken = json!({ "errcode": "M_UNKNOWN", "error": "broken" });
+    answer(
+        &app,
+        "/kick",
+        Route::with_status("500 Internal Server Error", broken),
+    );
+
+    let kicked = kick_room_member(&account, ROOM, MEMBER, None).await;
+
+    assert!(kicked.is_err());
+    assert_eq!(writes_to(&app, "/kick"), 3);
+}
+
+fn writes_to(app: &App, text: &str) -> usize {
+    let state = app.server.state();
+    let lines = state.requests.iter().map(|(line, _)| line);
+    lines.filter(|line| line.contains(text)).count()
+}

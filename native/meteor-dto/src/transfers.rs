@@ -113,6 +113,7 @@ impl From<ErrorCode> for TransferFailure {
             | ErrorCode::UserDeactivated
             | ErrorCode::UserLocked
             | ErrorCode::LoginCancelled
+            | ErrorCode::Cancelled
             | ErrorCode::AccountExists
             | ErrorCode::RefreshTokensRequired
             | ErrorCode::NeedsSignIn

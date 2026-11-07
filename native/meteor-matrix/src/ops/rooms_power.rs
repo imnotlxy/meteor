@@ -220,7 +220,7 @@ async fn server_power_levels(
         StateEventType::RoomPowerLevels,
         String::new(),
     );
-    let content = match session.net.send(request).await {
+    let content = match session.send_until_answered(request).await {
         Ok(response) => serde_json::from_str(response.event_or_content.get()).map_err(invalid)?,
         Err(error) if error.code() == ErrorCode::NotFound => {
             let defaults = session
