@@ -1,10 +1,13 @@
 use super::{
-    OutgoingText, Placement, edited_message, message_content, placed_message, thread_relation,
+    OutgoingText, Placement, PollDraft, edited_message, edited_poll, message_content, new_poll,
+    placed_message, thread_relation,
 };
+use meteor_dto::HubError;
 use ruma::{
     event_id,
     events::{
         Mentions,
+        poll::unstable_start::UnstablePollStartEventContent,
         room::message::{
             AudioMessageEventContent, FileMessageEventContent, MessageType,
             RoomMessageEventContent, UnstableVoiceContentBlock,
@@ -270,4 +273,55 @@ fn a_plain_message_in_the_room_gets_no_relation() {
     let placed = placed_message(content, &own_user, Placement::Room { reply_to: None });
 
     assert!(as_json(placed).get("m.relates_to").is_none());
+}
+
+fn poll_draft(answers: &[&str], max_selections: u32) -> PollDraft {
+    PollDraft {
+        question: "Lunch?".to_owned(),
+        answers: answers.iter().map(ToString::to_string).collect(),
+        hide_results_until_closed: false,
+        max_selections,
+    }
+}
+
+fn poll_start(content: Value) -> Value {
+    let start = "org.matrix.msc3381.poll.start";
+    match content.get("m.new_content") {
+        Some(replacement) => replacement[start].clone(),
+        None => content[start].clone(),
+    }
+}
+
+fn start_of(poll: Result<UnstablePollStartEventContent, HubError>) -> Value {
+    match poll.map(serde_json::to_value) {
+        Ok(Ok(content)) => poll_start(content),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_poll_lets_nobody_choose_more_answers_than_it_has_nor_none() {
+    let most = start_of(new_poll(poll_draft(&["Soup", "Salad"], 9)));
+    let least = start_of(new_poll(poll_draft(&["Soup", "Salad"], 0)));
+
+    assert_eq!(most["max_selections"], 2);
+    assert_eq!(least["max_selections"], 1);
+}
+
+#[test]
+fn an_edit_keeps_the_ids_of_unchanged_answers_only() {
+    let original = vec![
+        ("soup-id".to_owned(), "Soup".to_owned()),
+        ("salad-id".to_owned(), "Salad".to_owned()),
+    ];
+
+    let edited = edited_poll(
+        event_id!("$poll"),
+        original,
+        poll_draft(&["Salad", "Stew"], 1),
+    );
+
+    let start = start_of(edited);
+    assert_eq!(start["answers"][0]["id"], "salad-id");
+    assert_ne!(start["answers"][1]["id"], "soup-id");
 }

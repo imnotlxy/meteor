@@ -1,9 +1,12 @@
 """Run with `python3 -m unittest discover tool/crash-matrix/tests`."""
 
+import sqlite3
 import sys
+import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -16,6 +19,7 @@ from crash_matrix import (  # noqa: E402
     summarize,
     verdict,
 )
+from server_trouble import not_once  # noqa: E402
 from scenario import (  # noqa: E402
     FRESH,
     HELD,
@@ -26,8 +30,10 @@ from scenario import (  # noqa: E402
     UNCOVERED,
     UNFINISHED,
     VIOLATED,
+    Case,
     CommandFailed,
     Outcome,
+    reads_pending_in,
     Stalled,
     run_case,
 )
@@ -47,6 +53,100 @@ def one_left(state: str) -> Outcome:
 def judged(dry: Outcome, outcomes: list[Outcome], declared=("p",)) -> int:
     passings = {FRESH: Counter(), RESTORED: Counter(p=1)}
     return verdict(summarize(dry, outcomes, passings, list(declared)))
+
+
+class Reads(unittest.TestCase):
+    ROOM = "!later:s"
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.directory = Path(scratch.name)
+        native = self.directory / "a" / "accounts" / "k" / "native"
+        native.mkdir(parents=True)
+        self.database = native / "meteor.sqlite3"
+        self.store = sqlite3.connect(self.database)
+        self.addCleanup(self.store.close)
+        self.store.execute("PRAGMA journal_mode=WAL")
+        self.store.execute("CREATE TABLE pending_reads(room_id TEXT)")
+        self.store.execute("CREATE TABLE pending_read_progress(room_id TEXT)")
+        self.store.commit()
+
+    def store_read(self):
+        self.store.execute("INSERT INTO pending_reads VALUES (?)", (self.ROOM,))
+        self.store.commit()
+
+    def case(self, *, on_server=False) -> Case:
+        """A case with `mark_room_as_read` asked, and cut off."""
+        case = Case.__new__(Case)
+        case.outcome = Outcome("store.commit.after", 1)
+        case.directory = self.directory
+        case.rooms = {"later": self.ROOM, "secret": "!secret:s"}
+        case.reads_asked = {"mark_room_as_read"}
+        case.reads_answered = set()
+        case.reads_stored = set()
+        accepted = [f"/rooms/{self.ROOM}/receipt/m.read/$e"] if on_server else []
+        case.proxy = SimpleNamespace(reads_accepted=accepted)
+        case.a = SimpleNamespace(until=lambda reached, _: self.assertTrue(reached()))
+        return case
+
+    def test_a_row_of_a_commit_nobody_was_told_of_is_found(self):
+        self.store_read()
+        self.assertEqual(reads_pending_in(self.database), {("pending_reads", self.ROOM)})
+
+    def test_a_store_that_is_not_there_holds_nothing(self):
+        self.assertEqual(reads_pending_in(None), set())
+        self.assertEqual(reads_pending_in(self.directory / "gone"), set())
+
+    def test_a_read_in_the_store_at_the_crash_is_owed_to_the_server(self):
+        self.store_read()
+        case = self.case()
+        self.assertEqual(case.reads_on_disk(), {"mark_room_as_read"})
+
+    def test_a_store_cut_off_before_its_tables_is_not_looked_into(self):
+        self.store.execute("DROP TABLE pending_reads")
+        self.store.commit()
+        case = self.case()
+        case.reads_asked = set()
+        self.assertEqual(case.reads_on_disk(), set())
+
+    def test_a_stored_read_dropped_by_the_restart_is_a_violation(self):
+        case = self.case()
+        case.reads_stored = {"mark_room_as_read"}
+        case.check_reads()
+        self.assertEqual(case.outcome.invariants["reads"], VIOLATED)
+        self.assertIn("dropped", case.outcome.details["reads"])
+
+    def test_a_stored_read_that_went_out_after_the_restart_held(self):
+        case = self.case(on_server=True)
+        case.reads_stored = {"mark_room_as_read"}
+        case.check_reads()
+        self.assertEqual(case.outcome.invariants["reads"], HELD)
+
+    def test_a_read_cut_off_before_its_commit_is_owed_nothing(self):
+        case = self.case()
+        case.check_reads()
+        self.assertNotIn("reads", case.outcome.invariants)
+
+    def test_a_read_still_waiting_in_the_store_is_waited_for(self):
+        self.store_read()
+        case = self.case()
+        self.assertFalse(case.read_is_settled("mark_room_as_read"))
+
+
+class ServerTrouble(unittest.TestCase):
+    SENT = ["through 500", "the answer got lost"]
+
+    def test_once_each_is_fine(self):
+        self.assertEqual(not_once(Counter(self.SENT), self.SENT), {})
+
+    def test_a_retry_under_a_new_transaction_shows_as_a_second_message(self):
+        seen = Counter(self.SENT) + Counter(["the answer got lost"])
+        self.assertEqual(not_once(seen, self.SENT), {"the answer got lost": 2})
+
+    def test_a_message_that_never_arrived_shows_too(self):
+        seen = Counter(["through 500"])
+        self.assertEqual(not_once(seen, self.SENT), {"the answer got lost": 0})
 
 
 class Enumeration(unittest.TestCase):

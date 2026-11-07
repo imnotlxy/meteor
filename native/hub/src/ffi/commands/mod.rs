@@ -81,6 +81,10 @@ pub(super) fn dispatch(call: Call<'_>) -> BoxFuture<'_, CommandResult> {
     if RELEASES.contains(&call.name) && call.issued.has_no_account_left() {
         return Box::pin(std::future::ready(support::unit()));
     }
+    route(call).unwrap_or_else(|call| not_ported(call.name))
+}
+
+fn route(call: Call<'_>) -> Routed<'_> {
     session::dispatch(call)
         .or_else(rooms::dispatch)
         .or_else(messages::dispatch)
@@ -90,7 +94,6 @@ pub(super) fn dispatch(call: Call<'_>) -> BoxFuture<'_, CommandResult> {
         .or_else(account::dispatch)
         .or_else(search::dispatch)
         .or_else(push::dispatch)
-        .unwrap_or_else(|call| not_ported(call.name))
 }
 
 fn not_ported<'a>(name: &str) -> BoxFuture<'a, CommandResult> {
@@ -100,6 +103,9 @@ fn not_ported<'a>(name: &str) -> BoxFuture<'a, CommandResult> {
     );
     Box::pin(std::future::ready(Err(error)))
 }
+
+#[cfg(test)]
+mod surface_tests;
 
 #[cfg(test)]
 mod tests {

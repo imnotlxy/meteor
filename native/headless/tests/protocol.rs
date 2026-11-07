@@ -1066,32 +1066,32 @@ mod integration {
     #[test]
     #[ignore = "needs a build that signs in, see \"Testing\" in PROTOCOL.md"]
     fn a_direct_chat_is_marked_on_the_server_and_found_again() {
-        let mut alice = sign_in("direct-a", 0, "DIRECTA");
+        let mut alice = sign_in_without_sync("direct-a", 0, "DIRECTA");
         let bob = sign_in("direct-b", 1, "DIRECTB");
+        let token = access_token(&mut alice.client);
+        let path = format!(
+            "/_matrix/client/v3/user/{}/account_data/m.direct",
+            alice.user_id
+        );
+        // Accounts of a reused server may have a chat already, which would be
+        // found instead of a new one.
+        http("PUT", &path, &token, "{}");
+        alice.client.start_sync();
 
         let args = json!({ "userId": bob.user_id });
         let created = alice.client.ok("create_direct_chat", args.clone());
         let room = room_id_in(&created);
 
-        let token = access_token(&mut alice.client);
         let encryption = state_of(&token, &room, "m.room.encryption", "");
         assert_eq!(encryption["algorithm"], "m.megolm.v1.aes-sha2");
         let invitee = state_of(&token, &room, "m.room.member", &bob.user_id);
         assert_eq!(invitee["membership"], "invite");
         assert_eq!(invitee["is_direct"], true);
-        let path = format!(
-            "/_matrix/client/v3/user/{}/account_data/m.direct",
-            alice.user_id
-        );
         let direct = http("GET", &path, &token, "");
-        let chats = direct[&bob.user_id].as_array().map(Vec::as_slice);
-        assert!(chats.unwrap_or_default().contains(&json!(room)), "{direct}");
+        assert_eq!(direct[&bob.user_id], json!([room]));
 
-        // An account reused from an earlier run may hold older chats with bob,
-        // and either is the right one to find.
         let again = alice.client.ok("create_direct_chat", args);
-        let found = json!(room_id_in(&again));
-        assert!(chats.unwrap_or_default().contains(&found), "{direct}");
+        assert_eq!(room_id_in(&again), room);
     }
 
     #[test]

@@ -235,3 +235,15 @@ pub(super) fn trimmed_non_empty(text: Option<String>) -> Option<String> {
     let trimmed = text.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::avatar_mime;
+
+    #[test]
+    fn an_avatar_without_a_type_is_taken_for_a_jpeg() {
+        assert_eq!(avatar_mime(None).ok(), Some(mime::IMAGE_JPEG));
+        assert_eq!(avatar_mime(Some("image/png")).ok(), Some(mime::IMAGE_PNG));
+        assert!(avatar_mime(Some("no type")).is_err());
+    }
+}

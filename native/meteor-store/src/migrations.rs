@@ -30,6 +30,10 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         connection.execute_batch(include_str!("schema/v4.sql"))?;
         Ok(())
     },
+    |connection| {
+        connection.execute_batch(include_str!("schema/v5.sql"))?;
+        Ok(())
+    },
 ];
 
 pub(crate) fn current_version() -> u32 {
@@ -113,6 +117,28 @@ mod tests {
         let author: String =
             connection.query_row("SELECT author FROM notes", [], |row| row.get(0))?;
         assert_eq!(author, "nobody");
+        Ok(())
+    }
+
+    #[test]
+    fn a_stored_room_goes_on_counting_after_v5() -> TestResult {
+        let mut connection = Connection::open_in_memory()?;
+        migrate(&mut connection, &MIGRATIONS[..4])?;
+        connection.execute(
+            "INSERT INTO rooms(room_id, membership, encryption, is_direct, is_space,
+                members_complete, joined_count, invited_count, notification_count,
+                highlight_count, unread_messages, marked_unread, sync_generation, preview_status)
+             VALUES ('!room:localhost', 'join', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)",
+            (),
+        )?;
+
+        migrate(&mut connection, MIGRATIONS)?;
+
+        let select = "SELECT own_member_known, notifies_after FROM rooms";
+        let (known, silent): (bool, Option<String>) =
+            connection.query_row(select, (), |row| Ok((row.get(0)?, row.get(1)?)))?;
+        assert!(known);
+        assert_eq!(silent, None);
         Ok(())
     }
 

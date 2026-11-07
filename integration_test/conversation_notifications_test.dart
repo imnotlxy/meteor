@@ -70,9 +70,14 @@ void main() {
     expect(stacked.body, contains('T minus five'));
     await app.shot('stacked-notification');
 
+    final shownBeforeReply = server.received.length;
     await server.reply(stacked.id, 'Copy that');
     await friend.waitForText(launch, 'Copy that');
-    final replied = await nextNotification('the reply in the notification');
+    await app.waitUntil(
+      'the reply in the notification',
+      () => server.received.length > shownBeforeReply,
+    );
+    final replied = server.received.last;
     expect(replied.replacesId, stacked.id);
     expect(replied.body, contains('T minus five'));
     expect(replied.body, contains('Copy that'));

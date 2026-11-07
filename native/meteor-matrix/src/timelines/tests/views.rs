@@ -233,6 +233,45 @@ async fn a_focused_thread_timeline_stays_on_the_thread() {
     assert_eq!(chat.bodies(&target), ["Reply"]);
 }
 
+/// Commands run on a thread of the default size, whose stack is all that the
+/// deepest of them gets, and debug builds take the most of it.
+#[tokio::test]
+async fn opening_a_focused_timeline_fits_the_stack_of_the_hub_thread() {
+    const DEFAULT_THREAD_STACK: usize = 2 << 20;
+    let chat = Chat::start("focus-stack", false).await;
+    chat.answer(|line, _| {
+        line.contains("/context/").then(|| {
+            Route::ok(json!({
+                "event": text("$focused", "Focused", 2),
+                "events_before": [text("$other", "Other", 1)],
+                "events_after": [],
+                "start": "b0",
+                "end": "f0",
+                "state": [],
+            }))
+        })
+    });
+    let target = must(TimelineTarget::parse(ROOM, None, Some("$focused")));
+    let timelines = chat.session.timelines.clone();
+    let opening = target.clone();
+
+    let opened = tokio::task::spawn_blocking(move || {
+        let on_the_hub_thread = std::thread::Builder::new()
+            .stack_size(DEFAULT_THREAD_STACK)
+            .spawn(move || {
+                let hub = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build();
+                must(hub).block_on(timelines.open_focused(&opening))
+            });
+        must(on_the_hub_thread).join()
+    })
+    .await;
+
+    assert!(matches!(opened, Ok(Ok(Ok(_)))));
+    assert_eq!(chat.bodies(&target), ["Other", "Focused"]);
+}
+
 /// How a server repeats an event it has redacted, with no redaction event
 /// for the client to go by.
 fn redacted_copy(mut event: Value) -> Value {

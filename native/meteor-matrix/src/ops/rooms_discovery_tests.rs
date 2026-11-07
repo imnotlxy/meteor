@@ -7,6 +7,7 @@ use ruma::directory::RoomTypeFilter;
 use serde_json::{Value, json};
 
 const ROOM: &str = "!room:localhost";
+const SHORT_DEADLINE: Duration = Duration::from_millis(100);
 
 async fn signed_in(test: &str) -> (App, Arc<Account>) {
     let app = App::start(test).await;
@@ -98,6 +99,45 @@ async fn a_full_user_id_is_offered_when_its_profile_fails() {
             .await
             .is_ok_and(|user| user.is_none())
     );
+}
+
+#[tokio::test]
+async fn a_hanging_room_directory_is_given_up_on_at_the_deadline() {
+    let (app, account) = signed_in("a_hanging_room_directory").await;
+    let _held = app.server.requests.hold("/publicRooms");
+
+    let searched = discover_rooms_within(&account, "", "book", false, SHORT_DEADLINE).await;
+
+    assert_eq!(
+        searched.err().map(|error| error.code),
+        Some(ErrorCode::Timeout)
+    );
+}
+
+#[tokio::test]
+async fn a_hanging_user_directory_is_given_up_on_at_the_deadline() {
+    let (app, account) = signed_in("a_hanging_user_directory").await;
+    let _held = app.server.requests.hold("/user_directory/search");
+
+    let searched = search_direct_chat_users_within(&account, "bob", SHORT_DEADLINE).await;
+
+    assert_eq!(
+        searched.err().map(|error| error.code),
+        Some(ErrorCode::Timeout)
+    );
+}
+
+#[tokio::test]
+async fn an_exact_lookup_on_a_hanging_server_still_offers_what_was_typed() {
+    let (app, account) = signed_in("an_exact_lookup_on_a_hanging_server").await;
+    let _alias = app.server.requests.hold("/directory/room/");
+    let _profile = app.server.requests.hold("/profile/");
+
+    let room = lookup_room_address_within(&account, "#club:example.org", &[], SHORT_DEADLINE);
+    let user = lookup_direct_chat_user_within(&account, "@bob:example.org", SHORT_DEADLINE);
+
+    assert_eq!(found(room.await).alias, "#club:example.org");
+    assert_eq!(found(user.await).mxid, "@bob:example.org");
 }
 
 #[tokio::test]

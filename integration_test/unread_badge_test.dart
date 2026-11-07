@@ -12,9 +12,10 @@ void main() {
     final mentions = await friend.createRoom('Only mentions', invite: [me]);
     final muted = await friend.createRoom('Muted room', invite: [me]);
     final lobby = await friend.createRoom('Lobby', invite: [me]);
+    final welcomes = <String, String>{};
     for (final room in [all, mentions, muted, lobby]) {
       await me.join(room);
-      await friend.sendText(room, 'Welcome');
+      welcomes[room] = await friend.sendText(room, 'Welcome');
     }
     await me.notifyMentionsOnlyIn(mentions);
     await me.muteRoom(muted);
@@ -24,11 +25,19 @@ void main() {
     final launcher = await LauncherEntryWatch.start(bus);
 
     final app = await scenario.launchApp(signedInAs: me);
-    // The server only counts unread messages once the room has been read.
-    for (final room in ['Every message', 'Only mentions', 'Muted room']) {
-      await app.tap(find.text(room));
+    final rooms = {
+      'Every message': all,
+      'Only mentions': mentions,
+      'Muted room': muted,
+      'Lobby': lobby,
+    };
+    for (final MapEntry(key: name, value: room) in rooms.entries) {
+      await app.tap(find.text(name));
+      await app.waitUntil(
+        '$name to be read',
+        () async => await me.readMarker(room) == welcomes[room],
+      );
     }
-    await app.tap(find.text('Lobby'));
     await app.waitUntil('no unread rooms', () => launcher.count == 0);
 
     await friend.sendText(all, 'One');

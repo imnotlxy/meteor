@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/models/timeline_lifecycle.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
@@ -364,23 +363,6 @@ void main() {
 
     expect(_dissolving('older'), findsNothing);
     expect(_dissolving('target'), findsNothing);
-  });
-
-  testWidgets('messages a replaced timeline shows deleted do not crumble', (
-    tester,
-  ) async {
-    final timeline = await openRoom(tester);
-
-    timeline.emitLifecycle(const TimelineReplaced('key'));
-    await tester.pump();
-    await deliver(tester, timeline, [
-      _message('above', 'Above the deleted one'),
-      _deleted(_target),
-      _message('below', 'Below the deleted one'),
-    ]);
-
-    expect(_dissolving('target'), findsNothing);
-    expect(find.textContaining('You deleted a message'), findsOneWidget);
   });
 
   testWidgets('a picture that fails to rasterize after it was handed out '

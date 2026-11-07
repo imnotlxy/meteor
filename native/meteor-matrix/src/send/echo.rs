@@ -1,6 +1,6 @@
 //! What the send queue tells about its rows, and what the timeline shows of it.
 
-use super::request::{QueuedRequest, Target};
+use super::request::{Lane, QueuedRequest, Target};
 use meteor_store::{SendKind, SendRow, SendStage};
 use meteor_timeline::{
     aggregator::{Aggregator, LocalAggregation, LocalEvent},
@@ -23,6 +23,9 @@ pub struct LocalEcho {
     pub state: LocalSendState,
     /// What it acts on, for what isn't a message of its own.
     pub target: Option<ItemId>,
+    /// Where it stands among what goes out one after the other, which a
+    /// failure ahead of it stops. `None` for what goes out by itself.
+    pub place_in_line: Option<i64>,
 }
 
 impl LocalEcho {
@@ -50,6 +53,7 @@ impl LocalEcho {
             timestamp: row.queued_at,
             state,
             target,
+            place_in_line: (Lane::of_row(row) == Lane::Messages).then_some(row.seq),
         })
     }
 

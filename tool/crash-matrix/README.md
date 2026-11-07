@@ -70,6 +70,16 @@ Three scenarios go beyond the points and always run, under the point `scenario`:
 [`harness/proxy.py`](../stack-diff/harness/proxy.py), which is how these are set
 up and how the tool sees transaction IDs and to-device progress.
 
+## A server in trouble
+
+`server_trouble.py` needs no crash: on a real homeserver, the proxy answers the
+sends and then the sync of a running client with `429`, `500`, `502`, `503` and
+cut connections, three in a row for each, and last it loses the answer to a send
+the server took. What was sent has to reach the server exactly once and what the
+server got has to reach the client, with nobody doing anything for it. Once is
+counted on the server for the plain room, and in the timeline of a second client
+for the encrypted one.
+
 ## The invariants
 
 | Name | What holds |
@@ -79,6 +89,7 @@ up and how the tool sees transaction IDs and to-device progress.
 | `toDevice` | A message whose key was in flight at the crash becomes readable. |
 | `messages` | Each message `A` confirmed to have queued arrives at `B` exactly once, nothing interrupted arrives twice, and every message from `B` shows up in `A`'s timeline by itself. |
 | `queue` | Each message confirmed as queued is sent or still on its way: its item leaves the sending state, or the server took its transaction ID. Gone from the timeline with neither is a queue that forgot it. |
+| `reads` | What was marked as read reaches the server. A crash past a commit that stored it leaves it to the client to send it, as the command never answered: the store of the client that died tells what it owes, and a row gone with no receipt on the server is a dropped read. |
 
 A case judges the invariants that apply to where it crashed, so a crash before
 any message was read has `noNewUtd` as not applicable. Not applicable and not
@@ -114,6 +125,16 @@ response, with a test-only crash point between the two. `selftest/check.sh`
 requires the clean build to pass on the send points, and each plant to fail in the
 way that bug shows: a repeated message at `selftest.send.after`, a queue that
 forgot in `queuedMessage`, and events that never reached the timeline.
+
+Two plants start from the current checkout instead, as their bugs are in what
+replaced the SDK. [`selftest/planted-lost-reads.patch`](selftest/planted-lost-reads.patch)
+drops the stored reads on restart, which has to show as a dropped read among the
+cases of `store.commit.after`: a commit tells nobody what it held, so the matrix
+looks into the store of the client that died to see what it owes the server.
+[`selftest/planted-new-transaction.patch`](selftest/planted-new-transaction.patch)
+retries an encrypted message under a new transaction ID, which leaves each
+transaction with one event: only what the second client of `server_trouble.py`
+reads in the room shows the message twice.
 
 ```sh
 git worktree add /tmp/baseline <commit>

@@ -251,12 +251,24 @@ async fn closing_gives_the_lease_up_at_once_to_another_holder() {
 
     // A lease ends the millisecond after the one it was given up in.
     tokio::time::sleep(Duration::from_millis(2)).await;
-    let taken = driver
-        .inner
-        .store
+    let store = &driver.inner.store;
+    assert!(store.reopen().await.is_ok());
+    let taken = store
         .try_take_leased_lock(500, super::driver::LOCK_KEY, "another-holder")
         .await;
     assert!(matches!(taken, Ok(Some(_))), "{taken:?}");
+}
+
+#[tokio::test]
+async fn closing_lets_go_of_the_database() {
+    let dir = scratch_dir("close-lets-go");
+    let driver = opened(&dir, Holder::MainApp).await;
+    drop(guarded(&driver).await);
+
+    driver.close().await;
+
+    let read = driver.inner.store.next_batch_token().await;
+    assert!(read.is_err(), "{read:?}");
 }
 
 #[tokio::test]

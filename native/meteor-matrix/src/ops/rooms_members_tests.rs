@@ -1,6 +1,6 @@
 use super::{
-    ban_room_member, kick_room_member, members_changed, room_member_profiles, room_members,
-    unban_room_member,
+    MemberActions, ban_room_member, kick_room_member, member_actions, members_changed,
+    room_member_profiles, room_members, unban_room_member,
 };
 use crate::accounts::Account;
 use crate::crypto::test_server::ALICE;
@@ -11,7 +11,15 @@ use crate::runtime::testing::{App, member, new_room, state_event};
 use futures_util::poll;
 use meteor_dto::{ErrorCode, HubError, PowerLevelActionData as Action, RoomMemberData};
 use meteor_net::testing::Route;
-use ruma::room_id;
+use ruma::{
+    UserId,
+    events::room::{
+        member::MembershipState,
+        power_levels::{RoomPowerLevels, RoomPowerLevelsEventContent},
+    },
+    owned_user_id, room_id,
+    room_version_rules::AuthorizationRules,
+};
 use serde_json::{Value, json};
 use std::{pin::pin, sync::Arc};
 
@@ -594,4 +602,139 @@ async fn a_change_of_members_waits_for_what_is_being_prepared() {
     drop(guard);
     assert!(change.await.is_ok());
     assert!(!complete().await);
+}
+
+fn power_levels(content: Value, rules: &AuthorizationRules) -> RoomPowerLevels {
+    let content = match serde_json::from_value::<RoomPowerLevelsEventContent>(content) {
+        Ok(content) => content,
+        Err(error) => panic!("invalid power levels: {error}"),
+    };
+    RoomPowerLevels::new(
+        content.into(),
+        rules,
+        [owned_user_id!("@creator:localhost")],
+    )
+}
+
+fn staffed_room(extra: Value) -> RoomPowerLevels {
+    let mut content = json!({
+        "users": { ADMIN: 100, MODERATOR: 50, "@admin2:localhost": 100 },
+        "events": { "m.room.power_levels": 100 },
+    });
+    if let (Some(content), Some(extra)) = (content.as_object_mut(), extra.as_object()) {
+        content.extend(extra.clone());
+    }
+    power_levels(content, &AuthorizationRules::V1)
+}
+
+fn user(id: &str) -> &UserId {
+    match <&UserId>::try_from(id) {
+        Ok(user_id) => user_id,
+        Err(error) => panic!("invalid user id {id}: {error}"),
+    }
+}
+
+fn actions(kick: bool, ban: bool, unban: bool, change: bool) -> MemberActions {
+    MemberActions {
+        can_kick: kick,
+        can_ban: ban,
+        can_unban: unban,
+        can_change_power_level: change,
+    }
+}
+
+#[test]
+fn administrators_moderate_everyone_below_them() {
+    let levels = staffed_room(json!({}));
+    let join = MembershipState::Join;
+    let of = |target| member_actions(&levels, user(ADMIN), user(target), &join);
+
+    assert_eq!(of(MODERATOR), actions(true, true, false, true));
+    assert_eq!(of(MEMBER), actions(true, true, false, true));
+    assert_eq!(of("@admin2:localhost"), MemberActions::default());
+    assert_eq!(of(ADMIN), actions(false, false, false, true));
+}
+
+#[test]
+fn moderators_kick_and_ban_but_change_no_levels_by_default() {
+    let levels = staffed_room(json!({}));
+    let join = MembershipState::Join;
+    let of = |target| member_actions(&levels, user(MODERATOR), user(target), &join);
+
+    assert_eq!(of(MEMBER), actions(true, true, false, false));
+    assert_eq!(of(ADMIN), MemberActions::default());
+}
+
+#[test]
+fn each_action_follows_its_own_level() {
+    let levels = staffed_room(json!({
+        "kick": 75,
+        "ban": 50,
+        "events": { "m.room.power_levels": 50 },
+    }));
+    let join = MembershipState::Join;
+
+    assert_eq!(
+        member_actions(&levels, user(MODERATOR), user(MEMBER), &join),
+        actions(false, true, false, true)
+    );
+    assert_eq!(
+        member_actions(&levels, user(MEMBER), user("@other:localhost"), &join),
+        MemberActions::default()
+    );
+}
+
+#[test]
+fn the_membership_decides_which_actions_apply() {
+    let levels = staffed_room(json!({}));
+    let of = |membership| member_actions(&levels, user(ADMIN), user(MEMBER), &membership);
+
+    assert_eq!(
+        of(MembershipState::Invite),
+        actions(true, true, false, true)
+    );
+    assert_eq!(of(MembershipState::Ban), actions(false, false, true, true));
+    assert_eq!(
+        of(MembershipState::Leave),
+        actions(false, true, false, true)
+    );
+    assert_eq!(
+        member_actions(&levels, user(MODERATOR), user(ADMIN), &MembershipState::Ban),
+        MemberActions::default(),
+    );
+}
+
+#[test]
+fn a_raised_default_level_counts_for_unlisted_members() {
+    let levels = staffed_room(json!({ "users_default": 50 }));
+
+    assert_eq!(
+        member_actions(
+            &levels,
+            user(MODERATOR),
+            user(MEMBER),
+            &MembershipState::Join
+        ),
+        MemberActions::default()
+    );
+}
+
+#[test]
+fn creators_of_v12_rooms_outrank_everyone_and_keep_their_level() {
+    let creator = user("@creator:localhost");
+    let levels = power_levels(json!({ "users": { ADMIN: 100 } }), &AuthorizationRules::V12);
+    let join = MembershipState::Join;
+
+    assert_eq!(
+        member_actions(&levels, creator, user(ADMIN), &join),
+        actions(true, true, false, true)
+    );
+    assert_eq!(
+        member_actions(&levels, creator, creator, &join),
+        MemberActions::default()
+    );
+    assert_eq!(
+        member_actions(&levels, user(ADMIN), creator, &join),
+        MemberActions::default()
+    );
 }

@@ -277,6 +277,21 @@ pub(super) async fn import_rooms(
     Ok(rooms)
 }
 
+/// What the SDK stored of the user decided what it judged, and goes on doing so.
+fn note_own_member(
+    tx: &mut ReplayableTx<'_>,
+    room_id: &RoomId,
+    user_id: &UserId,
+) -> Result<(), StoreError> {
+    let Some(mut room) = tx.room(room_id)? else {
+        return Ok(());
+    };
+    room.own_member_known = tx
+        .state_event(room_id, &StateEventType::RoomMember, user_id.as_str())?
+        .is_some();
+    tx.put_room(&room)
+}
+
 /// Puts the SDK's counts under a room whose read marker the stored events
 /// don't lead to: counted from those alone it would lose what lies beyond them,
 /// or show as unread what the marker covers.
@@ -332,6 +347,7 @@ pub(super) async fn refresh_imported(
         store
             .write_replayable(move |tx| {
                 let account = AccountView::read(tx, &user_id)?;
+                note_own_member(tx, &room_id, &user_id)?;
                 let mut work = RowWork::everything();
                 work.unread_floor = room.oldest_event;
                 let work = BTreeMap::from([(room_id.clone(), work)]);

@@ -425,10 +425,6 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
     _liveTimelineLifecycleSubscription = timeline.lifecycle.listen((event) {
       if (mounted && identical(timeline, _timeline)) {
         switch (event) {
-          case TimelineReset():
-            _onLiveTimelineReset(timeline);
-          case TimelineReplaced():
-            setState(() => _timelineGeneration++);
           case TimelineHistoryGap():
             _onHistoryGap(event);
         }
@@ -541,20 +537,6 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
       _focusedTimeline?.dispose();
     }
     _focusedTimeline = null;
-  }
-
-  /// Rust had to rebuild the live timeline from scratch, so whatever
-  /// paginating the previous one learnt about older history no longer holds.
-  void _onLiveTimelineReset(ChatTimelineSource timeline) {
-    setState(() {
-      _pagination.reset(timeline, isFocused: false);
-      _timelineGeneration++;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _pagination.loadPreviousMessagesIfNeeded();
-      }
-    });
   }
 
   void _onHistoryGap(TimelineHistoryGap gap) {

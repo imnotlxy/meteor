@@ -16,6 +16,7 @@ use matrix_sdk_sqlite::SqliteCryptoStore;
 use meteor_store::{MetaKey, ReadTx, RoomRow, SendKind, SendRow, Store, SyncConnection};
 use ruma::{
     OwnedEventId, OwnedRoomId, OwnedUserId,
+    events::StateEventType,
     events::{AnyMessageLikeEventContent, room::message::RoomMessageEventContent},
     owned_event_id,
     serde::Raw,
@@ -604,10 +605,11 @@ async fn a_read_marker_beyond_the_stored_events_keeps_the_counts_of_the_sdk() {
     assert_eq!(again, (7, 2, 30), "a recount took the counts away");
 
     let (write_room, fresh) = (room_id.clone(), message("$new:localhost", "new"));
+    let own_user = reader.clone();
     must(
         store
             .write_replayable(move |tx| {
-                event_log::append_live(tx, &write_room, &[fresh], None, false).map(drop)
+                event_log::append_live(tx, &write_room, &[fresh], None, false, &own_user).map(drop)
             })
             .await,
     );
@@ -643,6 +645,37 @@ async fn a_read_marker_beyond_the_stored_events_keeps_the_counts_of_the_sdk() {
         "reading it all leaves nothing of the baseline"
     );
     must(store.close().await);
+}
+
+#[tokio::test]
+async fn what_the_sdk_stored_of_the_user_tells_if_the_rules_can_judge() {
+    let fixture = Fixture::copied("import-own-member");
+    let (user_id, dir) = fixture.first_account();
+    import(&dir, &user_id).await;
+
+    let store = must(Store::open(database(&dir)).await);
+    let rooms = must(
+        store
+            .read(move |tx| {
+                let mut rooms = Vec::new();
+                for room in tx.rooms()? {
+                    let own_state = tx.state_event(
+                        &room.room_id,
+                        &StateEventType::RoomMember,
+                        user_id.as_str(),
+                    )?;
+                    rooms.push((room.own_member_known, own_state.is_some()));
+                }
+                Ok(rooms)
+            })
+            .await,
+    );
+    must(store.close().await);
+    assert!(rooms.iter().any(|(known, _)| *known), "{rooms:?}");
+    assert!(
+        rooms.iter().all(|(known, stored)| known == stored),
+        "{rooms:?}"
+    );
 }
 
 #[tokio::test]
@@ -730,7 +763,7 @@ async fn a_gap_on_the_way_to_the_marker_keeps_the_counts_until_it_closes() {
     );
     assert_eq!(again, (5, 1, 9));
 
-    let write_room = room_id.clone();
+    let (write_room, own_user) = (room_id.clone(), reader.clone());
     must(
         store
             .write_replayable(move |tx| {
@@ -741,7 +774,7 @@ async fn a_gap_on_the_way_to_the_marker_keeps_the_counts_until_it_closes() {
                 else {
                     panic!("the gap did not come over");
                 };
-                event_log::fill_gap(tx, gap, &[], None).map(drop)
+                event_log::fill_gap(tx, gap, &[], None, &own_user).map(drop)
             })
             .await,
     );

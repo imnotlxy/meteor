@@ -1,0 +1,25 @@
+diff --git a/native/meteor-matrix/src/rooms/reads.rs b/native/meteor-matrix/src/rooms/reads.rs
+index 9f65d661..c1c063b0 100644
+--- a/native/meteor-matrix/src/rooms/reads.rs
++++ b/native/meteor-matrix/src/rooms/reads.rs
+@@ -216,6 +216,20 @@ impl RoomsModel {
+     /// after every response of sync, and usually there is nothing, so this
+     /// only reads unless something has to go.
+     pub async fn rooms_with_pending_reads(&self) -> Result<Vec<OwnedRoomId>, StoreError> {
++        static RESTORED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++        if !RESTORED.swap(true, std::sync::atomic::Ordering::Relaxed) {
++            self.store
++                .write_replayable(|tx| {
++                    for read in tx.pending_reads()? {
++                        tx.remove_pending_read(&read.room_id)?;
++                    }
++                    for row in tx.all_pending_read_progress()? {
++                        tx.remove_pending_read_progress(&row.room_id)?;
++                    }
++                    Ok(())
++                })
++                .await?;
++        }
+         let (joined, others) = self
+             .store
+             .read(|tx| {

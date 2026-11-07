@@ -12,7 +12,8 @@ use ruma::{
 use rusqlite::{OptionalExtension, Row, params};
 
 /// One event as the server sent it, and what decrypting it produced.
-/// `encryption_info` and `push_actions` are encoded by the timeline.
+/// `encryption_info` is encoded by the timeline; `push_actions` is only set on
+/// a redacted event, with what the push rules said of it before.
 #[derive(Debug, Clone)]
 pub struct StoredEvent {
     pub room_id: OwnedRoomId,
@@ -65,8 +66,8 @@ pub(crate) fn related_events_sql() -> String {
     )
 }
 
-/// A redaction event leaves its target's row as it is, and only a redacted
-/// copy of the target sets `redacted`, so both have to be looked at.
+/// Whoever stores a redaction event is the one to rewrite its target's row, so
+/// the row alone doesn't tell.
 const IS_REDACTED: &str = "(redacted OR EXISTS (
     SELECT 1 FROM events AS redaction
     WHERE redaction.room_id = events.room_id AND redaction.relates_to = events.event_id
@@ -159,6 +160,21 @@ impl ReadTx<'_> {
     ) -> Result<Option<StoredEvent>, StoreError> {
         let mut statement = self.connection.prepare_cached(&format!(
             "SELECT {EVENT_COLUMNS} FROM events WHERE room_id = ?1 AND event_id = ?2"
+        ))?;
+        Ok(statement
+            .query_row(params![room_id.as_str(), event_id.as_str()], stored_event)
+            .optional()?)
+    }
+
+    /// A stored redaction of the event.
+    pub fn redaction_of(
+        &self,
+        room_id: &RoomId,
+        event_id: &EventId,
+    ) -> Result<Option<StoredEvent>, StoreError> {
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT {EVENT_COLUMNS} FROM events
+             WHERE room_id = ?1 AND relates_to = ?2 AND type = 'm.room.redaction' LIMIT 1"
         ))?;
         Ok(statement
             .query_row(params![room_id.as_str(), event_id.as_str()], stored_event)
@@ -462,19 +478,21 @@ impl ReplayableTx<'_> {
     /// Replaces a stored event with the copy its redaction left, and tells
     /// whether that changed anything. What decryption produced goes with the
     /// old copy. The relation stays: a redacted copy has lost it, and it still
-    /// says that the event was an edit or part of a thread.
+    /// says that the event was an edit or part of a thread. `push_actions`
+    /// of `copy` is what the rules said of the event before.
     pub fn redact_event(&mut self, copy: &StoredEvent) -> Result<bool, StoreError> {
         let changed = self
             .connection
             .prepare_cached(
                 "UPDATE events SET raw = ?3, decrypted = NULL, utd_session_id = NULL,
-                    encryption_info = NULL, push_actions = NULL, redacted = 1
+                    encryption_info = NULL, push_actions = ?4, redacted = 1
                  WHERE room_id = ?1 AND event_id = ?2 AND NOT redacted",
             )?
             .execute(params![
                 copy.room_id.as_str(),
                 copy.event_id.as_str(),
                 json_bytes(&copy.raw),
+                copy.push_actions,
             ])?;
         Ok(changed > 0)
     }

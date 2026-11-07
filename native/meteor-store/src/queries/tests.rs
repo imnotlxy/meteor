@@ -74,6 +74,8 @@ fn room(room_id: OwnedRoomId) -> RoomRow {
         read_up_to: Some(owned_event_id!("$read")),
         local_read_echo: Some(owned_event_id!("$echo")),
         unread_floor: Some(owned_event_id!("$floor")),
+        notifies_after: Some(owned_event_id!("$silent")),
+        own_member_known: true,
         invite_seen_at: Some(queued_time()),
         sync_generation: 9,
         successor: Some(owned_room_id!("!next:server")),
@@ -113,6 +115,8 @@ async fn a_room_reads_back_whole_and_a_bare_one_too() -> TestResult {
         read_up_to: None,
         local_read_echo: None,
         unread_floor: None,
+        notifies_after: None,
+        own_member_known: false,
         invite_seen_at: None,
         successor: None,
         predecessor: None,
@@ -1457,7 +1461,10 @@ async fn a_redacted_copy_takes_the_plaintext_and_keeps_the_relation() -> TestRes
         thread_root: Some(owned_event_id!("$root")),
         ..event(room, "$event")?
     };
-    let copy = redacted_copy(room, "$event")?;
+    let copy = StoredEvent {
+        push_actions: Some(vec![3]),
+        ..redacted_copy(room, "$event")?
+    };
     let (first, second) = fixture
         .store
         .write_replayable(move |tx| {
@@ -1477,7 +1484,7 @@ async fn a_redacted_copy_takes_the_plaintext_and_keeps_the_relation() -> TestRes
     assert!(event.decrypted.is_none());
     assert!(event.utd_session_id.is_none());
     assert!(event.encryption_info.is_none());
-    assert!(event.push_actions.is_none());
+    assert_eq!(event.push_actions, Some(vec![3]));
     assert_eq!(event.thread_root, Some(owned_event_id!("$root")));
     assert_eq!(event.relates_to, Some(owned_event_id!("$root")));
     Ok(())

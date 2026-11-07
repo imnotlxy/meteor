@@ -217,6 +217,8 @@ fn apply_room(
                 outcome,
             )?;
             work.details |= state.changed;
+            let rejoined = before != Some(MembershipState::Join);
+            room.own_member_known = state.names_own_member || (room.own_member_known && !rejoined);
             if state.reaches_push_rules {
                 work.recount();
             }
@@ -232,7 +234,13 @@ fn apply_room(
                 &entry.timeline,
                 entry.prev_batch.as_deref(),
                 entry.limited,
+                context.user_id,
             )?;
+            if !room.own_member_known
+                && let Some(newest) = appended.fresh.last()
+            {
+                room.notifies_after = Some(newest.event_id.clone());
+            }
             if first_history {
                 work.unread_floor = appended.fresh.first().map(|event| event.event_id.clone());
             }
@@ -453,6 +461,7 @@ struct StateChange {
     /// A push condition reads what changed, so stored events may judge
     /// differently now.
     reaches_push_rules: bool,
+    names_own_member: bool,
 }
 
 /// State a push condition reads. Who may notify comes from the power levels,
@@ -597,12 +606,14 @@ pub(super) fn store_all_members(
     asked: &MembersAsked,
     chunk: &[Raw<RoomMemberEvent>],
     still_current: bool,
+    own_user: &UserId,
 ) -> Result<(), StoreError> {
     let Some(mut room) = tx.room(room_id)? else {
         return Ok(());
     };
     let power_levels = state::power_levels(tx, room_id)?;
     for (raw, member) in answered_members(chunk) {
+        room.own_member_known |= member.user_id == own_user;
         if sync_moved_on(tx, room_id, asked, &member.state_key)? {
             continue;
         }
@@ -659,6 +670,7 @@ fn apply_required_state(
         change.changed = true;
         let is_own_member =
             head.event_type == StateEventType::RoomMember && head.state_key == own_user.as_str();
+        change.names_own_member |= is_own_member;
         if is_own_member || reaches_push_rules(&head.event_type) {
             let stored = tx.state_event(&room_id, &head.event_type, &head.state_key)?;
             change.reaches_push_rules |=

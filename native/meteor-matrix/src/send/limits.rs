@@ -134,6 +134,17 @@ impl RateLimits {
             .filter(|until| *until > Instant::now())
     }
 
+    /// When the limit ends or ended, for a test that may come too late to
+    /// see it closed.
+    #[cfg(test)]
+    pub(super) fn last_closed_until(&self, scope: LimitScope) -> Option<Instant> {
+        let closed = self
+            .closed_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        closed.get(&scope).copied()
+    }
+
     pub(super) async fn until_open(&self, scope: LimitScope) {
         while let Some(until) = self.closed_until(scope) {
             tokio::time::sleep_until(until).await;

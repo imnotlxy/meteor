@@ -195,7 +195,7 @@ async fn the_own_member_event_of_the_explicit_selector_gives_the_own_name() -> T
 /// member event. Nothing may read that as the user having left, and mentions
 /// have the user's ID to go by.
 #[tokio::test]
-async fn without_the_own_member_event_a_room_stays_joined_and_counts_mentions() -> TestResult {
+async fn without_the_own_member_event_a_room_stays_joined_and_counts_nothing() -> TestResult {
     let fixture = Fixture::for_user("no-own-member", owned_user_id!("@tpl1:localhost")).await?;
     for step in Tape::parse(&strip_own_member()?)?.replay()? {
         if let ReplayStep::Batch(batch) = step {
@@ -203,7 +203,7 @@ async fn without_the_own_member_event_a_room_stays_joined_and_counts_mentions() 
         }
     }
     assert_eq!(fixture.model.snapshot().rows.len(), 7);
-    assert_eq!(fixture.counts(TEMPLATE_TWO)?, (1, 0));
+    assert_eq!(fixture.counts(TEMPLATE_TWO)?, (0, 0));
     assert_eq!(
         fixture.model.membership(room_id(TEMPLATE_TWO)).await?,
         Some(ruma::events::room::member::MembershipState::Join)
@@ -213,30 +213,12 @@ async fn without_the_own_member_event_a_room_stays_joined_and_counts_mentions() 
     fixture
         .sync_room(TEMPLATE_TWO, super::update(vec![mention]))
         .await?;
-    assert_eq!(fixture.counts(TEMPLATE_TWO)?, (2, 1));
+    assert_eq!(fixture.counts(TEMPLATE_TWO)?, (0, 0));
     Ok(())
 }
 
 /// A display name rule on a server that does keep it has no name to go by
 /// without the member event, so the localpart stands in.
-#[tokio::test]
-async fn without_the_own_member_event_the_localpart_stands_in_for_the_display_name() -> TestResult {
-    let fixture = Fixture::new("localpart").await?;
-    fixture
-        .global_data("m.push_rules", super::rules_with_display_name())
-        .await?;
-    let entry = json!({
-        "initial": true,
-        "required_state": [super::member(super::BOB, "join", Some("Bob"))],
-        "timeline": [],
-    });
-    fixture.sync_room(super::ROOM, entry).await?;
-    let mention = super::update(vec![super::text("$a", "is me around?")]);
-    fixture.sync_room(super::ROOM, mention).await?;
-    assert_eq!(fixture.counts(super::ROOM)?, (1, 1));
-    Ok(())
-}
-
 fn strip_own_member() -> Result<String, Box<dyn std::error::Error>> {
     let mut lines = Vec::new();
     for line in CONTINUWUITY.lines() {

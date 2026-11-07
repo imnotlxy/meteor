@@ -208,11 +208,19 @@ void main() {
       );
       bringToFront('a');
 
-      native.emit('timeline_reset', {'timelineKey': '!r:x'}, 'b');
+      native.emit('timeline_history_gap', {
+        'timelineKey': '!r:x',
+        'filled': false,
+        'reachedStart': false,
+      }, 'b');
       await pumpEventQueue();
       expect(lifecycle, isEmpty);
 
-      native.emit('timeline_reset', {'timelineKey': '!r:x'}, 'a');
+      native.emit('timeline_history_gap', {
+        'timelineKey': '!r:x',
+        'filled': false,
+        'reachedStart': false,
+      }, 'a');
       await pumpEventQueue();
       await lifecycleSubscription.cancel();
       expect(lifecycle, hasLength(1));

@@ -480,8 +480,9 @@ impl CryptoDriver {
         .map_err(|_| CryptoError::ShuttingDown)?
     }
 
-    /// Lets go of the leases for whoever opens the store next, this process
-    /// included. Everything that used the driver has ended by now.
+    /// Lets go of the leases and the database for whoever opens the store
+    /// next, this process included. Everything that used the driver has ended
+    /// by now.
     ///
     /// A lease's renewal task lives on for up to one renewal after its last
     /// guard, and then ends the lease of its holder name. That name is the
@@ -492,6 +493,11 @@ impl CryptoDriver {
     pub async fn close(&self) {
         let inner = &self.inner;
         close_leases(&inner.store, &inner.lease_gate, &inner.fence, self.holder()).await;
+        // A connection left to end by itself writes its log back into the
+        // database some time later, whatever has become of the file by then.
+        if let Err(error) = inner.store.close().await {
+            eprintln!("meteor: closing the crypto store failed: {error}");
+        }
     }
 
     /// Whether the store moved on from this process's turn, in which case

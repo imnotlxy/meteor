@@ -339,3 +339,58 @@ async fn a_video_without_a_usable_thumbnail_goes_without_one() {
     assert_eq!(recipe.message()["info"]["w"], 640);
     assert_eq!(recipe.message()["info"]["duration"], 2000);
 }
+
+fn sparse_photo(rig: &Rig) -> AttachmentBytes {
+    let picked = rig.path("huge.jpg");
+    write(&picked, &uncompressed_photo(4));
+    let grown = File::options()
+        .write(true)
+        .open(&picked)
+        .and_then(|file| file.set_len(MAX_IMAGE_INPUT_BYTES + 1));
+    assert!(grown.is_ok());
+    AttachmentBytes::File(picked)
+}
+
+async fn refusal_of(rig: &Rig, photo: AttachmentBytes, send_original: bool) -> Option<ErrorCode> {
+    let attachment = ImageAttachment {
+        send_original,
+        ..image_attachment()
+    };
+    let staged = rig
+        .media
+        .stage_image(destination(), attachment, photo, json!({}))
+        .await;
+    staged.err().map(|error| error.code)
+}
+
+#[tokio::test]
+async fn a_photo_past_what_can_be_processed_waits_for_the_switch_to_the_original() {
+    let rig = Rig::start("stage-past-processing").await;
+    rig.server.set_max_upload_size(1 << 45);
+
+    let refused = refusal_of(&rig, sparse_photo(&rig), false).await;
+
+    assert_eq!(refused, Some(ErrorCode::MetadataNotRemovable));
+}
+
+#[tokio::test]
+async fn a_photo_past_what_can_be_processed_and_the_upload_limit_is_too_large_either_way() {
+    let rig = Rig::start("stage-past-limit").await;
+    rig.server.set_max_upload_size(1 << 20);
+
+    for send_original in [false, true] {
+        let refused = refusal_of(&rig, sparse_photo(&rig), send_original).await;
+        assert_eq!(refused, Some(ErrorCode::TooLarge));
+    }
+}
+
+#[tokio::test]
+async fn a_file_that_is_no_image_is_refused() {
+    let rig = Rig::start("stage-no-image").await;
+    let picked = rig.path("notes.jpg");
+    write(&picked, b"just some text, whatever it is called");
+
+    let refused = refusal_of(&rig, AttachmentBytes::File(picked), false).await;
+
+    assert_eq!(refused, Some(ErrorCode::MetadataNotRemovable));
+}

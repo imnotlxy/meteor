@@ -2,7 +2,7 @@
 
 use super::{
     BOB, Fixture, ME, ROOM, TestResult, edit_by, encrypted, event, in_thread, joined_room, member,
-    redaction, room_id, rules_with_display_name, text, text_by, update,
+    redacted_copy, redaction, room_id, rules_with_display_name, text, text_by, update,
 };
 use crate::rooms::tests::state_event;
 use meteor_dto::RoomNotificationModeData;
@@ -320,12 +320,34 @@ async fn edits_and_reactions_leave_no_unread_message() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_message_taken_back_no_longer_counts() -> TestResult {
+async fn a_message_taken_back_stays_notified_of_until_read() -> TestResult {
     let fixture = with_three_messages("redacted").await?;
     fixture
         .sync_room(ROOM, update(vec![redaction("$r", "$b")]))
         .await?;
-    assert_eq!(fixture.counts(ROOM)?, (2, 0));
+    assert_eq!(fixture.counts(ROOM)?, (3, 0));
+    let state = fixture.model.unread_state(room_id(ROOM)).await?;
+    assert_eq!(state.map(|state| state.unread_messages), Some(2));
+
+    fixture
+        .sync(json!({ "extensions": read_receipt_of("$c") }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_thread_reply_taken_back_stays_out_of_the_room_counts() -> TestResult {
+    let fixture = with_three_messages("redacted-reply").await?;
+    fixture
+        .sync_room(ROOM, update(vec![in_thread("$reply", "$a", "aside")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (3, 0));
+
+    fixture
+        .sync_room(ROOM, update(vec![redaction("$r", "$reply")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (3, 0));
     Ok(())
 }
 
@@ -752,6 +774,121 @@ async fn mentions_in_threads_and_taken_back_are_not_listed() -> TestResult {
     Ok(())
 }
 
+async fn with_a_mention_taken_back(name: &str) -> Result<Fixture, Box<dyn std::error::Error>> {
+    let fixture = Fixture::new(name).await?;
+    fixture
+        .joined(ROOM, vec![text("$a", "one"), mention("$gone")])
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (2, 1));
+    fixture
+        .sync_room(ROOM, update(vec![redaction("$r", "$gone")]))
+        .await?;
+    Ok(fixture)
+}
+
+#[tokio::test]
+async fn a_mention_taken_back_stays_counted_until_read() -> TestResult {
+    let fixture = with_a_mention_taken_back("mention-gone").await?;
+    assert_eq!(fixture.counts(ROOM)?, (2, 1));
+    let mentions = fixture.model.unread_mentions(room_id(ROOM)).await?;
+    assert!(mentions.is_empty());
+
+    fixture
+        .sync(json!({ "extensions": read_receipt_of("$r") }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_mention_taken_back_survives_a_recount_after_a_restart() -> TestResult {
+    let fixture = with_a_mention_taken_back("mention-gone-restart")
+        .await?
+        .reopened()
+        .await?;
+    fixture
+        .global_data("m.push_rules", rules_with_display_name())
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (2, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_mention_taken_back_in_the_batch_it_came_in_counts() -> TestResult {
+    let fixture = Fixture::new("mention-gone-at-once").await?;
+    fixture
+        .joined(ROOM, vec![mention("$gone"), redaction("$r", "$gone")])
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_mention_reaching_the_store_after_its_redaction_counts() -> TestResult {
+    let fixture = Fixture::new("mention-after-redaction").await?;
+    fixture
+        .joined(ROOM, vec![redaction("$r", "$gone"), mention("$gone")])
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_mention_a_redacted_copy_replaces_stays_counted() -> TestResult {
+    let fixture = Fixture::new("mention-copy").await?;
+    fixture.joined(ROOM, vec![mention("$gone")]).await?;
+    fixture
+        .sync_room(
+            ROOM,
+            update(vec![redacted_copy(BOB, "$gone", "m.room.message")]),
+        )
+        .await?;
+    fixture
+        .global_data("m.push_rules", rules_with_display_name())
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_decrypted_mention_taken_back_stays_counted() -> TestResult {
+    let fixture = Fixture::new("mention-decrypted-gone").await?;
+    fixture.joined(ROOM, vec![encrypted("$secret")]).await?;
+    fixture
+        .decrypt(
+            ROOM,
+            "$secret",
+            "m.room.message",
+            json!({
+                "msgtype": "m.text",
+                "body": "hey",
+                "m.mentions": { "user_ids": [ME] },
+            }),
+        )
+        .await?;
+    fixture
+        .sync_room(ROOM, update(vec![redaction("$r", "$secret")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_mention_read_before_it_was_taken_back_stays_read() -> TestResult {
+    let fixture = Fixture::new("mention-read-gone").await?;
+    fixture
+        .joined(ROOM, vec![mention("$gone"), text("$b", "two")])
+        .await?;
+    fixture
+        .sync(json!({ "extensions": read_receipt_of("$b") }))
+        .await?;
+    fixture
+        .sync_room(ROOM, update(vec![redaction("$r", "$gone")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
 #[tokio::test]
 async fn refreshing_a_room_that_is_settled_changes_nothing() -> TestResult {
     let fixture = with_three_messages("idempotent").await?;
@@ -916,5 +1053,134 @@ async fn a_change_of_the_member_count_reaches_messages_stored_earlier() -> TestR
         .sync_room(ROOM, json!({ "joined_count": 3 }))
         .await?;
     assert_eq!(fixture.counts(ROOM)?.0, 1);
+    Ok(())
+}
+
+/// The answer of a server that leaves the user out of the required state.
+fn without_own_member(timeline: Vec<Value>) -> Value {
+    json!({
+        "initial": true,
+        "required_state": [member(BOB, "join", Some("Bob"))],
+        "timeline": timeline,
+        "joined_count": 2,
+        "invited_count": 0,
+    })
+}
+
+async fn with_own_member_unknown(name: &str) -> Result<Fixture, Box<dyn std::error::Error>> {
+    let fixture = Fixture::new(name).await?;
+    fixture
+        .global_data("m.push_rules", rules_with_display_name())
+        .await?;
+    let history = vec![text("$a", "one"), text("$b", "hello Me")];
+    fixture.sync_room(ROOM, without_own_member(history)).await?;
+    Ok(fixture)
+}
+
+async fn members_answer(fixture: &Fixture) -> TestResult {
+    let asked = fixture.model.members_asked(&room_id(ROOM)).await?;
+    let chunk = vec![serde_json::from_value(member(ME, "join", Some("Me")))?];
+    fixture
+        .model
+        .store_all_members(&room_id(ROOM), asked.into(), chunk.into())
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn nothing_notifies_with_the_own_member_unknown() -> TestResult {
+    let fixture = with_own_member_unknown("own-unknown").await?;
+    fixture
+        .sync_room(ROOM, update(vec![text("$c", "hello Me")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    let state = fixture.model.unread_state(room_id(ROOM)).await?;
+    assert_eq!(state.map(|state| state.unread_messages), Some(3));
+    assert!(
+        fixture
+            .model
+            .unread_mentions(room_id(ROOM))
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_own_member_in_the_timeline_tells_the_rules_nothing() -> TestResult {
+    let fixture = with_own_member_unknown("own-in-timeline").await?;
+    let join = member(ME, "join", Some("Me"));
+    fixture
+        .sync_room(ROOM, update(vec![join, text("$c", "three")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn members_loaded_start_the_count_from_there() -> TestResult {
+    let fixture = with_own_member_unknown("own-from-members").await?;
+    members_answer(&fixture).await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+
+    fixture
+        .sync_room(ROOM, update(vec![text("$c", "hello Me")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_own_member_in_the_required_state_counts_what_comes_with_it() -> TestResult {
+    let fixture = with_own_member_unknown("own-from-state").await?;
+    let answer = json!({
+        "required_state": [member(ME, "join", Some("Me"))],
+        "timeline": [text("$c", "three")],
+    });
+    fixture.sync_room(ROOM, answer).await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_recount_leaves_what_arrived_unjudged_silent() -> TestResult {
+    let fixture = with_own_member_unknown("own-unknown-recount").await?;
+    members_answer(&fixture).await?;
+    fixture
+        .sync_room(ROOM, update(vec![text("$c", "three")]))
+        .await?;
+    let fixture = fixture.reopened().await?;
+    fixture
+        .global_data("m.ignored_user_list", json!({ "ignored_users": {} }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (1, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_receipt_does_not_make_what_arrived_unjudged_notify() -> TestResult {
+    let fixture = with_own_member_unknown("own-unknown-receipt").await?;
+    fixture
+        .sync_room(ROOM, update(vec![text("$c", "three")]))
+        .await?;
+    fixture
+        .sync(json!({ "extensions": read_receipt_of("$a") }))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    let state = fixture.model.unread_state(room_id(ROOM)).await?;
+    assert_eq!(state.map(|state| state.unread_messages), Some(2));
+    Ok(())
+}
+
+#[tokio::test]
+async fn joining_again_needs_the_own_member_again() -> TestResult {
+    let fixture = with_own_member_unknown("own-rejoin").await?;
+    members_answer(&fixture).await?;
+    let left = json!({ "required_state": [member(ME, "leave", None)], "timeline": [] });
+    fixture.sync_room(ROOM, left).await?;
+    fixture
+        .sync_room(ROOM, without_own_member(vec![text("$c", "three")]))
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
     Ok(())
 }

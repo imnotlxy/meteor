@@ -451,31 +451,31 @@ class Facts(unittest.TestCase):
     def test_nothing_taken_back_leaves_no_gap(self):
         self.assertEqual(self.gap(("peer_message", "a")), UnreadGap())
 
-    def test_a_message_taken_back_is_one_message(self):
+    def test_a_message_taken_back_leaves_no_gap(self):
         self.assertEqual(
             self.gap(("peer_message", "a"), ("peer_redact", "r", ("target", "a"))),
-            UnreadGap(1, 0),
+            UnreadGap(),
         )
 
-    def test_a_mention_taken_back_is_one_of_each(self):
+    def test_a_mention_taken_back_leaves_no_gap(self):
         self.assertEqual(
             self.gap(
                 ("peer_message", "a", ("mention", True)),
                 ("peer_redact", "r", ("target", "a")),
             ),
-            UnreadGap(1, 1),
+            UnreadGap(),
         )
 
     def test_a_thread_reply_taken_back_is_one_message(self):
         self.assertEqual(
             self.gap(("peer_thread", "t"), ("peer_redact", "r", ("target", "t"))),
-            UnreadGap(1, 0),
+            UnreadGap(1),
         )
 
     def test_what_was_read_before_it_was_taken_back_is_not_a_gap(self):
         self.assertEqual(
             self.gap(
-                ("peer_message", "a"),
+                ("peer_thread", "a"),
                 ("tested_read", "x"),
                 ("peer_redact", "r", ("target", "a")),
             ),
@@ -485,7 +485,7 @@ class Facts(unittest.TestCase):
     def test_reading_afterwards_closes_the_gap(self):
         self.assertEqual(
             self.gap(
-                ("peer_message", "a"),
+                ("peer_thread", "a"),
                 ("peer_redact", "r", ("target", "a")),
                 ("tested_send", "x"),
             ),
@@ -494,23 +494,23 @@ class Facts(unittest.TestCase):
 
     def test_a_barrier_holds_what_was_true_at_it(self):
         steps = [
-            {"op": "peer_message", "room": "room", "label": "a"},
+            {"op": "peer_thread", "room": "room", "label": "a"},
             {"op": "barrier", "index": 1},
             {"op": "peer_redact", "room": "room", "label": "r", "target": "a"},
             {"op": "barrier", "index": 3},
         ]
         facts = facts_of(steps)
         self.assertEqual(facts.gap("1", "room"), UnreadGap())
-        self.assertEqual(facts.gap("3", "room"), UnreadGap(1, 0))
+        self.assertEqual(facts.gap("3", "room"), UnreadGap(1))
 
     def test_the_run_ends_with_a_barrier_of_its_own(self):
-        steps = steps_of(("peer_message", "a"), ("peer_redact", "r", ("target", "a")))
-        self.assertEqual(facts_of(steps).gap(str(len(steps)), "room"), UnreadGap(1, 0))
+        steps = steps_of(("peer_thread", "a"), ("peer_redact", "r", ("target", "a")))
+        self.assertEqual(facts_of(steps).gap(str(len(steps)), "room"), UnreadGap(1))
 
     def test_opening_the_room_with_history_nobody_read(self):
         steps = [{"op": "tested_open", "room": "history"}, {"op": "barrier", "index": 1}]
         self.assertEqual(
-            facts_of(steps).gap("1", "history"), UnreadGap(LOADED_AT_FIRST_LOOK, 0)
+            facts_of(steps).gap("1", "history"), UnreadGap(LOADED_AT_FIRST_LOOK)
         )
 
     def test_opening_the_room_with_history_after_reading_it(self):
@@ -562,9 +562,9 @@ class UnreadGaps(unittest.TestCase):
         return WorkloadFacts(unread_gaps={"0": rooms})
 
     def test_the_gap_the_workload_says(self):
-        facts = self.gaps(quiet=UnreadGap(2, 1))
+        facts = self.gaps(quiet=UnreadGap(2))
         self.assertEqual(
-            self.unexplained(self.counts("quiet", 5, 1), self.counts("quiet", 3, 0), facts), []
+            self.unexplained(self.counts("quiet", 5), self.counts("quiet", 3), facts), []
         )
 
     def test_a_missed_message_where_nothing_was_taken_back(self):
@@ -574,31 +574,31 @@ class UnreadGaps(unittest.TestCase):
         )
 
     def test_a_missed_message_on_top_of_one_taken_back(self):
-        facts = self.gaps(quiet=UnreadGap(1, 0))
+        facts = self.gaps(quiet=UnreadGap(1))
         self.assertTrue(
             self.unexplained(self.counts("quiet", 2), self.counts("quiet", 0), facts)
         )
 
     def test_a_message_taken_back_in_another_room(self):
-        facts = self.gaps(other=UnreadGap(1, 0))
+        facts = self.gaps(other=UnreadGap(1))
         self.assertTrue(
             self.unexplained(self.counts("quiet", 1), self.counts("quiet", 0), facts)
         )
 
     def test_a_message_taken_back_after_that_barrier(self):
-        facts = WorkloadFacts(unread_gaps={"1": {"quiet": UnreadGap(1, 0)}})
+        facts = WorkloadFacts(unread_gaps={"1": {"quiet": UnreadGap(1)}})
         self.assertTrue(
             self.unexplained(self.counts("quiet", 1), self.counts("quiet", 0), facts)
         )
 
     def test_the_new_stack_counting_more_is_not_the_gap(self):
-        facts = self.gaps(quiet=UnreadGap(1, 0))
+        facts = self.gaps(quiet=UnreadGap(1))
         self.assertTrue(
             self.unexplained(self.counts("quiet", 0), self.counts("quiet", 1), facts)
         )
 
-    def test_a_mention_missed_where_none_was_taken_back(self):
-        facts = self.gaps(quiet=UnreadGap(1, 0))
+    def test_a_mention_is_never_a_gap(self):
+        facts = self.gaps(quiet=UnreadGap(1))
         self.assertEqual(
             self.unexplained(self.counts("quiet", 1, 1), self.counts("quiet", 0, 0), facts),
             ["barriers/0/rooms/room:quiet/unreadMentionsCount"],
@@ -611,7 +611,7 @@ class UnreadGaps(unittest.TestCase):
     def test_a_count_outside_a_barrier_explains_nothing(self):
         entry = FactAllowance("surfaces/*/unreadCount", "unreadMessages", "w")
         found = Difference("surfaces/x/unreadCount", 1, 0)
-        self.assertFalse(entry.explains(found, self.gaps(x=UnreadGap(1, 0))))
+        self.assertFalse(entry.explains(found, self.gaps(x=UnreadGap(1))))
 
 
 class Receipts(unittest.TestCase):

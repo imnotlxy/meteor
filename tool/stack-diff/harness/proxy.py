@@ -40,12 +40,14 @@ class Proxy:
         self.held_sends: list[str] = []
         self.answers_lost: list[str] = []
         self.accepted: dict[str, list[str]] = {}
+        self.reads_accepted: list[str] = []
         self.device_id: str | None = None
         self.device_keys_uploaded = False
         self.markers_delivered: dict[str, str] = {}
         self.markers_processed: set[str] = set()
         self.sync_positions: list[tuple[str | None, str | None]] = []
         self.positions_to_refuse: dict[str, int] = {}
+        self.troubles: list[tuple[re.Pattern, int | None]] = []
         owner = self
 
         class Handler(_Handler):
@@ -92,6 +94,21 @@ class Proxy:
         """The server has forgotten where `connection` was, for the next
         `times` requests that say."""
         self.positions_to_refuse[connection] = times
+
+    def make_trouble(self, path: re.Pattern, answers: list[int | None]) -> None:
+        """The next requests for `path` get these statuses instead of reaching
+        the server, in order, and `None` is a connection cut off."""
+        with self._lock:
+            self.troubles += [(path, answer) for answer in answers]
+
+    def trouble_for(self, path: str) -> tuple[bool, int | None]:
+        with self._lock:
+            found = next((t for t in self.troubles if t[0].search(path)), None)
+            if found is None:
+                return False, None
+            self.troubles.remove(found)
+        self.changed()
+        return True, found[1]
 
     def was_accepted(self, transaction_id: str) -> bool:
         return transaction_id in self.accepted
@@ -170,6 +187,10 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/.well-known/"):
             self.answer(404, [], b"{}")
             return
+        troubled, status = proxy.trouble_for(self.path)
+        if troubled:
+            self.answer_with_trouble(status)
+            return
         send = SEND_PATH.search(self.path) if self.command == "PUT" else None
         sync = SYNC_PATH.search(self.path)
         if send:
@@ -190,6 +211,9 @@ class _Handler(BaseHTTPRequestHandler):
                 proxy.answers_lost.append(send.group(1))
                 proxy.changed()
                 raise _Dropped
+        if status == 200 and "/receipt/" in self.path:
+            proxy.reads_accepted.append(urllib.parse.unquote(self.path))
+            proxy.changed()
         if sync and status == 200:
             proxy.note_sync_answer(answer)
         if status == 200 and self.path.endswith("/keys/upload"):
@@ -197,6 +221,16 @@ class _Handler(BaseHTTPRequestHandler):
         if status == 200 and LOGIN_PATH.search(self.path) and self.command == "POST":
             answer = self.without_redirect(answer)
         self.answer(status, headers, answer)
+
+    def answer_with_trouble(self, status: int | None) -> None:
+        if status is None:
+            raise _Dropped
+        headers = [("Content-Type", "application/json")]
+        body = {"errcode": "M_UNKNOWN", "error": "Trouble"}
+        if status == 429:
+            headers.append(("Retry-After", "1"))
+            body = {"errcode": "M_LIMIT_EXCEEDED", "error": "Slow down"}
+        self.answer(status, headers, json.dumps(body).encode())
 
     def without_redirect(self, answer: bytes) -> bytes:
         """A login answer can name the server's own address, and the client

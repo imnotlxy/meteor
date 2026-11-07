@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -31,13 +29,9 @@ const _replyIndex = _messageCount - 1;
 class _FakeTimeline extends FakeTimeline {
   int oldestShown = _messageCount - 10;
 
-  /// Holds [loadPrevious] back until completed.
-  Future<void>? loadPreviousGate;
-
   @override
   Future<bool> loadPrevious(int limit) async {
     loadPreviousCalls++;
-    await loadPreviousGate;
     oldestShown = (oldestShown - 10).clamp(0, _messageCount);
     notifyChanged();
     return oldestShown == 0;
@@ -47,14 +41,6 @@ class _FakeTimeline extends FakeTimeline {
   List<ChatMessage>? readMessages() => [
     for (var i = oldestShown; i < _messageCount; i++) _message(i),
   ];
-
-  /// Rust could not rebuild the timeline after a reconnect and started over
-  /// with only the newest messages.
-  void reset({required int oldestShown}) {
-    this.oldestShown = oldestShown;
-    notifyChanged();
-    emitLifecycle(const TimelineReset(_roomId));
-  }
 
   /// Loading back the history a rebuilt timeline carries over failed
   /// ([filled] false), or it is loaded now.
@@ -102,47 +88,6 @@ void main() {
     await tester.drag(find.byType(Scrollable).first, const Offset(0, 4000));
     await tester.pumpAndSettle();
   }
-
-  testWidgets('a reset that has not reached the start paginates again', (
-    tester,
-  ) async {
-    await pumpPage(tester);
-    await scrollToTop(tester);
-    expect(timeline.oldestShown, 0);
-    expect(find.text('Beginning of room'), findsOne);
-    final loadsBeforeReset = timeline.loadPreviousCalls;
-
-    timeline.reset(oldestShown: _messageCount - 5);
-    await tester.pumpAndSettle();
-    await scrollToTop(tester);
-
-    expect(timeline.loadPreviousCalls, greaterThan(loadsBeforeReset));
-    expect(timeline.oldestShown, 0);
-    expect(find.text('message 0'), findsOne);
-    expect(find.text('Message not loaded'), findsNothing);
-  });
-
-  testWidgets('the start marker waits until the start is loaded again', (
-    tester,
-  ) async {
-    await pumpPage(tester);
-    await scrollToTop(tester);
-    expect(find.text('Beginning of room'), findsOne);
-    final loaded = timeline.loadPreviousCalls;
-    final gate = Completer<void>();
-    timeline.loadPreviousGate = gate.future;
-
-    timeline.reset(oldestShown: _messageCount - 5);
-    await tester.pump();
-    await tester.pump();
-
-    expect(find.text('Beginning of room'), findsNothing);
-    expect(timeline.loadPreviousCalls, greaterThan(loaded));
-    gate.complete();
-    await tester.pumpAndSettle();
-    await scrollToTop(tester);
-    expect(find.text('Beginning of room'), findsOne);
-  });
 
   testWidgets('a gap left below the start of the room can be retried', (
     tester,

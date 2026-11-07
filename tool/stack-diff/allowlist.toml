@@ -3,12 +3,7 @@
 [[allow_fact]]
 path = "barriers/*/rooms/*/unreadCount"
 fact = "unreadMessages"
-why = "A message taken back no longer counts as unread, where the baseline kept counting it until the next receipt and counted the tombstone of a thread reply as a new message. Opening a timeline fills it from history without touching the count, where the baseline counted what it loaded of a room nobody had read. Holds where the workload took back that many, or opened that room, since the last read."
-
-[[allow_fact]]
-path = "barriers/*/rooms/*/unreadMentionsCount"
-fact = "unreadMentions"
-why = "A mention taken back no longer counts, where the baseline kept counting it until the next receipt. Holds where the workload took back that many since the last read."
+why = "Opening a timeline fills it from history without touching the count, where the baseline counted what it loaded of a room nobody had read. A thread reply taken back stays out of the count of the room, where the baseline took it for a new message. Holds where the workload opened that room, or took back that many replies, since the last read."
 
 [[allow]]
 path = "barriers/*/rooms/*/lastMessage/isMention"

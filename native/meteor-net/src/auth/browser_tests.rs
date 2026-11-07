@@ -448,6 +448,18 @@ async fn a_redirect_with_a_foreign_state_exchanges_no_code() {
     assert_eq!(locked(&host.reports).len(), 1);
 }
 
+#[test]
+fn the_code_of_another_state_is_not_taken() {
+    let answer = parsed("http://127.0.0.1:1/callback?code=code&state=other");
+
+    let taken = super::oauth::code_in(&answer, &oauth2::CsrfToken::new("mine".to_owned()));
+
+    assert!(
+        matches!(taken, Err(crate::OAuthError::InvalidRedirect)),
+        "{taken:?}"
+    );
+}
+
 #[tokio::test]
 async fn turning_the_login_down_in_the_browser_is_told_from_a_failure() {
     let (_, logins) = logins();

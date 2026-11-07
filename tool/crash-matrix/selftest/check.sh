@@ -46,3 +46,21 @@ caught crash-queue 'selftest.send.*' \
     'f["passing"] == "queuedMessage" and "forgot" in f["details"]["queue"]' "$@"
 caught crash-position 'selftest.sync.position' \
     '"never reached the timeline" in f["details"].get("messages", "")' "$@"
+caught crash-reads 'store.commit.after' \
+    '"dropped" in f["details"].get("reads", "")' "$@" \
+    --declarations "$built/declarations-current.rs"
+
+server=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --server | --synapse-image | --continuwuity) server+=("$1" "$2") ;;
+    esac
+    shift 2
+done
+trouble="$results/trouble.log"
+if python3 "$here/../server_trouble.py" --build "$built/crash-transaction" "${server[@]}" 2>"$trouble"; then
+    echo "crash-transaction went unnoticed" >&2
+    exit 1
+fi
+grep -q "the answer got lost': 2" "$trouble"
+echo "caught a message sent again under a new transaction"

@@ -18,9 +18,7 @@ mod sign_in;
 mod standalone;
 
 pub use account::{Account, AccountOpenError};
-pub use events::{
-    AccountEvent, AppEvent, EventSink, TimelineChanged, TimelineHistoryGap, TimelineKey,
-};
+pub use events::{AccountEvent, AppEvent, EventSink, TimelineChanged, TimelineHistoryGap};
 pub use manager::{AccountManager, AccountRuntime, Issued, SyncPolicy};
 pub use meteor_net::AccountTasks;
 pub use settings::GlobalSettings;

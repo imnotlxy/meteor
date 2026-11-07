@@ -196,6 +196,18 @@ mod tests {
     }
 
     #[test]
+    fn a_removal_takes_the_chat_backgrounds_out_of_dart_s_way_first() {
+        let app = scratch_dir("remove-backgrounds");
+        let gone = account(&app, "gone");
+        assert!(std::fs::create_dir_all(gone.chat_backgrounds()).is_ok());
+        assert!(std::fs::write(gone.chat_backgrounds().join("wall.png"), b"png").is_ok());
+
+        super::remove_chat_backgrounds(&gone);
+
+        assert!(!gone.chat_backgrounds().exists());
+    }
+
+    #[test]
     fn the_media_cache_goes_with_the_last_account_only() {
         let app = scratch_dir("remove-media");
         let first = account(&app, "first");

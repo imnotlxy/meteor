@@ -45,11 +45,20 @@ const MAX_BACKGROUND_LOOKUPS: usize = 50;
 const BACKGROUND_LOOKUP_CONCURRENCY: usize = 4;
 /// Servers time out `online` after a few minutes without activity; without a
 /// `/sync` carrying `set_presence`, our own presence has to be re-sent.
-const OWN_PRESENCE_HEARTBEAT: Duration = if cfg!(test) {
-    Duration::from_millis(50)
-} else {
-    Duration::from_secs(180)
-};
+const OWN_PRESENCE_HEARTBEAT: Duration = Duration::from_secs(180);
+
+/// For the test that waits for beats. Any other would only have them taking
+/// the answers it set up for its own requests.
+#[cfg(test)]
+pub(crate) static TEST_HEARTBEAT: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+
+fn heartbeat_period() -> Duration {
+    #[cfg(test)]
+    if let Some(period) = TEST_HEARTBEAT.get() {
+        return *period;
+    }
+    OWN_PRESENCE_HEARTBEAT
+}
 
 struct CachedPresence {
     presence: UserPresenceData,
@@ -386,7 +395,7 @@ async fn heartbeat<Beat: Future<Output = ()>>(
     beat: impl Fn() -> Beat,
 ) {
     while syncing.wait_for(|syncing| *syncing).await.is_ok() {
-        let mut beats = tokio::time::interval(OWN_PRESENCE_HEARTBEAT);
+        let mut beats = tokio::time::interval(heartbeat_period());
         beats.set_missed_tick_behavior(MissedTickBehavior::Delay);
         beats.tick().await;
         let beating = async {

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -9,7 +7,6 @@ import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/native/native_timeline.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
@@ -45,9 +42,6 @@ class _FakeTimeline extends FakeTimeline {
 
   /// Holds [fetchReplyDetails] back until completed.
   Future<void>? fetchGate;
-
-  /// Another instance took over, e.g. one rebuilt after a reconnect.
-  void replace() => emitLifecycle(const TimelineReplaced(_roomId));
 
   @override
   Future<bool> fetchReplyDetails(String replyEventId) async {
@@ -223,53 +217,5 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(timeline.fetchedReplies, [_replyEventId]);
-  });
-
-  testWidgets('a reply the timeline does not hold is not given up on', (
-    tester,
-  ) async {
-    final timeline = _FakeTimeline(
-      const ChatReplyDetails(ChatReplyStatus.unavailable),
-    )..holdsReply = false;
-    await pumpPage(tester, timeline);
-    timeline.update(const ChatReplyDetails(ChatReplyStatus.unavailable));
-    await tester.pumpAndSettle();
-
-    expect(timeline.fetchedReplies, [_replyEventId]);
-    expect(find.text('Message unavailable'), findsNothing);
-
-    timeline
-      ..holdsReply = true
-      ..replace();
-    await tester.pumpAndSettle();
-
-    expect(timeline.fetchedReplies, [_replyEventId, _replyEventId]);
-  });
-
-  testWidgets('a failure of a replaced timeline is not held against the next', (
-    tester,
-  ) async {
-    final gate = Completer<void>();
-    final timeline =
-        _FakeTimeline(const ChatReplyDetails(ChatReplyStatus.unavailable))
-          ..failFetching = true
-          ..fetchGate = gate.future;
-    await pumpPage(tester, timeline);
-    expect(timeline.fetchedReplies, [_replyEventId]);
-
-    timeline
-      ..failFetching = false
-      ..fetchedDetails = ChatReplyDetails(
-        ChatReplyStatus.ready,
-        preview: _ancientMessage,
-      )
-      ..replace();
-    await tester.pumpAndSettle();
-    gate.complete();
-    await tester.pumpAndSettle();
-
-    expect(timeline.fetchedReplies, [_replyEventId, _replyEventId]);
-    expect(find.text('Message unavailable'), findsNothing);
-    expect(find.text('said long ago'), findsOne);
   });
 }

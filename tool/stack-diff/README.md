@@ -175,7 +175,7 @@ An `[[allow_fact]]` entry explains a count that is off by what the workload says
 it should be. `facts.py` works that out from the steps, per barrier and room, so
 the entry holds nowhere else: not where nothing was taken back, not in another
 room, and not for one more than the steps add up to. Both counts have to be
-numbers, and `unreadMessages` and `unreadMentions` are the facts there are:
+numbers, and `unreadMessages` is the only fact there is:
 
 ```toml
 [[allow_fact]]

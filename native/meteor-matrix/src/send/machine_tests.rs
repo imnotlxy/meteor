@@ -229,7 +229,11 @@ async fn a_rate_limit_on_a_verification_holds_back_the_queue_too() {
     let limits = chat.session.send.gates();
 
     let step = Sender::Machine.starts_in(&chat);
-    until(|| limits.limits().closed_until(LimitScope::Events).is_some()).await;
+    until(|| {
+        let limits = limits.limits();
+        limits.last_closed_until(LimitScope::Events).is_some()
+    })
+    .await;
     let step = finished(step).await;
 
     assert_eq!(chat.events().len(), 1);

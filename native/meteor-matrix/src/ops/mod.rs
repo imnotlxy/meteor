@@ -35,6 +35,8 @@ pub use account_packs::{
     add_image_to_user_pack, image_packs, remove_image_from_user_pack,
     set_image_pack_enabled_globally, upload_image_to_user_pack,
 };
+#[cfg(test)]
+pub(crate) use account_presence::TEST_HEARTBEAT;
 pub(crate) use account_presence::{keep_own_presence_alive, push_presence_changes};
 pub use account_presence::{set_own_presence, user_presence, user_presences};
 pub use account_profile::{

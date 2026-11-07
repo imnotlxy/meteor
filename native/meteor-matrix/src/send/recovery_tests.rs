@@ -18,10 +18,13 @@ use crate::{
     },
 };
 use meteor_net::testing::{HeldAnswers, Route};
+use meteor_store::SendStage;
 use ruma::OwnedEventId;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
+
+const LONGER_THAN_ANY_TEST: u64 = 3_600_000;
 
 pub(super) fn unavailable() -> Route {
     Route::with_status(
@@ -97,6 +100,12 @@ impl Chat {
                 && event.content["m.relates_to"]["event_id"] == event_id.as_str()
         });
         reactions.map(|event| event.content).collect()
+    }
+
+    async fn has_unsent(&self) -> bool {
+        let rows = self.session.store.read(|tx| tx.all_sends()).await;
+        let rows = rows.unwrap_or_else(|error| panic!("{error}"));
+        rows.iter().any(|row| row.stage != SendStage::Sent)
     }
 
     fn requests_of(&self, fragment: &str) -> usize {
@@ -318,13 +327,10 @@ async fn a_rate_limit_holds_back_what_it_goes_for_and_nothing_else() {
     let second = chat.sent("second").await;
     chat.reacted(&second, "👍").await;
     let limits = chat.session.send.gates().limits();
-    chat.fail_next("/send/m.reaction", limited_for(3000));
+    chat.fail_next("/send/m.reaction", limited_for(LONGER_THAN_ANY_TEST));
 
     chat.toggle(&first, "👍").await;
     until(|| limits.closed_until(LimitScope::Events).is_some()).await;
-    let Some(open_again) = limits.closed_until(LimitScope::Events) else {
-        panic!("the limit is over already");
-    };
     let messages = chat.requests_of("/send/m.room.message");
     let message = chat
         .messages
@@ -334,8 +340,28 @@ async fn a_rate_limit_holds_back_what_it_goes_for_and_nothing_else() {
     chat.toggle(&second, "👍").await;
     until(|| chat.requests_of("/redact/") == 1).await;
 
-    assert!(Instant::now() < open_again);
     assert_eq!(chat.requests_of("/send/m.room.message"), messages);
+}
+
+#[tokio::test]
+async fn what_a_rate_limit_holds_back_goes_once_it_is_over() {
+    let chat = Chat::in_room("send-limit-over", false).await;
+    let first = chat.sent("first").await;
+    let limits = chat.session.send.gates().limits();
+    chat.fail_next("/send/m.reaction", limited_for(500));
+
+    chat.toggle(&first, "👍").await;
+    until(|| limits.last_closed_until(LimitScope::Events).is_some()).await;
+    let Some(open_again) = limits.last_closed_until(LimitScope::Events) else {
+        panic!("the limit went away");
+    };
+    let messages = chat.requests_of("/send/m.room.message");
+    let message = chat
+        .messages
+        .send_text(&target(), text("later"), None)
+        .await;
+    assert!(message.is_ok(), "{message:?}");
+
     until(|| chat.requests_of("/send/m.room.message") > messages).await;
     assert!(Instant::now() >= open_again);
 }
@@ -355,6 +381,32 @@ async fn a_reaction_put_back_goes_out_after_its_removal() {
 
     assert_eq!(chat.aggregations_in_order(), ["react", "redact", "react"]);
     until(|| chat.reactions_to(&event_id).len() == 2).await;
+}
+
+/// Whether the toggle finds the removal waiting or being retried decides how
+/// the reaction stays, which is the queue's to test. That it does is this one's.
+#[tokio::test]
+async fn a_reaction_put_back_while_its_removal_waits_for_the_server_stays() {
+    let chat = Chat::in_room("send-reaction-waiting-removal", false).await;
+    let event_id = chat.sent("toggle me").await;
+    chat.reacted(&event_id, "👍").await;
+    chat.outage("/redact/", Route::hang_up());
+    chat.toggle(&event_id, "👍").await;
+    until(|| chat.requests_of("/redact/") > 0).await;
+
+    chat.toggle(&event_id, "👍").await;
+    let mut updates = chat.session.send.subscribe();
+    chat.outage_ends();
+    while chat.has_unsent().await {
+        assert!(updates.recv().await.is_ok());
+    }
+
+    let events = chat.events();
+    let removed = events
+        .iter()
+        .filter(|event| event.event_type == "m.room.redaction");
+    let left_standing = chat.reactions_to(&event_id).len() - removed.count();
+    assert_eq!(left_standing, 1);
 }
 
 #[tokio::test]

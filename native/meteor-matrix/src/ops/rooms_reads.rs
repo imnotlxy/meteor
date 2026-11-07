@@ -43,7 +43,7 @@ pub struct ReadReceipts {
     /// One receipt of a room at a time: a failing older one rolling back must
     /// not find the echo of a newer one in place, and the server gets them in
     /// the order they were read.
-    turns: KeyedLocks<OwnedRoomId>,
+    pub(crate) turns: KeyedLocks<OwnedRoomId>,
     retries: RetryRequests,
 }
 
@@ -225,6 +225,9 @@ pub async fn set_room_marked_unread(
 ) -> Result<(), HubError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
+    // A retry on its way would clear the mark after it was set again.
+    let turn = session.reads.turns.of(&room_id);
+    let _turn = turn.lock().await;
     if unread {
         session
             .rooms

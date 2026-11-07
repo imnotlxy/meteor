@@ -238,6 +238,7 @@ impl Timelines {
             .await?;
         let owned_room = room_id.to_owned();
         let page_events = page.events.clone();
+        let own_user = self.inner.own_user_id.clone();
         let filled = self
             .inner
             .store
@@ -249,7 +250,7 @@ impl Timelines {
                     }
                     None => return Ok(event_log::FilledGap::default()),
                 };
-                event_log::fill_gap(tx, &gap, &page_events, page.end.as_deref())
+                event_log::fill_gap(tx, &gap, &page_events, page.end.as_deref(), &own_user)
             })
             .await
             .map_err(store_error)?;

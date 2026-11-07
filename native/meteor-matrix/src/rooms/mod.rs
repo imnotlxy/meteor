@@ -333,10 +333,11 @@ impl RoomsModel {
     ) -> Result<(), StoreError> {
         let stored_room = room_id.to_owned();
         let outdated = self.members_outdated.clone();
+        let own_user = self.user_id.clone();
         self.store
             .write_replayable(move |tx| {
                 let still_current = outdated.load(Ordering::SeqCst) == asked.generation();
-                apply::store_all_members(tx, &stored_room, &asked, &chunk, still_current)
+                apply::store_all_members(tx, &stored_room, &asked, &chunk, still_current, &own_user)
             })
             .await?;
         pause::at("rooms.members.committed").await;

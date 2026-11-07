@@ -172,7 +172,7 @@ impl Lane {
         }
     }
 
-    fn of_row(row: &SendRow) -> Self {
+    pub(super) fn of_row(row: &SendRow) -> Self {
         match Self::of(row.kind) {
             Self::Messages if travels_alone(row) => Self::Uploads,
             lane => lane,

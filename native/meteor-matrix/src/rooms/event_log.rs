@@ -1,16 +1,24 @@
 //! The live end of a room's stored timeline: what the room list reads unread
 //! counts and previews from.
 
+use super::{account::AccountView, push::RoomPush};
 use meteor_store::{
     ChunkEventPosition, ChunkRow, ReadTx, ReplayableTx, StoreError, StoredEvent, ThreadCountRow,
 };
 use ruma::{
-    EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, RoomId,
+    CanonicalJsonObject, EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, RoomId,
+    RoomVersionId, UserId,
+    canonical_json::{RedactedBecause, redact_in_place},
     events::StateEventType,
     events::{AnySyncTimelineEvent, TimelineEventType, relation::RelationType},
+    room_version_rules::RedactionRules,
     serde::Raw,
 };
 use serde::Deserialize;
+use serde_json::{
+    json,
+    value::{RawValue, to_raw_value},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::ControlFlow,
@@ -273,19 +281,128 @@ enum Merged {
 /// Merges the content of a copy, wherever in the timeline it ends up. Which
 /// copies may replace which has nothing to do with whether the event needs a
 /// new place, so a repeated event can still carry its redaction.
-fn merge_content(tx: &mut ReplayableTx<'_>, copy: &StoredEvent) -> Result<Merged, StoreError> {
+fn merge_content(
+    tx: &mut ReplayableTx<'_>,
+    copy: &StoredEvent,
+    own_user: &UserId,
+) -> Result<Merged, StoreError> {
     if tx.insert_event(copy)? {
         if let Some(bundled) = bundled_thread_of(&copy.raw) {
             let count =
                 thread_count_of(tx, &copy.room_id, &copy.event_id, bundled, bundled.latest)?;
             tx.put_thread_count(&count)?;
         }
+        apply_stored_redaction(tx, copy, own_user)?;
         return Ok(Merged::New);
     }
-    if copy.redacted && tx.redact_event(copy)? {
-        return Ok(Merged::Redacted);
+    if copy.redacted
+        && let Some(held) = tx.event(&copy.room_id, &copy.event_id)?
+        && !held.redacted
+    {
+        let judged = StoredEvent {
+            push_actions: last_judgement(tx, &held, own_user)?,
+            ..copy.clone()
+        };
+        if tx.redact_event(&judged)? {
+            return Ok(Merged::Redacted);
+        }
     }
     Ok(Merged::Known)
+}
+
+/// The push rules can't judge what a redaction leaves, and the counts go on
+/// by what they said of the event until the user reads it.
+fn last_judgement(
+    tx: &ReadTx<'_>,
+    event: &StoredEvent,
+    own_user: &UserId,
+) -> Result<Option<Vec<u8>>, StoreError> {
+    let Some(room) = tx.room(&event.room_id)? else {
+        return Ok(None);
+    };
+    let account = AccountView::read(tx, own_user)?;
+    let push = RoomPush::of(tx, &room, &account)?;
+    Ok(serde_json::to_vec(&push.actions(effective_raw(event))).ok())
+}
+
+/// A redaction takes the words of its target off the disk at once, in
+/// whichever order the two reach the store. What shows goes by the redaction
+/// event, which reaches the timeline as any other.
+fn apply_stored_redaction(
+    tx: &mut ReplayableTx<'_>,
+    new: &StoredEvent,
+    own_user: &UserId,
+) -> Result<(), StoreError> {
+    let room_id = &new.room_id;
+    let (target, redaction) = match redaction_target(new) {
+        Some(target_id) => (tx.event(room_id, &target_id)?, Some(new.clone())),
+        None if new.redacted => return Ok(()),
+        None => (Some(new.clone()), tx.redaction_of(room_id, &new.event_id)?),
+    };
+    if let (Some(target), Some(redaction)) = (target, redaction) {
+        let copy = StoredEvent {
+            push_actions: last_judgement(tx, &target, own_user)?,
+            ..redacted_copy(tx, &target, &redaction)?
+        };
+        tx.redact_event(&copy)?;
+    }
+    Ok(())
+}
+
+/// What `redaction` leaves of `target`, as a server would send it.
+fn redacted_copy(
+    tx: &ReadTx<'_>,
+    target: &StoredEvent,
+    redaction: &StoredEvent,
+) -> Result<StoredEvent, StoreError> {
+    let rules = redaction_rules_of(tx, &target.room_id)?;
+    let because = redaction
+        .raw
+        .deserialize_as_unchecked::<CanonicalJsonObject>();
+    let copy = target
+        .raw
+        .deserialize_as_unchecked::<CanonicalJsonObject>()
+        .ok()
+        .zip(because.ok())
+        .and_then(|(mut event, because)| {
+            let because = RedactedBecause::from_json(because);
+            redact_in_place(&mut event, &rules, Some(because)).ok()?;
+            Raw::new(&event).ok().map(Raw::cast_unchecked)
+        });
+    let raw = copy.unwrap_or_else(|| bare_copy(target, redaction));
+    Ok(StoredEvent {
+        raw,
+        redacted: true,
+        ..target.clone()
+    })
+}
+
+/// For an event outside canonical JSON, whose copy keeps what tells it from
+/// other events and nothing that anyone wrote.
+fn bare_copy(target: &StoredEvent, redaction: &StoredEvent) -> Raw<AnySyncTimelineEvent> {
+    let copy = json!({
+        "event_id": target.event_id,
+        "sender": target.sender,
+        "origin_server_ts": target.ts,
+        "type": target.event_type.to_string(),
+        "content": {},
+        "unsigned": { "redacted_because": redaction.raw },
+    });
+    Raw::from_json(to_raw_value(&copy).unwrap_or_else(|_| RawValue::NULL.to_owned()))
+}
+
+/// A room that does not say goes by the rules of the current versions.
+fn redaction_rules_of(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<RedactionRules, StoreError> {
+    let create = tx.state_event(room_id, &StateEventType::RoomCreate, "")?;
+    let version = create.and_then(|create| {
+        let content = create
+            .raw
+            .get_field::<serde_json::Value>("content")
+            .ok()??;
+        RoomVersionId::try_from(content.get("room_version")?.as_str()?).ok()
+    });
+    let rules = version.and_then(|version| version.rules());
+    Ok(rules.map_or(RedactionRules::V11, |rules| rules.redaction))
 }
 
 /// What a sync response did to the room's timeline.
@@ -314,6 +431,7 @@ pub(crate) fn append_live(
     timeline: &[Raw<AnySyncTimelineEvent>],
     prev_batch: Option<&str>,
     limited: bool,
+    own_user: &UserId,
 ) -> Result<LiveAppend, StoreError> {
     let mut appended = LiveAppend::default();
     let mut positions = BTreeMap::new();
@@ -327,7 +445,7 @@ pub(crate) fn append_live(
             let position = tx.event_position(room_id, &copy.event_id)?;
             positions.insert(copy.event_id.clone(), position);
         }
-        let merged = merge_content(tx, &copy)?;
+        let merged = merge_content(tx, &copy, own_user)?;
         if merged == Merged::Redacted {
             appended.redacted.push(copy.event_id.clone());
         }
@@ -550,8 +668,9 @@ pub(crate) fn oldest_gap(
 pub(crate) fn store_unplaced(
     tx: &mut ReplayableTx<'_>,
     event: &StoredEvent,
+    own_user: &UserId,
 ) -> Result<bool, StoreError> {
-    Ok(merge_content(tx, event)? == Merged::Redacted)
+    Ok(merge_content(tx, event, own_user)? == Merged::Redacted)
 }
 
 /// The gap standing for all of a room's history, for a room whose log hasn't
@@ -634,6 +753,7 @@ pub(crate) fn fill_gap(
     gap: &ChunkRow,
     newest_first: &[Raw<AnySyncTimelineEvent>],
     end: Option<&str>,
+    own_user: &UserId,
 ) -> Result<FilledGap, StoreError> {
     let room_id = gap.room_id.as_ref();
     let mut outcome = FilledGap::default();
@@ -651,7 +771,7 @@ pub(crate) fn fill_gap(
             continue;
         };
         let placed = tx.event_position(room_id, &event.event_id)?;
-        if merge_content(tx, &event)? == Merged::Redacted {
+        if merge_content(tx, &event, own_user)? == Merged::Redacted {
             outcome.redacted.push(event.event_id.clone());
         }
         if placed.is_some() {

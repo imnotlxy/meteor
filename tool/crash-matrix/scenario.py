@@ -20,6 +20,7 @@ neither a pass nor a violation.
 
 from __future__ import annotations
 
+import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,7 +41,7 @@ from harness.proxy import Proxy
 
 HELD, VIOLATED, NOT_APPLICABLE = "held", "violated", "notApplicable"
 UNCOVERED, UNFINISHED = "uncovered", "unfinished"
-INVARIANTS = ("restart", "noNewUtd", "toDevice", "messages", "queue")
+INVARIANTS = ("restart", "noNewUtd", "toDevice", "messages", "queue", "reads")
 NOT_PORTED = "notPorted"
 FRESH, RESTORED = "fresh", "restored"
 PHASES = (FRESH, RESTORED)
@@ -50,6 +51,38 @@ KILLED = -9
 # More than a sync brings of a room the client was away from.
 GAP_LENGTH = 60
 PAGE_SIZE = 50
+
+
+# Each command, the room and receipts the server has to get for it, and the
+# points past which the command has stored what it was asked.
+READS = {
+    "mark_room_read_up_to": (
+        "secret",
+        ("/receipt/m.fully_read/", "/receipt/m.read"),
+        "read.progress.",
+        "pending_read_progress",
+    ),
+    "mark_room_as_read": ("later", ("/receipt/m.read",), "read.receipt.", "pending_reads"),
+}
+
+
+def reads_pending_in(database: Path | None) -> set[tuple[str, str]]:
+    """The table and room of each read a client's store says is still to go.
+    A commit tells nobody what it held, and a crash right behind one leaves
+    this as the only witness. Read-only, as it may be all that is left of a
+    client, or one that is still running."""
+    if database is None or not database.exists():
+        return set()
+    tables = sorted({read[3] for read in READS.values()})
+    connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+    try:
+        return {
+            (table, room)
+            for table in tables
+            for (room,) in connection.execute(f"SELECT room_id FROM {table}")
+        }
+    finally:
+        connection.close()
 
 
 class CaseFailed(Exception):
@@ -127,6 +160,10 @@ class Case:
         # Body to transaction ID: the client said it has it, so exactly once.
         self.enqueued: dict[str, str | None] = {}
         self.gap: list[str] = []
+        self.reads_asked: set[str] = set()
+        self.reads_answered: set[str] = set()
+        # In the store when the client died, whatever the command got to say.
+        self.reads_stored: set[str] = set()
 
     def wake_clients(self) -> None:
         for client in (self.a, self.b):
@@ -161,6 +198,7 @@ class Case:
             ("b sends third", lambda: self.b_sends("secret", "third")),
             ("a sends two", lambda: self.a_sends("two")),
             ("a reads third", lambda: self.a_reads("third")),
+            ("a marks rooms read", self.a_marks_rooms_read),
             ("a sends three", lambda: self.a_sends("three")),
             ("a sends after", lambda: self.a_sends("after")),
         ]
@@ -172,6 +210,7 @@ class Case:
             ("check decryption", self.check_decryption),
             ("check queue", self.check_queue),
             ("check messages", self.check_messages),
+            ("check reads", self.check_reads),
         ]
 
     # Setup and restarts.
@@ -332,6 +371,24 @@ class Case:
         if self.settle(self.incoming_rooms[name], self.incoming[name]) == READABLE:
             self.decrypted.add(name)
 
+    def a_marks_rooms_read(self) -> None:
+        """A command the crash interrupted isn't given again: what it stored
+        has to go out by itself."""
+        assert self.a
+        args = {
+            "mark_room_read_up_to": {
+                "roomId": self.rooms["secret"],
+                "eventId": self.incoming["third"],
+                "reachedLatest": False,
+            },
+            "mark_room_as_read": {"roomId": self.rooms["later"]},
+        }
+        for command in READS:
+            if command not in self.reads_asked:
+                self.reads_asked.add(command)
+                self.a.command(command, args[command])
+                self.reads_answered.add(command)
+
     def a_sends(self, tag: str) -> None:
         """A command the crash interrupted has an unknown outcome, so it isn't
         sent again: the client's own queue is what has to finish it."""
@@ -375,6 +432,7 @@ class Case:
         self.a.kill()
         self.outcome.fired = True
         self.decrypted_before_crash = set(self.decrypted)
+        self.reads_stored = self.reads_on_disk()
 
     def kill_with_messages_queued(self) -> None:
         assert self.a
@@ -508,6 +566,46 @@ class Case:
             self.outcome.record("queue", VIOLATED, f"the queue forgot {lost}")
         self.outcome.record("queue", HELD)
 
+    def reached_the_server(self, command: str) -> bool:
+        label, receipts, _, _ = READS[command]
+        room = self.rooms[label]
+        accepted = [path for path in self.proxy.reads_accepted if room in path]
+        return all(any(receipt in path for path in accepted) for receipt in receipts)
+
+    def reads_on_disk(self) -> set[str]:
+        """A crash before any read may well leave a store with no tables yet."""
+        if not self.reads_asked:
+            return set()
+        database = next((self.directory / "a").glob("**/meteor.sqlite3"), None)
+        pending = reads_pending_in(database)
+        return {
+            command
+            for command in self.reads_asked
+            if (READS[command][3], self.rooms[READS[command][0]]) in pending
+        }
+
+    def read_is_settled(self, command: str) -> bool:
+        """Asks the store first: a row goes only after its request was
+        answered, which the proxy has noted by then."""
+        return command not in self.reads_on_disk() or self.reached_the_server(command)
+
+    def check_reads(self) -> None:
+        """A read that was cut off counts when it is known to be stored."""
+        assert self.a
+        point = self.outcome.point or ""
+        stored = {c for c in self.reads_asked if point.startswith(READS[c][2])}
+        wanted = self.reads_answered | stored | self.reads_stored
+        if not wanted:
+            return
+        for command in sorted(wanted):
+            self.a.until(
+                lambda: self.read_is_settled(command),
+                f"waiting for the read of {command} to reach the server",
+            )
+            if not self.reached_the_server(command):
+                self.outcome.record("reads", VIOLATED, f"{command} was dropped")
+        self.outcome.record("reads", HELD)
+
     def bodies_at_b(self) -> Counter:
         """What arrived, as B reads it, plain room from the server itself and
         encrypted rooms from B's timeline, the only place their text exists."""
@@ -608,6 +706,7 @@ class Case:
         self.outcome.fired = True
         self.outcome.died_in_stage = stage
         self.decrypted_before_crash = set(self.decrypted)
+        self.reads_stored = self.reads_on_disk()
 
     def close(self) -> None:
         for client in (self.a, self.b):

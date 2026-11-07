@@ -315,3 +315,32 @@ struct SetImagePackEnabledGloballyArgs {
     enabled: bool,
     room_id: Option<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{AvatarChangeArgs, UpdateAccountProfileArgs};
+
+    fn avatar_of(json: &str) -> Option<AvatarChangeArgs> {
+        serde_json::from_str::<UpdateAccountProfileArgs>(json)
+            .ok()
+            .map(|args| args.avatar)
+    }
+
+    #[test]
+    fn a_profile_update_names_one_avatar_change() {
+        assert!(matches!(
+            avatar_of(r#"{"displayName":"Me","avatar":{"kind":"keep"}}"#),
+            Some(AvatarChangeArgs::Keep)
+        ));
+        assert!(matches!(
+            avatar_of(r#"{"avatar":{"kind":"replace","contentType":"image/png"}}"#),
+            Some(AvatarChangeArgs::Replace { content_type: Some(content_type) })
+                if content_type == "image/png"
+        ));
+        assert!(matches!(
+            avatar_of(r#"{"avatar":{"kind":"remove"}}"#),
+            Some(AvatarChangeArgs::Remove)
+        ));
+        assert!(avatar_of(r#"{"updateAvatar":true,"removeAvatar":true}"#).is_none());
+    }
+}

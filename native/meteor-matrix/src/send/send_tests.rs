@@ -20,11 +20,15 @@ use matrix_sdk_crypto::{
     DecryptionSettings, MegolmError, TrustRequirement,
     types::events::room::encrypted::EncryptedEvent, types::requests::RoomMessageRequest,
 };
-use meteor_dto::{ImagePackImageData, JoinRuleData, NewRoomAccessData};
-use meteor_net::{SendOptions, testing::Route};
+use meteor_dto::{ErrorCode, ImagePackImageData, JoinRuleData, NewRoomAccessData};
+use meteor_net::{
+    SendOptions,
+    testing::{HeldAnswers, Route},
+};
+use meteor_rules::spoilers::{MSC4193_SPOILER_KEY, MSC4193_SPOILER_REASON_KEY};
 use meteor_store::RoomEncryption;
 use ruma::{
-    EventId, OwnedEventId, RoomId, TransactionId,
+    EventId, OwnedEventId, RoomId, TransactionId, event_id,
     events::{AnyMessageLikeEventContent, room::message::RoomMessageEventContent},
     owned_room_id, room_id,
     serde::Raw,
@@ -83,15 +87,19 @@ impl Chat {
 
     pub(super) async fn in_room(name: &str, encrypted: bool) -> Self {
         let chat = Self::signed_in(name).await;
-        chat.server_members(vec![
+        chat.enter_room(encrypted).await;
+        chat
+    }
+
+    async fn enter_room(&self, encrypted: bool) {
+        self.server_members(vec![
             member(ALICE, "join", None),
             member(BOB, "join", Some("Bob")),
         ]);
         let synced = vec![member(ALICE, "join", None)];
-        chat.app
+        self.app
             .sync_rooms(json!({ ROOM: new_room(synced, encrypted) }))
             .await;
-        chat
     }
 
     pub(super) fn server_members(&self, members: Vec<Value>) {
@@ -956,6 +964,46 @@ async fn a_message_in_a_thread_belongs_to_its_root() {
 }
 
 #[tokio::test]
+async fn a_message_in_a_thread_falls_back_to_the_latest_of_it_unless_it_replies() {
+    let chat = Chat::in_room("send-thread-reply", false).await;
+    let in_thread = json!({
+        "msgtype": "m.text",
+        "body": "latest",
+        "m.relates_to": { "rel_type": "m.thread", "event_id": "$root" },
+    });
+    let timeline = json!([
+        from_bob("$root", 1, json!({ "msgtype": "m.text", "body": "root" })),
+        from_bob("$latest", 2, in_thread),
+    ]);
+    chat.app
+        .sync_rooms(json!({ ROOM: { "timeline": timeline } }))
+        .await;
+    let root = event_id!("$root");
+    let thread = SendTarget {
+        room_id: room().to_owned(),
+        thread_root: Some(root.to_owned()),
+    };
+    let sent_in_thread = |sent| match sent {
+        Ok(SendOutcome::Sent(event_id)) => event_id,
+        other => panic!("{other:?}"),
+    };
+    let messages = &chat.messages;
+
+    let plain = messages.send_text_and_wait(&thread, text("plain"), None);
+    let plain = sent_in_thread(plain.await);
+    let answer = messages.send_text_and_wait(&thread, text("answer"), Some(root));
+    let answer = sent_in_thread(answer.await);
+
+    let falling_back = chat.event(&plain).content["m.relates_to"].clone();
+    assert_eq!(falling_back["is_falling_back"], true);
+    assert_eq!(falling_back["m.in_reply_to"]["event_id"], "$latest");
+    let replying = chat.event(&answer).content["m.relates_to"].clone();
+    assert_eq!(replying["rel_type"], "m.thread");
+    assert_ne!(replying["is_falling_back"], true);
+    assert_eq!(replying["m.in_reply_to"]["event_id"], "$root");
+}
+
+#[tokio::test]
 async fn a_message_on_its_way_back_counts_as_encrypted_unless_the_room_is_known_to_be_clear() {
     let chat = Chat::in_room("send-just-sent-encryption", false).await;
     let event_id = chat.sent("sent").await;
@@ -1017,6 +1065,46 @@ async fn an_encrypted_message_sync_brought_back_can_still_be_edited() {
     }
     let read = read_as(&bob, &chat.events()[1]).await;
     assert_eq!(read["content"]["m.new_content"]["body"], "original");
+}
+
+#[tokio::test]
+async fn an_edit_keeps_the_type_of_a_message_sync_brought_and_only_messages_are_edited() {
+    let chat = Chat::in_room("send-edit-type", false).await;
+    let mut updates = chat.session.send.subscribe();
+    let of_alice = |event_id, event_type, content| {
+        let mut event = from_bob(event_id, 1, content);
+        event["sender"] = json!(ALICE);
+        event["type"] = json!(event_type);
+        event
+    };
+    let notice = json!({ "msgtype": "m.notice", "body": "notice" });
+    let sticker = json!({ "body": "wave", "url": "mxc://localhost/wave", "info": {} });
+    let timeline = json!([
+        of_alice("$notice", "m.room.message", notice),
+        of_alice("$sticker", "m.sticker", sticker),
+    ]);
+    chat.app
+        .sync_rooms(json!({ ROOM: { "timeline": timeline } }))
+        .await;
+
+    let in_room = target();
+    let refused = chat
+        .messages
+        .edit_message(&in_room, event_id!("$sticker"), text("words"))
+        .await;
+    let edited = chat
+        .messages
+        .edit_message(&in_room, event_id!("$notice"), text("edited"))
+        .await;
+
+    assert_eq!(
+        refused.err().map(|error| error.code),
+        Some(ErrorCode::Invalid)
+    );
+    assert!(edited.is_ok(), "{edited:?}");
+    until_events(&chat, &mut updates, 1).await;
+    let content = chat.events()[0].content.clone();
+    assert_eq!(content["m.new_content"]["msgtype"], "m.notice");
 }
 
 #[tokio::test]
@@ -1100,6 +1188,126 @@ async fn a_poll_goes_out_and_takes_votes_and_its_end() {
     );
 }
 
+/// Events of someone else, for what a forward takes them to.
+fn from_bob(event_id: &str, timestamp: u64, content: Value) -> Value {
+    json!({
+        "type": "m.room.message",
+        "event_id": event_id,
+        "sender": BOB,
+        "origin_server_ts": timestamp,
+        "content": content,
+    })
+}
+
+async fn forwarded_bodies(chat: &Chat, ids: &[&str], count: usize) -> Vec<Value> {
+    let mut updates = chat.session.send.subscribe();
+    let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+    let forwarded = chat
+        .messages
+        .forward_messages(room(), &ids, &[ROOM.to_owned()])
+        .await;
+    assert!(forwarded.is_ok());
+    until_events(chat, &mut updates, count).await;
+    let events = chat.events();
+    events.into_iter().map(|event| event.content).collect()
+}
+
+#[tokio::test]
+async fn forwarded_messages_go_in_the_order_they_were_written() {
+    let chat = Chat::in_room("send-forward-order", false).await;
+    let timeline = json!([
+        from_bob("$old", 1, json!({ "msgtype": "m.text", "body": "old" })),
+        from_bob("$new", 2, json!({ "msgtype": "m.text", "body": "new" })),
+    ]);
+    chat.app
+        .sync_rooms(json!({ ROOM: { "timeline": timeline } }))
+        .await;
+
+    let contents = forwarded_bodies(&chat, &["$new", "$old"], 2).await;
+
+    assert_eq!(contents[0]["body"], "old");
+    assert_eq!(contents[1]["body"], "new");
+}
+
+#[tokio::test]
+async fn forwarded_media_keeps_its_source_and_its_spoiler() {
+    let chat = Chat::in_room("send-forward-media", false).await;
+    let image = json!({
+        "msgtype": "m.image",
+        "body": "cat.png",
+        "url": "mxc://localhost/cat",
+        MSC4193_SPOILER_KEY: true,
+        MSC4193_SPOILER_REASON_KEY: "cats",
+    });
+    let timeline = json!([from_bob("$image", 1, image)]);
+    chat.app
+        .sync_rooms(json!({ ROOM: { "timeline": timeline } }))
+        .await;
+
+    let contents = forwarded_bodies(&chat, &["$image"], 1).await;
+
+    assert_eq!(contents[0]["url"], "mxc://localhost/cat");
+    assert_eq!(contents[0][MSC4193_SPOILER_KEY], true);
+    assert_eq!(contents[0][MSC4193_SPOILER_REASON_KEY], "cats");
+    assert!(!chat.app.server.requests.has("/media/v3/upload"));
+}
+
+#[tokio::test]
+async fn a_verification_request_is_not_forwarded() {
+    let chat = Chat::in_room("send-forward-verification", false).await;
+    let request = json!({
+        "msgtype": "m.key.verification.request",
+        "body": "wants to verify",
+        "to": ALICE,
+        "from_device": "BOBDEVICE",
+        "methods": ["m.sas.v1"],
+    });
+    let timeline = json!([from_bob("$request", 1, request)]);
+    chat.app
+        .sync_rooms(json!({ ROOM: { "timeline": timeline } }))
+        .await;
+
+    let forwarded = chat
+        .messages
+        .forward_messages(room(), &["$request".to_owned()], &[ROOM.to_owned()])
+        .await;
+
+    assert_eq!(
+        forwarded.err().map(|error| error.code),
+        Some(ErrorCode::Invalid)
+    );
+    assert!(chat.events().is_empty());
+}
+
+#[tokio::test]
+async fn a_message_refused_as_forbidden_asks_the_server_whether_the_room_was_left() {
+    let chat = Chat::signed_in("send-forbidden-left").await;
+    let after_the_first_sync = HeldAnswers::default();
+    let after_the_refusal = HeldAnswers::default();
+    let still_joined = json!({ "joined_rooms": [ROOM] });
+    {
+        let mut state = chat.app.server.state();
+        state.listed_rooms = 2;
+        for held in [&after_the_first_sync, &after_the_refusal] {
+            let answer = Route::ok(still_joined.clone()).held_by(held);
+            state.failures.push(("/joined_rooms", answer));
+        }
+    }
+    chat.enter_room(false).await;
+    after_the_first_sync.until_arrived().await;
+    chat.app
+        .server
+        .state()
+        .failures
+        .push(("/send/m.room.message", forbidden()));
+
+    let sent = chat.send("refused").await;
+
+    assert!(matches!(sent, SendOutcome::Failed(_)), "{sent:?}");
+    after_the_first_sync.release();
+    after_the_refusal.until_arrived().await;
+}
+
 #[tokio::test]
 async fn a_sticker_goes_out_with_what_the_pack_says() {
     let chat = Chat::in_room("send-sticker", false).await;
@@ -1125,6 +1333,64 @@ async fn a_sticker_goes_out_with_what_the_pack_says() {
     assert_eq!(event.content["body"], "wave");
     assert_eq!(event.content["url"], "mxc://localhost/wave");
     assert_eq!(event.content["info"]["mimetype"], "image/png");
+}
+
+fn undescribed_sticker() -> ImagePackImageData {
+    ImagePackImageData {
+        shortcode: "wave".to_owned(),
+        url: "mxc://localhost/wave".to_owned(),
+        body: None,
+        width: None,
+        height: None,
+        mime_type: None,
+        size: None,
+        is_sticker: true,
+        is_emoticon: false,
+    }
+}
+
+#[tokio::test]
+async fn a_sticker_of_an_unknown_type_goes_out_at_once_without_one() {
+    let chat = Chat::in_room("send-sticker-unknown", false).await;
+    let mut updates = chat.session.send.subscribe();
+
+    let sent = chat
+        .messages
+        .send_sticker(&target(), &undescribed_sticker(), None)
+        .await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+    until_events(&chat, &mut updates, 1).await;
+    assert_eq!(chat.events()[0].content["info"].get("mimetype"), None);
+    assert!(!chat.app.server.requests.has("/media/"));
+}
+
+#[tokio::test]
+async fn a_sticker_reply_stays_a_plain_reply_outside_threads_and_in_the_thread_inside() {
+    let chat = Chat::in_room("send-sticker-reply", false).await;
+    let mut updates = chat.session.send.subscribe();
+    let root = chat.sent("root").await;
+    let thread = SendTarget {
+        room_id: room().to_owned(),
+        thread_root: Some(root.clone()),
+    };
+    let image = undescribed_sticker();
+
+    let in_room = target();
+    let plain = chat.messages.send_sticker(&in_room, &image, Some(&root));
+    assert!(plain.await.is_ok());
+    let threaded = chat.messages.send_sticker(&thread, &image, Some(&root));
+    assert!(threaded.await.is_ok());
+
+    until_events(&chat, &mut updates, 3).await;
+    let events = chat.events();
+    let reply = &events[1].content["m.relates_to"];
+    assert_eq!(*reply, json!({ "m.in_reply_to": { "event_id": root } }));
+    let in_thread = &events[2].content["m.relates_to"];
+    assert_eq!(in_thread["rel_type"], "m.thread");
+    assert_eq!(in_thread["event_id"], root.as_str());
+    assert_eq!(in_thread["is_falling_back"], false);
+    assert_eq!(in_thread["m.in_reply_to"]["event_id"], root.as_str());
 }
 
 #[tokio::test]

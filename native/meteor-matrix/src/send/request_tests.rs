@@ -1,4 +1,5 @@
 use super::{Lane, QueuedRequest, SendFailure, Target, ready_rows};
+use crate::send::LocalEcho;
 use meteor_store::{SendKind, SendRow, SendStage};
 use ruma::{MilliSecondsSinceUnixEpoch, TransactionId, owned_event_id, owned_room_id, uint};
 use serde_json::json;
@@ -88,6 +89,23 @@ fn large(seq: i64, kind: SendKind, stage: SendStage) -> SendRow {
         payload: request.encoded().unwrap_or_default(),
         ..row(seq, kind, stage)
     }
+}
+
+#[test]
+fn an_echo_tells_whether_it_goes_out_in_line() {
+    let place = |row: SendRow| LocalEcho::of(&row).map(|echo| echo.place_in_line);
+    let readable = |seq, kind| SendRow {
+        payload: QueuedRequest::new("", json!({}))
+            .encoded()
+            .unwrap_or_default(),
+        ..row(seq, kind, SendStage::Queued)
+    };
+    assert_eq!(place(readable(4, SendKind::Message)), Some(Some(4)));
+    assert_eq!(place(readable(5, SendKind::Reaction)), Some(None));
+    assert_eq!(
+        place(large(6, SendKind::Message, SendStage::Queued)),
+        Some(None)
+    );
 }
 
 #[test]

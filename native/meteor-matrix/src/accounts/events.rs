@@ -67,6 +67,8 @@ macro_rules! events {
 
         impl $name {
             pub const NAMES: &[&str] = &[$($wire),*];
+            /// Each variant's name in Rust, with the name of its event.
+            pub const VARIANTS: &[(&str, &str)] = &[$((stringify!($variant), $wire)),*];
 
             pub fn name(&self) -> &'static str {
                 match self {
@@ -110,13 +112,6 @@ events! {
         RecentEmoji(Vec<String>) = "recent_emoji",
         VerificationStatus(VerificationStatusResponse) = "verification_status",
         TimelineChanged(TimelineChanged) = "timeline_changed",
-        /// A live timeline had to be rebuilt from scratch, so whatever Dart
-        /// learned from paginating the previous one no longer holds.
-        TimelineReset(TimelineKey) = "timeline_reset",
-        /// Another instance took over the timeline, e.g. one rebuilt after a
-        /// reconnect: what Dart requested of the previous one no longer
-        /// applies.
-        TimelineReplaced(TimelineKey) = "timeline_replaced",
         TimelineHistoryGap(TimelineHistoryGap) = "timeline_history_gap",
         /// Who is typing in a room whose live timeline is open; an empty list
         /// clears the indicator.
@@ -195,12 +190,6 @@ pub struct TimelineChanged {
     pub revision: u64,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TimelineKey {
-    pub timeline_key: String,
-}
-
 /// Loading back the history a rebuilt timeline carries failed (`filled` is
 /// false), leaving a gap below it, or it is loaded now.
 #[derive(Serialize)]
@@ -256,7 +245,7 @@ pub struct MediaFileProgress {
 mod tests {
     use super::{
         AccountEvent, AccountSwitching, AppEvent, LoginCompleted, MediaFileProgress,
-        TimelineChanged, TimelineHistoryGap, TimelineKey,
+        TimelineChanged, TimelineHistoryGap,
     };
     use meteor_dto::{AccountId, ErrorCode, HubError, LoginResponse};
     use serde_json::{Value, json};
@@ -273,7 +262,7 @@ mod tests {
         for name in names {
             assert!(PROTOCOL.contains(&format!("`{name}`")), "{name}");
         }
-        assert_eq!(AccountEvent::NAMES.len(), 26);
+        assert_eq!(AccountEvent::NAMES.len(), 24);
         assert_eq!(AppEvent::NAMES.len(), 8);
     }
 
@@ -287,14 +276,6 @@ mod tests {
         assert_eq!(
             payload(changed.to_json()),
             Some(json!({"timelineKey": "!r:x", "revision": 12}))
-        );
-
-        let reset = AccountEvent::TimelineReset(TimelineKey {
-            timeline_key: "!r:x".to_owned(),
-        });
-        assert_eq!(
-            payload(reset.to_json()),
-            Some(json!({"timelineKey": "!r:x"}))
         );
 
         let gap = AccountEvent::TimelineHistoryGap(TimelineHistoryGap {

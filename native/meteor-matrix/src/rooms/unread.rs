@@ -7,11 +7,20 @@
 //! count from. If it was imported, the counts of the SDK stand for everything
 //! up to the newest imported event, and only what came after is counted on
 //! top of them, until the marker moves or history connects to it.
+//!
+//! The push rules can only judge an event once the user's own member event is
+//! known, from the required state or `/members`. Some servers leave it out of
+//! sync. What arrived before then stays a message that never notifies, however
+//! much is known later: see `notifies_after` of the stored room.
+//!
+//! A redaction changes nothing of what the user was notified of until it is
+//! read: the rules can't judge what it leaves, so a redacted event goes by
+//! what they said before. It only stops being an unread message.
 
 use super::{
     account::AccountView,
     event_log::{Walked, effective_raw, effective_type, redaction_target, walk_newest_first},
-    push::RoomPush,
+    push::{RoomPush, Verdict},
     rules::RoomRules,
 };
 use meteor_store::{ReadTx, RoomRow as StoredRoom, StoreError, StoredEvent, UnreadBaseline};
@@ -123,8 +132,11 @@ struct UnreadPass<'a> {
     confirmed: &'a BTreeSet<OwnedEventId>,
     echo: Option<&'a EventId>,
     floor: Option<&'a EventId>,
+    notifies_after: Option<&'a EventId>,
     /// Where a baseline takes over: this event and all before are counted.
     counted_up_to: Option<&'a EventId>,
+    /// The walk went past `notifies_after`.
+    silent: bool,
     redacted: BTreeSet<OwnedEventId>,
     push: &'a RoomPush<'a>,
     account: &'a AccountView,
@@ -151,15 +163,14 @@ impl UnreadPass<'_> {
         if self.counted_up_to == Some(event.event_id.as_ref()) {
             return ControlFlow::Break(None);
         }
+        self.silent |= self.notifies_after == Some(event.event_id.as_ref());
         if let Some(target) = redaction_target(event) {
             self.redacted.insert(target);
         }
-        let hidden = event.thread_root.is_some()
-            || self.redacted.contains(&event.event_id)
-            || event.redacted
-            || self.account.ignored.contains(&event.sender);
-        if !hidden {
-            self.walk.count(event, self.push);
+        let taken_back = self.redacted.contains(&event.event_id) || event.redacted;
+        if event.thread_root.is_none() && !self.account.ignored.contains(&event.sender) {
+            self.walk
+                .count(event, taken_back, (!self.silent).then_some(self.push));
         }
         if self.floor == Some(event.event_id.as_ref()) {
             return ControlFlow::Break(None);
@@ -200,6 +211,8 @@ fn walk_down_to(
         confirmed: &confirmed,
         echo: room.local_read_echo.as_deref(),
         floor: room.unread_floor.as_deref(),
+        notifies_after: room.notifies_after.as_deref(),
+        silent: false,
         counted_up_to,
         redacted: BTreeSet::new(),
         push,
@@ -234,15 +247,21 @@ fn counted_before(
 }
 
 impl UnreadWalk {
-    fn count(&mut self, event: &StoredEvent, push: &RoomPush<'_>) {
-        let verdict = push.verdict(effective_raw(event));
+    /// Without `push` the event only counts as a message. A message taken
+    /// back is none, and nothing to lead the user to, but what the user was
+    /// notified of stays counted until read.
+    fn count(&mut self, event: &StoredEvent, taken_back: bool, push: Option<&RoomPush<'_>>) {
         let is_edit = event.rel_type == Some(RelationType::Replacement);
-        if !is_edit && is_message_like_unread(&effective_type(event)) {
+        if !is_edit && !taken_back && is_message_like_unread(&effective_type(event)) {
             self.messages += 1;
         }
+        let Some(push) = push else {
+            return;
+        };
+        let verdict = Verdict::kept_of(event).unwrap_or_else(|| push.verdict(effective_raw(event)));
         self.notifications += u64::from(verdict.notifies);
         self.highlights += u64::from(verdict.highlights);
-        if verdict.highlights {
+        if verdict.highlights && !taken_back {
             self.mentions.push(event.clone());
         }
     }
@@ -294,6 +313,8 @@ pub(crate) fn advance(
         confirmed: &confirmed,
         echo: None,
         floor: None,
+        notifies_after: room.notifies_after.as_deref(),
+        silent: false,
         counted_up_to: None,
         redacted: BTreeSet::new(),
         push,

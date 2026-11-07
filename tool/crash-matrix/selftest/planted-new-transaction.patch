@@ -1,0 +1,26 @@
+diff --git a/native/meteor-matrix/src/send/pipeline.rs b/native/meteor-matrix/src/send/pipeline.rs
+index f25e9ab2..e2959b14 100644
+--- a/native/meteor-matrix/src/send/pipeline.rs
++++ b/native/meteor-matrix/src/send/pipeline.rs
+@@ -396,9 +396,20 @@ impl RoomMessages {
+         content: Raw<AnyMessageLikeEventContent>,
+     ) -> Result<send_message_event::v3::Response, Stopped> {
+         let (event_type, content) = self.prepared(room_id, event_type, content).await?;
++        static TRIED: std::sync::Mutex<Vec<ruma::OwnedTransactionId>> =
++            std::sync::Mutex::new(Vec::new());
++        let was_tried = TRIED.lock().is_ok_and(|mut tried| {
++            let was_tried = tried.iter().any(|tried| tried == txn_id);
++            tried.push(txn_id.to_owned());
++            was_tried
++        });
++        let txn_id = match was_tried && event_type == MessageLikeEventType::RoomEncrypted {
++            true => TransactionId::new(),
++            false => txn_id.to_owned(),
++        };
+         let request = send_message_event::v3::Request::new_raw(
+             room_id.to_owned(),
+-            txn_id.to_owned(),
++            txn_id,
+             event_type,
+             content,
+         );

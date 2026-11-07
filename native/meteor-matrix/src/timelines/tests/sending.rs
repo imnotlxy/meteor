@@ -48,8 +48,8 @@ fn came_back(transaction_id: &TransactionId) -> Value {
 }
 
 /// A row the queue has yet to send, kept away from any server.
-fn queued_hello() -> SendUpdate {
-    SendUpdate::Echo(LocalEcho {
+fn local_echo_of_hello() -> LocalEcho {
+    LocalEcho {
         room_id: room().to_owned(),
         transaction_id: "queued".into(),
         kind: SendKind::Message,
@@ -58,7 +58,12 @@ fn queued_hello() -> SendUpdate {
         timestamp: MilliSecondsSinceUnixEpoch(UInt::MIN),
         state: LocalSendState::Queued,
         target: None,
-    })
+        place_in_line: Some(2),
+    }
+}
+
+fn queued_hello() -> SendUpdate {
+    SendUpdate::Echo(local_echo_of_hello())
 }
 
 #[tokio::test]
@@ -107,6 +112,7 @@ async fn a_message_to_a_thread_shows_in_the_thread_alone() {
         room_id: room().to_owned(),
         thread_root: Some(owned_event_id!("$root")),
     };
+    let _still_going_out = chat.app.server.requests.hold("/send/m.room.message");
 
     let transaction_id = send_hello(&chat, &in_thread).await;
 
@@ -145,6 +151,156 @@ async fn a_paused_queue_shows_its_messages_as_waiting_until_it_goes_on() {
     );
 
     timelines.take_send_update(pause(false)).await;
+    assert_eq!(
+        hello_state(&chat.shown(&target_view)),
+        Some(&json!("sending"))
+    );
+}
+
+#[tokio::test]
+async fn a_message_behind_a_failed_one_shows_as_waiting_until_that_one_is_dealt_with() {
+    let chat = Chat::start("timeline-send-behind-failed", false).await;
+    let target_view = chat.open().await;
+    chat.all_taken().await;
+    let timelines = &chat.session.timelines;
+    timelines.take_send_update(queued_hello()).await;
+    let failed = |kind, state| {
+        SendUpdate::Echo(LocalEcho {
+            transaction_id: "refused".into(),
+            kind,
+            state,
+            content: json!({ "msgtype": "m.text", "body": "refused" }),
+            place_in_line: Some(1),
+            ..local_echo_of_hello()
+        })
+    };
+
+    timelines
+        .take_send_update(failed(SendKind::Message, LocalSendState::Failed))
+        .await;
+    assert_eq!(
+        hello_state(&chat.shown(&target_view)),
+        Some(&json!("waiting"))
+    );
+
+    timelines
+        .take_send_update(failed(SendKind::Message, LocalSendState::Queued))
+        .await;
+    assert_eq!(
+        hello_state(&chat.shown(&target_view)),
+        Some(&json!("sending"))
+    );
+
+    timelines
+        .take_send_update(failed(SendKind::Message, LocalSendState::Failed))
+        .await;
+    timelines
+        .take_send_update(SendUpdate::Gone {
+            room_id: room().to_owned(),
+            transaction_id: "refused".into(),
+        })
+        .await;
+    assert_eq!(
+        hello_state(&chat.shown(&target_view)),
+        Some(&json!("sending"))
+    );
+}
+
+#[tokio::test]
+async fn a_failed_reaction_holds_no_message_back() {
+    let chat = Chat::start("timeline-send-failed-reaction", false).await;
+    let target_view = chat.open().await;
+    chat.all_taken().await;
+    let timelines = &chat.session.timelines;
+    timelines.take_send_update(queued_hello()).await;
+
+    timelines
+        .take_send_update(SendUpdate::Echo(LocalEcho {
+            transaction_id: "reaction".into(),
+            kind: SendKind::Reaction,
+            state: LocalSendState::Failed,
+            place_in_line: None,
+            ..local_echo_of_hello()
+        }))
+        .await;
+
+    assert_eq!(
+        hello_state(&chat.shown(&target_view)),
+        Some(&json!("sending"))
+    );
+}
+
+#[tokio::test]
+async fn a_failed_large_file_holds_no_text_back() {
+    let chat = Chat::start("timeline-send-failed-large-file", false).await;
+    let target_view = chat.open().await;
+    chat.all_taken().await;
+    let timelines = &chat.session.timelines;
+    timelines
+        .take_send_update(SendUpdate::Echo(LocalEcho {
+            transaction_id: "large".into(),
+            state: LocalSendState::Failed,
+            content: json!({ "msgtype": "m.file", "body": "large.bin" }),
+            place_in_line: None,
+            ..local_echo_of_hello()
+        }))
+        .await;
+
+    timelines.take_send_update(queued_hello()).await;
+
+    assert_eq!(
+        hello_state(&chat.shown(&target_view)),
+        Some(&json!("sending"))
+    );
+}
+
+#[tokio::test]
+async fn a_large_file_goes_on_uploading_behind_a_failed_text() {
+    let chat = Chat::start("timeline-send-large-behind-failed", false).await;
+    let target_view = chat.open().await;
+    chat.all_taken().await;
+    let timelines = &chat.session.timelines;
+    timelines
+        .take_send_update(SendUpdate::Echo(LocalEcho {
+            place_in_line: None,
+            ..local_echo_of_hello()
+        }))
+        .await;
+
+    timelines
+        .take_send_update(SendUpdate::Echo(LocalEcho {
+            transaction_id: "refused".into(),
+            state: LocalSendState::Failed,
+            content: json!({ "msgtype": "m.text", "body": "refused" }),
+            place_in_line: Some(1),
+            ..local_echo_of_hello()
+        }))
+        .await;
+
+    assert_eq!(
+        hello_state(&chat.shown(&target_view)),
+        Some(&json!("sending"))
+    );
+}
+
+#[tokio::test]
+async fn a_failure_holds_back_only_what_stands_behind_it() {
+    let chat = Chat::start("timeline-send-failure-behind", false).await;
+    let target_view = chat.open().await;
+    chat.all_taken().await;
+    let timelines = &chat.session.timelines;
+    timelines.take_send_update(queued_hello()).await;
+
+    timelines
+        .take_send_update(SendUpdate::Echo(LocalEcho {
+            transaction_id: "refused".into(),
+            state: LocalSendState::Failed,
+            content: json!({ "msgtype": "m.text", "body": "refused" }),
+            place_in_line: Some(3),
+            ..local_echo_of_hello()
+        }))
+        .await;
+
     assert_eq!(
         hello_state(&chat.shown(&target_view)),
         Some(&json!("sending"))

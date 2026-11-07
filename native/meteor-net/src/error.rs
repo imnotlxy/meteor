@@ -408,6 +408,13 @@ pub enum SessionValidity {
 }
 
 impl NetError {
+    /// The server turned the request away for want of a session: no refresh
+    /// helped, or it was never told of one.
+    pub fn is_signed_out(&self) -> bool {
+        self.session_validity() == SessionValidity::Invalid
+            || matches!(self.api_kind(), Some(ErrorKind::MissingToken))
+    }
+
     /// A soft logout leaves the device intact and can be fixed by refreshing
     /// the token, so only a hard `M_UNKNOWN_TOKEN` proves the session revoked,
     /// or the refresh token itself being turned down.

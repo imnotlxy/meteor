@@ -74,7 +74,7 @@ def barrier_and_room(path: list[str]) -> tuple[str, str] | None:
     return path[1], path[3].removeprefix(BARRIER_ROOM)
 
 
-UNREAD_GAPS = {"unreadMessages": "messages", "unreadMentions": "mentions"}
+UNREAD_GAPS = {"unreadMessages": "messages"}
 
 
 @dataclass

@@ -81,12 +81,13 @@ impl Timelines {
             .iter()
             .filter_map(|raw| event_log::stored_event(room_id, raw))
             .collect();
+        let own_user = self.inner.own_user_id.clone();
         self.inner
             .store
             .write_replayable(move |tx| {
                 let mut redacted = Vec::new();
                 for event in &stored {
-                    if event_log::store_unplaced(tx, event)? {
+                    if event_log::store_unplaced(tx, event, &own_user)? {
                         redacted.push(event.event_id.clone());
                     }
                 }

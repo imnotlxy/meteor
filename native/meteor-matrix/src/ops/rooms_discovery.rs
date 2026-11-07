@@ -11,8 +11,8 @@ use crate::accounts::Account;
 use crate::runtime::Session;
 use futures_util::future::join_all;
 use meteor_dto::{
-    DirectChatUserData, DiscoverRoomData, HubError, JoinSpaceRoomOutcomeData, KnockOutcomeData,
-    OwnMembershipData, RoomPermalinkData, SpaceJoinActionData, SpaceJoinRuleData,
+    DirectChatUserData, DiscoverRoomData, ErrorCode, HubError, JoinSpaceRoomOutcomeData,
+    KnockOutcomeData, OwnMembershipData, RoomPermalinkData, SpaceJoinActionData, SpaceJoinRuleData,
     SpaceRoomMembershipData,
 };
 use meteor_net::NetError;
@@ -37,12 +37,32 @@ use ruma::{
     room::{JoinRuleKind, JoinRuleSummary, RoomSummary, RoomType},
     serde::Raw,
 };
+use std::future::Future;
 use std::sync::Arc;
+use std::time::Duration;
+
+/// Someone is looking at the page while these answers are on their way.
+const INTERACTIVE_DEADLINE: Duration = Duration::from_secs(8);
 
 const DIRECTORY_PAGE_SIZE: u32 = 20;
 const USER_SEARCH_LIMIT: u32 = 20;
 const SEARCH_ALIAS_PAGE_SIZE: u32 = 20;
 const SEARCH_ID_PAGE_SIZE: u32 = 100;
+
+async fn within_deadline<T>(
+    deadline: Duration,
+    context: &str,
+    work: impl Future<Output = Result<T, HubError>>,
+) -> Result<T, HubError> {
+    tokio::time::timeout(deadline, work)
+        .await
+        .unwrap_or_else(|_| {
+            Err(HubError::new(
+                ErrorCode::Timeout,
+                format!("{context}: no answer within {deadline:?}"),
+            ))
+        })
+}
 
 /// Searches the room directory. With `spaces_only`, entries are limited to
 /// spaces. An entered room address is looked up separately by
@@ -53,17 +73,35 @@ pub async fn discover_rooms(
     query: &str,
     spaces_only: bool,
 ) -> Result<Vec<DiscoverRoomData>, HubError> {
+    discover_rooms_within(
+        account,
+        homeserver,
+        query,
+        spaces_only,
+        INTERACTIVE_DEADLINE,
+    )
+    .await
+}
+
+async fn discover_rooms_within(
+    account: &Arc<Account>,
+    homeserver: &str,
+    query: &str,
+    spaces_only: bool,
+    deadline: Duration,
+) -> Result<Vec<DiscoverRoomData>, HubError> {
     let session = session_of(account)?;
     let mut request = PublicRoomsRequest::new();
     let directory_server = parse_directory_server(homeserver);
     request.server = directory_server.clone();
     request.limit = Some(UInt::from(DIRECTORY_PAGE_SIZE));
     request.filter = directory_filter(query, spaces_only);
-    let response = session
-        .net
-        .send(request)
-        .await
-        .map_err(|error| error.to_hub("Failed to search the room directory"))?;
+    let context = "Failed to search the room directory";
+    let searching = async {
+        let response = session.net.send(request).await;
+        response.map_err(|error| error.to_hub(context))
+    };
+    let response = within_deadline(deadline, context, searching).await?;
 
     // Not every server honours `room_types`, so the filter is applied here too.
     let mut rooms: Vec<_> = response
@@ -85,6 +123,15 @@ pub async fn lookup_room_address(
     query: &str,
     via: &[String],
 ) -> Result<Option<DiscoverRoomData>, HubError> {
+    lookup_room_address_within(account, query, via, INTERACTIVE_DEADLINE).await
+}
+
+async fn lookup_room_address_within(
+    account: &Arc<Account>,
+    query: &str,
+    via: &[String],
+    deadline: Duration,
+) -> Result<Option<DiscoverRoomData>, HubError> {
     let Ok(address) = RoomOrAliasId::parse(query.trim()) else {
         return Ok(None);
     };
@@ -100,7 +147,11 @@ pub async fn lookup_room_address(
         Err(_) => None,
     };
     let address = known.map_or(address, OwnedRoomOrAliasId::from);
-    let preview = preview_of(&session, &address, via).await;
+    let previewing = preview_of(&session, &address, via);
+    let preview = tokio::time::timeout(deadline, previewing)
+        .await
+        .ok()
+        .flatten();
     // Joining needs only the address, so it stays offered even when the room
     // cannot be previewed (offline, private, or another server's failure).
     let mut room = [preview.unwrap_or_else(|| bare_address_room(&address, via))];
@@ -526,6 +577,14 @@ pub async fn search_direct_chat_users(
     account: &Arc<Account>,
     query: &str,
 ) -> Result<Vec<DirectChatUserData>, HubError> {
+    search_direct_chat_users_within(account, query, INTERACTIVE_DEADLINE).await
+}
+
+async fn search_direct_chat_users_within(
+    account: &Arc<Account>,
+    query: &str,
+    deadline: Duration,
+) -> Result<Vec<DirectChatUserData>, HubError> {
     let query = query.trim();
     if query.is_empty() {
         return Ok(Vec::new());
@@ -533,11 +592,12 @@ pub async fn search_direct_chat_users(
     let session = session_of(account)?;
     let mut request = UserSearchRequest::new(query.to_owned());
     request.limit = UInt::from(USER_SEARCH_LIMIT);
-    let response = session
-        .net
-        .send(request)
-        .await
-        .map_err(|error| error.to_hub("Failed to search the user directory"))?;
+    let context = "Failed to search the user directory";
+    let searching = async {
+        let response = session.net.send(request).await;
+        response.map_err(|error| error.to_hub(context))
+    };
+    let response = within_deadline(deadline, context, searching).await?;
     Ok(response
         .results
         .into_iter()
@@ -559,18 +619,31 @@ pub async fn lookup_direct_chat_user(
     account: &Arc<Account>,
     query: &str,
 ) -> Result<Option<DirectChatUserData>, HubError> {
+    lookup_direct_chat_user_within(account, query, INTERACTIVE_DEADLINE).await
+}
+
+async fn lookup_direct_chat_user_within(
+    account: &Arc<Account>,
+    query: &str,
+    deadline: Duration,
+) -> Result<Option<DirectChatUserData>, HubError> {
     let Ok(user_id) = UserId::parse(query.trim()) else {
         return Ok(None);
     };
     let session = session_of(account)?;
-    Ok(Some(direct_chat_user(&session, user_id).await))
+    Ok(Some(direct_chat_user(&session, user_id, deadline).await))
 }
 
 /// Profiles can be hidden (403/404) or unreachable, which must not stop
 /// anyone from starting a chat with a known user ID.
-async fn direct_chat_user(session: &Session, user_id: OwnedUserId) -> DirectChatUserData {
+async fn direct_chat_user(
+    session: &Session,
+    user_id: OwnedUserId,
+    deadline: Duration,
+) -> DirectChatUserData {
     let request = ProfileRequest::new(user_id.clone());
-    let profile = session.net.send(request).await.ok();
+    let answer = tokio::time::timeout(deadline, session.net.send(request)).await;
+    let profile = answer.ok().and_then(Result::ok);
     let mxid = user_id.to_string();
     let display_name = profile
         .as_ref()

@@ -3,7 +3,7 @@
 use super::{RoomsModel, account::AccountView, row::active_members, state};
 use futures_util::FutureExt;
 use meteor_dto::RoomNotificationModeData;
-use meteor_store::{ReadTx, RoomRow as StoredRoom, StoreError};
+use meteor_store::{ReadTx, RoomRow as StoredRoom, StoreError, StoredEvent};
 use ruma::{
     OwnedRoomId, RoomId, UInt,
     events::{AnySyncTimelineEvent, GlobalAccountDataEventType},
@@ -63,6 +63,24 @@ pub(crate) struct RoomPush<'a> {
     context: PushConditionRoomCtx,
 }
 
+impl Verdict {
+    fn of(actions: &[Action]) -> Self {
+        Self {
+            notifies: actions.iter().any(Action::should_notify),
+            highlights: actions.iter().any(Action::is_highlight),
+            sounds: actions.iter().any(|action| action.sound().is_some()),
+        }
+    }
+
+    /// What the rules said of an event before a redaction took its words,
+    /// which is all that can be said of it from then on.
+    pub(crate) fn kept_of(event: &StoredEvent) -> Option<Self> {
+        let actions = event.push_actions.as_deref()?;
+        let actions: Vec<Action> = serde_json::from_slice(actions).ok()?;
+        Some(Self::of(&actions))
+    }
+}
+
 impl<'a> RoomPush<'a> {
     pub(crate) fn of(
         tx: &ReadTx<'_>,
@@ -71,8 +89,8 @@ impl<'a> RoomPush<'a> {
     ) -> Result<Self, StoreError> {
         let room_id = room.room_id.as_ref();
         let own_user = &account.user_id;
-        // Servers that leave out the user's own member event must not cost
-        // the room its mentions, which the localpart still matches.
+        // Counts leave out what came with the user's own member event unknown;
+        // the rest of what is judged here matches the localpart then.
         let display_name = tx
             .member(room_id, own_user)?
             .and_then(|member| member.display_name)
@@ -91,19 +109,16 @@ impl<'a> RoomPush<'a> {
     }
 
     pub(crate) fn verdict(&self, event: &Raw<AnySyncTimelineEvent>) -> Verdict {
+        Verdict::of(&self.actions(event))
+    }
+
+    pub(crate) fn actions(&self, event: &Raw<AnySyncTimelineEvent>) -> Vec<Action> {
         // Without a thread subscription lookup nothing in the evaluation waits.
-        let Some(actions) = self
-            .ruleset
+        self.ruleset
             .get_actions(event, &self.context)
             .now_or_never()
-        else {
-            return Verdict::default();
-        };
-        Verdict {
-            notifies: actions.iter().any(Action::should_notify),
-            highlights: actions.iter().any(Action::is_highlight),
-            sounds: actions.iter().any(|action| action.sound().is_some()),
-        }
+            .map(<[Action]>::to_vec)
+            .unwrap_or_default()
     }
 }
 

@@ -40,6 +40,8 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 
 [dev-dependencies]
 meteor-net = { path = "../meteor-net", features = ["testing"] }
+proc-macro2 = "1.0"
+syn = { version = "2.0.119", features = ["full", "visit"] }
 tokio = { version = "1.53.1", features = ["test-util"] }
 
 # Uncomment below to target the web.

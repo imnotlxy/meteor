@@ -58,6 +58,13 @@ pub struct RoomRow {
     /// The oldest event that can count as unread when no read event says
     /// where to stop: history coming in behind it was never counted.
     pub unread_floor: Option<OwnedEventId>,
+    /// This event and all before it arrived with [`Self::own_member_known`]
+    /// unset, so that they never notify.
+    pub notifies_after: Option<OwnedEventId>,
+    /// The required state or `/members` named the user since joining. The
+    /// timeline doesn't count: only these two let the push rules judge what
+    /// arrives, as they do for the Matrix SDK this replaces.
+    pub own_member_known: bool,
     /// When an invite was first seen, for servers that leave the timestamp
     /// out of the stripped state.
     pub invite_seen_at: Option<MilliSecondsSinceUnixEpoch>,
@@ -89,7 +96,8 @@ pub struct HeroRow {
 const ROOM_COLUMNS: &str = "room_id, membership, name, avatar, encryption, is_direct, is_space,
     bump_stamp, members_complete, joined_count, invited_count, notification_count,
     highlight_count, unread_messages, marked_unread, read_up_to, local_read_echo, invite_seen_at,
-    sync_generation, successor, predecessor, preview, preview_status, unread_floor";
+    sync_generation, successor, predecessor, preview, preview_status, unread_floor, notifies_after,
+    own_member_known";
 
 pub(crate) const ROOMS_NEEDING_BACKFILL_SQL: &str =
     "SELECT room_id FROM rooms WHERE preview_status = 2";
@@ -122,6 +130,8 @@ fn room_row(row: &Row<'_>) -> rusqlite::Result<RoomRow> {
         preview: row.get(21)?,
         preview_status: row.get(22)?,
         unread_floor: row.get::<_, Option<Parsed<_>>>(23)?.map(|id| id.0),
+        notifies_after: row.get::<_, Option<Parsed<_>>>(24)?.map(|id| id.0),
+        own_member_known: row.get(25)?,
     })
 }
 
@@ -189,7 +199,7 @@ impl ReplayableTx<'_> {
             .prepare_cached(&format!(
                 "INSERT OR REPLACE INTO rooms({ROOM_COLUMNS})
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                         ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
+                         ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)"
             ))?
             .execute(params![
                 room.room_id.as_str(),
@@ -216,6 +226,8 @@ impl ReplayableTx<'_> {
                 room.preview,
                 room.preview_status,
                 room.unread_floor.as_ref().map(|event| event.as_str()),
+                room.notifies_after.as_ref().map(|event| event.as_str()),
+                room.own_member_known,
             ])?;
         Ok(())
     }

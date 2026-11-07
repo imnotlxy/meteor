@@ -394,6 +394,37 @@ async fn a_rate_limited_download_fails_with_a_way_to_try_again() {
 }
 
 #[tokio::test]
+async fn a_missing_token_fails_as_signed_out_without_a_refresh() {
+    let rig = Rig::start("save-missing-token").await;
+    rig.server.serve("file", Content::bytes(body()));
+    rig.server.fail_next(
+        "/download/",
+        "401 Unauthorized",
+        json!({ "errcode": "M_MISSING_TOKEN", "error": "no token" }),
+    );
+
+    let id = save(&rig, plain("file"), "saved.bin");
+    let ended = until_ended(&rig, &id).await;
+
+    assert_eq!(ended.failure, Some(TransferFailure::SignedOut), "{ended:?}");
+    assert_eq!(rig.server.count("/refresh"), 0);
+}
+
+#[tokio::test]
+async fn a_rejected_refresh_fails_the_download_as_signed_out() {
+    let rig = Rig::start("save-refresh-rejected").await;
+    rig.server.serve("file", Content::bytes(body()));
+    let unknown_token = json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "gone" });
+    rig.server
+        .fail_next("/download/", "401 Unauthorized", unknown_token);
+
+    let id = save(&rig, plain("file"), "saved.bin");
+    let ended = until_ended(&rig, &id).await;
+
+    assert_eq!(ended.failure, Some(TransferFailure::SignedOut), "{ended:?}");
+}
+
+#[tokio::test]
 async fn a_download_left_behind_by_the_last_run_is_cleared() {
     let rig = Rig::start("save-leftovers").await;
     let folder = rig.path("media/transfers");

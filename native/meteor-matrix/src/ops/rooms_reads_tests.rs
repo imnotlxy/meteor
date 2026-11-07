@@ -2,7 +2,7 @@ use super::*;
 use crate::crypto::test_server::ALICE;
 use crate::runtime::testing::{App, member, new_room};
 use meteor_dto::ErrorCode;
-use meteor_net::testing::Route;
+use meteor_net::testing::{HeldAnswers, Route};
 use meteor_store::PendingReadRow;
 use serde_json::{Value, json};
 use std::sync::{
@@ -164,7 +164,14 @@ async fn reading_counts_at_once_and_a_refused_receipt_gives_the_messages_back() 
     )
     .await;
     assert_eq!(unread_of(&account), Some(1));
-    refuse_receipt(&app);
+    // For good: the sync of the setup may ask for a retry, which would get
+    // through a single refusal.
+    let refusal = Route::with_status(
+        "500 Internal Server Error",
+        json!({ "errcode": "M_UNKNOWN", "error": "nope" }),
+    );
+    let outage = ("/receipt/".to_owned(), refusal);
+    app.server.state().outages.push(outage);
     let held = app.server.requests.hold("/receipt/");
 
     let reading = {
@@ -180,6 +187,9 @@ async fn reading_counts_at_once_and_a_refused_receipt_gives_the_messages_back() 
     };
 
     assert_eq!(read.map_err(|error| error.code), Err(ErrorCode::Server));
+    // Such a retry sets the echo while it runs.
+    let turn = session_of_test(&account).reads.turns.of(&room_id());
+    let _no_retry_under_way = turn.lock().await;
     assert_eq!(echo_of(&account).await, None);
     assert_eq!(unread_of(&account), Some(1));
 }
@@ -331,6 +341,44 @@ async fn a_mark_set_after_a_failed_read_stays() {
 
     assert_eq!(set_room_marked_unread(&account, ROOM, true).await, Ok(()));
     session_of_test(&account).reads.retry_failed(true);
+    until_nothing_waits(&account).await;
+
+    let stored = session_of_test(&account).rooms.stored_mark(room_id()).await;
+    assert!(stored.is_ok_and(|mark| mark.marked));
+}
+
+#[tokio::test]
+async fn a_mark_set_while_a_failed_read_goes_out_again_stays() {
+    let (app, account) = room_with(
+        "a_mark_set_while_a_failed_read_goes_out_again_stays",
+        vec![message("$first", BOB, None)],
+    )
+    .await;
+    assert_eq!(set_room_marked_unread(&account, ROOM, true).await, Ok(()));
+    let retry = HeldAnswers::default();
+    let held = retry.clone();
+    let mut refused = false;
+    app.server.state().rooms_api = Some(Box::new(move |line, _| {
+        if !line.contains("/receipt/") {
+            return None;
+        }
+        let first = !std::mem::replace(&mut refused, true);
+        let body = json!({ "errcode": "M_UNKNOWN", "error": "nope" });
+        Some(match first {
+            true => Route::with_status("500 Internal Server Error", body),
+            false => Route::ok(json!({})).held_by(&held),
+        })
+    }));
+    assert!(mark_room_as_read(&account, ROOM).await.is_err());
+
+    session_of_test(&account).reads.retry_failed(true);
+    retry.until_arrived().await;
+    let marking = set_room_marked_unread(&account, ROOM, true);
+    tokio::pin!(marking);
+    let early = tokio::time::timeout(Duration::from_millis(100), &mut marking);
+    assert!(early.await.is_err(), "the mark did not wait for the read");
+    retry.release();
+    assert_eq!(marking.await, Ok(()));
     until_nothing_waits(&account).await;
 
     let stored = session_of_test(&account).rooms.stored_mark(room_id()).await;

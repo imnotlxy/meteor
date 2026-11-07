@@ -6,7 +6,7 @@ use super::super::MatrixRuntime;
 use super::super::testing::{App, Heard, SessionEnder, member, new_room};
 use crate::accounts::{Account, PasswordLogin, SyncPolicy};
 use crate::crypto::test_server::{ALICE, BOB, TestServer, lease_as_another_process};
-use crate::ops::set_own_presence;
+use crate::ops::{TEST_HEARTBEAT, set_own_presence};
 use meteor_dto::{AccountId, AccountSummaryData, AccountUnreadData, ErrorCode};
 use meteor_net::testing::Route;
 use serde_json::{Value, json};
@@ -394,8 +394,13 @@ async fn report_presence(account: &Account) {
     assert!(reported.is_err_and(|error| error.code != ErrorCode::SessionEnded));
 }
 
+fn beat_often() {
+    assert!(TEST_HEARTBEAT.set(Duration::from_millis(50)).is_ok());
+}
+
 #[tokio::test]
 async fn on_a_phone_only_the_account_in_front_repeats_its_presence() {
+    beat_often();
     let two = two_accounts("beats-on-a-phone", SyncPolicy::ForegroundOnly).await;
     report_presence(&two.bob).await;
 
@@ -412,6 +417,7 @@ async fn on_a_phone_only_the_account_in_front_repeats_its_presence() {
 
 #[tokio::test]
 async fn on_a_desktop_the_account_behind_repeats_its_presence_too() {
+    beat_often();
     let two = two_accounts("beats-on-a-desktop", SyncPolicy::AllOnline).await;
     report_presence(&two.alice).await;
     report_presence(&two.bob).await;

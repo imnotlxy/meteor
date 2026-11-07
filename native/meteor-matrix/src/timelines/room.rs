@@ -31,7 +31,7 @@ use meteor_store::{ReadTx, ReceiptRow, StoreError, StoredEvent, ThreadCountRow};
 use meteor_timeline::{
     aggregator::{Aggregator, RoomContext},
     event::{Encryption, StoredEvent as TimelineEvent},
-    item::{DirtySet, ItemContent, ItemId, ItemModel},
+    item::{DirtySet, ItemContent, ItemId, ItemModel, LocalSendState},
     project::{
         ItemDetails, Profile, Profiles, ProjectionContext, RoomMessagePermissions, project,
         thread_event_preview,
@@ -154,6 +154,12 @@ pub(crate) struct RoomChange {
     pub(crate) members: BTreeSet<OwnedUserId>,
 }
 
+/// A row of the send queue, as far as showing it goes.
+struct LocalRow {
+    thread_root: Option<OwnedEventId>,
+    place_in_line: Option<i64>,
+}
+
 /// See the module's introduction.
 pub(super) struct RoomCore {
     room_id: OwnedRoomId,
@@ -161,8 +167,11 @@ pub(super) struct RoomCore {
     aggregator: Aggregator,
     known: HashSet<OwnedEventId>,
     thread_roots: HashMap<OwnedEventId, OwnedEventId>,
-    /// What the send queue shows here, with the thread each row belongs to.
-    local_rows: HashMap<OwnedTransactionId, Option<OwnedEventId>>,
+    /// What the send queue shows here.
+    local_rows: HashMap<OwnedTransactionId, LocalRow>,
+    /// Where the rows the user has to retry or discard stand in line: what
+    /// stands behind them waits for that.
+    failed_in_line: HashMap<OwnedTransactionId, i64>,
     /// The events that decrypted, with what speaks against each. Everything
     /// else of an encrypted room was sent in the clear.
     shields: HashMap<OwnedEventId, Option<MessageShield>>,
@@ -195,6 +204,7 @@ impl RoomCore {
             known: HashSet::new(),
             thread_roots: HashMap::new(),
             local_rows: HashMap::new(),
+            failed_in_line: HashMap::new(),
             shields: HashMap::new(),
             replies: HashMap::new(),
             reply_fetches: HashMap::new(),
@@ -727,20 +737,59 @@ impl RoomCore {
     /// The row of what went stays until its view let go of it: local rows of
     /// a thread show there, and only there.
     fn apply_send_update(&mut self, update: SendUpdate) -> DirtySet {
+        let hold_before = self.send_hold();
         match &update {
             SendUpdate::Echo(echo) => {
                 self.local_rows.insert(
                     echo.transaction_id.clone(),
-                    thread_root_of_content(&echo.content),
+                    LocalRow {
+                        thread_root: thread_root_of_content(&echo.content),
+                        place_in_line: echo.place_in_line,
+                    },
                 );
+                match echo
+                    .place_in_line
+                    .filter(|_| echo.state == LocalSendState::Failed)
+                {
+                    Some(place) => self
+                        .failed_in_line
+                        .insert(echo.transaction_id.clone(), place),
+                    None => self.failed_in_line.remove(&echo.transaction_id),
+                };
             }
-            SendUpdate::Paused { paused, .. } => {
-                self.facts.send_queue_paused = *paused;
-                return self.local_rows.keys().cloned().map(ItemId::Local).collect();
+            SendUpdate::Paused { paused, .. } => self.facts.send_queue_paused = *paused,
+            SendUpdate::Sent { transaction_id, .. } | SendUpdate::Gone { transaction_id, .. } => {
+                self.failed_in_line.remove(transaction_id);
             }
-            SendUpdate::Sent { .. } | SendUpdate::Gone { .. } => {}
         }
-        apply_to_aggregator(&mut self.aggregator, &self.own_user_id, update)
+        let mut dirty = apply_to_aggregator(&mut self.aggregator, &self.own_user_id, update);
+        if self.send_hold() != hold_before {
+            dirty.extend(self.local_rows.keys().cloned().map(ItemId::Local));
+        }
+        dirty
+    }
+
+    /// What decides which local rows wait rather than go out.
+    fn send_hold(&self) -> (bool, Option<i64>) {
+        (
+            self.facts.send_queue_paused,
+            self.failed_in_line.values().min().copied(),
+        )
+    }
+
+    fn is_held_back(&self, id: &ItemId) -> bool {
+        let (paused, first_failure) = self.send_hold();
+        let place = match id {
+            ItemId::Local(transaction_id) => self
+                .local_rows
+                .get(transaction_id)
+                .and_then(|row| row.place_in_line),
+            ItemId::Event(_) => None,
+        };
+        paused
+            || place
+                .zip(first_failure)
+                .is_some_and(|(place, failure)| failure < place)
     }
 
     /// Makes the local rows those of the queue, whatever went by unseen.
@@ -1057,7 +1106,7 @@ impl RoomCore {
                     && self
                         .local_rows
                         .get(transaction_id)
-                        .is_some_and(|root| *root == entry.target.thread_root)
+                        .is_some_and(|row| row.thread_root == entry.target.thread_root)
             }
         }
     }
@@ -1094,7 +1143,7 @@ impl RoomCore {
                 .permissions
                 .unwrap_or_else(RoomMessagePermissions::of_plain_member),
             pinned_event_ids: &self.facts.pinned_ids,
-            send_queue_paused: self.facts.send_queue_paused,
+            send_queue_paused: self.is_held_back(&item.id),
             profiles: &profiles,
             details: &details,
         };

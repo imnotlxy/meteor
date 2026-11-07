@@ -314,6 +314,24 @@ async fn the_result_address_answers_once_the_outcome_is_there() {
 }
 
 #[tokio::test]
+async fn the_state_counts_only_as_the_state_and_only_at_this_address() {
+    let server = server(Some(Ok(()))).await;
+
+    let misplaced = server.get(&format!("/callback?code={STATE}")).await;
+    let elsewhere = server
+        .get(&format!(
+            "//elsewhere.example/callback?code=code&state={STATE}"
+        ))
+        .await;
+
+    assert!(misplaced.starts_with("HTTP/1.1 400"), "{misplaced}");
+    assert!(elsewhere.starts_with("HTTP/1.1 404"), "{elsewhere}");
+    assert!(server.finished_with().is_empty());
+    server.cancel.cancel();
+    server.ended().await;
+}
+
+#[tokio::test]
 async fn a_page_for_a_foreign_redirect_is_kept_by_nobody_either() {
     let server = server(Some(Ok(()))).await;
 

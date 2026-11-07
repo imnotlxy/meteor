@@ -112,6 +112,7 @@ pub(crate) struct ServerState {
     pub(crate) room_responses: VecDeque<Value>,
     /// What the next request for one room of a push gets, a whole response.
     pub(crate) push_room_responses: VecDeque<Value>,
+    pub(crate) listed_rooms: u32,
     /// What the connection of the room packs gets next, and what it asked.
     pub(crate) pack_responses: VecDeque<Route>,
     pub(crate) pack_requests: Vec<Value>,
@@ -831,7 +832,7 @@ impl ServerState {
         let mut response = next.unwrap_or_else(|| json!({}));
         response["pos"] = json!(pos);
         if response.get("lists").is_none() {
-            response["lists"] = json!({ ALL_ROOMS_LIST: { "count": 0 } });
+            response["lists"] = json!({ ALL_ROOMS_LIST: { "count": self.listed_rooms } });
         }
         let mut route = Route::ok(response);
         route.delay = wait;

@@ -114,9 +114,10 @@ async fn fetch_original(
         .and_then(|raw| event_log::stored_event(room_id, &raw))
         .filter(|event| event.event_id == target);
     let write_room = room_id.to_owned();
+    let own_user = model.user_id.clone();
     let copy_was_redacted = model
         .write_and_publish(room_id.to_owned(), move |tx| match found {
-            Some(event) => event_log::store_unplaced(tx, &event),
+            Some(event) => event_log::store_unplaced(tx, &event, &own_user),
             None => preview::note_original_unavailable(tx, &write_room).map(|()| false),
         })
         .await?;
@@ -150,9 +151,10 @@ async fn backfill_room(
                     .page(room_id, &token, PAGE_SIZE)
                     .await
                     .map_err(BackfillError::History)?;
+                let own_user = model.user_id.clone();
                 let filled = model
                     .write_and_publish(room_id.to_owned(), move |tx| {
-                        event_log::fill_gap(tx, &gap, &page.events, page.end.as_deref())
+                        event_log::fill_gap(tx, &gap, &page.events, page.end.as_deref(), &own_user)
                     })
                     .await?;
                 redacted.extend(filled.redacted);

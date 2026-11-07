@@ -7,6 +7,11 @@
 #   crash-queue     a restart that forgets the send queue
 #   crash-position  a Matrix SDK that stores a sync position before what it
 #                   received, with a crash point in between
+#
+# Two more start from this checkout, as their bugs are in what replaced the SDK:
+#
+#   crash-reads        a restart that drops the reads it had stored
+#   crash-transaction  a retry of an encrypted message under a new transaction
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
@@ -74,3 +79,19 @@ cat >> Cargo.toml <<TOML
 matrix-sdk = { path = "selftest-matrix-sdk" }
 TOML
 build crash-position
+
+restore
+trap - EXIT
+cd "$repository"
+cp native/meteor-faults/src/lib.rs "$out/declarations-current.rs"
+
+plant() {
+    git apply "$here/$2"
+    trap 'git apply --reverse "$here/$2"' EXIT
+    build "$1"
+    git apply --reverse "$here/$2"
+    trap - EXIT
+}
+
+plant crash-reads planted-lost-reads.patch
+plant crash-transaction planted-new-transaction.patch

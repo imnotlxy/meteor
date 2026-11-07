@@ -26,18 +26,15 @@ class UnreadGap:
     """By how much the baseline's counts of a room are above the new stack's."""
 
     messages: int = 0
-    mentions: int = 0
 
 
 @dataclass
 class RoomState:
     unread: set[str] = field(default_factory=set)
-    unread_mentions: set[str] = field(default_factory=set)
     unread_thread_replies: set[str] = field(default_factory=set)
     thread_replies: set[str] = field(default_factory=set)
     redacted_thread_replies: set[str] = field(default_factory=set)
-    taken_back: int = 0
-    mentions_taken_back: int = 0
+    thread_replies_taken_back: int = 0
     loaded: int = 0
     seen_once: bool = False
     opened_once: bool = False
@@ -46,8 +43,6 @@ class RoomState:
         operation = step["op"]
         if operation in COUNTED:
             self.unread.add(step["label"])
-            if step.get("mention"):
-                self.unread_mentions.add(step["label"])
         elif operation == "peer_thread":
             self.thread_replies.add(step["label"])
             self.unread_thread_replies.add(step["label"])
@@ -61,19 +56,14 @@ class RoomState:
     def redact(self, target: str) -> None:
         if target in self.thread_replies:
             self.redacted_thread_replies.add(target)
-        if target in self.unread or target in self.unread_thread_replies:
-            self.taken_back += 1
-        self.unread.discard(target)
-        self.unread_thread_replies.discard(target)
-        if target in self.unread_mentions:
-            self.unread_mentions.discard(target)
-            self.mentions_taken_back += 1
+        if target in self.unread_thread_replies:
+            self.unread_thread_replies.discard(target)
+            self.thread_replies_taken_back += 1
 
     def seen(self) -> None:
         self.unread.clear()
-        self.unread_mentions.clear()
         self.unread_thread_replies.clear()
-        self.taken_back = self.mentions_taken_back = self.loaded = 0
+        self.thread_replies_taken_back = self.loaded = 0
         self.seen_once = True
 
     def open(self, room: str) -> None:
@@ -82,7 +72,7 @@ class RoomState:
         self.opened_once = True
 
     def gap(self) -> UnreadGap:
-        return UnreadGap(self.taken_back + self.loaded, self.mentions_taken_back)
+        return UnreadGap(self.loaded + self.thread_replies_taken_back)
 
 
 @dataclass

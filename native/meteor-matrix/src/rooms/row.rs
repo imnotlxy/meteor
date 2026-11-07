@@ -250,6 +250,8 @@ pub(crate) fn new_room(room_id: OwnedRoomId) -> StoredRoom {
         read_up_to: None,
         local_read_echo: None,
         unread_floor: None,
+        notifies_after: None,
+        own_member_known: false,
         invite_seen_at: None,
         sync_generation: 0,
         successor: None,

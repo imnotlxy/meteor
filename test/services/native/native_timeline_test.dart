@@ -176,7 +176,11 @@ void main() {
         'timelineKey': '!a',
         'revision': 2,
       }, 'b');
-      native.emit('timeline_reset', {'timelineKey': '!a'}, 'b');
+      native.emit('timeline_history_gap', {
+        'timelineKey': '!a',
+        'filled': false,
+        'reachedStart': false,
+      }, 'b');
       native.emit('timeline_changed', {
         'timelineKey': '!a',
         'revision': 3,

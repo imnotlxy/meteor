@@ -46,7 +46,11 @@ impl TransferError {
     }
 
     pub(super) fn from_net(context: &str, error: &NetError) -> Self {
-        Self::new(error.code().into(), format!("{context}: {error}"))
+        let failure = match error.is_signed_out() {
+            true => TransferFailure::SignedOut,
+            false => error.code().into(),
+        };
+        Self::new(failure, format!("{context}: {error}"))
     }
 }
 

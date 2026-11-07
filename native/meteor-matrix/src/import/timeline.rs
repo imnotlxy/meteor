@@ -51,6 +51,16 @@ fn wire_stand_in(
 }
 
 fn imported_event(room_id: &RoomId, cached: &TimelineEvent) -> Option<StoredEvent> {
+    let mut event = cached_event(room_id, cached)?;
+    if event.redacted {
+        event.push_actions = cached
+            .push_actions()
+            .and_then(|actions| serde_json::to_vec(actions).ok());
+    }
+    Some(event)
+}
+
+fn cached_event(room_id: &RoomId, cached: &TimelineEvent) -> Option<StoredEvent> {
     match &cached.kind {
         TimelineEventKind::PlainText { event } => stored_event(room_id, event),
         TimelineEventKind::UnableToDecrypt { event, .. } => stored_event(room_id, event),
@@ -187,4 +197,41 @@ fn place(
         event_id.to_owned(),
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rooms::push::Verdict;
+    use ruma::{push::Action, room_id};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn imported(unsigned: Value) -> Result<StoredEvent, Box<dyn std::error::Error>> {
+        let event = json!({
+            "event_id": "$a:localhost",
+            "sender": "@bob:localhost",
+            "origin_server_ts": 1,
+            "type": "m.room.message",
+            "content": {},
+            "unsigned": unsigned,
+        });
+        let raw = Raw::new(&event)?.cast_unchecked();
+        let mut cached = TimelineEvent::from_plaintext(raw);
+        cached.set_push_actions(vec![Action::Notify]);
+        imported_event(room_id!("!a:localhost"), &cached).ok_or("no event came over".into())
+    }
+
+    #[test]
+    fn what_the_sdk_judged_of_a_redacted_event_comes_over() -> TestResult {
+        let event = imported(json!({ "redacted_because": {} }))?;
+        assert!(Verdict::kept_of(&event).is_some_and(|verdict| verdict.notifies));
+        Ok(())
+    }
+
+    #[test]
+    fn an_event_with_its_words_gets_judged_anew() -> TestResult {
+        assert_eq!(imported(json!({}))?.push_actions, None);
+        Ok(())
+    }
 }
