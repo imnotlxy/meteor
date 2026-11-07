@@ -17,6 +17,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use tempfile::NamedTempFile;
+
 const NAME_PREFIX: &str = "meteor-scratch-";
 const LOCK_SUFFIX: &str = ".lock";
 
@@ -73,11 +75,24 @@ pub fn scratch_dir_in(parent: &Path, name: &str) -> ScratchDir {
 /// The lock file comes first so that no directory ever exists without one: a
 /// test killed in between leaves only a lock file, which is reclaimed too.
 fn try_create(parent: &Path, name: &str) -> io::Result<Option<ScratchDir>> {
-    let (lock, lock_path) = tempfile::Builder::new()
+    let lock = tempfile::Builder::new()
         .prefix(&format!("{NAME_PREFIX}{name}-"))
         .suffix(LOCK_SUFFIX)
-        .tempfile_in(parent)?
-        .keep()?;
+        .tempfile_in(parent)?;
+    claim(parent, lock)
+}
+
+/// Turns a lock file just created in `parent` into a [`ScratchDir`], or
+/// returns `None` like [`try_create`] when a reclaimer took it first.
+pub(super) fn claim(parent: &Path, lock: NamedTempFile) -> io::Result<Option<ScratchDir>> {
+    let (lock, lock_path) = match lock.keep() {
+        Ok(kept) => kept,
+        // Windows finds the file by its name to keep it, and a reclaimer may
+        // already have unlinked that name. Unix keeps it without a lookup and
+        // learns the same from `still_names` below.
+        Err(error) if error.error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.error),
+    };
     match lock.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => return Ok(None),

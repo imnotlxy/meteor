@@ -13,7 +13,7 @@ use std::{
     thread,
 };
 
-use super::scratch::{scratch_dir, scratch_dir_in};
+use super::scratch::{claim, scratch_dir, scratch_dir_in};
 
 const HOLDER_PARENT: &str = "METEOR_SCRATCH_HOLDER_PARENT";
 const HOLDER_TEST: &str = "testing::scratch_tests::holder_process";
@@ -154,6 +154,33 @@ fn a_directory_owned_in_this_process_is_left_alone() {
     let _second = scratch_dir_in(&parent, "second");
 
     assert!(first.join("marker").exists());
+}
+
+/// A reclaimer can find a lock file between its creation and its locking,
+/// take the lock nobody holds yet and remove the file.
+#[test]
+fn a_lock_file_a_reclaimer_removed_before_it_was_locked_is_given_up() {
+    let parent = scratch_dir("reclaimed-before-locked");
+    let lock = match tempfile::Builder::new()
+        .prefix("meteor-scratch-taken-")
+        .suffix(".lock")
+        .tempfile_in(&parent)
+    {
+        Ok(lock) => lock,
+        Err(error) => panic!("creating a lock file in {:?} failed: {error}", parent.as_ref()),
+    };
+    if let Err(error) = fs::remove_file(lock.path()) {
+        panic!("removing {:?} failed: {error}", lock.path());
+    }
+
+    let claimed = claim(&parent, lock);
+
+    assert!(
+        matches!(claimed, Ok(None)),
+        "{:?}",
+        claimed.map(|dir| dir.map(|dir| dir.to_path_buf()))
+    );
+    assert_eq!(entries(&parent), Vec::<PathBuf>::new());
 }
 
 #[test]
