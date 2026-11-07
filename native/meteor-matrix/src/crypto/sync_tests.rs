@@ -1,18 +1,25 @@
 use super::{
-    CryptoError, E2eeChanges, E2eeHost, Holder, Round, SyncEnd,
+    CryptoError, E2eeChanges, E2eeHost, E2eeSync, Holder, Round, SyncEnd,
     sync::{earliest_of, sync_failure, take_in_waiting_keys},
-    test_server::{ALICE, BOB, SyncSeen, TestDevice, TestServer},
+    test_server::{
+        ALICE, BOB, SyncSeen, TestDevice, TestServer, lease_as_another_process_once_free,
+    },
 };
 use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
 use matrix_sdk_crypto::store::CryptoStore;
 use meteor_crypto_store::OlmStore;
-use meteor_net::{NetError, testing::Route};
+use meteor_net::{
+    NetError,
+    testing::{HeldAnswers, Route},
+};
 use meteor_store::SyncConnection;
 use meteor_sync::{Backoff, Connection, EarliestRetry, Recovery, SyncFailure};
 use ruma::{owned_room_id, room_id, user_id};
 use serde_json::json;
 use std::{
     fs,
+    future::Future,
+    pin::pin,
     sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, SystemTime},
 };
@@ -350,6 +357,64 @@ fn being_signed_out_ends_the_session_of_the_connection() {
         sync_failure(&NetError::NotSignedIn),
         SyncFailure::InvalidSession
     );
+}
+
+/// Runs rounds until `settled` is through.
+async fn rounds_until(sync: &mut E2eeSync, settled: impl Future<Output = ()>) {
+    let mut settled = pin!(settled);
+    loop {
+        tokio::select! {
+            biased;
+            () = &mut settled => return,
+            round = sync.round() => {
+                applied(round).await;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn someone_waiting_gets_the_key_a_long_poll_would_sit_on() {
+    let server = TestServer::start().await;
+    let (alice, bob) = two_devices(&server).await;
+    let mut sync = alice.e2ee_sync().await;
+    applied(sync.round().await).await;
+    let long_polls = HeldAnswers::default();
+    server.state().e2ee_long_polls = Some(long_polls.clone());
+    bob.send_room_key(ALICE, room_id!("!room:localhost")).await;
+
+    let round = async {
+        long_polls.until_arrived().await;
+        alice.driver.catch_up().settled().await;
+    };
+    rounds_until(&mut sync, round).await;
+
+    long_polls.until_hung_up().await;
+    let keys = alice
+        .driver
+        .machine()
+        .store()
+        .get_inbound_group_sessions()
+        .await;
+    assert!(keys.is_ok_and(|keys| keys.len() == 1));
+}
+
+#[tokio::test]
+async fn nobody_waits_for_a_connection_behind_another_process() {
+    let server = TestServer::start().await;
+    let dir = crate::testing::scratch_dir("catch-up-lease");
+    let alice = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::MainApp).await;
+    let sent = alice.outgoing.send_pending().await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let mut sync = alice.e2ee_sync().await;
+    applied(sync.round().await).await;
+    lease_as_another_process_once_free(&dir).await;
+
+    tokio::select! {
+        biased;
+        () = alice.driver.catch_up().settled() => {}
+        round = sync.round() => panic!("the round ended: {round:?}"),
+    }
 }
 
 /// What another process does when this one slept through its lease: it took

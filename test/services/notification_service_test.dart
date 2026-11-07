@@ -118,6 +118,9 @@ class _KnownAvatars implements NotificationAvatarLoader {
 
   final String? loadedUrl;
   final String? downloadedUrl;
+
+  /// Holds downloads back while set.
+  Completer<void>? downloadGate;
   final List<String?> downloads = [];
 
   static PreparedNotificationAvatar _avatar(int width) =>
@@ -143,6 +146,7 @@ class _KnownAvatars implements NotificationAvatarLoader {
     required String? avatarUrl,
   }) async {
     downloads.add(avatarUrl);
+    await downloadGate?.future;
     return avatarUrl == downloadedUrl ? downloaded : null;
   }
 
@@ -471,6 +475,7 @@ void main() {
     late List<(NotificationTarget, String?)> actions;
     late NotificationActionOutcome outcome;
     late NotificationService android;
+    late _KnownAvatars gatedAvatars;
 
     /// What the system would answer: the style of the latest post, while
     /// the notification is up.
@@ -480,9 +485,10 @@ void main() {
     setUp(() async {
       actions = [];
       outcome = NotificationActionOutcome.done;
+      gatedAvatars = _KnownAvatars();
       android = NotificationService.forTesting(
         plugin: plugin,
-        avatars: _KnownAvatars(),
+        avatars: gatedAvatars,
         isAndroid: true,
         activeStyle: activeStyle,
         runningAccountId: () => 'account',
@@ -743,6 +749,59 @@ void main() {
       expect(shownTexts(), containsAll(['one', 'two', 'On my way']));
     });
 
+    test('a line decrypted during a reply leaves the newer message to come '
+        'back', () async {
+      android.watchBackgroundReplies();
+      final firstAt = DateTime.fromMillisecondsSinceEpoch(1);
+      await android.showMessage(
+        roomNotification(
+          roomId: room,
+          body: 'Encrypted message',
+          eventId: r'$one',
+          at: firstAt,
+        ),
+      );
+      final replied = shownTarget()!;
+      final styleBeforeTwo = _style(plugin);
+      final styleRead = Completer<void>();
+      final posting = Completer<void>();
+      final background = await backgroundIsolate(
+        Completer()..complete(NotificationActionOutcome.done),
+        style: (_) async {
+          if (!styleRead.isCompleted) {
+            styleRead.complete();
+          }
+          await posting.future;
+          return styleBeforeTwo;
+        },
+      );
+
+      final replying = background.performAction(replied, reply: 'On my way');
+      await styleRead.future;
+      await android.showMessage(
+        roomNotification(
+          roomId: room,
+          body: 'two',
+          eventId: r'$two',
+          at: DateTime.fromMillisecondsSinceEpoch(2),
+        ),
+      );
+      await android.replaceMessage(
+        roomNotification(
+          roomId: room,
+          body: 'Readable by now',
+          eventId: r'$one',
+          at: firstAt,
+        ),
+      );
+      posting.complete();
+      await replying;
+      await pumpEventQueue();
+
+      expect(shownTarget()?.eventId, r'$two');
+      expect(shownTexts(), contains('two'));
+    });
+
     test('a notification swiped away during a sent reply stays away', () async {
       await android.showMessage(roomNotification(roomId: room, body: 'one'));
       final sending = Completer<NotificationActionOutcome>();
@@ -884,6 +943,104 @@ void main() {
       final messages = _style(plugin).messages!;
       expect(messages.map((message) => message.text), ['Readable by now']);
       expect(_android(plugin).onlyAlertOnce, isTrue);
+    });
+
+    test(
+      'a key overtaking the notification it opens replaces the line',
+      () async {
+        final moment = DateTime.fromMillisecondsSinceEpoch(1);
+        final gate = plugin.showGate = Completer<void>();
+        final showing = android.showMessage(
+          roomNotification(roomId: room, body: 'Encrypted message', at: moment),
+        );
+        final replacing = android.replaceMessage(
+          roomNotification(roomId: room, body: 'Readable by now', at: moment),
+        );
+        gate.complete();
+        plugin.showGate = null;
+        await Future.wait([showing, replacing]);
+
+        expect(_style(plugin).messages!.map((message) => message.text), [
+          'Readable by now',
+        ]);
+      },
+    );
+
+    group('of a line decrypted while its avatar loads', () {
+      final encryptedAt = DateTime.fromMillisecondsSinceEpoch(1);
+      final newerAt = DateTime.fromMillisecondsSinceEpoch(2);
+      final encrypted = roomNotification(
+        roomId: room,
+        body: 'Encrypted message',
+        eventId: r'$first',
+        at: encryptedAt,
+      );
+      final readable = roomNotification(
+        roomId: room,
+        body: 'Readable by now',
+        eventId: r'$first',
+        at: encryptedAt,
+      );
+      final newer = roomNotification(
+        roomId: room,
+        body: 'Newer',
+        eventId: r'$newer',
+        at: newerAt,
+      );
+
+      Iterable<String> shownTexts() =>
+          _style(plugin).messages!.map((message) => message.text);
+      String? leadsTo() =>
+          NotificationTarget.decode(plugin.shownPayloads.last)?.eventId;
+
+      Future<void> whileReplacing(Future<void> Function() meanwhile) async {
+        final download = gatedAvatars.downloadGate = Completer<void>();
+        final replacing = android.replaceMessage(readable);
+        await pumpEventQueue();
+        gatedAvatars.downloadGate = null;
+        await meanwhile();
+        download.complete();
+        await replacing;
+      }
+
+      test('a newer message stays the one to lead to', () async {
+        await android.showMessage(encrypted);
+
+        await whileReplacing(() => android.showMessage(newer));
+
+        expect(shownTexts(), ['Readable by now', 'Newer']);
+        expect(leadsTo(), r'$newer');
+      });
+
+      test('a newer message after a cancel gets no older line back', () async {
+        await android.showMessage(encrypted);
+
+        await whileReplacing(() async {
+          await android.cancelRoom(room);
+          await android.showMessage(newer);
+        });
+
+        expect(shownTexts(), ['Newer']);
+        expect(leadsTo(), r'$newer');
+      });
+
+      test('what a push showed keeps leading to the latest', () async {
+        await android.showMessage(encrypted);
+        await android.showMessage(newer);
+        final restarted = NotificationService.forTesting(
+          plugin: plugin,
+          avatars: _KnownAvatars(),
+          isAndroid: true,
+          activeStyle: activeStyle,
+          runningAccountId: () => 'account',
+        );
+        await restarted.init();
+
+        await restarted.replaceMessage(readable);
+
+        expect(shownTexts(), ['Readable by now', 'Newer']);
+        expect(leadsTo(), r'$newer');
+      });
     });
 
     test('a notification taken away stays away when its line is '
@@ -1059,6 +1216,117 @@ void main() {
     );
   });
 
+  group('without conversations, once a line is decrypted', () {
+    const room = '!a:localhost';
+    final moment = DateTime.fromMillisecondsSinceEpoch(1);
+    late NotificationService windows;
+    late _KnownAvatars gatedAvatars;
+
+    RoomNotification saying(String body) => roomNotification(
+      roomId: room,
+      body: body,
+      eventId: r'$first',
+      at: moment,
+    );
+    final newer = roomNotification(
+      roomId: room,
+      body: 'Newer',
+      eventId: r'$newer',
+      at: DateTime.fromMillisecondsSinceEpoch(2),
+    );
+
+    String? leadsTo() =>
+        NotificationTarget.decode(plugin.shownPayloads.last)?.eventId;
+
+    Future<void> whileReplacing(Future<void> Function() meanwhile) async {
+      final download = gatedAvatars.downloadGate = Completer<void>();
+      final replacing = windows.replaceMessage(saying('Readable by now'));
+      await pumpEventQueue();
+      gatedAvatars.downloadGate = null;
+      await meanwhile();
+      download.complete();
+      await replacing;
+    }
+
+    setUp(() async {
+      gatedAvatars = _KnownAvatars(downloadedUrl: 'mxc://localhost/other');
+      windows = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: gatedAvatars,
+        isAndroid: false,
+        runningAccountId: () => null,
+      );
+      await windows.init();
+    });
+
+    test('shows it again without alerting', () async {
+      await windows.showMessage(saying('Encrypted message'));
+      await windows.replaceMessage(saying('Readable by now'));
+
+      expect(plugin.shownBodies, ['Encrypted message', 'Readable by now']);
+      final first = plugin.shownDetails.first!;
+      final last = plugin.shownDetails.last!;
+      expect(first.windows!.audio, isNull);
+      expect(last.windows!.audio!.isSilent, isTrue);
+      expect(first.macOS!.presentSound, isTrue);
+      expect(last.macOS!.presentSound, isFalse);
+      expect(last.macOS!.presentBanner, isFalse);
+      expect(last.macOS!.presentList, isTrue);
+    });
+
+    test('waits for the notification it overtook', () async {
+      final gate = plugin.showGate = Completer<void>();
+      final showing = windows.showMessage(saying('Encrypted message'));
+      final replacing = windows.replaceMessage(saying('Readable by now'));
+      await pumpEventQueue();
+      gate.complete();
+      plugin.showGate = null;
+      await Future.wait([showing, replacing]);
+
+      expect(plugin.shownBodies.last, 'Readable by now');
+    });
+
+    test('leaves a newer message shown while its avatar loaded', () async {
+      await windows.showMessage(saying('Encrypted message'));
+
+      await whileReplacing(() => windows.showMessage(newer));
+
+      expect(plugin.shownBodies, ['Encrypted message', 'Newer']);
+      expect(leadsTo(), r'$newer');
+    });
+
+    test('leaves a newer message shown after a cancel', () async {
+      await windows.showMessage(saying('Encrypted message'));
+
+      await whileReplacing(() async {
+        await windows.cancelRoom(room);
+        await windows.showMessage(newer);
+      });
+
+      expect(plugin.shownBodies, ['Encrypted message', 'Newer']);
+      expect(leadsTo(), r'$newer');
+    });
+
+    test('leaves a newer message already shown', () async {
+      await windows.showMessage(saying('Encrypted message'));
+      await windows.showMessage(newer);
+
+      await windows.replaceMessage(saying('Readable by now'));
+
+      expect(plugin.shownBodies, ['Encrypted message', 'Newer']);
+    });
+
+    test('leaves a notification away that was taken away', () async {
+      await windows.showMessage(saying('Encrypted message'));
+      await windows.cancelRoom(room);
+
+      await windows.replaceMessage(saying('Readable by now'));
+
+      expect(plugin.shownBodies, ['Encrypted message']);
+      expect(plugin.visibleIds, isEmpty);
+    });
+  });
+
   group('as a conversation on Linux', () {
     const room = '!a:localhost';
     const replyLabel = 'inline-reply';
@@ -1070,10 +1338,10 @@ void main() {
     late NotificationActionOutcome outcome;
     Completer<void>? replyGate;
 
+    late LinuxNotifications notifications;
+
     Future<NotificationService> connectedService() async {
-      final notifications = LinuxNotifications(
-        connect: () => DBusClient(address),
-      );
+      notifications = LinuxNotifications(connect: () => DBusClient(address));
       final service = NotificationService.forTesting(
         plugin: plugin,
         avatars: _KnownAvatars(),
@@ -1126,6 +1394,127 @@ void main() {
         await Future<void>.delayed(Duration.zero);
       }
     }
+
+    test('a decrypted line takes the place of its encrypted one', () async {
+      final moment = DateTime.fromMillisecondsSinceEpoch(1);
+      await linux.showMessage(
+        roomNotification(roomId: room, body: 'Encrypted message', at: moment),
+      );
+      while (server.received.isEmpty) {
+        await pumpEventQueue();
+      }
+
+      await linux.replaceMessage(
+        roomNotification(roomId: room, body: 'Readable by now', at: moment),
+      );
+      while (server.received.length == 1) {
+        await pumpEventQueue();
+      }
+
+      final replaced = server.received.last;
+      expect(replaced.body, 'Readable by now');
+      expect(replaced.replacesId, server.received.first.id);
+      expect(server.received.first.hints, isNot(contains('suppress-sound')));
+      expect(replaced.hints['suppress-sound'], const DBusBoolean(true));
+    });
+
+    group('with a newer message', () {
+      final moment = DateTime.fromMillisecondsSinceEpoch(1);
+      RoomNotification first(String body) => roomNotification(
+        roomId: room,
+        body: body,
+        eventId: r'$first',
+        at: moment,
+      );
+      final newer = roomNotification(
+        roomId: room,
+        body: 'Newer',
+        eventId: r'$newer',
+        at: DateTime.fromMillisecondsSinceEpoch(2),
+      );
+
+      Future<void> untilReceived(int count) async {
+        while (server.received.length < count) {
+          await pumpEventQueue();
+        }
+      }
+
+      test('a decrypted line leaves the latest to lead to', () async {
+        await linux.showMessage(first('Encrypted message'));
+        await untilReceived(1);
+        await linux.showMessage(newer);
+        await untilReceived(2);
+
+        await linux.replaceMessage(first('Readable by now'));
+        await untilReceived(3);
+
+        final shown = server.received.last;
+        expect(shown.body, 'Readable by now\nNewer');
+        final tapped = linux.onNotificationTapped.first;
+        await server.click(shown.id);
+        expect((await tapped).eventId, r'$newer');
+      });
+
+      test('a line taken away by a cancel does not come back', () async {
+        await linux.showMessage(first('Encrypted message'));
+        await untilReceived(1);
+        await linux.cancelRoom(room);
+        await linux.showMessage(newer);
+        await untilReceived(2);
+
+        await linux.replaceMessage(first('Readable by now'));
+        await send('next');
+
+        expect(server.received.last.body, 'Newer\nnext');
+      });
+    });
+
+    test('a notification closed by the user stays closed when its line is '
+        'decrypted', () async {
+      final moment = DateTime.fromMillisecondsSinceEpoch(1);
+      await linux.showMessage(
+        roomNotification(roomId: room, body: 'Encrypted message', at: moment),
+      );
+      while (server.received.isEmpty) {
+        await pumpEventQueue();
+      }
+      await server.dismiss(server.received.single.id);
+      while (notifications.shows(room)) {
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      await linux.replaceMessage(
+        roomNotification(roomId: room, body: 'Readable by now', at: moment),
+      );
+      await send('next');
+
+      expect(server.received, hasLength(2));
+      expect(server.received.last.body, isNot(contains('Readable by now')));
+    });
+
+    test('a notification that expired stays away when its line is '
+        'decrypted', () async {
+      final moment = DateTime.fromMillisecondsSinceEpoch(1);
+      await linux.showMessage(
+        roomNotification(roomId: room, body: 'Encrypted message', at: moment),
+      );
+      while (server.received.isEmpty) {
+        await pumpEventQueue();
+      }
+      await server.expire(server.received.single.id);
+      while (notifications.shows(room)) {
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      await linux.replaceMessage(
+        roomNotification(roomId: room, body: 'Readable by now', at: moment),
+      );
+      await send('next');
+
+      expect(server.received, hasLength(2));
+      expect(server.received.last.replacesId, 0);
+      expect(server.received.last.body, contains('next'));
+    });
 
     test('replaces the room\'s notification with the latest lines', () async {
       final first = await send('one');

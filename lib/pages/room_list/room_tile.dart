@@ -755,7 +755,7 @@ class _LastMessageLine extends StatelessWidget {
     final baseStyle = Theme.of(context).textTheme.bodyMedium
         ?.copyWith(color: colorScheme.onSurfaceVariant);
     final l10n = context.l10n;
-    final preview = message?.preview;
+    final preview = message?.shownPreview;
     final emoteSender = preview != null && preview.isEmote
         ? message?.senderName
         : null;

@@ -13,7 +13,7 @@ use meteor_crypto_store::OlmStore;
 use meteor_net::{
     FileRefreshLock, Net, ProcessRole, SessionMeta, SessionStore, SessionTokens, StoredAuthSession,
     UserSession,
-    testing::{Requests, Route, scripted_server},
+    testing::{HeldAnswers, Requests, Route, scripted_server},
 };
 use meteor_store::Store;
 use meteor_sync::{
@@ -110,6 +110,9 @@ pub(crate) struct ServerState {
     /// Makes sync wait a moment when it has nothing, as a real server waits
     /// for news: a running account would ask without end otherwise.
     pub(crate) sync_waits: bool,
+    /// Keeps the answers to long polls of the e2ee connection back, however
+    /// much is waiting for them.
+    pub(crate) e2ee_long_polls: Option<HeldAnswers>,
     /// What the rooms connection gets next, each entry a whole response.
     pub(crate) room_responses: VecDeque<Value>,
     /// What the next request for one room of a push gets, a whole response.
@@ -823,6 +826,9 @@ impl ServerState {
             },
         }));
         route.delay = wait;
+        if !line.contains("timeout=0") {
+            route.held = self.e2ee_long_polls.clone();
+        }
         route
     }
 
@@ -1076,6 +1082,26 @@ impl TestDevice {
 /// shortens it to end at once.
 pub(crate) async fn lease_as_another_process(dir: &Path, duration_ms: u32) {
     take_lease_as_another_process(dir, super::driver::LOCK_KEY, duration_ms).await;
+}
+
+/// For a device whose own lease lapses by itself, which it does soon after its
+/// last guard.
+pub(crate) async fn lease_as_another_process_once_free(dir: &Path) {
+    let store = OlmStore::open(dir, "another-process").await;
+    let store = match store {
+        Ok(store) => store,
+        Err(error) => panic!("opening the crypto store failed: {error}"),
+    };
+    loop {
+        let taken = store
+            .try_take_leased_lock(u32::MAX, super::driver::LOCK_KEY, "another-process")
+            .await;
+        match taken {
+            Ok(Some(_)) => return,
+            Ok(None) => tokio::task::yield_now().await,
+            Err(error) => panic!("taking the lease failed: {error}"),
+        }
+    }
 }
 
 pub(crate) async fn refresh_lease_as_another_process(dir: &Path, duration_ms: u32) {

@@ -4,9 +4,10 @@
 use super::super::room::INITIAL_EVENTS;
 use super::{Chat, ROOM, Writer, focused_on, must, room, text, thread_of};
 use crate::crypto::{
-    BackupPhase, CryptoDriver, Holder, KeyRequest, OutgoingRequests, UNDECRYPTABLE_GRACE,
+    BackupPhase, CryptoDriver, Holder, KeyRequest, OutgoingRequests, UNDECRYPTABLE_GRACE, pause,
     test_server::{ALICE, BOB, NoRooms, TestDevice, TestServer, owned_device, owned_user},
 };
+use crate::runtime::testing::Heard;
 use crate::runtime::{
     MatrixRuntime,
     testing::{App, SessionEnder},
@@ -18,7 +19,10 @@ use matrix_sdk_crypto::{
     store::types::BackupDecryptionKey,
     vodozemac::{Curve25519PublicKey, pk_encryption::PkEncryption},
 };
-use meteor_net::{SendOptions, testing::Route};
+use meteor_net::{
+    SendOptions,
+    testing::{HeldAnswers, Route},
+};
 use meteor_store::MetaKey;
 use meteor_sync::ROOMS_CONNECTION;
 use ruma::{
@@ -29,7 +33,7 @@ use ruma::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::{
         Arc,
@@ -170,7 +174,10 @@ async fn a_key_tries_no_event_of_another_session() {
     let target = chat.open().await;
     chat.until_shown(&target, |shown| shown.len() == 2 && shown.iter().all(utd))
         .await;
-    chat.all_taken().await;
+    chat.app
+        .heard
+        .until(|_| row_tells_undecryptable(&chat))
+        .await;
     until_key_download(&chat, "backupUnavailable").await;
     let attempts = chat.session.timelines.decrypt_attempts();
 
@@ -384,6 +391,358 @@ async fn the_room_list_reads_what_a_late_key_opened() {
             })
         })
         .await;
+}
+
+/// What notifications rely on to have an unreadable message read well: the
+/// same event comes again, with nothing added to the counts.
+#[tokio::test]
+async fn a_first_message_ahead_of_its_key_is_told_again_as_the_same_event() {
+    let chat = Chat::start("first-message", true).await;
+    let bob = Writer::new(&chat).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+    chat.say(vec![event]).await;
+    chat.app
+        .heard
+        .until(|_| row_tells_undecryptable(&chat))
+        .await;
+    let told = |text: &str| {
+        let heard = chat.app.heard.all();
+        heard.into_iter().rev().find(|heard| {
+            heard.name == "room_summary"
+                && heard.data["id"] == ROOM
+                && heard.data.to_string().contains(text)
+        })
+    };
+    let unreadable = told("unableToDecrypt");
+
+    release_keys(&chat);
+
+    chat.app.heard.until(|_| row_reads(&chat, "secret")).await;
+    let readable = told("secret");
+    let told_of = |heard: &Option<Heard>, field: fn(&serde_json::Value) -> &serde_json::Value| {
+        heard.as_ref().map(|heard| field(&heard.data).clone())
+    };
+    let event_id: fn(&serde_json::Value) -> &serde_json::Value =
+        |data| &data["lastMessage"]["eventId"];
+    let unread: fn(&serde_json::Value) -> &serde_json::Value = |data| &data["unreadCount"];
+    assert!(told_of(&unreadable, event_id).is_some());
+    assert_eq!(told_of(&unreadable, event_id), told_of(&readable, event_id));
+    assert_eq!(told_of(&unreadable, unread), told_of(&readable, unread));
+}
+
+#[tokio::test]
+async fn the_room_list_never_tells_of_a_readable_message_as_undecryptable() {
+    let chat = Chat::start("readable-preview", true).await;
+    let bob = Writer::new(&chat).await;
+    bob.device.send_room_key(ALICE, room()).await;
+    let (first, _) = bob.encrypted("$a", plain("first"), 1).await;
+    chat.say(vec![first]).await;
+    chat.app.heard.until(|_| row_reads(&chat, "first")).await;
+
+    let taking = pause::arm("timelines.commit.taking");
+    let (second, _) = bob.encrypted("$b", plain("second"), 2).await;
+    chat.say(vec![second]).await;
+    taking.until_arrived().await;
+    assert!(row_reads(&chat, "first"));
+
+    taking.release();
+    chat.app.heard.until(|_| row_reads(&chat, "second")).await;
+}
+
+#[tokio::test]
+async fn the_room_list_tells_of_a_message_no_key_opens() {
+    let chat = Chat::start("unreadable-preview", true).await;
+    let bob = Writer::new(&chat).await;
+    bob.device.send_room_key(ALICE, room()).await;
+    let (first, _) = bob.encrypted("$a", plain("first"), 1).await;
+    chat.say(vec![first]).await;
+    chat.all_taken().await;
+
+    bob.new_session().await;
+    let (second, _) = bob.encrypted("$b", plain("second"), 2).await;
+    chat.say(vec![second]).await;
+
+    chat.app
+        .heard
+        .until(|_| row_tells_undecryptable(&chat))
+        .await;
+}
+
+/// Holds back the e2ee connection's long polls from here on, and returns once
+/// one is under way that won't bring what comes after this.
+async fn long_poll_under_way(chat: &Chat) -> HeldAnswers {
+    let long_polls = HeldAnswers::default();
+    chat.app.server.state().e2ee_long_polls = Some(long_polls.clone());
+    long_polls.until_arrived().await;
+    long_polls
+}
+
+fn requests_at_once(chat: &Chat) -> usize {
+    let bodies = chat.app.server.requests.json_bodies("timeout=0");
+    let e2ee = bodies.iter();
+    e2ee.filter(|body| body["conn_id"] == meteor_sync::E2EE_CONNECTION)
+        .count()
+}
+
+#[tokio::test]
+async fn a_key_the_server_sits_on_comes_before_the_room_list_tells_of_its_message() {
+    let chat = Chat::start("queued-key", true).await;
+    let bob = Writer::new(&chat).await;
+    let long_polls = long_poll_under_way(&chat).await;
+    let at_once = chat.app.server.requests.hold("timeout=0");
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+
+    chat.say(vec![event]).await;
+
+    long_polls.until_hung_up().await;
+    at_once.until_arrived().await;
+    assert!(row_awaits_key(&chat));
+    at_once.release();
+    chat.app.heard.until(|_| row_reads(&chat, "secret")).await;
+}
+
+#[tokio::test]
+async fn other_news_of_a_room_does_not_tell_of_a_message_waiting_for_its_key() {
+    let chat = Chat::start("held-row", true).await;
+    let bob = Writer::new(&chat).await;
+    let _long_polls = long_poll_under_way(&chat).await;
+    let at_once = chat.app.server.requests.hold("timeout=0");
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+    chat.say(vec![event]).await;
+    at_once.until_arrived().await;
+
+    let read = json!({ "$a": { "m.read": { BOB: { "ts": 2 } } } });
+    chat.say_with(Vec::new(), read, Vec::new()).await;
+    chat.all_taken().await;
+
+    assert!(row_awaits_key(&chat));
+    at_once.release();
+    chat.app.heard.until(|_| row_reads(&chat, "secret")).await;
+}
+
+/// A server that keeps the connection and never answers fails only after
+/// the network timeout, which the list can't wait for.
+#[tokio::test]
+async fn a_silent_server_holds_up_only_what_a_row_reads() {
+    let chat = Chat::start("silent-server", true).await;
+    let bob = Writer::new(&chat).await;
+    let long_polls = long_poll_under_way(&chat).await;
+    let silence = HeldAnswers::default();
+    let mut gone = Route::ok(json!({}));
+    gone.hangs_up = true;
+    let e2ee = meteor_sync::E2EE_CONNECTION.to_owned();
+    let failing_late = (e2ee, gone.held_by(&silence));
+    chat.app.server.state().outages.push(failing_late);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+
+    chat.say(vec![event]).await;
+
+    silence.until_arrived().await;
+    chat.app.heard.until(|_| row_awaits_key(&chat)).await;
+    assert_eq!(row(&chat)["lastMessage"]["eventId"], "$a");
+    assert_eq!(row(&chat)["unreadCount"], 1);
+
+    silence.release();
+    chat.app
+        .heard
+        .until(|_| row_tells_undecryptable(&chat))
+        .await;
+    long_polls.until_hung_up().await;
+
+    chat.app.server.state().outages.clear();
+    chat.app.server.state().e2ee_long_polls = None;
+    chat.app.heard.until(|_| row_reads(&chat, "secret")).await;
+}
+
+#[tokio::test]
+async fn a_key_taken_in_ends_the_wait_with_the_answer_still_out() {
+    let chat = Chat::start("key-first", true).await;
+    let bob = Writer::new(&chat).await;
+    let _long_polls = long_poll_under_way(&chat).await;
+    let at_once = chat.app.server.requests.hold("timeout=0");
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+    chat.say(vec![event]).await;
+    at_once.until_arrived().await;
+    chat.app.heard.until(|_| row_awaits_key(&chat)).await;
+
+    let sender = bob.device.driver.machine();
+    let keys = must(sender.store().export_room_keys(|_| true).await);
+    let own = chat.session.crypto.machine();
+    must(own.store().import_room_keys(keys, None, |_, _| {}).await);
+
+    chat.app.heard.until(|_| row_reads(&chat, "secret")).await;
+    assert!(!row_awaits_key(&chat));
+    at_once.release();
+}
+
+/// To-device events may never run out on a busy account, so one answer is all
+/// that is waited for, even with more to come.
+#[tokio::test]
+async fn one_answer_ends_the_wait_with_more_to_come() {
+    let chat = Chat::start("one-answer", true).await;
+    let bob = Writer::new(&chat).await;
+    let long_polls = long_poll_under_way(&chat).await;
+    chat.app.server.state().to_device_limit = Some(1);
+    let at_once = chat.app.server.requests.hold("timeout=0");
+    let other_room = must(ruma::RoomId::parse("!other:localhost"));
+    bob.device.send_room_key(ALICE, &other_room).await;
+    bob.new_session().await;
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+    chat.say(vec![event]).await;
+    at_once.until_arrived().await;
+    chat.app.heard.until(|_| row_awaits_key(&chat)).await;
+
+    at_once.release();
+
+    chat.app
+        .heard
+        .until(|_| row_tells_undecryptable(&chat))
+        .await;
+    chat.app.server.state().e2ee_long_polls = None;
+    long_polls.release();
+    chat.app.heard.until(|_| row_reads(&chat, "secret")).await;
+}
+
+/// Anyone may publish a room once its events are stored, ahead of the sync
+/// that stored them getting to decrypt them.
+#[tokio::test]
+async fn a_refresh_right_after_storing_does_not_tell_of_what_was_not_tried_yet() {
+    let chat = Chat::start("refresh-race", true).await;
+    let bob = Writer::new(&chat).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+    let stored = pause::arm("rooms.sync.stored");
+    let refresh_meanwhile = async {
+        stored.until_arrived().await;
+        let rooms = BTreeSet::from([room().to_owned()]);
+        must(chat.session.rooms.refresh(rooms).await);
+        assert!(row_awaits_key(&chat));
+        stored.release();
+    };
+
+    tokio::join!(chat.say(vec![event]), refresh_meanwhile);
+
+    chat.app
+        .heard
+        .until(|_| row_tells_undecryptable(&chat))
+        .await;
+}
+
+#[tokio::test]
+async fn messages_lacking_keys_together_break_off_one_long_poll() {
+    let chat = Chat::start("one-catch-up", true).await;
+    let bob = Writer::new(&chat).await;
+    let long_polls = long_poll_under_way(&chat).await;
+    let at_first = requests_at_once(&chat);
+    let mut events = Vec::new();
+    for (number, id) in ["$a", "$b", "$c"].into_iter().enumerate() {
+        bob.new_session().await;
+        bob.device.send_room_key(ALICE, room()).await;
+        let body = format!("message {id}");
+        let (event, _) = bob.encrypted(id, plain(&body), number as u64 + 1).await;
+        events.push(event);
+    }
+
+    chat.say(events).await;
+
+    chat.app
+        .heard
+        .until(|_| row_reads(&chat, "message $c"))
+        .await;
+    long_polls.until_hung_up().await;
+    assert_eq!(requests_at_once(&chat) - at_first, 1);
+}
+
+/// Has the connection fail with `failure` on what it sends to catch up.
+async fn a_failed_catch_up_tells_at_once_and_reads_well_once_the_key_comes(
+    name: &str,
+    failure: Route,
+) {
+    let chat = Chat::start(name, true).await;
+    let bob = Writer::new(&chat).await;
+    let long_polls = long_poll_under_way(&chat).await;
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+    let e2ee = meteor_sync::E2EE_CONNECTION.to_owned();
+    chat.app.server.state().outages.push((e2ee, failure));
+
+    chat.say(vec![event]).await;
+
+    chat.app
+        .heard
+        .until(|_| row_tells_undecryptable(&chat))
+        .await;
+    long_polls.until_hung_up().await;
+
+    chat.app.server.state().outages.clear();
+    chat.app.server.state().e2ee_long_polls = None;
+    chat.app.heard.until(|_| row_reads(&chat, "secret")).await;
+}
+
+#[tokio::test]
+async fn offline_the_room_list_does_not_wait_for_the_network() {
+    let mut gone = Route::ok(json!({}));
+    gone.hangs_up = true;
+    a_failed_catch_up_tells_at_once_and_reads_well_once_the_key_comes("offline-key", gone).await;
+}
+
+#[tokio::test]
+async fn a_server_in_trouble_does_not_hold_up_the_room_list() {
+    let trouble = Route::with_status("503 Service Unavailable", json!({}));
+    a_failed_catch_up_tells_at_once_and_reads_well_once_the_key_comes("troubled-key", trouble)
+        .await;
+}
+
+#[tokio::test]
+async fn what_no_key_opens_is_told_without_asking_the_server() {
+    let chat = Chat::start("broken-event", true).await;
+    let bob = Writer::new(&chat).await;
+    bob.device.send_room_key(ALICE, room()).await;
+    let (first, _) = bob.encrypted("$a", plain("first"), 1).await;
+    chat.say(vec![first]).await;
+    chat.app.heard.until(|_| row_reads(&chat, "first")).await;
+    let (mut broken, _) = bob.encrypted("$b", plain("second"), 2).await;
+    broken["content"]["ciphertext"] = json!("not what the key opens");
+    let _long_polls = long_poll_under_way(&chat).await;
+    let at_first = requests_at_once(&chat);
+
+    chat.say(vec![broken]).await;
+
+    chat.app
+        .heard
+        .until(|_| row_tells_undecryptable(&chat))
+        .await;
+    assert_eq!(requests_at_once(&chat), at_first);
+}
+
+fn row_reads(chat: &Chat, text: &str) -> bool {
+    let snapshot = chat.session.rooms.snapshot();
+    let row = snapshot.rows.iter().find(|row| row.room_id == ROOM);
+    row.is_some_and(|row| String::from_utf8_lossy(&row.encoded).contains(text))
+}
+
+fn row(chat: &Chat) -> Value {
+    let snapshot = chat.session.rooms.snapshot();
+    let row = snapshot.rows.iter().find(|row| row.room_id == ROOM);
+    row.map_or(Value::Null, |row| {
+        must(serde_json::from_slice(&row.encoded))
+    })
+}
+
+fn row_awaits_key(chat: &Chat) -> bool {
+    row(chat)["lastMessage"]["awaitsKey"] == true
+}
+
+fn row_tells_undecryptable(chat: &Chat) -> bool {
+    row(chat)["lastMessage"]["preview"]["type"] == "unableToDecrypt" && !row_awaits_key(chat)
 }
 
 #[tokio::test]

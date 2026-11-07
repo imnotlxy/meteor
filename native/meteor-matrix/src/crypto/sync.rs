@@ -12,14 +12,15 @@ use super::{
     pause,
 };
 use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
-use matrix_sdk_crypto::{EncryptionSyncChanges, store::types::RoomKeyInfo};
+use matrix_sdk_crypto::{EncryptionSyncChanges, OlmMachine, store::types::RoomKeyInfo};
 use meteor_faults::crash_point;
 use meteor_net::{Net, NetError, SendOptions, SessionValidity};
 use meteor_store::{Store, SyncConnection};
 use meteor_sync::{
-    Backoff, Connection, EarliestRetry, Generation, Recovery, RequestInput, SyncBatch, SyncFailure,
+    Backoff, Connection, EarliestRetry, Generation, Recovery, RequestInput, RequestToken,
+    SyncBatch, SyncFailure,
 };
-use ruma::api::error::RetryAfter;
+use ruma::api::{client::sync::sync_events::v5, error::RetryAfter};
 use std::{
     future::Future,
     time::{Duration, Instant, SystemTime},
@@ -72,6 +73,14 @@ pub trait E2eeHost: Send + Sync {
     fn deliver(&self, changes: E2eeChanges) -> impl Future<Output = ()> + Send;
 }
 
+/// A request that got through to its end, one way or the other.
+struct Answered {
+    token: RequestToken,
+    response: Result<v5::Response, NetError>,
+    /// How far this settles [`CatchUp`](super::CatchUp), if it was sent for it.
+    covered: Option<u64>,
+}
+
 /// One e2ee connection. Dropping a round ends its usefulness: the connection
 /// still has the request under way, so it takes a new [`E2eeSync`] to go on.
 pub struct E2eeSync {
@@ -112,10 +121,12 @@ impl E2eeSync {
                 Ok(Round::Applied(changes)) => host.deliver(changes).await,
                 Ok(Round::Outrun | Round::Failed(Recovery::ResetConnection)) => {}
                 Ok(Round::Failed(Recovery::Retry(backoff) | Recovery::Rejected(backoff))) => {
+                    self.driver.catch_up().unreachable();
                     host.wait(&self.connection, backoff).await;
                     host.resuming(&self.connection);
                 }
                 Ok(Round::Failed(Recovery::Offline)) => {
+                    self.driver.catch_up().unreachable();
                     host.until_reachable(&self.connection).await;
                     self.connection.on_reachable();
                     host.resuming(&self.connection);
@@ -132,6 +143,7 @@ impl E2eeSync {
     pub async fn round(&mut self) -> Result<Round, CryptoError> {
         match self.exchange().await {
             Err(_) if self.driver.lost_turn() => {
+                self.driver.catch_up().unreachable();
                 self.driver.outrun_settled().await;
                 Ok(Round::Outrun)
             }
@@ -141,23 +153,18 @@ impl E2eeSync {
 
     async fn exchange(&mut self) -> Result<Round, CryptoError> {
         let guard = self.driver.guard().await?;
-        let outgoing = self.connection.next_request(RequestInput {
-            to_device_since: guard.store().next_batch_token().await?,
-            quiet_for: self.last_heard.elapsed(),
-        })?;
-        if outgoing.starts_new_session() {
-            guard.mark_all_tracked_users_as_dirty().await?;
-        }
-
-        let options = SendOptions::default().with_timeout(outgoing.deadline);
-        crash_point!("crypto.sync.request.before");
-        let response = self.net.send_with(outgoing.request, options).await;
+        self.driver.catch_up().reachable();
+        let Answered {
+            token,
+            response,
+            covered,
+        } = self.ask(&guard).await?;
         crash_point!("crypto.sync.response.after");
         let batch = match response {
-            Ok(response) => self.connection.on_response(outgoing.token, response)?,
+            Ok(response) => self.connection.on_response(token, response)?,
             Err(error) => {
                 let failure = sync_failure(&error);
-                let recovery = self.connection.on_failure(outgoing.token, failure)?;
+                let recovery = self.connection.on_failure(token, failure)?;
                 return self.after_failure(recovery).await;
             }
         };
@@ -177,13 +184,57 @@ impl E2eeSync {
         };
         self.connection.commit(batch.id())?;
         drop(guard);
+        if let Some(covered) = covered {
+            self.driver.catch_up().answer(covered);
+        }
         self.driver.wake_outgoing();
         Ok(Round::Applied(changes))
     }
 
+    /// Sends the next request, and when someone comes to wait for what the
+    /// server holds, trades a long poll for one that the server answers right
+    /// away. The lease stays through that, so no other process gets a turn.
+    async fn ask(&mut self, machine: &OlmMachine) -> Result<Answered, CryptoError> {
+        loop {
+            let outgoing = self.connection.next_request(RequestInput {
+                to_device_since: machine.store().next_batch_token().await?,
+                quiet_for: self.last_heard.elapsed(),
+            })?;
+            if outgoing.starts_new_session() {
+                machine.mark_all_tracked_users_as_dirty().await?;
+            }
+            let covered = self.driver.catch_up().wanted();
+            let outgoing = match covered {
+                Some(_) => outgoing.at_once(),
+                None => outgoing,
+            };
+            let token = outgoing.token;
+            let options = SendOptions::default().with_timeout(outgoing.deadline);
+            crash_point!("crypto.sync.request.before");
+            let sending = self.net.send_with(outgoing.request, options);
+            let response = match covered {
+                Some(_) => sending.await,
+                None => tokio::select! {
+                    biased;
+                    response = sending => response,
+                    () = self.driver.catch_up().until_wanted() => {
+                        // Stale only says that the exchange is over already.
+                        let _ = self.connection.cancel(token);
+                        continue;
+                    }
+                },
+            };
+            return Ok(Answered {
+                token,
+                response,
+                covered,
+            });
+        }
+    }
+
     async fn store_batch(
         &self,
-        machine: &matrix_sdk_crypto::OlmMachine,
+        machine: &OlmMachine,
         batch: &SyncBatch,
     ) -> Result<E2eeChanges, CryptoError> {
         let encryption = &batch.encryption;
@@ -220,6 +271,12 @@ impl E2eeSync {
                 .await?;
         }
         Ok(Round::Failed(recovery))
+    }
+}
+
+impl Drop for E2eeSync {
+    fn drop(&mut self) {
+        self.driver.catch_up().unreachable();
     }
 }
 

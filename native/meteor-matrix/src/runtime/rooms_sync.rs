@@ -11,7 +11,7 @@ use super::{
 };
 use crate::crypto::RoomTimeline;
 use crate::ops::publish_account_changes;
-use crate::rooms::{ApplyOutcome, RoomCountWatch};
+use crate::rooms::{ApplyOutcome, RoomCountWatch, RowHolds};
 use crate::timelines::Commit;
 use meteor_dto::{OwnMembershipData, SpaceRoomMembershipData};
 use meteor_net::SendOptions;
@@ -149,12 +149,12 @@ pub(super) async fn run(
                 };
                 last_heard = Instant::now();
                 match store_batch(running, batch.clone(), received_at).await {
-                    Ok(outcome) => {
+                    Ok((outcome, holds)) => {
                         if let Err(stale) = connection.commit(batch.id()) {
                             return PairEnd::Failed(stale.to_string());
                         }
                         publish_account_changes(&running.account, session, &batch, &outcome).await;
-                        after_commit(running, &batch, outcome, &mut count_watch);
+                        after_commit(running, &batch, outcome, holds, &mut count_watch);
                         session.reads.retry_failed(std::mem::take(&mut recovering));
                         follow_security(running, &batch).await;
                         running.progressed(Link::Rooms, connection.is_running());
@@ -229,32 +229,33 @@ async fn store_batch(
     running: &Running,
     batch: Arc<SyncBatch>,
     received_at: MilliSecondsSinceUnixEpoch,
-) -> Result<ApplyOutcome, String> {
+) -> Result<(ApplyOutcome, RowHolds), String> {
     let session = &running.session;
     members::follow_batch(session, &batch)
         .await
         .map_err(|error| error.to_string())?;
-    let outcome = session
+    let applied = session
         .rooms
-        .apply(batch.clone(), received_at)
+        .apply_held(batch.clone(), received_at)
         .await
         .map_err(|error| error.to_string())?;
     if let Err(error) = session.send.settle(&batch).await {
         eprintln!("meteor: taking sent rows off the queue failed: {error}");
     }
-    Ok(outcome)
+    Ok(applied)
 }
 
 fn after_commit(
     running: &Running,
     batch: &SyncBatch,
     mut outcome: ApplyOutcome,
+    holds: RowHolds,
     count_watch: &mut RoomCountWatch,
 ) {
     running
         .session
         .timelines
-        .committed(Commit::of(batch, &mut outcome));
+        .committed(Commit::of(batch, &mut outcome, holds));
     for (room_id, membership) in outcome.membership_changes {
         running
             .account

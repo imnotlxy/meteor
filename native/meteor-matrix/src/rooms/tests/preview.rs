@@ -195,7 +195,9 @@ async fn a_redaction_gives_the_preview_to_the_message_before() -> TestResult {
 #[tokio::test]
 async fn an_undecrypted_message_shows_until_it_decrypts() -> TestResult {
     let fixture = Fixture::new("undecrypted").await?;
-    fixture.joined(ROOM, vec![encrypted("$a")]).await?;
+    fixture
+        .sync_room(ROOM, joined_room(vec![encrypted("$a")]))
+        .await?;
     assert_eq!(
         fixture.row(ROOM)?["lastMessage"]["preview"]["type"],
         json!("unableToDecrypt")
@@ -209,6 +211,27 @@ async fn an_undecrypted_message_shows_until_it_decrypts() -> TestResult {
         )
         .await?;
     assert_eq!(fixture.preview_body(ROOM)?.as_deref(), Some("clear"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hold_nobody_saw_through_is_set_right_by_the_next_publish() -> TestResult {
+    let fixture = Fixture::new("hold-end").await?;
+    fixture.joined(ROOM, vec![text("$a", "one")]).await?;
+    let holds = fixture
+        .sync_room_held(ROOM, update(vec![encrypted("$b")]))
+        .await?;
+    let rooms = BTreeSet::from([room_id(ROOM)]);
+    fixture.model.refresh(rooms).await?;
+    let last_message = |row: Value| row["lastMessage"].clone();
+    assert_eq!(last_message(fixture.row(ROOM)?)["awaitsKey"], json!(true));
+
+    drop(holds);
+    fixture.model.refresh(BTreeSet::new()).await?;
+
+    let told = last_message(fixture.row(ROOM)?);
+    assert_eq!(told["preview"]["type"], json!("unableToDecrypt"));
+    assert_eq!(told.get("awaitsKey"), None);
     Ok(())
 }
 

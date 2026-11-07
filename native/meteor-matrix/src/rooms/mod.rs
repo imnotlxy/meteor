@@ -76,9 +76,9 @@ pub use unread::{UnreadState, unread_mentions};
 use crate::crypto::pause;
 use accepted::AcceptedWrite;
 use account::AccountView;
-use meteor_dto::AccountUnreadData;
+use meteor_dto::{AccountUnreadData, MessagePreviewData, RoomSummaryData};
 use meteor_store::{ReadTx, ReplayableTx, Store, StoreError, SyncConnection};
-use meteor_sync::SyncBatch;
+use meteor_sync::{RoomBatch, SyncBatch};
 use row::RowWork;
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId,
@@ -90,6 +90,7 @@ use ruma::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    fmt,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -136,7 +137,46 @@ struct Rows {
     last_ticket: u64,
     /// The ticket of the read each room's row comes from.
     newest_ticket: BTreeMap<OwnedRoomId, u64>,
+    /// How many [`RowHold`]s each room has.
+    held: BTreeMap<OwnedRoomId, u32>,
+    /// Rooms a hold ended on, for the next publish to set right: an end
+    /// without an owner to see to it, such as sync stopping, can't wait there.
+    unsettled: BTreeSet<OwnedRoomId>,
 }
+
+/// Has a room's row not tell of its latest message as undecryptable, all else
+/// of the row going out as usual: encrypted events are about to reach the
+/// store, or have and wait to be decrypted. Taken before they are stored, since
+/// anyone may publish the room from then on.
+///
+/// Whoever holds this ends it by dropping it, and failing or being cancelled
+/// does just that.
+pub struct RowHold {
+    rows: Arc<Mutex<Rows>>,
+    room_id: OwnedRoomId,
+}
+
+impl fmt::Debug for RowHold {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "RowHold({})", self.room_id)
+    }
+}
+
+impl Drop for RowHold {
+    fn drop(&mut self) {
+        let mut rows = self.rows.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(holds) = rows.held.get_mut(&self.room_id) {
+            *holds -= 1;
+            if *holds == 0 {
+                rows.held.remove(&self.room_id);
+            }
+        }
+        rows.unsettled.insert(self.room_id.clone());
+    }
+}
+
+/// Holds by room, of what a response brought.
+pub type RowHolds = BTreeMap<OwnedRoomId, RowHold>;
 
 /// The rooms of one account.
 pub struct RoomsModel {
@@ -144,7 +184,7 @@ pub struct RoomsModel {
     user_id: OwnedUserId,
     rules: Arc<RoomRules>,
     pack_revisions: Arc<PackRevisions>,
-    rows: Mutex<Rows>,
+    rows: Arc<Mutex<Rows>>,
     changes: broadcast::Sender<RoomListChange>,
     /// Counts the times the server's members moved past what the store has,
     /// so that an answer asked for before one can't pass for complete.
@@ -195,7 +235,7 @@ impl RoomsModel {
             user_id,
             rules,
             pack_revisions: Arc::default(),
-            rows: Mutex::default(),
+            rows: Arc::default(),
             members_outdated: Arc::default(),
             accepted: Arc::default(),
             changes,
@@ -231,14 +271,26 @@ impl RoomsModel {
         self.changes.subscribe()
     }
 
-    /// Stores a sync response along with its `pos`, and updates the list.
-    /// `received_at` belongs to the response, so that the same response always
-    /// gives the same rows.
+    /// [`Self::apply_held`] for who decrypts nothing after it.
     pub async fn apply(
         &self,
         batch: Arc<SyncBatch>,
         received_at: MilliSecondsSinceUnixEpoch,
     ) -> Result<ApplyOutcome, StoreError> {
+        let (outcome, _) = self.apply_held(batch, received_at).await?;
+        Ok(outcome)
+    }
+
+    /// Stores a sync response along with its `pos`, and updates the list.
+    /// `received_at` belongs to the response, so that the same response always
+    /// gives the same rows. The holds are on rooms that took in encrypted
+    /// events, for whoever decrypts those.
+    pub async fn apply_held(
+        &self,
+        batch: Arc<SyncBatch>,
+        received_at: MilliSecondsSinceUnixEpoch,
+    ) -> Result<(ApplyOutcome, RowHolds), StoreError> {
+        let mut holds = self.hold_rooms_bringing_encrypted(&batch);
         let user_id = self.user_id.clone();
         let rules = self.rules.clone();
         let pack_revisions = self.pack_revisions.clone();
@@ -258,9 +310,39 @@ impl RoomsModel {
                 Ok(outcome)
             })
             .await?;
-        self.publish(outcome.changed_rooms.iter().cloned().collect())
-            .await?;
-        Ok(outcome)
+        if !outcome.changed_rooms.is_empty() {
+            pause::at("rooms.sync.stored").await;
+        }
+        holds.retain(|room_id, _| outcome.brought_encrypted(room_id));
+        // A room on the list that took in encrypted events goes out from the
+        // timelines, once they tried decrypting: its row would otherwise tell of
+        // a new message as undecryptable that reads fine a moment later. A room
+        // new to the list has nothing to tell yet, and waiting would hold up the
+        // first screen.
+        let rooms = outcome
+            .changed_rooms
+            .iter()
+            .filter(|room_id| !holds.contains_key(*room_id))
+            .cloned()
+            .collect();
+        self.publish(rooms).await?;
+        Ok((outcome, holds))
+    }
+
+    fn hold_rooms_bringing_encrypted(&self, batch: &SyncBatch) -> RowHolds {
+        let mut rows = self.lock_rows();
+        let mut holds = RowHolds::new();
+        for (room_id, room) in &batch.rooms {
+            if rows.by_room.contains_key(room_id) && brings_encrypted(room) {
+                *rows.held.entry(room_id.clone()).or_default() += 1;
+                let hold = RowHold {
+                    rows: self.rows.clone(),
+                    room_id: room_id.clone(),
+                };
+                holds.insert(room_id.clone(), hold);
+            }
+        }
+        holds
     }
 
     /// Works the rooms out again after something they depend on changed:
@@ -531,12 +613,18 @@ impl RoomsModel {
     /// with a later ticket has seen every commit one with an earlier ticket
     /// was to show, and for a room both read only the later one counts. The
     /// change goes out with the rows still locked, so revisions go out in order.
-    async fn publish(&self, rooms: Vec<OwnedRoomId>) -> Result<(), StoreError> {
-        let ticket = {
+    async fn publish(&self, mut rooms: Vec<OwnedRoomId>) -> Result<(), StoreError> {
+        // Before reading: whatever the read finds of events a hold is for, the
+        // hold is in here, as it was taken before they were stored.
+        let (ticket, held) = {
             let mut rows = self.lock_rows();
             rows.last_ticket += 1;
-            rows.last_ticket
+            rooms.extend(std::mem::take(&mut rows.unsettled));
+            let held: BTreeSet<_> = rows.held.keys().cloned().collect();
+            (rows.last_ticket, held)
         };
+        rooms.sort_unstable();
+        rooms.dedup();
         let user_id = self.user_id.clone();
         let rules = self.rules.clone();
         #[cfg(test)]
@@ -548,7 +636,7 @@ impl RoomsModel {
         let encoded = self
             .store
             .read(move |tx| {
-                let encoded = encode_rows(tx, rooms, rules.as_ref(), &user_id);
+                let encoded = encode_rows(tx, rooms, &held, rules.as_ref(), &user_id);
                 #[cfg(test)]
                 if let Some(pause) = pause {
                     pause();
@@ -608,11 +696,25 @@ impl RoomsModel {
     }
 }
 
+fn brings_encrypted(room: &RoomBatch) -> bool {
+    let timeline = room.room.iter().flat_map(|room| &room.timeline);
+    timeline
+        .filter_map(|event| event.get_field::<String>("type").ok().flatten())
+        .any(|event_type| event_type == "m.room.encrypted")
+}
+
+fn note_awaited_key(summary: &mut RoomSummaryData) {
+    if let Some(message) = &mut summary.last_message {
+        message.awaits_key = matches!(message.preview, MessagePreviewData::UnableToDecrypt);
+    }
+}
+
 type EncodedRows = Vec<(OwnedRoomId, Option<(Vec<u8>, AccountUnreadData)>)>;
 
 fn encode_rows(
     tx: &ReadTx<'_>,
     rooms: Vec<OwnedRoomId>,
+    held: &BTreeSet<OwnedRoomId>,
     rules: &RoomRules,
     user_id: &ruma::UserId,
 ) -> Result<EncodedRows, StoreError> {
@@ -621,7 +723,10 @@ fn encode_rows(
     for room_id in rooms {
         let row = match tx.room(&room_id)? {
             Some(room) => list::summary(tx, &room, rules, &account)?
-                .map(|summary| {
+                .map(|mut summary| {
+                    if held.contains(&room_id) {
+                        note_awaited_key(&mut summary);
+                    }
                     row::encoded(&summary).map(|encoded| (encoded, list::unread_of(&summary)))
                 })
                 .transpose()?,

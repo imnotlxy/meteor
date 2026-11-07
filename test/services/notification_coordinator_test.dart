@@ -50,6 +50,7 @@ class _FakeNotificationService implements NotificationService {
   final Future<void>? initGate;
   final List<_ShownMessage> shown = [];
   final List<RoomNotification> shownNotifications = [];
+  final List<RoomNotification> replaced = [];
   final List<Map<String, ReadRoom>> cancelledReadRooms = [];
 
   @override
@@ -100,6 +101,11 @@ class _FakeNotificationService implements NotificationService {
       ),
     );
     shownNotifications.add(notification);
+  }
+
+  @override
+  Future<void> replaceMessage(RoomNotification notification) async {
+    replaced.add(notification);
   }
 
   @override
@@ -158,6 +164,7 @@ Map<String, Object?> _room({
   int timestamp = 0,
   bool isMention = false,
   bool isReplacement = false,
+  bool awaitsKey = false,
   String id = '!room:localhost',
   String notificationMode = 'allMessages',
   bool isOutdatedVersion = false,
@@ -185,6 +192,7 @@ Map<String, Object?> _room({
             'isSystem': isSystem,
             'isMention': isMention,
             'isReplacement': isReplacement,
+            if (awaitsKey) 'awaitsKey': true,
           },
     'unreadCount': unread,
     'unreadMentionsCount': mentions,
@@ -866,6 +874,56 @@ void main() {
             timestamp: 2,
           );
 
+      group('with its key perhaps on the way', () {
+        final awaiting = {
+          ...encrypted(unread: 1),
+          'lastMessage': {
+            ...encrypted(unread: 1)['lastMessage']! as Map<String, Object?>,
+            'awaitsKey': true,
+          },
+        };
+
+        setUp(() async {
+          await receive(
+            _room(
+              unread: 0,
+              mentions: 0,
+              body: 'old',
+              eventId: r'$old',
+              timestamp: 1,
+            ),
+          );
+          notifications.shown.clear();
+          await receive(awaiting);
+        });
+
+        test('counts at once and tells nothing yet', () async {
+          expect(notifications.shown, isEmpty);
+          expect(badge.counts.last, 1);
+        });
+
+        test('tells of the message once it reads', () async {
+          await receive(encrypted(unread: 1, text: 'secret'));
+
+          expect(shownBodies(), ['tpl2: secret']);
+          expect(notifications.replaced, isEmpty);
+        });
+
+        test('tells of the message as unreadable once the wait ends', () async {
+          await receive(encrypted(unread: 1));
+
+          expect(notifications.shown, hasLength(1));
+        });
+
+        test('tells of it once however often the row goes out', () async {
+          await receive(awaiting);
+          await receive(encrypted(unread: 1, text: 'secret'));
+          await receive(encrypted(unread: 1, text: 'secret'));
+
+          expect(shownBodies(), ['tpl2: secret']);
+        });
+      });
+
       test('notifies when the count rises along with the content', () async {
         await receive(encrypted(unread: 1));
         notifications.shown.clear();
@@ -894,6 +952,77 @@ void main() {
         await receive(encrypted(unread: 1, text: 'secret'));
 
         expect(notifications.shown, isEmpty);
+      });
+
+      test('has the notification read well once the key comes', () async {
+        await receive(encrypted(unread: 1));
+
+        await receive(encrypted(unread: 1, text: 'secret'));
+
+        final replaced = notifications.replaced.single;
+        expect(replaced.line.body, 'tpl2: secret');
+        expect(replaced.eventId, r'$secret');
+        expect(
+          replaced.line.timestamp,
+          notifications.shownNotifications.last.line.timestamp,
+        );
+      });
+
+      test(
+        'remembers what it told through summaries that change nothing',
+        () async {
+          await receive(encrypted(unread: 1));
+          await receive(encrypted(unread: 1));
+
+          await receive(encrypted(unread: 1, text: 'secret'));
+
+          expect(notifications.replaced.single.line.body, 'tpl2: secret');
+        },
+      );
+
+      test(
+        'leaves the notification when an older message comes back',
+        () async {
+          await receive(encrypted(unread: 1));
+
+          await receive(
+            _room(
+              unread: 1,
+              mentions: 0,
+              body: 'older',
+              eventId: r'$older',
+              timestamp: 1,
+            ),
+          );
+
+          expect(notifications.replaced, isEmpty);
+        },
+      );
+
+      test('has it read well only once', () async {
+        await receive(encrypted(unread: 1));
+        await receive(encrypted(unread: 1, text: 'secret'));
+        await receive(encrypted(unread: 1));
+        await receive(encrypted(unread: 1, text: 'secret'));
+
+        expect(notifications.replaced, hasLength(1));
+      });
+
+      test('leaves a message alone that was not told as unreadable', () async {
+        await receive(encrypted(unread: 1, text: 'secret'));
+        await receive(encrypted(unread: 1, text: 'secret'));
+
+        expect(notifications.replaced, isEmpty);
+      });
+
+      test('leaves alone what no notification was shown for', () async {
+        await settings.setNotificationsEnabled(false);
+        await receive(encrypted(unread: 1));
+        await settings.setNotificationsEnabled(true);
+
+        await receive(encrypted(unread: 1, text: 'secret'));
+
+        expect(notifications.replaced, isEmpty);
       });
     });
   });

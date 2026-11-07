@@ -114,6 +114,9 @@ class NotificationService {
   /// the app subscribes; a broadcast stream would drop that tap.
   NotificationTarget? _unclaimedTap;
 
+  /// The latest show of each notification ID that is yet to end.
+  final Map<int, Future<void>> _showsUnderWay = {};
+
   /// Advanced by every show and cancel. A show still awaiting its avatar
   /// compares them before presenting, so it neither revives a cancelled
   /// notification nor replaces a newer one for the same room.
@@ -122,6 +125,9 @@ class NotificationService {
   /// The conversations this process added to, by notification ID.
   final Map<int, _Conversation> _conversations = {};
   int _cancelAllGeneration = 0;
+
+  /// What the notification of each ID is of, where it shows a single message.
+  final Map<int, String?> _shownEvents = {};
 
   /// Plugin shows and cancels run one at a time, so a cancel cannot overtake
   /// the show before it. [LinuxNotifications] orders its own calls, without
@@ -389,6 +395,22 @@ class NotificationService {
   }
 
   Future<void> showMessage(RoomNotification notification) async {
+    final id = notificationIdFor(
+      notification.accountId ?? _runningAccountId(),
+      notification.roomId,
+    );
+    final showing = _show(notification);
+    _showsUnderWay[id] = showing;
+    try {
+      await showing;
+    } finally {
+      if (identical(_showsUnderWay[id], showing)) {
+        _showsUnderWay.remove(id);
+      }
+    }
+  }
+
+  Future<void> _show(RoomNotification notification) async {
     final roomId = notification.roomId;
     final target = NotificationTarget(
       accountId: notification.accountId ?? _runningAccountId(),
@@ -429,8 +451,10 @@ class NotificationService {
       return;
     }
 
-    final avatarUrl = notification.avatarUrl;
-    final avatar = await _avatars.prepare(roomId: roomId, avatarUrl: avatarUrl);
+    final avatar = await _avatars.prepare(
+      roomId: roomId,
+      avatarUrl: notification.avatarUrl,
+    );
 
     if (conversation != null) {
       final senderAvatar =
@@ -452,30 +476,53 @@ class NotificationService {
       return;
     }
 
+    final details = await _plainDetails(notification, avatar);
+
+    await _serializePluginCall(() async {
+      if (superseded()) {
+        return;
+      }
+      _shownEvents[id] = notification.eventId;
+      await _plugin.show(
+        id: id,
+        title: notification.roomName,
+        body: notification.line.body,
+        notificationDetails: details,
+        payload: target.encode(),
+      );
+    });
+  }
+
+  /// What a platform without conversations shows [notification] with.
+  /// [silently] for a change to what the user was already alerted to.
+  Future<NotificationDetails> _plainDetails(
+    RoomNotification notification,
+    PreparedNotificationAvatar? avatar, {
+    bool silently = false,
+  }) async {
     final avatarPath = avatar == null
         ? null
-        : await _avatars.writeTempPng(avatarUrl: avatarUrl!, avatar: avatar);
-
-    final details = NotificationDetails(
-      iOS: DarwinNotificationDetails(
-        presentAlert: true,
-        presentBadge: true,
-        presentSound: true,
-        interruptionLevel: notification.isMention
-            ? InterruptionLevel.timeSensitive
-            : InterruptionLevel.active,
-        attachments: _darwinAttachments(avatarPath),
-      ),
-      macOS: DarwinNotificationDetails(
-        presentAlert: true,
-        presentBadge: true,
-        presentSound: true,
-        interruptionLevel: notification.isMention
-            ? InterruptionLevel.timeSensitive
-            : InterruptionLevel.active,
-        attachments: _darwinAttachments(avatarPath),
-      ),
+        : await _avatars.writeTempPng(
+            avatarUrl: notification.avatarUrl!,
+            avatar: avatar,
+          );
+    final interruptionLevel = notification.isMention
+        ? InterruptionLevel.timeSensitive
+        : InterruptionLevel.active;
+    DarwinNotificationDetails darwin() => DarwinNotificationDetails(
+      presentAlert: !silently,
+      presentBadge: !silently,
+      presentSound: !silently,
+      presentBanner: silently ? false : null,
+      presentList: silently ? true : null,
+      interruptionLevel: interruptionLevel,
+      attachments: _darwinAttachments(avatarPath),
+    );
+    return NotificationDetails(
+      iOS: darwin(),
+      macOS: darwin(),
       windows: WindowsNotificationDetails(
+        audio: silently ? WindowsNotificationAudio.silent() : null,
         images: avatarPath == null
             ? const <WindowsImage>[]
             : <WindowsImage>[
@@ -488,9 +535,74 @@ class NotificationService {
               ],
       ),
     );
+  }
 
+  /// Has the line of [notification], shown before as encrypted and of the same
+  /// sender and moment, say what it turned out to say. It came in earlier to
+  /// the user, so nothing alerts them, and a notification they took away stays
+  /// away. Messages shown since stay as they are, and tapping still leads to
+  /// the latest of them.
+  Future<void> replaceMessage(RoomNotification notification) async {
+    await init();
+    final target = NotificationTarget(
+      accountId: notification.accountId ?? _runningAccountId(),
+      roomId: notification.roomId,
+      eventId: notification.eventId,
+      timestamp: notification.line.timestamp,
+    );
+    final id = notificationIdFor(target.accountId, notification.roomId);
+    // The key may overtake the notification it opens, which has yet to show
+    // and would then look taken away.
+    await _showsUnderWay[id]?.catchError((Object _) {});
+
+    final linux = _linux;
+    if (linux != null) {
+      final conversation = _conversations[id];
+      if (conversation != null &&
+          linux.shows(notification.roomId) &&
+          conversation.replaceLine(notification.line)) {
+        await _showOnLinux(linux, conversation, silently: true);
+      }
+      return;
+    }
+
+    final avatar = await _avatars.prepare(
+      roomId: notification.roomId,
+      avatarUrl: notification.avatarUrl,
+    );
+    if (_isAndroid) {
+      await _serializePluginCall(() async {
+        final shown = await _activeStyle(id);
+        final isShown = (shown?.messages ?? const <Message>[]).any(
+          (message) => notification.line.isSameMessageAs(_lineOf(message)),
+        );
+        if (!isShown) {
+          return;
+        }
+        // A push may have shown it without this process knowing, in which
+        // case what the system leads to stays.
+        final conversation = _conversations[id] ??= _Conversation()
+          ..add(
+            notification,
+            await _shownTarget(id, ifUnknown: target) ?? target,
+          );
+        await _postConversation(
+          id,
+          conversation..addLine(notification.line),
+          largeIcon: avatar?.pngBytes,
+          silently: true,
+        );
+      });
+      return;
+    }
+
+    final details = await _plainDetails(notification, avatar, silently: true);
     await _serializePluginCall(() async {
-      if (superseded()) {
+      if (_shownEvents[id] != notification.eventId) {
+        return;
+      }
+      final shown = await _plugin.getActiveNotifications();
+      if (shown.every((active) => active.id != id)) {
         return;
       }
       await _plugin.show(
@@ -503,45 +615,11 @@ class NotificationService {
     });
   }
 
-  /// Has the line of [notification], shown before as encrypted and of the same
-  /// sender and moment, say what it turned out to say. It came in long ago to
-  /// the user, so nothing alerts them, and a notification they took away stays
-  /// away. Only what keeps conversations has a line to replace.
-  Future<void> replaceMessage(RoomNotification notification) async {
-    if (!_isAndroid) {
-      return;
-    }
-    await init();
-    final target = NotificationTarget(
-      accountId: notification.accountId ?? _runningAccountId(),
-      roomId: notification.roomId,
-      eventId: notification.eventId,
-      timestamp: notification.line.timestamp,
-    );
-    final id = notificationIdFor(target.accountId, notification.roomId);
-    final avatar = await _avatars.prepare(
-      roomId: notification.roomId,
-      avatarUrl: notification.avatarUrl,
-    );
-    await _serializePluginCall(() async {
-      if (await _activeStyle(id) == null) {
-        return;
-      }
-      final conversation = (_conversations[id] ??= _Conversation());
-      conversation.add(notification, target);
-      await _postConversation(
-        id,
-        conversation,
-        largeIcon: avatar?.pngBytes,
-        silently: true,
-      );
-    });
-  }
-
   Future<void> _showOnLinux(
     LinuxNotifications linux,
-    _Conversation conversation,
-  ) => linux.show(
+    _Conversation conversation, {
+    bool silently = false,
+  }) => linux.show(
     roomId: conversation.target.roomId,
     title: conversation.roomName,
     body: conversation.lines.map((line) => line.body).join('\n'),
@@ -552,6 +630,7 @@ class NotificationService {
       replyPlaceholder: _l10n.notificationReplyHint,
     ),
     image: conversation.image,
+    silently: silently,
   );
 
   /// Adds what [conversation] has not shown yet to what the system shows.
@@ -809,6 +888,7 @@ class NotificationService {
   void _forgetNotification(int id) {
     _advanceRoomGeneration(id);
     _conversations.remove(id);
+    _shownEvents.remove(id);
     IsolateNameServer.removePortNameMapping(_repliedMark(id));
   }
 
@@ -856,6 +936,7 @@ class NotificationService {
     _cancelAllGeneration++;
     _roomGenerations.clear();
     _conversations.clear();
+    _shownEvents.clear();
     if (!_initialized) {
       return;
     }
@@ -984,9 +1065,20 @@ class _Conversation {
     return this;
   }
 
+  /// Whether a line of the same message was there to take the place of.
+  bool replaceLine(NotificationLine line) {
+    if (!lines.any(line.isSameMessageAs)) {
+      return false;
+    }
+    addLine(line);
+    return true;
+  }
+
   List<NotificationLine> takeUnshown() {
     final unshown = lines;
-    if (unshown.isNotEmpty) {
+    final latest = latestLine;
+    if (unshown.isNotEmpty &&
+        (latest == null || !latest.timestamp.isAfter(unshown.last.timestamp))) {
       latestLine = unshown.last;
     }
     lines = [];

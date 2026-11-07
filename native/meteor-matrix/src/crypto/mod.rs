@@ -10,6 +10,7 @@ mod account_data;
 mod backup;
 mod backup_stream;
 mod bootstrap;
+mod catch_up;
 mod driver;
 mod identity_reset;
 mod identity_warnings;
@@ -31,6 +32,7 @@ mod verification;
 
 pub use backup::{BackedUpKey, BackupPhase, ImportedKeys};
 pub use bootstrap::OwnVerification;
+pub use catch_up::CatchUp;
 pub use driver::{CryptoDriver, CryptoError, CryptoGuard, CryptoStoreAccess, Holder};
 #[cfg(test)]
 pub(crate) use key_downloads::UNDECRYPTABLE_GRACE;

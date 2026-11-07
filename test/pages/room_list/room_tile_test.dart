@@ -89,18 +89,22 @@ void main() {
       }) async => null;
     });
 
-    RoomSummary roomWith(MessagePreview preview, {int unreadCount = 0}) =>
-        RoomSummary(
-          id: '!r:localhost',
-          name: 'Room',
-          unreadCount: unreadCount,
-          lastMessage: RoomMessageBrief(
-            preview: preview,
-            timestamp: DateTime(2026, 10, 29),
-            senderId: '@bob:localhost',
-            senderName: 'Bob',
-          ),
-        );
+    RoomSummary roomWith(
+      MessagePreview preview, {
+      int unreadCount = 0,
+      bool awaitsKey = false,
+    }) => RoomSummary(
+      id: '!r:localhost',
+      name: 'Room',
+      unreadCount: unreadCount,
+      lastMessage: RoomMessageBrief(
+        preview: preview,
+        timestamp: DateTime(2026, 10, 29),
+        senderId: '@bob:localhost',
+        senderName: 'Bob',
+        awaitsKey: awaitsKey,
+      ),
+    );
 
     MessagePreview media(
       MessagePreviewType type, {
@@ -171,6 +175,20 @@ void main() {
     // The tile merges its semantics, so the thumbnail's label is read as a
     // line of its own right after the sender.
     RegExp readsMedia(String label) => RegExp('Bob: \\n$label(\\n|\$)');
+
+    testWidgets('a message whose key may be on the way reads as nothing yet', (
+      tester,
+    ) async {
+      await pumpPreviewTile(
+        tester,
+        roomWith(
+          const MessagePreview(type: MessagePreviewType.unableToDecrypt),
+          awaitsKey: true,
+        ),
+      );
+
+      expect(previewText(tester), 'Bob: ');
+    });
 
     testWidgets('puts a thumbnail before the caption', (tester) async {
       await pumpPreviewTile(tester, roomWith(image(caption: 'Sunset')));

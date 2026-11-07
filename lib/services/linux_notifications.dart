@@ -206,12 +206,19 @@ class LinuxNotifications {
   /// does one finding no connection, which goes out when one is made. A bus
   /// that has gone would leave that wait unanswered, so it is asked something
   /// as well, which is what reveals the loss and ends the call.
+  /// Whether the room has a notification up or on its way to the server.
+  bool shows(String roomId) =>
+      _idsByRoom.containsKey(roomId) ||
+      _callsByRoom.containsKey(roomId) ||
+      _waitingByRoom.containsKey(roomId);
+
   Future<void> show({
     required String roomId,
     required String title,
     required String body,
     required LinuxNotificationLabels labels,
     PreparedNotificationAvatar? image,
+    bool silently = false,
   }) async {
     final notification = _RoomNotification(
       roomId: roomId,
@@ -219,6 +226,7 @@ class LinuxNotifications {
       body: body,
       labels: labels,
       image: image,
+      silently: silently,
     );
     final call = _callsByRoom[roomId];
     if (call != null) {
@@ -271,6 +279,7 @@ class LinuxNotifications {
         DBusDict.stringVariant({
           'desktop-entry': const DBusString(_appId),
           'category': const DBusString(_category),
+          if (notification.silently) 'suppress-sound': const DBusBoolean(true),
           if (canReply) ...{
             'x-kde-reply-placeholder-text': DBusString(labels.replyPlaceholder),
             'x-kde-reply-submit-button-text': DBusString(labels.reply),
@@ -408,6 +417,7 @@ class _RoomNotification {
     required this.body,
     required this.labels,
     required this.image,
+    required this.silently,
   });
 
   final String roomId;
@@ -415,6 +425,7 @@ class _RoomNotification {
   final String body;
   final LinuxNotificationLabels labels;
   final PreparedNotificationAvatar? image;
+  final bool silently;
 }
 
 /// A `Notify` call on its way.

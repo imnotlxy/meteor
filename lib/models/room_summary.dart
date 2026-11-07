@@ -297,6 +297,10 @@ class RoomMessageBrief {
   /// the original's but [timestamp] the edit's, so it is no new message.
   final bool isReplacement;
 
+  /// Undecrypted with its key perhaps on the way: nothing is to be told of
+  /// this message yet, not even that it can't be read.
+  final bool awaitsKey;
+
   const RoomMessageBrief({
     this.eventId,
     required this.preview,
@@ -308,7 +312,11 @@ class RoomMessageBrief {
     this.isSystem = false,
     this.isMention = false,
     this.isReplacement = false,
+    this.awaitsKey = false,
   });
+
+  /// What a list shows of this message.
+  MessagePreview? get shownPreview => awaitsKey ? null : preview;
 
   /// Short label of who sent this message, or null for system events whose
   /// content already names the actor (e.g. "Alice joined the room").
@@ -331,6 +339,7 @@ class RoomMessageBrief {
       isSystem: json.boolean('isSystem'),
       isMention: json.boolean('isMention'),
       isReplacement: json.boolean('isReplacement'),
+      awaitsKey: json.booleanOrNull('awaitsKey') ?? false,
     );
   }
 }

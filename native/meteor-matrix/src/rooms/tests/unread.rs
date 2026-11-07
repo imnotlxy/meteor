@@ -484,7 +484,9 @@ async fn new_push_rules_reach_messages_stored_earlier() -> TestResult {
 #[tokio::test]
 async fn a_late_decryption_counts_the_mention_it_reveals() -> TestResult {
     let fixture = Fixture::new("late-mention").await?;
-    fixture.joined(ROOM, vec![encrypted("$secret")]).await?;
+    fixture
+        .sync_room(ROOM, joined_room(vec![encrypted("$secret")]))
+        .await?;
     assert_eq!(fixture.counts(ROOM)?, (1, 0));
     assert_eq!(
         fixture.row(ROOM)?["lastMessage"]["preview"]["type"],

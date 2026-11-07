@@ -484,6 +484,7 @@ fn identified_brief(
         is_system,
         is_mention: push.verdict(shown).highlights,
         is_replacement: false,
+        awaits_key: false,
     })
 }
 
@@ -502,6 +503,7 @@ fn invite_brief(inviter: Option<&UserId>, at: MilliSecondsSinceUnixEpoch) -> Roo
         is_system: true,
         is_mention: false,
         is_replacement: false,
+        awaits_key: false,
     }
 }
 
@@ -524,5 +526,6 @@ fn sending_brief(
         is_system: false,
         is_mention: false,
         is_replacement: false,
+        awaits_key: false,
     })
 }

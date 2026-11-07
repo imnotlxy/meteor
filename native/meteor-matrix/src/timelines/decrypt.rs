@@ -2,8 +2,11 @@
 
 use super::{Commit, RoomChange, Timelines, lock, pagination::ids_of};
 use crate::accounts::AccountEvent;
-use crate::crypto::{FetchedRoomKeys, KeyReport, KeyRequest};
-use crate::rooms::event_log::{is_undecrypted, with_decrypted};
+use crate::crypto::{FetchedRoomKeys, KeyReport, KeyRequest, pause};
+use crate::rooms::{
+    RowHold,
+    event_log::{is_undecrypted, with_decrypted},
+};
 use futures_util::StreamExt;
 use matrix_sdk_crypto::{
     DecryptionSettings, OlmMachine, RoomEventDecryptionResult, TrustRequirement,
@@ -20,6 +23,27 @@ use tokio::sync::broadcast;
 const DECRYPTION: DecryptionSettings = DecryptionSettings {
     sender_device_trust_requirement: TrustRequirement::Untrusted,
 };
+
+/// New events of a room that wait for a key.
+#[derive(Debug)]
+pub(super) struct Lacking {
+    ids: Vec<OwnedEventId>,
+    _hold: Option<RowHold>,
+}
+
+/// By room.
+pub(super) type LackingKeys = BTreeMap<OwnedRoomId, Lacking>;
+
+struct Attempt {
+    decrypted: Vec<OwnedEventId>,
+    lacking_key: Vec<OwnedEventId>,
+}
+
+enum Decryption {
+    Clear(Box<StoredEvent>),
+    LacksKey,
+    Failed,
+}
 
 /// Runs for as long as the account does. What a crash left undecrypted
 /// between a commit and this task goes first.
@@ -42,6 +66,9 @@ pub async fn run(timelines: Timelines) {
     let mut send_updates = timelines.inner.send.subscribe();
     let mut trust_changes = timelines.follow_trust();
     let Some(mut fetched_keys) = timelines.inner.security.take_fetched_room_keys() else {
+        return;
+    };
+    let Some(mut caught_up) = lock(&timelines.inner.caught_up_receiver).take() else {
         return;
     };
     timelines.retry_with_known_keys().await;
@@ -83,6 +110,10 @@ pub async fn run(timelines: Timelines) {
                 let Some(fetched) = fetched else { return };
                 timelines.take_fetched_keys(fetched).await;
             }
+            lacking = caught_up.recv() => {
+                let Some(lacking) = lacking else { return };
+                timelines.try_after_catching_up(lacking).await;
+            }
             update = send_updates.recv() => match update {
                 Ok(update) => timelines.take_send_update(update).await,
                 Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -101,19 +132,24 @@ pub async fn run(timelines: Timelines) {
 }
 
 impl Timelines {
-    async fn take_commit(&self, commit: Commit) {
-        let mut decrypted = BTreeSet::new();
-        for (room_id, room) in &commit.rooms {
-            if !room.encrypted.is_empty()
-                && !self
-                    .decrypt_ids(room_id, room.encrypted.clone())
-                    .await
-                    .is_empty()
-            {
-                decrypted.insert(room_id.clone());
+    async fn take_commit(&self, mut commit: Commit) {
+        pause::at("timelines.commit.taking").await;
+        let mut tried = BTreeSet::new();
+        let mut lacking = LackingKeys::new();
+        for (room_id, room) in &mut commit.rooms {
+            if room.encrypted.is_empty() {
+                continue;
+            }
+            let ids = self.decrypt_new(room_id, room.encrypted.clone()).await;
+            let hold = room.hold.take();
+            tried.insert(room_id.clone());
+            if !ids.is_empty() {
+                let _hold = hold;
+                lacking.insert(room_id.clone(), Lacking { ids, _hold });
             }
         }
-        self.refresh_rooms(decrypted).await;
+        self.refresh_rooms(tried).await;
+        self.catch_up_for(lacking);
         if commit.account_data {
             self.account_data_changed().await;
         }
@@ -140,6 +176,38 @@ impl Timelines {
         if let Some(taken) = commit.taken {
             let _ = taken.send(());
         }
+    }
+
+    /// Lets the e2ee connection fetch what the server holds before the rooms
+    /// tell of anything as undecryptable: the key is usually on its way there,
+    /// and a notification once sent can't take its sound back. Nothing else
+    /// waits for this: what is open shows the events right away, and the room
+    /// list has all but the wording of the message, which a key arriving
+    /// meanwhile settles by itself.
+    fn catch_up_for(&self, lacking: LackingKeys) {
+        if lacking.is_empty() {
+            return;
+        }
+        let crypto = self.inner.crypto.clone();
+        let caught_up = self.inner.caught_up.clone();
+        self.inner.tasks.spawn(async move {
+            crypto.catch_up().settled().await;
+            let _ = caught_up.send(lacking);
+        });
+    }
+
+    /// Whatever is still undecryptable now is told as such. Its key may yet
+    /// come, which [`Self::retry_keys`] sees to.
+    async fn try_after_catching_up(&self, lacking: LackingKeys) {
+        let mut rooms = BTreeSet::new();
+        for (room_id, Lacking { ids, _hold }) in lacking {
+            let decrypted = self.decrypt_ids(&room_id, ids).await;
+            if !decrypted.is_empty() {
+                self.show_rewritten(&room_id, decrypted).await;
+            }
+            rooms.insert(room_id);
+        }
+        self.refresh_rooms(rooms).await;
     }
 
     fn tell_index(&self, room_id: &RoomId, change: &RoomChange) {
@@ -332,6 +400,20 @@ impl Timelines {
         }
     }
 
+    /// Decrypts events that just came, and returns those lacking a key.
+    async fn decrypt_new(&self, room_id: &RoomId, ids: Vec<OwnedEventId>) -> Vec<OwnedEventId> {
+        let events = match self.read_events(room_id, ids).await {
+            Ok(events) => events,
+            Err(error) => {
+                eprintln!("meteor: reading events to decrypt failed: {error}");
+                return Vec::new();
+            }
+        };
+        let attempt = self.attempt_decrypting(room_id, events).await;
+        self.note_decrypted(room_id, attempt.decrypted);
+        attempt.lacking_key
+    }
+
     async fn read_events(
         &self,
         room_id: &RoomId,
@@ -420,12 +502,16 @@ impl Timelines {
         events: Vec<StoredEvent>,
     ) -> Vec<OwnedEventId> {
         let decrypted = self.decrypt_unnoted(room_id, events).await;
+        self.note_decrypted(room_id, decrypted.clone());
+        decrypted
+    }
+
+    fn note_decrypted(&self, room_id: &RoomId, decrypted: Vec<OwnedEventId>) {
         if !decrypted.is_empty() {
             self.inner
                 .security
-                .note_events_decrypted(room_id, decrypted.clone());
+                .note_events_decrypted(room_id, decrypted);
         }
-        decrypted
     }
 
     /// [`Self::decrypt`] for who takes the outcome to the index itself.
@@ -434,19 +520,29 @@ impl Timelines {
         room_id: &RoomId,
         events: Vec<StoredEvent>,
     ) -> Vec<OwnedEventId> {
+        self.attempt_decrypting(room_id, events).await.decrypted
+    }
+
+    async fn attempt_decrypting(&self, room_id: &RoomId, events: Vec<StoredEvent>) -> Attempt {
         let machine = self.inner.crypto.machine();
         let mut decrypted = Vec::new();
+        let mut lacking_key = Vec::new();
         for event in events.iter().filter(|event| is_undecrypted(event)) {
             #[cfg(test)]
             self.inner
                 .decrypt_attempts
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            if let Some(clear) = decrypt_event(&machine, room_id, event).await {
-                decrypted.push(clear);
+            match try_decrypting(&machine, room_id, event).await {
+                Decryption::Clear(clear) => decrypted.push(*clear),
+                Decryption::LacksKey => lacking_key.push(event.event_id.clone()),
+                Decryption::Failed => {}
             }
         }
         if decrypted.is_empty() {
-            return Vec::new();
+            return Attempt {
+                decrypted: Vec::new(),
+                lacking_key,
+            };
         }
         let ids: Vec<OwnedEventId> = decrypted
             .iter()
@@ -457,12 +553,16 @@ impl Timelines {
             .store
             .write_replayable(move |tx| write_decrypted(tx, &decrypted))
             .await;
-        match written {
+        let decrypted = match written {
             Ok(()) => ids,
             Err(error) => {
                 eprintln!("meteor: storing decrypted events failed: {error}");
                 Vec::new()
             }
+        };
+        Attempt {
+            decrypted,
+            lacking_key,
         }
     }
 }
@@ -486,19 +586,34 @@ pub(crate) async fn decrypt_event(
     room_id: &RoomId,
     event: &StoredEvent,
 ) -> Option<StoredEvent> {
+    match try_decrypting(machine, room_id, event).await {
+        Decryption::Clear(clear) => Some(*clear),
+        Decryption::LacksKey | Decryption::Failed => None,
+    }
+}
+
+async fn try_decrypting(machine: &OlmMachine, room_id: &RoomId, event: &StoredEvent) -> Decryption {
     let wire = event.raw.clone().cast_unchecked::<EncryptedEvent>();
     let result = machine
         .try_decrypt_room_event(&wire, room_id, &DECRYPTION)
         .await;
     match result {
         Ok(RoomEventDecryptionResult::Decrypted(clear)) => {
-            let info = serde_json::to_vec(&clear.encryption_info).ok()?;
-            Some(with_decrypted(event, clear.event.cast_unchecked(), info))
+            let Ok(info) = serde_json::to_vec(&clear.encryption_info) else {
+                return Decryption::Failed;
+            };
+            let clear = with_decrypted(event, clear.event.cast_unchecked(), info);
+            Decryption::Clear(Box::new(clear))
         }
-        Ok(RoomEventDecryptionResult::UnableToDecrypt(_)) => None,
+        Ok(RoomEventDecryptionResult::UnableToDecrypt(info)) => {
+            match info.reason.is_missing_room_key() {
+                true => Decryption::LacksKey,
+                false => Decryption::Failed,
+            }
+        }
         Err(error) => {
             eprintln!("meteor: decrypting an event failed: {error}");
-            None
+            Decryption::Failed
         }
     }
 }

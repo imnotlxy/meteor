@@ -166,6 +166,19 @@ impl Fixture {
         self.sync(json!({ "rooms": { room: entry } })).await
     }
 
+    pub(super) async fn sync_room_held(
+        &self,
+        room: &str,
+        entry: Value,
+    ) -> Result<super::RowHolds, Box<dyn std::error::Error>> {
+        let batch = self.next_batch(json!({ "rooms": { room: entry } }))?;
+        let applied = self
+            .model
+            .apply_held(Arc::new(batch), received_at())
+            .await?;
+        Ok(applied.1)
+    }
+
     /// Takes a room with the user in it, then `timeline` as it happens, with
     /// nothing missing before it.
     pub(super) async fn joined(

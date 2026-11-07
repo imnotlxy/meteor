@@ -7,8 +7,8 @@ use common::{
     turn,
 };
 use meteor_sync::{
-    Backoff, Busy, Connection, EarliestRetry, Generation, MAX_OPENED_ROOMS, PUSH_KEYS_CONNECTION,
-    PUSH_ROOM_CONNECTION, Recovery, RequestInput, Stale, SyncFailure,
+    Backoff, Busy, Connection, EarliestRetry, Generation, MAX_OPENED_ROOMS, NETWORK_TIMEOUT,
+    PUSH_KEYS_CONNECTION, PUSH_ROOM_CONNECTION, Recovery, RequestInput, Stale, SyncFailure,
 };
 use ruma::{
     api::{
@@ -191,6 +191,17 @@ fn a_reset_forgets_the_size_of_the_list() -> TestResult {
 
     let grown = connection.next_request(RequestInput::default())?;
     assert_eq!(list_range(&grown), Some((0, 99)));
+    Ok(())
+}
+
+#[test]
+fn a_request_at_once_is_given_only_as_long_as_the_network_takes() -> TestResult {
+    let mut e2ee = e2ee_connection(Some("e2ee-pos"));
+
+    let outgoing = e2ee.next_request(e2ee_input("token"))?.at_once();
+
+    assert_eq!(outgoing.request.timeout, Some(Duration::ZERO));
+    assert_eq!(outgoing.deadline, NETWORK_TIMEOUT);
     Ok(())
 }
 

@@ -66,6 +66,14 @@ impl Outgoing {
     pub fn starts_new_session(&self) -> bool {
         self.request.pos.is_none()
     }
+
+    /// For someone waiting on what the server holds by now: it answers right
+    /// away, news or not.
+    pub fn at_once(mut self) -> Self {
+        self.request.timeout = Some(Duration::ZERO);
+        self.deadline = NETWORK_TIMEOUT;
+        self
+    }
 }
 
 /// The exchange going on rules out a new request.

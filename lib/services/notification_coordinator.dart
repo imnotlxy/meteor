@@ -310,6 +310,7 @@ class NotificationCoordinator {
     final next = _snapshotFromRoom(
       room,
       notifiedEventId: previous?.notifiedEventId,
+      notifiedUndecrypted: previous?.notifiedUndecrypted ?? false,
     );
     _snapshots[room.id] = next;
 
@@ -337,6 +338,13 @@ class NotificationCoordinator {
 
     final lastMessage = room.lastMessage;
     if (lastMessage == null || lastMessage.isOwnMessage) {
+      return;
+    }
+
+    // Everything but what it says is known, so the row goes out; what the
+    // summary without this mark brings is news against what came before.
+    if (lastMessage.awaitsKey) {
+      _snapshots[room.id] = previous;
       return;
     }
 
@@ -370,6 +378,24 @@ class NotificationCoordinator {
     if (!isNews) {
       if (countsRose) {
         _snapshots[room.id] = next.withCountsOf(previous);
+      } else if (previous.notifiedUndecrypted &&
+          !_isUndecrypted(lastMessage) &&
+          lastMessage.eventId == previous.notifiedEventId) {
+        // A key may come after its message, which sync brings separately: the
+        // notification is up by then, and only here does it get to read well.
+        _snapshots[room.id] = next.withNotified(
+          lastMessage.eventId,
+          undecrypted: false,
+        );
+        unawaited(
+          _notifications.replaceMessage(
+            _notificationOf(
+              room,
+              lastMessage,
+              isMention: lastMessage.isMention,
+            ),
+          ),
+        );
       }
       return;
     }
@@ -399,8 +425,23 @@ class NotificationCoordinator {
       return;
     }
 
-    _snapshots[room.id] = next.withNotified(lastMessage.eventId);
+    _snapshots[room.id] = next.withNotified(
+      lastMessage.eventId,
+      undecrypted: _isUndecrypted(lastMessage),
+    );
 
+    unawaited(
+      _notifications.showMessage(
+        _notificationOf(room, lastMessage, isMention: isMention),
+      ),
+    );
+  }
+
+  RoomNotification _notificationOf(
+    RoomSummary room,
+    RoomMessageBrief lastMessage, {
+    required bool isMention,
+  }) {
     final sender = lastMessage.isSystem ? null : lastMessage.senderName;
     String wordedFor({required bool isDirect}) => notificationBody(
       _l10n,
@@ -411,24 +452,20 @@ class NotificationCoordinator {
       isMention: isMention,
     );
 
-    unawaited(
-      _notifications.showMessage(
-        RoomNotification(
-          roomId: room.id,
-          roomName: room.name,
-          isDirect: room.isDirect,
-          isMention: isMention,
-          eventId: lastMessage.eventId,
-          avatarUrl: room.avatarUrl,
-          senderAvatarUrl: lastMessage.senderAvatarUrl,
-          line: NotificationLine(
-            senderId: lastMessage.senderId,
-            senderName: lastMessage.senderName,
-            text: wordedFor(isDirect: true),
-            body: wordedFor(isDirect: room.isDirect),
-            timestamp: lastMessage.timestamp,
-          ),
-        ),
+    return RoomNotification(
+      roomId: room.id,
+      roomName: room.name,
+      isDirect: room.isDirect,
+      isMention: isMention,
+      eventId: lastMessage.eventId,
+      avatarUrl: room.avatarUrl,
+      senderAvatarUrl: lastMessage.senderAvatarUrl,
+      line: NotificationLine(
+        senderId: lastMessage.senderId,
+        senderName: lastMessage.senderName,
+        text: wordedFor(isDirect: true),
+        body: wordedFor(isDirect: room.isDirect),
+        timestamp: lastMessage.timestamp,
       ),
     );
   }
@@ -455,6 +492,7 @@ class NotificationCoordinator {
   _RoomNotificationSnapshot _snapshotFromRoom(
     RoomSummary room, {
     String? notifiedEventId,
+    bool notifiedUndecrypted = false,
   }) {
     final lastMessage = room.lastMessage;
     return _RoomNotificationSnapshot(
@@ -465,6 +503,7 @@ class NotificationCoordinator {
       lastMessageUndecrypted:
           lastMessage != null && _isUndecrypted(lastMessage),
       notifiedEventId: notifiedEventId,
+      notifiedUndecrypted: notifiedUndecrypted,
     );
   }
 }
@@ -477,6 +516,7 @@ class _RoomNotificationSnapshot {
     required this.lastMessageTimestamp,
     required this.lastMessageUndecrypted,
     required this.notifiedEventId,
+    required this.notifiedUndecrypted,
   });
 
   final int unreadCount;
@@ -488,6 +528,9 @@ class _RoomNotificationSnapshot {
   /// The latest message a notification was shown for.
   final String? notifiedEventId;
 
+  /// Whether that notification says its message could not be read.
+  final bool notifiedUndecrypted;
+
   /// Keeps the rise from [earlier]'s counts unconsumed, so that the message
   /// behind it is still recognized as unread once it arrives.
   _RoomNotificationSnapshot withCountsOf(_RoomNotificationSnapshot earlier) {
@@ -498,10 +541,14 @@ class _RoomNotificationSnapshot {
       lastMessageTimestamp: lastMessageTimestamp,
       lastMessageUndecrypted: lastMessageUndecrypted,
       notifiedEventId: notifiedEventId,
+      notifiedUndecrypted: notifiedUndecrypted,
     );
   }
 
-  _RoomNotificationSnapshot withNotified(String? eventId) {
+  _RoomNotificationSnapshot withNotified(
+    String? eventId, {
+    required bool undecrypted,
+  }) {
     return _RoomNotificationSnapshot(
       unreadCount: unreadCount,
       unreadMentionsCount: unreadMentionsCount,
@@ -509,6 +556,7 @@ class _RoomNotificationSnapshot {
       lastMessageTimestamp: lastMessageTimestamp,
       lastMessageUndecrypted: lastMessageUndecrypted,
       notifiedEventId: eventId,
+      notifiedUndecrypted: undecrypted,
     );
   }
 }

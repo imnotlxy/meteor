@@ -26,7 +26,7 @@ mod view;
 
 use crate::accounts::{Account, AccountEvent, AccountTasks, GlobalSettings, TimelineHistoryGap};
 use crate::crypto::{CryptoDriver, KeyRequest, Security};
-use crate::rooms::{ApplyOutcome, RoomsModel, is_known_encrypted};
+use crate::rooms::{ApplyOutcome, RoomsModel, RowHold, RowHolds, is_known_encrypted};
 use crate::runtime::SyncControl;
 use crate::search::{BackfillTurns, ForegroundWork, IndexInbox};
 use crate::send::{SendQueue, SendUpdate};
@@ -48,6 +48,7 @@ use std::{
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio_util::sync::CancellationToken;
 
+use decrypt::LackingKeys;
 pub(crate) use decrypt::decrypt_event;
 pub use decrypt::run;
 pub use focused::FocusedOpening;
@@ -113,6 +114,8 @@ struct RoomCommit {
     change: RoomChange,
     /// Of what is fresh, the events to decrypt first.
     encrypted: Vec<OwnedEventId>,
+    /// Over the room's row until decrypting those is dealt with.
+    hold: Option<RowHold>,
     typing: Option<Raw<SyncTypingEvent>>,
 }
 
@@ -124,7 +127,7 @@ struct StateHead {
 impl Commit {
     /// Sums up a stored response, so that the task after it reads no more of
     /// the response than this.
-    pub(crate) fn of(batch: &SyncBatch, outcome: &mut ApplyOutcome) -> Self {
+    pub(crate) fn of(batch: &SyncBatch, outcome: &mut ApplyOutcome, mut holds: RowHolds) -> Self {
         let left = outcome
             .membership_changes
             .iter()
@@ -159,6 +162,7 @@ impl Commit {
                 RoomCommit {
                     change,
                     encrypted: appended.encrypted,
+                    hold: holds.remove(room_id),
                     typing: room.typing.clone(),
                 },
             );
@@ -218,6 +222,8 @@ struct Inner {
     decrypt_attempts: std::sync::atomic::AtomicUsize,
     commits: mpsc::UnboundedSender<Commit>,
     commit_receiver: Mutex<Option<mpsc::UnboundedReceiver<Commit>>>,
+    caught_up: mpsc::UnboundedSender<LackingKeys>,
+    caught_up_receiver: Mutex<Option<mpsc::UnboundedReceiver<LackingKeys>>>,
     unbounded_receiver: Mutex<Option<mpsc::UnboundedReceiver<(OwnedRoomId, OwnedEventId)>>>,
 }
 
@@ -306,6 +312,7 @@ impl Timelines {
             search_inbox,
         } = parts;
         let (commits, commit_receiver) = mpsc::unbounded_channel();
+        let (caught_up, caught_up_receiver) = mpsc::unbounded_channel();
         let (unbounded_threads, unbounded_receiver) = mpsc::unbounded_channel();
         let weak: Weak<Account> = Arc::downgrade(account);
         let emit = move |event| {
@@ -344,6 +351,8 @@ impl Timelines {
                 decrypt_attempts: Default::default(),
                 commits,
                 commit_receiver: Mutex::new(Some(commit_receiver)),
+                caught_up,
+                caught_up_receiver: Mutex::new(Some(caught_up_receiver)),
                 unbounded_receiver: Mutex::new(Some(unbounded_receiver)),
             }),
         }

@@ -6,6 +6,7 @@
 
 use super::{
     bootstrap::OwnVerification,
+    catch_up::CatchUp,
     pause,
     refresh_lock::{LeaseRefreshLock, RefreshTurn},
     store::CrashPointStore,
@@ -221,6 +222,7 @@ pub(super) struct Inner {
     /// machine would start a second SAS next to a start it is taking in.
     pub(super) flow_steps: Mutex<()>,
     pub(super) verification: watch::Sender<OwnVerification>,
+    catch_up: CatchUp,
 }
 
 /// An account's crypto store with nothing of it in use yet: a process that
@@ -246,12 +248,7 @@ impl CryptoStoreAccess {
         Ok(Self::on(store, user_id, device_id, holder))
     }
 
-    fn on(
-        store: OlmStore,
-        user_id: OwnedUserId,
-        device_id: OwnedDeviceId,
-        holder: Holder,
-    ) -> Self {
+    fn on(store: OlmStore, user_id: OwnedUserId, device_id: OwnedDeviceId, holder: Holder) -> Self {
         Self {
             fence: store.fence(),
             store: CrashPointStore::wrapping(store.into_crypto_store()).into_crypto_store(),
@@ -291,7 +288,7 @@ impl CryptoStoreAccess {
     /// make up an account.
     pub async fn driver(&self) -> Result<CryptoDriver, CryptoError> {
         let lock = self.lease_lock();
-        let lease = wait_for_lease(&lock, &self.gate).await?;
+        let lease = wait_for_lease(&lock, &self.gate, || {}).await?;
         self.driver_under(lock, lease).await
     }
 
@@ -353,6 +350,7 @@ impl CryptoStoreAccess {
                 key_claim: Arc::default(),
                 flow_steps: Mutex::default(),
                 verification: watch::Sender::new(OwnVerification::Unknown),
+                catch_up: CatchUp::new(),
             }),
         })
     }
@@ -452,7 +450,9 @@ impl CryptoDriver {
                 false => Ok(CryptoGuard(held)),
             };
         }
-        let lease = wait_for_lease(&self.inner.lock, &self.inner.lease_gate).await?;
+        let in_other_hands = || self.inner.catch_up.unreachable();
+        let lease =
+            wait_for_lease(&self.inner.lock, &self.inner.lease_gate, in_other_hands).await?;
         slot.outdated |= self.inner.fence.begin_turn();
 
         // On a task of its own, since the counter in the store moves before
@@ -472,6 +472,10 @@ impl CryptoDriver {
         })
         .await
         .map_err(|_| CryptoError::ShuttingDown)?
+    }
+
+    pub fn catch_up(&self) -> &CatchUp {
+        &self.inner.catch_up
     }
 
     /// Lets go of the leases and the database for whoever opens the store
@@ -659,6 +663,7 @@ async fn build_machine(
 pub(super) async fn wait_for_lease(
     lock: &CrossProcessLock<LeaseStore>,
     gate: &LeaseGate,
+    refused: impl Fn(),
 ) -> Result<CrossProcessLockGuard, CryptoError> {
     let mut wait = FIRST_LEASE_WAIT;
     loop {
@@ -668,6 +673,7 @@ pub(super) async fn wait_for_lease(
                 false => Ok(state.into_guard()),
             };
         }
+        refused();
         tokio::time::sleep(wait).await;
         wait = (wait * 2).min(LONGEST_LEASE_WAIT);
     }

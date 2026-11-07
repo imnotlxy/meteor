@@ -72,7 +72,7 @@ pub struct LeaseRefreshLock {
 impl RefreshLock for LeaseRefreshLock {
     fn acquire(&self) -> Acquiring<'_> {
         Box::pin(async move {
-            let lease = wait_for_lease(&self.lock, &self.gate)
+            let lease = wait_for_lease(&self.lock, &self.gate, || {})
                 .await
                 .map_err(io::Error::other)?;
             self.turn.begin();

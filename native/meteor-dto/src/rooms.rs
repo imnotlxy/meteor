@@ -129,6 +129,10 @@ pub struct RoomMessageBriefData {
     /// event id is the original's but the timestamp is the edit's, so this is
     /// no new message.
     pub is_replacement: bool,
+    /// Undecryptable so far, with the key likely on its way: the row counts
+    /// the message already, and what it says is yet to be settled.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub awaits_key: bool,
 }
 
 #[derive(Serialize)]

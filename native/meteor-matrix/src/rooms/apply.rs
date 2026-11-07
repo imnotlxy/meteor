@@ -58,6 +58,14 @@ pub struct ApplyOutcome {
     pub changed_members: BTreeMap<OwnedRoomId, BTreeSet<OwnedUserId>>,
 }
 
+impl ApplyOutcome {
+    pub(crate) fn brought_encrypted(&self, room_id: &RoomId) -> bool {
+        self.appended
+            .get(room_id)
+            .is_some_and(|appended| !appended.encrypted.is_empty())
+    }
+}
+
 /// What a response did to a room's timeline, for the views on it.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Appended {
