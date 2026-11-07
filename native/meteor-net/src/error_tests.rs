@@ -118,14 +118,9 @@ fn only_what_a_second_try_can_fix_is_transient() {
     ));
 }
 
-async fn failed_request_to(address: SocketAddr) -> reqwest::Error {
-    let Err(error) = reqwest::Client::new()
-        .get(format!("http://{address}/"))
-        .timeout(Duration::from_millis(50))
-        .send()
-        .await
-    else {
-        panic!("request to {address} unexpectedly succeeded");
+async fn failed_request(request: reqwest::RequestBuilder) -> reqwest::Error {
+    let Err(error) = request.send().await else {
+        panic!("the request unexpectedly succeeded");
     };
     error
 }
@@ -138,24 +133,20 @@ async fn timed_out_request() -> reqwest::Error {
     let Ok(address) = listener.local_addr() else {
         panic!("listener has no address");
     };
-    failed_request_to(address).await
+    failed_request(
+        reqwest::Client::new()
+            .get(format!("http://{address}/"))
+            .timeout(Duration::from_millis(50)),
+    )
+    .await
 }
 
-/// The port stays bound without being listened on: given back, it could go to
-/// a server of a test running next to this, or to this very connection, which
-/// the kernel may give the port it is going to.
+/// Port 1 is reserved and nothing listens there. A port that is only bound
+/// won't do: macOS drops the connection attempt instead of refusing it. No
+/// timeout, as Windows retries for seconds before it reports the refusal.
 async fn refused_request() -> reqwest::Error {
-    let bound = tokio::net::TcpSocket::new_v4().and_then(|socket| {
-        socket.bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?;
-        Ok(socket)
-    });
-    let Ok(socket) = bound else {
-        panic!("failed to bind a local port");
-    };
-    let Ok(address) = socket.local_addr() else {
-        panic!("the socket has no address");
-    };
-    failed_request_to(address).await
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, 1));
+    failed_request(reqwest::Client::new().get(format!("http://{address}/"))).await
 }
 
 #[tokio::test]

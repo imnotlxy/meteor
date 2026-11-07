@@ -42,7 +42,7 @@ mod rooms;
 mod sdk_types;
 mod timeline;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod crash_tests;
 #[cfg(test)]
 mod tests;

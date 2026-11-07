@@ -44,7 +44,7 @@ pub(crate) use request::{QueuedRequest, Target};
 pub use request::{SendFailure, unsent_attachment};
 pub use runner::run;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod crash_tests;
 #[cfg(test)]
 mod live_tests;

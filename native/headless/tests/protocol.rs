@@ -11,6 +11,8 @@
 //!
 //! `METEOR_HEADLESS_BIN` picks the build, by default the one of this workspace.
 
+#![cfg(unix)]
+
 use meteor_net::testing::{ScratchDir, scratch_dir};
 use serde_json::{Value, json};
 use std::collections::VecDeque;

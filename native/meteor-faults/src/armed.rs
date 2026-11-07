@@ -69,12 +69,22 @@ pub fn passing(name: &'static str) {
     }
 }
 
+/// `kill` can return before the signal lands, on macOS when the machine is
+/// busy, and falling through to `abort` would then end the process with the
+/// wrong signal.
+#[cfg(unix)]
 fn die() -> ! {
-    #[cfg(unix)]
-    // SAFETY: `kill` takes plain integers and touches no memory of ours.
+    // SAFETY: `kill` and `pause` take plain integers and touch no memory of ours.
     unsafe {
         libc::kill(libc::getpid(), libc::SIGKILL);
+        loop {
+            libc::pause();
+        }
     }
+}
+
+#[cfg(not(unix))]
+fn die() -> ! {
     std::process::abort()
 }
 

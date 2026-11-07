@@ -76,6 +76,8 @@ async fn a_store_that_exists_but_fails_to_open_stops_the_import() {
     assert!(dir.store().join(EVENT_CACHE_STORE).exists());
 }
 
+/// Windows reports a file in the middle of a path as nothing being there.
+#[cfg(unix)]
 #[tokio::test]
 async fn failing_to_look_is_no_answer_to_whether_an_import_is_due() {
     let fixture = Fixture::copied("import-no-look");
