@@ -6,6 +6,7 @@ use super::{
         OutgoingText, Placement, PollDraft, RepliedTo, edited_message, edited_poll,
         message_content, new_poll, placed_message, poll_end, poll_vote, reaction, thread_relation,
     },
+    echo::SendUpdate,
     events::{KnownEvent, hub_failure, known_event, latest_content},
     pipeline::RoomMessages,
     queue::{NewRow, SendOutcome},
@@ -44,6 +45,7 @@ use ruma::{
 };
 use serde::Serialize;
 use serde_json::{Value, json};
+use tokio::sync::broadcast;
 
 const MESSAGE: &str = "m.room.message";
 const REDACTION: &str = "m.room.redaction";
@@ -438,6 +440,27 @@ impl RoomMessages {
             .await
     }
 
+    /// Queues a message under an id that stays the same however often this is
+    /// done for it, as what asks may not get to hear that it went through.
+    pub(crate) async fn send_text_as(
+        &self,
+        target: &SendTarget,
+        text: OutgoingText,
+        txn_id: OwnedTransactionId,
+    ) -> Result<(), HubError> {
+        self.ensure_joined(&target.room_id).await?;
+        let placement = self.placement(target, None).await?;
+        let own_user_id = self.queue().own_user_id();
+        let content = placed_message(message_content(text), own_user_id, placement);
+        let request = QueuedRequest::new(MESSAGE, encoded(&content)?);
+        let new = NewRow::new(SendKind::Message, request);
+        self.queue()
+            .enqueue_as(&target.room_id, new, txn_id)
+            .await
+            .map(|_| ())
+            .map_err(hub_failure)
+    }
+
     /// Queues a message and waits for what becomes of it, however long the
     /// server stays away.
     pub async fn send_text_and_wait(
@@ -446,15 +469,34 @@ impl RoomMessages {
         text: OutgoingText,
         reply_to: Option<&EventId>,
     ) -> Result<SendOutcome, HubError> {
-        let mut updates = self.queue().subscribe();
+        let mut updates = self.send_updates();
         let txn_id = self.send_text(target, text, reply_to).await?;
         loop {
-            let outcome = self.queue().outcome(&mut updates, &txn_id).await;
-            match outcome.map_err(hub_failure)? {
+            match self.outcome_of(&mut updates, &txn_id).await? {
                 SendOutcome::Waiting => {}
                 outcome => return Ok(outcome),
             }
         }
+    }
+
+    /// To be asked before the message can have gone anywhere, for
+    /// [`Self::outcome_of`].
+    pub(crate) fn send_updates(&self) -> broadcast::Receiver<SendUpdate> {
+        self.queue().subscribe()
+    }
+
+    pub(crate) async fn is_queued(&self, txn_id: &TransactionId) -> Result<bool, HubError> {
+        self.queue().is_queued(txn_id).await.map_err(hub_failure)
+    }
+
+    /// What became of a queued message, or that it waits for the server.
+    pub(crate) async fn outcome_of(
+        &self,
+        updates: &mut broadcast::Receiver<SendUpdate>,
+        txn_id: &TransactionId,
+    ) -> Result<SendOutcome, HubError> {
+        let outcome = self.queue().outcome(updates, txn_id).await;
+        outcome.map_err(hub_failure)
     }
 
     /// One line about an event loaded outside a timeline, for what a draft

@@ -1,0 +1,878 @@
+mod context;
+mod inbox;
+mod waiting;
+
+use super::{ActionOutcome, NotificationScope, Resolving, fetch, perform_action};
+use crate::accounts::{Account, layout::AccountDir};
+use crate::crypto::{
+    CryptoDriver, Holder, take_in_for_test,
+    test_server::{ALICE, BOB, TestDevice, TestServer, owned_user},
+};
+use crate::runtime::{
+    MatrixRuntime, STATE_DATABASE,
+    testing::{App, SessionEnder, member, new_room, state_event},
+};
+use matrix_sdk_crypto::EncryptionSettings;
+use meteor_dto::{MessagePreviewData, PushNotificationData, PushNotificationStatus};
+use meteor_net::testing::Route;
+use meteor_store::Store;
+use ruma::{OwnedDeviceId, events::room::message::RoomMessageEventContent, owned_room_id};
+use serde_json::{Value, json};
+use std::{path::Path, sync::Arc};
+use tokio_util::sync::CancellationToken;
+
+const ROOM: &str = "!room:localhost";
+const EVENT: &str = "$pushed";
+const VIEW_DATABASE: &str = "push-room-view.sqlite3";
+
+fn message(id: &str, sender: &str, body: &str) -> Value {
+    json!({
+        "type": "m.room.message",
+        "sender": sender,
+        "event_id": id,
+        "origin_server_ts": 10,
+        "content": { "msgtype": "m.text", "body": body },
+    })
+}
+
+fn room_with(timeline: Vec<Value>) -> Value {
+    let members = vec![
+        member(ALICE, "join", Some("Alice")),
+        member(BOB, "join", Some("Bob")),
+        state_event("m.room.name", "", json!({ "name": "The room" })),
+    ];
+    let mut room = new_room(members, false);
+    room["timeline"] = json!(timeline);
+    room
+}
+
+fn push_response(room: Value) -> Value {
+    json!({ "rooms": { ROOM: room } })
+}
+
+/// An app that signed in and went away again, for what comes after that.
+struct Stopped {
+    server: TestServer,
+    dir: crate::testing::ScratchDir,
+    account: AccountDir,
+}
+
+async fn signed_in_and_gone(test: &str) -> Stopped {
+    let app = App::start(test).await;
+    let account = app.login("alice").await;
+    let dir = account.dir().clone();
+    drop(account);
+    let (server, app_dir) = app.stop().await;
+    Stopped {
+        server,
+        dir: app_dir,
+        account: dir,
+    }
+}
+
+impl Stopped {
+    fn scope(&self) -> NotificationScope {
+        scope_of(&self.dir, &self.account)
+    }
+
+    async fn fetch(&self) -> PushNotificationData {
+        fetch(self.scope(), ROOM, EVENT, Resolving::default(), &|_| None).await
+    }
+
+    fn state_database(&self) -> std::path::PathBuf {
+        self.account.native().join(STATE_DATABASE)
+    }
+
+    fn remove_state_database(&self) {
+        let removed = meteor_store::remove_database(&self.state_database());
+        assert!(removed.is_ok(), "{removed:?}");
+    }
+}
+
+fn scope_of(app_dir: &Path, account: &AccountDir) -> NotificationScope {
+    NotificationScope {
+        app_dir: app_dir.to_path_buf(),
+        account_id: account.id().map(str::to_owned),
+    }
+}
+
+fn body_of(data: &PushNotificationData) -> Option<&str> {
+    match data.preview.as_ref()? {
+        MessagePreviewData::Text { body, .. } => Some(body),
+        _ => None,
+    }
+}
+
+fn assert_status(data: &PushNotificationData, status: PushNotificationStatus) {
+    let found = serde_json::to_value(data);
+    assert!(data.status == status, "{found:?}");
+}
+
+#[tokio::test]
+async fn a_process_of_its_own_resolves_the_push_with_one_sync() {
+    let gone = signed_in_and_gone("notify-plain").await;
+    let room = room_with(vec![message(EVENT, BOB, "hello")]);
+    gone.server
+        .state()
+        .push_room_responses
+        .push_back(push_response(room));
+
+    let data = gone.fetch().await;
+
+    assert_status(&data, PushNotificationStatus::Event);
+    assert_eq!(body_of(&data), Some("hello"));
+    assert_eq!(data.room_name.as_deref(), Some("The room"));
+    assert_eq!(data.sender_id.as_deref(), Some(BOB));
+    assert_eq!(data.sender_name.as_deref(), Some("Bob"));
+    assert!(!data.is_mention);
+    assert!(!gone.account.path().join(VIEW_DATABASE).exists());
+    assert_eq!(gone.account.card().unread.unread_count, 1);
+}
+
+#[tokio::test]
+async fn a_push_needs_no_state_database_and_leaves_none_behind() {
+    let gone = signed_in_and_gone("notify-no-state").await;
+    gone.remove_state_database();
+    let room = room_with(vec![message(EVENT, BOB, "before the import")]);
+    gone.server
+        .state()
+        .push_room_responses
+        .push_back(push_response(room));
+
+    let data = gone.fetch().await;
+
+    assert_eq!(body_of(&data), Some("before the import"));
+    assert!(!gone.state_database().exists());
+}
+
+#[tokio::test]
+async fn an_event_older_than_the_sync_comes_from_the_server_with_its_sender() {
+    let gone = signed_in_and_gone("notify-old-event").await;
+    let members = vec![member(ALICE, "join", Some("Alice"))];
+    gone.server
+        .state()
+        .push_room_responses
+        .push_back(push_response(new_room(members, false)));
+    gone.server.state().rooms_api = Some(Box::new(|line, _| {
+        if line.contains("/event/") {
+            return Some(Route::ok(message(EVENT, BOB, "from long ago")));
+        }
+        line.contains("/state/m.room.member/")
+            .then(|| Route::ok(json!({ "membership": "join", "displayname": "Old Bob" })))
+    }));
+
+    let data = gone.fetch().await;
+
+    assert_eq!(body_of(&data), Some("from long ago"));
+    assert_eq!(data.sender_name.as_deref(), Some("Old Bob"));
+}
+
+#[tokio::test]
+async fn an_event_the_server_does_not_have_is_not_found() {
+    let gone = signed_in_and_gone("notify-gone-event").await;
+    gone.server.state().rooms_api = Some(Box::new(|line, _| {
+        line.contains("/event/").then(|| {
+            Route::with_status(
+                "404 Not Found",
+                json!({ "errcode": "M_NOT_FOUND", "error": "no such event" }),
+            )
+        })
+    }));
+
+    assert_status(&gone.fetch().await, PushNotificationStatus::NotFound);
+    assert_eq!(gone.account.card().unread.unread_count, 0);
+}
+
+#[tokio::test]
+async fn an_invite_shows_who_invited() {
+    let gone = signed_in_and_gone("notify-invite").await;
+    let invite = json!({
+        "invite_state": [
+            { "type": "m.room.name", "state_key": "", "sender": BOB,
+              "content": { "name": "Come in" } },
+            { "type": "m.room.member", "state_key": BOB, "sender": BOB,
+              "content": { "membership": "join", "displayname": "Bob" } },
+            { "type": "m.room.member", "state_key": ALICE, "sender": BOB,
+              "content": { "membership": "invite" } },
+        ],
+    });
+    gone.server
+        .state()
+        .push_room_responses
+        .push_back(push_response(invite));
+
+    let data = gone.fetch().await;
+
+    assert_status(&data, PushNotificationStatus::Event);
+    assert!(matches!(data.preview, Some(MessagePreviewData::Invitation)));
+    assert_eq!(data.sender_id.as_deref(), Some(BOB));
+    assert!(data.is_noisy);
+}
+
+#[tokio::test]
+async fn a_redacted_event_shows_nothing() {
+    let gone = signed_in_and_gone("notify-redacted").await;
+    let mut event = message(EVENT, BOB, "gone");
+    event["unsigned"] = json!({ "redacted_because": { "type": "m.room.redaction" } });
+    let room = room_with(vec![event]);
+    gone.server
+        .state()
+        .push_room_responses
+        .push_back(push_response(room));
+
+    assert_status(&gone.fetch().await, PushNotificationStatus::Redacted);
+}
+
+#[tokio::test]
+async fn a_message_of_an_ignored_user_shows_nothing() {
+    let gone = signed_in_and_gone("notify-ignored").await;
+    let mut response = push_response(room_with(vec![message(EVENT, BOB, "psst")]));
+    response["extensions"] = json!({ "account_data": { "global": [{
+        "type": "m.ignored_user_list",
+        "content": { "ignored_users": { BOB: {} } },
+    }] } });
+    gone.server.state().push_room_responses.push_back(response);
+
+    assert_status(&gone.fetch().await, PushNotificationStatus::FilteredOut);
+}
+
+#[tokio::test]
+async fn the_rules_of_the_account_decide_what_notifies_and_how() {
+    let gone = signed_in_and_gone("notify-rules").await;
+    let mention = message(EVENT, BOB, "hi");
+    let mut mention = mention;
+    mention["content"]["m.mentions"] = json!({ "user_ids": [ALICE] });
+    let response = push_response(room_with(vec![mention]));
+    gone.server.state().push_room_responses.push_back(response);
+
+    let data = gone.fetch().await;
+
+    assert!(data.is_mention);
+    assert!(data.is_noisy);
+    assert_eq!(gone.account.card().unread.unread_mentions_count, 1);
+
+    let mut muted = push_response(room_with(vec![message(EVENT, BOB, "hi")]));
+    muted["extensions"] = json!({ "account_data": { "global": [{
+        "type": "m.push_rules",
+        "content": { "global": { "room": [{
+            "rule_id": ROOM, "default": false, "enabled": true, "actions": [],
+        }] } },
+    }] } });
+    gone.server.state().push_room_responses.push_back(muted);
+
+    assert_status(&gone.fetch().await, PushNotificationStatus::FilteredOut);
+}
+
+#[tokio::test]
+async fn a_message_type_the_settings_hide_shows_nothing() {
+    let gone = signed_in_and_gone("notify-hidden").await;
+    let written = std::fs::write(
+        gone.dir.join("settings.json"),
+        r#"{"hideUnknownEvents":true}"#,
+    );
+    assert!(written.is_ok(), "{written:?}");
+    let mut event = message(EVENT, BOB, "strange");
+    event["content"]["msgtype"] = json!("org.example.custom");
+    let room = room_with(vec![event]);
+    gone.server
+        .state()
+        .push_room_responses
+        .push_back(push_response(room));
+
+    assert_status(&gone.fetch().await, PushNotificationStatus::FilteredOut);
+}
+
+#[tokio::test]
+async fn a_failing_sync_fails_the_push() {
+    let gone = signed_in_and_gone("notify-failed").await;
+    let answer = Route::with_status("403 Forbidden", json!({ "errcode": "M_FORBIDDEN" }));
+    gone.server.state().failures.push(("/sync", answer));
+
+    assert_status(&gone.fetch().await, PushNotificationStatus::Failed);
+    assert!(!gone.account.path().join(VIEW_DATABASE).exists());
+}
+
+#[tokio::test]
+async fn a_push_for_an_account_that_is_gone_shows_nothing() {
+    let gone = signed_in_and_gone("notify-other-account").await;
+    let scope = NotificationScope {
+        app_dir: gone.dir.to_path_buf(),
+        account_id: Some("not-here".to_owned()),
+    };
+
+    let data = fetch(scope, ROOM, EVENT, Resolving::default(), &|_| None).await;
+
+    assert_status(&data, PushNotificationStatus::FilteredOut);
+}
+
+#[tokio::test]
+async fn malformed_ids_fail_the_push() {
+    let gone = signed_in_and_gone("notify-malformed").await;
+
+    let data = fetch(
+        gone.scope(),
+        "not a room",
+        EVENT,
+        Resolving::default(),
+        &|_| None,
+    )
+    .await;
+
+    assert_status(&data, PushNotificationStatus::Failed);
+}
+
+/// Who sends encrypted messages to the account of a [`Stopped`].
+struct Sender {
+    device: TestDevice,
+}
+
+impl Sender {
+    async fn of(gone: &Stopped) -> Self {
+        let device = TestDevice::new(&gone.server, BOB, "BOB").await;
+        let sent = device.outgoing.send_pending().await;
+        assert!(sent.is_ok(), "{sent:?}");
+        Self { device }
+    }
+
+    async fn share_key(&self) {
+        self.device.send_room_key(ALICE, &room_id()).await;
+    }
+
+    /// The event of `body`, as a sync brings it.
+    async fn encrypted(&self, body: &str) -> Value {
+        let guard = match self.device.driver.guard().await {
+            Ok(guard) => guard,
+            Err(error) => panic!("{error}"),
+        };
+        let encrypted = guard
+            .encrypt_room_event(&room_id(), RoomMessageEventContent::text_plain(body))
+            .await;
+        let encrypted = match encrypted {
+            Ok(encrypted) => encrypted,
+            Err(error) => panic!("{error}"),
+        };
+        let content: Result<Value, _> = serde_json::from_str(encrypted.content.json().get());
+        match content {
+            Ok(content) => json!({
+                "type": "m.room.encrypted",
+                "sender": BOB,
+                "event_id": EVENT,
+                "origin_server_ts": 10,
+                "content": content,
+            }),
+            Err(error) => panic!("{error}"),
+        }
+    }
+}
+
+fn room_id() -> ruma::OwnedRoomId {
+    owned_room_id!("!room:localhost")
+}
+
+fn encrypted_room(timeline: Vec<Value>) -> Value {
+    let members = vec![
+        member(ALICE, "join", Some("Alice")),
+        member(BOB, "join", Some("Bob")),
+    ];
+    let mut room = new_room(members, true);
+    room["timeline"] = json!(timeline);
+    room
+}
+
+/// Signed in far enough for others to encrypt to the device.
+async fn device_up_and_gone(test: &str) -> (Stopped, OwnedDeviceId) {
+    let app = App::start(test).await;
+    let account = app.login("alice").await;
+    let device = own_device(&account);
+    if let Some(session) = account.session() {
+        session.sync.encryption_set_up_tried().await;
+    }
+    let dir = account.dir().clone();
+    drop(account);
+    let (server, app_dir) = app.stop().await;
+    let gone = Stopped {
+        server,
+        dir: app_dir,
+        account: dir,
+    };
+    (gone, device)
+}
+
+fn own_device(account: &Account) -> OwnedDeviceId {
+    match account.session() {
+        Some(session) => session.crypto.machine().device_id().to_owned(),
+        None => panic!("the account has no session"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_waiting_on_the_server_is_taken_in_for_the_push() {
+    let (gone, device) = device_up_and_gone("notify-key").await;
+    let sender = Sender::of(&gone).await;
+    sender.share_key().await;
+    let event = sender.encrypted("secret").await;
+    let response = push_response(encrypted_room(vec![event]));
+    gone.server.state().push_room_responses.push_back(response);
+    assert_eq!(gone.server.state().inbox(ALICE, device.as_str()).len(), 1);
+
+    let data = gone.fetch().await;
+
+    assert_eq!(body_of(&data), Some("secret"));
+    let connections = gone.server.state().connections.clone();
+    assert!(
+        connections.iter().any(|name| name == "meteor-nse"),
+        "{connections:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_whose_key_never_comes_still_notifies() {
+    let (gone, _) = device_up_and_gone("notify-no-key").await;
+    let sender = Sender::of(&gone).await;
+    let guard = sender.device.driver.guard().await;
+    let shared = match &guard {
+        Ok(guard) => {
+            guard
+                .share_room_key(
+                    &room_id(),
+                    std::iter::empty(),
+                    EncryptionSettings::default(),
+                )
+                .await
+        }
+        Err(error) => panic!("{error}"),
+    };
+    assert!(shared.is_ok(), "{shared:?}");
+    drop(guard);
+    let event = sender.encrypted("unreadable").await;
+    let response = push_response(encrypted_room(vec![event]));
+    gone.server.state().push_room_responses.push_back(response);
+
+    let data = gone.fetch().await;
+
+    assert_status(&data, PushNotificationStatus::Event);
+    assert!(matches!(data.preview, Some(MessagePreviewData::Encrypted)));
+    assert!(data.awaiting_key);
+}
+
+/// The store's other user, standing for a main app in another process: it
+/// holds the lease round after round, and the key it gets is the one a push
+/// looks for.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_the_main_app_saves_under_its_lease_reaches_the_push() {
+    let (gone, device) = device_up_and_gone("notify-main-holds").await;
+    let sender = Sender::of(&gone).await;
+    sender.share_key().await;
+    let event = sender.encrypted("through the store").await;
+    let response = push_response(encrypted_room(vec![event]));
+    for _ in 0..2 {
+        let response = response.clone();
+        gone.server.state().push_room_responses.push_back(response);
+    }
+    let user = owned_user(ALICE);
+    let main = CryptoDriver::open(&gone.account.store(), user, device, Holder::MainApp).await;
+    let main = match main {
+        Ok(main) => main,
+        Err(error) => panic!("{error}"),
+    };
+    let held = main.guard().await;
+    assert!(held.is_ok());
+
+    let scope = gone.scope();
+    let synced = gone.server.requests.hold("/sync");
+    let waiting = Resolving {
+        waits_for_key: true,
+        ..Resolving::default()
+    };
+    let fetching = tokio::spawn(async move { fetch(scope, ROOM, EVENT, waiting, &|_| None).await });
+    synced.until_arrived().await;
+    synced.release();
+    let inbox = {
+        let state = gone.server.state();
+        let net_device = main.machine().device_id().to_owned();
+        state.inbox(ALICE, net_device.as_str())
+    };
+    let to_device: Vec<_> = inbox
+        .into_iter()
+        .filter_map(|event| serde_json::from_value(event).ok())
+        .collect();
+    take_in_for_test(&main, to_device).await;
+
+    let data = match fetching.await {
+        Ok(data) => data,
+        Err(error) => panic!("{error}"),
+    };
+    assert_eq!(body_of(&data), Some("through the store"));
+    let connections = gone.server.state().connections.clone();
+    assert!(
+        !connections.iter().any(|name| name == "meteor-nse"),
+        "{connections:?}"
+    );
+    drop(held);
+    main.close().await;
+}
+
+#[tokio::test]
+async fn pushes_of_one_account_at_the_same_time_take_turns() {
+    let gone = signed_in_and_gone("notify-turns").await;
+    for _ in 0..2 {
+        let room = room_with(vec![message(EVENT, BOB, "at once")]);
+        gone.server
+            .state()
+            .push_room_responses
+            .push_back(push_response(room));
+    }
+
+    let (first, second) = tokio::join!(gone.fetch(), gone.fetch());
+
+    assert_eq!(body_of(&first), Some("at once"));
+    assert_eq!(body_of(&second), Some("at once"));
+}
+
+async fn app_in_room(test: &str, timeline: Vec<Value>) -> (App, Arc<Account>) {
+    let app = App::start(test).await;
+    let account = app.login("alice").await;
+    let mut room = room_with(Vec::new());
+    room["timeline"] = json!(timeline);
+    app.sync_rooms(json!({ ROOM: room })).await;
+    (app, account)
+}
+
+fn scope_of_app(app: &App, account: &Account) -> NotificationScope {
+    scope_of(&app.dir, account.dir())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_running_session_resolves_its_own_pushes() {
+    let (app, account) = app_in_room("notify-session", vec![message(EVENT, BOB, "known")]).await;
+    let running = account.clone();
+
+    let data = fetch(
+        scope_of_app(&app, &account),
+        ROOM,
+        EVENT,
+        Resolving::default(),
+        &|_| Some(running.clone()),
+    )
+    .await;
+
+    assert_eq!(body_of(&data), Some("known"));
+    assert_eq!(data.sender_name.as_deref(), Some("Bob"));
+    assert!(
+        !app.server
+            .state()
+            .connections
+            .iter()
+            .any(|name| name == "meteor-nse")
+    );
+    assert_eq!(app.server.requests.count("/event/"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_session_asks_the_server_for_an_event_sync_has_not_brought() {
+    let (app, account) = app_in_room("notify-session-fetch", Vec::new()).await;
+    app.server.state().rooms_api = Some(Box::new(|line, _| {
+        line.contains("/event/")
+            .then(|| Route::ok(message(EVENT, BOB, "just sent")))
+    }));
+    let running = account.clone();
+
+    let data = fetch(
+        scope_of_app(&app, &account),
+        ROOM,
+        EVENT,
+        Resolving::default(),
+        &|_| Some(running.clone()),
+    )
+    .await;
+
+    assert_eq!(body_of(&data), Some("just sent"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_room_the_session_does_not_know_is_not_found() {
+    let (app, account) = app_in_room("notify-session-unknown", Vec::new()).await;
+    let running = account.clone();
+    let scope = scope_of_app(&app, &account);
+
+    let data = fetch(
+        scope,
+        "!other:localhost",
+        EVENT,
+        Resolving::default(),
+        &|_| Some(running.clone()),
+    )
+    .await;
+
+    assert_status(&data, PushNotificationStatus::NotFound);
+}
+
+fn read_marker_requests(server: &TestServer) -> Vec<Value> {
+    let state = server.state();
+    let requests = state.requests.iter();
+    requests
+        .filter(|(line, _)| line.contains("/read_markers"))
+        .map(|(_, body)| body.clone())
+        .collect()
+}
+
+async fn reply_in_running_app(app: &App, account: &Arc<Account>) -> ActionOutcome {
+    let running = account.clone();
+    perform_action(
+        scope_of_app(app, account),
+        ROOM,
+        Some(EVENT),
+        Some("on my way".to_owned()),
+        CancellationToken::new(),
+        &|_| Some(running.clone()),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_goes_through_the_running_session_and_reads_the_room() {
+    let (app, account) = app_in_room("notify-reply", vec![message(EVENT, BOB, "there?")]).await;
+
+    let outcome = reply_in_running_app(&app, &account).await;
+
+    assert_eq!(outcome, ActionOutcome::Done);
+    let sent = app.server.state().room_events.clone();
+    assert!(
+        sent.iter()
+            .any(|event| event.content["body"] == "on my way"),
+        "{sent:?}"
+    );
+    let marks = read_marker_requests(&app.server);
+    assert_eq!(
+        marks,
+        vec![json!({ "m.fully_read": EVENT, "m.read": EVENT })]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_private_receipt_setting_keeps_the_receipt_private() {
+    let (app, account) = app_in_room("notify-private", vec![message(EVENT, BOB, "psst")]).await;
+    account.settings().set_send_read_receipts(false);
+    let running = account.clone();
+
+    let outcome = perform_action(
+        scope_of_app(&app, &account),
+        ROOM,
+        Some(EVENT),
+        None,
+        CancellationToken::new(),
+        &|_| Some(running.clone()),
+    )
+    .await;
+
+    assert_eq!(outcome, ActionOutcome::Done);
+    let marks = read_marker_requests(&app.server);
+    assert_eq!(
+        marks,
+        vec![json!({ "m.fully_read": EVENT, "m.read.private": EVENT })]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_for_an_account_that_is_gone_gives_up_on_the_reply() {
+    let gone = signed_in_and_gone("notify-action-gone").await;
+    let scope = NotificationScope {
+        app_dir: gone.dir.to_path_buf(),
+        account_id: Some("not-here".to_owned()),
+    };
+
+    let outcome = perform_action(
+        scope,
+        ROOM,
+        None,
+        Some("hello?".to_owned()),
+        CancellationToken::new(),
+        &|_| None,
+    )
+    .await;
+
+    assert_eq!(outcome, ActionOutcome::ReplyNotSent);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_malformed_room_id_gives_up_on_the_reply() {
+    let gone = signed_in_and_gone("notify-action-malformed").await;
+
+    let replied = perform_action(
+        gone.scope(),
+        "nope",
+        None,
+        Some("?".to_owned()),
+        CancellationToken::new(),
+        &|_| None,
+    )
+    .await;
+    let read = perform_action(
+        gone.scope(),
+        "nope",
+        Some(EVENT),
+        None,
+        CancellationToken::new(),
+        &|_| None,
+    )
+    .await;
+
+    assert_eq!(replied, ActionOutcome::ReplyNotSent);
+    assert_eq!(read, ActionOutcome::Done);
+}
+
+async fn stopped_in_room(test: &str) -> Stopped {
+    let (app, account) = app_in_room(test, vec![message(EVENT, BOB, "there?")]).await;
+    let dir = account.dir().clone();
+    drop(account);
+    let (server, app_dir) = app.stop().await;
+    Stopped {
+        server,
+        dir: app_dir,
+        account: dir,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_process_of_its_own_sends_the_reply_through_the_queue() {
+    let gone = stopped_in_room("notify-standalone-reply").await;
+
+    let outcome = perform_action(
+        gone.scope(),
+        ROOM,
+        Some(EVENT),
+        Some("from the shade".to_owned()),
+        CancellationToken::new(),
+        &|_| None,
+    )
+    .await;
+
+    assert_eq!(outcome, ActionOutcome::Done);
+    let sent = gone.server.state().room_events.clone();
+    assert!(
+        sent.iter()
+            .any(|event| event.content["body"] == "from the shade"),
+        "{sent:?}"
+    );
+    assert_eq!(read_marker_requests(&gone.server).len(), 1);
+}
+
+async fn pending_read_of(gone: &Stopped) -> Option<meteor_store::PendingReadRow> {
+    let store = Store::open(gone.state_database()).await;
+    let store = match store {
+        Ok(store) => store,
+        Err(error) => panic!("{error}"),
+    };
+    let room = room_id();
+    let read = store.read(move |tx| tx.pending_read(&room)).await;
+    let closed = store.close().await;
+    assert!(closed.is_ok(), "{closed:?}");
+    match read {
+        Ok(read) => read,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_the_server_refused_stays_stored_for_the_app() {
+    let gone = stopped_in_room("notify-durable-read").await;
+    let refusal = Route::with_status("403 Forbidden", json!({ "errcode": "M_FORBIDDEN" }));
+    gone.server
+        .state()
+        .failures
+        .push(("/read_markers", refusal));
+
+    let outcome = perform_action(
+        gone.scope(),
+        ROOM,
+        Some(EVENT),
+        None,
+        CancellationToken::new(),
+        &|_| None,
+    )
+    .await;
+
+    assert_eq!(outcome, ActionOutcome::Done);
+    let read = pending_read_of(&gone).await;
+    assert!(
+        read.as_ref().is_some_and(|read| read.sets_fully_read),
+        "{read:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_app_starting_up_takes_over_from_an_action_and_sends_its_reply() {
+    let gone = stopped_in_room("notify-call-off").await;
+    let sending = gone.server.requests.hold("/send/");
+    let scope = gone.scope();
+    let action = tokio::spawn(async move {
+        let reply = Some("in a moment".to_owned());
+        perform_action(scope, ROOM, None, reply, CancellationToken::new(), &|_| {
+            None
+        })
+        .await
+    });
+    sending.until_arrived().await;
+
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+    let app = App::on(gone.server, gone.dir, runtime, ender).await;
+
+    let outcome = action.await;
+    assert!(
+        matches!(outcome, Ok(ActionOutcome::Deferred)),
+        "{outcome:?}"
+    );
+    let running = app.foreground();
+    assert!(running.session().is_some());
+    sending.release();
+    while !app
+        .server
+        .state()
+        .room_events
+        .iter()
+        .any(|event| event.content["body"] == "in a moment")
+    {
+        tokio::task::yield_now().await;
+    }
+    drop(running);
+    app.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_the_session_gets_while_the_push_waits_decrypts_it() {
+    let (app, account) = app_in_room("notify-session-key", Vec::new()).await;
+    if let Some(session) = account.session() {
+        session.sync.encryption_set_up_tried().await;
+    }
+    let sender = TestDevice::new(&app.server, BOB, "BOB").await;
+    let sent = sender.outgoing.send_pending().await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let sender = Sender { device: sender };
+    app.server.state().to_device_limit = Some(0);
+    sender.share_key().await;
+    let event = sender.encrypted("just in time").await;
+    app.server.state().rooms_api = Some(Box::new(move |line, _| {
+        line.contains("/event/").then(|| Route::ok(event.clone()))
+    }));
+    let fetched = app.server.requests.hold("/event/");
+    let running = account.clone();
+    let scope = scope_of_app(&app, &account);
+    let waiting = Resolving {
+        waits_for_key: true,
+        ..Resolving::default()
+    };
+    let fetching = tokio::spawn(async move {
+        fetch(scope, ROOM, EVENT, waiting, &|_| Some(running.clone())).await
+    });
+    fetched.until_arrived().await;
+    fetched.release();
+
+    app.server.state().to_device_limit = None;
+
+    let data = match fetching.await {
+        Ok(data) => data,
+        Err(error) => panic!("{error}"),
+    };
+    assert_eq!(body_of(&data), Some("just in time"));
+}

@@ -26,10 +26,36 @@ pub fn hidden_in_settings(settings_json: &[u8]) -> bool {
         .is_ok_and(|settings| settings.hide_unknown_events)
 }
 
+/// Whether reading a room sends a public receipt, by the same file. It is
+/// here for the same process that was never told the settings.
+pub fn read_receipts_sent_in_settings(settings_json: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Settings {
+        send_read_receipts: Option<bool>,
+    }
+    serde_json::from_slice::<Settings>(settings_json)
+        .ok()
+        .and_then(|settings| settings.send_read_receipts)
+        .unwrap_or(true)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{hidden_in_settings, hides_msgtype};
+    use super::{hidden_in_settings, hides_msgtype, read_receipts_sent_in_settings};
     use ruma::events::room::message::MessageType;
+
+    #[test]
+    fn read_receipts_stay_public_unless_the_file_says_otherwise() {
+        assert!(read_receipts_sent_in_settings(b"not json"));
+        assert!(read_receipts_sent_in_settings(b"{}"));
+        assert!(read_receipts_sent_in_settings(
+            b"{\"sendReadReceipts\":true}"
+        ));
+        assert!(!read_receipts_sent_in_settings(
+            b"{\"sendReadReceipts\":false}"
+        ));
+    }
 
     #[test]
     fn only_unknown_msgtypes_are_hidden_and_only_while_the_setting_is_on() {

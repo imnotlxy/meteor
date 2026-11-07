@@ -1,10 +1,10 @@
 //! Which accounts are open, which one is in front, and how that changes.
 
 use super::{
-    Account, GlobalSettings, card_identity,
+    Account, AccountOpenError, GlobalSettings, card_identity,
     events::{AccountSwitching, AppEvent, EventSink},
     layout::{self, AccountCard, AccountDir},
-    legacy_layout, removal,
+    legacy_layout, removal, standalone,
 };
 use crate::search::BackfillTurns;
 use futures_util::future::BoxFuture;
@@ -627,13 +627,21 @@ impl AccountManager {
     }
 
     async fn open_account(&self, dir: &AccountDir) -> Result<Arc<Account>, HubError> {
-        let (dir, settings, sink) = (dir.clone(), self.settings.clone(), self.sink.clone());
-        let turns = self.backfill_turns.clone();
-        let account =
-            tokio::task::spawn_blocking(move || Account::open(dir, settings, turns, sink))
-                .await
-                .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))??;
-        Ok(account)
+        loop {
+            standalone::call_off_action(dir).await;
+            let (dir, settings, sink) = (dir.clone(), self.settings.clone(), self.sink.clone());
+            let turns = self.backfill_turns.clone();
+            let held_by_action = dir.clone();
+            let opened =
+                tokio::task::spawn_blocking(move || Account::open(dir, settings, turns, sink))
+                    .await
+                    .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+            match opened {
+                Err(AccountOpenError::AlreadyOpen) if standalone::action_holds(&held_by_action) => {
+                }
+                opened => return Ok(opened?),
+            }
+        }
     }
 
     /// Leaves nothing of `account` running if it fails.

@@ -16,7 +16,7 @@ pub struct PushNotificationData {
     pub room_avatar_url: Option<String>,
     /// Local file holding a small thumbnail of the room avatar, ready for the
     /// platform notification API. Absent when the room has no avatar or the
-    /// download did not finish within the notification time budget.
+    /// download did not finish before the platform ended the work.
     pub room_avatar_path: Option<String>,
     pub is_direct: bool,
     pub sender_id: Option<String>,
@@ -24,6 +24,10 @@ pub struct PushNotificationData {
     pub preview: Option<MessagePreviewData>,
     pub is_mention: bool,
     pub is_noisy: bool,
+    /// The event is encrypted and its key is not here yet, so that this shows
+    /// it as such. Resolving again with the wait for the key gets what to
+    /// replace it with.
+    pub awaiting_key: bool,
     pub error: Option<String>,
 }
 
@@ -61,6 +65,7 @@ impl PushNotificationData {
             preview: None,
             is_mention: false,
             is_noisy: false,
+            awaiting_key: false,
             error: None,
         }
     }
@@ -186,6 +191,7 @@ mod tests {
             room_avatar_path: Some("/data/meteor/push_avatars/room.png".to_owned()),
             sender_id: Some("@alice:localhost".to_owned()),
             sender_name: Some("Alice".to_owned()),
+            awaiting_key: matches!(preview, MessagePreviewData::Encrypted),
             preview: Some(preview),
             is_mention: true,
             is_noisy: true,

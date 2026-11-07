@@ -48,6 +48,7 @@ use std::{
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio_util::sync::CancellationToken;
 
+pub(crate) use decrypt::decrypt_event;
 pub use decrypt::run;
 pub use focused::FocusedOpening;
 pub(crate) use local_search::{HitLoader, WindowSearch};

@@ -3,16 +3,22 @@
 //! wrote to disk, which threads sharing a machine could not show.
 
 use super::{
-    CryptoDriver, CryptoError, Holder, pause,
-    test_server::{ALICE, BOB, TestDevice, TestServer},
+    CryptoDriver, CryptoError, Holder, OutgoingRequests, RoomMembersChange, pause,
+    test_server::{ALICE, BOB, NoRooms, TestDevice, TestServer, net_at},
 };
 use crate::testing::scratch_dir;
 use matrix_sdk_crypto::{
-    DecryptionSettings, EncryptionSettings, EncryptionSyncChanges, TrustRequirement,
+    DecryptionSettings, EncryptionSettings, EncryptionSyncChanges, OlmError, OlmMachine,
+    TrustRequirement,
     vodozemac::{megolm::MegolmMessage, olm::Account},
 };
-use meteor_net::{RefreshLock, testing::Route};
+use meteor_net::{
+    Net, ProcessRole, RefreshLock, SessionMeta, SessionStore, SessionTokens, StoredAuthSession,
+    StoredSession, UserSession,
+    testing::{HeldAnswers, Requests, Route, scripted_server},
+};
 use ruma::{
+    OwnedUserId,
     api::client::sync::sync_events::DeviceLists,
     events::room::message::RoomMessageEventContent,
     events::{AnyMessageLikeEventContent, AnyToDeviceEvent},
@@ -21,13 +27,14 @@ use ruma::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     io::{BufRead, BufReader, Write},
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Arc,
+        atomic::{AtomicUsize, Ordering},
         mpsc::{self, Receiver},
     },
     thread,
@@ -43,6 +50,8 @@ const HELD: &str = "held";
 const BUSY: &str = "busy";
 const OK: &str = "ok";
 const PAUSED: &str = "paused";
+const REFUSED: &str = "refused";
+const PROBE: &str = "fence-probe";
 
 /// Longer than a lease: a holder that was going to lose it has by then.
 const PAST_A_LEASE: Duration = Duration::from_millis(1200);
@@ -125,14 +134,24 @@ impl StoreProcess {
         self.replies.recv_timeout(time).ok()
     }
 
-    fn ask(&mut self, command: &str) -> String {
+    fn tell(&mut self, command: &str) {
         must(writeln!(self.stdin, "{command}"));
+    }
+
+    fn ask(&mut self, command: &str) -> String {
+        self.tell(command);
         self.reply()
     }
 
     fn kill(&mut self) {
         must(self.child.kill());
         must(self.child.wait());
+    }
+
+    fn signal(&self, signal: &str) {
+        let pid = self.child.id().to_string();
+        let sent = must(Command::new("kill").args([signal, &pid]).status());
+        assert!(sent.success());
     }
 
     /// Message index and session of a message encrypted now.
@@ -184,9 +203,104 @@ pub(super) async fn encrypt_a_message(driver: &CryptoDriver) -> String {
     format!("{} {session}", message.message_index())
 }
 
+fn net_with_lock_of(driver: &CryptoDriver, dir: &Path) -> Net {
+    let store = SessionStore::at(dir.to_owned());
+    let Some(stored) = store.read() else {
+        panic!("no stored session");
+    };
+    let lock = Arc::new(driver.refresh_lock());
+    must(Net::restore(stored, store, ProcessRole::MainApp, lock))
+}
+
+/// A server that hands out new tokens for each refresh, and holds back the
+/// answer to the first.
+async fn refreshing_server(dir: &Path) -> (HeldAnswers, Requests) {
+    let held = HeldAnswers::default();
+    let first_answer = held.clone();
+    let refreshes = AtomicUsize::new(0);
+    let (url, requests) = scripted_server(move |line, _, _| {
+        if !line.contains("/refresh") {
+            return Route::ok(json!({ "versions": ["v1.11"] }));
+        }
+        let refresh = refreshes.fetch_add(1, Ordering::Relaxed);
+        let answer = Route::ok(json!({
+            "access_token": format!("access-{refresh}"),
+            "refresh_token": format!("refresh-{refresh}"),
+        }));
+        match refresh {
+            0 => answer.held_by(&first_answer),
+            _ => answer,
+        }
+    })
+    .await;
+    let written = SessionStore::at(dir.to_owned()).write(&StoredSession {
+        homeserver_url: url,
+        session: StoredAuthSession::Matrix(UserSession {
+            meta: SessionMeta {
+                user_id: owned_user_id!("@alice:localhost"),
+                device_id: owned_device_id!("ALICE"),
+            },
+            tokens: SessionTokens {
+                access_token: "access".to_owned(),
+                refresh_token: Some("refresh".to_owned()),
+            },
+        }),
+        replaced_tokens: None,
+        refresh_in_flight: None,
+    });
+    must(written);
+    (held, requests)
+}
+
+fn stored_access_token(dir: &Path) -> Option<String> {
+    let stored = SessionStore::at(dir.to_owned()).read()?;
+    Some(stored.session.tokens().access_token.clone())
+}
+
+async fn share_with_bob(outgoing: &OutgoingRequests) -> Result<(), CryptoError> {
+    let users = [ALICE, BOB].into_iter().map(|user| must(user.try_into()));
+    let users = users.collect();
+    let content = must(Raw::new(&AnyMessageLikeEventContent::RoomMessage(
+        RoomMessageEventContent::text_plain("shared"),
+    )));
+    let settings = EncryptionSettings::default();
+    outgoing
+        .encrypt_for(
+            room_id!("!room:localhost"),
+            &users,
+            settings,
+            "m.room.message",
+            &content,
+        )
+        .await
+        .map(|_| ())
+}
+
+async fn receive_with_token(
+    machine: &OlmMachine,
+    events: Vec<Raw<AnyToDeviceEvent>>,
+    token: &str,
+) -> Result<(), OlmError> {
+    machine
+        .receive_sync_changes_msc4186(
+            EncryptionSyncChanges {
+                to_device_events: events,
+                changed_devices: &DeviceLists::new(),
+                one_time_keys_counts: &BTreeMap::new(),
+                unused_fallback_keys: None,
+                next_batch_token: Some(token.to_owned()),
+            },
+            &DecryptionSettings {
+                sender_device_trust_requirement: TrustRequirement::Untrusted,
+            },
+        )
+        .await
+        .map(|_| ())
+}
+
 /// Takes in to-device events the way a sync round does, and says how many
 /// room keys they held.
-async fn take_in(driver: &CryptoDriver, events: Vec<Raw<AnyToDeviceEvent>>) -> usize {
+pub(crate) async fn take_in(driver: &CryptoDriver, events: Vec<Raw<AnyToDeviceEvent>>) -> usize {
     let guard = must(driver.guard().await);
     let (_, room_keys) = must(
         guard
@@ -260,6 +374,9 @@ async fn store_process() {
     let refresh = driver.refresh_lock();
     let mut guard = None;
     let mut refresh_lease = None;
+    let mut sharing = None;
+    let mut marking = None;
+    let mut refreshing = None;
     println!("{REPLY}{OK}");
 
     for command in std::io::stdin().lines().map_while(Result::ok) {
@@ -280,6 +397,77 @@ async fn store_process() {
                 OK.to_owned()
             }
             "encrypt" => encrypt_a_message(&driver).await,
+            "read" => {
+                let stored = must(driver.machine().store().get_custom_value(PROBE).await);
+                String::from_utf8_lossy(&stored.unwrap_or_default()).into_owned()
+            }
+            "token" => {
+                let token = must(driver.machine().store().next_batch_token().await);
+                token.unwrap_or_default()
+            }
+            "lost" => driver.lost_turn().to_string(),
+            "settle" => {
+                guard = None;
+                driver.outrun_settled().await;
+                OK.to_owned()
+            }
+            "start refresh" => {
+                let net = net_with_lock_of(&driver, Path::new(&dir));
+                refreshing = Some(tokio::spawn(
+                    async move { net.refresh_access_token().await },
+                ));
+                OK.to_owned()
+            }
+            "finish refresh" => {
+                must(must(must(refreshing.take().ok_or("no refresh")).await));
+                OK.to_owned()
+            }
+            "refresh" => {
+                must(
+                    net_with_lock_of(&driver, Path::new(&dir))
+                        .refresh_access_token()
+                        .await,
+                );
+                OK.to_owned()
+            }
+            "finish share" => {
+                let (paused, share): (Arc<pause::Pause>, tokio::task::JoinHandle<_>) =
+                    must(sharing.take().ok_or("no share under way"));
+                paused.release();
+                match must(share.await) {
+                    Ok(()) => OK.to_owned(),
+                    Err(CryptoError::Outrun) => REFUSED.to_owned(),
+                    Err(error) => panic!("{error}"),
+                }
+            }
+            "mark bob" => {
+                let paused = pause::arm("crypto.devices.refresh");
+                let marker = driver.clone();
+                let mark = tokio::spawn(async move { marker.refresh_devices_of(&bob()).await });
+                paused.until_arrived().await;
+                marking = Some((paused, mark));
+                PAUSED.to_owned()
+            }
+            "finish mark" => {
+                let (paused, mark): (Arc<pause::Pause>, tokio::task::JoinHandle<_>) =
+                    must(marking.take().ok_or("no mark under way"));
+                paused.release();
+                match must(mark.await) {
+                    Ok(()) => OK.to_owned(),
+                    Err(CryptoError::Outrun) => REFUSED.to_owned(),
+                    Err(error) => panic!("{error}"),
+                }
+            }
+            "mark bob again" => {
+                must(driver.refresh_devices_of(&bob()).await);
+                OK.to_owned()
+            }
+            "dirty" => {
+                let guard = must(driver.guard().await);
+                let tracked = must(guard.store().load_tracked_users().await);
+                let dirty = tracked.into_iter().filter(|user| user.dirty);
+                dirty.count().to_string()
+            }
             "try refresh" => match timeout(PAST_A_LEASE, refresh.acquire()).await {
                 Ok(lease) => {
                     refresh_lease = Some(must(lease));
@@ -291,11 +479,45 @@ async fn store_process() {
                 refresh_lease = None;
                 OK.to_owned()
             }
+            "current" => must(driver.machine_is_current().await).to_string(),
             "identity" => driver.machine().identity_keys().curve25519.to_base64(),
             "one-time keys" => one_time_keys_stored(&driver).await.to_string(),
             "receive nothing" => take_in(&driver, Vec::new()).await.to_string(),
             other => match other.split_once(' ') {
                 Some(("receive", path)) => take_in(&driver, events_in(path)).await.to_string(),
+                Some(("save", value)) => {
+                    let Some(held) = guard.as_ref() else {
+                        panic!("no guard to save with");
+                    };
+                    let store = held.store();
+                    match store.set_custom_value(PROBE, value.into()).await {
+                        Ok(()) => OK.to_owned(),
+                        Err(_) => REFUSED.to_owned(),
+                    }
+                }
+                Some(("receive-held", events)) => {
+                    let Some(held) = guard.as_ref() else {
+                        panic!("no guard to receive with");
+                    };
+                    match receive_with_token(held, events_in(events), "of-the-old-turn").await {
+                        Ok(()) => OK.to_owned(),
+                        Err(_) => REFUSED.to_owned(),
+                    }
+                }
+                Some(("receive-token", token)) => {
+                    let held = must(driver.guard().await);
+                    must(receive_with_token(&held, Vec::new(), token).await);
+                    OK.to_owned()
+                }
+                Some(("share", url)) => {
+                    let paused = pause::arm("crypto.key_share.sent");
+                    let net = net_at(Path::new(&dir), url, ALICE, "ALICE");
+                    let outgoing = OutgoingRequests::new(driver.clone(), net, Arc::new(NoRooms));
+                    let share = tokio::spawn(async move { share_with_bob(&outgoing).await });
+                    paused.until_arrived().await;
+                    sharing = Some((paused, share));
+                    PAUSED.to_owned()
+                }
                 Some(("try-receive", path)) => {
                     match timeout(PAST_A_LEASE, take_in(&driver, events_in(path))).await {
                         Ok(room_keys) => room_keys.to_string(),
@@ -308,6 +530,10 @@ async fn store_process() {
         println!("{REPLY}{reply}");
     }
     drop((guard, refresh_lease));
+}
+
+fn bob() -> BTreeSet<OwnedUserId> {
+    BTreeSet::from([must(BOB.try_into())])
 }
 
 /// A store both have opened, so neither's first turn counts as a change.
@@ -369,6 +595,186 @@ fn the_store_passes_on_when_its_holder_is_killed() {
 
 /// The lease goes by name, which is why each kind of process has its own and
 /// why a restarted app needn't wait for what its dead self held.
+/// How iOS treats an app that goes to the background with a lease: the guard
+/// it holds looks as good as ever when it wakes.
+#[test]
+fn a_process_suspended_with_the_store_finds_out_it_lost_its_turn() {
+    let dir = scratch_dir("two-processes-suspended");
+    let (mut main, mut push) = two_processes(&dir);
+    assert_eq!(main.ask("hold"), HELD);
+    assert_eq!(main.ask("current"), "true");
+
+    main.signal("-STOP");
+    assert_eq!(push.ask("try hold"), HELD);
+    assert_eq!(push.ask("release"), OK);
+    main.signal("-CONT");
+
+    assert_eq!(main.ask("current"), "false");
+}
+
+/// The first look at the store comes before the suspension, as nothing can
+/// come after the last one: the commit itself has to refuse.
+#[test]
+fn what_a_suspended_holder_saves_after_waking_up_is_refused() {
+    let dir = scratch_dir("two-processes-fence");
+    let (mut main, mut push) = two_processes(&dir);
+    assert_eq!(main.ask("hold"), HELD);
+    assert_eq!(main.ask("save main"), OK);
+
+    main.signal("-STOP");
+    assert_eq!(push.ask("try hold"), HELD);
+    assert_eq!(push.ask("save push"), OK);
+    assert_eq!(push.ask("release"), OK);
+    main.signal("-CONT");
+
+    assert_eq!(main.ask("save late"), REFUSED);
+    assert_eq!(main.ask("read"), "push");
+    assert_eq!(main.ask("lost"), "true");
+}
+
+/// Olm changes and the to-device token go together, so neither may get through
+/// alone: the token would skip messages, the changes rewind what the other
+/// process did. The machine that made them is replaced before it goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_sync_answer_leaves_olm_state_and_token_of_the_new_holder() {
+    let server = TestServer::start().await;
+    let dir = scratch_dir("two-processes-late-answer");
+    let bob = TestDevice::new(&server, BOB, "BOB").await;
+    must(bob.outgoing.send_pending().await);
+    let alice = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::MainApp).await;
+    must(alice.outgoing.send_pending().await);
+    drop(alice);
+    bob.send_room_key(ALICE, room_id!("!room:localhost")).await;
+    let events = dir.join("events.json");
+    let inbox = server.state().inbox(ALICE, "ALICE");
+    must(fs::write(&events, must(serde_json::to_vec(&inbox))));
+    let events = events.display();
+    let (mut main, mut push) = two_processes(&dir);
+    let before = must(main.ask("one-time keys").parse::<usize>());
+    assert_eq!(main.ask("hold"), HELD);
+
+    main.signal("-STOP");
+    assert_eq!(push.ask(&format!("receive {events}")), "1");
+    assert_eq!(push.ask("receive-token of-the-new-turn"), OK);
+    assert_eq!(push.ask("release"), OK);
+    main.signal("-CONT");
+
+    assert_eq!(main.ask(&format!("receive-held {events}")), REFUSED);
+    assert_eq!(main.ask("token"), "of-the-new-turn");
+    assert_eq!(main.ask("settle"), OK);
+    assert_eq!(main.ask("hold"), HELD);
+    assert_eq!(main.ask("one-time keys"), (before - 1).to_string());
+    assert_eq!(main.ask("save rebuilt"), OK);
+}
+
+/// A key share keeps its guard across the requests of the key, the longest
+/// any guard is held over the network.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_share_outrun_while_sending_is_refused_and_says_so() {
+    let dir = scratch_dir("two-processes-share-outrun");
+    let server = TestServer::start().await;
+    let bob = TestDevice::new(&server, BOB, "BOB").await;
+    must(bob.outgoing.send_pending().await);
+    let main = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::MainApp).await;
+    must(main.outgoing.send_pending().await);
+    drop(main);
+    let (mut main, mut push) = two_processes(&dir);
+
+    assert_eq!(main.ask(&format!("share {}", server.url)), PAUSED);
+    main.signal("-STOP");
+    assert_eq!(push.ask("hold"), HELD);
+    assert_eq!(push.ask("save push"), OK);
+    assert_eq!(push.ask("release"), OK);
+    main.signal("-CONT");
+
+    assert_eq!(main.ask("finish share"), REFUSED);
+    assert_eq!(main.ask("read"), "push");
+}
+
+/// The machine only logs a dirty mark it could not write, so a caller told
+/// nothing would go on to store the members as dealt with.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_refresh_outrun_says_so_and_goes_through_on_the_next_turn() {
+    let dir = scratch_dir("two-processes-refresh-outrun");
+    let server = TestServer::start().await;
+    let bob_device = TestDevice::new(&server, BOB, "BOB").await;
+    must(bob_device.outgoing.send_pending().await);
+    let main = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::MainApp).await;
+    must(main.outgoing.send_pending().await);
+    let everyone = bob();
+    must(
+        main.driver
+            .follow_room_members(RoomMembersChange {
+                is_encrypted: true,
+                was_encrypted: false,
+                changed: &everyone,
+                active: &everyone,
+            })
+            .await,
+    );
+    must(main.outgoing.send_pending().await);
+    drop(main);
+    let (mut main, mut push) = two_processes(&dir);
+    assert_eq!(main.ask("dirty"), "0");
+
+    assert_eq!(main.ask("mark bob"), PAUSED);
+    main.signal("-STOP");
+    assert_eq!(push.ask("hold"), HELD);
+    assert_eq!(push.ask("save push"), OK);
+    assert_eq!(push.ask("release"), OK);
+    main.signal("-CONT");
+
+    assert_eq!(main.ask("finish mark"), REFUSED);
+    assert_eq!(main.ask("settle"), OK);
+    assert_eq!(main.ask("dirty"), "0");
+    assert_eq!(main.ask("mark bob again"), OK);
+    assert_eq!(main.ask("dirty"), "1");
+}
+
+/// The request of the suspended holder is out and its lease gone. What the
+/// other process must not do is spend the same token on that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_is_not_spent_again_while_its_suspended_process_may_go_on() {
+    let dir = scratch_dir("two-processes-suspended-refresh");
+    let (held, requests) = refreshing_server(&dir).await;
+    let (mut main, mut push) = two_processes(&dir);
+
+    assert_eq!(main.ask("start refresh"), OK);
+    held.until_arrived().await;
+    main.signal("-STOP");
+    push.tell("refresh");
+
+    assert_eq!(push.reply_within(PAST_A_LEASE), None);
+    assert_eq!(requests.count("/refresh"), 1);
+    main.signal("-CONT");
+    held.release();
+
+    assert_eq!(push.reply(), OK);
+    assert_eq!(main.ask("finish refresh"), OK);
+    assert_eq!(requests.count("/refresh"), 1);
+    assert_eq!(stored_access_token(&dir).as_deref(), Some("access-0"));
+}
+
+/// With its process gone the flight can't go on, and the session must not end
+/// with it: what the server issued for the token was never used.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_goes_out_again_once_its_process_is_known_to_be_dead() {
+    let dir = scratch_dir("two-processes-killed-refresh");
+    let (held, requests) = refreshing_server(&dir).await;
+    let (mut main, mut push) = two_processes(&dir);
+
+    assert_eq!(main.ask("start refresh"), OK);
+    held.until_arrived().await;
+    main.signal("-STOP");
+    push.tell("refresh");
+    assert_eq!(push.reply_within(PAST_A_LEASE), None);
+    main.kill();
+
+    assert_eq!(push.reply(), OK);
+    assert_eq!(requests.count("/refresh"), 2);
+    assert_eq!(stored_access_token(&dir).as_deref(), Some("access-1"));
+}
+
 #[test]
 fn processes_of_one_name_do_not_exclude_each_other() {
     let dir = scratch_dir("two-processes-same-name");

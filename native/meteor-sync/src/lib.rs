@@ -39,7 +39,7 @@ pub use batch::{
 };
 pub use config::{
     ALL_ROOMS_LIST, E2EE_CONNECTION, MAX_OPENED_ROOMS, NETWORK_TIMEOUT, POLL_TIMEOUT,
-    ROOMS_CONNECTION,
+    PUSH_KEY_NEWS_CONNECTION, PUSH_KEYS_CONNECTION, PUSH_ROOM_CONNECTION, ROOMS_CONNECTION,
 };
 pub use connection::{
     Busy, Connection, Generation, Outgoing, RequestInput, RequestToken, Stale, SubscriptionChange,

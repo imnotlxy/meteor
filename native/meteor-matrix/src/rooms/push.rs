@@ -52,6 +52,7 @@ impl RoomsModel {
 pub(crate) struct Verdict {
     pub(crate) notifies: bool,
     pub(crate) highlights: bool,
+    pub(crate) sounds: bool,
 }
 
 /// Evaluates events against the rules as the room stands now, so that a
@@ -101,6 +102,7 @@ impl<'a> RoomPush<'a> {
         Verdict {
             notifies: actions.iter().any(Action::should_notify),
             highlights: actions.iter().any(Action::is_highlight),
+            sounds: actions.iter().any(|action| action.sound().is_some()),
         }
     }
 }

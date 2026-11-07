@@ -1,19 +1,19 @@
 //! The main app and the notification processes refresh the same session. A
-//! process that iOS suspended mid-refresh can resume after the other one
-//! refreshed the same token and store tokens the server has since revoked; the
-//! session must then go on with the tokens it overwrote.
+//! process suspended mid-refresh loses its lease, and the flight of the
+//! refresh is what still keeps others from spending the same token. Files
+//! from before flights can hold tokens the server has since revoked, over
+//! tokens that work: the session must then go on with the ones overwritten.
 //!
 //! The suspended main app holds a [`LapsedLock`]: that stands in for its lease
-//! lapsing, which is what lets another process refresh while its request is
-//! under way. Everyone else holds the real lock.
+//! lapsing. Everyone else holds the real lock.
 
-use super::{Acquiring, ProcessRole, RefreshLease, RefreshLock, SessionEvent};
+use super::{Acquiring, HeldRefreshLock, ProcessRole, RefreshLease, RefreshLock, SessionEvent};
 use crate::{
     error::{NetError, RefreshError, RefreshRejection},
     file_lock::FileRefreshLock,
     retry::Retry,
     session::{
-        SESSION_FILE, SESSION_LOCK_FILE, SessionMeta, SessionStore, SessionTokens,
+        FlightStart, SESSION_FILE, SESSION_LOCK_FILE, SessionMeta, SessionStore, SessionTokens,
         StoredAuthSession, StoredSession, UserSession,
     },
     testing::{HeldAnswers, Requests, Route, ScratchDir, scratch_dir, scripted_server},
@@ -24,16 +24,27 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, OnceLock},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 use tokio::{sync::broadcast, task::JoinHandle};
 
 #[derive(Debug)]
 struct LapsedLock;
 
+struct LapsedLease;
+
+impl HeldRefreshLock for LapsedLease {
+    fn is_lost(&self) -> bool {
+        false
+    }
+}
+
 impl RefreshLock for LapsedLock {
     fn acquire(&self) -> Acquiring<'_> {
-        Box::pin(async { Ok(Box::new(()) as RefreshLease) })
+        Box::pin(async { Ok(Box::new(LapsedLease) as RefreshLease) })
     }
 }
 
@@ -73,6 +84,7 @@ fn oauth_session(
             user_session: user_session(current),
         },
         replaced_tokens,
+        refresh_in_flight: None,
     }
 }
 
@@ -283,9 +295,9 @@ fn refreshes_issued(server: &Mutex<AuthServer>) -> u32 {
     locked(server).issued
 }
 
-/// The suspended main app and the push both redeem `R1`, which is the race
-/// these tests play. Any other token redeemed twice, or any token turned down
-/// other than the revoked `issued(1)`, would be a refresh gone wrong.
+/// The process of [`stale_save_over_a_push`] and the push both redeemed `R1`.
+/// Any other token redeemed twice, or any token turned down other than the
+/// revoked `issued(1)`, would be a refresh gone wrong.
 fn assert_only_the_race_replayed_a_refresh_token(server: &Mutex<AuthServer>) {
     let replayed: Vec<String> = locked(server)
         .redemptions
@@ -353,6 +365,26 @@ async fn expired_session(name: &str) -> (Arc<Mutex<AuthServer>>, ScratchDir) {
     (server, dir)
 }
 
+/// The flight went on record, and it is the answer's write that fails. The
+/// directory stays read-only.
+#[cfg(unix)]
+async fn answer_cannot_be_stored(
+    server: &Mutex<AuthServer>,
+    dir: &Path,
+    net: &Net,
+) -> Result<(), NetError> {
+    let held = hold_refresh(server, "R1");
+    let requesting = net.clone();
+    let answered = tokio::spawn(async move { whoami(&requesting).await });
+    held.until_arrived().await;
+    set_read_only(dir, true);
+    held.release();
+    match answered.await {
+        Ok(answered) => answered,
+        Err(error) => panic!("{error}"),
+    }
+}
+
 fn refreshing(net: &Net) -> JoinHandle<Result<(), NetError>> {
     let net = net.clone();
     tokio::spawn(async move { net.refresh_access_token().await })
@@ -365,31 +397,36 @@ async fn finished(work: JoinHandle<Result<(), NetError>>) {
     }
 }
 
-/// Leaves the returned main app holding revoked tokens, which it stored over
-/// the valid ones of the push.
-async fn race_main_app_against_push(
+/// Leaves the returned main app holding revoked tokens, which a build from
+/// before flights stored over the valid ones of the push.
+async fn stale_save_over_a_push(
     server: &Mutex<AuthServer>,
     dir: &Path,
     further_refreshes: usize,
 ) -> Net {
-    let held = hold_refresh(server, "R1");
-    let main_app = suspended_main_app(dir);
-    let refresh = refreshing(&main_app);
-    held.until_arrived().await;
-
+    let answer = locked(server).rotate("R1");
+    let Some(answer) = answer else {
+        panic!("the server turned down the first refresh");
+    };
     let pushed = push_arriving(dir, further_refreshes).await;
     assert!(pushed.is_ok(), "{pushed:?}");
 
-    held.release();
-    finished(refresh).await;
-    main_app
+    let store = SessionStore::at(dir);
+    let Some(stored) = store.read() else {
+        panic!("no stored session");
+    };
+    let mut session = stored.session;
+    session.set_tokens(answer);
+    let saved = store.save(&stored.homeserver_url, session);
+    assert!(saved.is_ok(), "{saved:?}");
+    suspended_main_app(dir)
 }
 
 #[tokio::test]
 async fn revoked_tokens_stored_after_several_refreshes_keep_the_newest_as_fallback() {
     let (server, dir) = expired_session("several-refreshes").await;
 
-    race_main_app_against_push(&server, &dir, 3).await;
+    stale_save_over_a_push(&server, &dir, 3).await;
     let after_resuming = stored_tokens(&dir);
     let newest = live_tokens(&server);
     let pushed = push_arriving(&dir, 0).await;
@@ -405,57 +442,109 @@ async fn revoked_tokens_stored_after_several_refreshes_keep_the_newest_as_fallba
     assert_only_the_race_replayed_a_refresh_token(&server);
 }
 
-/// Whichever of two refresh responses lands first, the file must end up
-/// holding the valid tokens as current or fallback, and a push must work.
-async fn refresh_responses_landing_in_order(name: &str, main_app_first: bool) {
-    let (server, dir) = expired_session(name).await;
-    let main_held = hold_refresh(&server, "R1");
+/// The lease of the suspended main app lapsed, so nothing but the flight
+/// stands between the push and the token under way. Its answer may still come,
+/// and the request itself may not even have left yet.
+#[tokio::test]
+async fn nobody_spends_a_token_while_its_flight_is_under_way() {
+    let (server, dir) = expired_session("flight-under-way").await;
+    let held = hold_refresh(&server, "R1");
     let main_app = suspended_main_app(&dir);
-    let main_refresh = refreshing(&main_app);
-    main_held.until_arrived().await;
-    let pushed = push_arriving(&dir, 0).await;
-    assert!(pushed.is_ok(), "{pushed:?}");
+    let refresh = refreshing(&main_app);
+    held.until_arrived().await;
 
-    let refresh_token = live_tokens(&server).refresh_token.unwrap_or_default();
-    let push_held = hold_refresh(&server, &refresh_token);
     let late_push = push(&dir);
     let push_refresh = refreshing(&late_push);
-    push_held.until_arrived().await;
-    if main_app_first {
-        main_held.release();
-        finished(main_refresh).await;
-        push_held.release();
-        finished(push_refresh).await;
-    } else {
-        push_held.release();
-        finished(push_refresh).await;
-        main_held.release();
-        finished(main_refresh).await;
+    let on_record = SessionStore::at(dir.to_path_buf())
+        .read()
+        .map(|s| s.refresh_in_flight);
+    assert!(matches!(on_record, Some(Some(_))), "{on_record:?}");
+    tokio::task::yield_now().await;
+    held.release();
+    finished(refresh).await;
+    finished(push_refresh).await;
+
+    assert_eq!(refreshes_issued(&server), 1);
+    assert_eq!(late_push.tokens(), Some(issued(1)));
+    let stored = SessionStore::at(dir.to_path_buf()).read();
+    assert_eq!(stored.and_then(|s| s.refresh_in_flight), None);
+}
+
+/// The only way to learn what became of a token whose process died is to
+/// present it, and what the server may have issued for it was never used.
+#[tokio::test]
+async fn the_flight_of_a_process_that_died_is_taken_over() {
+    let (server, dir) = expired_session("flight-of-the-dead").await;
+    let store = SessionStore::at(dir.to_path_buf());
+    let meta = user_session(tokens("A1", "R1")).meta;
+    let begun = store.begin_refresh(&meta, &tokens("A1", "R1"));
+    assert!(matches!(begun, Ok(FlightStart::Started(_))), "{begun:?}");
+    let spent = locked(&server).rotate("R1");
+    assert_eq!(spent, Some(issued(1)));
+
+    let answered = whoami(&main_app(&dir)).await;
+
+    assert!(answered.is_ok(), "{answered:?}");
+    assert_eq!(stored_tokens(&dir).0, Some(issued(2)));
+    assert_eq!(rejected_tokens(&server), Vec::<String>::new());
+}
+
+#[derive(Debug, Default)]
+struct LostOnce {
+    taken: AtomicUsize,
+}
+
+struct LostLease(bool);
+
+impl HeldRefreshLock for LostLease {
+    fn is_lost(&self) -> bool {
+        self.0
     }
-    let after_both = stored_tokens(&dir);
-    let live = live_tokens(&server);
-    let pushed = push_arriving(&dir, 0).await;
+}
 
-    let expected = if main_app_first {
-        (Some(live.clone()), Some(issued(1)))
-    } else {
-        (Some(issued(1)), Some(live.clone()))
+impl RefreshLock for LostOnce {
+    fn acquire(&self) -> Acquiring<'_> {
+        let first = self.taken.fetch_add(1, Ordering::Relaxed) == 0;
+        Box::pin(async move { Ok(Box::new(LostLease(first)) as RefreshLease) })
+    }
+}
+
+#[tokio::test]
+async fn a_process_hearing_it_lost_the_lock_gets_it_anew_before_spending() {
+    let (server, dir) = expired_session("lost-the-lock").await;
+    let lock = Arc::new(LostOnce::default());
+    let net = restored(&dir, ProcessRole::MainApp, Some(lock.clone()));
+
+    let answered = whoami(&net).await;
+
+    assert!(answered.is_ok(), "{answered:?}");
+    assert_eq!(lock.taken.load(Ordering::Relaxed), 2);
+    assert_eq!(refreshes_issued(&server), 1);
+}
+
+/// Signing in again replaces what the flight was about, and an answer coming
+/// in after that must not bring the old session's tokens back.
+#[tokio::test]
+async fn the_answer_of_a_flight_no_longer_on_record_is_not_stored() {
+    let (server, dir) = expired_session("flight-superseded").await;
+    let held = hold_refresh(&server, "R1");
+    let net = main_app(&dir);
+    let refresh = refreshing(&net);
+    held.until_arrived().await;
+
+    let store = SessionStore::at(dir.to_path_buf());
+    let Some(stored) = store.read() else {
+        panic!("no stored session");
     };
-    assert!(refreshes_issued(&server) >= 3);
-    assert_eq!(after_both, expected);
-    assert!(pushed.is_ok(), "{pushed:?}");
-    assert_eq!(live_tokens(&server), live);
-    assert_only_the_race_replayed_a_refresh_token(&server);
-}
+    let mut session = stored.session;
+    session.set_tokens(tokens("A-new", "R-new"));
+    let saved = store.save(&stored.homeserver_url, session);
+    assert!(saved.is_ok(), "{saved:?}");
+    held.release();
+    finished(refresh).await;
 
-#[tokio::test]
-async fn the_main_app_committing_first_leaves_the_pushes_tokens_current() {
-    refresh_responses_landing_in_order("main-app-commits-first", true).await;
-}
-
-#[tokio::test]
-async fn the_push_committing_first_leaves_its_tokens_as_the_fallback() {
-    refresh_responses_landing_in_order("push-commits-first", false).await;
+    assert_eq!(stored_tokens(&dir).0, Some(tokens("A-new", "R-new")));
+    assert_eq!(net.tokens(), Some(tokens("A-new", "R-new")));
 }
 
 /// A FIFO in place of the session file stops the save in the middle of its
@@ -505,7 +594,7 @@ async fn a_save_reads_the_tokens_it_replaces_under_the_session_file_lock() {
 #[tokio::test]
 async fn pushes_rejected_at_once_share_the_fallback() {
     let (server, dir) = expired_session("concurrent-pushes").await;
-    race_main_app_against_push(&server, &dir, 0).await;
+    stale_save_over_a_push(&server, &dir, 0).await;
     let fallback = live_tokens(&server);
 
     let (first, second) = tokio::join!(push_arriving(&dir, 0), push_arriving(&dir, 0));
@@ -552,7 +641,7 @@ fn next_events(events: &mut broadcast::Receiver<SessionEvent>) -> Vec<SessionEve
 #[tokio::test]
 async fn the_main_app_goes_on_with_the_tokens_its_stale_save_replaced() {
     let (server, dir) = expired_session("stale-tokens-stored").await;
-    race_main_app_against_push(&server, &dir, 1).await;
+    stale_save_over_a_push(&server, &dir, 1).await;
 
     let restarted = main_app(&dir);
     let answered = whoami(&restarted).await;
@@ -570,7 +659,7 @@ async fn the_main_app_goes_on_with_the_tokens_its_stale_save_replaced() {
 #[tokio::test]
 async fn the_main_app_adopts_tokens_a_push_recovered_while_it_runs() {
     let (server, dir) = expired_session("push-recovered").await;
-    let main_app = race_main_app_against_push(&server, &dir, 0).await;
+    let main_app = stale_save_over_a_push(&server, &dir, 0).await;
     let pushed = push_arriving(&dir, 1).await;
     assert!(pushed.is_ok(), "{pushed:?}");
     let mut events = main_app.session_events();
@@ -685,9 +774,8 @@ async fn tokens_that_could_not_be_stored_are_not_used() {
     create_lock_files(&dir).await;
     let net = main_app(&dir);
     let mut events = net.session_events();
-    set_read_only(&dir, true);
 
-    let first = whoami(&net).await;
+    let first = answer_cannot_be_stored(&server, &dir, &net).await;
     let second = whoami(&net).await;
     set_read_only(&dir, false);
 
@@ -706,8 +794,7 @@ async fn a_process_dying_with_unstored_tokens_leaves_a_session_that_works() {
     let (server, dir) = expired_session("died-with-unstored-tokens").await;
     create_lock_files(&dir).await;
     let net = main_app(&dir);
-    set_read_only(&dir, true);
-    let failed = whoami(&net).await;
+    let failed = answer_cannot_be_stored(&server, &dir, &net).await;
     let also_failed = whoami(&net).await;
     drop(net);
     set_read_only(&dir, false);
@@ -728,8 +815,7 @@ async fn tokens_that_could_not_be_stored_are_stored_before_anything_goes_out() {
     create_lock_files(&dir).await;
     let net = main_app(&dir);
     let mut events = net.session_events();
-    set_read_only(&dir, true);
-    let failed = whoami(&net).await;
+    let failed = answer_cannot_be_stored(&server, &dir, &net).await;
     set_read_only(&dir, false);
 
     let answered = whoami(&net).await;
@@ -748,8 +834,7 @@ async fn asking_for_a_refresh_stores_what_the_last_one_could_not() {
     let (server, dir) = expired_session("refresh-stores-unstored").await;
     create_lock_files(&dir).await;
     let net = main_app(&dir);
-    set_read_only(&dir, true);
-    let failed = net.refresh_access_token().await;
+    let failed = answer_cannot_be_stored(&server, &dir, &net).await;
     set_read_only(&dir, false);
 
     let refreshed = net.refresh_access_token().await;
@@ -763,11 +848,10 @@ async fn asking_for_a_refresh_stores_what_the_last_one_could_not() {
 #[cfg(unix)]
 #[tokio::test]
 async fn unstored_tokens_do_not_bring_a_signed_out_session_back() {
-    let (_server, dir) = expired_session("unstored-signed-out").await;
+    let (server, dir) = expired_session("unstored-signed-out").await;
     create_lock_files(&dir).await;
     let net = main_app(&dir);
-    set_read_only(&dir, true);
-    let failed = whoami(&net).await;
+    let failed = answer_cannot_be_stored(&server, &dir, &net).await;
     set_read_only(&dir, false);
     let removed = std::fs::remove_file(dir.join(SESSION_FILE));
     assert!(removed.is_ok(), "{removed:?}");
@@ -882,6 +966,7 @@ fn matrix_session(homeserver_url: &str, refresh_token: Option<&str>) -> StoredSe
             refresh_token: refresh_token.map(str::to_owned),
         })),
         replaced_tokens: None,
+        refresh_in_flight: None,
     }
 }
 

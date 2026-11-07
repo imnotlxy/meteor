@@ -301,10 +301,9 @@ The test suite in `tests/protocol.rs` runs against any build; its header says ho
 | Group | Holds for | Runs |
 | --- | --- | --- |
 | `shell::` | every build | by default |
-| `stub::` | a build that answers `notPorted` for these commands; a command leaves the group when it is ported | by default |
 | `integration::` | a build that signs in | only when asked for; fails without what it needs |
 
-`cargo nextest run --workspace` runs `shell::` and `stub::` on the build of the workspace. The integration group runs like this, on a throwaway homeserver with two users:
+`cargo nextest run --workspace` runs `shell::` on the build of the workspace. The integration group runs like this, on a throwaway homeserver with two users:
 
 ```sh
 METEOR_HEADLESS_HOMESERVER=http://localhost:8100 \
@@ -312,7 +311,7 @@ METEOR_HEADLESS_USERS=name:password,name:password \
 cargo nextest run -p headless --test protocol --run-ignored only -E 'test(integration::)'
 ```
 
-`METEOR_HEADLESS_BIN` points the suite at another build. A build from before the migration has neither the stubs nor account locks, so that its run says what it left out, as skipped tests. It also speaks version 2, which the suite only accepts for such a build: it signs in without `start_sync` there, because `login` already syncs, and leaves out the tests that need a device without sync:
+`METEOR_HEADLESS_BIN` points the suite at another build. A build from before the migration has no account locks, so that its run says what it left out, as skipped tests. It also speaks version 2, which the suite only accepts for such a build: it signs in without `start_sync` there, because `login` already syncs, and leaves out the tests that need a device without sync:
 
 ```sh
 METEOR_HEADLESS_BIN=/path/to/meteor-headless \

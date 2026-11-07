@@ -299,6 +299,17 @@ pub(super) async fn fetch_bytes(
     Ok(bytes)
 }
 
+/// A small picture of `uri` for what shows outside the app, where a failure
+/// only means going without it.
+pub(crate) async fn thumbnail_bytes(net: &Net, uri: &MxcUri, size: u32) -> Option<Vec<u8>> {
+    let copy = Copy::Thumbnail {
+        width: size,
+        height: size,
+        animated: false,
+    };
+    fetch_bytes(net, uri, copy).await.ok()
+}
+
 fn decryption_error(error: impl std::fmt::Display) -> TransferError {
     TransferError::new(
         TransferFailure::Decryption,

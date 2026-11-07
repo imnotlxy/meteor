@@ -28,6 +28,7 @@ struct ResolvedNotification: Decodable {
     case preview = "preview"
     case isMention = "isMention"
     case isNoisy = "isNoisy"
+    case awaitingKey = "awaitingKey"
   }
 
   let status: Status
@@ -40,6 +41,8 @@ struct ResolvedNotification: Decodable {
   let preview: NotificationPreview?
   let isMention: Bool
   let isNoisy: Bool
+  /// Shows as encrypted so far: resolving again waits for the key.
+  let awaitingKey: Bool
 
   var displayTitle: String {
     let name = trimmedRoomName
@@ -170,9 +173,20 @@ struct NotificationPreview: Decodable {
 /// `Frameworks` directory instead of linking a copy of its own.
 enum MeteorHub {
   private typealias FetchNotification = @convention(c) (
-    UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>, UnsafePointer<CChar>
+    UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>, UnsafePointer<CChar>,
+    Bool, OpaquePointer?
   ) -> UnsafeMutablePointer<CChar>?
   private typealias StringFree = @convention(c) (UnsafeMutablePointer<CChar>) -> Void
+  private typealias WorkNew = @convention(c) () -> OpaquePointer?
+  private typealias WorkCall = @convention(c) (OpaquePointer?) -> Void
+
+  private struct EntryPoints {
+    let fetch: FetchNotification
+    let free: StringFree
+    let workNew: WorkNew
+    let workCancel: WorkCall
+    let workFree: WorkCall
+  }
 
   private static let appGroupIdentifier = "group.cc.lxy.meteor"
   private static let dataDirectoryName = "meteor"
@@ -181,22 +195,47 @@ enum MeteorHub {
   private static let libraryPath = "@rpath/hub.framework/hub"
   private static let log = OSLog(subsystem: "cc.lxy.meteor.NotificationService", category: "hub")
 
-  private static let entryPoints: (fetch: FetchNotification, free: StringFree)? = {
+  private static let entryPoints: EntryPoints? = {
     guard let library = dlopen(libraryPath, RTLD_NOW) else {
       logLoadFailure("Cannot load \(libraryPath)")
       return nil
     }
     guard
       let fetch = symbol("meteor_fetch_notification", in: library),
-      let free = symbol("meteor_string_free", in: library)
+      let free = symbol("meteor_string_free", in: library),
+      let workNew = symbol("meteor_work_new", in: library),
+      let workCancel = symbol("meteor_work_cancel", in: library),
+      let workFree = symbol("meteor_work_free", in: library)
     else {
       return nil
     }
-    return (
-      unsafeBitCast(fetch, to: FetchNotification.self),
-      unsafeBitCast(free, to: StringFree.self)
+    return EntryPoints(
+      fetch: unsafeBitCast(fetch, to: FetchNotification.self),
+      free: unsafeBitCast(free, to: StringFree.self),
+      workNew: unsafeBitCast(workNew, to: WorkNew.self),
+      workCancel: unsafeBitCast(workCancel, to: WorkCall.self),
+      workFree: unsafeBitCast(workFree, to: WorkCall.self)
     )
   }()
+
+  /// What the system can end. The hub's side of it lives as long as this
+  /// does, so a call still running keeps it by holding on to this.
+  final class Work {
+    fileprivate let handle: OpaquePointer?
+
+    init() {
+      handle = entryPoints?.workNew()
+    }
+
+    /// The hub returns from what it runs, with what it has.
+    func cancel() {
+      entryPoints?.workCancel(handle)
+    }
+
+    deinit {
+      entryPoints?.workFree(handle)
+    }
+  }
 
   private static func symbol(_ name: String, in library: UnsafeMutableRawPointer)
     -> UnsafeMutableRawPointer?
@@ -246,11 +285,15 @@ enum MeteorHub {
     dataDirectory: String,
     accountId: String?,
     roomId: String,
-    eventId: String
+    eventId: String,
+    waitForKey: Bool,
+    work: Work
   ) -> ResolvedNotification? {
     guard
       let hub = entryPoints,
-      let raw = withOptionalCString(accountId, { hub.fetch(dataDirectory, $0, roomId, eventId) })
+      let raw = withOptionalCString(accountId, {
+        hub.fetch(dataDirectory, $0, roomId, eventId, waitForKey, work.handle)
+      })
     else {
       return nil
     }

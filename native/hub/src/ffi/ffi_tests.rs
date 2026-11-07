@@ -1,12 +1,12 @@
 //! What the C entry points read and route, past their string arguments.
 
 use super::{
-    acquire_snapshot, issued_command, meteor_account_timeline_snapshot, meteor_room_list_snapshot,
-    meteor_room_list_snapshot_len, meteor_room_list_snapshot_release,
+    acquire_snapshot, cancellation_of, issued_command, meteor_account_timeline_snapshot,
+    meteor_room_list_snapshot, meteor_room_list_snapshot_len, meteor_room_list_snapshot_release,
     meteor_room_list_snapshot_revision, meteor_room_list_snapshot_row_bytes,
     meteor_snapshot_item_bytes, meteor_snapshot_item_revision, meteor_snapshot_len,
     meteor_snapshot_read_marker_index, meteor_snapshot_release, meteor_snapshot_revision,
-    test_fixture::two_accounts,
+    meteor_work_cancel, meteor_work_free, meteor_work_new, test_fixture::two_accounts,
 };
 use meteor_dto::{AccountId, ErrorCode, plain_chat_message};
 use meteor_matrix::accounts::{Account, AccountManager, SyncPolicy};
@@ -264,4 +264,27 @@ async fn a_command_that_names_no_account_never_reaches_the_one_in_front() {
 
     let code = issued.await.err().map(|error| error.code);
     assert_eq!(code, Some(ErrorCode::SessionEnded));
+}
+
+#[test]
+fn the_platform_ending_work_reaches_what_was_handed_it() {
+    let work = meteor_work_new();
+    let handed = unsafe { cancellation_of(work) };
+    assert!(!handed.is_cancelled());
+
+    unsafe { meteor_work_cancel(work) };
+
+    assert!(handed.is_cancelled());
+    unsafe { meteor_work_free(work) };
+    assert!(handed.is_cancelled());
+}
+
+#[test]
+fn without_work_only_the_end_of_the_process_ends_a_call() {
+    let handed = unsafe { cancellation_of(std::ptr::null()) };
+
+    unsafe { meteor_work_cancel(std::ptr::null()) };
+    unsafe { meteor_work_free(std::ptr::null_mut()) };
+
+    assert!(!handed.is_cancelled());
 }

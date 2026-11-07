@@ -16,6 +16,8 @@ mod images;
 mod imported;
 mod outbox;
 mod outgoing;
+
+pub(crate) use fetch::thumbnail_bytes;
 mod outgoing_image;
 mod room_history;
 #[cfg(test)]

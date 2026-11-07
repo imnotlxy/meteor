@@ -12,6 +12,13 @@ pub const ROOMS_CONNECTION: &str = "room-list";
 pub const ALL_ROOMS_LIST: &str = "all_rooms";
 /// The SDK never went on from a position of this one, so nothing ties its name.
 pub const E2EE_CONNECTION: &str = "meteor-e2ee";
+/// The to-device messages a process that resolves a push takes in. Apart from
+/// [`E2EE_CONNECTION`], whose position belongs to the main app.
+pub const PUSH_KEYS_CONNECTION: &str = "meteor-nse";
+/// The one look at a room of a process that resolves a push.
+pub const PUSH_ROOM_CONNECTION: &str = "meteor-push-room";
+/// Listens for to-device messages beside whoever takes them in.
+pub const PUSH_KEY_NEWS_CONNECTION: &str = "meteor-push-key-news";
 
 /// How long the server may hold a request open when nothing happens.
 pub const POLL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -24,6 +31,8 @@ pub const MAX_OPENED_ROOMS: usize = 5;
 
 pub(crate) const LIST_TIMELINE_LIMIT: u32 = 1;
 pub(crate) const SUBSCRIPTION_TIMELINE_LIMIT: u32 = 20;
+/// Pushes are about what just happened. An older event is fetched by its ID.
+pub(crate) const PUSH_ROOM_TIMELINE_LIMIT: u32 = 16;
 
 /// How many rooms the first request of a run asks for, so that the top of the
 /// room list arrives quickly.
@@ -75,6 +84,22 @@ pub(crate) fn rooms_extensions() -> v5::request::Extensions {
     extensions.receipts.rooms = Some(vec![v5::request::ExtensionRoomConfig::AllSubscribed]);
     extensions.typing.enabled = Some(true);
     extensions.profiles.enabled = Some(true);
+    extensions
+}
+
+/// Push rules and direct chats are what a look at one room needs of these.
+pub(crate) fn push_room_extensions() -> v5::request::Extensions {
+    let mut extensions = v5::request::Extensions::default();
+    extensions.account_data.enabled = Some(true);
+    extensions
+}
+
+/// Without the `e2ee` extension: device lists and key counts stay with the
+/// main app, whose next round brings them all the same.
+pub(crate) fn push_keys_extensions(to_device_since: Option<String>) -> v5::request::Extensions {
+    let mut extensions = v5::request::Extensions::default();
+    extensions.to_device.enabled = Some(true);
+    extensions.to_device.since = to_device_since;
     extensions
 }
 

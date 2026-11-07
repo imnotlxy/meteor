@@ -25,6 +25,8 @@ mod session;
 mod support;
 mod timeline;
 
+pub(super) use push::{fetch_notification, notification_action};
+
 use super::runtime::CommandOutput;
 use futures_util::future::BoxFuture;
 use meteor_dto::{ErrorCode, HubError};

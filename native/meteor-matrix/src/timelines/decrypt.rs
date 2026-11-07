@@ -476,7 +476,7 @@ fn write_decrypted(
     Ok(())
 }
 
-async fn decrypt_event(
+pub(crate) async fn decrypt_event(
     machine: &OlmMachine,
     room_id: &RoomId,
     event: &StoredEvent,

@@ -1,0 +1,137 @@
+//! A push for an account that runs in this process, whose sync takes in the
+//! keys and whose [`Security`] fetches what the backup has of them: here they
+//! are only asked for and waited for.
+
+use super::{
+    CALLED_OFF, Resolving,
+    avatar::attach_room_avatar,
+    resolve::{Pushed, find_event, present_event, present_invite},
+};
+use crate::crypto::{Security, pause};
+use crate::rooms::event_log::is_undecrypted;
+use crate::runtime::Session;
+use crate::timelines::decrypt_event;
+use meteor_dto::{PushNotificationData, PushNotificationStatus};
+use meteor_store::StoredEvent;
+use ruma::RoomId;
+use std::path::Path;
+use tokio::sync::broadcast::error::RecvError;
+
+/// What looking for the push came to.
+enum Found {
+    Event(StoredEvent),
+    /// All there is to say, without an event.
+    Answer(PushNotificationData),
+}
+
+pub(super) async fn resolve(
+    session: &Session,
+    ended: &tokio_util::sync::CancellationToken,
+    app_dir: &Path,
+    pushed: &Pushed,
+    resolving: &Resolving,
+) -> Result<PushNotificationData, String> {
+    let looking = look_up(session, pushed);
+    let looked = resolving.cancel.run_until_cancelled(looking).await;
+    let event = match looked.ok_or_else(|| CALLED_OFF.to_owned())?? {
+        Found::Event(event) => event,
+        Found::Answer(data) => return Ok(data),
+    };
+    let lacks_key = is_undecrypted(&event) && !event.redacted;
+    let (event, awaiting_key) = match lacks_key {
+        true => {
+            let clear = match resolving.waits_for_key {
+                true => {
+                    let waiting = wait_for_key(session, &pushed.room_id, &event);
+                    tokio::select! {
+                        clear = waiting => Some(clear),
+                        () = ended.cancelled() => None,
+                        () = resolving.cancel.cancelled() => None,
+                    }
+                }
+                false => decrypted_now(session, &pushed.room_id, &event).await,
+            };
+            let awaiting_key = clear.is_none();
+            (clear.unwrap_or(event), awaiting_key)
+        }
+        false => (event, false),
+    };
+    let mut data = present_event(&session.rooms, pushed, &event).await?;
+    data.awaiting_key = awaiting_key;
+    attach_room_avatar(&session.net, app_dir, &mut data, &resolving.cancel).await;
+    Ok(data)
+}
+
+/// What the server may be needed for, which `cancel` ends. An event in hand
+/// is there to show by then.
+async fn look_up(session: &Session, pushed: &Pushed) -> Result<Found, String> {
+    if let Some(invite) = present_invite(&session.rooms, pushed).await? {
+        return Ok(Found::Answer(invite));
+    }
+    let known = session
+        .rooms
+        .membership(pushed.room_id.clone())
+        .await
+        .map_err(|error| error.to_string())?;
+    if known.is_none() {
+        return Ok(Found::Answer(
+            pushed.empty(PushNotificationStatus::NotFound),
+        ));
+    }
+    let event = find_event(
+        &session.store,
+        &session.net,
+        &pushed.room_id,
+        &pushed.event_id,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(match event {
+        Some(event) => Found::Event(event),
+        None => Found::Answer(pushed.empty(PushNotificationStatus::NotFound)),
+    })
+}
+
+async fn decrypted_now(
+    session: &Session,
+    room_id: &RoomId,
+    event: &StoredEvent,
+) -> Option<StoredEvent> {
+    let machine = session.crypto.machine();
+    decrypt_event(&machine, room_id, event).await
+}
+
+/// Only a decrypted event ends this. What wakes it is the event's copy being
+/// stored, or a chance of decrypting it: a pushed event that sync has yet to
+/// bring has no copy to store. Watching starts before anything is asked for,
+/// so that nothing can slip by in between.
+async fn wait_for_key(session: &Session, room_id: &RoomId, event: &StoredEvent) -> StoredEvent {
+    let security: &Security = &session.security;
+    let mut decrypted = security.events_decrypted();
+    let mut chances = security.decryption_chances();
+    let mut rebuilds = session.crypto.rebuilds();
+    security.want_room_key(room_id, &event.raw.clone().cast_unchecked());
+    pause::at("notify.key_wait").await;
+    loop {
+        if let Some(clear) = decrypted_now(session, room_id, event).await {
+            return clear;
+        }
+        tokio::select! {
+            news = decrypted.recv() => match news {
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                // The senders live as long as `security`.
+                Err(RecvError::Closed) => std::future::pending().await,
+            },
+            changed = chances.changed() => {
+                if changed.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            }
+            changed = rebuilds.changed() => {
+                if changed.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            }
+        }
+    }
+}

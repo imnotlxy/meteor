@@ -104,6 +104,15 @@ void main() {
     }
   });
 
+  test('a notification says whether its key is still to come', () {
+    final waiting = golden
+        .map(PushNotificationContent.fromJson)
+        .where((content) => content.awaitingKey);
+    expect(waiting.map((content) => content.preview?.type), [
+      MessagePreviewType.encrypted,
+    ]);
+  });
+
   test('Swift reads only keys Rust writes, non-null where required', () {
     final notification = _SwiftStruct(swift, 'ResolvedNotification');
     for (final json in golden) {

@@ -33,10 +33,10 @@ pub use error::{
 };
 #[cfg(not(target_os = "ios"))]
 pub use file_lock::FileRefreshLock;
-pub use refresh::{ProcessRole, RefreshLease, RefreshLock, SessionEvent};
+pub use refresh::{HeldRefreshLock, ProcessRole, RefreshLease, RefreshLock, SessionEvent};
 pub use retry::{Retry, RetryState, SendOptions};
 pub use session::{
-    SESSION_FILE, SESSION_LOCK_FILE, SessionMeta, SessionStore, SessionTokens, StoredAuthSession,
-    StoredSession, TokenAdoption, UserSession,
+    FlightEnd, FlightStart, RefreshFlight, SESSION_FILE, SESSION_LOCK_FILE, SessionMeta,
+    SessionStore, SessionTokens, StoredAuthSession, StoredSession, TokenAdoption, UserSession,
 };
 pub use transport::{AuthInput, Net, PathInput, SLIDING_SYNC_UNSUPPORTED};

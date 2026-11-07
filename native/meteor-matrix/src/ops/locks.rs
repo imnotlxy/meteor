@@ -17,7 +17,7 @@ impl<K> Default for KeyedLocks<K> {
 }
 
 impl<K: Ord> KeyedLocks<K> {
-    pub(super) fn of<Q>(&self, key: &Q) -> Arc<tokio::sync::Mutex<()>>
+    pub(crate) fn of<Q>(&self, key: &Q) -> Arc<tokio::sync::Mutex<()>>
     where
         K: Borrow<Q>,
         Q: Ord + ToOwned<Owned = K> + ?Sized,

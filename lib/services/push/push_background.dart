@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/app_data_directory.dart';
@@ -28,39 +30,90 @@ Future<void> handleBackgroundPush(Map<String, Object?> data) async {
     return;
   }
 
-  final content = await PushNotificationFetcher.fetch(
-    dataDir: dataDir,
-    accountId: push.accountId,
-    roomId: push.roomId,
-    eventId: push.eventId,
-  );
-  if (!content.shouldDisplay) {
-    return;
-  }
-  if (settings.notifyMentionsOnly &&
-      content.status == PushNotificationStatus.event &&
-      !content.isMention) {
-    return;
-  }
+  Future<PushNotificationContent> fetch({required bool waitForKey}) =>
+      PushNotificationFetcher.fetch(
+        dataDir: dataDir,
+        accountId: push.accountId,
+        roomId: push.roomId,
+        eventId: push.eventId,
+        waitForKey: waitForKey,
+      );
 
+  final content = await fetch(waitForKey: false);
   final l10n = appLocalizationsFor(settings.language);
   await NotificationService.instance.setLocalizations(l10n);
-  await NotificationService.instance.showMessage(
-    RoomNotification(
-      accountId: push.accountId,
-      roomId: content.roomId,
-      roomName: content.displayTitle,
-      isDirect: content.isDirect,
-      isMention: content.isMention,
-      eventId: content.eventId,
-      line: NotificationLine(
-        senderId: content.senderId ?? content.roomId,
-        senderName:
-            content.senderName ?? content.senderId ?? content.displayTitle,
-        text: content.displayText(l10n),
-        body: content.displayBody(l10n),
-        timestamp: DateTime.now(),
+  final moment = DateTime.now();
+  final shown = _passes(content, settings);
+  if (shown) {
+    await NotificationService.instance.showMessage(
+      _notificationOf(content, push, l10n, moment),
+    );
+  }
+  if (content.awaitingKey) {
+    // Not awaited: the platform runs handlers one by one and only hears of the
+    // end of this one, and the key may never come. It goes on for as long as
+    // the process does, which is all the warning Android gives.
+    unawaited(
+      _showWhenReadable(
+        fetch(waitForKey: true),
+        push,
+        settings,
+        l10n,
+        moment,
+        replaces: shown,
       ),
-    ),
-  );
+    );
+  }
 }
+
+bool _passes(PushNotificationContent content, AppSettingsController settings) {
+  if (!content.shouldDisplay) {
+    return false;
+  }
+  return !settings.notifyMentionsOnly ||
+      content.status != PushNotificationStatus.event ||
+      content.isMention;
+}
+
+/// Before its key an event can't tell whether it mentions the user, so that
+/// what was held back for that setting comes out here.
+Future<void> _showWhenReadable(
+  Future<PushNotificationContent> reading,
+  PushMessage push,
+  AppSettingsController settings,
+  AppLocalizations l10n,
+  DateTime moment, {
+  required bool replaces,
+}) async {
+  final content = await reading;
+  if (content.awaitingKey ||
+      content.status != PushNotificationStatus.event ||
+      !_passes(content, settings)) {
+    return;
+  }
+  final notification = _notificationOf(content, push, l10n, moment);
+  await (replaces
+      ? NotificationService.instance.replaceMessage(notification)
+      : NotificationService.instance.showMessage(notification));
+}
+
+RoomNotification _notificationOf(
+  PushNotificationContent content,
+  PushMessage push,
+  AppLocalizations l10n,
+  DateTime moment,
+) => RoomNotification(
+  accountId: push.accountId,
+  roomId: content.roomId,
+  roomName: content.displayTitle,
+  isDirect: content.isDirect,
+  isMention: content.isMention,
+  eventId: content.eventId,
+  line: NotificationLine(
+    senderId: content.senderId ?? content.roomId,
+    senderName: content.senderName ?? content.senderId ?? content.displayTitle,
+    text: content.displayText(l10n),
+    body: content.displayBody(l10n),
+    timestamp: moment,
+  ),
+);

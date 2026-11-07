@@ -1,9 +1,11 @@
 use super::{
-    E2eeChanges, E2eeHost, Round, SyncEnd,
-    sync::{earliest_of, sync_failure},
+    CryptoError, E2eeChanges, E2eeHost, Holder, Round, SyncEnd,
+    sync::{earliest_of, sync_failure, take_in_waiting_keys},
     test_server::{ALICE, BOB, SyncSeen, TestDevice, TestServer},
 };
 use matrix_sdk_base::deserialized_responses::ProcessedToDeviceEvent;
+use matrix_sdk_crypto::store::CryptoStore;
+use matrix_sdk_sqlite::SqliteCryptoStore;
 use meteor_net::{NetError, testing::Route};
 use meteor_store::SyncConnection;
 use meteor_sync::{Backoff, Connection, EarliestRetry, Recovery, SyncFailure};
@@ -348,4 +350,108 @@ fn being_signed_out_ends_the_session_of_the_connection() {
         sync_failure(&NetError::NotSignedIn),
         SyncFailure::InvalidSession
     );
+}
+
+/// What another process does when this one slept through its lease: it took
+/// over, and counted up the generation that says so.
+async fn another_process_takes_over(dir: &std::path::Path) {
+    let sqlite = SqliteCryptoStore::open(dir, None).await;
+    let Ok(sqlite) = sqlite else {
+        panic!("opening the store failed");
+    };
+    let set = CryptoStore::set_custom_value(
+        &sqlite,
+        "generation-counter",
+        u64::MAX.to_le_bytes().to_vec(),
+    )
+    .await;
+    assert!(set.is_ok(), "{set:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_answered_after_another_process_took_over_is_not_saved() {
+    let server = TestServer::start().await;
+    let dir = crate::testing::scratch_dir("outrun-round");
+    let alice = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::MainApp).await;
+    let bob = TestDevice::new(&server, BOB, "BOB").await;
+    for device in [&alice, &bob] {
+        let sent = device.outgoing.send_pending().await;
+        assert!(sent.is_ok(), "{sent:?}");
+    }
+    bob.send_room_key(ALICE, room_id!("!room:localhost")).await;
+    let mut sync = alice.e2ee_sync().await;
+    let answer = server.requests.hold("/sync");
+
+    let round = sync.round();
+    let (round, ()) = tokio::join!(round, async {
+        answer.until_arrived().await;
+        another_process_takes_over(&dir).await;
+        answer.release();
+    });
+
+    assert!(matches!(round, Ok(Round::Outrun)), "{round:?}");
+    assert_eq!(alice.room_key_count().await, 0);
+    assert_eq!(stored_pos(&alice).await, None);
+    let token = alice.driver.machine().store().next_batch_token().await;
+    assert!(matches!(token, Ok(None)), "{token:?}");
+
+    applied(sync.round().await).await;
+    assert_eq!(alice.room_key_count().await, 1);
+}
+
+#[tokio::test]
+async fn the_keys_waiting_for_a_push_are_all_taken_in_on_a_connection_of_its_own() {
+    let server = TestServer::start().await;
+    let (alice, bob) = two_devices(&server).await;
+    server.state().to_device_limit = Some(1);
+    bob.send_room_key(ALICE, room_id!("!one:localhost")).await;
+    bob.send_room_key(ALICE, room_id!("!two:localhost")).await;
+
+    let taken = take_in_waiting_keys(&alice.driver, &alice.net).await;
+
+    assert!(taken.is_ok(), "{taken:?}");
+    assert_eq!(alice.room_key_count().await, 2);
+    assert_eq!(stored_pos(&alice).await, None);
+    let token = alice.driver.machine().store().next_batch_token().await;
+    assert!(token.is_ok_and(|token| token.is_some()));
+}
+
+#[tokio::test]
+async fn keys_taken_in_for_a_push_do_not_come_again_to_the_main_connection() {
+    let server = TestServer::start().await;
+    let (alice, bob) = two_devices(&server).await;
+    bob.send_room_key(ALICE, room_id!("!room:localhost")).await;
+    let taken = take_in_waiting_keys(&alice.driver, &alice.net).await;
+    assert!(taken.is_ok(), "{taken:?}");
+
+    let changes = applied(alice.e2ee_sync().await.round().await).await;
+
+    assert!(
+        changes.to_device_events.is_empty(),
+        "{:?}",
+        changes.to_device_events
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_answered_after_another_process_took_over_are_not_saved() {
+    let server = TestServer::start().await;
+    let dir = crate::testing::scratch_dir("outrun-push");
+    let alice = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::Push).await;
+    let bob = TestDevice::new(&server, BOB, "BOB").await;
+    for device in [&alice, &bob] {
+        let sent = device.outgoing.send_pending().await;
+        assert!(sent.is_ok(), "{sent:?}");
+    }
+    bob.send_room_key(ALICE, room_id!("!room:localhost")).await;
+    let answer = server.requests.hold("/sync");
+
+    let (taken, ()) = tokio::join!(take_in_waiting_keys(&alice.driver, &alice.net), async {
+        answer.until_arrived().await;
+        another_process_takes_over(&dir).await;
+        answer.release();
+    });
+
+    assert!(matches!(taken, Err(CryptoError::Outrun)), "{taken:?}");
+    assert_eq!(alice.room_key_count().await, 0);
 }

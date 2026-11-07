@@ -15,6 +15,8 @@ import 'package:meteor/services/push/push_notification_content.dart';
     Pointer<Utf8>,
     Pointer<Utf8>,
     Pointer<Utf8>,
+    Bool,
+    Pointer<Void>,
   )
 >(symbol: 'meteor_fetch_notification')
 external Pointer<Utf8> _fetchNotification(
@@ -22,6 +24,8 @@ external Pointer<Utf8> _fetchNotification(
   Pointer<Utf8> accountId,
   Pointer<Utf8> roomId,
   Pointer<Utf8> eventId,
+  bool waitForKey,
+  Pointer<Void> work,
 );
 
 @Native<Void Function(Pointer<Utf8>)>(symbol: 'meteor_string_free')
@@ -29,8 +33,10 @@ external void _freeString(Pointer<Utf8> string);
 
 /// Resolves an `event_id_only` push through `meteor_fetch_notification`.
 ///
-/// The Rust entry point blocks for up to ~25 s, so it runs on a helper
-/// isolate. It does not need `meteor_init`; when the main hub is alive in the
+/// With [fetch]'s `waitForKey` the Rust entry point blocks until the event can
+/// be read, or for as long as the process lives: the push handler of a platform
+/// that gives no warning can't sit that out, and leaves that step running. It
+/// blocks in any case, so it runs on a helper isolate. It does not need `meteor_init`; when the main hub is alive in the
 /// same process Rust reuses its client, otherwise it restores a standalone one
 /// from [dataDir].
 abstract final class PushNotificationFetcher {
@@ -39,10 +45,11 @@ abstract final class PushNotificationFetcher {
     required String? accountId,
     required String roomId,
     required String eventId,
+    bool waitForKey = false,
   }) async {
     try {
       final json = await Isolate.run(
-        () => _fetchBlocking(dataDir, accountId, roomId, eventId),
+        () => _fetchBlocking(dataDir, accountId, roomId, eventId, waitForKey),
       );
       if (json == null) {
         return PushNotificationContent.failed(
@@ -66,6 +73,7 @@ abstract final class PushNotificationFetcher {
     String? accountId,
     String roomId,
     String eventId,
+    bool waitForKey,
   ) {
     final dataDirPtr = dataDir.toNativeUtf8();
     final accountIdPtr = accountId?.toNativeUtf8() ?? nullptr;
@@ -78,6 +86,8 @@ abstract final class PushNotificationFetcher {
         accountIdPtr,
         roomIdPtr,
         eventIdPtr,
+        waitForKey,
+        nullptr,
       );
       return result == nullptr ? null : result.toDartString();
     } finally {

@@ -706,32 +706,6 @@ mod shell {
     }
 }
 
-mod stub {
-    use super::*;
-
-    fn is_not_ported(cmd: &str, args: Value) {
-        let dir = scratch_dir("stub");
-        let (mut client, _) = Client::on(&dir);
-        assert_eq!(error_code(&client.send(cmd, None, args)), "notPorted");
-    }
-
-    #[test]
-    fn fetch_notification_is_not_ported() {
-        is_not_ported(
-            "fetch_notification",
-            json!({ "dataDir": "/nowhere", "roomId": "!r:s", "eventId": "$e" }),
-        );
-    }
-
-    #[test]
-    fn notification_action_is_not_ported() {
-        is_not_ported(
-            "notification_action",
-            json!({ "dataDir": "/nowhere", "roomId": "!r:s" }),
-        );
-    }
-}
-
 mod integration {
     use super::*;
 

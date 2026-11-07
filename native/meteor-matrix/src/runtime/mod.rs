@@ -24,6 +24,7 @@ pub(crate) use members::{
 };
 pub use room_list::encoded_room_list;
 pub use session::Session;
+pub(crate) use session::{STATE_DATABASE, SessionRole};
 pub use supervision::SyncControl;
 pub(crate) use supervision::probe_backoff;
 
@@ -63,7 +64,7 @@ impl MatrixRuntime {
 impl AccountRuntime for MatrixRuntime {
     fn restore<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
         Box::pin(async move {
-            let session = Session::open(account).await?;
+            let session = Session::open(account, SessionRole::App).await?;
             account.attach_session(Arc::new(session));
             Ok(())
         })

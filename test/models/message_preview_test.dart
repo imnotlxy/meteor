@@ -300,6 +300,7 @@ void main() {
           'preview': preview,
           'isMention': false,
           'isNoisy': true,
+          'awaitingKey': false,
         });
 
     expect(
@@ -328,6 +329,7 @@ void main() {
           'preview': {'type': 'text', 'body': 'waves', 'isEmote': true},
           'isMention': false,
           'isNoisy': true,
+          'awaitingKey': false,
         });
 
     expect(content(isDirect: false).displayBody(en), '* Alice waves');

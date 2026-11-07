@@ -26,10 +26,12 @@ use accounts::manager;
 use allo_isolate::ffi::DartPostCObjectFnType;
 use meteor_dto::{AccountId, HubError};
 use meteor_matrix::accounts::AccountManager;
+use meteor_matrix::notify::{ActionOutcome, Resolving};
 use meteor_matrix::rooms::RoomListSnapshot;
 use meteor_timeline::snapshot::TimelineSnapshot;
-use std::ffi::{CString, c_char};
+use std::ffi::{CStr, CString, c_char};
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 /// Borrowed view into memory owned by a live snapshot.
 #[repr(C)]
@@ -309,33 +311,126 @@ pub unsafe extern "C" fn meteor_room_list_snapshot_release(snapshot: *const Room
     }
 }
 
+/// An optional C string argument, `None` for null or what is not UTF-8.
+///
+/// # Safety
+/// `ptr` must be null or a NUL-terminated string valid for this call.
+unsafe fn optional_c_str<'a>(ptr: *const c_char) -> Option<&'a str> {
+    if ptr.is_null() {
+        return None;
+    }
+    unsafe { CStr::from_ptr(ptr) }.to_str().ok()
+}
+
 /// Resolves an `event_id_only` push into a NUL-terminated JSON
-/// `PushNotificationData` document, released with `meteor_string_free`. Not
-/// ported yet: null, which callers treat as a push that could not be resolved.
+/// `PushNotificationData` document, released with `meteor_string_free`. Null
+/// means a push that could not be resolved. Blocks; must not be called on a
+/// thread of the hub's runtime.
+///
+/// With `wait_for_key` it goes on until an encrypted event can be read: see
+/// `notify::Resolving`. There is no limit to that but `work`, which may be
+/// null where only the end of the process ends the work.
+///
+/// # Safety
+/// `work` must be null or come from `meteor_work_new` and not be freed yet. All
+/// other arguments must be null or NUL-terminated strings valid for this call.
 #[unsafe(no_mangle)]
-pub extern "C" fn meteor_fetch_notification(
-    _data_dir: *const c_char,
-    _account_id: *const c_char,
-    _room_id: *const c_char,
-    _event_id: *const c_char,
+pub unsafe extern "C" fn meteor_fetch_notification(
+    data_dir: *const c_char,
+    account_id: *const c_char,
+    room_id: *const c_char,
+    event_id: *const c_char,
+    wait_for_key: bool,
+    work: *const CancellationToken,
 ) -> *mut c_char {
-    std::ptr::null_mut()
+    let arguments = unsafe {
+        (
+            optional_c_str(data_dir),
+            optional_c_str(room_id),
+            optional_c_str(event_id),
+        )
+    };
+    let (Some(data_dir), Some(room_id), Some(event_id)) = arguments else {
+        return std::ptr::null_mut();
+    };
+    let account_id = unsafe { optional_c_str(account_id) };
+    let resolving = Resolving {
+        waits_for_key: wait_for_key,
+        cancel: unsafe { cancellation_of(work) },
+    };
+    commands::fetch_notification(data_dir, account_id, room_id, event_id, resolving)
+        .and_then(|json| CString::new(json).ok())
+        .map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// Something a platform can end, for it to hand to `meteor_fetch_notification`
+/// and `meteor_notification_action`. Released with `meteor_work_free`.
+#[unsafe(no_mangle)]
+pub extern "C" fn meteor_work_new() -> *mut CancellationToken {
+    Box::into_raw(Box::new(CancellationToken::new()))
+}
+
+/// The platform wants the work to end: what it runs returns with what it has,
+/// on the threads it came on. Any thread may call this.
+///
+/// # Safety
+/// `work` must come from `meteor_work_new` and not be freed yet.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_work_cancel(work: *const CancellationToken) {
+    if let Some(work) = unsafe { work.as_ref() } {
+        work.cancel();
+    }
+}
+
+/// # Safety
+/// `work` must come from `meteor_work_new`, be freed once, and no longer be
+/// in use by a call that was handed it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_work_free(work: *mut CancellationToken) {
+    if !work.is_null() {
+        drop(unsafe { Box::from_raw(work) });
+    }
+}
+
+/// # Safety
+/// As for `meteor_work_cancel`, or null.
+unsafe fn cancellation_of(work: *const CancellationToken) -> CancellationToken {
+    unsafe { work.as_ref() }.cloned().unwrap_or_default()
 }
 
 /// The outcome of a notification action that sent nothing, which the
 /// notification tells the user about.
-const NOTIFICATION_ACTION_REPLY_NOT_SENT: i32 = 1;
+const NOTIFICATION_ACTION_REPLY_NOT_SENT: i32 = ActionOutcome::ReplyNotSent as i32;
 
-/// Runs a button of a message notification. Not ported yet, so nothing is sent.
+/// Runs a button of a message notification, and says how it went: see
+/// `NotificationActionOutcome` in `lib/services/notification_actions.dart`.
+/// Blocks like [`meteor_fetch_notification`], and ends the same way.
+///
+/// # Safety
+/// `work` must be null or come from `meteor_work_new` and not be freed yet. All
+/// other arguments must be null or NUL-terminated strings valid for this call.
 #[unsafe(no_mangle)]
-pub extern "C" fn meteor_notification_action(
-    _data_dir: *const c_char,
-    _account_id: *const c_char,
-    _room_id: *const c_char,
-    _read_up_to: *const c_char,
-    _reply: *const c_char,
+pub unsafe extern "C" fn meteor_notification_action(
+    data_dir: *const c_char,
+    account_id: *const c_char,
+    room_id: *const c_char,
+    read_up_to: *const c_char,
+    reply: *const c_char,
+    work: *const CancellationToken,
 ) -> i32 {
-    NOTIFICATION_ACTION_REPLY_NOT_SENT
+    let arguments = unsafe { (optional_c_str(data_dir), optional_c_str(room_id)) };
+    let (Some(data_dir), Some(room_id)) = arguments else {
+        return NOTIFICATION_ACTION_REPLY_NOT_SENT;
+    };
+    let (account_id, read_up_to, reply) = unsafe {
+        (
+            optional_c_str(account_id),
+            optional_c_str(read_up_to),
+            optional_c_str(reply),
+        )
+    };
+    let cancel = unsafe { cancellation_of(work) };
+    commands::notification_action(data_dir, account_id, room_id, read_up_to, reply, cancel) as i32
 }
 
 /// # Safety

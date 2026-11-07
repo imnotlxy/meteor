@@ -1,7 +1,10 @@
 //! What changes in a room mean for the users and keys of the machine.
 
-use super::driver::{CryptoDriver, CryptoError};
-use matrix_sdk_crypto::{DecryptionSettings, EncryptionSyncChanges, TrustRequirement};
+use super::{
+    driver::{CryptoDriver, CryptoError},
+    pause,
+};
+use matrix_sdk_crypto::EncryptionSyncChanges;
 use ruma::{
     OwnedUserId, RoomId, UserId, api::client::sync::sync_events::DeviceLists,
     events::room::member::MembershipState,
@@ -88,22 +91,18 @@ impl CryptoDriver {
         if device_lists.changed.is_empty() {
             return Ok(());
         }
-        let flow_steps = self.inner.flow_steps.lock().await;
-        guard
-            .receive_sync_changes_msc4186(
-                EncryptionSyncChanges {
-                    to_device_events: Vec::new(),
-                    changed_devices: &device_lists,
-                    one_time_keys_counts: &BTreeMap::new(),
-                    unused_fallback_keys: None,
-                    next_batch_token: None,
-                },
-                &DecryptionSettings {
-                    sender_device_trust_requirement: TrustRequirement::Untrusted,
-                },
-            )
-            .await?;
-        drop(flow_steps);
+        pause::at("crypto.devices.refresh").await;
+        self.receive_sync(
+            &guard,
+            EncryptionSyncChanges {
+                to_device_events: Vec::new(),
+                changed_devices: &device_lists,
+                one_time_keys_counts: &BTreeMap::new(),
+                unused_fallback_keys: None,
+                next_batch_token: None,
+            },
+        )
+        .await?;
         drop(guard);
         self.wake_outgoing();
         Ok(())

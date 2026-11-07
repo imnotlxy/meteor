@@ -20,8 +20,10 @@ use std::{
 
 pub const SESSION_FILE: &str = "meteor_session.json";
 pub const SESSION_LOCK_FILE: &str = "meteor_session.lock";
+const REFRESH_FLIGHT_LOCK_FILE: &str = "meteor_session.flight.lock";
 
 static SESSION_TEMPORARY_FILES: AtomicU64 = AtomicU64::new(0);
+static REFRESH_FLIGHTS: AtomicU64 = AtomicU64::new(0);
 
 /// Who a session belongs to, which no token change touches.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +107,34 @@ pub struct StoredSession {
     /// losing the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced_tokens: Option<SessionTokens>,
+    /// The refresh token of this session went out and no answer was stored.
+    /// Whether the server took it is unknown, see [`SessionStore::begin_refresh`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_in_flight: Option<RefreshFlight>,
+}
+
+/// One attempt to spend a refresh token.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefreshFlight {
+    id: String,
+}
+
+/// What came of asking to spend the stored refresh token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FlightStart {
+    Started(RefreshFlight),
+    /// Other tokens are stored by now: there is nothing to refresh.
+    TokensMoved,
+    /// This device's session is no longer stored.
+    SignedOut,
+}
+
+/// What came of storing the answer to a [`RefreshFlight`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlightEnd {
+    Stored,
+    /// The session file moved on without this flight, and stays as it is.
+    Superseded,
 }
 
 /// What became of the stored session after the server rejected its tokens.
@@ -162,12 +192,87 @@ impl SessionStore {
     /// Stores `session` and remembers which tokens that replaces.
     pub fn save(&self, homeserver_url: &str, session: StoredAuthSession) -> io::Result<()> {
         let _lock = self.lock()?;
-        let replaced_tokens = replaced_tokens_after_writing(self.read(), &session);
+        let previous = self.read();
+        let refresh_in_flight = previous
+            .as_ref()
+            .filter(|previous| previous.session == session)
+            .and_then(|previous| previous.refresh_in_flight.clone());
+        let replaced_tokens = replaced_tokens_after_writing(previous, &session);
         self.write(&StoredSession {
             homeserver_url: homeserver_url.to_owned(),
             session,
             replaced_tokens,
+            refresh_in_flight,
         })
+    }
+
+    /// Waits until no process is spending this session's refresh token, which
+    /// is over when it stored what came of that or when it died: the kernel
+    /// takes the lock from a process that is gone, and only from that. A
+    /// suspended process keeps it, as it can still wake up and send its
+    /// request, and the lease can't tell that from a dead one.
+    ///
+    /// Held from before [`Self::begin_refresh`] until the answer is stored.
+    pub fn hold_flight(&self) -> io::Result<File> {
+        lock_file(&self.dir, REFRESH_FLIGHT_LOCK_FILE)
+    }
+
+    /// Records that `spent` is about to go to the server, unless the stored
+    /// session no longer has those tokens. The caller holds
+    /// [`Self::hold_flight`].
+    ///
+    /// A flight still on record then is one its process did not finish, whose
+    /// process is gone or gave up on the answer. Going on replaces it: the
+    /// token is the only way to learn what the server made of it, and tokens
+    /// are only used once stored, so nothing can have used what that flight
+    /// may have been issued, which is what servers treat a repeated token as
+    /// theft for.
+    pub fn begin_refresh(
+        &self,
+        meta: &SessionMeta,
+        spent: &SessionTokens,
+    ) -> io::Result<FlightStart> {
+        let _lock = self.lock()?;
+        let Some(mut stored) = self.load()?.filter(|s| s.session.meta() == meta) else {
+            return Ok(FlightStart::SignedOut);
+        };
+        if stored.session.tokens() != spent {
+            return Ok(FlightStart::TokensMoved);
+        }
+        let flight = RefreshFlight {
+            id: format!(
+                "{}-{}",
+                std::process::id(),
+                REFRESH_FLIGHTS.fetch_add(1, Ordering::Relaxed)
+            ),
+        };
+        stored.refresh_in_flight = Some(flight.clone());
+        self.write(&stored)?;
+        Ok(FlightStart::Started(flight))
+    }
+
+    /// Stores what the server answered `flight` with. This is the fence on
+    /// the answer: only the flight on record gets through, in one write with
+    /// the end of the record.
+    pub fn finish_refresh(
+        &self,
+        flight: &RefreshFlight,
+        tokens: SessionTokens,
+    ) -> io::Result<FlightEnd> {
+        let _lock = self.lock()?;
+        let Some(mut stored) = self
+            .load()?
+            .filter(|stored| stored.refresh_in_flight.as_ref() == Some(flight))
+        else {
+            return Ok(FlightEnd::Superseded);
+        };
+        let mut session = stored.session.clone();
+        session.set_tokens(tokens);
+        stored.replaced_tokens = replaced_tokens_after_writing(Some(stored.clone()), &session);
+        stored.session = session;
+        stored.refresh_in_flight = None;
+        self.write(&stored)?;
+        Ok(FlightEnd::Stored)
     }
 
     /// After the server rejected `rejected`, makes the stored session hold
@@ -187,6 +292,7 @@ impl SessionStore {
                 return Ok(TokenAdoption::NoOtherTokens);
             };
             stored.session.set_tokens(replaced);
+            stored.refresh_in_flight = None;
             self.write(&stored)?;
             Ok(TokenAdoption::Adopted)
         });

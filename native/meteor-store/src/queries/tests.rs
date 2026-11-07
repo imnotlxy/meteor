@@ -1312,6 +1312,7 @@ async fn a_pending_read_comes_back_as_written_and_leaves_with_its_room() -> Test
         receipt_type: "m.read.private".to_owned(),
         clears_mark: true,
         echo_before: Some(owned_event_id!("$before")),
+        sets_fully_read: false,
     };
     let only_the_mark = PendingReadRow {
         room_id: other.clone(),
@@ -1319,6 +1320,7 @@ async fn a_pending_read_comes_back_as_written_and_leaves_with_its_room() -> Test
         receipt_type: "m.read".to_owned(),
         clears_mark: true,
         echo_before: None,
+        sets_fully_read: false,
     };
 
     let (row, kept, mark) = (room(mine.clone()), read.clone(), only_the_mark.clone());

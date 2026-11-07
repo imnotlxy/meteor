@@ -10,6 +10,7 @@ mod account_data;
 mod backup;
 mod bootstrap;
 mod driver;
+mod fence;
 mod identity_reset;
 mod identity_warnings;
 mod key_downloads;
@@ -30,7 +31,7 @@ mod verification;
 
 pub use backup::BackupPhase;
 pub use bootstrap::OwnVerification;
-pub use driver::{CryptoDriver, CryptoError, CryptoGuard, Holder};
+pub use driver::{CryptoDriver, CryptoError, CryptoGuard, CryptoStoreAccess, Holder};
 #[cfg(test)]
 pub(crate) use key_downloads::UNDECRYPTABLE_GRACE;
 pub use key_downloads::{DecryptedEvents, FetchedRoomKeys, KeyReport, KeyRequest, RoomKeysOutcome};
@@ -40,9 +41,15 @@ pub use refresh_lock::LeaseRefreshLock;
 pub use room_messages::RoomEvents;
 pub use security::{IdentitiesChanged, Security};
 pub use security_error::SecurityError;
-pub use sync::{E2eeChanges, E2eeHost, E2eeSync, Round, SyncEnd, earliest_of, sync_failure};
+pub use sync::{
+    E2eeChanges, E2eeHost, E2eeSync, Round, SyncEnd, earliest_of, sync_failure,
+    take_in_waiting_keys,
+};
 pub use tracking::{RoomMembersChange, changes_key_recipients};
 pub use verification::RoomTimeline;
+
+#[cfg(test)]
+pub(crate) use processes_tests::take_in as take_in_for_test;
 
 #[cfg(test)]
 mod bootstrap_tests;

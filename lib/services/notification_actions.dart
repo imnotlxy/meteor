@@ -8,8 +8,16 @@ import 'package:ffi/ffi.dart';
 import 'package:meteor/services/notification_target.dart';
 
 /// Mirrors `NotificationActionOutcome` in
-/// `native/hub/src/client/session/notification_actions.rs`.
-enum NotificationActionOutcome { done, replyNotSent }
+/// `native/meteor-matrix/src/notify/actions.rs`.
+enum NotificationActionOutcome {
+  done,
+
+  /// The reply won't reach the homeserver.
+  replyNotSent,
+
+  /// It is safe, and goes out when the account's owner gets to it.
+  deferred,
+}
 
 @Native<
   Int32 Function(
@@ -18,6 +26,7 @@ enum NotificationActionOutcome { done, replyNotSent }
     Pointer<Utf8>,
     Pointer<Utf8>,
     Pointer<Utf8>,
+    Pointer<Void>,
   )
 >(symbol: 'meteor_notification_action')
 external int _notificationAction(
@@ -26,6 +35,7 @@ external int _notificationAction(
   Pointer<Utf8> roomId,
   Pointer<Utf8> readUpTo,
   Pointer<Utf8> reply,
+  Pointer<Void> work,
 );
 
 /// Sends a reply to the room of [target] when [reply] is given, and marks the
@@ -70,6 +80,7 @@ int _runBlocking(
       roomIdPtr,
       readUpToPtr,
       replyPtr,
+      nullptr,
     );
   } finally {
     for (final pointer in [

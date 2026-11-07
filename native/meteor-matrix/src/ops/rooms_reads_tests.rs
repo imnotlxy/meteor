@@ -544,3 +544,91 @@ async fn nothing_failed_leaves_the_interval_unused() {
     cancel.cancel();
     assert!(worker.await.is_ok());
 }
+
+fn marks_sent(app: &App) -> Vec<Value> {
+    let state = app.server.state();
+    let marks = state.requests.iter();
+    let marks = marks.filter(|(line, _)| line.contains("/read_markers"));
+    marks.map(|(_, body)| body.clone()).collect()
+}
+
+fn event(id: &str) -> OwnedEventId {
+    match EventId::parse(id) {
+        Ok(event) => event,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+async fn read_by_notification(account: &Account, id: &str) -> Result<(), HubError> {
+    read_up_to(account, &session_of_test(account), &room_id(), event(id)).await
+}
+
+#[tokio::test]
+async fn the_button_of_a_notification_moves_both_markers_up_to_its_event() {
+    let (app, account) = room_with(
+        "the_button_of_a_notification_moves_both_markers_up_to_its_event",
+        vec![message("$first", BOB, None), message("$second", BOB, None)],
+    )
+    .await;
+
+    let read = read_by_notification(&account, "$first").await;
+
+    assert_eq!(read, Ok(()));
+    let expected = json!({ "m.fully_read": "$first", "m.read": "$first" });
+    assert_eq!(marks_sent(&app), vec![expected]);
+    assert_eq!(echo_of(&account).await, Some(event("$first")));
+    assert_eq!(unread_of(&account), Some(1));
+    assert_eq!(waiting_read(&account).await, None);
+}
+
+#[tokio::test]
+async fn a_notification_for_an_event_sync_has_not_brought_still_reaches_the_server() {
+    let (app, account) = room_with(
+        "a_notification_for_an_event_sync_has_not_brought_still_reaches_the_server",
+        vec![message("$first", BOB, None)],
+    )
+    .await;
+
+    let read = read_by_notification(&account, "$later").await;
+
+    assert_eq!(read, Ok(()));
+    assert_eq!(marks_sent(&app).len(), 1);
+    assert_eq!(echo_of(&account).await, None);
+}
+
+#[tokio::test]
+async fn a_notification_older_than_what_was_read_leaves_the_markers_alone() {
+    let (app, account) = room_with(
+        "a_notification_older_than_what_was_read_leaves_the_markers_alone",
+        vec![message("$first", BOB, None), message("$second", BOB, None)],
+    )
+    .await;
+    assert_eq!(mark_room_as_read(&account, ROOM).await, Ok(()));
+
+    let read = read_by_notification(&account, "$first").await;
+
+    assert_eq!(read, Ok(()));
+    assert!(marks_sent(&app).is_empty());
+    assert_eq!(echo_of(&account).await, Some(event("$second")));
+}
+
+#[tokio::test]
+async fn a_refused_notification_read_stays_stored_and_the_messages_come_back() {
+    let (app, account) = room_with(
+        "a_refused_notification_read_stays_stored_and_the_messages_come_back",
+        vec![message("$first", BOB, None)],
+    )
+    .await;
+    let refusal = Route::with_status(
+        "500 Internal Server Error",
+        json!({ "errcode": "M_UNKNOWN", "error": "nope" }),
+    );
+    app.server.state().failures.push(("/read_markers", refusal));
+
+    let read = read_by_notification(&account, "$first").await;
+
+    assert!(read.is_err());
+    assert_eq!(echo_of(&account).await, None);
+    let waiting = waiting_read(&account).await;
+    assert!(waiting.is_some_and(|read| read.sets_fully_read));
+}

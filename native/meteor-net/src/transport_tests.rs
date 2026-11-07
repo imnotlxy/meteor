@@ -217,6 +217,7 @@ fn a_stored_homeserver_that_is_no_url_cannot_restore_the_session() {
         homeserver_url: "not a url".to_owned(),
         session,
         replaced_tokens: None,
+        refresh_in_flight: None,
     };
 
     let lock = Arc::new(FileRefreshLock::at(&dir));

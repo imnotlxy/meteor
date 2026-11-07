@@ -7,8 +7,8 @@ use common::{
     turn,
 };
 use meteor_sync::{
-    Backoff, Busy, Connection, EarliestRetry, Generation, MAX_OPENED_ROOMS, Recovery, RequestInput,
-    Stale, SyncFailure,
+    Backoff, Busy, Connection, EarliestRetry, Generation, MAX_OPENED_ROOMS, PUSH_KEYS_CONNECTION,
+    PUSH_ROOM_CONNECTION, Recovery, RequestInput, Stale, SyncFailure,
 };
 use ruma::{
     api::{
@@ -789,5 +789,60 @@ fn the_two_connections_of_a_generation_do_not_take_each_others_calls() -> TestRe
     let e2ee_batch = e2ee.on_response(e2ee_request.token, answer("2", 1))?;
     assert_eq!(e2ee.commit(rooms_batch.id()), Err(Stale));
     assert_eq!(rooms.commit(e2ee_batch.id()), Err(Stale));
+    Ok(())
+}
+
+#[test]
+fn a_push_looks_at_one_room_with_its_own_connection_and_no_wait() -> TestResult {
+    let mut connection = Connection::push_room(some_user(), some_room(), Generation::default());
+
+    let outgoing = connection.next_request(RequestInput::default())?;
+
+    assert_eq!(
+        outgoing.request.conn_id.as_deref(),
+        Some(PUSH_ROOM_CONNECTION)
+    );
+    assert_eq!(outgoing.request.timeout, Some(Duration::ZERO));
+    assert_eq!(outgoing.request.pos, None);
+    assert!(
+        outgoing
+            .request
+            .room_subscriptions
+            .contains_key(some_room())
+    );
+    assert!(
+        outgoing
+            .request
+            .extensions
+            .to_device
+            .enabled
+            .is_none_or(|on| !on)
+    );
+    Ok(())
+}
+
+#[test]
+fn the_keys_of_a_push_keep_to_the_token_of_the_crypto_store() -> TestResult {
+    let mut connection = Connection::push_keys(Generation::default());
+
+    let outgoing = connection.next_request(e2ee_input("token"))?;
+
+    assert_eq!(
+        outgoing.request.conn_id.as_deref(),
+        Some(PUSH_KEYS_CONNECTION)
+    );
+    assert_eq!(outgoing.request.timeout, Some(Duration::ZERO));
+    assert_eq!(
+        outgoing.request.extensions.to_device.since.as_deref(),
+        Some("token")
+    );
+    assert!(
+        outgoing
+            .request
+            .extensions
+            .to_device
+            .enabled
+            .is_some_and(|on| on)
+    );
     Ok(())
 }

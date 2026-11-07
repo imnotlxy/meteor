@@ -24,6 +24,8 @@ mod rooms_spaces;
 mod rooms_tags;
 mod support;
 
+pub(crate) use rooms_reads::read_up_to;
+
 pub(crate) use account_changes::publish_account_changes;
 pub use account_data::AccountOps;
 pub use account_devices::{delete_device, list_devices, rename_device};

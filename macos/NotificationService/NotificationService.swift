@@ -5,12 +5,13 @@ import UserNotifications
 /// The push carries `room_id` / `event_id`; the Rust hub loaded by this
 /// extension opens the session store shared through the App Group, fetches
 /// and decrypts the event, and reports whether push rules allow showing it.
-/// If anything fails within the time budget the gateway's fallback content is
-/// delivered unchanged.
+/// If anything fails, or the system ends the extension first, the gateway's
+/// fallback content is delivered unchanged.
 class NotificationService: UNNotificationServiceExtension {
   private let workQueue = DispatchQueue(label: "cc.lxy.meteor.nse", qos: .userInitiated)
   private var contentHandler: ((UNNotificationContent) -> Void)?
   private var bestAttemptContent: UNMutableNotificationContent?
+  private var work: MeteorHub.Work?
 
   override func didReceive(
     _ request: UNNotificationRequest,
@@ -32,22 +33,50 @@ class NotificationService: UNNotificationServiceExtension {
     content.threadIdentifier = roomId
     let accountId = MeteorHub.accountId(in: request.content.userInfo)
 
+    let work = MeteorHub.Work()
+    self.work = work
     workQueue.async { [weak self] in
-      let resolved = MeteorHub.fetchNotification(
-        dataDirectory: dataDirectory,
-        accountId: accountId,
-        roomId: roomId,
-        eventId: eventId
-      )
+      func fetch(waitForKey: Bool) -> ResolvedNotification? {
+        MeteorHub.fetchNotification(
+          dataDirectory: dataDirectory,
+          accountId: accountId,
+          roomId: roomId,
+          eventId: eventId,
+          waitForKey: waitForKey,
+          work: work
+        )
+      }
+      let first = fetch(waitForKey: false)
+      guard let first, first.awaitingKey else {
+        DispatchQueue.main.async { self?.finish(with: first) }
+        return
+      }
+      DispatchQueue.main.async { self?.showAsBestAttempt(first) }
+      let readable = fetch(waitForKey: true)
       DispatchQueue.main.async {
-        self?.finish(with: resolved)
+        self?.finish(with: readable?.awaitingKey == false ? readable : first)
       }
     }
   }
 
+  /// The system is about to take the extension away. What the hub has by now
+  /// is in the best attempt, and it gives up all it holds on its own.
   override func serviceExtensionTimeWillExpire() {
+    work?.cancel()
     if let content = bestAttemptContent {
       deliver(content)
+    }
+  }
+
+  /// What shows if the key doesn't come before the system ends the extension.
+  private func showAsBestAttempt(_ resolved: ResolvedNotification) {
+    guard let content = bestAttemptContent, resolved.status == .event else {
+      return
+    }
+    content.title = resolved.displayTitle
+    content.body = resolved.displayBody
+    if !resolved.isNoisy {
+      content.sound = nil
     }
   }
 

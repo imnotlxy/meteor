@@ -6,14 +6,18 @@
 
 use super::locks::KeyedLocks;
 use super::support::{joined_room, session_of, store_failure, while_running};
-use crate::accounts::Account;
+use crate::accounts::{Account, GlobalSettings};
 use crate::runtime::Session;
 use meteor_dto::HubError;
 use meteor_faults::crash_point;
+use meteor_net::Net;
 use meteor_store::PendingReadRow;
 use ruma::{
-    OwnedEventId, OwnedRoomId, RoomId,
-    api::client::receipt::create_receipt::{self, v3::ReceiptType},
+    EventId, OwnedEventId, OwnedRoomId, RoomId,
+    api::client::{
+        read_marker::set_read_marker,
+        receipt::create_receipt::{self, v3::ReceiptType},
+    },
     events::receipt::ReceiptThread,
 };
 use std::{
@@ -114,7 +118,10 @@ async fn deliver_read(session: &Session, read: PendingReadRow) -> Result<(), Hub
     };
     if let Some(event_id) = unsaid {
         let receipt_type = ReceiptType::from(read.receipt_type.as_str());
-        let sent = send_receipt(session, room_id, event_id.clone(), receipt_type).await;
+        let sent = match read.sets_fully_read {
+            true => send_read_markers(&session.net, room_id, event_id, &receipt_type).await,
+            false => send_receipt(session, room_id, event_id.clone(), receipt_type).await,
+        };
         if let Err(error) = sent {
             session
                 .rooms
@@ -136,10 +143,7 @@ async fn deliver_read(session: &Session, read: PendingReadRow) -> Result<(), Hub
 }
 
 fn receipt_type(account: &Account) -> ReceiptType {
-    match account.settings().send_read_receipts() {
-        true => ReceiptType::Read,
-        false => ReceiptType::ReadPrivate,
-    }
+    receipt_type_of(account.settings())
 }
 
 /// The main timeline's receipt, which leaves the receipts of threads alone.
@@ -157,6 +161,59 @@ async fn send_receipt(
         .await
         .map(|_| ())
         .map_err(|error| error.to_hub("Failed to send read receipt"))
+}
+
+/// Moves the `m.fully_read` marker and the read receipt to `event_id`, which
+/// needs nothing but the network, and takes events of threads too: receipts
+/// sent this way are not tied to the main timeline.
+async fn send_read_markers(
+    net: &Net,
+    room_id: &RoomId,
+    event_id: &EventId,
+    receipt_type: &ReceiptType,
+) -> Result<(), HubError> {
+    let mut request = set_read_marker::v3::Request::new(room_id.to_owned());
+    request.fully_read = Some(event_id.to_owned());
+    match receipt_type {
+        ReceiptType::ReadPrivate => request.private_read_receipt = Some(event_id.to_owned()),
+        _ => request.read_receipt = Some(event_id.to_owned()),
+    }
+    net.send(request)
+        .await
+        .map(|_| ())
+        .map_err(|error| error.to_hub("Failed to send the read markers"))
+}
+
+/// Reads the room up to `event_id` for a notification's button. It is stored
+/// first, so what fails here goes out again like any other read.
+pub(crate) async fn read_up_to(
+    account: &Account,
+    session: &Session,
+    room_id: &RoomId,
+    event_id: OwnedEventId,
+) -> Result<(), HubError> {
+    let turn = session.reads.turns.of(room_id);
+    let _turn = turn.lock().await;
+    let read = session
+        .rooms
+        .begin_read_up_to(room_id, event_id, receipt_type(account).to_string())
+        .await
+        .map_err(store_failure)?;
+    match read {
+        Some(read) => {
+            read_echo_moved(session, room_id).await?;
+            deliver_read(session, read).await
+        }
+        None => Ok(()),
+    }
+}
+
+/// The receipt that a read of `settings` sends.
+fn receipt_type_of(settings: &GlobalSettings) -> ReceiptType {
+    match settings.send_read_receipts() {
+        true => ReceiptType::Read,
+        false => ReceiptType::ReadPrivate,
+    }
 }
 
 /// Sets the room's `m.marked_unread` flag, which leaves read receipts and

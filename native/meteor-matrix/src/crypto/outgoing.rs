@@ -4,7 +4,10 @@
 //! the machine, which offers it again: [`CryptoDriver::wake_outgoing`] comes
 //! with every sync round, so being back online is what gets it out.
 
-use super::driver::{CryptoDriver, CryptoError, CryptoGuard};
+use super::{
+    driver::{CryptoDriver, CryptoError, CryptoGuard},
+    pause,
+};
 use futures_util::{StreamExt, TryStreamExt, future::BoxFuture, stream};
 use matrix_sdk_crypto::{
     EncryptionSettings,
@@ -276,8 +279,10 @@ impl OutgoingRequests {
         stream::iter(requests)
             .map(|request| async move {
                 let response = self.send_to_device(&request, SendOptions::default());
+                let response = response.await?;
+                pause::at("crypto.key_share.sent").await;
                 guard
-                    .mark_request_as_sent(&request.txn_id, &response.await?)
+                    .mark_request_as_sent(&request.txn_id, &response)
                     .await?;
                 Ok::<_, CryptoError>(())
             })
@@ -299,6 +304,23 @@ impl OutgoingRequests {
     /// it is on the caller to wait and call this again, with other processes
     /// free to use the store meanwhile.
     pub async fn encrypt_for(
+        &self,
+        room_id: &RoomId,
+        users: &BTreeSet<OwnedUserId>,
+        settings: EncryptionSettings,
+        event_type: &str,
+        content: &Raw<AnyMessageLikeEventContent>,
+    ) -> Result<Raw<SdkEncryptedContent>, CryptoError> {
+        let encrypted = self
+            .encrypt_in_one_turn(room_id, users, settings, event_type, content)
+            .await;
+        encrypted.map_err(|error| match self.driver.lost_turn() {
+            true => CryptoError::Outrun,
+            false => error,
+        })
+    }
+
+    async fn encrypt_in_one_turn(
         &self,
         room_id: &RoomId,
         users: &BTreeSet<OwnedUserId>,

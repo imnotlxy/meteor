@@ -16,7 +16,9 @@ use meteor_net::{
     testing::{Requests, Route, scripted_server},
 };
 use meteor_store::Store;
-use meteor_sync::{ALL_ROOMS_LIST, Generation, ROOMS_CONNECTION};
+use meteor_sync::{
+    ALL_ROOMS_LIST, Generation, PUSH_KEY_NEWS_CONNECTION, PUSH_ROOM_CONNECTION, ROOMS_CONNECTION,
+};
 use ruma::{
     OwnedDeviceId, OwnedUserId, RoomId,
     api::client::{message::send_message_event, to_device::send_event_to_device},
@@ -108,6 +110,8 @@ pub(crate) struct ServerState {
     pub(crate) sync_waits: bool,
     /// What the rooms connection gets next, each entry a whole response.
     pub(crate) room_responses: VecDeque<Value>,
+    /// What the next request for one room of a push gets, a whole response.
+    pub(crate) push_room_responses: VecDeque<Value>,
     /// What the connection of the room packs gets next, and what it asked.
     pub(crate) pack_responses: VecDeque<Route>,
     pub(crate) pack_requests: Vec<Value>,
@@ -353,6 +357,8 @@ impl ServerState {
         } else if line.contains("/report/") {
             self.reports.push((line.to_owned(), body));
             Route::ok(json!({}))
+        } else if line.contains("/read_markers") {
+            Route::ok(json!({}))
         } else if line.contains("/event/") {
             self.room_event(line)
         } else if line.contains("/state/") {
@@ -528,7 +534,10 @@ impl ServerState {
             .find(|known| Some(&known.event_id) == event.as_ref());
         match found {
             Some(event) => Route::ok(event.as_synced()),
-            None => Route::with_status("404 Not Found", json!({ "errcode": "M_NOT_FOUND" })),
+            None => Route::with_status(
+                "404 Not Found",
+                json!({ "errcode": "M_NOT_FOUND", "error": "not here" }),
+            ),
         }
     }
 
@@ -763,6 +772,14 @@ impl ServerState {
         if connection == ROOMS_CONNECTION {
             return self.room_response(pos.as_deref(), new_pos);
         }
+        if connection == PUSH_ROOM_CONNECTION {
+            let mut response = self
+                .push_room_responses
+                .pop_front()
+                .unwrap_or_else(|| json!({}));
+            response["pos"] = json!(new_pos);
+            return Route::ok(response);
+        }
         let limit = self.to_device_limit.unwrap_or(usize::MAX);
 
         let device = self.device(identity);
@@ -776,7 +793,11 @@ impl ServerState {
         let next_batch = events.last().map_or(acknowledged, |(number, _)| *number);
         let changed = std::mem::take(&mut device.changed_users);
         let count = device.one_time_keys.len();
-        let wait = self.quiet_wait(events.is_empty() && changed.is_empty());
+        let nothing_new = events.is_empty() && changed.is_empty();
+        let wait = match connection == PUSH_KEY_NEWS_CONNECTION && nothing_new {
+            true => QUIET_SYNC_WAIT,
+            false => self.quiet_wait(nothing_new),
+        };
 
         let mut route = Route::ok(json!({
             "pos": new_pos,

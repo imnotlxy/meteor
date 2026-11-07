@@ -138,7 +138,9 @@ impl From<CryptoError> for Stopped {
         match error {
             CryptoError::Net(error) => stopped_by_server(&error),
             CryptoError::ShuttingDown | CryptoError::Closed => Self::Ended,
-            CryptoError::ConnectionBusy | CryptoError::ConnectionMovedOn => Self::Waits,
+            CryptoError::ConnectionBusy | CryptoError::ConnectionMovedOn | CryptoError::Outrun => {
+                Self::Waits
+            }
             CryptoError::State(error) => error.into(),
             error => {
                 eprintln!("meteor: encrypting failed: {error}");

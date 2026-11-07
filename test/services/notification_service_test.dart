@@ -846,6 +846,56 @@ void main() {
       expect(plugin.visibleIds, {id});
     });
 
+    test('a reply left for the account\'s owner reads as a reply', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+      outcome = NotificationActionOutcome.deferred;
+
+      await android.performAction(target, reply: 'On my way');
+
+      final messages = _style(plugin).messages!;
+      expect(messages.map((message) => message.text), ['one', 'On my way']);
+    });
+
+    test('a line that could be decrypted after all takes the place of the '
+        'first one, silently', () async {
+      final moment = DateTime(2026);
+      RoomNotification line(String body) {
+        final notification = roomNotification(roomId: room, body: body);
+        return RoomNotification(
+          accountId: notification.accountId,
+          roomId: notification.roomId,
+          roomName: notification.roomName,
+          isDirect: notification.isDirect,
+          isMention: notification.isMention,
+          eventId: notification.eventId,
+          line: NotificationLine(
+            senderId: notification.line.senderId,
+            senderName: notification.line.senderName,
+            text: notification.line.text,
+            body: notification.line.body,
+            timestamp: moment,
+          ),
+        );
+      }
+
+      await android.showMessage(line('Encrypted message'));
+      await android.replaceMessage(line('Readable by now'));
+
+      final messages = _style(plugin).messages!;
+      expect(messages.map((message) => message.text), ['Readable by now']);
+      expect(_android(plugin).onlyAlertOnce, isTrue);
+    });
+
+    test('a notification taken away stays away when its line is '
+        'decrypted', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+      await android.cancelReadRooms({room: const ReadRoom()});
+
+      await android.replaceMessage(roomNotification(roomId: room, body: 'two'));
+
+      expect(plugin.visibleIds, isEmpty);
+    });
+
     test('marking as read takes the notification away first', () async {
       await android.showMessage(roomNotification(roomId: room, body: 'one'));
       var visibleWhileRunning = true;

@@ -4,7 +4,7 @@
 use super::supervision::SyncControl;
 use crate::accounts::Account;
 use crate::crypto::{CryptoDriver, CryptoError, Holder, Security};
-use crate::import::{ImportError, check_old_stores, import_account};
+use crate::import::{ImportError, check_old_stores, import_account, take_migration_turn};
 use crate::media::Media;
 use crate::ops::{
     AccountOps, DirectChatLocks, FolderEdits, KeyedLocks, ReadReceipts, RoomVersions, SpaceLists,
@@ -22,7 +22,32 @@ use meteor_store::{Store, StoreError, is_database_damage, remove_database};
 use ruma::OwnedRoomId;
 use std::{path::Path, sync::Arc};
 
-const STATE_DATABASE: &str = "meteor.sqlite3";
+pub(crate) const STATE_DATABASE: &str = "meteor.sqlite3";
+
+/// Who a session runs for, which decides how it shares the account's files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionRole {
+    App,
+    /// A button of a notification, in a process that may have started just
+    /// for it.
+    NotificationAction,
+}
+
+impl SessionRole {
+    fn holder(self) -> Holder {
+        match self {
+            Self::App => Holder::MainApp,
+            Self::NotificationAction => Holder::NotificationAction,
+        }
+    }
+
+    fn process(self) -> ProcessRole {
+        match self {
+            Self::App => ProcessRole::MainApp,
+            Self::NotificationAction => ProcessRole::Background,
+        }
+    }
+}
 
 /// The running parts of one signed-in account.
 pub struct Session {
@@ -49,7 +74,7 @@ pub struct Session {
 impl Session {
     /// Needs nothing of the network. [`ErrorCode::NeedsSignIn`] means that only
     /// a new login brings the account back, and marks it so.
-    pub(super) async fn open(account: &Arc<Account>) -> Result<Self, HubError> {
+    pub(crate) async fn open(account: &Arc<Account>, role: SessionRole) -> Result<Self, HubError> {
         let dir = account.dir().clone();
         let sessions = SessionStore::at(dir.path());
         let stored = stored_session(&sessions).await;
@@ -60,6 +85,7 @@ impl Session {
         let meta = stored.session.meta().clone();
         let user_id = meta.user_id.clone();
         let lease = account.lease().ok_or_else(account_ended)?;
+        let migration_turn = take_migration_turn(&dir).await.map_err(import_failure)?;
         check_old_stores(&lease, &dir, &user_id)
             .await
             .map_err(import_failure)?;
@@ -68,14 +94,15 @@ impl Session {
             &dir.store(),
             meta.user_id.clone(),
             meta.device_id,
-            Holder::MainApp,
+            role.holder(),
         )
         .await;
         let crypto = match crypto {
             Ok(crypto) => crypto,
             Err(error) => return Err(needs_sign_in_if_so(account, crypto_failure(error)).await),
         };
-        let opened = open_rest(account, &lease, stored, sessions, &crypto).await;
+        let opened = open_rest(account, &lease, stored, sessions, &crypto, role).await;
+        drop(migration_turn);
         if opened.is_err() {
             crypto.close().await;
         }
@@ -185,6 +212,7 @@ async fn open_rest(
     stored: StoredSession,
     sessions: SessionStore,
     crypto: &CryptoDriver,
+    role: SessionRole,
 ) -> Result<(Net, Arc<Store>, Arc<RoomsModel>), HubError> {
     let user_id = stored.session.meta().user_id.clone();
     let rules = Arc::new(RoomRules::new(
@@ -202,7 +230,7 @@ async fn open_rest(
     let net = Net::restore(
         stored,
         sessions,
-        ProcessRole::MainApp,
+        role.process(),
         Arc::new(crypto.refresh_lock()),
     )
     .map_err(|error| error.to_hub("Failed to restore the session"))?;

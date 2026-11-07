@@ -128,6 +128,7 @@ fn store_overwritten_session(dir: &Path, homeserver: &str) -> TestResult {
         homeserver_url: format!("{homeserver}/"),
         session,
         replaced_tokens: Some(tokens_of(0)),
+        refresh_in_flight: None,
     })?;
     Ok(())
 }

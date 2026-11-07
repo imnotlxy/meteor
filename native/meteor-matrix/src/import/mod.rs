@@ -49,6 +49,7 @@ mod tests;
 mod upgrade_tests;
 
 use crate::accounts::layout::{AccountDir, write_atomically};
+use crate::crypto::pause;
 use crate::rooms::RoomRules;
 use crate::uninterrupted::AccountLease;
 use legacy::Legacy;
@@ -57,7 +58,7 @@ use meteor_faults::crash_point;
 use meteor_store::{MetaKey, Store, StoreError, SyncConnection, remove_database};
 use ruma::UserId;
 use std::{
-    fs::File,
+    fs::{File, TryLockError},
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -71,6 +72,7 @@ const MEDIA_STORE: &str = "matrix-sdk-media.sqlite3";
 const CRYPTO_STORE: &str = "matrix-sdk-crypto.sqlite3";
 const TEMPORARY_SUFFIX: &str = ".importing";
 const POSITION_FILE: &str = "meteor-room-list-position";
+const MIGRATION_LOCK: &str = "migration.lock";
 
 /// Why an import did not finish. The old stores are all still there, and the
 /// next start of the account tries again.
@@ -90,8 +92,51 @@ pub enum ImportError {
 /// opens the account's database without holding the account's `.lock`, the
 /// notification extension above all, has to leave it alone while this says
 /// so: the database at that path is not there yet, or is about to be replaced.
+///
+/// The crypto store is different: a process beside the app needs it for keys
+/// and for the refresh lock. While this says so, it may only be opened under
+/// [`take_migration_turn`], after [`keep_what_upgrading_drops`].
 pub fn is_pending(dir: &AccountDir) -> io::Result<bool> {
     dir.store().join(STATE_STORE).try_exists()
+}
+
+/// A lock of its own and not the account's `.lock`, which the app keeps for as
+/// long as it runs and a process beside it would never see released. The app
+/// has this one from before it first opens the crypto store until the import
+/// ended, and a process beside it for as long as opening the store takes, as
+/// the upgrade that does must not run twice at once. Dropping the file lets go.
+///
+/// `None` if no import is due any more, so that the store is safe to open
+/// without it. Blocks until the lock is free, which only the kernel can tell:
+/// it hears of a release, and of the death of whoever held the lock.
+pub async fn take_migration_turn(dir: &AccountDir) -> Result<Option<File>, ImportError> {
+    if !is_pending(dir)? {
+        return Ok(None);
+    }
+    let path = dir.path().join(MIGRATION_LOCK);
+    let tried = tokio::task::spawn_blocking(move || -> io::Result<(File, bool)> {
+        let lock = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        match lock.try_lock() {
+            Ok(()) => Ok((lock, true)),
+            Err(TryLockError::WouldBlock) => Ok((lock, false)),
+            Err(TryLockError::Error(error)) => Err(error),
+        }
+    });
+    let (lock, taken) = tried.await.map_err(io::Error::other)??;
+    let lock = match taken {
+        true => lock,
+        false => {
+            pause::at("import.turn.taken").await;
+            let waiting = tokio::task::spawn_blocking(move || lock.lock().map(|()| lock));
+            waiting.await.map_err(io::Error::other)??
+        }
+    };
+    Ok(is_pending(dir)?.then_some(lock))
 }
 
 /// To be called before anything opens the crypto store, which upgrading takes
@@ -106,21 +151,29 @@ pub async fn check_old_stores(
     if !is_pending(dir)? {
         return Ok(());
     }
+    let (dir, user_id) = (dir.clone(), user_id.to_owned());
+    lease
+        .run(async move { keep_what_upgrading_drops(&dir, &user_id).await })
+        .await?
+}
+
+/// [`check_old_stores`] for a process beside the app, which has no lease of
+/// the account and does this under [`take_migration_turn`].
+pub async fn keep_what_upgrading_drops(
+    dir: &AccountDir,
+    user_id: &UserId,
+) -> Result<(), ImportError> {
     let stores = dir.store();
     let user_id = user_id.to_owned();
-    lease
-        .run(async move {
-            let checked = tokio::task::spawn_blocking(move || -> Result<(), ImportError> {
-                let position = Legacy::open(&stores)?.stored_room_list_position(&user_id)?;
-                if let Some(position) = position {
-                    write_atomically(&stores.join(POSITION_FILE), position.as_bytes())?;
-                }
-                crash_point!("import.position.after");
-                Ok(())
-            });
-            checked.await.map_err(io::Error::other)?
-        })
-        .await?
+    let checked = tokio::task::spawn_blocking(move || -> Result<(), ImportError> {
+        let position = Legacy::open(&stores)?.stored_room_list_position(&user_id)?;
+        if let Some(position) = position {
+            write_atomically(&stores.join(POSITION_FILE), position.as_bytes())?;
+        }
+        crash_point!("import.position.after");
+        Ok(())
+    });
+    checked.await.map_err(io::Error::other)?
 }
 
 /// What [`check_old_stores`] kept, which a start cut short may have done long

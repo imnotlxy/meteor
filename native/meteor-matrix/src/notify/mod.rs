@@ -1,1 +1,238 @@
 //! Resolving pushes into notifications and running their actions.
+//!
+//! Both have two ways of working. The account's session does it when the
+//! account runs in this process; its sync takes in the keys. Otherwise the
+//! work happens beside whatever else may be running the account elsewhere,
+//! see [`standalone`] and [`actions`]. What decides is the account of the
+//! push: on a phone, only the account in front runs, and a push of another one
+//! is resolved as in a process of its own.
+//!
+//! Neither way needs the account's `meteor.sqlite3` to exist. An upgrade's
+//! import makes it when the app next starts, and nothing here creates it:
+//! until then pushes resolve the same, and what buttons ask for waits in the
+//! account's [`inbox`].
+//!
+//! Nothing here has a time limit of its own. How long there is to work is the
+//! platform's to say, and it says so through `cancel`, or by ending the
+//! process. Resolving a push comes in two steps for that: without the wait for
+//! the key it ends as soon as there is something to show, for a platform that
+//! gives no warning, and [`PushNotificationData::awaiting_key`] says whether a
+//! second one with the wait has anything to add.
+
+mod actions;
+mod avatar;
+#[cfg(test)]
+mod import_tests;
+mod in_session;
+mod inbox;
+mod preview;
+mod resolve;
+mod standalone;
+#[cfg(test)]
+mod tests;
+
+pub use actions::ActionOutcome;
+pub use inbox::keep_taking_in_actions;
+
+use crate::accounts::{
+    Account, GlobalSettings,
+    layout::{self, AccountDir},
+    legacy_layout,
+};
+use crate::ops::KeyedLocks;
+use actions::lost;
+use inbox::ActionEntry;
+use meteor_dto::{PushNotificationData, PushNotificationStatus};
+use meteor_rules::unknown_msgtypes::{hidden_in_settings, read_receipts_sent_in_settings};
+use resolve::Pushed;
+use ruma::{EventId, RoomId};
+use standalone::AccountFiles;
+use std::{
+    fs::File,
+    io,
+    path::{Path, PathBuf},
+    sync::{Arc, LazyLock},
+};
+use tokio_util::sync::CancellationToken;
+
+const SETTINGS_FILE: &str = "settings.json";
+const CALLED_OFF: &str = "The platform ended the work";
+
+/// Work beside the app takes turns per account: two of it in this process
+/// would share one lease holder's name, and so not keep each other out.
+static STANDALONE_TURNS: LazyLock<KeyedLocks<PathBuf>> = LazyLock::new(KeyedLocks::default);
+
+/// Which account's work this is, and the app's directory it is in.
+pub struct NotificationScope {
+    pub app_dir: PathBuf,
+    /// What the push carried. One naming an account that is gone is dropped
+    /// without showing anything, and one naming none is for the one account
+    /// signed in.
+    pub account_id: Option<String>,
+}
+
+/// How far to take a push.
+#[derive(Clone, Debug, Default)]
+pub struct Resolving {
+    /// Goes on until the event is decrypted, the session ends or `cancel`
+    /// comes, instead of ending with an event that shows as encrypted.
+    pub waits_for_key: bool,
+    /// The platform wants the work to end. What is there by then is the
+    /// result, and all that was taken for the work is given back first.
+    pub cancel: CancellationToken,
+}
+
+/// The account of `dir` if it runs in this process.
+pub type RunningAccount<'a> = &'a (dyn Fn(&AccountDir) -> Option<Arc<Account>> + Send + Sync);
+
+/// The directory of the scope's account, with the hold that keeps it there.
+async fn locate(scope: &NotificationScope) -> io::Result<(File, Option<AccountDir>)> {
+    let app_dir = scope.app_dir.clone();
+    let account_id = scope.account_id.clone();
+    let located = tokio::task::spawn_blocking(move || {
+        let hold = layout::hold_layout(&app_dir)?;
+        let dir = legacy_layout::account_for_push(&app_dir, account_id.as_deref());
+        Ok((hold, dir))
+    });
+    located
+        .await
+        .unwrap_or_else(|error| Err(io::Error::other(error)))
+}
+
+/// Settings of the device, for a process that has not been told them.
+fn settings_of(app_dir: Option<&Path>) -> GlobalSettings {
+    let bytes = app_dir
+        .and_then(|dir| std::fs::read(dir.join(SETTINGS_FILE)).ok())
+        .unwrap_or_default();
+    let settings = GlobalSettings::default();
+    settings.set_hide_unknown_events(hidden_in_settings(&bytes));
+    settings.set_send_read_receipts(read_receipts_sent_in_settings(&bytes));
+    settings
+}
+
+/// Resolves an `event_id_only` push into what to show. Never fails: the status
+/// of what it returns says how it went.
+pub async fn fetch(
+    scope: NotificationScope,
+    room_id: &str,
+    event_id: &str,
+    resolving: Resolving,
+    running: RunningAccount<'_>,
+) -> PushNotificationData {
+    let (Ok(parsed_room), Ok(parsed_event)) = (RoomId::parse(room_id), EventId::parse(event_id))
+    else {
+        return PushNotificationData::failed(room_id, event_id, "Invalid room or event id");
+    };
+    let pushed = Pushed {
+        room_id: parsed_room,
+        event_id: parsed_event,
+    };
+    let (hold, dir) = match resolving.cancel.run_until_cancelled(locate(&scope)).await {
+        Some(Ok(located)) => located,
+        Some(Err(error)) => {
+            return pushed.failed(format!("Failed to lock the data directory: {error}"));
+        }
+        None => return pushed.failed(CALLED_OFF),
+    };
+    let Some(dir) = dir else {
+        return match scope.account_id {
+            Some(_) => pushed.empty(PushNotificationStatus::FilteredOut),
+            None => pushed.failed("No account to fetch the push with"),
+        };
+    };
+    let account = running(&dir);
+    let resolved = match account
+        .as_ref()
+        .and_then(|account| Some((account, account.session()?)))
+    {
+        Some((account, session)) => {
+            drop(hold);
+            let ended = account.tasks().token();
+            in_session::resolve(&session, ended, &scope.app_dir, &pushed, &resolving).await
+        }
+        None => {
+            let resolved =
+                resolve_standalone(&dir, hold, &scope.app_dir, &pushed, &resolving).await;
+            if !resolving.waits_for_key {
+                count_as_unread(&dir, &resolved).await;
+            }
+            resolved
+        }
+    };
+    resolved.unwrap_or_else(|error| pushed.failed(error))
+}
+
+async fn resolve_standalone(
+    dir: &AccountDir,
+    hold: File,
+    app_dir: &Path,
+    pushed: &Pushed,
+    resolving: &Resolving,
+) -> Result<PushNotificationData, String> {
+    let stored = dir
+        .session_store()
+        .parse()
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    let files = AccountFiles { dir, stored };
+    let hides_unknown = settings_of(Some(app_dir)).hide_unknown_events();
+    standalone::resolve(files, hold, app_dir, hides_unknown, pushed, resolving).await
+}
+
+/// The account's card has to do until it runs again, which puts it right: on
+/// a phone that is how the account switcher hears of what came in meanwhile.
+async fn count_as_unread(dir: &AccountDir, resolved: &Result<PushNotificationData, String>) {
+    let Ok(data) = resolved else { return };
+    if data.status != PushNotificationStatus::Event {
+        return;
+    }
+    let (dir, is_mention) = (dir.clone(), data.is_mention);
+    let counted = tokio::task::spawn_blocking(move || {
+        dir.update_card(|card| {
+            card.unread.unread_count = card.unread.unread_count.saturating_add(1);
+            if is_mention {
+                card.unread.unread_mentions_count =
+                    card.unread.unread_mentions_count.saturating_add(1);
+            }
+            Ok(())
+        })
+    })
+    .await;
+    if !matches!(counted, Ok(Ok(()))) {
+        eprintln!("meteor: counting a push on the account's card failed");
+    }
+}
+
+/// Runs a button of a message notification. `read_up_to` is the newest message
+/// it showed, read once this ran. What the button asks for is safe in the
+/// account's inbox before anything else happens.
+pub async fn perform_action(
+    scope: NotificationScope,
+    room_id: &str,
+    read_up_to: Option<&str>,
+    reply: Option<String>,
+    cancel: CancellationToken,
+    running: RunningAccount<'_>,
+) -> ActionOutcome {
+    let given_up = lost(reply.as_deref());
+    let Ok(room_id) = RoomId::parse(room_id) else {
+        return given_up;
+    };
+    let read_up_to = read_up_to.and_then(|event_id| EventId::parse(event_id).ok());
+    let entry = ActionEntry::new(room_id, reply, read_up_to);
+    let Ok((hold, Some(dir))) = locate(&scope).await else {
+        return given_up;
+    };
+    if let Err(error) = inbox::save(&dir, &entry) {
+        eprintln!("meteor: saving a notification action failed: {error}");
+        return given_up;
+    }
+    let account = running(&dir);
+    if let Some(account) = account
+        && let Some(session) = account.session()
+    {
+        drop(hold);
+        return actions::in_session(&account, &session, entry, &cancel).await;
+    }
+    actions::standalone(dir, hold, entry, &cancel).await
+}

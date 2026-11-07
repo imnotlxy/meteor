@@ -7,11 +7,12 @@
 //! device lists do no harm twice, and whose to-device events are gone from the
 //! server. The other way around, they would be lost.
 
-use super::driver::{CryptoDriver, CryptoError};
-use matrix_sdk_base::deserialized_responses::ProcessedToDeviceEvent;
-use matrix_sdk_crypto::{
-    DecryptionSettings, EncryptionSyncChanges, TrustRequirement, store::types::RoomKeyInfo,
+use super::{
+    driver::{CryptoDriver, CryptoError},
+    pause,
 };
+use matrix_sdk_base::deserialized_responses::ProcessedToDeviceEvent;
+use matrix_sdk_crypto::{EncryptionSyncChanges, store::types::RoomKeyInfo};
 use meteor_faults::crash_point;
 use meteor_net::{Net, NetError, SendOptions, SessionValidity};
 use meteor_store::{Store, SyncConnection};
@@ -39,6 +40,10 @@ pub enum Round {
     /// The exchange failed. Nothing of it was stored, and [`Recovery`] says
     /// how to go on.
     Failed(Recovery),
+    /// Another process took over the store while the answer was on its way.
+    /// Nothing of it was stored: what it held is still on the server for the
+    /// next round, which starts from the token that process left.
+    Outrun,
 }
 
 /// Why [`E2eeSync::run`] stopped.
@@ -105,7 +110,7 @@ impl E2eeSync {
         loop {
             match self.round().await {
                 Ok(Round::Applied(changes)) => host.deliver(changes).await,
-                Ok(Round::Failed(Recovery::ResetConnection)) => {}
+                Ok(Round::Outrun | Round::Failed(Recovery::ResetConnection)) => {}
                 Ok(Round::Failed(Recovery::Retry(backoff) | Recovery::Rejected(backoff))) => {
                     host.wait(&self.connection, backoff).await;
                     host.resuming(&self.connection);
@@ -125,6 +130,16 @@ impl E2eeSync {
     /// read until the answer is stored: another process that took its turn in
     /// between would be sent the same to-device events.
     pub async fn round(&mut self) -> Result<Round, CryptoError> {
+        match self.exchange().await {
+            Err(_) if self.driver.lost_turn() => {
+                self.driver.outrun_settled().await;
+                Ok(Round::Outrun)
+            }
+            exchanged => exchanged,
+        }
+    }
+
+    async fn exchange(&mut self) -> Result<Round, CryptoError> {
         let guard = self.driver.guard().await?;
         let outgoing = self.connection.next_request(RequestInput {
             to_device_since: guard.store().next_batch_token().await?,
@@ -148,6 +163,11 @@ impl E2eeSync {
         };
         self.last_heard = Instant::now();
 
+        if !self.driver.machine_is_current().await? {
+            self.connection.abandon(batch.id())?;
+            return Ok(Round::Outrun);
+        }
+        pause::at("crypto.sync.store.before").await;
         let changes = match self.store_batch(&guard, &batch).await {
             Ok(changes) => changes,
             Err(error) => {
@@ -167,9 +187,10 @@ impl E2eeSync {
         batch: &SyncBatch,
     ) -> Result<E2eeChanges, CryptoError> {
         let encryption = &batch.encryption;
-        let flow_steps = self.driver.inner.flow_steps.lock().await;
-        let (to_device_events, room_keys) = machine
-            .receive_sync_changes_msc4186(
+        let (to_device_events, room_keys) = self
+            .driver
+            .receive_sync(
+                machine,
                 EncryptionSyncChanges {
                     to_device_events: encryption.to_device_events.clone(),
                     changed_devices: &encryption.device_lists,
@@ -177,12 +198,8 @@ impl E2eeSync {
                     unused_fallback_keys: encryption.unused_fallback_key_types.as_deref(),
                     next_batch_token: encryption.to_device_next_batch.clone(),
                 },
-                &DecryptionSettings {
-                    sender_device_trust_requirement: TrustRequirement::Untrusted,
-                },
             )
             .await?;
-        drop(flow_steps);
 
         crash_point!("crypto.sync.pos.before");
         let pos = batch.pos.clone();
@@ -203,6 +220,46 @@ impl E2eeSync {
                 .await?;
         }
         Ok(Round::Failed(recovery))
+    }
+}
+
+/// Takes in the to-device messages waiting on the server, all of them, for a
+/// process that is after a room key. Ends when the server has none left, under
+/// one lease: the main app can't get in between and be sent the same ones.
+///
+/// Leaves device lists and one-time key counts to the main app, which hears
+/// of those on its own connection. A key used up here is replaced then.
+pub async fn take_in_waiting_keys(driver: &CryptoDriver, net: &Net) -> Result<(), CryptoError> {
+    let mut connection = Connection::push_keys(Generation::default());
+    let guard = driver.guard().await?;
+    loop {
+        let outgoing = connection.next_request(RequestInput {
+            to_device_since: guard.store().next_batch_token().await?,
+            quiet_for: Duration::ZERO,
+        })?;
+        let options = SendOptions::default().with_timeout(outgoing.deadline);
+        let response = net.send_with(outgoing.request, options).await?;
+        let batch = connection.on_response(outgoing.token, response)?;
+        if !driver.machine_is_current().await? {
+            return Err(CryptoError::Outrun);
+        }
+        let none_left = batch.encryption.to_device_events.is_empty();
+        driver
+            .receive_sync(
+                &guard,
+                EncryptionSyncChanges {
+                    to_device_events: batch.encryption.to_device_events.clone(),
+                    changed_devices: &Default::default(),
+                    one_time_keys_counts: &Default::default(),
+                    unused_fallback_keys: None,
+                    next_batch_token: batch.encryption.to_device_next_batch.clone(),
+                },
+            )
+            .await?;
+        connection.commit(batch.id())?;
+        if none_left {
+            return Ok(());
+        }
     }
 }
 

@@ -6,7 +6,7 @@ use super::{
     marks,
 };
 use meteor_store::{PendingReadRow, ReadTx, RoomRow as StoredRoom, StoreError};
-use ruma::{OwnedEventId, OwnedRoomId, RoomId, events::room::member::MembershipState};
+use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId, events::room::member::MembershipState};
 use std::{collections::BTreeSet, ops::ControlFlow};
 
 /// The event a receipt for the whole room names, and what stands so far.
@@ -51,6 +51,35 @@ fn position_in(tx: &ReadTx<'_>, room: &StoredRoom) -> Result<ReadPosition, Store
         },
         read_up_to: room.read_up_to.clone(),
         local_read_echo: room.local_read_echo.clone(),
+    })
+}
+
+/// The newest stored event of those a read of the room names, `event_id`
+/// among them. `None` if `event_id` itself is not stored.
+fn newest_of_read_events(
+    tx: &ReadTx<'_>,
+    room: &StoredRoom,
+    earlier: Option<&PendingReadRow>,
+    event_id: &EventId,
+) -> Result<Option<OwnedEventId>, StoreError> {
+    if tx.event(&room.room_id, event_id)?.is_none() {
+        return Ok(None);
+    }
+    let named = [
+        room.read_up_to.as_deref(),
+        room.local_read_echo.as_deref(),
+        earlier.and_then(|read| read.event_id.as_deref()),
+        Some(event_id),
+    ];
+    let walked = walk_newest_first(tx, &room.room_id, |event| {
+        Ok(match named.contains(&Some(event.event_id.as_ref())) {
+            true => ControlFlow::Break(event.event_id.clone()),
+            false => ControlFlow::Continue(()),
+        })
+    })?;
+    Ok(match walked {
+        Walked::Stopped { stopped, .. } => Some(stopped),
+        Walked::Finished { .. } => Some(event_id.to_owned()),
     })
 }
 
@@ -99,10 +128,62 @@ impl RoomsModel {
                         Some(read) => read.echo_before,
                         None => position.local_read_echo,
                     },
+                    sets_fully_read: false,
                 };
                 tx.put_pending_read(&read)?;
                 if event_id.is_some() {
                     room.local_read_echo = event_id;
+                    tx.put_room(&room)?;
+                }
+                Ok(Some(read))
+            })
+            .await?;
+        if read.is_some() {
+            self.refresh(BTreeSet::from([room_id.to_owned()])).await?;
+        }
+        Ok(read)
+    }
+
+    /// The user read the room up to `event_id`, which a notification showed.
+    /// Sync may not have brought it yet, in which case nothing here can count
+    /// as read before it does, and the server gets to hear of it all the same.
+    /// `None` if the user is past it already, by a read stored or waiting.
+    pub async fn begin_read_up_to(
+        &self,
+        room_id: &RoomId,
+        event_id: OwnedEventId,
+        receipt_type: String,
+    ) -> Result<Option<PendingReadRow>, StoreError> {
+        let stored_room = room_id.to_owned();
+        let read = self
+            .store
+            .write_replayable(move |tx| {
+                let Some(mut room) = tx.room(&stored_room)? else {
+                    return Ok(None);
+                };
+                let earlier = tx.pending_read(&stored_room)?;
+                let newest_named = newest_of_read_events(tx, &room, earlier.as_ref(), &event_id)?;
+                let is_stored = newest_named.is_some();
+                let is_past_the_rest = newest_named
+                    .as_ref()
+                    .is_none_or(|newest| *newest == event_id);
+                if !is_past_the_rest {
+                    return Ok(None);
+                }
+                let read = PendingReadRow {
+                    room_id: stored_room.clone(),
+                    event_id: Some(event_id.clone()),
+                    receipt_type,
+                    clears_mark: earlier.as_ref().is_some_and(|read| read.clears_mark),
+                    echo_before: match earlier {
+                        Some(read) => read.echo_before,
+                        None => room.local_read_echo.clone(),
+                    },
+                    sets_fully_read: true,
+                };
+                tx.put_pending_read(&read)?;
+                if is_stored {
+                    room.local_read_echo = Some(event_id);
                     tx.put_room(&room)?;
                 }
                 Ok(Some(read))

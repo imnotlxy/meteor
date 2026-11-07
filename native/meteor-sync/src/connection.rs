@@ -5,8 +5,10 @@ use crate::{
     batch::{AskedState, ExchangeId},
     config::{
         ALL_ROOMS_LIST, E2EE_CONNECTION, LIST_TIMELINE_LIMIT, NETWORK_TIMEOUT, POLL_TIMEOUT,
-        ROOMS_CONNECTION, SUBSCRIPTION_TIMELINE_LIMIT, WINDOW_LIFESPAN, e2ee_extensions,
-        list_required_state, rooms_extensions, subscription_required_state,
+        PUSH_KEY_NEWS_CONNECTION, PUSH_KEYS_CONNECTION, PUSH_ROOM_CONNECTION,
+        PUSH_ROOM_TIMELINE_LIMIT, ROOMS_CONNECTION, SUBSCRIPTION_TIMELINE_LIMIT, WINDOW_LIFESPAN,
+        e2ee_extensions, list_required_state, push_keys_extensions, push_room_extensions,
+        rooms_extensions, subscription_required_state,
     },
     subscriptions::Subscriptions,
     window::ListWindow,
@@ -131,6 +133,8 @@ struct Sent {
 /// The part of a connection that only the rooms connection has.
 #[derive(Debug)]
 struct RoomsState {
+    /// Only the subscriptions, once: a look at a room rather than a room list.
+    single_look: bool,
     list_state: StateSelectors,
     subscription_state: StateSelectors,
     window: ListWindow,
@@ -146,7 +150,24 @@ impl RoomsState {
         self.running = false;
     }
 
+    fn fill_single_look(&self, request: &mut v5::Request) {
+        let mut subscription = v5::request::RoomSubscription::default();
+        subscription.required_state = self.subscription_state.as_slice().to_vec();
+        subscription.timeline_limit = UInt::from(PUSH_ROOM_TIMELINE_LIMIT);
+        request.room_subscriptions = self
+            .subscriptions
+            .rooms()
+            .into_iter()
+            .map(|room_id| (room_id, subscription.clone()))
+            .collect();
+        request.extensions = push_room_extensions();
+        request.timeout = Some(Duration::ZERO);
+    }
+
     fn fill(&self, request: &mut v5::Request, requested_end: u32) {
+        if self.single_look {
+            return self.fill_single_look(request);
+        }
         let mut list = v5::request::List::default();
         list.ranges = vec![(UInt::MIN, UInt::from(requested_end))];
         list.room_details.required_state = self.list_state.as_slice().to_vec();
@@ -206,6 +227,7 @@ impl Connection {
             pos,
             generation,
             Some(RoomsState {
+                single_look: false,
                 list_state: StateSelectors::new(list_required_state(user_id)),
                 subscription_state: StateSelectors::new(subscription_required_state(user_id)),
                 window: ListWindow::Priming,
@@ -220,6 +242,42 @@ impl Connection {
     /// the rooms one so that a heavy room response cannot hold them back.
     pub fn e2ee(pos: Option<String>, generation: Generation) -> Self {
         Self::new(E2EE_CONNECTION, pos, generation, None)
+    }
+
+    /// One look at `room_id` for a process that resolves a push: nothing of
+    /// it is kept, so it starts from no position and sends one request.
+    pub fn push_room(user_id: &UserId, room_id: &RoomId, generation: Generation) -> Self {
+        let mut connection = Self::new(
+            PUSH_ROOM_CONNECTION,
+            None,
+            generation,
+            Some(RoomsState {
+                single_look: true,
+                list_state: StateSelectors::new(Vec::new()),
+                subscription_state: StateSelectors::new(subscription_required_state(user_id)),
+                window: ListWindow::Priming,
+                list_count: None,
+                subscriptions: Subscriptions::default(),
+                running: false,
+            }),
+        );
+        connection.open_room(room_id);
+        connection
+    }
+
+    /// The to-device messages waiting on the server, without holding a
+    /// request open for more. Goes through the token of the crypto store like
+    /// [`Self::e2ee`], so each message reaches one of the two.
+    pub fn push_keys(generation: Generation) -> Self {
+        Self::new(PUSH_KEYS_CONNECTION, None, generation, None)
+    }
+
+    /// Holds a request open until the server has to-device messages past the
+    /// token. Nothing it brings is to be taken in: the token only ever is one
+    /// the crypto store holds, so that listening acknowledges nothing that
+    /// isn't stored, and the messages stay for whoever takes them in.
+    pub fn key_news(generation: Generation) -> Self {
+        Self::new(PUSH_KEY_NEWS_CONNECTION, None, generation, None)
     }
 
     fn new(
@@ -282,6 +340,16 @@ impl Connection {
                 let requested_end = rooms.window.requested_end(rooms.list_count);
                 rooms.fill(&mut request, requested_end);
                 Some(requested_end)
+            }
+            None if self.conn_id == PUSH_KEYS_CONNECTION => {
+                request.extensions = push_keys_extensions(input.to_device_since);
+                request.timeout = Some(Duration::ZERO);
+                None
+            }
+            None if self.conn_id == PUSH_KEY_NEWS_CONNECTION => {
+                request.extensions = push_keys_extensions(input.to_device_since);
+                request.timeout = Some(POLL_TIMEOUT);
+                None
             }
             None => {
                 request.extensions = e2ee_extensions(input.to_device_since);

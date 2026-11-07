@@ -31,9 +31,13 @@ pub struct PendingReadRow {
     pub clears_mark: bool,
     /// What the echo goes back to if the server won't take the receipt.
     pub echo_before: Option<OwnedEventId>,
+    /// The `m.fully_read` marker moves along, in the one request that takes
+    /// both, which unlike a receipt of the main timeline takes any event.
+    pub sets_fully_read: bool,
 }
 
-const PENDING_READ_COLUMNS: &str = "room_id, event_id, receipt_type, clears_mark, echo_before";
+const PENDING_READ_COLUMNS: &str =
+    "room_id, event_id, receipt_type, clears_mark, echo_before, sets_fully_read";
 
 fn pending_read_row(row: &Row<'_>) -> rusqlite::Result<PendingReadRow> {
     Ok(PendingReadRow {
@@ -42,6 +46,7 @@ fn pending_read_row(row: &Row<'_>) -> rusqlite::Result<PendingReadRow> {
         receipt_type: row.get(2)?,
         clears_mark: row.get(3)?,
         echo_before: row.get::<_, Option<Parsed<_>>>(4)?.map(|event| event.0),
+        sets_fully_read: row.get(5)?,
     })
 }
 
@@ -184,7 +189,7 @@ impl ReplayableTx<'_> {
         self.connection
             .prepare_cached(&format!(
                 "INSERT OR REPLACE INTO pending_reads({PENDING_READ_COLUMNS})
-                 VALUES (?1, ?2, ?3, ?4, ?5)"
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
             ))?
             .execute(params![
                 read.room_id.as_str(),
@@ -192,6 +197,7 @@ impl ReplayableTx<'_> {
                 read.receipt_type,
                 read.clears_mark,
                 read.echo_before.as_ref().map(|event| event.as_str()),
+                read.sets_fully_read,
             ])?;
         Ok(())
     }

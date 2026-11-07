@@ -23,6 +23,7 @@ mod marks;
 mod members;
 mod membership;
 mod name;
+mod notification;
 mod own_state;
 mod packs;
 mod preview;
@@ -42,12 +43,14 @@ mod upgrades;
 mod tests;
 
 pub use accepted::AcceptedWrites;
+pub(crate) use apply::power_of as member_power;
 pub use apply::{AllMembers, Appended, ApplyContext, ApplyOutcome, MembersAsked, apply_batch};
 pub use backfill::{
     BackfillError, Backfilled, HistoryPage, HistoryUnavailable, RoomHistory, backfill_previews,
 };
 pub use created::{CreatedRoom, DirectChat};
 pub(crate) use event_log::effective_raw;
+pub(crate) use knocks::store_seen_knocks;
 pub use knocks::{PendingKnock, RoomKnocks};
 pub use left_elsewhere::{
     CheckOutcome, INVITE_CHECK_LIST, InvitePage, InvitesUnknown, JoinedRoomsUnknown,
@@ -66,15 +69,13 @@ pub use rules::{DraftWording, RoomRules};
 pub use settings::{RoomAddresses, RoomDetails, RoomSecurity, SuccessorRoom};
 pub(crate) use settings::{is_known_clear, is_known_encrypted, stored_encryption};
 pub use spaces::{KnownRoom, LeavableRoom};
-pub(crate) use apply::power_of as member_power;
-pub(crate) use knocks::store_seen_knocks;
 pub(crate) use state::power_levels;
 pub use tags::{FAVOURITE_TAG, LOW_PRIORITY_TAG, TaggedRoom, Tags, USER_TAG_PREFIX};
 pub use unread::{UnreadState, unread_mentions};
 
+use crate::crypto::pause;
 use accepted::AcceptedWrite;
 use account::AccountView;
-use crate::crypto::pause;
 use meteor_dto::AccountUnreadData;
 use meteor_store::{ReadTx, ReplayableTx, Store, StoreError, SyncConnection};
 use meteor_sync::SyncBatch;

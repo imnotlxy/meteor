@@ -51,6 +51,7 @@ pub const POINTS: &[&str] = &[
     "store.migrate.commit.after",
     "net.session.write.before",
     "net.session.write.after",
+    "net.refresh.flight.after",
     "net.refresh.commit.before",
     "net.refresh.commit.after",
     "net.refresh.fallback.after",

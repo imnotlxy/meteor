@@ -9,10 +9,15 @@ use super::{
 };
 use futures_util::future::BoxFuture;
 use meteor_dto::AccountId;
-use meteor_matrix::{crypto::Security, runtime::SyncControl};
+use meteor_matrix::{
+    crypto::Security,
+    notify::{ActionOutcome, Resolving},
+    runtime::SyncControl,
+};
 use ruma::RoomId;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use tokio::runtime::Handle;
+use tokio_util::sync::CancellationToken;
 
 pub use super::runtime::CommandOutput;
 pub use meteor_dto::{ErrorCode, HubError};
@@ -163,38 +168,62 @@ pub async fn device_published() -> Result<(), HubError> {
     Ok(())
 }
 
+/// How long a notification service extension gets from its platform, which
+/// this process stands in for: nothing else ends the wait for a key.
+const PLATFORM_WINDOW: Duration = Duration::from_secs(20);
+
 /// The JSON of a `PushNotificationData`, `None` if the push could not be
-/// resolved. Blocks like `meteor_fetch_notification`.
+/// resolved. Goes through the two steps of an extension: blocks like
+/// `meteor_fetch_notification` with the wait for the key, until the window of
+/// the platform is over.
 pub fn fetch_notification(
-    _data_dir: &str,
-    _account: Option<&str>,
-    _room_id: &str,
-    _event_id: &str,
+    data_dir: &str,
+    account: Option<&str>,
+    room_id: &str,
+    event_id: &str,
 ) -> Result<Option<String>, HubError> {
-    Err(not_ported("fetch_notification"))
+    let fetch = |resolving| {
+        super::commands::fetch_notification(data_dir, account, room_id, event_id, resolving)
+    };
+    let first = fetch(Resolving::default());
+    if !first.as_deref().is_some_and(awaits_key) {
+        return Ok(first);
+    }
+    let cancel = CancellationToken::new();
+    let platform = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(PLATFORM_WINDOW);
+        platform.cancel();
+    });
+    let second = fetch(Resolving {
+        waits_for_key: true,
+        cancel,
+    });
+    Ok(second.or(first))
+}
+
+fn awaits_key(notification: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(notification)
+        .is_ok_and(|notification| notification["awaitingKey"] == true)
 }
 
 /// Whether the reply was sent. Blocks like `meteor_notification_action`.
 pub fn notification_action(
-    _data_dir: &str,
-    _account: Option<&str>,
-    _room_id: &str,
-    _read_up_to: Option<&str>,
-    _reply: Option<&str>,
+    data_dir: &str,
+    account: Option<&str>,
+    room_id: &str,
+    read_up_to: Option<&str>,
+    reply: Option<&str>,
 ) -> Result<bool, HubError> {
-    Err(not_ported("notification_action"))
+    let cancel = CancellationToken::new();
+    let outcome =
+        super::commands::notification_action(data_dir, account, room_id, read_up_to, reply, cancel);
+    Ok(reply.is_some() && outcome == ActionOutcome::Done)
 }
 
 /// Stops every account without signing anything out.
 pub async fn shutdown() {
     manager().shutdown().await;
-}
-
-fn not_ported(name: &str) -> HubError {
-    HubError::new(
-        ErrorCode::NotPorted,
-        format!("Command {name} is not ported"),
-    )
 }
 
 #[cfg(test)]

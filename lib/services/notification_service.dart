@@ -503,6 +503,41 @@ class NotificationService {
     });
   }
 
+  /// Has the line of [notification], shown before as encrypted and of the same
+  /// sender and moment, say what it turned out to say. It came in long ago to
+  /// the user, so nothing alerts them, and a notification they took away stays
+  /// away. Only what keeps conversations has a line to replace.
+  Future<void> replaceMessage(RoomNotification notification) async {
+    if (!_isAndroid) {
+      return;
+    }
+    await init();
+    final target = NotificationTarget(
+      accountId: notification.accountId ?? _runningAccountId(),
+      roomId: notification.roomId,
+      eventId: notification.eventId,
+      timestamp: notification.line.timestamp,
+    );
+    final id = notificationIdFor(target.accountId, notification.roomId);
+    final avatar = await _avatars.prepare(
+      roomId: notification.roomId,
+      avatarUrl: notification.avatarUrl,
+    );
+    await _serializePluginCall(() async {
+      if (await _activeStyle(id) == null) {
+        return;
+      }
+      final conversation = (_conversations[id] ??= _Conversation());
+      conversation.add(notification, target);
+      await _postConversation(
+        id,
+        conversation,
+        largeIcon: avatar?.pngBytes,
+        silently: true,
+      );
+    });
+  }
+
   Future<void> _showOnLinux(
     LinuxNotifications linux,
     _Conversation conversation,
@@ -644,7 +679,7 @@ class NotificationService {
     var outcome = NotificationActionOutcome.replyNotSent;
     try {
       outcome = await _runAction(target, reply);
-      if (outcome == NotificationActionOutcome.done) {
+      if (outcome != NotificationActionOutcome.replyNotSent) {
         _setReplyMark(_repliedMark(id));
         await _showOwnLine(target, reply, evenIfGone: false);
       } else {

@@ -6,9 +6,17 @@
 //! Hence every refresh runs under the [`RefreshLock`] and starts by reading
 //! `meteor_session.json`, the source of truth: tokens another process stored
 //! are taken as they are, and only otherwise is a refresh token spent, whose
-//! result is on disk before the lock goes. The tokens a lapsed lock let a
-//! process overwrite are not lost either, see
-//! [`crate::StoredSession::replaced_tokens`].
+//! result is on disk before the lock goes.
+//!
+//! That lock can lapse under a suspended process, so it alone doesn't make the
+//! spending safe. A process about to spend a token first holds the flight lock
+//! and records the flight in the session file, checking in that one step that
+//! the token is still the stored one. Everyone else waits for the flight to
+//! end instead of deciding from a lapsed lease, as the server's answer, or the
+//! request itself, may yet be on its way. See
+//! [`crate::SessionStore::hold_flight`], [`crate::SessionStore::begin_refresh`]
+//! and [`crate::SessionStore::finish_refresh`], the last of which is the fence
+//! on the answer.
 //!
 //! New tokens are only used once they are on disk. Using them is what makes
 //! the server drop the old ones, so a process that used tokens it never stored
@@ -28,7 +36,8 @@ use crate::{
     legacy_password_refresh::only_the_main_app_refreshes,
     retry::SendOptions,
     session::{
-        SessionMeta, SessionStore, SessionTokens, StoredAuthSession, StoredSession, TokenAdoption,
+        FlightEnd, FlightStart, RefreshFlight, SessionMeta, SessionStore, SessionTokens,
+        StoredAuthSession, StoredSession, TokenAdoption,
     },
     transport::Net,
 };
@@ -36,8 +45,8 @@ use meteor_faults::crash_point;
 use oauth2::basic::BasicErrorResponseType;
 use ruma::api::{client::session::refresh_token, error::ErrorKind};
 use std::{
-    any::Any,
     fmt,
+    fs::File,
     future::Future,
     io,
     pin::Pin,
@@ -68,8 +77,20 @@ pub enum SessionEvent {
     Revoked,
 }
 
-/// Held while it is alive; dropping it releases the lock.
-pub type RefreshLease = Box<dyn Any + Send>;
+/// A [`RefreshLock`] that is held; dropping it releases the lock.
+pub trait HeldRefreshLock: Send {
+    /// Whether the lock has gone to someone else meanwhile. Whoever hears
+    /// this before spending a token has to get the lock anew.
+    fn is_lost(&self) -> bool;
+}
+
+impl HeldRefreshLock for File {
+    fn is_lost(&self) -> bool {
+        false
+    }
+}
+
+pub type RefreshLease = Box<dyn HeldRefreshLock>;
 
 /// A future of [`RefreshLock::acquire`].
 pub type Acquiring<'a> = Pin<Box<dyn Future<Output = io::Result<RefreshLease>> + Send + 'a>>;
@@ -78,8 +99,8 @@ pub type Acquiring<'a> = Pin<Box<dyn Future<Output = io::Result<RefreshLease>> +
 ///
 /// Holders keep it across the refresh request, so an implementation must not
 /// leave a process that died, or one suspended for good, holding it forever.
-/// A holder that resumes after losing it is covered by
-/// [`crate::StoredSession::replaced_tokens`].
+/// A holder that resumes after losing it is covered by the flight of the
+/// refresh, see the top of this module.
 pub trait RefreshLock: Send + Sync + fmt::Debug {
     fn acquire(&self) -> Acquiring<'_>;
 }
@@ -110,7 +131,6 @@ type Recovering = watch::Receiver<Option<Result<Recovery, NetError>>>;
 
 /// The session of a [`Net`].
 pub(crate) struct ActiveSession {
-    homeserver_url: String,
     session: RwLock<StoredAuthSession>,
     store: SessionStore,
     refreshes: bool,
@@ -118,11 +138,18 @@ pub(crate) struct ActiveSession {
     /// What a refresh returned and a failed write kept from the disk. Its
     /// refresh token is the one to go on with, and only storing it makes its
     /// access token usable.
-    unstored: Mutex<Option<SessionTokens>>,
+    unstored: Mutex<Option<Unstored>>,
     revoked: AtomicBool,
     recovering: Mutex<Option<Recovering>>,
     events: broadcast::Sender<SessionEvent>,
     meta: SessionMeta,
+}
+
+/// The flight stays held: for anyone else, its token would look free to spend.
+struct Unstored {
+    tokens: SessionTokens,
+    flight: RefreshFlight,
+    _held: File,
 }
 
 impl fmt::Debug for ActiveSession {
@@ -144,7 +171,6 @@ impl ActiveSession {
         let refreshes =
             role == ProcessRole::MainApp || !only_the_main_app_refreshes(&stored.session);
         Self {
-            homeserver_url: stored.homeserver_url,
             meta: stored.session.meta().clone(),
             session: RwLock::new(stored.session),
             store,
@@ -187,7 +213,7 @@ impl ActiveSession {
         locked(&self.recovering)
     }
 
-    fn unstored(&self) -> MutexGuard<'_, Option<SessionTokens>> {
+    fn unstored(&self) -> MutexGuard<'_, Option<Unstored>> {
         locked(&self.unstored)
     }
 
@@ -248,25 +274,39 @@ impl ActiveSession {
         rejected: &str,
         spending: Spending,
     ) -> Result<Recovery, NetError> {
-        if self.unstored().is_none() && self.tokens().access_token != rejected {
-            return Ok(Recovery::Adopted);
+        loop {
+            if let Some(recovery) = self.recover_under_lock(net, rejected, spending).await? {
+                return Ok(recovery);
+            }
         }
-        let _lease = match self.refreshes {
+    }
+
+    /// `None` when the lock went to someone else before a token was spent.
+    async fn recover_under_lock(
+        &self,
+        net: &Net,
+        rejected: &str,
+        spending: Spending,
+    ) -> Result<Option<Recovery>, NetError> {
+        if self.unstored().is_none() && self.tokens().access_token != rejected {
+            return Ok(Some(Recovery::Adopted));
+        }
+        let lease = match self.refreshes {
             true => Some(self.lock.acquire().await?),
             false => None,
         };
-        let unstored = self.unstored().clone();
-        if let Some(tokens) = unstored {
-            return self.store_again(tokens).await;
+        let unstored = self.unstored().take();
+        if let Some(unstored) = unstored {
+            return self.commit(unstored).await.map(Some);
         }
         if self.adopt_stored_tokens().await? {
-            return Ok(Recovery::Adopted);
+            return Ok(Some(Recovery::Adopted));
         }
         if !self.refreshes {
-            return Ok(Recovery::LeftToMainApp);
+            return Ok(Some(Recovery::LeftToMainApp));
         }
         if spending == Spending::OnlyStoredTokens {
-            return Ok(Recovery::NothingNewer);
+            return Ok(Some(Recovery::NothingNewer));
         }
 
         let session = self.current();
@@ -274,14 +314,39 @@ impl ActiveSession {
         let Some(refresh_token) = spent.refresh_token.clone() else {
             return self
                 .fall_back_from(spent, RefreshError::NoRefreshToken)
-                .await;
+                .await
+                .map(Some);
         };
+
+        let store = self.store.clone();
+        let held = blocking(move || store.hold_flight()).await?;
+        if lease.as_ref().is_some_and(|lease| lease.is_lost()) {
+            return Ok(None);
+        }
+        let store = self.store.clone();
+        let (meta, expected) = (self.meta.clone(), spent.clone());
+        let started = blocking(move || store.begin_refresh(&meta, &expected)).await?;
+        let flight = match started {
+            FlightStart::Started(flight) => flight,
+            FlightStart::TokensMoved => {
+                self.adopt_stored_tokens().await?;
+                return Ok(Some(Recovery::Adopted));
+            }
+            FlightStart::SignedOut => return Err(NetError::NotSignedIn),
+        };
+        crash_point!("net.refresh.flight.after");
         match exchange(net, &session, refresh_token).await {
             Ok(tokens) => {
-                self.commit(tokens).await?;
-                Ok(Recovery::Refreshed)
+                let unstored = Unstored {
+                    tokens,
+                    flight,
+                    _held: held,
+                };
+                self.commit(unstored).await.map(Some)
             }
-            Err(rejected @ RefreshError::Rejected(_)) => self.fall_back_from(spent, rejected).await,
+            Err(rejected @ RefreshError::Rejected(_)) => {
+                self.fall_back_from(spent, rejected).await.map(Some)
+            }
             Err(failed) => Err(failed.into()),
         }
     }
@@ -307,35 +372,31 @@ impl ActiveSession {
     /// after that loses nothing, and one killed before never told the server
     /// anything it can't repeat. A failed write leaves them waiting, as a
     /// second refresh with the spent token could end the session.
-    async fn commit(&self, tokens: SessionTokens) -> Result<(), NetError> {
+    async fn commit(&self, unstored: Unstored) -> Result<Recovery, NetError> {
         crash_point!("net.refresh.commit.before");
-        let mut session = self.current();
-        session.set_tokens(tokens.clone());
         let store = self.store.clone();
-        let homeserver_url = self.homeserver_url.clone();
-        let saved = blocking(move || store.save(&homeserver_url, session)).await;
-        if let Err(error) = saved {
-            *self.unstored() = Some(tokens);
-            return Err(error.into());
+        let (flight, tokens) = (unstored.flight.clone(), unstored.tokens.clone());
+        let stored = blocking(move || store.finish_refresh(&flight, tokens)).await;
+        match stored {
+            Ok(FlightEnd::Stored) => {
+                crash_point!("net.refresh.commit.after");
+                self.set_tokens(unstored.tokens);
+                let _ = self.events.send(SessionEvent::TokensChanged);
+                Ok(Recovery::Refreshed)
+            }
+            Ok(FlightEnd::Superseded) => self.after_superseded_flight().await,
+            Err(error) => {
+                *self.unstored() = Some(unstored);
+                Err(error.into())
+            }
         }
-        crash_point!("net.refresh.commit.after");
-        *self.unstored() = None;
-        self.set_tokens(tokens);
-        let _ = self.events.send(SessionEvent::TokensChanged);
-        Ok(())
     }
 
-    /// The session may have been signed out here since the write failed, and
-    /// storing tokens must not bring it back.
-    async fn store_again(&self, tokens: SessionTokens) -> Result<Recovery, NetError> {
-        let store = self.store.clone();
-        let stored = blocking(move || store.load()).await?;
-        if stored.is_none_or(|stored| *stored.session.meta() != self.meta) {
-            *self.unstored() = None;
-            return Err(NetError::NotSignedIn);
-        }
-        self.commit(tokens).await?;
-        Ok(Recovery::Refreshed)
+    /// The tokens of a session that was signed out or replaced since the
+    /// flight began are nothing to go on with, and must not bring it back.
+    async fn after_superseded_flight(&self) -> Result<Recovery, NetError> {
+        self.adopt_stored_tokens().await?;
+        Ok(Recovery::Adopted)
     }
 
     /// The server turned `spent` down for good, for the reason `rejection`

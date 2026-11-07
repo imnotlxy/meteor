@@ -68,6 +68,7 @@ fn stored(current: SessionTokens, replaced_tokens: Option<SessionTokens>) -> Sto
         homeserver_url: "http://127.0.0.1:1".to_owned(),
         session: session_of("@me:localhost", current),
         replaced_tokens,
+        refresh_in_flight: None,
     }
 }
 

@@ -270,7 +270,18 @@ impl SendQueue {
         room_id: &RoomId,
         new: NewRow,
     ) -> Result<OwnedTransactionId, StoreError> {
-        let txn_id = TransactionId::new();
+        self.enqueue_as(room_id, new, TransactionId::new()).await
+    }
+
+    /// With a `txn_id` that stands for the message wherever it came from. Done
+    /// twice it stays one row, and once the row is gone the homeserver knows
+    /// the id and answers with the event it made of it.
+    pub(super) async fn enqueue_as(
+        &self,
+        room_id: &RoomId,
+        new: NewRow,
+        txn_id: OwnedTransactionId,
+    ) -> Result<OwnedTransactionId, StoreError> {
         let parent = match &new.request.target {
             Some(Target::Pending(parent)) => Some(parent.clone()),
             _ => None,
@@ -282,6 +293,9 @@ impl SendQueue {
         let row = self
             .store
             .write_durable(move |tx| {
+                if tx.queued_send(&write_txn)?.is_some() {
+                    return tx.queued_send(&write_txn);
+                }
                 tx.enqueue_send(&write_txn, &write_room, kind, &payload, queued_at)?;
                 if let Some(parent) = parent {
                     let kind = SendDependencyKind::Event;
@@ -863,6 +877,12 @@ impl SendQueue {
 
     /// Waits for the row to get somewhere, and tells where. `updates` has to
     /// date from before the row went in.
+    pub(super) async fn is_queued(&self, txn_id: &TransactionId) -> Result<bool, StoreError> {
+        let txn_id = txn_id.to_owned();
+        let row = self.store.read(move |tx| tx.queued_send(&txn_id)).await?;
+        Ok(row.is_some())
+    }
+
     pub(super) async fn outcome(
         &self,
         updates: &mut broadcast::Receiver<SendUpdate>,

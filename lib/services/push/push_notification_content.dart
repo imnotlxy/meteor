@@ -22,6 +22,7 @@ class PushNotificationContent {
     this.preview,
     this.isMention = false,
     this.isNoisy = true,
+    this.awaitingKey = false,
     this.error,
   });
 
@@ -39,6 +40,10 @@ class PushNotificationContent {
   final MessagePreview? preview;
   final bool isMention;
   final bool isNoisy;
+
+  /// The event shows as encrypted for lack of its key, which waiting for may
+  /// still change.
+  final bool awaitingKey;
   final String? error;
 
   factory PushNotificationContent.fromJson(JsonMap json) {
@@ -58,6 +63,7 @@ class PushNotificationContent {
       senderName: json.stringOrNull('senderName'),
       preview: preview == null ? null : MessagePreview.fromJson(preview),
       isMention: json.boolean('isMention'),
+      awaitingKey: json.boolean('awaitingKey'),
       isNoisy: json.boolean('isNoisy'),
       error: json.stringOrNull('error'),
     );

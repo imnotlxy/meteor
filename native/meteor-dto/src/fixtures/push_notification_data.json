@@ -27,6 +27,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -51,6 +52,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -70,6 +72,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -87,6 +90,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -104,6 +108,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -122,6 +127,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -146,6 +152,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -164,6 +171,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -181,6 +189,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -198,6 +207,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": true,
     "error": null
   },
   {
@@ -215,6 +225,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -232,6 +243,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -249,6 +261,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -266,6 +279,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -283,6 +297,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -309,6 +324,7 @@
     },
     "isMention": true,
     "isNoisy": true,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -324,6 +340,7 @@
     "preview": null,
     "isMention": false,
     "isNoisy": false,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -339,6 +356,7 @@
     "preview": null,
     "isMention": false,
     "isNoisy": false,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -354,6 +372,7 @@
     "preview": null,
     "isMention": false,
     "isNoisy": false,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -369,6 +388,7 @@
     "preview": null,
     "isMention": false,
     "isNoisy": false,
+    "awaitingKey": false,
     "error": null
   },
   {
@@ -384,6 +404,7 @@
     "preview": null,
     "isMention": false,
     "isNoisy": false,
+    "awaitingKey": false,
     "error": "timed out"
   }
 ]

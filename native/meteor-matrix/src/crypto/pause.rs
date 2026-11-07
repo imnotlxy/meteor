@@ -5,7 +5,7 @@
 pub(crate) async fn at(_point: &'static str) {}
 
 #[cfg(test)]
-pub(crate) use armed::{arm, at};
+pub(crate) use armed::{Pause, arm, at};
 
 #[cfg(test)]
 mod armed {
