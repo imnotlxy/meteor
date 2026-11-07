@@ -200,6 +200,7 @@ async fn fetch_page(
     sync_states: &mut watch::Receiver<SyncState>,
 ) -> Result<PageResult, IndexingError> {
     index.catch_up(room_id).await?;
+    let asked_at = index.store_version(room_id).await;
     let Some(from) = index.next_history_page(room_id).await else {
         return Ok(PageResult::Committed);
     };
@@ -208,6 +209,8 @@ async fn fetch_page(
         _ = sync_states.changed() => return Ok(PageResult::SyncChanged),
         page = index.source.history_page(room_id, from.as_deref(), PAGE_EVENTS) => page,
     };
-    index.take_history_page(room_id, from, page?).await?;
+    index
+        .take_history_page(room_id, from, page?, asked_at)
+        .await?;
     Ok(PageResult::Committed)
 }

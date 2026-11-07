@@ -174,6 +174,7 @@ fn survives_being_closed_and_opened_again_with_its_progress() {
                         chunk: 6,
                         event_id: "$middle".to_owned(),
                     },
+                    crossed_bridged_gap: false,
                 }),
                 oldest_indexed: Some(12),
                 history_complete: true,
@@ -547,6 +548,7 @@ async fn interrupted_read_of_five_chunks(index: &AccountSearchIndex) {
                     chunk: 2,
                     event_id: "$2".to_owned(),
                 },
+                crossed_bridged_gap: false,
             }),
             ..RoomProgress::default()
         },

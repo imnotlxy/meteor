@@ -45,7 +45,7 @@ use meteor_dto::{SearchIndexCoverageData, SyncState};
 use meteor_net::NetError;
 use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::Path,
     sync::Arc,
 };
@@ -98,8 +98,61 @@ pub(super) struct AccountSearchIndex {
 
 pub(super) struct IndexingState {
     pub(super) progress: IndexProgress,
-    /// The rooms whose store was read this session.
-    read_store: HashSet<OwnedRoomId>,
+    store_reads: StoreReads,
+}
+
+impl IndexingState {
+    /// The gaps of the room changed, in what a read found as much as in what
+    /// an interrupted one went past.
+    fn room_changed(&mut self, room_id: &RoomId) {
+        self.store_reads.room_changed(room_id);
+        if let Some(progress) = self.progress.rooms.get_mut(room_id.as_str()) {
+            progress.interrupted_read = None;
+        }
+    }
+}
+
+/// Which rooms' stores were read this session, and what has made a read out
+/// of date since. Reads of a room overlap, and a read or a page begun before
+/// the room got a gap knows nothing of it, so what it says of the room as a
+/// whole only counts if it is still of the [`StoreVersion`] it began at.
+/// Whoever changes that goes on to read again.
+#[derive(Default)]
+struct StoreReads {
+    read: HashSet<OwnedRoomId>,
+    forgotten: u64,
+    changes: HashMap<OwnedRoomId, u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct StoreVersion {
+    forgotten: u64,
+    changes: u64,
+}
+
+impl StoreReads {
+    fn version(&self, room_id: &RoomId) -> StoreVersion {
+        StoreVersion {
+            forgotten: self.forgotten,
+            changes: self.changes.get(room_id).copied().unwrap_or_default(),
+        }
+    }
+
+    /// Whether a read begun at `version` has anything left to say: the room
+    /// has not changed since, and no read of that version has finished.
+    fn is_wanted(&self, room_id: &RoomId, version: StoreVersion) -> bool {
+        self.version(room_id) == version && !self.read.contains(room_id)
+    }
+
+    fn room_changed(&mut self, room_id: &RoomId) {
+        self.read.remove(room_id);
+        *self.changes.entry(room_id.to_owned()).or_default() += 1;
+    }
+
+    fn forget(&mut self) {
+        self.read.clear();
+        self.forgotten += 1;
+    }
 }
 
 impl AccountSearchIndex {
@@ -131,7 +184,7 @@ impl AccountSearchIndex {
             inbox,
             state: Mutex::new(IndexingState {
                 progress,
-                read_store: HashSet::new(),
+                store_reads: StoreReads::default(),
             }),
             commit_turn: Arc::default(),
             backfill_wake: Notify::new(),
@@ -162,7 +215,7 @@ impl AccountSearchIndex {
         let before = state.progress.rooms.get(room_id.as_str()).cloned();
         self.index_events(&mut state, room_id, &events).await?;
         if notes.gap_added {
-            state.read_store.remove(room_id);
+            state.room_changed(room_id);
         }
         if state.progress.rooms.get(room_id.as_str()) != before.as_ref() {
             self.save_progress(&state).await?;
@@ -211,11 +264,12 @@ impl AccountSearchIndex {
     }
 
     async fn read_store(&self, room_id: &RoomId) -> Result<(), IndexingError> {
-        let (stop_at, interrupted) = {
+        let (version, stop_at, interrupted) = {
             let mut state = self.state.lock().await;
-            if state.read_store.contains(room_id) {
+            if state.store_reads.read.contains(room_id) {
                 return Ok(());
             }
+            let version = state.store_reads.version(room_id);
             self.index_undecrypted(&mut state, room_id).await?;
             let progress = state.progress.rooms.get(room_id.as_str());
             // Reading only what is new would not show the gaps of a room this
@@ -224,6 +278,7 @@ impl AccountSearchIndex {
                 progress.history_complete || !progress.history_walks.is_empty()
             });
             (
+                version,
                 progress
                     .filter(|_| knows_its_gaps)
                     .and_then(|progress| progress.newest_read.clone()),
@@ -267,6 +322,7 @@ impl AccountSearchIndex {
             let mut resumed_at = None;
             if joins_interrupted_read && let Some(read) = &interrupted {
                 resumed_at = self.chunk_at(room_id, &read.reached).await?;
+                is_bridging |= resumed_at.is_some() && read.crossed_bridged_gap;
             }
             finished = resumed_at
                 .and(interrupted.as_ref().map(|read| read.reached.clone()))
@@ -274,19 +330,29 @@ impl AccountSearchIndex {
             let before = resumed_at.unwrap_or(identifier);
             if let (Some(newest), Some(reached)) = (newest.clone(), finished) {
                 let mut state = self.state.lock().await;
+                if !state.store_reads.is_wanted(room_id, version) {
+                    return Ok(());
+                }
                 state
                     .progress
                     .rooms
                     .entry(room_id.to_string())
                     .or_default()
-                    .interrupted_read = Some(InterruptedRead { newest, reached });
+                    .interrupted_read = Some(InterruptedRead {
+                    newest,
+                    reached,
+                    crossed_bridged_gap: is_bridging,
+                });
                 self.save_progress(&state).await?;
             }
             chunk = self.source.chunk_before(room_id, before).await?;
         }
 
         let mut state = self.state.lock().await;
-        state.read_store.insert(room_id.to_owned());
+        if !state.store_reads.is_wanted(room_id, version) {
+            return Ok(());
+        }
+        state.store_reads.read.insert(room_id.to_owned());
         let progress = state.progress.rooms.entry(room_id.to_string()).or_default();
         // Events with no gap below them start the room.
         let reached_the_start = read_it_all && newest.is_some();
@@ -490,7 +556,13 @@ impl AccountSearchIndex {
     }
 
     pub(super) async fn forget_store_reads(&self) {
-        self.state.lock().await.read_store.clear();
+        self.state.lock().await.store_reads.forget();
+    }
+
+    /// What the store has to still be at for a page asked for now to tell
+    /// anything of the room as a whole, see [`StoreReads`].
+    pub(super) async fn store_version(&self, room_id: &RoomId) -> StoreVersion {
+        self.state.lock().await.store_reads.version(room_id)
     }
 
     /// The token of the next page of the room: `Some(None)` for its latest
@@ -503,20 +575,21 @@ impl AccountSearchIndex {
         }
         Some(
             progress
-                .and_then(|progress| progress.history_walks.first())
-                .map(|walk| walk.from.clone())
-                // What stands for all of a history not begun yet.
-                .filter(|from| !from.is_empty()),
+                .and_then(|progress| progress.next_page_from())
+                .map(str::to_owned),
         )
     }
 
     /// Indexes a page fetched `from` a token, the source having stored it on
-    /// the way, and moves the room's walk along.
+    /// the way, and moves the room's walk along if it still is where the page
+    /// starts. Only a store unchanged since `asked_at` lets the end of the
+    /// walk finish the room: a gap that came up meanwhile is no walk of it.
     pub(super) async fn take_history_page(
         &self,
         room_id: &RoomId,
         from: Option<String>,
         page: SourcePage,
+        asked_at: StoreVersion,
     ) -> Result<(), IndexingError> {
         let ids = page
             .events
@@ -528,15 +601,23 @@ impl AccountSearchIndex {
 
         let mut state = self.state.lock().await;
         self.index_events(&mut state, room_id, &new).await?;
+        let store_changed = state.store_reads.version(room_id) != asked_at;
         let progress = state.progress.rooms.entry(room_id.to_string()).or_default();
+        if progress.next_page_from() != from.as_deref() {
+            return self.save_progress(&state).await;
+        }
         match page.end {
+            None if store_changed => {
+                progress.finish_walk();
+                state.room_changed(room_id);
+            }
             None => progress.reached_the_start(),
             Some(_) if joins_the_store => {
                 progress.finish_walk();
                 // Paginating a timeline moves gaps, so there may be one below
                 // these events that no read has seen.
                 progress.newest_read = None;
-                state.read_store.remove(room_id);
+                state.room_changed(room_id);
             }
             Some(next) => progress.continue_walk(next),
         }

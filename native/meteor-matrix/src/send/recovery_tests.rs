@@ -160,13 +160,18 @@ impl Chat {
 async fn a_lost_connection_is_recovered_from_with_sync_stopped() {
     let chat = Chat::in_room("send-recovers-stopped", false).await;
     chat.session.sync.stop_syncing().await;
-    chat.fail_next("/send/m.room.message", Route::hang_up());
-    chat.fail_next("/versions", Route::hang_up());
+    // All of it, as an answer to what the device still has to set up would
+    // end the wait before it comes to looking at the server.
+    chat.outage("/", Route::hang_up());
+    let probes = chat.requests_of("/versions");
+    let connection_returns = async {
+        until(|| chat.requests_of("/versions") > probes).await;
+        chat.outage_ends();
+    };
 
-    chat.delivered("no sync needed").await;
+    tokio::join!(chat.delivered("no sync needed"), connection_returns);
 
     assert_eq!(chat.events().len(), 1);
-    assert!(chat.app.server.state().failures.is_empty());
 }
 
 #[tokio::test]

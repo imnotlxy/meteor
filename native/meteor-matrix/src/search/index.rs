@@ -67,6 +67,15 @@ pub(super) struct RoomProgress {
 }
 
 impl RoomProgress {
+    /// Where the next page starts: `None` for a history not begun yet, which
+    /// an empty token stands for as well.
+    pub(super) fn next_page_from(&self) -> Option<&str> {
+        self.history_walks
+            .first()
+            .map(|walk| walk.from.as_str())
+            .filter(|from| !from.is_empty())
+    }
+
     pub(super) fn add_gap(&mut self, gap: String) {
         let known = self.walked_gaps.contains(&gap)
             || self.history_walks.iter().any(|walk| walk.gap == gap);
@@ -85,11 +94,11 @@ impl RoomProgress {
         }
     }
 
+    /// A gap noted since this walk began can be above it, so the others get
+    /// their walk too.
     pub(super) fn reached_the_start(&mut self) {
-        let walks = std::mem::take(&mut self.history_walks);
-        self.walked_gaps
-            .extend(walks.into_iter().map(|walk| walk.gap));
-        self.history_complete = true;
+        self.finish_walk();
+        self.history_complete = self.history_walks.is_empty();
     }
 
     /// Without a walk, the page was the first of a room with no gaps yet.
@@ -116,6 +125,9 @@ pub(super) struct HistoryWalk {
 pub(super) struct InterruptedRead {
     pub(super) newest: ReadPosition,
     pub(super) reached: ReadPosition,
+    /// The next read does not get to see the gap this stands for.
+    #[serde(default)]
+    pub(super) crossed_bridged_gap: bool,
 }
 
 /// An event and the chunk it was in. Chunk numbers start over when the cache

@@ -22,7 +22,7 @@ use std::{
     path::Path,
     sync::Arc,
 };
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, oneshot, watch};
 
 const ROOM_ID: &str = "!room:localhost";
 
@@ -114,6 +114,28 @@ struct FakeSource {
     /// What a test of several sources wants to see the order of.
     journal: Mutex<Option<Journal>>,
     hung_up: Notify,
+    next_read_held: Mutex<Option<ReadHold>>,
+    /// Stops a read as it goes on below this chunk.
+    read_held_below: Mutex<Option<(u64, ReadHold)>>,
+}
+
+/// How a held read tells that it is under way, and learns to go on.
+type ReadHold = (oneshot::Sender<()>, oneshot::Receiver<()>);
+
+/// A read of the store stopped at what it saw of the newest chunk.
+struct HeldRead {
+    arrived: oneshot::Receiver<()>,
+    release: oneshot::Sender<()>,
+}
+
+impl HeldRead {
+    async fn until_arrived(&mut self) {
+        let _ = (&mut self.arrived).await;
+    }
+
+    fn release(self) {
+        let _ = self.release.send(());
+    }
 }
 
 type Journal = Arc<Mutex<Vec<String>>>;
@@ -201,13 +223,38 @@ impl FakeSource {
     /// What sync leaves in a room with imported history when it goes on past
     /// what it knew.
     fn deliver_past_a_bridged_gap(&self, events: Vec<FakeEvent>) {
+        self.deliver_past(ChunkContent::BridgedGap, events);
+    }
+
+    fn close_the_bridged_gap(&self) {
+        if let Some(fake) = self.rooms.lock().get_mut(room()) {
+            fake.chunks
+                .retain(|chunk| chunk.content != ChunkContent::BridgedGap);
+        }
+    }
+
+    fn deliver_past(&self, gap: ChunkContent, events: Vec<FakeEvent>) {
         if let Some(fake) = self.rooms.lock().get_mut(room()) {
             fake.chunks.push(SourceChunk {
                 id: fake.chunks.len() as u64,
-                content: ChunkContent::BridgedGap,
+                content: gap,
             });
             fake.push_chunk(events);
         }
+    }
+
+    fn hold_next_read(&self) -> HeldRead {
+        let (arrival, arrived) = oneshot::channel();
+        let (release, released) = oneshot::channel();
+        *self.next_read_held.lock() = Some((arrival, released));
+        HeldRead { arrived, release }
+    }
+
+    fn hold_read_below(&self, chunk: u64) -> HeldRead {
+        let (arrival, arrived) = oneshot::channel();
+        let (release, released) = oneshot::channel();
+        *self.read_held_below.lock() = Some((chunk, (arrival, released)));
+        HeldRead { arrived, release }
     }
 
     /// Delivers events as sync does, without telling anyone.
@@ -318,10 +365,17 @@ impl IndexSource for FakeSource {
     }
 
     async fn newest_chunk(&self, room_id: &RoomId) -> Result<Option<SourceChunk>, SourceError> {
-        let rooms = self.rooms.lock();
-        Ok(rooms
+        let newest = self
+            .rooms
+            .lock()
             .get(room_id)
-            .and_then(|fake| fake.chunks.last().cloned()))
+            .and_then(|fake| fake.chunks.last().cloned());
+        let hold = self.next_read_held.lock().take();
+        if let Some((arrival, released)) = hold {
+            let _ = arrival.send(());
+            let _ = released.await;
+        }
+        Ok(newest)
     }
 
     async fn chunk_before(
@@ -329,6 +383,14 @@ impl IndexSource for FakeSource {
         room_id: &RoomId,
         chunk: u64,
     ) -> Result<Option<SourceChunk>, SourceError> {
+        let hold = {
+            let mut held = self.read_held_below.lock();
+            held.take_if(|(below, _)| *below == chunk)
+        };
+        if let Some((_, (arrival, released))) = hold {
+            let _ = arrival.send(());
+            let _ = released.await;
+        }
         let rooms = self.rooms.lock();
         let chunks = rooms.get(room_id).map(|fake| fake.chunks.as_slice());
         let chunks = chunks.unwrap_or_default();

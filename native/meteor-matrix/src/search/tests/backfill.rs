@@ -1,15 +1,15 @@
 //! The backfill against a source whose server serves a room's history in pages.
 
-use super::super::ChunkContent;
 use super::super::backfill::run_backfill;
 use super::super::index::IndexProgress;
 use super::super::indexer::AccountSearchIndex;
-use super::super::{BackfillTurns, ForegroundWork};
+use super::super::source::{ChunkContent, SourcePage};
+use super::super::{BackfillTurns, ForegroundWork, IndexInbox};
 use super::{
-    FakeSource, ROOM_ID, account_search_index, hits, indexed, message, other_room, room,
+    FakeSource, HeldRead, ROOM_ID, account_search_index, hits, indexed, message, other_room, room,
     undecrypted,
 };
-use crate::testing::scratch_dir;
+use crate::testing::{ScratchDir, scratch_dir};
 use meteor_dto::{AccountId, SearchIndexCoverageData, SyncState};
 use meteor_net::{NetError, Throttled};
 use parking_lot::Mutex;
@@ -707,6 +707,238 @@ async fn history_called_complete_is_not_while_a_gap_is_being_bridged() {
     indexed(&index).await;
 
     assert!(!index.coverage(room()).await.history_complete);
+}
+
+/// A room read to its start, and a read of it stopped as `hold` tells, short
+/// of the gap that comes next.
+async fn read_begun_before_a_gap(
+    hold: impl FnOnce(&FakeSource) -> HeldRead,
+) -> (
+    Arc<FakeSource>,
+    Arc<AccountSearchIndex>,
+    Arc<IndexInbox>,
+    JoinHandle<()>,
+    HeldRead,
+    ScratchDir,
+) {
+    let source = FakeSource::of_three_pages();
+    source.set_oldest_chunk(ChunkContent::Events(Vec::new()));
+    let dir = scratch_dir("backfill");
+    let (index, inbox) = account_search_index(&dir, &source);
+    let mut held = hold(&source);
+    let reading = index.clone();
+    let read = tokio::spawn(async move { indexed(&reading).await });
+    held.until_arrived().await;
+    source.deliver_past_a_bridged_gap(vec![message("$new", "new", 50)]);
+    (source, index, inbox, read, held, dir)
+}
+
+#[tokio::test]
+async fn a_read_from_before_a_gap_does_not_undo_what_a_later_read_found() {
+    let (_source, index, inbox, read, held, _dir) =
+        read_begun_before_a_gap(FakeSource::hold_next_read).await;
+
+    inbox.note_gap(room());
+    indexed(&index).await;
+    held.release();
+    assert!(read.await.is_ok());
+
+    assert!(!index.coverage(room()).await.history_complete);
+    let state = index.state.lock().await;
+    let progress = state.progress.rooms.get(ROOM_ID);
+    assert_eq!(
+        progress.and_then(|room| room.interrupted_read.clone()),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_read_that_was_forgotten_on_its_way_does_not_count_as_done() {
+    let (_source, index, _inbox, read, held, _dir) =
+        read_begun_before_a_gap(|source| source.hold_read_below(1)).await;
+
+    index.forget_store_reads().await;
+    held.release();
+    assert!(read.await.is_ok());
+    indexed(&index).await;
+
+    assert!(!index.coverage(room()).await.history_complete);
+}
+
+#[tokio::test]
+async fn a_page_asked_for_before_a_gap_leaves_the_gap_to_be_fetched() {
+    let source = FakeSource::with_chunks(Vec::new());
+    source.hold("");
+    let dir = scratch_dir("backfill");
+    let (index, inbox) = account_search_index(&dir, &source);
+    let mut running = Running::start(&index, SyncState::Idle);
+    source.until_fetched("").await;
+
+    let gap = ChunkContent::Gap("below-new".to_owned());
+    source.deliver_past(gap, vec![message("$new", "new", 50)]);
+    inbox.note_gap(room());
+    indexed(&index).await;
+    source.release("");
+    source.until_fetched("below-new").await;
+    running.until_complete().await;
+    running.stop().await;
+
+    assert_eq!(source.fetched(), ["", "below-new"]);
+}
+
+#[tokio::test]
+async fn a_gap_that_came_up_during_a_walk_outlives_the_walk_reaching_the_start() {
+    let source = FakeSource::of_three_pages();
+    source.hold("p2");
+    let dir = scratch_dir("backfill");
+    let (index, inbox) = account_search_index(&dir, &source);
+    let mut running = Running::start(&index, SyncState::Idle);
+    source.until_fetched("p2").await;
+
+    let gap = ChunkContent::Gap("below-new".to_owned());
+    source.deliver_past(gap, vec![message("$new", "new", 50)]);
+    inbox.note_gap(room());
+    indexed(&index).await;
+    source.release("p2");
+    running.until_complete().await;
+    running.stop().await;
+
+    assert!(source.fetched().contains(&"below-new".to_owned()));
+}
+
+#[tokio::test]
+async fn a_walk_ending_on_a_changed_store_leaves_no_read_of_before_to_have_the_last_word() {
+    let source = FakeSource::of_three_pages();
+    let dir = scratch_dir("backfill");
+    let (index, _inbox) = account_search_index(&dir, &source);
+    indexed(&index).await;
+    let asked_at = index.store_version(room()).await;
+
+    let mut held = source.hold_next_read();
+    index.forget_store_reads().await;
+    let reading = index.clone();
+    let read = tokio::spawn(async move { indexed(&reading).await });
+    held.until_arrived().await;
+    let end = SourcePage::default();
+    let taken = index
+        .take_history_page(room(), Some("p0".to_owned()), end, asked_at)
+        .await;
+    assert!(taken.is_ok());
+    held.release();
+    assert!(read.await.is_ok());
+    indexed(&index).await;
+
+    assert!(index.coverage(room()).await.history_complete);
+}
+
+#[tokio::test]
+async fn gaps_coming_up_above_a_walk_do_not_keep_it_from_moving_on() {
+    let source = FakeSource::of_three_pages();
+    let pages = ["p0", "p1", "p2"];
+    for page in pages {
+        source.hold(page);
+    }
+    let dir = scratch_dir("backfill");
+    let (index, inbox) = account_search_index(&dir, &source);
+    let mut running = Running::start(&index, SyncState::Idle);
+
+    for page in pages {
+        source.until_fetched(page).await;
+        let gap = ChunkContent::Gap(format!("above-{page}"));
+        source.deliver_past(gap, vec![message(&format!("$above-{page}"), "new", 50)]);
+        inbox.note_gap(room());
+        indexed(&index).await;
+        source.release(page);
+    }
+    running.until_complete().await;
+    running.stop().await;
+
+    assert_eq!(
+        source.fetched(),
+        ["p0", "p1", "p2", "above-p0", "above-p1", "above-p2"]
+    );
+}
+
+#[tokio::test]
+async fn a_walk_ending_past_a_bridged_gap_that_came_up_leaves_the_room_incomplete() {
+    let source = FakeSource::of_three_pages();
+    source.hold("p2");
+    let dir = scratch_dir("backfill");
+    let (index, inbox) = account_search_index(&dir, &source);
+    let mut running = Running::start(&index, SyncState::Idle);
+    source.until_fetched("p2").await;
+
+    source.deliver_past_a_bridged_gap(vec![message("$new", "new", 50)]);
+    inbox.note_gap(room());
+    indexed(&index).await;
+    source.release("p2");
+    running.until_stopped().await;
+    running.stop().await;
+
+    assert!(!index.coverage(room()).await.history_complete);
+}
+
+/// From new to old: `$new`, a bridged gap, `$read` and `$oldest`, and a read
+/// stopped with all but `$oldest` behind it.
+async fn read_stopped_past_a_bridged_gap() -> (
+    Arc<FakeSource>,
+    Arc<AccountSearchIndex>,
+    Arc<IndexInbox>,
+    JoinHandle<()>,
+    HeldRead,
+    ScratchDir,
+) {
+    let oldest = vec![message("$oldest", "oldest", 10)];
+    let read = vec![message("$read", "read", 20)];
+    let source = FakeSource::with_chunks(vec![oldest, read]);
+    source.deliver_past_a_bridged_gap(vec![message("$new", "new", 50)]);
+    let dir = scratch_dir("backfill");
+    let (index, inbox) = account_search_index(&dir, &source);
+    let mut held = source.hold_read_below(1);
+    let reading = index.clone();
+    let read = tokio::spawn(async move { indexed(&reading).await });
+    held.until_arrived().await;
+    (source, index, inbox, read, held, dir)
+}
+
+#[tokio::test]
+async fn a_read_resuming_past_a_bridged_gap_knows_of_the_gap() {
+    let (_source, index, _inbox, read, held, _dir) = read_stopped_past_a_bridged_gap().await;
+
+    index.forget_store_reads().await;
+    indexed(&index).await;
+    assert!(!index.coverage(room()).await.history_complete);
+
+    held.release();
+    assert!(read.await.is_ok());
+    assert!(!index.coverage(room()).await.history_complete);
+}
+
+#[tokio::test]
+async fn the_next_session_resuming_past_a_bridged_gap_knows_of_the_gap() {
+    let (source, index, _inbox, read, _held, dir) = read_stopped_past_a_bridged_gap().await;
+    read.abort();
+    let _ = read.await;
+    index.index.close();
+    drop(index);
+
+    let (index, _inbox) = account_search_index(&dir, &source);
+    indexed(&index).await;
+
+    assert!(!index.coverage(room()).await.history_complete);
+}
+
+#[tokio::test]
+async fn a_read_stopped_past_a_bridged_gap_that_closed_is_not_gone_on_with() {
+    let (source, index, inbox, read, _held, _dir) = read_stopped_past_a_bridged_gap().await;
+    read.abort();
+    let _ = read.await;
+
+    source.close_the_bridged_gap();
+    inbox.note_gap(room());
+    indexed(&index).await;
+
+    assert!(index.coverage(room()).await.history_complete);
 }
 
 /// A backfill per account, each with a page or more of its own, sharing their
