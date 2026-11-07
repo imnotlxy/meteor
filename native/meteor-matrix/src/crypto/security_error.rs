@@ -38,6 +38,8 @@ pub enum SecurityError {
     MissingBackupKey,
     #[error("a backup exists on the server and enabling would not overwrite it")]
     BackupExistsOnServer,
+    #[error("the backup stopped answering halfway")]
+    BackupAnswerStalled,
 }
 
 impl From<NetError> for SecurityError {

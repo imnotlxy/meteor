@@ -290,6 +290,7 @@ impl Security {
             self.keep_uploading(),
             self.keep_asking_for_new_events(),
             self.keep_downloading_room_keys(),
+            self.keep_filling_in_rooms(),
             self.keep_recovery_state_current(),
             self.follow_recovery_state(sync_recoveries),
             self.follow_own_verification(),

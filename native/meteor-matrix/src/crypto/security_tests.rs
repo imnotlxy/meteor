@@ -3,8 +3,10 @@
 //! ones in `native/headless/tests/security.rs`.
 
 use super::{
+    backup_stream::ROOM_KEYS_PER_IMPORT,
     driver::CryptoError,
     key_downloads::{KeyRequest, wanted_key_of},
+    pause,
     room_messages::RoomEvents,
     security::{IdentitiesChanged, Security},
     test_server::{ALICE, BOB, TestDevice, TestServer},
@@ -36,7 +38,7 @@ use ruma::{
     user_id,
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 const BACKUP_VERSION: &str = "/room_keys/version";
 const SECRET_REQUEST: &str = "m.secret.request";
@@ -1309,6 +1311,54 @@ async fn the_earliest_message_of_a_batch_decides_about_its_key() {
     }
 
     assert_eq!(copy.first_known_index().await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_refused_after_another_process_took_over_is_saved_without_asking_again() {
+    let server = TestServer::start().await;
+    let copy = LaterCopy::new(&server).await;
+    let sessions = json!({ "sessions": { copy.session_id.as_str(): copy.backed_up } });
+    answer_room_keys(&server, Route::ok(sessions));
+    let saving = pause::arm("crypto.backup.import");
+    let asked_before = server.requests.count(ROOM_KEYS);
+
+    let (taken_in, ()) = tokio::join!(
+        copy.second.security.download_room_keys(room().as_str()),
+        async {
+            saving.until_arrived().await;
+            copy.second.device.driver.lose_turn();
+            saving.release();
+        }
+    );
+
+    assert!(matches!(taken_in, Ok(Some(1))), "{taken_in:?}");
+    assert_eq!(server.requests.count(ROOM_KEYS) - asked_before, 1);
+    assert_eq!(copy.first_known_index().await, 0);
+}
+
+#[tokio::test]
+async fn the_keys_of_a_big_room_are_told_of_batch_by_batch() {
+    let server = TestServer::start().await;
+    let copy = LaterCopy::new(&server).await;
+    let mut sessions: serde_json::Map<String, Value> = (0..ROOM_KEYS_PER_IMPORT)
+        .map(|session| (format!("unusable{session}"), json!({ "session_data": {} })))
+        .collect();
+    sessions.insert(copy.session_id.clone(), copy.backed_up.clone());
+    answer_room_keys(&server, Route::ok(json!({ "sessions": sessions })));
+    let mut batches = Vec::new();
+
+    let taken_in = copy
+        .second
+        .security
+        .stream_room_keys(room(), |imported| batches.push(imported.usable))
+        .await;
+
+    assert!(matches!(taken_in, Ok(true)), "{taken_in:?}");
+    assert_eq!(batches.len(), 2);
+    assert_eq!(
+        batches.into_iter().flatten().collect::<BTreeSet<_>>(),
+        BTreeSet::from([copy.session_id.clone()])
+    );
 }
 
 #[tokio::test]

@@ -350,8 +350,9 @@ impl Timelines {
             .await
     }
 
-    /// Decrypts what a request brought, before anyone reads it, and asks for
-    /// the keys of what that leaves.
+    /// Decrypts what a request brought and asks for the keys of what that
+    /// leaves. A view can have read the events in the meantime, while nothing
+    /// is going to retry them once their key is here.
     pub(super) async fn decrypt_page(
         &self,
         room_id: &RoomId,
@@ -368,6 +369,7 @@ impl Timelines {
         let decrypted = self.decrypt(room_id, stored.clone()).await;
         self.ask_for_keys_lacking(room_id, stored, &decrypted, request);
         if !decrypted.is_empty() {
+            self.show_rewritten(room_id, decrypted).await;
             self.refresh_rooms(BTreeSet::from([room_id.to_owned()]))
                 .await;
         }
@@ -385,6 +387,9 @@ impl Timelines {
         };
         let decrypted = self.decrypt_unnoted(room_id, stored.clone()).await;
         self.ask_for_keys_lacking(room_id, stored, &decrypted, KeyRequest::Backfill);
+        if !decrypted.is_empty() {
+            self.show_rewritten(room_id, decrypted).await;
+        }
     }
 
     fn ask_for_keys_lacking(

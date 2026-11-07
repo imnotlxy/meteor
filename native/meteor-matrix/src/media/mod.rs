@@ -10,6 +10,7 @@ mod blurhash;
 mod disk_cache;
 mod downloads;
 mod fetch;
+pub(crate) use fetch::{IDLE_TIMEOUT, NO_TIMEOUT};
 mod files;
 #[cfg(test)]
 mod heap_peak;

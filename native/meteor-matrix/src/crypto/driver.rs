@@ -500,6 +500,12 @@ impl CryptoDriver {
         self.inner.fence.is_lost(self.holder().name())
     }
 
+    /// What a renewal finding the lease with someone else does.
+    #[cfg(test)]
+    pub(super) fn lose_turn(&self) {
+        self.inner.fence.lease_refused(self.holder().name());
+    }
+
     /// Hands `changes` to `machine`, which has to be of a guard. A refused
     /// write reaches the caller as a store failure at best: the machine only
     /// logs a device list change it could not write and goes on. So the turn

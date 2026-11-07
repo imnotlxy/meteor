@@ -25,10 +25,10 @@ use std::{
 use tokio::{io::AsyncWriteExt, time::Duration};
 
 /// A download that receives nothing for this long has stalled.
-const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Replaces the client's timeout, which would cut off any large body;
 /// [`IDLE_TIMEOUT`] catches the stalled ones instead.
-pub(super) const NO_TIMEOUT: Duration = Duration::MAX;
+pub(crate) const NO_TIMEOUT: Duration = Duration::MAX;
 pub(super) const COPY_CHUNK_SIZE: usize = 256 * 1024;
 
 pub(super) enum DownloadError {

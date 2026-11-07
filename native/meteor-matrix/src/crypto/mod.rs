@@ -8,6 +8,7 @@
 
 mod account_data;
 mod backup;
+mod backup_stream;
 mod bootstrap;
 mod driver;
 mod fence;
@@ -29,7 +30,7 @@ pub(crate) mod test_server;
 mod tracking;
 mod verification;
 
-pub use backup::BackupPhase;
+pub use backup::{BackedUpKey, BackupPhase, ImportedKeys};
 pub use bootstrap::OwnVerification;
 pub use driver::{CryptoDriver, CryptoError, CryptoGuard, CryptoStoreAccess, Holder};
 #[cfg(test)]

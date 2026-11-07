@@ -17,6 +17,26 @@ fn keys(sessions: &[(&str, u32)]) -> RoomKeys {
         .collect()
 }
 
+fn next_fill(downloads: &KeyDownloads) -> RoomKeys {
+    match downloads.queue().next_fill() {
+        Some((_, asked)) => asked,
+        None => panic!("no room to fill in"),
+    }
+}
+
+fn brought(downloads: &KeyDownloads, sessions: &[&str]) {
+    let sessions = sessions.iter().map(ToString::to_string).collect();
+    downloads.changing(|queue| queue.fill_brought(&sessions));
+}
+
+fn fill_ended(downloads: &KeyDownloads, end: FillEnd) {
+    downloads.changing(|queue| queue.fill_ended(end));
+}
+
+fn no_fill_due(downloads: &KeyDownloads) -> bool {
+    downloads.queue().next_fill().is_none()
+}
+
 fn next_key(downloads: &KeyDownloads) -> QueuedKey {
     match downloads.queue().next_work() {
         Some(Work::Ask(key)) => key,
@@ -236,12 +256,9 @@ fn a_key_found_during_a_chance_needs_no_second_request() {
 #[test]
 fn a_room_is_fetching_until_its_last_request_is_over() {
     let downloads = KeyDownloads::default();
-    add(
-        &downloads,
-        &[("first", 0), ("second", 0)],
-        KeyRequest::RoomOpened,
-    );
+    add(&downloads, &[("first", 0)], KeyRequest::RoomOpened);
     let first = next_key(&downloads);
+    add(&downloads, &[("second", 0)], KeyRequest::RoomOpened);
     answer(&downloads, first, failure());
     assert!(fetching(&downloads));
     assert!(downloads.queue().rooms[room()].is_asking());
@@ -289,12 +306,9 @@ fn a_room_only_looked_at_in_the_background_ends_without_a_word() {
 #[test]
 fn without_a_backup_the_rest_of_the_room_is_not_asked_for() {
     let downloads = KeyDownloads::default();
-    add(
-        &downloads,
-        &[("first", 0), ("second", 0)],
-        KeyRequest::RoomOpened,
-    );
+    add(&downloads, &[("first", 0)], KeyRequest::RoomOpened);
     let first = next_key(&downloads);
+    add(&downloads, &[("second", 0)], KeyRequest::RoomOpened);
 
     answer(&downloads, first, Asked::NoBackup);
 
@@ -452,6 +466,8 @@ fn someone_waiting_does_not_wait_for_what_is_left_of_the_index() {
     };
     assert_eq!(outcome.report, KeyReport::Always);
     assert!(!is_fetching(&downloads));
+    next_fill(&downloads);
+    downloads.changing(Queue::fill_dropped);
     assert_eq!(next_key(&downloads).session_id, "a-history");
 }
 
@@ -503,4 +519,370 @@ fn an_answer_the_index_finds_standing_stays_out_of_the_outcome() {
         panic!("no outcome");
     };
     assert_eq!(outcome.status, RoomKeyDownloadStatus::Complete);
+}
+
+#[test]
+fn several_keys_of_a_room_are_filled_in_while_they_are_asked_for() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::History);
+
+    assert_eq!(next_fill(&downloads), keys(&[("a", 0), ("b", 0)]));
+    assert_eq!(next_key(&downloads).session_id, "a");
+    assert_eq!(next_key(&downloads).session_id, "b");
+}
+
+#[test]
+fn a_single_key_is_not_worth_filling_in_the_room() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0)], KeyRequest::History);
+
+    assert!(no_fill_due(&downloads));
+}
+
+#[test]
+fn a_slow_room_leaves_the_visible_keys_of_other_rooms_alone() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::Chance);
+    next_fill(&downloads);
+    let elsewhere = room_id!("!elsewhere:localhost");
+    downloads
+        .queue()
+        .add(elsewhere, keys(&[("c", 0)]), KeyRequest::RoomOpened);
+
+    let next = next_key(&downloads);
+
+    assert_eq!(
+        (next.room_id.as_ref(), next.session_id.as_str()),
+        (elsewhere, "c")
+    );
+}
+
+#[test]
+fn a_key_a_batch_brought_needs_no_asking() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::History);
+    next_fill(&downloads);
+
+    brought(&downloads, &["a"]);
+
+    assert_eq!(next_key(&downloads).session_id, "b");
+    assert!(nothing_to_ask(&downloads));
+}
+
+#[test]
+fn every_batch_goes_on_to_decrypting_before_the_room_is_through() {
+    let downloads = KeyDownloads::default();
+    let taken = downloads
+        .fetched_receiver
+        .lock()
+        .map(|mut taken| taken.take());
+    let Ok(Some(mut fetched)) = taken else {
+        unreachable!();
+    };
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::History);
+    next_fill(&downloads);
+
+    brought(&downloads, &["a", "b"]);
+
+    let session_ids = fetched.try_recv().map(|fetched| fetched.session_ids);
+    assert_eq!(
+        session_ids.ok(),
+        Some(["a".to_owned(), "b".to_owned()].into())
+    );
+}
+
+#[test]
+fn a_batch_leaves_a_key_being_asked_for_to_its_answer() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::History);
+    next_fill(&downloads);
+    let asked = next_key(&downloads);
+
+    brought(&downloads, &["a"]);
+
+    assert!(downloads.queue().rooms[room()].is_running("a"));
+    answer(&downloads, asked, Asked::Held { fetched: true });
+}
+
+#[test]
+fn what_a_complete_fill_did_not_bring_is_missing() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::Backfill);
+    next_fill(&downloads);
+    assert!(nothing_to_ask(&downloads));
+
+    brought(&downloads, &["a"]);
+    fill_ended(&downloads, FillEnd::Complete);
+
+    assert!(nothing_to_ask(&downloads));
+    add(&downloads, &[("b", 0)], KeyRequest::History);
+    assert!(nothing_to_ask(&downloads));
+}
+
+#[test]
+fn the_index_waits_for_the_fill_of_its_room() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::Backfill);
+
+    assert!(nothing_to_ask(&downloads));
+    next_fill(&downloads);
+    assert!(nothing_to_ask(&downloads));
+}
+
+#[test]
+fn a_room_is_filled_in_once_per_chance() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::History);
+    next_fill(&downloads);
+    fill_ended(&downloads, FillEnd::Complete);
+
+    add(&downloads, &[("c", 0), ("d", 0)], KeyRequest::History);
+
+    assert!(no_fill_due(&downloads));
+    assert_eq!(next_key(&downloads).session_id, "c");
+}
+
+#[test]
+fn a_new_chance_fills_in_the_room_again() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::History);
+    next_fill(&downloads);
+    fill_ended(&downloads, FillEnd::Complete);
+
+    downloads.ask_again_for_missing();
+
+    assert_eq!(next_fill(&downloads), keys(&[("a", 0), ("b", 0)]));
+}
+
+#[test]
+fn a_fill_that_did_not_get_through_leaves_its_keys_to_be_asked_for_one_by_one() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::Backfill);
+    next_fill(&downloads);
+
+    fill_ended(&downloads, FillEnd::NotThrough);
+
+    assert!(no_fill_due(&downloads));
+    assert_eq!(next_key(&downloads).session_id, "a");
+    assert_eq!(next_key(&downloads).session_id, "b");
+}
+
+#[test]
+fn a_fill_from_before_a_new_chance_says_nothing_about_what_it_lacked() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::Backfill);
+    next_fill(&downloads);
+
+    downloads.ask_again_for_missing();
+    fill_ended(&downloads, FillEnd::Complete);
+
+    assert_eq!(next_fill(&downloads), keys(&[("a", 0), ("b", 0)]));
+}
+
+#[test]
+fn a_key_wanted_further_back_during_a_fill_is_asked_for_after_it() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 5), ("b", 0)], KeyRequest::Backfill);
+    next_fill(&downloads);
+    brought(&downloads, &["a", "b"]);
+
+    add(&downloads, &[("a", 2)], KeyRequest::History);
+    fill_ended(&downloads, FillEnd::Complete);
+
+    assert_eq!(next_key(&downloads).message_index, 2);
+}
+
+#[test]
+fn without_a_backup_a_fill_ends_what_was_queued_behind_it() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::RoomOpened);
+    next_fill(&downloads);
+
+    fill_ended(&downloads, FillEnd::NoBackup);
+
+    assert!(nothing_to_ask(&downloads));
+    assert_eq!(
+        applied(&downloads).map(|outcome| outcome.status),
+        Some(RoomKeyDownloadStatus::BackupUnavailable)
+    );
+}
+
+#[test]
+fn a_failed_fill_sends_nothing_again_until_things_changed() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::Backfill);
+    next_fill(&downloads);
+
+    let error = HubError::new(ErrorCode::Unknown, "boom".to_owned());
+    fill_ended(&downloads, FillEnd::Failed(error));
+
+    assert!(nothing_to_ask(&downloads));
+    downloads.ask_again_for_failed();
+    assert_eq!(next_key(&downloads).session_id, "a");
+}
+
+#[test]
+fn a_look_through_a_backup_waits_for_the_fills() {
+    let downloads = KeyDownloads::default();
+    downloads.queue().looking_through = Some("1".to_owned());
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::Backfill);
+    next_fill(&downloads);
+
+    assert!(downloads.queue().next_work().is_none());
+    fill_ended(&downloads, FillEnd::Complete);
+
+    assert!(matches!(
+        downloads.queue().next_work(),
+        Some(Work::Looked(_))
+    ));
+}
+
+#[test]
+fn what_is_on_screen_goes_before_the_look_through_the_backup_of_that_room() {
+    let downloads = KeyDownloads::default();
+    add(
+        &downloads,
+        &[("a", 0), ("b", 0), ("c", 0)],
+        KeyRequest::Chance,
+    );
+
+    add(&downloads, &[("z", 0)], KeyRequest::History);
+
+    assert_eq!(next_key(&downloads).session_id, "z");
+}
+
+#[test]
+fn a_new_event_goes_before_the_look_through_the_backup_of_another_room() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::Chance);
+    let elsewhere = room_id!("!elsewhere:localhost");
+
+    downloads
+        .queue()
+        .add(elsewhere, keys(&[("c", 0)]), KeyRequest::NewEvent);
+
+    assert_eq!(next_key(&downloads).session_id, "c");
+}
+
+#[test]
+fn a_session_is_not_asked_for_further_back_while_it_is_under_way() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 5)], KeyRequest::NewEvent);
+    let asked = next_key(&downloads);
+
+    add(&downloads, &[("a", 0)], KeyRequest::History);
+
+    assert!(downloads.queue().next_pressing().is_none());
+    assert!(nothing_to_ask(&downloads));
+    answer(&downloads, asked, Asked::Missing);
+    assert_eq!(next_key(&downloads).message_index, 0);
+}
+
+#[test]
+fn helping_out_is_only_about_what_is_on_screen() {
+    let downloads = KeyDownloads::default();
+    downloads.queue().look_due = Some("1".to_owned());
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::Chance);
+    assert!(downloads.queue().next_pressing().is_none());
+
+    add(&downloads, &[("c", 0), ("d", 0)], KeyRequest::History);
+
+    let session_of = |work| match work {
+        Some(Work::Ask(key)) => key.session_id,
+        _ => panic!("nothing to ask"),
+    };
+    assert_eq!(session_of(downloads.queue().next_pressing()), "c");
+    assert_eq!(session_of(downloads.queue().next_pressing()), "d");
+    assert!(downloads.queue().next_pressing().is_none());
+}
+
+#[test]
+fn a_look_through_a_backup_waits_for_requests_under_way() {
+    let downloads = KeyDownloads::default();
+    downloads.queue().looking_through = Some("1".to_owned());
+    add(&downloads, &[("a", 0)], KeyRequest::Chance);
+    let asked = next_key(&downloads);
+
+    assert!(downloads.queue().next_work().is_none());
+    answer(&downloads, asked, Asked::Missing);
+
+    assert!(matches!(
+        downloads.queue().next_work(),
+        Some(Work::Looked(_))
+    ));
+}
+
+#[test]
+fn a_new_event_during_a_request_outdates_a_missing_answer() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0)], KeyRequest::History);
+    let asked = next_key(&downloads);
+
+    add(&downloads, &[("a", 0)], KeyRequest::NewEvent);
+    answer(&downloads, asked, Asked::Missing);
+
+    assert_eq!(next_key(&downloads).session_id, "a");
+}
+
+#[test]
+fn a_new_event_during_a_request_outdates_a_failure() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0)], KeyRequest::History);
+    let asked = next_key(&downloads);
+
+    add(&downloads, &[("a", 0)], KeyRequest::NewEvent);
+    answer(&downloads, asked, failure());
+
+    assert_eq!(next_key(&downloads).session_id, "a");
+}
+
+#[test]
+fn a_key_that_came_needs_no_second_request_for_a_new_event() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0)], KeyRequest::History);
+    let asked = next_key(&downloads);
+
+    add(&downloads, &[("a", 0)], KeyRequest::NewEvent);
+    answer(&downloads, asked, Asked::Held { fetched: true });
+
+    assert!(nothing_to_ask(&downloads));
+}
+
+#[test]
+fn the_second_answer_after_a_new_event_stands() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0)], KeyRequest::History);
+    let asked = next_key(&downloads);
+    add(&downloads, &[("a", 0)], KeyRequest::NewEvent);
+    answer(&downloads, asked, Asked::Missing);
+
+    let asked = next_key(&downloads);
+    answer(&downloads, asked, Asked::Missing);
+
+    assert!(nothing_to_ask(&downloads));
+}
+
+#[test]
+fn looking_at_a_room_during_a_request_outdates_nothing() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0)], KeyRequest::History);
+    let asked = next_key(&downloads);
+
+    add(&downloads, &[("a", 0)], KeyRequest::RoomOpened);
+    answer(&downloads, asked, Asked::Missing);
+
+    assert!(nothing_to_ask(&downloads));
+}
+
+#[test]
+fn a_new_event_during_a_fill_keeps_its_key_out_of_what_the_fill_lacked() {
+    let downloads = KeyDownloads::default();
+    add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::Backfill);
+    next_fill(&downloads);
+
+    add(&downloads, &[("a", 0)], KeyRequest::NewEvent);
+    fill_ended(&downloads, FillEnd::Complete);
+
+    assert_eq!(next_key(&downloads).session_id, "a");
+    assert!(nothing_to_ask(&downloads));
 }

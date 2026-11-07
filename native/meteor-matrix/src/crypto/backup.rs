@@ -14,9 +14,17 @@
 //! devices that were offline or unverified then. Both may deliver the key,
 //! which is ignored the second time.
 
-use super::{security::Security, security_error::SecurityError};
+use super::{
+    backup_stream::{BackedUpSessions, Chunks, read_sessions},
+    driver::CryptoError,
+    pause,
+    security::Security,
+    security_error::SecurityError,
+};
+use crate::media::{IDLE_TIMEOUT, NO_TIMEOUT};
+use bytes::Bytes;
 use matrix_sdk_crypto::{
-    GossipRequest, OlmMachine, SecretInfo,
+    GossipRequest, OlmMachine, RoomKeyImportResult, SecretInfo,
     backups::MegolmV1BackupKey,
     olm::ExportedRoomKey,
     store::{
@@ -26,13 +34,13 @@ use matrix_sdk_crypto::{
     types::{RoomKeyBackupInfo, requests::KeysBackupRequest},
 };
 use meteor_dto::KeyBackupStateData;
-use meteor_net::NetError;
+use meteor_net::{NetError, Retry};
 use ruma::{
     CanonicalJsonValue, RoomId, TransactionId,
     api::{
         client::backup::{
             add_backup_keys, create_backup_version, delete_backup_version,
-            get_backup_keys_for_room, get_backup_keys_for_session, get_latest_backup_info,
+            get_backup_keys_for_session, get_latest_backup_info,
         },
         error::ErrorKind,
     },
@@ -40,10 +48,11 @@ use ruma::{
     serde::Raw,
 };
 use std::{
-    collections::BTreeMap,
-    sync::{Mutex as StdMutex, PoisonError},
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex as StdMutex, PoisonError},
 };
-use tokio::sync::{Mutex, Notify, watch};
+use tokio::sync::{Mutex, Notify, mpsc, watch};
+use url::Url;
 
 /// Where the account's backup stands for this device.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -100,6 +109,28 @@ pub(super) struct BackupSide {
     uploading: Mutex<()>,
     /// The version a new backup key last made the room keys worth fetching for.
     announced_version: StdMutex<Option<String>>,
+}
+
+/// A few chunks or batches on their way, so that the network, the parser and
+/// the store don't take turns waiting for each other.
+const STREAM_BACKLOG: usize = 2;
+
+/// What the backup held of a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackedUpKey {
+    /// The store holds a working session, from now or from before.
+    Usable,
+    /// No session came of it, which something else may change later.
+    Unusable,
+}
+
+/// What came of a batch of keys of a room.
+#[derive(Debug)]
+pub struct ImportedKeys {
+    /// Sessions the store holds now, whether this batch brought them or a
+    /// better copy was there.
+    pub usable: BTreeSet<String>,
+    pub new_here: usize,
 }
 
 impl Default for BackupSide {
@@ -559,17 +590,15 @@ impl Security {
         };
     }
 
-    /// Fetches a room key of the backup. `false` means that this device has
-    /// no access to a backup, so that asking could not have worked.
+    /// Fetches a room key of the backup. `None` means that this device has no
+    /// access to a backup, so that asking could not have worked.
     pub async fn download_room_key(
         &self,
         room_id: &RoomId,
         session_id: &str,
-    ) -> Result<bool, SecurityError> {
-        let keys = self.driver.machine().store().load_backup_keys().await?;
-        let (Some(decryption_key), Some(version)) = (keys.decryption_key, keys.backup_version)
-        else {
-            return Ok(false);
+    ) -> Result<Option<BackedUpKey>, SecurityError> {
+        let Some((decryption_key, version)) = self.backup_access().await? else {
+            return Ok(None);
         };
         let request = get_backup_keys_for_session::v3::Request::new(
             version.clone(),
@@ -577,56 +606,185 @@ impl Security {
             session_id.to_owned(),
         );
         let key_data = self.net.send(request).await?.key_data;
-        let sessions = BTreeMap::from([(session_id.to_owned(), key_data)]);
-        self.import_backed_up_keys(room_id, sessions, decryption_key, &version)
+        let sessions = BackedUpSessions::from([(session_id.to_owned(), key_data)]);
+        let imported = self
+            .import_backed_up_keys(room_id, sessions, &decryption_key, &version)
             .await?;
-        Ok(true)
+        Ok(Some(if imported.usable.contains(session_id) {
+            BackedUpKey::Usable
+        } else {
+            BackedUpKey::Unusable
+        }))
     }
 
     /// Fetches all keys of a room and tells how many were new to this device.
-    /// `None` means that it has no access to a backup, as `false` does for
+    /// `None` means that it has no access to a backup, as it does for
     /// [`Self::download_room_key`].
     pub async fn download_room_keys(&self, room_id: &str) -> Result<Option<usize>, SecurityError> {
         let room_id = <&RoomId>::try_from(room_id)?;
-        let keys = self.driver.machine().store().load_backup_keys().await?;
-        let (Some(decryption_key), Some(version)) = (keys.decryption_key, keys.backup_version)
-        else {
-            return Ok(None);
-        };
-        let request =
-            get_backup_keys_for_room::v3::Request::new(version.clone(), room_id.to_owned());
-        let sessions = self.net.send(request).await?.sessions;
-        let imported = self
-            .import_backed_up_keys(room_id, sessions, decryption_key, &version)
+        let mut new_here = 0;
+        let downloaded = self
+            .stream_room_keys(room_id, |imported| new_here += imported.new_here)
             .await?;
-        Ok(Some(imported))
+        Ok(downloaded.then_some(new_here))
     }
 
-    /// One unreadable key costs that key, not the others.
+    /// Takes in all keys of a room as they arrive, and tells of each batch
+    /// once it is stored. `false` means that this device has no access to a
+    /// backup. What came before an error stays stored.
+    pub(super) async fn stream_room_keys(
+        &self,
+        room_id: &RoomId,
+        mut each_batch: impl FnMut(ImportedKeys),
+    ) -> Result<bool, SecurityError> {
+        let Some((decryption_key, version)) = self.backup_access().await? else {
+            return Ok(false);
+        };
+        let url = self.room_keys_url(room_id, &version);
+        let mut response = self
+            .net
+            .send_streamed(Retry::Once, |client, token| {
+                let request = client.get(url.clone()).timeout(NO_TIMEOUT);
+                match token {
+                    Some(token) => request.bearer_auth(token),
+                    None => request,
+                }
+            })
+            .await?;
+
+        let (chunk_sender, chunks) = mpsc::channel(STREAM_BACKLOG);
+        let (batch_sender, mut batches) = mpsc::channel(STREAM_BACKLOG);
+        let parsing =
+            tokio::task::spawn_blocking(move || read_sessions(Chunks::new(chunks), &batch_sender));
+        let receiving = async move {
+            while let Some(chunk) = next_chunk(&mut response).await? {
+                if chunk_sender.send(chunk).await.is_err() {
+                    break;
+                }
+            }
+            Ok::<(), SecurityError>(())
+        };
+        let importing = async move {
+            while let Some(sessions) = batches.recv().await {
+                let imported = self
+                    .import_backed_up_keys(room_id, sessions, &decryption_key, &version)
+                    .await?;
+                each_batch(imported);
+            }
+            Ok::<(), SecurityError>(())
+        };
+        let (received, imported) = tokio::join!(receiving, importing);
+        imported?;
+        received?;
+        parsing.await.map_err(|_| CryptoError::ShuttingDown)??;
+        Ok(true)
+    }
+
+    async fn backup_access(
+        &self,
+    ) -> Result<Option<(Arc<BackupDecryptionKey>, String)>, SecurityError> {
+        let keys = self.driver.machine().store().load_backup_keys().await?;
+        Ok(keys
+            .decryption_key
+            .zip(keys.backup_version)
+            .map(|(key, version)| (Arc::new(key), version)))
+    }
+
+    fn room_keys_url(&self, room_id: &RoomId, version: &str) -> Url {
+        let mut url = self.net.homeserver().clone();
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.pop_if_empty()
+                .extend(["_matrix", "client", "v3", "room_keys", "keys"])
+                .push(room_id.as_str());
+        }
+        url.query_pairs_mut().append_pair("version", version);
+        url
+    }
+
+    /// One unreadable key costs that key, not the others. A write the store
+    /// refused was of a turn another process ended: nothing of it is saved, so
+    /// it is made again in the next turn, from what is here.
     async fn import_backed_up_keys(
         &self,
         room_id: &RoomId,
-        sessions: BTreeMap<String, Raw<ruma::api::client::backup::KeyBackupData>>,
-        decryption_key: BackupDecryptionKey,
+        sessions: BackedUpSessions,
+        decryption_key: &Arc<BackupDecryptionKey>,
         version: &str,
-    ) -> Result<usize, SecurityError> {
-        let keys: Vec<ExportedRoomKey> = sessions
+    ) -> Result<ImportedKeys, SecurityError> {
+        let imported = loop {
+            let keys = opened_keys(room_id, sessions.clone(), decryption_key.clone()).await?;
+            let saved = self.save_room_keys(keys, version).await;
+            if !self.driver.lost_turn() {
+                break saved?;
+            }
+            self.driver.outrun_settled().await;
+        };
+        let new: BTreeSet<&String> = imported
+            .keys
+            .values()
+            .flat_map(BTreeMap::values)
+            .flatten()
+            .collect();
+        let machine = self.driver.machine();
+        let store = machine.store();
+        let mut usable = BTreeSet::new();
+        for session_id in sessions.keys() {
+            let stored = new.contains(session_id)
+                || store
+                    .get_inbound_group_session(room_id, session_id)
+                    .await?
+                    .is_some();
+            if stored {
+                usable.insert(session_id.clone());
+            }
+        }
+        Ok(ImportedKeys {
+            usable,
+            new_here: imported.imported_count,
+        })
+    }
+
+    async fn save_room_keys(
+        &self,
+        keys: Vec<ExportedRoomKey>,
+        version: &str,
+    ) -> Result<RoomKeyImportResult, SecurityError> {
+        let guard = self.driver.guard().await?;
+        pause::at("crypto.backup.import").await;
+        Ok(guard
+            .store()
+            .import_room_keys(keys, Some(version), |_, _| {})
+            .await?)
+    }
+}
+
+/// Opening thousands of keys is no work for a task of the runtime.
+async fn opened_keys(
+    room_id: &RoomId,
+    sessions: BackedUpSessions,
+    decryption_key: Arc<BackupDecryptionKey>,
+) -> Result<Vec<ExportedRoomKey>, SecurityError> {
+    let room_id = room_id.to_owned();
+    let opening = tokio::task::spawn_blocking(move || {
+        sessions
             .into_iter()
             .filter_map(|(session_id, key)| {
                 let key = key.deserialize().ok()?;
                 let key = decryption_key.decrypt_session_data(key.session_data).ok()?;
                 Some(ExportedRoomKey::from_backed_up_room_key(
-                    room_id.to_owned(),
+                    room_id.clone(),
                     session_id,
                     key,
                 ))
             })
-            .collect();
-        let guard = self.driver.guard().await?;
-        let imported = guard
-            .store()
-            .import_room_keys(keys, Some(version), |_, _| {})
-            .await?;
-        Ok(imported.imported_count)
-    }
+            .collect()
+    });
+    Ok(opening.await.map_err(|_| CryptoError::ShuttingDown)?)
+}
+
+async fn next_chunk(response: &mut reqwest::Response) -> Result<Option<Bytes>, SecurityError> {
+    let chunk = tokio::time::timeout(IDLE_TIMEOUT, response.chunk())
+        .await
+        .map_err(|_| SecurityError::BackupAnswerStalled)?;
+    Ok(chunk.map_err(NetError::from).map_err(CryptoError::from)?)
 }

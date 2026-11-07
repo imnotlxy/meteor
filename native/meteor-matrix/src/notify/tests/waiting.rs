@@ -288,14 +288,15 @@ async fn the_end_of_the_session_ends_a_wait_in_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wait_in_the_session_asks_the_shared_scheduler_for_the_key() {
     let cancel = CancellationToken::new();
+    let asking = pause::arm("crypto.key_downloads.ask");
     let (app, account, fetching) = session_waiting("notify-session-ask", &cancel).await;
 
     let Some(session) = account.session() else {
         panic!("the account has no session");
     };
-    while !session.security.is_fetching_room_keys(&room_id()) {
-        tokio::task::yield_now().await;
-    }
+    asking.until_arrived().await;
+    assert!(session.security.is_fetching_room_keys(&room_id()));
+    asking.release();
 
     cancel.cancel();
     finished(fetching.await);
