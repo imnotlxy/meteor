@@ -48,6 +48,7 @@ def wait_until_up(url: str, process: subprocess.Popen | None) -> None:
 
 class Continuwuity:
     kind = "continuwuity"
+    expands_me = False
 
     def __init__(self, directory: Path, binary: Path | None = None):
         self.directory = directory
@@ -115,6 +116,7 @@ class Synapse:
     """
 
     kind = "synapse"
+    expands_me = True
 
     def __init__(self, directory: Path, image: str = DEFAULT_SYNAPSE_IMAGE):
         self.directory = directory

@@ -23,6 +23,13 @@ DROPPED_REQUEST_HEADERS = {"host", "accept-encoding", "connection", "content-len
 DROPPED_RESPONSE_HEADERS = {"connection", "transfer-encoding", "content-length", "server", "date"}
 
 
+def with_user_named(body: bytes, user_id: str) -> bytes:
+    """`$ME` is gone from MSC4186, and a server may take it for a user nobody
+    has heard of: the client then lacks its own membership, and with it all it
+    works out from the push rules."""
+    return body.replace(b'"$ME"', json.dumps(user_id).encode())
+
+
 class _Dropped(Exception):
     """The request ends here, the way a lost connection would end it."""
 
@@ -48,6 +55,7 @@ class Proxy:
         self.sync_positions: list[tuple[str | None, str | None]] = []
         self.positions_to_refuse: dict[str, int] = {}
         self.troubles: list[tuple[re.Pattern, int | None]] = []
+        self.names_me_as: str | None = None
         owner = self
 
         class Handler(_Handler):
@@ -201,6 +209,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self.answer(400, [("Content-Type", "application/json")], json.dumps(unknown).encode())
                 return
             proxy.note_sync_request(body)
+            if proxy.names_me_as:
+                body = with_user_named(body, proxy.names_me_as)
         status, headers, answer = self.ask_upstream(body)
         if proxy.offline:
             raise _Dropped

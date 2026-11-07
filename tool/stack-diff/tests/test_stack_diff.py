@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -24,6 +25,8 @@ from compare import (  # noqa: E402
     judge,
     load_allowlist,
 )
+from harness.homeservers import Continuwuity, Synapse  # noqa: E402
+from harness.proxy import with_user_named  # noqa: E402
 from facts import LOADED_AT_FIRST_LOOK, UnreadGap, WorkloadFacts, facts_of  # noqa: E402
 from normalize import (  # noqa: E402
     Labels,
@@ -747,6 +750,71 @@ class KeywordBarrier(unittest.TestCase):
             ],
         )
         self.assertEqual(row["notificationMode"], "mentionsOnly")
+
+
+class ServerEntries(unittest.TestCase):
+    PATH = "barriers/1/timelines/a/items/a.1/threadSummary/latestReply/eventId"
+
+    def entry(self, **fields: object) -> Allowance:
+        return Allowance(
+            path="barriers/*/timelines/*/items/*/threadSummary/latestReply/eventId",
+            why="Bundled without an ID.",
+            **{"left": MISSING, "right": "*", "server": "continuwuity", **fields},
+        )
+
+    def runs(self, server: str, reply: object = "a.2") -> tuple[dict, dict]:
+        def run(summary: dict) -> dict:
+            items = {"a.1": {"threadSummary": summary}}
+            timeline = {"order": ["a.1"], "readMarkerIndex": None, "items": items}
+            return {
+                "server": server,
+                "blocked": None,
+                "steps": {},
+                "barriers": {"1": {"timelines": {"a": timeline}}},
+                "surfaces": {},
+            }
+
+        return run({"numReplies": 1}), run({"numReplies": 1, "latestReply": {"eventId": reply}})
+
+    def test_it_explains_any_value_on_its_server(self) -> None:
+        left, right = self.runs("continuwuity")
+        entry = self.entry()
+        verdict = judge(left, right, [entry])
+        self.assertEqual(verdict.unexplained, [])
+        self.assertEqual(entry.used, 1)
+
+    def test_it_explains_nothing_on_another_server_and_is_not_stale_there(self) -> None:
+        left, right = self.runs("synapse")
+        verdict = judge(left, right, [self.entry()])
+        self.assertEqual([found.path for found in verdict.unexplained], [self.PATH])
+        self.assertEqual(verdict.stale, [])
+
+    def test_it_explains_nothing_between_two_servers(self) -> None:
+        left, _ = self.runs("continuwuity")
+        _, right = self.runs("synapse")
+        self.assertEqual(len(judge(left, right, [self.entry()]).unexplained), 1)
+
+    def test_the_side_left_without_has_to_be_the_left(self) -> None:
+        right, left = self.runs("continuwuity")
+        self.assertEqual(len(judge(left, right, [self.entry()]).unexplained), 1)
+
+    def test_any_value_takes_a_server(self) -> None:
+        with self.assertRaises(BadAllowlist):
+            self.entry(server=None)
+
+
+class NamingTheUser(unittest.TestCase):
+    def test_only_the_selector_changes(self) -> None:
+        body = json.dumps({"required_state": [["m.room.member", "$ME"], ["m.room.member", "$LAZY"]]})
+        named = json.loads(with_user_named(body.encode(), "@tested:localhost"))
+        self.assertEqual(
+            named["required_state"],
+            [["m.room.member", "@tested:localhost"], ["m.room.member", "$LAZY"]],
+        )
+
+    def test_servers_that_expand_it_are_left_to_do_so(self) -> None:
+        self.assertTrue(Synapse.expands_me)
+        self.assertFalse(Continuwuity.expands_me)
 
 
 class AllowlistEntries(unittest.TestCase):

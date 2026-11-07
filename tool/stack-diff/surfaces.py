@@ -812,11 +812,12 @@ class Surfaces:
         reset = identity_reset(self.tested)
         after = self.tested.until(
             lambda: (status := own_status(self.tested))["keyBackupState"] == "notSetUp"
+            and status["recoveryState"] == "disabled"
             and status["ownDeviceStatus"] == "verified"
             and own_device_trusted(status)
             and other_device_trusted(status, False)
             and status,
-            "waiting for the backup and the old signatures to go",
+            "waiting for the backup, recovery and the old signatures to go",
         )
         return {"reset": reset, "status": normalize_verification(after)}
 

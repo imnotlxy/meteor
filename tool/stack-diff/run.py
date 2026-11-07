@@ -420,6 +420,8 @@ def execute(options: Options, steps: list[dict]) -> dict:
     )
     with server, Proxy(server.url) as proxy:
         run = Run(options, steps, server, proxy)
+        if not server.expands_me:
+            proxy.names_me_as = run.users[TESTED].user_id
         proxy.listeners.append(run.wake_tested)
         for plan in (*ROOMS, CLOCK):
             run.create(plan)

@@ -47,22 +47,28 @@ class Difference:
 class Allowance:
     """One difference somebody looked at and explained: a field and what each
     side shows there, so an entry never excuses more than what it explains. See
-    `parse_path` for what `path` may say."""
+    `parse_path` for what `path` may say.
+
+    With `server`, it only holds between two runs on that server, and `right`
+    may be `*`: what a server leaves one side without, the other shows whole."""
 
     path: str
     why: str
     left: Any
     right: Any
+    server: str | None = None
     used: int = 0
 
     def __post_init__(self) -> None:
         self.segments = parse_path(self.path)
+        if self.right == WILDCARD and not self.server:
+            raise BadAllowlist(f"only an entry of one server takes any value: {self.path}")
 
     def explains(self, difference: Difference, _facts: WorkloadFacts) -> bool:
         return (
             matches(self.segments, difference.path.split("/"))
             and expected(self.left) == difference.left
-            and expected(self.right) == difference.right
+            and (self.right == WILDCARD or expected(self.right) == difference.right)
         )
 
 
@@ -178,7 +184,7 @@ def load_allowlist(path: Path) -> list[Allowance | FactAllowance | ItemAllowance
         missing = {"path", "why", "left", "right"} - set(entry)
         if missing or not str(entry["why"]).strip():
             raise BadAllowlist(f"an entry needs a path, both values and a why: {entry}")
-        unknown = set(entry) - {"path", "why", "left", "right"}
+        unknown = set(entry) - {"path", "why", "left", "right", "server"}
         if unknown:
             raise BadAllowlist(f"unknown keys {sorted(unknown)} in {entry}")
         allowances.append(Allowance(**entry))
@@ -365,6 +371,11 @@ class Verdict:
     dropped: list[tuple[str, ItemAllowance]]
 
 
+def holds_between(entry: Allowance | FactAllowance | ItemAllowance, left: dict, right: dict) -> bool:
+    server = getattr(entry, "server", None)
+    return server is None or server == left.get("server") == right.get("server")
+
+
 def judge(
     left: dict,
     right: dict,
@@ -373,6 +384,7 @@ def judge(
     facts: WorkloadFacts | None = None,
 ) -> Verdict:
     facts = facts or WorkloadFacts()
+    allowances = [entry for entry in allowances if holds_between(entry, left, right)]
     left, right = copy.deepcopy(comparable(left)), copy.deepcopy(comparable(right))
     fields = [entry for entry in allowances if not isinstance(entry, ItemAllowance)]
     items = [entry for entry in allowances if isinstance(entry, ItemAllowance)]

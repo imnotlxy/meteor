@@ -59,3 +59,80 @@ side = "left"
 field = "redaction"
 fact = "redactedThreadReply"
 why = "A thread reply taken back leaves no tombstone in the main timeline, which never showed the reply. The baseline showed one there."
+
+[[allow]]
+path = "barriers/*/timelines/*/items/*/threadSummary/latestReply"
+server = "continuwuity"
+left = "<null>"
+right = "<missing>"
+why = "Continuwuity bundles only the content of a thread's latest reply, without an event ID, so the baseline knows how many replies there are and not which is the latest. The tested build works it out from the replies it holds, as the baseline does on Synapse."
+
+[[allow]]
+path = "barriers/*/timelines/*/items/*/threadSummary/latestReply/eventId"
+server = "continuwuity"
+left = "<missing>"
+right = "*"
+why = "Continuwuity bundles only the content of a thread's latest reply, without an event ID, so the baseline knows how many replies there are and not which is the latest. The tested build works it out from the replies it holds, as the baseline does on Synapse."
+
+[[allow]]
+path = "barriers/*/timelines/*/items/*/threadSummary/latestReply/preview/body"
+server = "continuwuity"
+left = "<missing>"
+right = "*"
+why = "Continuwuity bundles only the content of a thread's latest reply, without an event ID, so the baseline knows how many replies there are and not which is the latest. The tested build works it out from the replies it holds, as the baseline does on Synapse."
+
+[[allow]]
+path = "barriers/*/timelines/*/items/*/threadSummary/latestReply/preview/type"
+server = "continuwuity"
+left = "<missing>"
+right = "*"
+why = "Continuwuity bundles only the content of a thread's latest reply, without an event ID, so the baseline knows how many replies there are and not which is the latest. The tested build works it out from the replies it holds, as the baseline does on Synapse."
+
+[[allow]]
+path = "barriers/*/timelines/*/items/*/threadSummary/latestReply/senderAvatarUrl"
+server = "continuwuity"
+left = "<missing>"
+right = "*"
+why = "Continuwuity bundles only the content of a thread's latest reply, without an event ID, so the baseline knows how many replies there are and not which is the latest. The tested build works it out from the replies it holds, as the baseline does on Synapse."
+
+[[allow]]
+path = "barriers/*/timelines/*/items/*/threadSummary/latestReply/senderId"
+server = "continuwuity"
+left = "<missing>"
+right = "*"
+why = "Continuwuity bundles only the content of a thread's latest reply, without an event ID, so the baseline knows how many replies there are and not which is the latest. The tested build works it out from the replies it holds, as the baseline does on Synapse."
+
+[[allow]]
+path = "barriers/*/timelines/*/items/*/threadSummary/latestReply/senderName"
+server = "continuwuity"
+left = "<missing>"
+right = "*"
+why = "Continuwuity bundles only the content of a thread's latest reply, without an event ID, so the baseline knows how many replies there are and not which is the latest. The tested build works it out from the replies it holds, as the baseline does on Synapse."
+
+[[allow]]
+path = "barriers/*/timelines/*/items/*/threadSummary/latestReply/timestampMillis"
+server = "continuwuity"
+left = "<missing>"
+right = "*"
+why = "Continuwuity bundles only the content of a thread's latest reply, without an event ID, so the baseline knows how many replies there are and not which is the latest. The tested build works it out from the replies it holds, as the baseline does on Synapse."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary"
+server = "continuwuity"
+left = "<missing>"
+right = "<null>"
+why = "The root of an open thread keeps the summary Continuwuity bundled with it, which has no latest reply. The tested build shows no summary there, as the baseline does on Synapse, and the thread page shows none either way."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/latestReply"
+server = "continuwuity"
+left = "<null>"
+right = "<missing>"
+why = "The root of an open thread keeps the summary Continuwuity bundled with it, which has no latest reply. The tested build shows no summary there, as the baseline does on Synapse, and the thread page shows none either way."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/own.root/threadSummary/numReplies"
+server = "continuwuity"
+left = 1
+right = "<missing>"
+why = "The root of an open thread keeps the summary Continuwuity bundled with it, which has no latest reply. The tested build shows no summary there, as the baseline does on Synapse, and the thread page shows none either way."

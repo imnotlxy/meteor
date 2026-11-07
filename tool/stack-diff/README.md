@@ -251,9 +251,12 @@ no homeserver.
   opened just before it, which ends as unfinished: seed 5 at length 80 did so in
   three of five runs, the cause unknown. It also differs from itself in the preview
   of a new space, and a debug build of it in the summary of a thread root.
-- Unread counts are for Synapse to judge: on Continuwuity the baseline stays at 0
-  for most of them, in every run, while the tested build shows there what it shows
-  on Synapse. No allowlist entry covers those differences.
+- Continuwuity takes the `$ME` of sliding sync literally, which leaves the baseline
+  without its own membership, and so without unread counts and mentions. The proxy
+  names the user instead on that server, so that both sides get the same answers.
+- Continuwuity bundles only the content of a thread's latest reply, without an event
+  ID, so the baseline shows no latest reply there. Entries of `allowlist.toml` with
+  `server = "continuwuity"` cover that, and hold on that server only.
 - A plant only shows where the workload gives it something to change: seed 2 at
   length 60 on Continuwuity has no unread message at any barrier, and `planted`
   goes unnoticed there. Seeds 1, 3, 4, 7 and 8 at length 80 show it.
