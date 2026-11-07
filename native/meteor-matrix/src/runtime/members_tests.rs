@@ -1,5 +1,8 @@
-use super::{recipients_change, reload_members};
-use crate::crypto::test_server::{ALICE, BOB};
+use super::{arrivals, recipients_change, reload_members};
+use crate::crypto::{
+    pause,
+    test_server::{ALICE, BOB},
+};
 use crate::runtime::Session;
 use crate::runtime::testing::{App, member, new_room};
 use matrix_sdk_crypto::EncryptionSettings;
@@ -288,12 +291,12 @@ async fn active_after_being_overtaken_by(name: &str, membership: &str) -> BTreeS
     let Ok(stale) = stale else {
         panic!("{stale:?}");
     };
-    let stored = session
+    let found = session
         .rooms
-        .store_all_members(room(), asked, vec![stale])
+        .members_found(room(), asked.into(), vec![stale].into())
         .await;
-    match stored {
-        Ok(stored) => stored.active,
+    match found {
+        Ok(found) => found.active,
         Err(error) => panic!("{error}"),
     }
 }
@@ -398,10 +401,121 @@ async fn members_asked_for_before_a_change_do_not_pass_for_complete() {
     assert!(marked.is_ok(), "{marked:?}");
     let stored = session
         .rooms
-        .store_all_members(room, asked, Vec::new())
+        .store_all_members(room, asked.into(), Vec::new().into())
         .await;
     assert!(stored.is_ok(), "{stored:?}");
 
     let row = session.store.read(move |tx| tx.room(room)).await;
     assert!(matches!(row, Ok(Some(row)) if !row.members_complete));
+}
+
+fn bob() -> OwnedUserId {
+    owned_user_id!("@bob:localhost")
+}
+
+fn carol() -> OwnedUserId {
+    owned_user_id!("@carol:localhost")
+}
+
+#[test]
+fn accepting_an_invite_is_an_arrival() {
+    let stored = BTreeMap::from([(carol(), MembershipState::Invite)]);
+    let arrived = arrivals(&stored, &[(carol(), MembershipState::Join)]);
+    assert_eq!(arrived, BTreeSet::from([carol()]));
+}
+
+#[test]
+fn someone_never_seen_is_an_arrival() {
+    let arrived = arrivals(&BTreeMap::new(), &[(carol(), MembershipState::Invite)]);
+    assert_eq!(arrived, BTreeSet::from([carol()]));
+}
+
+#[test]
+fn being_repeated_or_renamed_is_no_arrival() {
+    let stored = BTreeMap::from([(bob(), MembershipState::Join)]);
+    let again = [
+        (bob(), MembershipState::Join),
+        (bob(), MembershipState::Join),
+    ];
+    assert_eq!(arrivals(&stored, &again), BTreeSet::new());
+}
+
+#[test]
+fn coming_and_going_in_one_response_leaves_no_arrival() {
+    let transitions = [
+        (carol(), MembershipState::Join),
+        (carol(), MembershipState::Leave),
+    ];
+    assert_eq!(arrivals(&BTreeMap::new(), &transitions), BTreeSet::new());
+}
+
+#[test]
+fn leaving_and_coming_back_in_one_response_is_an_arrival() {
+    let stored = BTreeMap::from([(bob(), MembershipState::Join)]);
+    let transitions = [
+        (bob(), MembershipState::Leave),
+        (bob(), MembershipState::Join),
+    ];
+    assert_eq!(arrivals(&stored, &transitions), BTreeSet::from([bob()]));
+}
+
+async fn arrived_in_answer(session: &Session, members: Vec<Value>) -> BTreeSet<OwnedUserId> {
+    let asked = session.rooms.members_asked(room()).await;
+    let Ok(asked) = asked else {
+        panic!("{asked:?}");
+    };
+    let chunk: Vec<_> = members
+        .iter()
+        .map(|member| match Raw::new(member) {
+            Ok(raw) => raw.cast_unchecked(),
+            Err(error) => panic!("{error}"),
+        })
+        .collect();
+    let found = session
+        .rooms
+        .members_found(room(), asked.into(), chunk.into())
+        .await;
+    match found {
+        Ok(found) => found.arrived,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[tokio::test]
+async fn loading_the_members_tells_only_of_those_the_store_had_otherwise() {
+    let (app, session) = room_with_a_key("arrived-on-load").await;
+    let members = vec![
+        member(ALICE, "join", None),
+        member(BOB, "join", Some("Bob")),
+        member(CAROL, "join", None),
+    ];
+
+    let arrived = arrived_in_answer(&session, members).await;
+
+    assert_eq!(arrived, BTreeSet::from([carol()]));
+    drop(app);
+}
+
+/// The next reload finds who gets the key unchanged, so it can't be left to
+/// what comes after the members went in.
+#[tokio::test]
+async fn a_reload_stopped_right_after_storing_the_members_ends_the_room_key() {
+    let (app, session) = room_with_a_key("stopped-reload").await;
+    let members = vec![
+        member(ALICE, "join", None),
+        member(BOB, "join", Some("Bob")),
+        member(CAROL, "join", None),
+    ];
+    app.server.state().members.insert(ROOM.to_owned(), members);
+    let committed = pause::arm("rooms.members.committed");
+    let reloading_session = session.clone();
+    let reloading = tokio::spawn(async move {
+        reload_members(&reloading_session, room(), SendOptions::until_cancelled()).await
+    });
+    committed.until_arrived().await;
+    reloading.abort();
+    assert!(matches!(reloading.await, Err(error) if error.is_cancelled()));
+    committed.release();
+
+    assert!(!key_is_in_use(&session).await);
 }

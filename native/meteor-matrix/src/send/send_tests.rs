@@ -7,12 +7,12 @@ use super::{
 };
 use crate::{
     crypto::{
-        Round,
+        Round, pause,
         test_server::{ALICE, BOB, RoomEvent, TestDevice},
     },
     ops::{NewRoom, create_room, enable_room_encryption},
     runtime::{
-        Session,
+        Session, reload_members,
         testing::{App, member, new_room, state_event},
     },
 };
@@ -21,12 +21,12 @@ use matrix_sdk_crypto::{
     types::events::room::encrypted::EncryptedEvent, types::requests::RoomMessageRequest,
 };
 use meteor_dto::{ImagePackImageData, JoinRuleData, NewRoomAccessData};
-use meteor_net::testing::Route;
+use meteor_net::{SendOptions, testing::Route};
 use meteor_store::RoomEncryption;
 use ruma::{
     EventId, OwnedEventId, RoomId, TransactionId,
     events::{AnyMessageLikeEventContent, room::message::RoomMessageEventContent},
-    room_id,
+    owned_room_id, room_id,
     serde::Raw,
 };
 use serde_json::{Value, json};
@@ -329,6 +329,168 @@ async fn keys_uploaded_before_the_invite_are_found() {
 
     let read = read_as(&bob, &chat.event(&event_id)).await;
     assert_eq!(read["content"]["body"], "hello bob");
+}
+
+/// Bob was looked up, with no device, when he was invited. His joining is all
+/// there is to tell he has one by now: the server need not say so.
+#[tokio::test]
+async fn a_member_who_got_a_device_after_the_invite_reads_what_is_sent_once_joined() {
+    let chat = bob_looked_up_while_invited("send-late-device").await;
+    let bob = chat.bob().await;
+    let joined = vec![member(ALICE, "join", None), member(BOB, "join", None)];
+    chat.server_members(joined);
+    chat.sync_state(vec![member(BOB, "join", None)]).await;
+    let event_id = chat.sent("hello bob").await;
+
+    let read = read_as(&bob, &chat.event(&event_id)).await;
+    assert_eq!(read["content"]["body"], "hello bob");
+}
+
+/// A room the store knows Bob in as invited, whom Alice looked up while he had
+/// no device.
+async fn bob_looked_up_while_invited(name: &str) -> Chat {
+    let chat = Chat::signed_in(name).await;
+    let invited = vec![member(ALICE, "join", None), member(BOB, "invite", None)];
+    chat.server_members(invited.clone());
+    chat.app
+        .sync_rooms(json!({ ROOM: new_room(invited, true) }))
+        .await;
+    chat.sent("before bob has a device").await;
+    chat
+}
+
+#[tokio::test]
+async fn a_member_only_loading_the_members_finds_joined_reads_what_is_sent() {
+    let chat = bob_looked_up_while_invited("send-late-device-reload").await;
+    let bob = chat.bob().await;
+    chat.server_members(vec![member(ALICE, "join", None), member(BOB, "join", None)]);
+
+    let reloaded = reload_members(&chat.session, room(), SendOptions::until_cancelled()).await;
+    assert!(reloaded.is_ok(), "{reloaded:?}");
+    let event_id = chat.sent("hello bob").await;
+
+    let read = read_as(&bob, &chat.event(&event_id)).await;
+    assert_eq!(read["content"]["body"], "hello bob");
+}
+
+async fn is_dirty(session: &Session, user: &str) -> bool {
+    let machine = session.crypto.machine();
+    match machine.store().load_tracked_users().await {
+        Ok(users) => users
+            .iter()
+            .any(|tracked| tracked.dirty && tracked.user_id == user),
+        Err(error) => panic!("{error}"),
+    }
+}
+
+/// Bob as joined on the server, with a device no one looked up yet.
+async fn bob_joined_unseen(name: &str) -> (Chat, TestDevice) {
+    let chat = bob_looked_up_while_invited(name).await;
+    let bob = chat.bob().await;
+    chat.server_members(vec![member(ALICE, "join", None), member(BOB, "join", None)]);
+    (chat, bob)
+}
+
+/// The reload runs on its own, as the one after a room comes up does, and has
+/// just made the members public when the message gets ready.
+#[tokio::test]
+async fn a_message_during_a_reload_in_the_background_finds_the_new_devices() {
+    let (chat, bob) = bob_joined_unseen("send-late-device-background").await;
+    let looking_up = chat.app.server.requests.hold("/keys/query");
+    let committed = pause::arm("rooms.members.committed");
+    let session = chat.session.clone();
+    let reloading = reload_members(&session, room(), SendOptions::until_cancelled());
+    let interleaved = async {
+        committed.until_arrived().await;
+        assert!(chat.session.send.gates().is_key_taken(room()));
+        assert!(is_dirty(&chat.session, BOB).await);
+        let at_the_key = pause::arm("send.key_turn");
+        let letting_go = async {
+            at_the_key.until_arrived().await;
+            at_the_key.release();
+            looking_up.release();
+            committed.release();
+        };
+        tokio::join!(chat.sent("hello bob"), letting_go).0
+    };
+
+    let (reloaded, event_id) = tokio::join!(reloading, interleaved);
+
+    assert!(reloaded.is_ok(), "{reloaded:?}");
+    let read = read_as(&bob, &chat.event(&event_id)).await;
+    assert_eq!(read["content"]["body"], "hello bob");
+}
+
+/// Nothing after the members went in may be what the devices depend on: the
+/// next reload finds no one new in them.
+#[tokio::test]
+async fn a_reload_stopped_right_after_storing_the_members_loses_no_device() {
+    let (chat, bob) = bob_joined_unseen("send-late-device-stopped").await;
+    let committed = pause::arm("rooms.members.committed");
+    let session = chat.session.clone();
+    let reloading = tokio::spawn(async move {
+        reload_members(&session, room(), SendOptions::until_cancelled()).await
+    });
+    committed.until_arrived().await;
+    reloading.abort();
+    assert!(matches!(reloading.await, Err(error) if error.is_cancelled()));
+    committed.release();
+
+    let event_id = chat.sent("hello bob").await;
+
+    let read = read_as(&bob, &chat.event(&event_id)).await;
+    assert_eq!(read["content"]["body"], "hello bob");
+}
+
+/// A reaction needs no key, but what it takes in about the members is for the
+/// messages behind it.
+#[tokio::test]
+async fn members_a_reaction_has_to_load_go_in_during_its_key_turn() {
+    let chat = Chat::in_room("send-reaction-members", true).await;
+    let event_id = chat.sent("react to me").await;
+    let outdated = chat.session.rooms.mark_members_outdated(room()).await;
+    assert!(outdated.is_ok(), "{outdated:?}");
+    let committed = pause::arm("rooms.members.committed");
+
+    let reacted = chat
+        .messages
+        .toggle_reaction(&target(), &event_id, "👍", None)
+        .await;
+    assert!(matches!(reacted, Ok(true)), "{reacted:?}");
+    committed.until_arrived().await;
+
+    assert!(chat.session.send.gates().is_key_taken(room()));
+    committed.release();
+}
+
+/// Bob was followed already, so turning the room encrypted changes nothing
+/// for the machine by itself.
+#[tokio::test]
+async fn a_followed_member_of_a_room_turning_encrypted_reads_what_is_sent() {
+    const OTHER: &str = "!other:localhost";
+    let chat = bob_looked_up_while_invited("send-late-device-encrypted").await;
+    let _bob = chat.bob().await;
+    let joined = vec![member(ALICE, "join", None), member(BOB, "join", None)];
+    chat.app
+        .server
+        .state()
+        .members
+        .insert(OTHER.to_owned(), joined.clone());
+    chat.app
+        .sync_rooms(json!({ OTHER: new_room(joined, false) }))
+        .await;
+    let turned = state_event("m.room.encryption", "", encryption());
+    let update = json!({ "required_state": [turned], "timeline": [] });
+    chat.app.sync_rooms(json!({ OTHER: update })).await;
+
+    let target = SendTarget::room(owned_room_id!("!other:localhost"));
+    let sent = chat
+        .messages
+        .send_text_and_wait(&target, text("hello bob"), None)
+        .await;
+
+    assert!(matches!(sent, Ok(SendOutcome::Sent(_))), "{sent:?}");
+    assert!(!chat.app.server.state().inbox(BOB, "BOB").is_empty());
 }
 
 /// Creates the encrypted room with Bob invited. Sync hasn't brought it, so

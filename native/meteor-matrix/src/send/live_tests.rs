@@ -5,9 +5,11 @@
 //!     cargo nextest run -p meteor-matrix --run-ignored only -E 'test(/send::live_/)'
 //! ```
 //!
-//! The homeserver needs the accounts `tpl1` and `tpl2`, each with its name and
-//! `-pass` as password, as those of `mt-hs` have. Keeping sync away is how the
-//! messages get ahead of it, so nothing here depends on how fast a server is.
+//! The homeserver needs the accounts `tpl1`, `tpl2` and `tpl3`, each with its
+//! name and `-pass` as password, as those of `mt-hs` have. Keeping sync away is
+//! how the messages get ahead of it, so nothing here depends on how fast a
+//! server is. Servers differ in what they report of a member who joins, so
+//! the test of that means something on Synapse and on Continuwuity alike.
 
 use super::{OutgoingText, RoomMessages, SendOutcome, SendTarget};
 use crate::{
@@ -30,7 +32,7 @@ use meteor_dto::{JoinRuleData, NewRoomAccessData};
 use meteor_net::{AuthFlow, SessionStore};
 use meteor_store::SendStage;
 use ruma::{
-    EventId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId,
+    EventId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId,
     api::{
         Direction,
         client::{
@@ -38,7 +40,7 @@ use ruma::{
             room::get_room_event,
         },
     },
-    events::StateEventType,
+    events::{StateEventType, room::member::MembershipState},
     serde::Raw,
 };
 use serde_json::Value;
@@ -72,8 +74,13 @@ fn text(body: &str) -> OutgoingText {
 
 /// A new device of `tpl2`, keys uploaded, that has yet to share a room.
 async fn reader(dir: &Path) -> (TestDevice, OwnedUserId) {
+    reader_named("tpl2", dir).await
+}
+
+async fn reader_named(name: &str, dir: &Path) -> (TestDevice, OwnedUserId) {
     let flow = must(AuthFlow::discover(&homeserver()).await);
-    let Ok(login) = flow.password_login("tpl2", "tpl2-pass", None).await else {
+    let password = format!("{name}-pass");
+    let Ok(login) = flow.password_login(name, &password, None).await else {
         panic!("logging in failed");
     };
     let store = SessionStore::at(dir.to_path_buf());
@@ -191,6 +198,22 @@ async fn synced(session: &Session, room_id: &RoomId) {
     }
 }
 
+/// Returns once sync brought `user_id` joining the room.
+async fn saw_join(session: &Session, room_id: &RoomId, user_id: &UserId) {
+    let mut changes = session.rooms.subscribe();
+    loop {
+        let (room, user) = (room_id.to_owned(), user_id.to_owned());
+        let member = session.store.read(move |tx| tx.member(&room, &user)).await;
+        if must(member).is_some_and(|member| member.membership == MembershipState::Join) {
+            return;
+        }
+        match changes.recv().await {
+            Ok(_) | Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => panic!("the rooms went away"),
+        }
+    }
+}
+
 async fn drained(session: &Session) {
     let mut updates = session.send.subscribe();
     loop {
@@ -217,6 +240,40 @@ async fn timeline(device: &TestDevice, room_id: &RoomId) -> Vec<Value> {
     events
         .map(|event| must(event.deserialize_as_unchecked()))
         .collect()
+}
+
+/// The reader's device doesn't exist yet when the sender first looks the
+/// reader up, so joining is the one thing left to tell of it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs METEOR_TEST_HOMESERVER"]
+async fn live_a_member_who_logs_in_after_the_invite_reads_what_is_sent_once_joined() {
+    let sender_dir = scratch_dir("send-live-late-sender");
+    let reader_dir = scratch_dir("send-live-late-reader");
+    let (manager, session) = sender(&sender_dir).await;
+    let server = session.crypto.machine().user_id().server_name().to_owned();
+    let invited = must(UserId::parse(format!("@tpl3:{server}")));
+    let room_id = created_room(&manager, invited.clone()).await;
+    let messages = RoomMessages::new(session.clone());
+    let target = SendTarget::room(room_id.clone());
+    synced(&session, &room_id).await;
+    sent(&messages, &target, "before the login").await;
+
+    let (reader, _) = reader_named("tpl3", &reader_dir).await;
+    let join = join_room_by_id::v3::Request::new(room_id.clone());
+    must(reader.net.send(join).await);
+    saw_join(&session, &room_id, &invited).await;
+    let event_id = sent(&messages, &target, "after the join").await;
+
+    let machine = session.crypto.machine();
+    let devices = must(machine.get_user_devices(&invited, None).await);
+    assert!(
+        devices.get(reader.driver.machine().device_id()).is_some(),
+        "the sender never looked the new device up"
+    );
+    takes_in_keys(&reader, 1).await;
+    let event = on_server(&reader, &room_id, &event_id).await;
+    let read = as_read_by(&reader, &room_id, &event).await;
+    assert_eq!(read["content"]["body"], "after the join");
 }
 
 #[tokio::test(flavor = "multi_thread")]

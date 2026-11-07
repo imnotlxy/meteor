@@ -573,7 +573,7 @@ async fn a_complete_member_list_needs_no_lookup() {
     };
     let stored = session
         .rooms
-        .store_all_members(&room_id, asked, Vec::new())
+        .store_all_members(&room_id, asked.into(), Vec::new().into())
         .await;
     assert!(stored.is_ok());
 

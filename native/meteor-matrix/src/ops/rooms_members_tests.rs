@@ -582,7 +582,7 @@ async fn a_change_of_members_waits_for_what_is_being_prepared() {
     assert!(poll!(&mut change).is_pending());
     let stored = session
         .rooms
-        .store_all_members(room, asked, Vec::new())
+        .store_all_members(room, asked.into(), Vec::new().into())
         .await;
     assert!(stored.is_ok(), "{stored:?}");
     let complete = || async {

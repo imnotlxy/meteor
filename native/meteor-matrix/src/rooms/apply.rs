@@ -496,13 +496,15 @@ pub(super) fn members_asked(
     })
 }
 
-/// What storing every member of a room found out about them.
+/// What a `/members` answer says that the store doesn't know yet.
 #[derive(Debug, Default)]
 pub struct AllMembers {
     pub encrypted: bool,
     /// Who can read what is sent to the room from now on.
     pub active: BTreeSet<OwnedUserId>,
-    /// That is not who the store had: the room key in use has to go.
+    /// Those of `active` the store has in another membership, or not at all.
+    pub arrived: BTreeSet<OwnedUserId>,
+    /// That is not who the store has: the room key in use has to go.
     pub recipients_changed: bool,
 }
 
@@ -510,72 +512,119 @@ fn is_active(membership: &MembershipState) -> bool {
     matches!(membership, MembershipState::Join | MembershipState::Invite)
 }
 
+/// One member event of a `/members` answer.
+struct AnsweredMember {
+    event_type: StateEventType,
+    state_key: String,
+    event_id: OwnedEventId,
+    user_id: OwnedUserId,
+    content: RoomMemberEventContent,
+}
+
+fn answered_members(
+    chunk: &[Raw<RoomMemberEvent>],
+) -> impl Iterator<Item = (&Raw<RoomMemberEvent>, AnsweredMember)> {
+    chunk.iter().filter_map(|raw| {
+        let head = raw.deserialize_as_unchecked::<StateHead>().ok()?;
+        let event_id = head.event_id?;
+        let user_id = UserId::parse(&head.state_key).ok()?;
+        let content = raw.get_field::<RoomMemberEventContent>("content").ok()??;
+        let member = AnsweredMember {
+            event_type: head.event_type,
+            state_key: head.state_key,
+            event_id,
+            user_id,
+            content,
+        };
+        Some((raw, member))
+    })
+}
+
+/// A member sync moved on since `asked` stays as sync left them: the answer
+/// may well have someone back who is gone by now.
+fn sync_moved_on(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    asked: &MembersAsked,
+    state_key: &str,
+) -> Result<bool, StoreError> {
+    let stored = tx.state_event(room_id, &StateEventType::RoomMember, state_key)?;
+    let stored = stored.map(|row| row.event_id);
+    Ok(stored.as_ref() != asked.member_events.get(state_key))
+}
+
+/// Reads what storing a `/members` answer to a request sent at `asked` would
+/// change, for what has to be done before anyone can see that.
+pub(super) fn members_found(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    asked: &MembersAsked,
+    chunk: &[Raw<RoomMemberEvent>],
+) -> Result<AllMembers, StoreError> {
+    let Some(room) = tx.room(room_id)? else {
+        return Ok(AllMembers::default());
+    };
+    let mut found = AllMembers {
+        encrypted: stored_encryption(tx, &room)? == RoomEncryption::Encrypted,
+        ..AllMembers::default()
+    };
+    for (_, member) in answered_members(chunk) {
+        let before = tx.member(room_id, &member.user_id)?;
+        let before = before.map(|row| row.membership);
+        if sync_moved_on(tx, room_id, asked, &member.state_key)? {
+            if before.as_ref().is_some_and(is_active) {
+                found.active.insert(member.user_id);
+            }
+            continue;
+        }
+        let membership = &member.content.membership;
+        found.recipients_changed |= changes_key_recipients(before.as_ref(), membership);
+        if is_active(membership) {
+            if before.as_ref() != Some(membership) {
+                found.arrived.insert(member.user_id.clone());
+            }
+            found.active.insert(member.user_id);
+        }
+    }
+    Ok(found)
+}
+
 /// Takes in a `/members` answer to a request sent at `asked`. A room gone by
-/// now stays gone, and a member sync moved on since stays as sync left them:
-/// the answer may well have someone back who is gone by now.
+/// now stays gone.
 pub(super) fn store_all_members(
     tx: &mut ReplayableTx<'_>,
     room_id: &RoomId,
     asked: &MembersAsked,
     chunk: &[Raw<RoomMemberEvent>],
     still_current: bool,
-) -> Result<AllMembers, StoreError> {
+) -> Result<(), StoreError> {
     let Some(mut room) = tx.room(room_id)? else {
-        return Ok(AllMembers::default());
+        return Ok(());
     };
     let power_levels = state::power_levels(tx, room_id)?;
-    let mut active = BTreeSet::new();
-    let mut recipients_changed = false;
-    for raw in chunk {
-        let Ok(head) = raw.deserialize_as_unchecked::<StateHead>() else {
-            continue;
-        };
-        let (Some(event_id), Ok(user_id)) = (head.event_id, UserId::parse(&head.state_key)) else {
-            continue;
-        };
-        let Ok(Some(content)) = raw.get_field::<RoomMemberEventContent>("content") else {
-            continue;
-        };
-        let stored = tx.state_event(room_id, &StateEventType::RoomMember, &head.state_key)?;
-        let stored = stored.map(|row| row.event_id);
-        if stored.as_ref() != asked.member_events.get(&head.state_key) {
-            if tx
-                .member(room_id, &user_id)?
-                .is_some_and(|row| is_active(&row.membership))
-            {
-                active.insert(user_id);
-            }
+    for (raw, member) in answered_members(chunk) {
+        if sync_moved_on(tx, room_id, asked, &member.state_key)? {
             continue;
         }
         tx.put_state_event(&StateRow {
             room_id: room_id.to_owned(),
-            event_type: head.event_type,
-            state_key: head.state_key,
-            event_id,
+            event_type: member.event_type,
+            state_key: member.state_key,
+            event_id: member.event_id,
             raw: raw.clone().cast_unchecked(),
         })?;
-        if is_active(&content.membership) {
-            active.insert(user_id.clone());
-        }
-        let before = tx.member(room_id, &user_id)?.map(|row| row.membership);
-        recipients_changed |= changes_key_recipients(before.as_ref(), &content.membership);
         tx.put_member(&MemberRow {
             room_id: room_id.to_owned(),
-            power: power_of(&power_levels, &user_id),
-            user_id,
-            membership: content.membership,
-            display_name: content.displayname,
-            avatar: content.avatar_url,
+            power: power_of(&power_levels, &member.user_id),
+            user_id: member.user_id,
+            membership: member.content.membership,
+            display_name: member.content.displayname,
+            avatar: member.content.avatar_url,
         })?;
     }
     // A gap since means members who changed unseen by both.
     room.members_complete |= still_current && tx.last_chunk_id(room_id)? == asked.last_chunk;
-    tx.put_room(&room)?;
-    Ok(AllMembers {
-        encrypted: stored_encryption(tx, &room)? == RoomEncryption::Encrypted,
-        active,
-        recipients_changed,
-    })
+    tx.put_room(&room)
 }
 
 fn apply_required_state(

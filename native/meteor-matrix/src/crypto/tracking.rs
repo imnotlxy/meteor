@@ -1,8 +1,12 @@
 //! What changes in a room mean for the users and keys of the machine.
 
 use super::driver::{CryptoDriver, CryptoError};
-use ruma::{OwnedUserId, RoomId, UserId, events::room::member::MembershipState};
-use std::collections::BTreeSet;
+use matrix_sdk_crypto::{DecryptionSettings, EncryptionSyncChanges, TrustRequirement};
+use ruma::{
+    OwnedUserId, RoomId, UserId, api::client::sync::sync_events::DeviceLists,
+    events::room::member::MembershipState,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What a sync says about the members of a room, for the machine to follow
 /// their devices. In an unencrypted room there are none to follow.
@@ -56,6 +60,51 @@ impl CryptoDriver {
         }
         let guard = self.guard().await?;
         guard.update_tracked_users(change.users_to_track()).await?;
+        self.wake_outgoing();
+        Ok(())
+    }
+
+    /// Has the devices of `users` fetched anew before anything is next sent
+    /// to them, for those who just came to share a room with us. They have to
+    /// be followed by now. A server need not list such a user in
+    /// `device_lists`, and the devices we fetched while they were invited may
+    /// be none at all, which would keep them from every key from then on.
+    ///
+    /// A sync is the only way to tell the machine a followed user changed, so
+    /// this is one that says nothing else. What such a round returns is at
+    /// most the local echo of a timed out verification being cancelled, which
+    /// nothing here reads.
+    pub async fn refresh_devices_of(
+        &self,
+        users: &BTreeSet<OwnedUserId>,
+    ) -> Result<(), CryptoError> {
+        let guard = self.guard().await?;
+        let mut device_lists = DeviceLists::new();
+        device_lists.changed = users
+            .iter()
+            .filter(|user| *user != guard.user_id())
+            .cloned()
+            .collect();
+        if device_lists.changed.is_empty() {
+            return Ok(());
+        }
+        let flow_steps = self.inner.flow_steps.lock().await;
+        guard
+            .receive_sync_changes_msc4186(
+                EncryptionSyncChanges {
+                    to_device_events: Vec::new(),
+                    changed_devices: &device_lists,
+                    one_time_keys_counts: &BTreeMap::new(),
+                    unused_fallback_keys: None,
+                    next_batch_token: None,
+                },
+                &DecryptionSettings {
+                    sender_device_trust_requirement: TrustRequirement::Untrusted,
+                },
+            )
+            .await?;
+        drop(flow_steps);
+        drop(guard);
         self.wake_outgoing();
         Ok(())
     }

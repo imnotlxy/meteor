@@ -74,6 +74,7 @@ pub use unread::{UnreadState, unread_mentions};
 
 use accepted::AcceptedWrite;
 use account::AccountView;
+use crate::crypto::pause;
 use meteor_dto::AccountUnreadData;
 use meteor_store::{ReadTx, ReplayableTx, Store, StoreError, SyncConnection};
 use meteor_sync::SyncBatch;
@@ -306,25 +307,39 @@ impl RoomsModel {
             .await
     }
 
+    /// What storing a `/members` answer would change.
+    pub async fn members_found(
+        &self,
+        room_id: &RoomId,
+        asked: Arc<MembersAsked>,
+        chunk: Arc<[Raw<RoomMemberEvent>]>,
+    ) -> Result<AllMembers, StoreError> {
+        let room_id = room_id.to_owned();
+        self.store
+            .read(move |tx| apply::members_found(tx, &room_id, &asked, &chunk))
+            .await
+    }
+
     /// Stores what `/members` said of `room_id`, all of whose members are
     /// known from here on, as far as sync didn't move on since `asked`.
+    /// Sending goes by this as soon as it is committed, whatever becomes of
+    /// the caller, so whatever that takes has to be done by now.
     pub async fn store_all_members(
         &self,
         room_id: &RoomId,
-        asked: MembersAsked,
-        chunk: Vec<Raw<RoomMemberEvent>>,
-    ) -> Result<AllMembers, StoreError> {
+        asked: Arc<MembersAsked>,
+        chunk: Arc<[Raw<RoomMemberEvent>]>,
+    ) -> Result<(), StoreError> {
         let stored_room = room_id.to_owned();
         let outdated = self.members_outdated.clone();
-        let members = self
-            .store
+        self.store
             .write_replayable(move |tx| {
                 let still_current = outdated.load(Ordering::SeqCst) == asked.generation();
                 apply::store_all_members(tx, &stored_room, &asked, &chunk, still_current)
             })
             .await?;
-        self.refresh(BTreeSet::from([room_id.to_owned()])).await?;
-        Ok(members)
+        pause::at("rooms.members.committed").await;
+        self.refresh(BTreeSet::from([room_id.to_owned()])).await
     }
 
     /// The setting of whether unknown message types show changed.

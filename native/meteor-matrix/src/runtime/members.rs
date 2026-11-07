@@ -2,7 +2,10 @@
 //! the sync data that brought them is committed.
 
 use super::Session;
-use crate::crypto::{CryptoError, RoomMembersChange, changes_key_recipients};
+use crate::{
+    crypto::{CryptoError, RoomMembersChange, changes_key_recipients},
+    rooms::MembersAsked,
+};
 use meteor_net::{NetError, SendOptions};
 use meteor_store::StoreError;
 use meteor_sync::SyncBatch;
@@ -14,12 +17,15 @@ use ruma::{
     },
     events::{
         StateEventType, TimelineEventType,
-        room::member::{MembershipState, RoomMemberEventContent},
+        room::member::{MembershipState, RoomMemberEvent, RoomMemberEventContent},
     },
     serde::Raw,
 };
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MembersError {
@@ -122,6 +128,26 @@ fn recipients_change(
     changes
 }
 
+/// Who `transitions` bring into the room, joined or invited, from anything
+/// else they were. Being there already says nothing new, however many times a
+/// response repeats it or a profile changes.
+fn arrivals(
+    memberships: &BTreeMap<OwnedUserId, MembershipState>,
+    transitions: &[(OwnedUserId, MembershipState)],
+) -> BTreeSet<OwnedUserId> {
+    let mut memberships = memberships.clone();
+    let mut arrived = BTreeSet::new();
+    for (user_id, membership) in transitions {
+        let before = memberships.insert(user_id.clone(), membership.clone());
+        if !is_active(Some(membership)) {
+            arrived.remove(user_id);
+        } else if before.as_ref() != Some(membership) {
+            arrived.insert(user_id.clone());
+        }
+    }
+    arrived
+}
+
 /// Tells the machine of the members in `batch`. Rooms the batch has nothing
 /// to say about the members of cost nothing, and the store is asked once.
 pub(super) async fn follow_batch(session: &Session, batch: &SyncBatch) -> Result<(), MembersError> {
@@ -164,6 +190,7 @@ pub(super) async fn follow_batch(session: &Session, batch: &SyncBatch) -> Result
             Ok(stored)
         })
         .await?;
+    let mut arrived = BTreeSet::new();
     for (room_id, members) in by_room {
         let before = stored.remove(room_id);
         let (was_encrypted, memberships) = before.map_or((false, BTreeMap::new()), |before| {
@@ -183,10 +210,15 @@ pub(super) async fn follow_batch(session: &Session, batch: &SyncBatch) -> Result
                 active: &active,
             })
             .await?;
-        if was_encrypted && recipients_change(memberships, members.transitions) {
-            session.crypto.discard_room_key(room_id).await?;
+        arrived.extend(active);
+        if was_encrypted {
+            arrived.extend(arrivals(&memberships, &members.transitions));
+            if recipients_change(memberships, members.transitions) {
+                session.crypto.discard_room_key(room_id).await?;
+            }
         }
     }
+    session.crypto.refresh_devices_of(&arrived).await?;
     Ok(())
 }
 
@@ -210,38 +242,86 @@ async fn active_members(
         .collect())
 }
 
+/// A `/members` answer, with what the store knew when it was asked for.
+struct MembersAnswer {
+    asked: Arc<MembersAsked>,
+    chunk: Arc<[Raw<RoomMemberEvent>]>,
+}
+
+async fn fetch_members(
+    session: &Session,
+    room_id: &RoomId,
+    options: SendOptions,
+) -> Result<MembersAnswer, MembersError> {
+    let asked = session.rooms.members_asked(room_id).await?;
+    let request = get_member_events::v3::Request::new(room_id.to_owned());
+    let response = session.net.send_with(request, options).await?;
+    Ok(MembersAnswer {
+        asked: Arc::new(asked),
+        chunk: response.chunk.into(),
+    })
+}
+
+/// Sending trusts the members as soon as they are stored, and a next reload
+/// finds nothing new in them, so the machine has to know first: all this is
+/// kept in the store of the machine and survives whatever stops this here.
+/// Doing it for a store that then fails costs a look at some devices.
+async fn take_in_members(
+    session: &Session,
+    room_id: &RoomId,
+    answer: MembersAnswer,
+) -> Result<(), MembersError> {
+    let MembersAnswer { asked, chunk } = answer;
+    let found = session
+        .rooms
+        .members_found(room_id, asked.clone(), chunk.clone())
+        .await?;
+    if found.encrypted {
+        let no_change = BTreeSet::new();
+        session
+            .crypto
+            .follow_room_members(RoomMembersChange {
+                is_encrypted: true,
+                was_encrypted: false,
+                changed: &no_change,
+                active: &found.active,
+            })
+            .await?;
+        session.crypto.refresh_devices_of(&found.arrived).await?;
+        if found.recipients_changed {
+            session.crypto.discard_room_key(room_id).await?;
+        }
+    }
+    session
+        .rooms
+        .store_all_members(room_id, asked, chunk)
+        .await?;
+    Ok(())
+}
+
 /// Fetches all members of a room. What sync brings is never all of them, so
 /// this is also how anyone who joined and left unseen comes up. Reloading says
-/// nothing by itself: the room key stays unless who gets it changed.
+/// nothing by itself: the room key stays unless who gets it changed. No event
+/// of the room gets ready while the answer goes in.
 pub(crate) async fn reload_members(
     session: &Session,
     room_id: &RoomId,
     options: SendOptions,
 ) -> Result<(), MembersError> {
-    let asked = session.rooms.members_asked(room_id).await?;
-    let request = get_member_events::v3::Request::new(room_id.to_owned());
-    let response = session.net.send_with(request, options).await?;
-    let changed = session
-        .rooms
-        .store_all_members(room_id, asked, response.chunk)
-        .await?;
-    if !changed.encrypted {
-        return Ok(());
-    }
-    let no_change = BTreeSet::new();
-    session
-        .crypto
-        .follow_room_members(RoomMembersChange {
-            is_encrypted: true,
-            was_encrypted: false,
-            changed: &no_change,
-            active: &changed.active,
-        })
-        .await?;
-    if changed.recipients_changed {
-        session.crypto.discard_room_key(room_id).await?;
-    }
-    Ok(())
+    let answer = fetch_members(session, room_id, options).await?;
+    let gates = session.send.gates();
+    let _key_turn = gates.key_turn(room_id).await;
+    take_in_members(session, room_id, answer).await
+}
+
+/// [`reload_members`] for who holds the room's key turn already.
+pub(crate) async fn reload_members_in_key_turn(
+    session: &Session,
+    room_id: &RoomId,
+    options: SendOptions,
+) -> Result<(), MembersError> {
+    let answer = fetch_members(session, room_id, options).await?;
+    take_in_members(session, room_id, answer).await
 }
 
 /// Asks the server whether a room is encrypted and keeps the answer. Only a

@@ -19,7 +19,9 @@ mod supervision;
 #[cfg(test)]
 pub(crate) mod testing;
 
-pub(crate) use members::{MembersError, reload_members, settle_room_encryption};
+pub(crate) use members::{
+    MembersError, reload_members, reload_members_in_key_turn, settle_room_encryption,
+};
 pub use room_list::encoded_room_list;
 pub use session::Session;
 pub use supervision::SyncControl;

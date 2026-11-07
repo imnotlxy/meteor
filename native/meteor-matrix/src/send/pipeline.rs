@@ -9,7 +9,7 @@ use super::{
 use crate::{
     crypto::CryptoError,
     rooms::{is_known_encrypted, stored_encryption},
-    runtime::{MembersError, Session, reload_members, settle_room_encryption},
+    runtime::{MembersError, Session, reload_members_in_key_turn, settle_room_encryption},
 };
 use futures_util::future::BoxFuture;
 use matrix_sdk_crypto::{CollectStrategy, EncryptionSettings};
@@ -319,6 +319,7 @@ impl RoomMessages {
         }
     }
 
+    /// For who holds the room's key turn.
     async fn recipients(&self, room_id: &RoomId) -> Result<Option<Recipients>, Stopped> {
         loop {
             let read_room = room_id.to_owned();
@@ -347,7 +348,8 @@ impl RoomMessages {
                         .await?;
                 }
                 RoomForSending::MembersUnknown => {
-                    reload_members(&self.session, room_id, SendOptions::until_cancelled()).await?;
+                    let options = SendOptions::until_cancelled();
+                    reload_members_in_key_turn(&self.session, room_id, options).await?;
                 }
             }
         }
@@ -361,14 +363,14 @@ impl RoomMessages {
         content: Raw<AnyMessageLikeEventContent>,
     ) -> Result<(MessageLikeEventType, Raw<AnyMessageLikeEventContent>), Stopped> {
         let clear = (event_type.into(), content.clone());
+        let gates = self.session.send.gates();
+        let _key_turn = gates.key_turn(room_id).await;
         // No client reads reactions from encrypted ones, as servers couldn't
         // aggregate them.
         if event_type == "m.reaction" {
             self.recipients(room_id).await?;
             return Ok(clear);
         }
-        let gates = self.session.send.gates();
-        let _key_turn = gates.key_turn(room_id).await;
         let Some(Recipients { users, settings }) = self.recipients(room_id).await? else {
             return Ok(clear);
         };
