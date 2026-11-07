@@ -36,10 +36,10 @@ class _FakeRecorder extends RecordPlatform {
     final previous = RecordPlatform.instance;
     RecordPlatform.instance = this;
     final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      _pathProviderChannel,
-      (call) async => directory.path,
-    );
+    messenger.setMockMethodCallHandler(_pathProviderChannel, (call) async {
+      await _lagBehindTheComposer();
+      return directory.path;
+    });
     addTearDown(() {
       RecordPlatform.instance = previous;
       messenger.setMockMethodCallHandler(_pathProviderChannel, null);
@@ -50,6 +50,10 @@ class _FakeRecorder extends RecordPlatform {
   static const _pathProviderChannel = MethodChannel(
     'plugins.flutter.io/path_provider',
   );
+
+  /// How long [waitUntil] waits for what only a hang would keep from happening;
+  /// joining runs in an isolate, which a loaded machine can hold up for seconds.
+  static const _hangGuard = Duration(minutes: 1);
 
   final WidgetTester tester;
   final Directory directory = Directory.systemTemp.createTempSync('voice');
@@ -115,13 +119,24 @@ class _FakeRecorder extends RecordPlatform {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
+  /// A continued recording shows as running before the recorder starts, and
+  /// the path lookup is what separates the two. Keeping it slower than a step
+  /// of [waitUntil] makes a test that takes one for the other fail every time,
+  /// not only when the machine is busy.
+  Future<void> _lagBehindTheComposer() {
+    final answer = Completer<void>();
+    Zone.root.createTimer(const Duration(milliseconds: 50), answer.complete);
+    return answer.future;
+  }
+
   /// Lets the page's file work, which runs outside the fake clock, finish.
   Future<void> waitFor(Finder finder) async {
     await waitUntil(finder.tryEvaluate);
   }
 
   Future<void> waitUntil(bool Function() condition) async {
-    for (var i = 0; i < 500 && !condition(); i++) {
+    final waited = Stopwatch()..start();
+    while (!condition() && waited.elapsed < _hangGuard) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
@@ -156,14 +171,21 @@ class _FakeRecorder extends RecordPlatform {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  /// Continues the paused recording, stuck in the starting recorder.
-  Future<void> continueUntilStuckStarting() async {
-    startGate = Completer();
+  /// Continues the paused recording, up to the recorder really running: the
+  /// pause button alone does not say so, the composer shows it ahead of that.
+  Future<void> continueRecording() async {
     final startsBefore = calls.where((call) => call == 'start').length;
     await tester.tap(_resumeButton);
     await waitUntil(
       () => calls.where((call) => call == 'start').length > startsBefore,
     );
+    await tester.pump();
+  }
+
+  /// Continues the paused recording, stuck in the starting recorder.
+  Future<void> continueUntilStuckStarting() async {
+    startGate = Completer();
+    await continueRecording();
     await tester.pump(const Duration(milliseconds: 300));
   }
 
@@ -374,14 +396,14 @@ void main() {
     expect(recorder.calls, ['start', 'stop']);
 
     await tester.tap(find.byIcon(Icons.play_arrow_rounded));
-    await recorder.waitUntil(
-      () => audio.players.any((player) => player.loadedUri != null),
-    );
     final pausedFile = recorder.files.single;
-    expect(audio.players.last.loadedUri, endsWith(pausedFile));
+    await recorder.waitUntil(
+      () => audio.players.any(
+        (player) => player.loadedUri?.endsWith(pausedFile) ?? false,
+      ),
+    );
 
-    await tester.tap(_resumeButton);
-    await recorder.waitFor(_pauseButton);
+    await recorder.continueRecording();
     expect(recorder.calls, ['start', 'stop', 'start']);
     await recorder.talk();
 
@@ -414,8 +436,7 @@ void main() {
     await recorder.waitFor(_resumeButton);
     final paused = recorder.files.single;
 
-    await tester.tap(_resumeButton);
-    await recorder.waitFor(_pauseButton);
+    await recorder.continueRecording();
     await tester.tap(_pauseButton);
     await recorder.waitFor(_resumeButton);
 
@@ -563,8 +584,7 @@ void main() {
       final recorder = _FakeRecorder(tester);
       await _openRoom(tester);
       await recorder.pauseAfterTalking();
-      await tester.tap(_resumeButton);
-      await recorder.waitFor(_pauseButton);
+      await recorder.continueRecording();
       await tester.pump(const Duration(milliseconds: 300));
       await recorder.talk();
       recorder.stopGate = Completer();
@@ -586,8 +606,7 @@ void main() {
       Finder ending,
     ) async {
       await recorder.pauseAfterTalking();
-      await tester.tap(_resumeButton);
-      await recorder.waitFor(_pauseButton);
+      await recorder.continueRecording();
       await tester.pump(const Duration(milliseconds: 300));
       await recorder.talk();
 
