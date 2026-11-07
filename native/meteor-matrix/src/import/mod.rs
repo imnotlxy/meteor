@@ -59,7 +59,7 @@ use meteor_faults::crash_point;
 use meteor_store::{MetaKey, Store, StoreError, SyncConnection, remove_database};
 use ruma::UserId;
 use std::{
-    fs::{File, TryLockError},
+    fs::{File, OpenOptions, TryLockError},
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -303,7 +303,8 @@ async fn write_everything(
 async fn move_into_place(staged: &Path, database: &Path) -> Result<(), ImportError> {
     let (staged, database) = (staged.to_owned(), database.to_owned());
     let moved = tokio::task::spawn_blocking(move || -> io::Result<()> {
-        File::open(&staged)?.sync_all()?;
+        // Windows refuses to flush a handle opened only for reading.
+        OpenOptions::new().write(true).open(&staged)?.sync_all()?;
         remove_database(&database)?;
         crash_point!("import.rename.before");
         std::fs::rename(&staged, &database)?;

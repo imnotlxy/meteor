@@ -470,6 +470,9 @@ impl MessageIndex {
     }
 
     pub(super) fn read_progress(&self) -> IndexProgress {
+        // Windows refuses to replace a file another handle has open, so a read
+        // and `write_progress` must not overlap.
+        let _writer = self.writer.lock();
         self.directory
             .atomic_read(Path::new(PROGRESS_FILE))
             .ok()

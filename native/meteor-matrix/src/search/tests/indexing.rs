@@ -13,7 +13,14 @@ use super::{
 };
 use crate::crypto::DecryptedEvents;
 use crate::testing::scratch_dir;
-use std::{collections::BTreeSet, path::Path, sync::Arc};
+use std::{
+    collections::BTreeSet,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use tokio::sync::broadcast;
 
 fn message_index(path: &Path) -> MessageIndex {
@@ -197,6 +204,27 @@ fn survives_being_closed_and_opened_again_with_its_progress() {
     let index = message_index(&dir);
     assert_eq!(hits(&index, "!a", "持久"), ["$a"]);
     assert_eq!(index.read_progress(), progress);
+}
+
+#[test]
+fn saving_progress_holds_up_against_reads_of_it() {
+    let dir = scratch_dir("search-index");
+    let index = message_index(&dir);
+    let saved_all = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !saved_all.load(Ordering::Relaxed) {
+                index.read_progress();
+            }
+        });
+        for _ in 0..500 {
+            if let Err(error) = index.write_progress(&IndexProgress::default()) {
+                saved_all.store(true, Ordering::Relaxed);
+                panic!("the progress should save: {error}");
+            }
+        }
+        saved_all.store(true, Ordering::Relaxed);
+    });
 }
 
 #[test]
