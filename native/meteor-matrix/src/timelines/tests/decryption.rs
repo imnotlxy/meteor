@@ -2,6 +2,7 @@
 //! process took the key in.
 
 use super::super::room::INITIAL_EVENTS;
+use super::settling_previews::{edit_of, rows_of, shows_edit_of_original, until_row};
 use super::{Chat, ROOM, Writer, focused_on, must, room, text, thread_of};
 use crate::crypto::{
     BackupPhase, CryptoDriver, Holder, KeyRequest, OutgoingRequests, UNDECRYPTABLE_GRACE, pause,
@@ -743,6 +744,121 @@ fn row_awaits_key(chat: &Chat) -> bool {
 
 fn row_tells_undecryptable(chat: &Chat) -> bool {
     row(chat)["lastMessage"]["preview"]["type"] == "unableToDecrypt" && !row_awaits_key(chat)
+}
+
+#[tokio::test]
+async fn a_late_key_showing_no_message_sends_the_preview_through_older_history() {
+    let chat = Chat::start("late-preview-history", true).await;
+    let bob = Writer::new(&chat).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let request = json!({
+        "msgtype": "m.key.verification.request",
+        "body": "wants to verify",
+        "from_device": "BOB",
+        "methods": ["m.sas.v1"],
+        "to": ALICE,
+    });
+    let (older_message, _) = bob.encrypted("$message", plain("secret"), 1).await;
+    let (older_request, _) = bob.encrypted("$older", request.clone(), 2).await;
+    let (newest_request, _) = bob.encrypted("$newest", request, 3).await;
+    chat.answer(move |line, _| {
+        if line.contains("from=t1") {
+            let page = json!({ "chunk": [older_request.clone()], "start": "t1", "end": "t2" });
+            return Some(Route::ok(page));
+        }
+        line.contains("from=t2")
+            .then(|| Route::ok(json!({ "chunk": [older_message.clone()], "start": "t2" })))
+    });
+    chat.deliver(json!({
+        "timeline": [newest_request],
+        "prev_batch": "t1",
+        "limited": true,
+    }))
+    .await;
+
+    release_keys(&chat);
+
+    chat.app
+        .heard
+        .until(|heard| {
+            heard.iter().any(|heard| {
+                heard.name == "room_summary"
+                    && heard.data["id"] == ROOM
+                    && heard.data.to_string().contains("secret")
+            })
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn the_row_keeps_its_undecryptable_message_until_history_shows_what_came_before() {
+    let chat = Chat::start("kept-placeholder", true).await;
+    let bob = Writer::new(&chat).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let request = json!({
+        "msgtype": "m.key.verification.request",
+        "body": "wants to verify",
+        "from_device": "BOB",
+        "methods": ["m.sas.v1"],
+        "to": ALICE,
+    });
+    let (older_message, _) = bob.encrypted("$message", plain("secret"), 1).await;
+    let (newest_request, _) = bob.encrypted("$newest", request, 7).await;
+    chat.answer(move |line, _| {
+        line.contains("from=t1")
+            .then(|| Route::ok(json!({ "chunk": [older_message.clone()], "start": "t1" })))
+    });
+    let held = chat.app.server.requests.hold("/messages");
+    chat.deliver(json!({
+        "timeline": [newest_request],
+        "prev_batch": "t1",
+        "limited": true,
+    }))
+    .await;
+
+    release_keys(&chat);
+
+    held.until_arrived().await;
+    let rows = rows_of(&chat.app.heard.all(), ROOM);
+    let shown = rows.iter().position(|row| !row["lastMessage"].is_null());
+    let since_shown = &rows[shown.unwrap_or(rows.len())..];
+    assert!(!since_shown.is_empty(), "{rows:?}");
+    for row in since_shown {
+        assert_eq!(row["lastMessage"]["eventId"], "$newest", "{row}");
+        assert_eq!(row["lastMessage"]["timestampMillis"], 7, "{row}");
+        assert_eq!(row["lastMessage"]["preview"]["type"], "unableToDecrypt", "{row}");
+    }
+    held.release();
+    until_row(&chat, ROOM, |row| row.to_string().contains("secret")).await;
+}
+
+#[tokio::test]
+async fn an_original_from_the_server_asks_the_backup_for_a_key_it_lacks() {
+    let chat = Chat::start("original-in-backup", true).await;
+    let bob = Writer::new(&chat).await;
+    bob.new_session().await;
+    let (original, session) = bob.encrypted("$original", plain("first"), 1).await;
+    let key = BackupDecryptionKey::new();
+    serve_backup(&chat, &bob, &key, "1", Some(&session)).await;
+    open_backup(&chat, &key.to_base64()).await;
+    bob.new_session().await;
+    bob.device.send_room_key(ALICE, room()).await;
+    let (edit, _) = bob
+        .encrypted("$edit", edit_of("$original", "edited"), 2)
+        .await;
+    chat.answer(move |line, _| {
+        line.contains("/event/")
+            .then(|| Route::ok(original.clone()))
+    });
+    let held = chat.app.server.requests.hold(&in_the_path(&session));
+
+    chat.say(vec![edit]).await;
+
+    held.until_arrived().await;
+    held.release();
+    until_row(&chat, ROOM, shows_edit_of_original).await;
 }
 
 #[tokio::test]

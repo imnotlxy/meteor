@@ -4,11 +4,21 @@ use super::{
     Fixture, ROOM, TestResult, edit_by, encrypted, event, joined_room, redacted_copy, redaction,
     room_id, text, update,
 };
-use crate::rooms::{HistoryPage, HistoryUnavailable, RoomHistory, backfill_previews};
-use meteor_store::PreviewStatus;
+use crate::rooms::backfill::backfill_previews;
+use crate::rooms::{
+    BackfillSink, Backfills, FoundInHistory, HistoryPage, HistoryUnavailable, RoomHistory,
+};
+use meteor_store::{PreviewStatus, StoreError};
 use ruma::{EventId, RoomId, events::AnySyncTimelineEvent, serde::Raw};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+use tokio::sync::watch;
 
 const IGNORED: &str = "@ignored:localhost";
 const MALLORY: &str = "@mallory:localhost";
@@ -500,5 +510,142 @@ async fn a_redacted_copy_from_history_takes_the_place_of_what_was_decrypted() ->
     assert!(stored.decrypted.is_none());
     assert!(!stored.raw.json().get().contains("ciphertext"));
     assert_eq!(fixture.preview_body(ROOM)?.as_deref(), Some("older"));
+    Ok(())
+}
+
+/// Has nothing older for any room, and keeps its answers until told. The
+/// first `failures` answers fail.
+struct GatedHistory {
+    asking: watch::Sender<usize>,
+    most_asking: AtomicUsize,
+    asked: AtomicUsize,
+    open: watch::Sender<bool>,
+    failures: usize,
+}
+
+impl GatedHistory {
+    fn failing(failures: usize) -> Self {
+        Self {
+            asking: watch::Sender::new(0),
+            most_asking: AtomicUsize::new(0),
+            asked: AtomicUsize::new(0),
+            open: watch::Sender::new(false),
+            failures,
+        }
+    }
+}
+
+impl RoomHistory for GatedHistory {
+    async fn page(
+        &self,
+        _room_id: &RoomId,
+        _from: &str,
+        _limit: u16,
+    ) -> Result<HistoryPage, HistoryUnavailable> {
+        let turn = self.asked.fetch_add(1, Ordering::SeqCst);
+        self.asking.send_modify(|asking| {
+            *asking += 1;
+            self.most_asking.fetch_max(*asking, Ordering::SeqCst);
+        });
+        let opened = self.open.subscribe().wait_for(|open| *open).await.is_ok();
+        self.asking.send_modify(|asking| *asking -= 1);
+        if !opened || turn < self.failures {
+            return Err(HistoryUnavailable);
+        }
+        Ok(HistoryPage {
+            events: Vec::new(),
+            end: None,
+        })
+    }
+
+    async fn event(
+        &self,
+        _room_id: &RoomId,
+        _event_id: &EventId,
+    ) -> Result<Option<Raw<AnySyncTimelineEvent>>, HistoryUnavailable> {
+        Err(HistoryUnavailable)
+    }
+}
+
+struct NoSink;
+
+impl BackfillSink for NoSink {
+    async fn take(&self, _room_id: &RoomId, _found: FoundInHistory) {}
+}
+
+async fn until_asking<H: RoomHistory, S: BackfillSink>(
+    backfills: &mut Backfills<'_, H, S>,
+    history: &GatedHistory,
+    count: usize,
+) {
+    let mut asking = history.asking.subscribe();
+    tokio::select! {
+        () = backfills.next_finished() => panic!("a room finished before history answered"),
+        reached = asking.wait_for(|asking| *asking >= count) => assert!(reached.is_ok()),
+    }
+}
+
+async fn until_all_finished<H: RoomHistory, S: BackfillSink>(backfills: &mut Backfills<'_, H, S>) {
+    while backfills.is_busy() {
+        backfills.next_finished().await;
+    }
+}
+
+async fn status_of_any_room(fixture: &Fixture) -> Result<(), StoreError> {
+    fixture
+        .store
+        .read(|tx| tx.room(&room_id("!room0:localhost")).map(drop))
+        .await
+}
+
+#[tokio::test]
+async fn only_a_few_rooms_ask_for_history_at_a_time() -> TestResult {
+    let fixture = Fixture::new("backfills-at-a-time").await?;
+    let mut rooms = Vec::new();
+    for number in 0..6 {
+        let room = format!("!room{number}:localhost");
+        fixture
+            .sync_room(&room, limited(vec![hidden("$new")]))
+            .await?;
+        rooms.push(room_id(&room));
+    }
+    let history = GatedHistory::failing(0);
+    let mut backfills = Backfills::new(&fixture.model, &history, &NoSink);
+
+    backfills.want(rooms);
+    until_asking(&mut backfills, &history, 4).await;
+    // Rooms past the limit would get here through the store as well, so going
+    // through the store gives them the time to show up.
+    let store_round_trips = async {
+        for _ in 0..100 {
+            assert!(status_of_any_room(&fixture).await.is_ok());
+        }
+    };
+    tokio::select! {
+        () = backfills.next_finished() => panic!("a room finished before history answered"),
+        () = store_round_trips => {}
+    }
+    history.open.send_replace(true);
+    until_all_finished(&mut backfills).await;
+
+    assert_eq!(history.asked.load(Ordering::SeqCst), 6);
+    assert_eq!(history.most_asking.load(Ordering::SeqCst), 4);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_room_wanted_again_while_busy_gets_another_walk_after_this_one() -> TestResult {
+    let fixture = needing_backfill("backfill-again").await?;
+    let history = GatedHistory::failing(1);
+    let mut backfills = Backfills::new(&fixture.model, &history, &NoSink);
+
+    backfills.want(vec![room_id(ROOM)]);
+    until_asking(&mut backfills, &history, 1).await;
+    backfills.want(vec![room_id(ROOM)]);
+    history.open.send_replace(true);
+    until_all_finished(&mut backfills).await;
+
+    assert_eq!(history.most_asking.load(Ordering::SeqCst), 1);
+    assert_eq!(status(&fixture).await?, PreviewStatus::Known);
     Ok(())
 }

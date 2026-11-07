@@ -262,9 +262,32 @@ pub(crate) fn choose(
         });
     }
     Ok(PreviewChoice {
-        source: None,
+        source: kept_source(tx, room, &scan, account)?,
         status: PreviewStatus::NeedsBackfill,
     })
+}
+
+/// What the room showed stays until its history finds a message or proves
+/// there is none, or the row would go blank and sink for the length of the
+/// walk. A redaction and an ignored sender already say it is gone for good.
+fn kept_source(
+    tx: &ReadTx<'_>,
+    room: &StoredRoom,
+    scan: &Scan,
+    account: &AccountView,
+) -> Result<Option<PreviewSource>, StoreError> {
+    let source = PreviewSource::of(room);
+    let Some(PreviewSource::Message { event_id, .. } | PreviewSource::State { event_id }) = &source
+    else {
+        return Ok(None);
+    };
+    let Some(event) = tx.event(&room.room_id, event_id)? else {
+        return Ok(None);
+    };
+    let is_gone = event.redacted
+        || scan.redacted.contains(event_id)
+        || account.ignored.contains(&event.sender);
+    Ok(if is_gone { None } else { source })
 }
 
 /// The original the room's preview is waiting for, unless the server already
@@ -395,13 +418,15 @@ pub(crate) fn brief(
                 Some(edit) => tx.event(room_id, &edit)?,
                 None => None,
             };
-            event_brief(tx, &event, edit.as_ref(), rules, push, account)
+            let brief = event_brief(tx, &event, edit.as_ref(), rules, push, account)?;
+            brief_or_kept(tx, room, &event, brief, push, account)
         }
         PreviewSource::State { event_id } => {
             let Some(event) = tx.event(room_id, &event_id)? else {
                 return Ok(None);
             };
-            event_brief(tx, &event, None, rules, push, account)
+            let brief = event_brief(tx, &event, None, rules, push, account)?;
+            brief_or_kept(tx, room, &event, brief, push, account)
         }
         PreviewSource::UnresolvedEdit { target, edit, .. } => {
             let Some(edit) = tx.event(room_id, &edit)? else {
@@ -421,6 +446,37 @@ pub(crate) fn brief(
             Ok(Some(brief))
         }
     }
+}
+
+/// An event kept for a room's walk through history may no longer read as a
+/// preview, as a key may just have shown it to be no message. It holds the
+/// row's place with what it showed until then.
+fn brief_or_kept(
+    tx: &ReadTx<'_>,
+    room: &StoredRoom,
+    event: &StoredEvent,
+    brief: Option<RoomMessageBriefData>,
+    push: &RoomPush<'_>,
+    account: &AccountView,
+) -> Result<Option<RoomMessageBriefData>, StoreError> {
+    if brief.is_some() || room.preview_status != PreviewStatus::NeedsBackfill {
+        return Ok(brief);
+    }
+    let preview = if event.event_type == TimelineEventType::RoomEncrypted {
+        MessagePreviewData::UnableToDecrypt
+    } else {
+        MessagePreviewData::Message
+    };
+    identified_brief(
+        tx,
+        event,
+        effective_raw(event),
+        preview,
+        false,
+        push,
+        account,
+    )
+    .map(Some)
 }
 
 fn event_brief(

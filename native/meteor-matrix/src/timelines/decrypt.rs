@@ -441,7 +441,19 @@ impl Timelines {
         events: &[Raw<AnySyncTimelineEvent>],
         request: KeyRequest,
     ) {
-        let stored = match self.read_events(room_id, ids_of(room_id, events)).await {
+        self.decrypt_and_show(room_id, ids_of(room_id, events), request)
+            .await;
+    }
+
+    /// Decrypts stored events, asks for the keys that lack, and takes what
+    /// that gave to the room's timeline and row.
+    pub(crate) async fn decrypt_and_show(
+        &self,
+        room_id: &RoomId,
+        ids: Vec<OwnedEventId>,
+        request: KeyRequest,
+    ) {
+        let stored = match self.read_events(room_id, ids).await {
             Ok(stored) => stored,
             Err(error) => {
                 eprintln!("meteor: reading events to decrypt failed: {error}");

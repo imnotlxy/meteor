@@ -7,12 +7,15 @@
 //! when sync next recovers.
 
 use super::{RoomsModel, event_log, preview};
-use futures_util::{StreamExt, stream};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use meteor_store::{ChunkRow, PreviewStatus, ReadTx, StoreError};
 use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId, events::AnySyncTimelineEvent, serde::Raw};
+#[cfg(test)]
+use std::collections::BTreeMap;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeSet, VecDeque},
     future::Future,
+    pin::Pin,
 };
 
 const PAGE_SIZE: u16 = 20;
@@ -33,6 +36,7 @@ pub struct HistoryPage {
 pub struct HistoryUnavailable;
 
 /// How a run over the rooms ended.
+#[cfg(test)]
 #[derive(Debug, Default)]
 pub struct Backfilled {
     /// Rooms that are still to do.
@@ -40,6 +44,23 @@ pub struct Backfilled {
     /// Stored events whose copies in the history showed them redacted, for
     /// the timelines showing them.
     pub redacted: BTreeMap<OwnedRoomId, Vec<OwnedEventId>>,
+}
+
+/// What a page or a fetched event turned up.
+#[derive(Debug, Default)]
+pub struct FoundInHistory {
+    /// Stored events whose copies showed them redacted, for the timelines
+    /// showing them.
+    pub redacted: Vec<OwnedEventId>,
+    /// Events that are new to the store. They arrive encrypted, and only
+    /// decrypting them tells whether they are messages at all.
+    pub stored: Vec<OwnedEventId>,
+}
+
+/// Takes what history turned up. The room's walk goes on after this returns,
+/// so what comes of it counts for the next step.
+pub trait BackfillSink: Sync {
+    fn take(&self, room_id: &RoomId, found: FoundInHistory) -> impl Future<Output = ()> + Send;
 }
 
 /// `GET /rooms/{room_id}/messages` going backwards.
@@ -105,14 +126,14 @@ async fn fetch_original(
     history: &impl RoomHistory,
     room_id: &RoomId,
     target: OwnedEventId,
-    redacted: &mut Vec<OwnedEventId>,
-) -> Result<(), BackfillError> {
+) -> Result<FoundInHistory, BackfillError> {
     let found = history
         .event(room_id, &target)
         .await
         .map_err(BackfillError::History)?
         .and_then(|raw| event_log::stored_event(room_id, &raw))
         .filter(|event| event.event_id == target);
+    let was_found = found.is_some();
     let write_room = room_id.to_owned();
     let own_user = model.user_id.clone();
     let copy_was_redacted = model
@@ -121,17 +142,21 @@ async fn fetch_original(
             None => preview::note_original_unavailable(tx, &write_room).map(|()| false),
         })
         .await?;
-    if copy_was_redacted {
-        redacted.push(target);
+    let mut found_in_history = FoundInHistory::default();
+    if was_found {
+        found_in_history.stored.push(target.clone());
     }
-    Ok(())
+    if copy_was_redacted {
+        found_in_history.redacted.push(target);
+    }
+    Ok(found_in_history)
 }
 
 async fn backfill_room(
     model: &RoomsModel,
     history: &impl RoomHistory,
+    sink: &impl BackfillSink,
     room_id: &RoomId,
-    redacted: &mut Vec<OwnedEventId>,
 ) -> Result<(), BackfillError> {
     loop {
         let turn = model.gap_turn(room_id).await;
@@ -140,11 +165,11 @@ async fn backfill_room(
             .store()
             .read(move |tx| wanted(tx, &owned_room_id))
             .await?;
-        match next {
+        let found = match next {
             Wanted::Nothing => return Ok(()),
             Wanted::Original(target) => {
                 drop(turn);
-                fetch_original(model, history, room_id, target, redacted).await?;
+                fetch_original(model, history, room_id, target).await?
             }
             Wanted::History { gap, token } => {
                 let page = history
@@ -157,36 +182,126 @@ async fn backfill_room(
                         event_log::fill_gap(tx, &gap, &page.events, page.end.as_deref(), &own_user)
                     })
                     .await?;
-                redacted.extend(filled.redacted);
+                drop(turn);
+                FoundInHistory {
+                    redacted: filled.redacted,
+                    stored: filled.placed,
+                }
             }
+        };
+        sink.take(room_id, found).await;
+    }
+}
+
+type Running<'a> = Pin<Box<dyn Future<Output = OwnedRoomId> + Send + 'a>>;
+
+/// Works through rooms as they come up, a few at a time. Each room goes on
+/// until its preview is settled or the server fails it, and none waits for
+/// another to finish before it shows.
+pub struct Backfills<'a, H, S> {
+    model: &'a RoomsModel,
+    history: &'a H,
+    sink: &'a S,
+    running: FuturesUnordered<Running<'a>>,
+    busy: BTreeSet<OwnedRoomId>,
+    /// Came up again while busy, maybe too late for the walk to see it.
+    again: BTreeSet<OwnedRoomId>,
+    waiting: VecDeque<OwnedRoomId>,
+}
+
+impl<'a, H: RoomHistory, S: BackfillSink> Backfills<'a, H, S> {
+    pub fn new(model: &'a RoomsModel, history: &'a H, sink: &'a S) -> Self {
+        Self {
+            model,
+            history,
+            sink,
+            running: FuturesUnordered::new(),
+            busy: BTreeSet::new(),
+            again: BTreeSet::new(),
+            waiting: VecDeque::new(),
+        }
+    }
+
+    pub fn is_busy(&self) -> bool {
+        !self.running.is_empty()
+    }
+
+    pub fn want(&mut self, rooms: Vec<OwnedRoomId>) {
+        for room_id in rooms {
+            if self.busy.contains(&room_id) {
+                self.again.insert(room_id);
+            } else if !self.waiting.contains(&room_id) {
+                self.waiting.push_back(room_id);
+            }
+        }
+        self.start_waiting();
+    }
+
+    /// Never returns when nothing is running, which
+    /// [`Self::is_busy`] tells.
+    pub async fn next_finished(&mut self) {
+        let Some(room_id) = self.running.next().await else {
+            return;
+        };
+        self.busy.remove(&room_id);
+        if self.again.remove(&room_id) {
+            self.waiting.push_back(room_id);
+        }
+        self.start_waiting();
+    }
+
+    fn start_waiting(&mut self) {
+        while self.running.len() < CONCURRENT_BACKFILLS {
+            let Some(room_id) = self.waiting.pop_front() else {
+                return;
+            };
+            self.busy.insert(room_id.clone());
+            let (model, history, sink) = (self.model, self.history, self.sink);
+            self.running.push(Box::pin(async move {
+                if let Err(BackfillError::Store(error)) =
+                    backfill_room(model, history, sink, &room_id).await
+                {
+                    eprintln!("meteor: settling the preview of {room_id} failed: {error}");
+                }
+                room_id
+            }));
         }
     }
 }
 
-/// Works through the rooms.
+/// Works through the rooms and tells how that went.
+#[cfg(test)]
 pub async fn backfill_previews(
     model: &RoomsModel,
     history: &impl RoomHistory,
     rooms: Vec<OwnedRoomId>,
 ) -> Backfilled {
-    stream::iter(rooms)
-        .map(|room_id| async move {
-            let mut redacted = Vec::new();
-            let result = backfill_room(model, history, &room_id, &mut redacted).await;
-            (room_id, result, redacted)
-        })
-        .buffer_unordered(CONCURRENT_BACKFILLS)
-        .fold(
-            Backfilled::default(),
-            |mut outcome, (room_id, result, redacted)| async move {
-                if !redacted.is_empty() {
-                    outcome.redacted.insert(room_id.clone(), redacted);
-                }
-                if result.is_err() {
-                    outcome.failed.insert(room_id);
-                }
-                outcome
-            },
-        )
-        .await
+    #[derive(Default)]
+    struct Collected(std::sync::Mutex<BTreeMap<OwnedRoomId, Vec<OwnedEventId>>>);
+    impl BackfillSink for Collected {
+        async fn take(&self, room_id: &RoomId, found: FoundInHistory) {
+            if !found.redacted.is_empty()
+                && let Ok(mut redacted) = self.0.lock()
+            {
+                redacted
+                    .entry(room_id.to_owned())
+                    .or_default()
+                    .extend(found.redacted);
+            }
+        }
+    }
+    let collected = Collected::default();
+    let mut failed = BTreeSet::new();
+    for room_id in rooms {
+        if backfill_room(model, history, &collected, &room_id)
+            .await
+            .is_err()
+        {
+            failed.insert(room_id);
+        }
+    }
+    Backfilled {
+        failed,
+        redacted: collected.0.into_inner().unwrap_or_default(),
+    }
 }

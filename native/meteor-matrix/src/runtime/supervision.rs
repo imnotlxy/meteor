@@ -14,10 +14,13 @@ use super::{
 };
 use crate::accounts::{Account, AccountEvent};
 use crate::crypto::{
-    CryptoError, E2eeChanges, E2eeHost, E2eeSync, OutgoingRequests, SyncEnd, earliest_of,
+    CryptoError, E2eeChanges, E2eeHost, E2eeSync, KeyRequest, OutgoingRequests, SyncEnd,
+    earliest_of,
 };
 use crate::ops::{keep_own_presence_alive, push_presence_changes, retry_read_receipts};
-use crate::rooms::{LeftElsewhereChecks, backfill_previews, mark_rooms_left_elsewhere};
+use crate::rooms::{
+    BackfillSink, Backfills, FoundInHistory, LeftElsewhereChecks, mark_rooms_left_elsewhere,
+};
 use crate::send::{self, RoomMessages};
 use crate::timelines;
 use meteor_dto::{ErrorCode, SyncState, UserIdentitiesChangedData};
@@ -46,7 +49,6 @@ pub struct SyncControl {
     /// Moves on when the room list is up to date again.
     caught_up: watch::Sender<u64>,
     /// Moves on when previews may have lost what they showed.
-    previews_unsettled: watch::Sender<u64>,
     history_gaps: watch::Sender<u64>,
     /// Moves on when that follows a failure.
     recoveries: watch::Sender<u64>,
@@ -73,7 +75,6 @@ impl Default for SyncControl {
             health: Mutex::default(),
             retry_now: watch::Sender::new(0),
             caught_up: watch::Sender::new(0),
-            previews_unsettled: watch::Sender::new(0),
             history_gaps: watch::Sender::new(0),
             recoveries: watch::Sender::new(0),
             reachable: watch::Sender::new(0),
@@ -157,12 +158,6 @@ impl SyncControl {
             until_told_otherwise(&mut retry_now, wait).await;
             attempt += 1;
         }
-    }
-
-    /// Has the previews stored events can't settle looked at without waiting
-    /// for the room list to catch up.
-    pub(crate) fn settle_previews(&self) {
-        self.previews_unsettled.send_modify(|count| *count += 1);
     }
 
     /// A room's timeline got a gap: sync may keep going without another
@@ -428,34 +423,45 @@ async fn follow_settings(running: Arc<Running>) {
     }
 }
 
-/// Goes over the previews stored events can't settle whenever the room list
-/// has caught up, when rooms that failed last time get their next chance, and
-/// when a change took away what previews showed: a sync that already caught up
-/// may be all that comes for a long time.
+/// What history turned up goes where it shows, a page at a time: a room that
+/// has a message among its encrypted events is done by that, whatever other
+/// rooms are still going through.
+struct BackfilledToTimelines<'a>(&'a timelines::Timelines);
+
+impl BackfillSink for BackfilledToTimelines<'_> {
+    async fn take(&self, room_id: &RoomId, found: FoundInHistory) {
+        if !found.redacted.is_empty() {
+            self.0.show_redacted(room_id, found.redacted).await;
+        }
+        if !found.stored.is_empty() {
+            self.0
+                .decrypt_and_show(room_id, found.stored, KeyRequest::History)
+                .await;
+        }
+    }
+}
+
+/// Goes over the previews stored events can't settle whenever a room comes up
+/// with one, and whenever the room list has caught up, which is when rooms
+/// that failed last time get their next chance.
 async fn settle_previews(running: Arc<Running>) {
     let server = ServerApi(running.session.net.clone());
+    let sink = BackfilledToTimelines(&running.session.timelines);
+    let rooms = &running.session.rooms;
     let mut caught_up = running.control().caught_up.subscribe();
-    let mut unsettled = running.control().previews_unsettled.subscribe();
+    let mut unsettled = rooms.subscribe_to_unsettled_previews();
+    let mut backfills = Backfills::new(rooms, &server, &sink);
     loop {
         let moved_on = tokio::select! {
             moved_on = caught_up.changed() => moved_on,
             moved_on = unsettled.changed() => moved_on,
+            () = backfills.next_finished(), if backfills.is_busy() => continue,
         };
         if moved_on.is_err() {
             return;
         }
-        let rooms = &running.session.rooms;
         match rooms.rooms_needing_backfill().await {
-            Ok(needing) => {
-                let backfilled = backfill_previews(rooms, &server, needing).await;
-                for (room_id, redacted) in backfilled.redacted {
-                    running
-                        .session
-                        .timelines
-                        .show_redacted(&room_id, redacted)
-                        .await;
-                }
-            }
+            Ok(needing) => backfills.want(needing),
             Err(error) => eprintln!("meteor: finding previews to settle failed: {error}"),
         }
     }

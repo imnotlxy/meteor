@@ -14,6 +14,7 @@ mod reading;
 mod search;
 mod search_index;
 mod sending;
+mod settling_previews;
 mod typing;
 mod views;
 mod window_search;

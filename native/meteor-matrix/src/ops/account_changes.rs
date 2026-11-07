@@ -30,7 +30,6 @@ pub(crate) async fn publish_account_changes(
     if changed(IGNORED_USER_LIST) {
         let content = stored_account_data(session, IGNORED_USER_LIST).await;
         account.emit(AccountEvent::IgnoredUsers(ignored_in(&content)));
-        session.sync.settle_previews();
     }
     if changed(RECENT_EMOJI) || changed(LEGACY_RECENT_EMOJI) {
         let recent = stored_recent_emoji(session).await;

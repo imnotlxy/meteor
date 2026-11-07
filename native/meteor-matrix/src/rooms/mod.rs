@@ -46,7 +46,8 @@ pub use accepted::AcceptedWrites;
 pub(crate) use apply::power_of as member_power;
 pub use apply::{AllMembers, Appended, ApplyContext, ApplyOutcome, MembersAsked, apply_batch};
 pub use backfill::{
-    BackfillError, Backfilled, HistoryPage, HistoryUnavailable, RoomHistory, backfill_previews,
+    BackfillError, BackfillSink, Backfills, FoundInHistory, HistoryPage, HistoryUnavailable,
+    RoomHistory,
 };
 pub use created::{CreatedRoom, DirectChat};
 pub(crate) use event_log::effective_raw;
@@ -77,7 +78,7 @@ use crate::crypto::pause;
 use accepted::AcceptedWrite;
 use account::AccountView;
 use meteor_dto::{AccountUnreadData, MessagePreviewData, RoomSummaryData};
-use meteor_store::{ReadTx, ReplayableTx, Store, StoreError, SyncConnection};
+use meteor_store::{PreviewStatus, ReadTx, ReplayableTx, Store, StoreError, SyncConnection};
 use meteor_sync::{RoomBatch, SyncBatch};
 use row::RowWork;
 use ruma::{
@@ -96,7 +97,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, broadcast};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, broadcast, watch};
 
 /// A row of the room list.
 #[derive(Debug)]
@@ -193,6 +194,8 @@ pub struct RoomsModel {
     /// One request to fill a room's gaps at a time, whoever asks: what comes
     /// back rewires the chunk chain around the gap it was asked for.
     gap_turns: Mutex<HashMap<OwnedRoomId, Arc<AsyncMutex<()>>>>,
+    /// Moves on when a room goes out whose preview takes older history.
+    previews_unsettled: watch::Sender<u64>,
     /// Holds a publish back between its read and taking the result in.
     #[cfg(test)]
     read_pause: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -240,6 +243,7 @@ impl RoomsModel {
             accepted: Arc::default(),
             changes,
             gap_turns: Mutex::default(),
+            previews_unsettled: watch::Sender::new(0),
             #[cfg(test)]
             read_pause: Mutex::default(),
         };
@@ -532,6 +536,12 @@ impl RoomsModel {
         self.publish(touched.into_iter().collect()).await
     }
 
+    /// Every change of a room goes out through [`Self::publish`], so whatever
+    /// leaves a preview to older history shows here, and no sync has to follow.
+    pub fn subscribe_to_unsettled_previews(&self) -> watch::Receiver<u64> {
+        self.previews_unsettled.subscribe()
+    }
+
     /// Rooms whose preview takes a look at older history.
     pub async fn rooms_needing_backfill(&self) -> Result<Vec<OwnedRoomId>, StoreError> {
         self.store
@@ -633,17 +643,21 @@ impl RoomsModel {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        let encoded = self
+        let (encoded, preview_unsettled) = self
             .store
             .read(move |tx| {
+                let preview_unsettled = any_preview_unsettled(tx, &rooms)?;
                 let encoded = encode_rows(tx, rooms, &held, rules.as_ref(), &user_id);
                 #[cfg(test)]
                 if let Some(pause) = pause {
                     pause();
                 }
-                encoded
+                Ok((encoded?, preview_unsettled))
             })
             .await?;
+        if preview_unsettled {
+            self.previews_unsettled.send_modify(|count| *count += 1);
+        }
         let mut rows = self.lock_rows();
         let revision = rows.revision + 1;
         let mut change = RoomListChange {
@@ -710,6 +724,18 @@ fn note_awaited_key(summary: &mut RoomSummaryData) {
 }
 
 type EncodedRows = Vec<(OwnedRoomId, Option<(Vec<u8>, AccountUnreadData)>)>;
+
+fn any_preview_unsettled(tx: &ReadTx<'_>, rooms: &[OwnedRoomId]) -> Result<bool, StoreError> {
+    for room_id in rooms {
+        if tx
+            .room(room_id)?
+            .is_some_and(|room| room.preview_status == PreviewStatus::NeedsBackfill)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 fn encode_rows(
     tx: &ReadTx<'_>,

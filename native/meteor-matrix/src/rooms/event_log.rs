@@ -744,6 +744,8 @@ pub(crate) fn gap_stands(
 pub(crate) struct FilledGap {
     /// Stored events that the page showed to have been redacted.
     pub(crate) redacted: Vec<OwnedEventId>,
+    /// Events the page added to the timeline.
+    pub(crate) placed: Vec<OwnedEventId>,
 }
 
 /// Puts a page of history in place of `gap`, its events given newest first
@@ -786,6 +788,7 @@ pub(crate) fn fill_gap(
             position,
         };
         tx.put_chunk_event(room_id, at, &event.event_id)?;
+        outcome.placed.push(event.event_id);
         position += 1;
     }
     let Some(end) = end.filter(|_| reached_known.is_none()) else {
