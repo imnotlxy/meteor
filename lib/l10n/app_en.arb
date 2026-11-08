@@ -3440,6 +3440,38 @@
   "roomListFilterNoUnread": "No unread chats",
   "roomListFilterNoMentions": "No unread mentions",
   "roomListFilterNoDirect": "No direct chats",
+  "roomListFilterRooms": "Rooms",
+  "@roomListFilterRooms": {
+    "description": "Room list filter chip showing group rooms, everything that is not a direct chat."
+  },
+  "roomListFilterPinned": "Pinned",
+  "@roomListFilterPinned": {
+    "description": "Room list filter chip showing pinned (favourite) rooms."
+  },
+  "roomListFilterLowPriority": "Low priority",
+  "@roomListFilterLowPriority": {
+    "description": "Room list filter chip showing rooms marked as low priority."
+  },
+  "roomListFilterInvites": "Invites",
+  "@roomListFilterInvites": {
+    "description": "Room list filter chip showing pending room invites."
+  },
+  "roomListFilterNoRooms": "No rooms",
+  "roomListFilterNoPinned": "No pinned chats",
+  "roomListFilterNoLowPriority": "No low priority chats",
+  "roomListFilterNoInvites": "No invites",
+  "roomListFilterNoMatches": "No chats match these filters",
+  "@roomListFilterNoMatches": {
+    "description": "Shown when several room list filters are selected together and no room matches all of them."
+  },
+  "roomTileMarkLowPriority": "Mark as low priority",
+  "@roomTileMarkLowPriority": {
+    "description": "Room list context menu action that moves the room to the bottom of the list."
+  },
+  "roomTileRemoveLowPriority": "Remove low priority",
+  "roomTileMarkingLowPriority": "Marking as low priority…",
+  "roomTileRemovingLowPriority": "Removing low priority…",
+  "roomListLowPriorityFailed": "Failed to update low priority",
   "roomListFilterEmptyHint": "Clear the filter to see all chats.",
   "roomListFolderEmpty": "No chats in this folder",
   "roomListFolderSaveFailed": "Failed to update folders",

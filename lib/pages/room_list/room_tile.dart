@@ -28,12 +28,16 @@ const roomTileShape = RoundedRectangleBorder(
 /// A list tile widget that displays a summary of a Matrix room.
 ///
 /// It shows the room avatar, name, last message, timestamp, and unread indicators.
-/// Supports a context menu for pinning, filing into custom folders, marking
+/// Supports a context menu for pinning or lowering the room's priority,
+/// filing into custom folders, marking
 /// two-person rooms as direct messages, muting, marking as unread, and
 /// leaving rooms.
 class RoomTile extends StatelessWidget {
   final RoomSummary room;
   final VoidCallback onPinToggle;
+
+  /// Marks the room as low priority or ends that; null hides the action.
+  final VoidCallback? onLowPriorityToggle;
   final VoidCallback? onDirectToggle;
   final VoidCallback? onTap;
   final VoidCallback? onAcceptInvite;
@@ -51,7 +55,10 @@ class RoomTile extends StatelessWidget {
   final VoidCallback? onEditFolders;
   final bool isInviteActionPending;
   final bool isLeaveRoomPending;
-  final bool isPinActionPending;
+
+  /// Whether pinning or low priority is being written, which both entries
+  /// wait for as they change the same thing.
+  final bool isPriorityActionPending;
   final bool isDirectActionPending;
   final bool isMuteActionPending;
   final bool isMarkUnreadActionPending;
@@ -64,6 +71,7 @@ class RoomTile extends StatelessWidget {
     super.key,
     required this.room,
     required this.onPinToggle,
+    this.onLowPriorityToggle,
     this.onDirectToggle,
     this.onTap,
     this.onAcceptInvite,
@@ -76,7 +84,7 @@ class RoomTile extends StatelessWidget {
     this.onEditFolders,
     this.isInviteActionPending = false,
     this.isLeaveRoomPending = false,
-    this.isPinActionPending = false,
+    this.isPriorityActionPending = false,
     this.isDirectActionPending = false,
     this.isMuteActionPending = false,
     this.isMarkUnreadActionPending = false,
@@ -141,9 +149,15 @@ class RoomTile extends StatelessWidget {
     return [
       RoomMenuPin(
         onPinToggle,
-        isPinned: room.isPinned,
-        isPending: isPinActionPending,
+        isPinned: room.priority == RoomPriority.favourite,
+        isPending: isPriorityActionPending,
       ),
+      if (onLowPriorityToggle case final onLowPriorityToggle?)
+        RoomMenuLowPriority(
+          onLowPriorityToggle,
+          isLowPriority: room.priority == RoomPriority.lowPriority,
+          isPending: isPriorityActionPending,
+        ),
       if (onEditFolders case final onEditFolders?)
         RoomMenuFolders(onEditFolders, isInFolder: room.folders.isNotEmpty),
       if (onDirectToggle != null)
@@ -294,6 +308,17 @@ final class RoomMenuPin extends RoomMenuOption {
   });
 }
 
+final class RoomMenuLowPriority extends RoomMenuOption {
+  final bool isLowPriority;
+  final bool isPending;
+
+  const RoomMenuLowPriority(
+    super.onChosen, {
+    required this.isLowPriority,
+    required this.isPending,
+  });
+}
+
 final class RoomMenuFolders extends RoomMenuOption {
   /// Whether the room is in a custom folder already, so the menu offers to
   /// change its folders rather than to add it to one.
@@ -383,6 +408,16 @@ class ContextMenuRegion extends StatelessWidget {
           (true, false) => l10n.roomTilePinning,
           (false, true) => l10n.roomTileUnpin,
           (false, false) => l10n.roomTilePin,
+        },
+        isPending,
+      ),
+      RoomMenuLowPriority(:final isLowPriority, :final isPending) => (
+        isLowPriority ? Icons.arrow_upward : Icons.arrow_downward,
+        switch ((isPending, isLowPriority)) {
+          (true, true) => l10n.roomTileRemovingLowPriority,
+          (true, false) => l10n.roomTileMarkingLowPriority,
+          (false, true) => l10n.roomTileRemoveLowPriority,
+          (false, false) => l10n.roomTileMarkLowPriority,
         },
         isPending,
       ),

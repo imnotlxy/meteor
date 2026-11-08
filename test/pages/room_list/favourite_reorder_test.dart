@@ -27,6 +27,7 @@ Map<String, Object?> _room(
   'isInvited': false,
   'isEncrypted': false,
   'isPinned': isPinned,
+  'isLowPriority': false,
   'favouriteOrder': ?order,
   'isDirect': false,
   'isSpace': false,

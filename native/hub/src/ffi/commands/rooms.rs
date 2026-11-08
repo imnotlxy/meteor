@@ -7,7 +7,7 @@ use super::{
 use crate::ffi::runtime::CommandOutput;
 use meteor_dto::{
     FavouriteOrderData, HistoryVisibilityData, JoinRuleData, NewRoomAccessData,
-    PowerLevelActionData, SpaceJoinActionData,
+    PowerLevelActionData, RoomPriorityData, SpaceJoinActionData,
 };
 use meteor_matrix::ops::{self, FolderSave, NewRoom};
 use serde::Deserialize;
@@ -266,9 +266,9 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             ops::set_room_marked_unread(call.account()?, &args.room_id, args.unread).await?;
             unit()
         })),
-        "set_room_pinned" => Ok(Box::pin(async move {
-            let args: SetRoomPinnedArgs = parse(call.args)?;
-            ops::set_room_pinned(call.account()?, &args.room_id, args.is_pinned).await?;
+        "set_room_priority" => Ok(Box::pin(async move {
+            let args: SetRoomPriorityArgs = parse(call.args)?;
+            ops::set_room_priority(call.account()?, &args.room_id, args.priority).await?;
             unit()
         })),
         "set_room_favourite_orders" => Ok(Box::pin(async move {
@@ -613,9 +613,9 @@ struct SetRoomMarkedUnreadArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SetRoomPinnedArgs {
+struct SetRoomPriorityArgs {
     room_id: String,
-    is_pinned: bool,
+    priority: RoomPriorityData,
 }
 
 #[derive(Deserialize)]

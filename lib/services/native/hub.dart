@@ -238,13 +238,15 @@ abstract base class AccountCommands {
   Future<void> leaveRoom(String roomId) =>
       _call('leave_room', {'roomId': roomId});
 
-  Future<void> setRoomPinned(
+  /// Makes the room a favourite, one of low priority or neither; it is
+  /// never both.
+  Future<void> setRoomPriority(
     String roomId,
-    bool isPinned, {
+    RoomPriority priority, {
     CommandCancellation? cancellation,
   }) => _call(
-    'set_room_pinned',
-    {'roomId': roomId, 'isPinned': isPinned},
+    'set_room_priority',
+    {'roomId': roomId, 'priority': priority.name},
     null,
     cancellation,
   );

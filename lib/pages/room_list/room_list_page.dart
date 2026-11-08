@@ -97,22 +97,32 @@ class _RoomListPageState extends State<RoomListPage>
   );
   final Map<String, Route<Object?>> _leaveRoomRoutesToPop = {};
   final PageCommands _tagWrites = PageCommands();
-  late final OptimisticRoomField<bool> _pinned = OptimisticRoomField(
-    read: (room) => room.isPinned,
-    apply: (room, isPinned) => room.copyWith(isPinned: isPinned),
-    toggled: (isPinned) => !isPinned,
-    write: (roomId, isPinned) => _tagWrites.run(
-      (cancellation) =>
-          Hub.setRoomPinned(roomId, isPinned, cancellation: cancellation),
+
+  /// One field for pinning and low priority, as a room has at most one of
+  /// them: the menu's two entries are two ways of toggling it.
+  late final OptimisticRoomField<RoomPriority> _priority = OptimisticRoomField(
+    read: (room) => room.priority,
+    apply: (room, priority) => room.copyWith(
+      isPinned: priority == RoomPriority.favourite,
+      isLowPriority: priority == RoomPriority.lowPriority,
     ),
-    failureMessage: (l10n) => l10n.roomListPinFailed,
+    toggled: (priority) => priority == RoomPriority.favourite
+        ? RoomPriority.normal
+        : RoomPriority.favourite,
+    write: (roomId, priority) => _tagWrites.run(
+      (cancellation) =>
+          Hub.setRoomPriority(roomId, priority, cancellation: cancellation),
+    ),
+    failureMessage: (l10n, priority) => priority == RoomPriority.lowPriority
+        ? l10n.roomListLowPriorityFailed
+        : l10n.roomListPinFailed,
   );
   final OptimisticRoomField<bool> _direct = OptimisticRoomField(
     read: (room) => room.isDirect,
     apply: (room, isDirect) => room.copyWith(isDirect: isDirect),
     toggled: (isDirect) => !isDirect,
     write: Hub.setRoomDirect,
-    failureMessage: (l10n) => l10n.roomListDirectFlagFailed,
+    failureMessage: (l10n, _) => l10n.roomListDirectFlagFailed,
   );
 
   /// Muting from the list only quiets a room to mentions; silencing it fully
@@ -125,7 +135,7 @@ class _RoomListPageState extends State<RoomListPage>
             ? RoomNotificationMode.mentionsOnly
             : RoomNotificationMode.allMessages,
         write: Hub.setRoomNotificationMode,
-        failureMessage: (l10n) => l10n.roomNotificationModeSaveFailed,
+        failureMessage: (l10n, _) => l10n.roomNotificationModeSaveFailed,
       );
 
   /// Only flips the room's own mark; its unread counts and read receipts stay
@@ -136,11 +146,11 @@ class _RoomListPageState extends State<RoomListPage>
         room.copyWith(isMarkedUnread: isMarkedUnread),
     toggled: (isMarkedUnread) => !isMarkedUnread,
     write: Hub.setRoomMarkedUnread,
-    failureMessage: (l10n) => l10n.roomListMarkUnreadFailed,
+    failureMessage: (l10n, _) => l10n.roomListMarkUnreadFailed,
     isSyncedOnAnswer: true,
   );
   late final List<OptimisticRoomField<Object>> _optimisticFields = [
-    _pinned,
+    _priority,
     _direct,
     _notificationMode,
     _markedUnread,
@@ -165,9 +175,9 @@ class _RoomListPageState extends State<RoomListPage>
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounceTimer;
   String _searchQuery = '';
-  RoomListFilter _filter = RoomListFilter.all;
+  Set<RoomListFilter> _filters = const {};
 
-  /// The custom folder chosen as the filter instead of [_filter].
+  /// The custom folder chosen to narrow the list along with [_filters].
   String? _folder;
   List<RoomSummary>? _foldersSource;
   List<RoomFolder> _folders = const [];
@@ -724,9 +734,9 @@ class _RoomListPageState extends State<RoomListPage>
 
   Widget _buildFilterBar() {
     return RoomListFilterBar(
-      selected: _filter,
+      selected: _filters,
       counts: _filterCountsOf(_rooms, _searchQuery),
-      onSelected: _onFilterSelected,
+      onToggled: _onFilterToggled,
       folders: _roomFolders,
       selectedFolder: _shownFolder,
       onFolderSelected: _onFolderSelected,
@@ -752,7 +762,7 @@ class _RoomListPageState extends State<RoomListPage>
     if (_filteredRooms.isEmpty) {
       return _NoSearchResultsState(
         query: _searchQuery,
-        filter: _filter,
+        filters: _filters,
         folder: _shownFolder,
       );
     }
@@ -869,7 +879,14 @@ class _RoomListPageState extends State<RoomListPage>
       room: room,
       isSelected: isOpen,
       reorderIndex: reorderIndex,
-      onPinToggle: () => _toggle(_pinned, room.id),
+      onPinToggle: () => _toggle(_priority, room.id),
+      onLowPriorityToggle: () => _toggle(
+        _priority,
+        room.id,
+        toggled: (priority) => priority == RoomPriority.lowPriority
+            ? RoomPriority.normal
+            : RoomPriority.lowPriority,
+      ),
       onDirectToggle: () => _toggle(_direct, room.id),
       onMuteToggle: () => _toggle(_notificationMode, room.id),
       onMarkUnreadToggle: isOpen ? null : () => _toggle(_markedUnread, room.id),
@@ -886,7 +903,7 @@ class _RoomListPageState extends State<RoomListPage>
       onReportRoom: room.isInvited ? null : () => _reportRoom(room),
       isInviteActionPending: _pendingInviteRoomIds.contains(room.id),
       isLeaveRoomPending: _pendingLeaveRoomIds.value.contains(room.id),
-      isPinActionPending: _pinned.isPending(room.id),
+      isPriorityActionPending: _priority.isPending(room.id),
       isDirectActionPending: _direct.isPending(room.id),
       isMuteActionPending: _notificationMode.isPending(room.id),
       isMarkUnreadActionPending: _markedUnread.isPending(room.id),
@@ -1409,10 +1426,12 @@ class _RoomListPageState extends State<RoomListPage>
     });
   }
 
-  void _onFilterSelected(RoomListFilter filter) {
+  void _onFilterToggled(RoomListFilter filter) {
     setState(() {
-      _filter = filter;
-      _folder = null;
+      _filters = RoomListFilter.toggle(_filters, filter);
+      if (!_filters.every((filter) => filter.combinesWithFolders)) {
+        _folder = null;
+      }
       _refilterRooms();
     });
   }
@@ -1420,7 +1439,9 @@ class _RoomListPageState extends State<RoomListPage>
   void _onFolderSelected(String? folder) {
     setState(() {
       _folder = folder;
-      _filter = RoomListFilter.all;
+      if (folder != null) {
+        _filters = {..._filters.where((filter) => filter.combinesWithFolders)};
+      }
       _refilterRooms();
     });
   }
@@ -1435,7 +1456,7 @@ class _RoomListPageState extends State<RoomListPage>
           (room) =>
               _isListed(room) &&
               _matchesSearch(room, normalizedQuery) &&
-              _filter.matches(room) &&
+              RoomListFilter.matchAll(_filters, room) &&
               (folder == null || room.folders.contains(folder)),
         )
         .toList();
@@ -1541,7 +1562,9 @@ class _RoomListPageState extends State<RoomListPage>
       _markedUnread.applyTo(
         _notificationMode.applyTo(
           _direct.applyTo(
-            _folderEdits.apply(_favouriteOrders.apply(_pinned.applyTo(chats))),
+            _folderEdits.apply(
+              _favouriteOrders.apply(_priority.applyTo(chats)),
+            ),
           ),
         ),
       ),
@@ -1757,12 +1780,12 @@ class _RoomListPageState extends State<RoomListPage>
 
   List<RoomSummary> _sortRooms(List<RoomSummary> rooms) {
     final invited = rooms.where((room) => room.isInvited).toList();
-    final pinned = rooms
-        .where((room) => !room.isInvited && room.isPinned)
+    List<RoomSummary> joinedWith(RoomPriority priority) => rooms
+        .where((room) => !room.isInvited && room.priority == priority)
         .toList();
-    final unpinned = rooms
-        .where((room) => !room.isInvited && !room.isPinned)
-        .toList();
+    final pinned = joinedWith(RoomPriority.favourite);
+    final normal = joinedWith(RoomPriority.normal);
+    final lowPriority = joinedWith(RoomPriority.lowPriority);
 
     int compareByLastMessage(RoomSummary a, RoomSummary b) {
       final aTime = a.lastMessage?.timestamp ?? DateTime(1970);
@@ -1772,9 +1795,10 @@ class _RoomListPageState extends State<RoomListPage>
 
     invited.sort(compareByLastMessage);
     pinned.sort((a, b) => compareFavourites(a, b, compareByLastMessage));
-    unpinned.sort(compareByLastMessage);
+    normal.sort(compareByLastMessage);
+    lowPriority.sort(compareByLastMessage);
 
-    return [...invited, ...pinned, ...unpinned];
+    return [...invited, ...pinned, ...normal, ...lowPriority];
   }
 
   static bool _isFavouriteRow(RoomSummary room) =>
@@ -1784,7 +1808,7 @@ class _RoomListPageState extends State<RoomListPage>
   /// while every room is listed, as their order is among all of them, and
   /// only once there are two to put in order. They follow the invites.
   ({int start, int end})? _reorderableFavouritesRange(List<RoomSummary> rows) {
-    if (_filter != RoomListFilter.all ||
+    if (_filters.isNotEmpty ||
         _shownFolder != null ||
         _searchQuery.trim().isNotEmpty) {
       return null;
@@ -1977,9 +2001,9 @@ class _RoomListPageState extends State<RoomListPage>
     CommandCancellation cancellation,
   ) async {
     final previousFolder = _folder;
-    final previousFilter = _filter;
+    final previousFilters = _filters;
     _folder = save.name;
-    _filter = RoomListFilter.all;
+    _filters = const {};
     final error = await _writeFolders(
       roomFolderChanges(
         _rooms,
@@ -1999,7 +2023,7 @@ class _RoomListPageState extends State<RoomListPage>
     if (mounted && error != null) {
       setState(() {
         _folder = previousFolder;
-        _filter = previousFilter;
+        _filters = previousFilters;
         _refilterRooms();
       });
     }
@@ -2061,10 +2085,13 @@ class _RoomListPageState extends State<RoomListPage>
 
   /// The reverted room already shows a failure, so the snackbar only appears
   /// with more error messages turned on.
+  /// [toggled] stands in for the field's own toggle, for a field the menu
+  /// changes in more than one way.
   Future<void> _toggle<T extends Object>(
     OptimisticRoomField<T> field,
-    String roomId,
-  ) async {
+    String roomId, {
+    T Function(T value)? toggled,
+  }) async {
     if (field.isPending(roomId)) {
       return;
     }
@@ -2074,7 +2101,7 @@ class _RoomListPageState extends State<RoomListPage>
       return;
     }
 
-    final value = field.toggled(field.read(room));
+    final value = (toggled ?? field.toggled)(field.read(room));
     setState(() {
       field.begin(roomId, value);
       _reapplyRoomOverrides();
@@ -2100,7 +2127,11 @@ class _RoomListPageState extends State<RoomListPage>
     });
 
     if (error != null) {
-      showHubErrorSnackBar(context, field.failureMessage(context.l10n), error);
+      showHubErrorSnackBar(
+        context,
+        field.failureMessage(context.l10n, value),
+        error,
+      );
     }
   }
 
@@ -2295,6 +2326,7 @@ class _SelectableRoomTile extends StatelessWidget {
   final RoomSummary room;
   final bool isSelected;
   final VoidCallback onPinToggle;
+  final VoidCallback? onLowPriorityToggle;
   final VoidCallback? onDirectToggle;
   final VoidCallback? onTap;
   final VoidCallback? onAcceptInvite;
@@ -2307,7 +2339,7 @@ class _SelectableRoomTile extends StatelessWidget {
   final VoidCallback? onEditFolders;
   final bool isInviteActionPending;
   final bool isLeaveRoomPending;
-  final bool isPinActionPending;
+  final bool isPriorityActionPending;
   final bool isDirectActionPending;
   final bool isMuteActionPending;
   final bool isMarkUnreadActionPending;
@@ -2318,6 +2350,7 @@ class _SelectableRoomTile extends StatelessWidget {
     required this.isSelected,
     this.reorderIndex,
     required this.onPinToggle,
+    this.onLowPriorityToggle,
     this.onDirectToggle,
     this.onTap,
     this.onAcceptInvite,
@@ -2330,7 +2363,7 @@ class _SelectableRoomTile extends StatelessWidget {
     this.onEditFolders,
     required this.isInviteActionPending,
     required this.isLeaveRoomPending,
-    required this.isPinActionPending,
+    required this.isPriorityActionPending,
     required this.isDirectActionPending,
     required this.isMuteActionPending,
     required this.isMarkUnreadActionPending,
@@ -2357,6 +2390,7 @@ class _SelectableRoomTile extends StatelessWidget {
         child: RoomTile(
           room: room,
           onPinToggle: onPinToggle,
+          onLowPriorityToggle: onLowPriorityToggle,
           onDirectToggle: onDirectToggle,
           onTap: onTap,
           onAcceptInvite: onAcceptInvite,
@@ -2369,7 +2403,7 @@ class _SelectableRoomTile extends StatelessWidget {
           onEditFolders: onEditFolders,
           isInviteActionPending: isInviteActionPending,
           isLeaveRoomPending: isLeaveRoomPending,
-          isPinActionPending: isPinActionPending,
+          isPriorityActionPending: isPriorityActionPending,
           isDirectActionPending: isDirectActionPending,
           isMuteActionPending: isMuteActionPending,
           isMarkUnreadActionPending: isMarkUnreadActionPending,
@@ -2563,12 +2597,12 @@ class _ChatPlaceholder extends StatelessWidget {
 
 class _NoSearchResultsState extends StatelessWidget {
   final String query;
-  final RoomListFilter filter;
+  final Set<RoomListFilter> filters;
   final String? folder;
 
   const _NoSearchResultsState({
     required this.query,
-    required this.filter,
+    required this.filters,
     this.folder,
   });
 
@@ -2576,14 +2610,20 @@ class _NoSearchResultsState extends StatelessWidget {
     if (trimmedQuery.isNotEmpty) {
       return l10n.roomListNoResultsForQuery(trimmedQuery);
     }
-    if (folder != null) {
-      return l10n.roomListFolderEmpty;
+    if (filters.isEmpty) {
+      return folder == null ? l10n.roomListNoResults : l10n.roomListFolderEmpty;
     }
-    return switch (filter) {
-      RoomListFilter.all => l10n.roomListNoResults,
+    if (filters.length > 1 || folder != null) {
+      return l10n.roomListFilterNoMatches;
+    }
+    return switch (filters.single) {
       RoomListFilter.unread => l10n.roomListFilterNoUnread,
       RoomListFilter.mentions => l10n.roomListFilterNoMentions,
       RoomListFilter.direct => l10n.roomListFilterNoDirect,
+      RoomListFilter.rooms => l10n.roomListFilterNoRooms,
+      RoomListFilter.pinned => l10n.roomListFilterNoPinned,
+      RoomListFilter.lowPriority => l10n.roomListFilterNoLowPriority,
+      RoomListFilter.invites => l10n.roomListFilterNoInvites,
     };
   }
 
@@ -2592,7 +2632,7 @@ class _NoSearchResultsState extends StatelessWidget {
     return StatusView(
       icon: Icons.search_off,
       title: _title(context.l10n, query.trim()),
-      message: filter == RoomListFilter.all && folder == null
+      message: filters.isEmpty && folder == null
           ? context.l10n.roomListNoResultsHint
           : context.l10n.roomListFilterEmptyHint,
     );

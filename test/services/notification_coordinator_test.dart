@@ -176,6 +176,7 @@ Map<String, Object?> _room({
     'isInvited': false,
     'isEncrypted': false,
     'isPinned': false,
+    'isLowPriority': false,
     'isDirect': isDirect,
     'isSpace': false,
     'activeMembersCount': 3,

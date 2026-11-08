@@ -23,6 +23,7 @@ Map<String, Object?> _room(String id, String name, {int unreadCount = 0}) => {
   'isInvited': false,
   'isEncrypted': false,
   'isPinned': false,
+  'isLowPriority': false,
   'isDirect': false,
   'isSpace': false,
   'activeMembersCount': 3,

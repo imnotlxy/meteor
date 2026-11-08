@@ -7,7 +7,7 @@ use super::{
     row::active_members,
     rules::RoomRules,
     state::RoomStateView,
-    tags::{FAVOURITE_TAG, USER_TAG_PREFIX, stored_tags},
+    tags::{FAVOURITE_TAG, LOW_PRIORITY_TAG, USER_TAG_PREFIX, stored_tags},
     upgrades,
 };
 use meteor_dto::{
@@ -20,6 +20,7 @@ use serde_json::Value;
 
 struct RoomTags {
     is_pinned: bool,
+    is_low_priority: bool,
     favourite_order: Option<f64>,
     folders: Vec<String>,
 }
@@ -34,6 +35,7 @@ fn room_tags(tx: &ReadTx<'_>, room: &StoredRoom) -> Result<RoomTags, StoreError>
     folders.sort();
     Ok(RoomTags {
         is_pinned: tags.contains_key(FAVOURITE_TAG),
+        is_low_priority: tags.contains_key(LOW_PRIORITY_TAG),
         favourite_order: tags
             .get(FAVOURITE_TAG)
             .and_then(|tag| tag.get("order"))
@@ -151,6 +153,7 @@ pub(crate) fn summary(
         is_invited,
         is_encrypted: room.is_encrypted(),
         is_pinned: tags.is_pinned,
+        is_low_priority: tags.is_low_priority,
         favourite_order: tags.favourite_order,
         folders: tags.folders,
         is_direct: room.is_direct,

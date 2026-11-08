@@ -28,7 +28,7 @@ void main() {
 
   RoomTile tile({
     RoomSummary room = _room,
-    bool isPinActionPending = false,
+    bool isPriorityActionPending = false,
     bool isDirectActionPending = false,
     bool isMuteActionPending = false,
     bool isMarkUnreadActionPending = false,
@@ -36,13 +36,14 @@ void main() {
   }) => RoomTile(
     room: room,
     onPinToggle: () => chosen.add('pin'),
+    onLowPriorityToggle: () => chosen.add('lowPriority'),
     onEditFolders: () => chosen.add('folders'),
     onDirectToggle: () => chosen.add('direct'),
     onMuteToggle: () => chosen.add('mute'),
     onMarkUnreadToggle: () => chosen.add('unread'),
     onReportRoom: () => chosen.add('report'),
     onLeaveRoom: () => chosen.add('leave'),
-    isPinActionPending: isPinActionPending,
+    isPriorityActionPending: isPriorityActionPending,
     isDirectActionPending: isDirectActionPending,
     isMuteActionPending: isMuteActionPending,
     isMarkUnreadActionPending: isMarkUnreadActionPending,
@@ -79,6 +80,7 @@ void main() {
 
     expect(entries(tester), [
       'Pin',
+      'Mark as low priority',
       'Add to folder',
       'Mark as DM',
       'Mute',
@@ -100,6 +102,7 @@ void main() {
 
   for (final (label, action) in [
     ('Pin', 'pin'),
+    ('Mark as low priority', 'lowPriority'),
     ('Add to folder', 'folders'),
     ('Mark as DM', 'direct'),
     ('Mute', 'mute'),
@@ -128,6 +131,26 @@ void main() {
     expect(chosen, isEmpty);
   });
 
+  testWidgets('a room of low priority offers to end that and to pin it', (
+    tester,
+  ) async {
+    await pumpTile(
+      tester,
+      tile(
+        room: const RoomSummary(
+          id: '!room:localhost',
+          name: 'Room',
+          isLowPriority: true,
+        ),
+      ),
+    );
+
+    await openMenu(tester);
+
+    expect(entries(tester).take(2), ['Pin', 'Remove low priority']);
+    expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
+  });
+
   testWidgets('labels and icons follow the state of the room', (tester) async {
     await pumpTile(
       tester,
@@ -148,6 +171,7 @@ void main() {
 
     expect(entries(tester), [
       'Unpin',
+      'Mark as low priority',
       'Change folders',
       'Unmark as DM',
       'Unmute',
@@ -171,7 +195,7 @@ void main() {
     await pumpTile(
       tester,
       tile(
-        isPinActionPending: true,
+        isPriorityActionPending: true,
         isDirectActionPending: true,
         isMuteActionPending: true,
         isMarkUnreadActionPending: true,
@@ -183,6 +207,7 @@ void main() {
 
     expect(entries(tester), [
       'Pinning…',
+      'Marking as low priority…',
       'Add to folder',
       'Marking as DM…',
       'Mute',
@@ -192,6 +217,7 @@ void main() {
     ]);
     for (final label in [
       'Pinning…',
+      'Marking as low priority…',
       'Marking as DM…',
       'Mute',
       'Mark as unread',

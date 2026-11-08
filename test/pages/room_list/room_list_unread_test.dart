@@ -32,6 +32,7 @@ Map<String, Object?> _room(
   'isInvited': false,
   'isEncrypted': false,
   'isPinned': false,
+  'isLowPriority': false,
   'isDirect': isDirect,
   'isSpace': false,
   'activeMembersCount': isDirect ? 2 : 3,
@@ -238,6 +239,8 @@ void main() {
     expect(find.text('Design'), findsOneWidget);
     expect(find.text('General'), findsNothing);
 
+    await selectFilter(tester, RoomListFilter.unread);
+    await selectFilter(tester, RoomListFilter.mentions);
     await selectFilter(tester, RoomListFilter.direct);
     expect(find.text('Alice'), findsOneWidget);
     expect(find.text('General'), findsNothing);

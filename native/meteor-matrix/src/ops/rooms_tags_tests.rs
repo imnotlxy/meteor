@@ -316,7 +316,7 @@ async fn pinning_makes_a_favourite_and_ends_low_priority() {
     )
     .await;
 
-    let pinned = set_room_pinned(&account, ROOM, true).await;
+    let pinned = set_room_priority(&account, ROOM, RoomPriorityData::Favourite).await;
 
     assert_eq!(pinned, Ok(()));
     assert_eq!(on_server(&app, ROOM), ["m.favourite", "u.Work"]);
@@ -334,7 +334,7 @@ async fn pinning_a_favourite_again_keeps_its_place_among_them() {
     )
     .await;
 
-    let pinned = set_room_pinned(&account, ROOM, true).await;
+    let pinned = set_room_priority(&account, ROOM, RoomPriorityData::Favourite).await;
 
     assert_eq!(pinned, Ok(()));
     assert_eq!(on_server(&app, ROOM), ["m.favourite"]);
@@ -352,11 +352,98 @@ async fn unpinning_shows_before_sync_brings_it_back() {
     )
     .await;
 
-    let unpinned = set_room_pinned(&account, ROOM, false).await;
+    let unpinned = set_room_priority(&account, ROOM, RoomPriorityData::Normal).await;
 
     assert_eq!(unpinned, Ok(()));
     assert!(on_server(&app, ROOM).is_empty());
     assert!(stored(&account, ROOM).await.is_empty());
+}
+
+#[tokio::test]
+async fn low_priority_ends_a_favourite_and_keeps_the_rest() {
+    let (app, account) = tagged_room(
+        "low_priority_ends_a_favourite_and_keeps_the_rest",
+        json!({"m.favourite": {"order": 0.5}, "u.Work": {}}),
+    )
+    .await;
+
+    let lowered = set_room_priority(&account, ROOM, RoomPriorityData::LowPriority).await;
+
+    assert_eq!(lowered, Ok(()));
+    assert_eq!(on_server(&app, ROOM), ["m.lowpriority", "u.Work"]);
+    assert_eq!(
+        Value::Object(stored(&account, ROOM).await),
+        json!({"m.lowpriority": {}, "u.Work": {}}),
+    );
+}
+
+#[tokio::test]
+async fn low_priority_again_keeps_the_fields_of_its_tag() {
+    let (app, account) = tagged_room(
+        "low_priority_again_keeps_the_fields_of_its_tag",
+        json!({"m.lowpriority": {"order": 0.3}}),
+    )
+    .await;
+
+    let lowered = set_room_priority(&account, ROOM, RoomPriorityData::LowPriority).await;
+
+    assert_eq!(lowered, Ok(()));
+    assert_eq!(on_server(&app, ROOM), ["m.lowpriority"]);
+    assert_eq!(
+        Value::Object(stored(&account, ROOM).await),
+        json!({"m.lowpriority": {"order": 0.3}}),
+    );
+}
+
+#[tokio::test]
+async fn normal_priority_takes_off_both_tags() {
+    let (app, account) = tagged_room(
+        "normal_priority_takes_off_both_tags",
+        json!({"m.favourite": {}, "m.lowpriority": {}, "u.Work": {}}),
+    )
+    .await;
+
+    let normal = set_room_priority(&account, ROOM, RoomPriorityData::Normal).await;
+
+    assert_eq!(normal, Ok(()));
+    assert_eq!(on_server(&app, ROOM), ["u.Work"]);
+    assert_eq!(
+        Value::Object(stored(&account, ROOM).await),
+        json!({"u.Work": {}}),
+    );
+}
+
+/// The new tag goes on first, so a room whose old tag the server refuses to
+/// take off is left with both, which reads as a favourite rather than as
+/// neither, and writing the priority again finishes it.
+#[tokio::test]
+async fn a_priority_change_stopped_half_way_leaves_both_tags() {
+    let (app, account) = tagged_room(
+        "a_priority_change_stopped_half_way_leaves_both_tags",
+        json!({"m.favourite": {"order": 0.5}}),
+    )
+    .await;
+    let refused = json!({ "errcode": "M_FORBIDDEN", "error": "refused" });
+    let route = Route::with_status("403 Forbidden", refused);
+    app.server.state().failures.push(("DELETE ", route));
+
+    let lowered = set_room_priority(&account, ROOM, RoomPriorityData::LowPriority).await;
+
+    assert_eq!(
+        lowered.map_err(|error| error.code),
+        Err(ErrorCode::Forbidden)
+    );
+    assert_eq!(on_server(&app, ROOM), ["m.favourite", "m.lowpriority"]);
+    assert_eq!(
+        Value::Object(stored(&account, ROOM).await),
+        json!({"m.favourite": {"order": 0.5}, "m.lowpriority": {}}),
+    );
+
+    app.server.state().failures.clear();
+    let again = set_room_priority(&account, ROOM, RoomPriorityData::LowPriority).await;
+
+    assert_eq!(again, Ok(()));
+    assert_eq!(on_server(&app, ROOM), ["m.lowpriority"]);
 }
 
 #[tokio::test]
@@ -368,7 +455,7 @@ async fn a_refused_tag_write_leaves_the_store_as_it_was() {
     .await;
     refuse(&app, "/tags/m.favourite");
 
-    let unpinned = set_room_pinned(&account, ROOM, false).await;
+    let unpinned = set_room_priority(&account, ROOM, RoomPriorityData::Normal).await;
 
     assert_eq!(
         unpinned.map_err(|error| error.code),
@@ -796,8 +883,163 @@ async fn a_tag_write_outlasts_a_failing_server() {
         state.failures.push(("/tags/m.lowpriority", failing));
     }
 
-    let pinned = set_room_pinned(&account, ROOM, true).await;
+    let pinned = set_room_priority(&account, ROOM, RoomPriorityData::Favourite).await;
 
     assert_eq!(pinned, Ok(()));
     assert_eq!(on_server(&app, ROOM), ["m.favourite"]);
+}
+
+fn server_tags(app: &App, room: &str) -> Value {
+    let state = app.server.state();
+    Value::Object(state.tags.get(room).cloned().unwrap_or_default())
+}
+
+#[tokio::test]
+async fn a_priority_goes_by_the_tags_on_the_server() {
+    let (app, account) = tagged_room("a_priority_goes_by_the_tags_on_the_server", json!({})).await;
+    let elsewhere = tags(json!({"m.favourite": {"order": 0.5}, "m.lowpriority": {"order": 0.3}}));
+    app.server.state().tags.insert(ROOM.to_owned(), elsewhere);
+
+    let lowered = set_room_priority(&account, ROOM, RoomPriorityData::LowPriority).await;
+
+    assert_eq!(lowered, Ok(()));
+    assert_eq!(
+        server_tags(&app, ROOM),
+        json!({"m.lowpriority": {"order": 0.3}})
+    );
+}
+
+#[tokio::test]
+async fn pinning_keeps_the_place_another_device_gave_the_favourite() {
+    let (app, account) = tagged_room(
+        "pinning_keeps_the_place_another_device_gave_the_favourite",
+        json!({}),
+    )
+    .await;
+    let elsewhere = tags(json!({"m.favourite": {"order": 0.5}}));
+    app.server.state().tags.insert(ROOM.to_owned(), elsewhere);
+
+    let pinned = set_room_priority(&account, ROOM, RoomPriorityData::Favourite).await;
+
+    assert_eq!(pinned, Ok(()));
+    assert_eq!(
+        server_tags(&app, ROOM),
+        json!({"m.favourite": {"order": 0.5}})
+    );
+}
+
+#[tokio::test]
+async fn a_reorder_leaves_a_favourite_ended_elsewhere_ended() {
+    let (app, account) = tagged_room(
+        "a_reorder_leaves_a_favourite_ended_elsewhere_ended",
+        json!({"m.favourite": {"order": 0.5}}),
+    )
+    .await;
+    app.server.state().tags.insert(ROOM.to_owned(), Tags::new());
+    let orders = [FavouriteOrderData {
+        room_id: ROOM.to_owned(),
+        order: 0.25,
+    }];
+
+    let reordered = set_room_favourite_orders(&account, &orders).await;
+
+    assert_eq!(reordered, Ok(()));
+    assert_eq!(server_tags(&app, ROOM), json!({}));
+}
+
+fn reordering(account: &Arc<Account>, order: f64) -> JoinHandle<Result<(), HubError>> {
+    let account = account.clone();
+    tokio::spawn(async move {
+        let orders = [FavouriteOrderData {
+            room_id: ROOM.to_owned(),
+            order,
+        }];
+        set_room_favourite_orders(&account, &orders).await
+    })
+}
+
+fn lowering(account: &Arc<Account>) -> JoinHandle<Result<(), HubError>> {
+    let account = account.clone();
+    tokio::spawn(
+        async move { set_room_priority(&account, ROOM, RoomPriorityData::LowPriority).await },
+    )
+}
+
+async fn until_requested(app: &App, wanted: impl Fn(&str, &Value) -> bool) {
+    let is_requested = || {
+        let state = app.server.state();
+        state.requests.iter().any(|(line, body)| wanted(line, body))
+    };
+    while !is_requested() {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// Until `waiting` waits for the room that another edit holds, or has ended
+/// without waiting: one count for the holder, one for the waiter and one for
+/// this look at the lock.
+async fn until_waiting_for_room(account: &Account, waiting: &JoinHandle<Result<(), HubError>>) {
+    let Some(session) = account.session() else {
+        panic!("the account has no session");
+    };
+    let room = session.folders.rooms.of(&parse(ROOM));
+    while Arc::strong_count(&room) < 3 && !waiting.is_finished() {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// A reorder whose write the server keeps failing still wants the favourite
+/// tag. Lowering the room meanwhile waits for it, so that the reorder can't
+/// put the tag back once lowering has taken it off.
+#[tokio::test]
+async fn lowering_waits_for_a_reorder_under_way() {
+    let (app, account) = tagged_room(
+        "lowering_waits_for_a_reorder_under_way",
+        json!({"m.favourite": {"order": 0.5}}),
+    )
+    .await;
+    let failing = Route::with_status("503 Service Unavailable", json!({}));
+    let reorder_body = json!({"order": 0.25}).to_string();
+    app.server.state().outages.push((reorder_body, failing));
+    let reorder = reordering(&account, 0.25);
+    until_requested(&app, |line, body| {
+        line.starts_with("PUT ") && *body == json!({"order": 0.25})
+    })
+    .await;
+
+    let lower = lowering(&account);
+    until_waiting_for_room(&account, &lower).await;
+
+    assert!(!lower.is_finished());
+    stop_failing(&app);
+    assert!(reorder.await.is_ok_and(|reordered| reordered.is_ok()));
+    assert!(lower.await.is_ok_and(|lowered| lowered.is_ok()));
+    assert_eq!(server_tags(&app, ROOM), json!({"m.lowpriority": {}}));
+}
+
+/// Lowering that has put on its tag but not yet taken off the favourite one
+/// holds the room, so a reorder waits and then finds no favourite to order.
+#[tokio::test]
+async fn a_reorder_waits_for_lowering_under_way() {
+    let (app, account) = tagged_room(
+        "a_reorder_waits_for_lowering_under_way",
+        json!({"m.favourite": {"order": 0.5}}),
+    )
+    .await;
+    let failing = Route::with_status("503 Service Unavailable", json!({}));
+    app.server
+        .state()
+        .outages
+        .push(("DELETE ".to_owned(), failing));
+    let lower = lowering(&account);
+    until_requested(&app, |line, _| line.starts_with("DELETE ")).await;
+
+    let reorder = reordering(&account, 0.25);
+    until_waiting_for_room(&account, &reorder).await;
+
+    assert!(!reorder.is_finished());
+    stop_failing(&app);
+    assert!(lower.await.is_ok_and(|lowered| lowered.is_ok()));
+    assert!(reorder.await.is_ok_and(|reordered| reordered.is_ok()));
+    assert_eq!(server_tags(&app, ROOM), json!({"m.lowpriority": {}}));
 }

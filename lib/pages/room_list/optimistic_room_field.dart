@@ -14,7 +14,9 @@ class OptimisticRoomField<T extends Object> {
   /// The value a toggle changes [value] to.
   final T Function(T value) toggled;
   final Future<void> Function(String roomId, T value) write;
-  final String Function(AppLocalizations l10n) failureMessage;
+
+  /// Told the value that failed to be written.
+  final String Function(AppLocalizations l10n, T value) failureMessage;
 
   /// Whether the hub only answers once the synced field shows the write, so
   /// the server's value takes over even if a later write or another device

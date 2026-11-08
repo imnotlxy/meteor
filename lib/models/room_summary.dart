@@ -6,6 +6,10 @@ import 'package:meteor/models/message_preview.dart';
 /// How a room notifies, stored server-side as the account's push rules.
 enum RoomNotificationMode { allMessages, mentionsOnly, mute }
 
+/// Where a room sorts in the room list, kept as its `m.favourite` and
+/// `m.lowpriority` tags.
+enum RoomPriority { favourite, normal, lowPriority }
+
 /// A summary of a Matrix room's current state.
 ///
 /// Contains information needed to display the room in a list, such as
@@ -17,6 +21,10 @@ class RoomSummary {
   final bool isInvited;
   final bool isEncrypted;
   final bool isPinned;
+
+  /// Whether the room carries `m.lowpriority`; see [priority] for what counts
+  /// when it also carries `m.favourite`.
+  final bool isLowPriority;
 
   /// The `order` of the room's `m.favourite` tag: where it goes among the
   /// favourites, between 0 and 1. Null for favourites without one.
@@ -78,6 +86,7 @@ class RoomSummary {
     this.isInvited = false,
     this.isEncrypted = false,
     this.isPinned = false,
+    this.isLowPriority = false,
     this.favouriteOrder,
     this.folders = const [],
     this.isDirect = false,
@@ -113,6 +122,7 @@ class RoomSummary {
       isInvited: json.boolean('isInvited'),
       isEncrypted: json.boolean('isEncrypted'),
       isPinned: json.boolean('isPinned'),
+      isLowPriority: json.boolean('isLowPriority'),
       favouriteOrder: json.doubleOrNull('favouriteOrder'),
       folders: json.stringList('folders'),
       isDirect: json.boolean('isDirect'),
@@ -147,6 +157,14 @@ class RoomSummary {
   bool get canToggleDirect =>
       !isInvited && (isDirect || activeMembersCount == 2);
 
+  /// A room carrying both tags, from another client or a change that
+  /// stopped half way, stays a favourite until either is chosen again.
+  RoomPriority get priority => isPinned
+      ? RoomPriority.favourite
+      : isLowPriority
+      ? RoomPriority.lowPriority
+      : RoomPriority.normal;
+
   /// Whether the room waits for the user, through unread messages or their
   /// own mark.
   bool get isUnread =>
@@ -175,6 +193,7 @@ class RoomSummary {
     bool? isInvited,
     bool? isEncrypted,
     bool? isPinned,
+    bool? isLowPriority,
     double? favouriteOrder,
     List<String>? folders,
     bool? isDirect,
@@ -203,6 +222,7 @@ class RoomSummary {
       isInvited: isInvited ?? this.isInvited,
       isEncrypted: isEncrypted ?? this.isEncrypted,
       isPinned: isPinned ?? this.isPinned,
+      isLowPriority: isLowPriority ?? this.isLowPriority,
       favouriteOrder: favouriteOrder ?? this.favouriteOrder,
       folders: folders ?? this.folders,
       isDirect: isDirect ?? this.isDirect,

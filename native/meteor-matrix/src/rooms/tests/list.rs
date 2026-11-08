@@ -199,6 +199,34 @@ async fn tags_reach_the_row() -> TestResult {
     Ok(())
 }
 
+/// Another device moving a room between the favourites and the rooms of low
+/// priority reaches the row, which the list sorts by, as a change of it.
+#[tokio::test]
+async fn a_priority_changed_elsewhere_changes_the_row() -> TestResult {
+    let fixture = Fixture::new("priority").await?;
+    fixture.joined(ROOM, Vec::new()).await?;
+    let row = fixture.row(ROOM)?;
+    assert_eq!(row["isLowPriority"], json!(false));
+    let mut changes = fixture.model.subscribe();
+
+    fixture
+        .room_data(ROOM, "m.tag", json!({ "tags": { "m.lowpriority": {} } }))
+        .await?;
+    assert_eq!(next_change(&mut changes).await?.changed, [room_id(ROOM)]);
+    let row = fixture.row(ROOM)?;
+    assert_eq!(row["isLowPriority"], json!(true));
+    assert_eq!(row["isPinned"], json!(false));
+
+    fixture
+        .room_data(ROOM, "m.tag", json!({ "tags": { "m.favourite": {} } }))
+        .await?;
+    assert_eq!(next_change(&mut changes).await?.changed, [room_id(ROOM)]);
+    let row = fixture.row(ROOM)?;
+    assert_eq!(row["isLowPriority"], json!(false));
+    assert_eq!(row["isPinned"], json!(true));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_direct_chat_names_its_partner_before_its_members_are_loaded() -> TestResult {
     let fixture = Fixture::new("direct").await?;

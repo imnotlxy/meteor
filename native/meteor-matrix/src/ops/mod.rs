@@ -102,7 +102,7 @@ pub use rooms_spaces::{
 pub(crate) use rooms_spaces::{publish_space_list, publish_space_room_lists};
 pub use rooms_tags::{
     FolderEdits, FolderSave, delete_room_folder, interrupted_room_folder_save, save_room_folder,
-    set_room_favourite_orders, set_room_folders, set_room_pinned,
+    set_room_favourite_orders, set_room_folders, set_room_priority,
 };
 
 #[cfg(test)]

@@ -4802,6 +4802,48 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomListFilterNoDirect => 'No direct chats';
 
   @override
+  String get roomListFilterRooms => 'Rooms';
+
+  @override
+  String get roomListFilterPinned => 'Pinned';
+
+  @override
+  String get roomListFilterLowPriority => 'Low priority';
+
+  @override
+  String get roomListFilterInvites => 'Invites';
+
+  @override
+  String get roomListFilterNoRooms => 'No rooms';
+
+  @override
+  String get roomListFilterNoPinned => 'No pinned chats';
+
+  @override
+  String get roomListFilterNoLowPriority => 'No low priority chats';
+
+  @override
+  String get roomListFilterNoInvites => 'No invites';
+
+  @override
+  String get roomListFilterNoMatches => 'No chats match these filters';
+
+  @override
+  String get roomTileMarkLowPriority => 'Mark as low priority';
+
+  @override
+  String get roomTileRemoveLowPriority => 'Remove low priority';
+
+  @override
+  String get roomTileMarkingLowPriority => 'Marking as low priority…';
+
+  @override
+  String get roomTileRemovingLowPriority => 'Removing low priority…';
+
+  @override
+  String get roomListLowPriorityFailed => 'Failed to update low priority';
+
+  @override
   String get roomListFilterEmptyHint => 'Clear the filter to see all chats.';
 
   @override

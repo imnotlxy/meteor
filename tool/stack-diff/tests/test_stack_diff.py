@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import unittest
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,6 +26,7 @@ from compare import (  # noqa: E402
     judge,
     load_allowlist,
 )
+from harness.headless import CommandFailed  # noqa: E402
 from harness.homeservers import Continuwuity, Synapse  # noqa: E402
 from harness.proxy import with_user_named  # noqa: E402
 from facts import LOADED_AT_FIRST_LOOK, UnreadGap, WorkloadFacts, facts_of  # noqa: E402
@@ -39,6 +41,8 @@ from normalize import (  # noqa: E402
 from stack_diff import AGREEMENT, UNEXPLAINED, UNFINISHED, compare_results  # noqa: E402
 from surfaces import (  # noqa: E402
     EXERCISED,
+    NOT_PORTED,
+    OLDER_BUILDS_PIN,
     REQUIRED_SURFACES,
     STEPS,
     TESTED,
@@ -46,6 +50,7 @@ from surfaces import (  # noqa: E402
     Surfaces,
     WrongCounts,
     keyword_counts,
+    pin_room,
     tiny_png,
 )
 from workload import ACTS_ON_WHAT_IS_SHOWN, generate  # noqa: E402
@@ -1053,6 +1058,70 @@ class AllowlistEntries(unittest.TestCase):
 
     def test_the_checked_in_allowlist_loads(self):
         load_allowlist(Path(__file__).resolve().parents[1] / "allowlist.toml")
+
+
+class CommandsOfABuild:
+    """A client that answers the commands a build has, and `notPorted` to the
+    rest, as the headless client does."""
+
+    def __init__(self, known: set[str], failing: dict[str, str] | None = None):
+        self.known = known
+        self.failing = failing or {}
+        self.sent: list[tuple[str, dict]] = []
+
+    def command(self, cmd: str, args: dict | None = None, account: str | None = None):
+        self.sent.append((cmd, args or {}))
+        if cmd in self.failing:
+            raise CommandFailed(cmd, self.failing[cmd], "")
+        if cmd not in self.known:
+            raise CommandFailed(cmd, NOT_PORTED, f"Command {cmd} is not ported")
+        return None
+
+
+class Pinning(unittest.TestCase):
+    def test_a_build_with_priorities_sets_one(self):
+        client = CommandsOfABuild({"set_room_priority"})
+        pin_room(client, "!r", True)
+        pin_room(client, "!r", False)
+        self.assertEqual(
+            client.sent,
+            [
+                ("set_room_priority", {"roomId": "!r", "priority": "favourite"}),
+                ("set_room_priority", {"roomId": "!r", "priority": "normal"}),
+            ],
+        )
+
+    def test_an_older_build_pins_as_it_did(self):
+        client = CommandsOfABuild({OLDER_BUILDS_PIN})
+        pin_room(client, "!r", True)
+        self.assertEqual(client.sent[-1], (OLDER_BUILDS_PIN, {"roomId": "!r", "isPinned": True}))
+
+    def test_any_other_failure_stays_a_failure(self):
+        client = CommandsOfABuild({"set_room_priority"}, {"set_room_priority": "network"})
+        with self.assertRaises(CommandFailed):
+            pin_room(client, "!r", True)
+        self.assertEqual([cmd for cmd, _ in client.sent], ["set_room_priority"])
+
+
+class CommandSurface(unittest.TestCase):
+    """A command this build no longer has fails a run only once it gets there,
+    so the names the tool sends are checked against the surface up front."""
+
+    def test_the_tool_sends_only_commands_this_build_has(self):
+        root = Path(__file__).resolve().parents[3]
+        surface = json.loads((root / "native/hub/src/ffi/dart_surface.json").read_text())
+        protocol = (root / "native/headless/PROTOCOL.md").read_text()
+        process_commands = set(re.findall(r"^\| `(\w+)` \|", protocol, re.MULTILINE))
+        known = set(surface["commands"]) | process_commands
+        tool = Path(__file__).resolve().parents[1]
+        sent = {
+            (path.name, name)
+            for path in tool.rglob("*.py")
+            if "tests" not in path.parts
+            for name in re.findall(r"\.command\(\s*\"(\w+)\"", path.read_text())
+        }
+        self.assertTrue(sent)
+        self.assertEqual({entry for entry in sent if entry[1] not in known}, set())
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ Map<String, Object?> _room(String id, String notificationMode) => {
   'isInvited': false,
   'isEncrypted': false,
   'isPinned': false,
+  'isLowPriority': false,
   'isDirect': false,
   'isSpace': false,
   'activeMembersCount': 3,

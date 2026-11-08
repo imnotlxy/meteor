@@ -252,6 +252,25 @@ class Actor {
     }
   }
 
+  /// The names of the tags this account has on [roomId].
+  Future<Set<String>> roomTags(String roomId) async {
+    final userId = Uri.encodeComponent(_login.userId);
+    final room = Uri.encodeComponent(roomId);
+    final tags = await _request(
+      'GET',
+      '$_clientApi/user/$userId/rooms/$room/tags',
+    );
+    return (tags['tags'] as Map<String, Object?>? ?? const {}).keys.toSet();
+  }
+
+  /// Puts tag [name] on [roomId], as another device of this user would.
+  Future<void> tagRoom(String roomId, String name) => _request(
+    'PUT',
+    '$_clientApi/user/${Uri.encodeComponent(_login.userId)}/rooms/'
+        '${Uri.encodeComponent(roomId)}/tags/${Uri.encodeComponent(name)}',
+    const {},
+  );
+
   Future<void> enableEncryption(String roomId) => _request(
     'PUT',
     '${_roomPath(roomId)}/state/m.room.encryption/',

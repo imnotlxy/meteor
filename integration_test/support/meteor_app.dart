@@ -208,11 +208,23 @@ class MeteorApp {
     await _tester.pump();
   }
 
-  /// Right-clicks [finder], which opens a message's menu on desktop.
+  /// Right-clicks [finder] with a mouse that comes and goes with the click,
+  /// which opens a message's or a room's menu on desktop. A touch with the
+  /// secondary button, which no device sends, never let go of a room tile
+  /// whose menu it opened, so that the tile took no second right-click.
   Future<void> secondaryTap(Finder finder) async {
     await waitFor(finder);
-    await _tester.tap(finder, buttons: kSecondaryButton);
-    await _tester.pump();
+    final mouse = TestPointer(
+      ++_lastFinger,
+      PointerDeviceKind.mouse,
+      null,
+      kSecondaryButton,
+    );
+    final position = _tester.getCenter(finder);
+    await _touch(mouse.addPointer(location: position));
+    await _touch(mouse.down(position));
+    await _touch(mouse.up());
+    await _touch(mouse.removePointer());
   }
 
   /// Holds the left mouse button and drags from the middle of [finder] by

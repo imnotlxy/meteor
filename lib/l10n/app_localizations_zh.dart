@@ -4802,6 +4802,48 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomListFilterNoDirect => 'No direct chats';
 
   @override
+  String get roomListFilterRooms => 'Rooms';
+
+  @override
+  String get roomListFilterPinned => 'Pinned';
+
+  @override
+  String get roomListFilterLowPriority => 'Low priority';
+
+  @override
+  String get roomListFilterInvites => 'Invites';
+
+  @override
+  String get roomListFilterNoRooms => 'No rooms';
+
+  @override
+  String get roomListFilterNoPinned => 'No pinned chats';
+
+  @override
+  String get roomListFilterNoLowPriority => 'No low priority chats';
+
+  @override
+  String get roomListFilterNoInvites => 'No invites';
+
+  @override
+  String get roomListFilterNoMatches => 'No chats match these filters';
+
+  @override
+  String get roomTileMarkLowPriority => 'Mark as low priority';
+
+  @override
+  String get roomTileRemoveLowPriority => 'Remove low priority';
+
+  @override
+  String get roomTileMarkingLowPriority => 'Marking as low priority…';
+
+  @override
+  String get roomTileRemovingLowPriority => 'Removing low priority…';
+
+  @override
+  String get roomListLowPriorityFailed => 'Failed to update low priority';
+
+  @override
   String get roomListFilterEmptyHint => 'Clear the filter to see all chats.';
 
   @override
@@ -10809,6 +10851,48 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomListFilterNoDirect => '没有私聊';
+
+  @override
+  String get roomListFilterRooms => '房间';
+
+  @override
+  String get roomListFilterPinned => '置顶';
+
+  @override
+  String get roomListFilterLowPriority => '低优先级';
+
+  @override
+  String get roomListFilterInvites => '邀请';
+
+  @override
+  String get roomListFilterNoRooms => '没有房间';
+
+  @override
+  String get roomListFilterNoPinned => '没有置顶会话';
+
+  @override
+  String get roomListFilterNoLowPriority => '没有低优先级会话';
+
+  @override
+  String get roomListFilterNoInvites => '没有邀请';
+
+  @override
+  String get roomListFilterNoMatches => '没有同时符合这些筛选条件的会话';
+
+  @override
+  String get roomTileMarkLowPriority => '标为低优先级';
+
+  @override
+  String get roomTileRemoveLowPriority => '取消低优先级';
+
+  @override
+  String get roomTileMarkingLowPriority => '正在标为低优先级…';
+
+  @override
+  String get roomTileRemovingLowPriority => '正在取消低优先级…';
+
+  @override
+  String get roomListLowPriorityFailed => '无法更新低优先级状态';
 
   @override
   String get roomListFilterEmptyHint => '取消筛选即可查看全部会话。';

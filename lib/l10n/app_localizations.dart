@@ -7569,6 +7569,90 @@ abstract class AppLocalizations {
   /// **'No direct chats'**
   String get roomListFilterNoDirect;
 
+  /// Room list filter chip showing group rooms, everything that is not a direct chat.
+  ///
+  /// In en, this message translates to:
+  /// **'Rooms'**
+  String get roomListFilterRooms;
+
+  /// Room list filter chip showing pinned (favourite) rooms.
+  ///
+  /// In en, this message translates to:
+  /// **'Pinned'**
+  String get roomListFilterPinned;
+
+  /// Room list filter chip showing rooms marked as low priority.
+  ///
+  /// In en, this message translates to:
+  /// **'Low priority'**
+  String get roomListFilterLowPriority;
+
+  /// Room list filter chip showing pending room invites.
+  ///
+  /// In en, this message translates to:
+  /// **'Invites'**
+  String get roomListFilterInvites;
+
+  /// No description provided for @roomListFilterNoRooms.
+  ///
+  /// In en, this message translates to:
+  /// **'No rooms'**
+  String get roomListFilterNoRooms;
+
+  /// No description provided for @roomListFilterNoPinned.
+  ///
+  /// In en, this message translates to:
+  /// **'No pinned chats'**
+  String get roomListFilterNoPinned;
+
+  /// No description provided for @roomListFilterNoLowPriority.
+  ///
+  /// In en, this message translates to:
+  /// **'No low priority chats'**
+  String get roomListFilterNoLowPriority;
+
+  /// No description provided for @roomListFilterNoInvites.
+  ///
+  /// In en, this message translates to:
+  /// **'No invites'**
+  String get roomListFilterNoInvites;
+
+  /// Shown when several room list filters are selected together and no room matches all of them.
+  ///
+  /// In en, this message translates to:
+  /// **'No chats match these filters'**
+  String get roomListFilterNoMatches;
+
+  /// Room list context menu action that moves the room to the bottom of the list.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark as low priority'**
+  String get roomTileMarkLowPriority;
+
+  /// No description provided for @roomTileRemoveLowPriority.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove low priority'**
+  String get roomTileRemoveLowPriority;
+
+  /// No description provided for @roomTileMarkingLowPriority.
+  ///
+  /// In en, this message translates to:
+  /// **'Marking as low priority…'**
+  String get roomTileMarkingLowPriority;
+
+  /// No description provided for @roomTileRemovingLowPriority.
+  ///
+  /// In en, this message translates to:
+  /// **'Removing low priority…'**
+  String get roomTileRemovingLowPriority;
+
+  /// No description provided for @roomListLowPriorityFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to update low priority'**
+  String get roomListLowPriorityFailed;
+
   /// No description provided for @roomListFilterEmptyHint.
   ///
   /// In en, this message translates to:

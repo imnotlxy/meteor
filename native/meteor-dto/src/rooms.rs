@@ -31,6 +31,10 @@ pub struct RoomSummaryData {
     pub is_invited: bool,
     pub is_encrypted: bool,
     pub is_pinned: bool,
+    /// Whether the room carries `m.lowpriority`. A room can carry it along
+    /// with `m.favourite` when another client put both, or when a write of
+    /// [`RoomPriorityData`] stopped half way; it then counts as a favourite.
+    pub is_low_priority: bool,
     /// The `order` of the room's `m.favourite` tag, if it has one.
     pub favourite_order: Option<f64>,
     /// The custom folders the room is in: its `u.*` tags without the prefix.
@@ -78,6 +82,16 @@ pub struct RoomSummaryData {
 pub struct FavouriteOrderData {
     pub room_id: String,
     pub order: f64,
+}
+
+/// Where a room is sorted in the room list, written as its `m.favourite`
+/// and `m.lowpriority` tags, of which a room has at most one.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RoomPriorityData {
+    Favourite,
+    Normal,
+    LowPriority,
 }
 
 /// What is left of a folder rename that stopped part way: the name it was

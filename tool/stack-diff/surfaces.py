@@ -39,6 +39,8 @@ if TYPE_CHECKING:
     from run import Run
 
 NOT_PORTED = "notPorted"
+# Older builds only; the command surface of this one has no such command.
+OLDER_BUILDS_PIN = "set_room_pinned"
 EXERCISED, UNCOVERED = "exercised", "uncovered"
 
 CONVERSATION = "encryptedConversation"
@@ -205,6 +207,19 @@ def join_when_invited(client: Client, room: str, who: str) -> None:
     client.until(
         lambda: (entry := summary()) and not entry["isInvited"], f"waiting for {who} to join"
     )
+
+
+def pin_room(client: Client, room: str, pinned: bool) -> None:
+    """Pins `room` or lets go of the pin. Builds before low priority only pin,
+    with a command that took its place and that newer builds answer
+    `notPorted`, as older ones do the newer command."""
+    try:
+        priority = "favourite" if pinned else "normal"
+        client.command("set_room_priority", {"roomId": room, "priority": priority})
+    except CommandFailed as failure:
+        if failure.code != NOT_PORTED:
+            raise
+        client.command(OLDER_BUILDS_PIN, {"roomId": room, "isPinned": pinned})
 
 
 class Surfaces:
@@ -902,7 +917,7 @@ class Surfaces:
         tested = self.tested
         steps = {}
 
-        tested.command("set_room_pinned", {"roomId": room, "isPinned": True})
+        pin_room(tested, room, True)
         steps["pinned"] = self.summary_once(room, lambda r: r["isPinned"], "waiting for the pin")
 
         orders = [{"roomId": room, "order": 0.25}]
@@ -938,7 +953,7 @@ class Surfaces:
         tested.command("set_room_marked_unread", {"roomId": room, "unread": False})
         self.summary_once(room, lambda r: not r["isMarkedUnread"], "waiting for the mark to go")
 
-        tested.command("set_room_pinned", {"roomId": room, "isPinned": False})
+        pin_room(tested, room, False)
         steps["unpinned"] = self.summary_once(
             room, lambda r: not r["isPinned"], "waiting for the pin to go"
         )

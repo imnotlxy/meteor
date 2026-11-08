@@ -75,7 +75,7 @@ pub(super) fn push_rule_turn(name: &str, issued: &Issued) -> Option<Turn> {
 const ENDED_BY_THEIR_PAGE: [&str; 7] = [
     "discover_rooms",
     "search_direct_chat_users",
-    "set_room_pinned",
+    "set_room_priority",
     "set_room_favourite_orders",
     "set_room_folders",
     "save_room_folder",

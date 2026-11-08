@@ -1,4 +1,4 @@
-//! The room's tags: pinning, the order of the favourites, and folders.
+//! The room's tags: its priority, the order of the favourites, and folders.
 //!
 //! Folders are user-defined `u.*` room tags, so that other clients which group
 //! rooms by tag show the same ones. A folder exists only while some room
@@ -16,7 +16,9 @@ use crate::accounts::Account;
 use crate::rooms::{FAVOURITE_TAG, LOW_PRIORITY_TAG, TaggedRoom, Tags, USER_TAG_PREFIX};
 use crate::runtime::Session;
 use futures_util::{StreamExt, future::join_all, stream};
-use meteor_dto::{ErrorCode, FavouriteOrderData, HubError, InterruptedRoomFolderSaveData};
+use meteor_dto::{
+    ErrorCode, FavouriteOrderData, HubError, InterruptedRoomFolderSaveData, RoomPriorityData,
+};
 use meteor_net::NetError;
 use ruma::{
     OwnedRoomId, RoomId,
@@ -42,7 +44,8 @@ const MAX_TAG_BYTES: usize = 255;
 /// How many rooms one folder edit changes at a time.
 const CONCURRENT_ROOM_EDITS: usize = 8;
 
-/// What keeps folder edits apart. A write can go on for as long as the server
+/// What keeps tag edits apart: those of folders, of a room's priority and of
+/// the order of favourites. A write can go on for as long as the server
 /// fails, so nothing here is shared by all edits while one is on the network:
 /// a room in trouble only holds back the edits that need that room, or that
 /// folder, and an edit given up on lets go of both.
@@ -179,31 +182,50 @@ fn tag_written(sent: Result<(), NetError>, failure: &str) -> Result<(), HubError
     sent.map_err(|error| error.to_hub(failure))
 }
 
-/// A pinned room is a favourite, which it can't be while it has low priority.
-/// The tag's fields stay when it is on the room already.
-pub async fn set_room_pinned(
+/// Makes the room a favourite, one of low priority or neither, which are
+/// its `m.favourite` and `m.lowpriority` tags. A room has at most one of
+/// them: the tag it gets goes on before the other comes off, so a write that
+/// stops half way leaves both, which reads as a favourite, and writing the
+/// priority again settles it. A tag on the room already keeps its fields,
+/// such as a favourite's place among them.
+///
+/// It goes by the tags the server holds rather than by what sync brought so
+/// far, since another device may have tagged the room meanwhile, and holds
+/// the room until its last write, so that a reorder of favourites can't put
+/// back a favourite tag this took off.
+pub async fn set_room_priority(
     account: &Account,
     room_id: &str,
-    is_pinned: bool,
+    priority: RoomPriorityData,
 ) -> Result<(), HubError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
-    while_running(account, write_pin(&session, &room_id, is_pinned)).await?
+    while_running(account, async {
+        let _room = session.folders.hold_room(&room_id).await;
+        write_priority(&session, &room_id, priority).await
+    })
+    .await?
 }
 
-async fn write_pin(session: &Session, room_id: &RoomId, is_pinned: bool) -> Result<(), HubError> {
-    if !is_pinned {
-        return remove_tag(session, room_id, FAVOURITE_TAG).await;
+async fn write_priority(
+    session: &Session,
+    room_id: &RoomId,
+    priority: RoomPriorityData,
+) -> Result<(), HubError> {
+    let tags = fetched_tags(session, room_id).await?;
+    let (put, removed): (Option<&str>, &[&str]) = match priority {
+        RoomPriorityData::Favourite => (Some(FAVOURITE_TAG), &[LOW_PRIORITY_TAG]),
+        RoomPriorityData::LowPriority => (Some(LOW_PRIORITY_TAG), &[FAVOURITE_TAG]),
+        RoomPriorityData::Normal => (None, &[FAVOURITE_TAG, LOW_PRIORITY_TAG]),
+    };
+    if let Some(name) = put {
+        let tag = tag_fields(&tags, name).unwrap_or_default();
+        put_tag(session, room_id, name, tag).await?;
     }
-    let tags = session
-        .rooms
-        .tags_of(room_id.to_owned())
-        .await
-        .map_err(store_failure)?;
-    let tag = tag_fields(&tags, FAVOURITE_TAG).unwrap_or_default();
-    put_tag(session, room_id, FAVOURITE_TAG, tag).await?;
-    if tags.contains_key(LOW_PRIORITY_TAG) {
-        remove_tag(session, room_id, LOW_PRIORITY_TAG).await?;
+    for name in removed {
+        if tags.contains_key(*name) {
+            remove_tag(session, room_id, name).await?;
+        }
     }
     Ok(())
 }
@@ -252,17 +274,16 @@ pub async fn set_room_favourite_orders(
 
 /// Changes only the `order` of the room's favourite tag: the tag's other
 /// fields and the room's other tags stay as they are. A room that is no
-/// favourite any more is left alone rather than made one again.
+/// favourite on the server any more, also by a change sync has not brought
+/// yet, is left alone rather than made one again; holding the room keeps a
+/// priority change from taking the tag off between the read and the write.
 async fn write_favourite_order(
     session: &Session,
     room_id: &RoomId,
     order: f64,
 ) -> Result<(), HubError> {
-    let tags = session
-        .rooms
-        .tags_of(room_id.to_owned())
-        .await
-        .map_err(store_failure)?;
+    let _room = session.folders.hold_room(room_id).await;
+    let tags = fetched_tags(session, room_id).await?;
     let Some(mut tag) = tag_fields(&tags, FAVOURITE_TAG) else {
         return Ok(());
     };

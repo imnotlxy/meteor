@@ -21,6 +21,7 @@ Map<String, Object?> _room([Map<String, Object?> changes = const {}]) => {
   'isInvited': false,
   'isEncrypted': false,
   'isPinned': false,
+  'isLowPriority': false,
   'isDirect': false,
   'isSpace': false,
   'activeMembersCount': 2,
@@ -77,9 +78,9 @@ class _Toggle {
 const _toggles = [
   _Toggle(
     name: 'pin',
-    command: 'set_room_pinned',
-    argument: 'isPinned',
-    sentValue: true,
+    command: 'set_room_priority',
+    argument: 'priority',
+    sentValue: 'favourite',
     field: 'isPinned',
     syncedValue: true,
     originalValue: false,
@@ -87,6 +88,19 @@ const _toggles = [
     pendingLabel: 'Unpinning…',
     doneLabel: 'Unpin',
     failureMessage: 'Failed to update pinned room',
+  ),
+  _Toggle(
+    name: 'low priority',
+    command: 'set_room_priority',
+    argument: 'priority',
+    sentValue: 'lowPriority',
+    field: 'isLowPriority',
+    syncedValue: true,
+    originalValue: false,
+    idleLabel: 'Mark as low priority',
+    pendingLabel: 'Removing low priority…',
+    doneLabel: 'Remove low priority',
+    failureMessage: 'Failed to update low priority',
   ),
   _Toggle(
     name: 'direct',
@@ -138,7 +152,7 @@ const _failure = NativeCommandResult(
   errorCode: 'network',
 );
 
-/// Locks in what the four optimistic toggles have in common and where they
+/// Locks in what the optimistic toggles have in common and where they
 /// differ: the change shows at once, a failure takes it back, and an answer
 /// only ends it for the unread mark, the others waiting for sync.
 void main() {
@@ -328,9 +342,68 @@ void main() {
     });
   }
 
+  testWidgets('pinning and low priority wait for each other, as both are '
+      'the room\'s priority', (tester) async {
+    await pumpPage(tester);
+    final gate = native.gates['set_room_priority'] = Completer<void>();
+    await choose(tester, 'Pin');
+
+    await openMenu(tester);
+    await tester.tap(
+      find.text('Marking as low priority…'),
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    await closeMenu(tester);
+    expect(native.argsOf('set_room_priority'), hasLength(1));
+
+    gate.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('low priority ends pinning and pinning ends low priority at '
+      'once', (tester) async {
+    await pumpPage(tester);
+    native.emitRoom(_room({'isPinned': true}));
+    await tester.pumpAndSettle();
+
+    await choose(tester, 'Mark as low priority');
+    await openMenu(tester);
+    expect(find.text('Pin'), findsOneWidget);
+    expect(find.text('Remove low priority'), findsOneWidget);
+    await closeMenu(tester);
+
+    native.emitRoom(_room({'isLowPriority': true}));
+    await tester.pumpAndSettle();
+    await choose(tester, 'Pin');
+    await openMenu(tester);
+    expect(find.text('Unpin'), findsOneWidget);
+    expect(find.text('Mark as low priority'), findsOneWidget);
+    await closeMenu(tester);
+
+    expect(native.argsOf('set_room_priority').map((args) => args['priority']), [
+      'lowPriority',
+      'favourite',
+    ]);
+  });
+
+  testWidgets('a room another client left with both tags shows as pinned and '
+      'can be lowered again', (tester) async {
+    await pumpPage(tester);
+    native.emitRoom(_room({'isPinned': true, 'isLowPriority': true}));
+    await tester.pumpAndSettle();
+
+    await choose(tester, 'Mark as low priority');
+
+    expect(
+      native.argsOf('set_room_priority').single['priority'],
+      'lowPriority',
+    );
+  });
+
   testWidgets('toggles of different kinds run side by side', (tester) async {
     await pumpPage(tester);
-    final pinGate = native.gates['set_room_pinned'] = Completer<void>();
+    final pinGate = native.gates['set_room_priority'] = Completer<void>();
     await choose(tester, 'Pin');
 
     await choose(tester, 'Mute');

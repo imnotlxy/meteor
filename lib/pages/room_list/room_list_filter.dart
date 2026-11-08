@@ -9,29 +9,82 @@ import 'package:meteor/widgets/pop_dialog_menu.dart';
 
 /// Quick filters of the room list, applied on top of the name search.
 ///
-/// Invites stay out of the unread filters: they are answered from the list
-/// itself and carry no unread messages of their own.
+/// As in Element X, the selected filters combine: a room shows when it
+/// matches all of them, and picking a filter lets go of those that could
+/// match no room along with it. Every filter but invites takes only joined
+/// rooms, as Element X's do: an invite is answered from the list itself and
+/// is no chat, room, unread message, priority or folder of the user's yet.
 enum RoomListFilter {
-  all,
   unread,
   mentions,
-  direct;
+  direct,
+  rooms,
+  pinned,
+  lowPriority,
+  invites;
 
   bool matches(RoomSummary room) => switch (this) {
-    RoomListFilter.all => true,
     RoomListFilter.unread => !room.isInvited && room.isUnread,
     RoomListFilter.mentions => !room.isInvited && room.unreadMentionsCount > 0,
-    RoomListFilter.direct => room.isDirect,
+    RoomListFilter.direct => !room.isInvited && room.isDirect,
+    RoomListFilter.rooms => !room.isInvited && !room.isDirect,
+    RoomListFilter.pinned =>
+      !room.isInvited && room.priority == RoomPriority.favourite,
+    RoomListFilter.lowPriority =>
+      !room.isInvited && room.priority == RoomPriority.lowPriority,
+    RoomListFilter.invites => room.isInvited,
   };
 
-  /// Whether the chip shows how many rooms match. Unread and mention counts
-  /// tell how much is waiting; the number of direct chats does not change
-  /// whether picking that filter is worth it, so it would only be noise.
-  bool get isCounted => this == unread || this == mentions;
+  /// Whether no room could match both this filter and [other].
+  bool excludes(RoomListFilter other) => switch (this) {
+    RoomListFilter.unread ||
+    RoomListFilter.mentions => other == RoomListFilter.invites,
+    RoomListFilter.direct =>
+      other == RoomListFilter.rooms || other == RoomListFilter.invites,
+    RoomListFilter.rooms =>
+      other == RoomListFilter.direct || other == RoomListFilter.invites,
+    RoomListFilter.pinned =>
+      other == RoomListFilter.lowPriority || other == RoomListFilter.invites,
+    RoomListFilter.lowPriority =>
+      other == RoomListFilter.pinned || other == RoomListFilter.invites,
+    RoomListFilter.invites =>
+      other == RoomListFilter.unread ||
+          other == RoomListFilter.mentions ||
+          other == RoomListFilter.direct ||
+          other == RoomListFilter.rooms ||
+          other == RoomListFilter.pinned ||
+          other == RoomListFilter.lowPriority,
+  };
+
+  /// Whether a custom folder can narrow the filter further: invites are in
+  /// no folder.
+  bool get combinesWithFolders => this != RoomListFilter.invites;
+
+  /// Whether the chip shows how many rooms match. Unread messages, mentions
+  /// and invites tell how much is waiting; how many rooms the other filters
+  /// hold does not change whether picking one is worth it, so it would only
+  /// be noise.
+  bool get isCounted =>
+      this == unread || this == mentions || this == RoomListFilter.invites;
+
+  /// Whether [room] matches every one of [filters]; none selected shows all.
+  static bool matchAll(Set<RoomListFilter> filters, RoomSummary room) =>
+      filters.every((filter) => filter.matches(room));
+
+  /// [selected] with [filter] picked or, when it was picked, let go of.
+  static Set<RoomListFilter> toggle(
+    Set<RoomListFilter> selected,
+    RoomListFilter filter,
+  ) {
+    if (selected.contains(filter)) {
+      return {...selected}..remove(filter);
+    }
+    return {...selected.where((other) => !filter.excludes(other)), filter};
+  }
 
   /// How many of [rooms] each counted filter would show.
   static Map<RoomListFilter, int> countsOf(Iterable<RoomSummary> rooms) {
-    final counted = selectable.where((filter) => filter.isCounted).toList();
+    final counted = values.where((filter) => filter.isCounted).toList();
     final counts = {for (final filter in counted) filter: 0};
     for (final room in rooms) {
       for (final filter in counted) {
@@ -42,23 +95,19 @@ enum RoomListFilter {
     }
     return counts;
   }
-
-  static const selectable = [
-    RoomListFilter.unread,
-    RoomListFilter.mentions,
-    RoomListFilter.direct,
-  ];
 }
 
 /// Row of Material 3 filter chips under the room search bar, lined up with its
 /// edges: the quick filters, then the user's custom folders and a chip to
-/// start a new one. Only one chip is selected at a time; selecting it again
-/// goes back to showing every room.
+/// start a new one. Quick filters combine with each other and with one
+/// folder, see [RoomListFilter]; selecting a chip again lets go of it.
 class RoomListFilterBar extends StatelessWidget {
-  /// The quick filter in effect, [RoomListFilter.all] while a folder is.
-  final RoomListFilter selected;
+  /// The quick filters in effect, none to show every room.
+  final Set<RoomListFilter> selected;
   final Map<RoomListFilter, int> counts;
-  final ValueChanged<RoomListFilter> onSelected;
+
+  /// Picks the filter or, when it is selected, lets go of it.
+  final ValueChanged<RoomListFilter> onToggled;
   final List<RoomFolder> folders;
   final String? selectedFolder;
   final ValueChanged<String?> onFolderSelected;
@@ -70,7 +119,7 @@ class RoomListFilterBar extends StatelessWidget {
     super.key,
     required this.selected,
     required this.counts,
-    required this.onSelected,
+    required this.onToggled,
     this.folders = const [],
     this.selectedFolder,
     required this.onFolderSelected,
@@ -81,10 +130,13 @@ class RoomListFilterBar extends StatelessWidget {
 
   String _label(AppLocalizations l10n, RoomListFilter filter) =>
       switch (filter) {
-        RoomListFilter.all => '',
         RoomListFilter.unread => l10n.roomListFilterUnread,
         RoomListFilter.mentions => l10n.roomListFilterMentions,
         RoomListFilter.direct => l10n.roomListFilterDirect,
+        RoomListFilter.rooms => l10n.roomListFilterRooms,
+        RoomListFilter.pinned => l10n.roomListFilterPinned,
+        RoomListFilter.lowPriority => l10n.roomListFilterLowPriority,
+        RoomListFilter.invites => l10n.roomListFilterInvites,
       };
 
   @override
@@ -104,7 +156,7 @@ class RoomListFilterBar extends StatelessWidget {
           child: Row(
             spacing: 8,
             children: [
-              for (final filter in RoomListFilter.selectable)
+              for (final filter in RoomListFilter.values)
                 FilterChip(
                   key: ValueKey(filter),
                   label: Text(
@@ -113,9 +165,8 @@ class RoomListFilterBar extends StatelessWidget {
                       counts[filter] ?? 0,
                     ),
                   ),
-                  selected: selectedFolder == null && selected == filter,
-                  onSelected: (isSelected) =>
-                      onSelected(isSelected ? filter : RoomListFilter.all),
+                  selected: selected.contains(filter),
+                  onSelected: (_) => onToggled(filter),
                 ),
               const SizedBox(height: 24, child: VerticalDivider(width: 1)),
               for (final folder in folders)

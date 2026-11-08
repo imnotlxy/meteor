@@ -15,6 +15,7 @@ void main() {
     'isInvited': false,
     'isEncrypted': false,
     'isPinned': false,
+    'isLowPriority': false,
     'isDirect': false,
     'isSpace': false,
     'activeMembersCount': 2,
