@@ -222,6 +222,8 @@ pub(super) struct Inner {
     /// machine would start a second SAS next to a start it is taking in.
     pub(super) flow_steps: Mutex<()>,
     pub(super) verification: watch::Sender<OwnVerification>,
+    pub(super) own_trust: watch::Sender<Option<bool>>,
+    pub(super) own_reads: Mutex<()>,
     catch_up: CatchUp,
 }
 
@@ -349,6 +351,8 @@ impl CryptoStoreAccess {
                 key_claim: Arc::default(),
                 flow_steps: Mutex::default(),
                 verification: watch::Sender::new(OwnVerification::Unknown),
+                own_trust: watch::Sender::new(None),
+                own_reads: Mutex::default(),
                 catch_up: CatchUp::new(),
             }),
         })
@@ -585,6 +589,13 @@ impl CryptoDriver {
     /// Whether this device is signed by its owner, as far as is known.
     pub fn own_verification(&self) -> watch::Receiver<OwnVerification> {
         self.inner.verification.subscribe()
+    }
+
+    /// Whether this device is signed by an identity it trusts, which is what
+    /// the other devices go by before they share secrets with it. `None`
+    /// until the store knows of this device.
+    pub fn own_trust(&self) -> watch::Receiver<Option<bool>> {
+        self.inner.own_trust.subscribe()
     }
 
     /// Gets the requests the machine has pending on their way now, instead

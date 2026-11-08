@@ -4,6 +4,7 @@
 use super::{
     driver::{CryptoDriver, CryptoError},
     outgoing::{OutgoingRequests, query_keys},
+    pause,
 };
 use matrix_sdk_crypto::CrossSigningBootstrapRequests;
 use meteor_faults::crash_point;
@@ -17,6 +18,9 @@ use ruma::{
     serde::Raw,
 };
 use std::collections::BTreeMap;
+
+pub(super) const QUEUED_BEHIND_A_READ: &str = "crypto.own_verification.queued";
+pub(super) const READ_THE_OWN_DEVICE: &str = "crypto.own_verification.read";
 
 /// Whether the account's owner signed this device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,18 +48,38 @@ impl CryptoDriver {
         Ok(())
     }
 
-    /// Reads off the store whether this device is verified.
+    /// Reads off the store whether this device is verified, and whether this
+    /// device trusts the identity that signed it.
     pub async fn update_own_verification(&self) {
-        let machine = self.machine();
-        let verification = match machine
-            .get_device(machine.user_id(), machine.device_id(), None)
-            .await
-        {
-            Ok(Some(device)) if device.is_cross_signed_by_owner() => OwnVerification::Verified,
-            Ok(Some(_)) => OwnVerification::Unverified,
-            Ok(None) | Err(_) => OwnVerification::Unknown,
+        // One read after another, each published before the next starts: a
+        // read that began before the identity became trusted would otherwise
+        // publish after one that saw it, and the trust it took back would be
+        // all a follower ever sees of it.
+        let _serialized = match self.inner.own_reads.try_lock() {
+            Ok(serialized) => serialized,
+            Err(_) => {
+                pause::at(QUEUED_BEHIND_A_READ).await;
+                self.inner.own_reads.lock().await
+            }
         };
+        let machine = self.machine();
+        let device = machine
+            .get_device(machine.user_id(), machine.device_id(), None)
+            .await;
+        drop(machine);
+        let (verification, trusted) = match device {
+            Ok(Some(device)) if device.is_cross_signed_by_owner() => (
+                OwnVerification::Verified,
+                Some(device.is_cross_signing_trusted()),
+            ),
+            Ok(Some(_)) => (OwnVerification::Unverified, Some(false)),
+            Ok(None) | Err(_) => (OwnVerification::Unknown, None),
+        };
+        pause::at(READ_THE_OWN_DEVICE).await;
         self.inner.verification.send_replace(verification);
+        self.inner
+            .own_trust
+            .send_if_modified(|known| std::mem::replace(known, trusted) != trusted);
     }
 
     /// Creates a cross-signing identity for an account that has none, without

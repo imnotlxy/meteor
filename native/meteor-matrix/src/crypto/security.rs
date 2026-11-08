@@ -342,18 +342,34 @@ impl Security {
     }
 
     /// A device that signed this one trusts it from then on, and answers what
-    /// it may have turned down while the verification was finishing.
+    /// it may have turned down while the verification was finishing. That
+    /// takes this device trusting the identity that signed it too, which may
+    /// come before the signature or after it.
     pub(super) async fn follow_own_verification(&self) {
         let mut verification = self.driver.own_verification();
-        let mut before = *verification.borrow_and_update();
-        while verification.changed().await.is_ok() {
-            let now = *verification.borrow_and_update();
-            self.status_changed();
-            if before == OwnVerification::Unverified && now == OwnVerification::Verified {
-                self.run_backup_check().await;
-                self.status_changed();
+        let mut trust = self.driver.own_trust();
+        let mut trusted_before = *trust.borrow_and_update();
+        loop {
+            tokio::select! {
+                changed = verification.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    verification.borrow_and_update();
+                    self.status_changed();
+                }
+                changed = trust.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    let trusted = *trust.borrow_and_update();
+                    if trusted_before == Some(false) && trusted == Some(true) {
+                        self.run_backup_check().await;
+                        self.status_changed();
+                    }
+                    trusted_before = trusted;
+                }
             }
-            before = now;
         }
     }
 
@@ -374,6 +390,9 @@ impl Security {
                         };
                         let user_ids: Vec<_> =
                             update.new.keys().chain(update.changed.keys()).cloned().collect();
+                        if user_ids.contains(&own_user) {
+                            self.driver.update_own_verification().await;
+                        }
                         self.on_identities_changed(&user_ids).await;
                         self.note_identity_changes(user_ids, &own_user);
                     }

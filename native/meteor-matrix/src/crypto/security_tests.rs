@@ -3,7 +3,9 @@
 //! ones in `native/headless/tests/security.rs`.
 
 use super::{
+    OwnVerification,
     backup_stream::ROOM_KEYS_PER_IMPORT,
+    bootstrap::{QUEUED_BEHIND_A_READ, READ_THE_OWN_DEVICE},
     driver::CryptoError,
     key_downloads::{KeyRequest, wanted_key_of},
     pause,
@@ -38,7 +40,7 @@ use ruma::{
     user_id,
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, pin::pin, sync::Arc};
 
 const BACKUP_VERSION: &str = "/room_keys/version";
 const SECRET_REQUEST: &str = "m.secret.request";
@@ -483,31 +485,111 @@ async fn a_signature_from_an_identity_not_trusted_here_does_not_count() {
     assert!(status.devices.iter().all(|device| !device.is_cross_signed));
 }
 
+/// Runs `steps` next to what keeps up with this device's own verification
+/// and with the identities the machine reports.
+async fn following_own_verification<T>(account: &Account, steps: impl Future<Output = T>) -> T {
+    let followers = async {
+        tokio::join!(
+            account.security.follow_own_verification(),
+            account.security.follow_machine(),
+        )
+    };
+    tokio::select! {
+        _ = followers => panic!("the followers ended"),
+        output = steps => output,
+    }
+}
+
 #[tokio::test]
-async fn a_device_asks_again_once_it_sees_that_it_was_signed() {
+async fn a_read_from_before_the_identity_was_trusted_does_not_take_the_trust_back() {
+    let server = TestServer::start().await;
+    let first = Account::new(&server, ALICE, "FIRST").await;
+    let second = signed_second_device(&server, &first).await;
+    let driver = second.device.driver.clone();
+    assert_eq!(*driver.own_trust().borrow(), Some(false));
+    let reading = pause::arm(READ_THE_OWN_DEVICE);
+    let queued = pause::arm(QUEUED_BEHIND_A_READ);
+
+    let mut stale = pin!(driver.update_own_verification());
+    tokio::select! {
+        () = &mut stale => panic!("the read went past its pause"),
+        () = reading.until_arrived() => {}
+    }
+    second.trusted_own_identity().await;
+    let mut fresh = pin!(driver.update_own_verification());
+    let fresh_finished = tokio::select! {
+        () = &mut fresh => true,
+        () = queued.until_arrived() => false,
+    };
+    queued.release();
+    reading.release();
+    stale.await;
+    if !fresh_finished {
+        fresh.await;
+    }
+
+    assert_eq!(*driver.own_trust().borrow(), Some(true));
+}
+
+/// Waits until the secret request of a backup check is stored.
+async fn until_a_secret_is_asked_for(account: &Account) {
+    let mut changes = account.security.status_changes();
+    while account.unsent_secret_requests().await == 0 {
+        assert!(changes.changed().await.is_ok());
+    }
+}
+
+#[tokio::test]
+async fn a_device_that_trusts_its_identity_before_it_is_signed_asks_once_it_is() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
     let second = Account::new(&server, ALICE, "SECOND").await;
     second.queried(ALICE).await;
     server.state().backup = Some(current_backup());
-    let mut changes = second.security.status_changes();
-    let mut follower = Box::pin(second.security.follow_own_verification());
-    tokio::select! {
-        () = &mut follower => panic!("the verification ended"),
-        () = async {
-            second.device.driver.update_own_verification().await;
-            first.verified_own_device(device_id!("SECOND")).await;
-            second.trusted_own_identity().await;
-            second.queried(ALICE).await;
-        } => {}
-    }
 
-    while second.unsent_secret_requests().await == 0 {
-        tokio::select! {
-            () = &mut follower => panic!("the verification ended"),
-            changed = changes.changed() => assert!(changed.is_ok()),
+    following_own_verification(&second, async {
+        second.trusted_own_identity().await;
+        assert_eq!(second.unsent_secret_requests().await, 0);
+        first.verified_own_device(device_id!("SECOND")).await;
+        second.queried(ALICE).await;
+        until_a_secret_is_asked_for(&second).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_device_signed_before_it_trusts_its_identity_asks_once_it_does() {
+    let server = TestServer::start().await;
+    let first = Account::new(&server, ALICE, "FIRST").await;
+    let second = Account::new(&server, ALICE, "SECOND").await;
+    second.queried(ALICE).await;
+    server.state().backup = Some(current_backup());
+    let mut trust = second.device.driver.own_trust();
+
+    following_own_verification(&second, async {
+        first.verified_own_device(device_id!("SECOND")).await;
+        second.queried(ALICE).await;
+        assert_eq!(
+            *second.device.driver.own_verification().borrow(),
+            OwnVerification::Verified
+        );
+        assert_eq!(*trust.borrow_and_update(), Some(false));
+        assert_eq!(second.unsent_secret_requests().await, 0);
+
+        let mut identities = second.security.identity_changes();
+        second.security.take_identity_changes();
+        second.trusted_own_identity().await;
+        while !second
+            .security
+            .take_identity_changes()
+            .is_some_and(|changes| changes.own_identity_changed)
+        {
+            assert!(identities.changed().await.is_ok());
         }
-    }
+        assert_eq!(*trust.borrow_and_update(), Some(true));
+        until_a_secret_is_asked_for(&second).await;
+    })
+    .await;
 }
 
 #[tokio::test]
