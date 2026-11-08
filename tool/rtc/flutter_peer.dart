@@ -15,7 +15,8 @@
 //   {"op": "mediaKey", "participantIdentity", "key", "index"}  a key as the
 //       hub tells of it, put in as the app puts it in: a remote
 //       participant's, or this device's own for a null identity
-//   {"op": "stats", "id"}  what arrived from the remote tracks so far
+//   {"op": "stats", "id"}  what arrived from the remote tracks so far, and
+//       the process's resident memory
 //   {"op": "hangUp"}  disconnects and gives the lease back
 //   {"op": "restart"}  forgets the lease and the engine without giving the
 //       lease back, as a hot restart does, and goes on with a new engine
@@ -119,6 +120,7 @@ class _Peer {
           'event': 'stats',
           'id': command['id'],
           'tracks': await _stats(),
+          'rss': ProcessInfo.currentRss,
         });
       case 'hangUp':
         await _hangUp();

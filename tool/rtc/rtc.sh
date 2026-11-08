@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 source "$here/env.sh"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
-SERVICES="pulse rtc-synapse legacy-synapse livekit lk-jwt element-call"
+SERVICES="pulse rtc-synapse legacy-synapse livekit lk-jwt element-call${RTC_TURN_TCP:+ turn}"
 PULSE_IMAGE="localhost/meteor-rtc-pulse:${PULSE_BASE_IMAGE##*:}"
 
 ours() {
@@ -94,13 +94,15 @@ stop() {
 # cannot connect, for a service that has not opened its port or socket yet.
 REFUSED=7
 NO_SOUND_SERVER=1
+# And of tcp_port_taken, for one that does not listen yet.
+NOT_LISTENING=1
 
 # With "not yet" statuses the checks wait for the services to come up; without
 # them, for an environment found running, no answer means it is not up.
 ready() {
-    local refused=$REFUSED no_sound_server=$NO_SOUND_SERVER
+    local refused=$REFUSED no_sound_server=$NO_SOUND_SERVER not_listening=$NOT_LISTENING
     if [ "${1:-}" = already ]; then
-        refused=none no_sound_server=none
+        refused=none no_sound_server=none not_listening=none
     fi
     wait_for "the sound server" pulse "$no_sound_server" env PULSE_SERVER="unix:$PULSE_SOCKET" pactl info &&
         wait_for Synapse rtc-synapse "$refused" curl -sf -o /dev/null "$RTC_HOMESERVER/health" &&
@@ -109,7 +111,177 @@ ready() {
         wait_for lk-jwt-service lk-jwt "$refused" curl -sf -o /dev/null "$LK_JWT_URL/healthz" &&
         wait_for "Element Call" element-call "$refused" curl -sf -o /dev/null "$EC_MATRIX_2_0/config.json" &&
         wait_for "Element Call" element-call "$refused" curl -sf -o /dev/null "$EC_COMPATIBILITY/config.json" &&
-        wait_for "Element Call" element-call "$refused" curl -sf -o /dev/null "$EC_LEGACY/config.json"
+        wait_for "Element Call" element-call "$refused" curl -sf -o /dev/null "$EC_LEGACY/config.json" &&
+        { [ -z "$RTC_TURN_TCP" ] || wait_for "the TURN server" turn "$not_listening" tcp_port_taken "$TURN_PORT"; }
+}
+
+rfc1918() {
+    local a b rest
+    IFS=. read -r a b rest <<<"$1"
+    [ "$a" = 10 ] || { [ "$a" = 172 ] && [ "$b" -ge 16 ] && [ "$b" -le 31 ]; } || { [ "$a" = 192 ] && [ "$b" = 168 ]; }
+}
+
+refuse_bridge() {
+    echo "RTC_GUEST_BRIDGES: $*" >&2
+    return 1
+}
+
+# Allows only the ports that lead to nothing but a guest of this host: a VM's
+# tap, or a veth whose other end is in another network namespace. Anything
+# stacked on another device, a bond, a VLAN or a NIC among them, is refused,
+# whatever it leads to, rather than followed.
+guest_port() {
+    local bridge=$1 port=$2 lower kind netnsid
+    if [[ $(readlink -f "/sys/class/net/$port") != /sys/devices/virtual/* ]]; then
+        refuse_bridge "$bridge has the physical port $port, so it reaches beyond this host"
+        return
+    fi
+    for lower in "/sys/class/net/$port"/lower_*; do
+        [ -e "$lower" ] || continue
+        refuse_bridge "the port $port of $bridge is stacked on ${lower##*/lower_}, so it may reach beyond this host"
+        return
+    done
+    if ! read -r kind netnsid < <(ip -d -j link show dev "$port" |
+        jq -r '.[0] | "\(.linkinfo.info_kind // "none") \(.link_netnsid // "none")"'); then
+        refuse_bridge "cannot tell what the port $port of $bridge is"
+        return
+    fi
+    case $kind in
+        tun) ;;
+        veth)
+            if [ "$netnsid" = none ]; then
+                refuse_bridge "the other end of the port $port of $bridge is in this host's namespace, where it may be bridged anywhere"
+            fi
+            ;;
+        *) refuse_bridge "the port $port of $bridge is a ${kind/none/device of no known kind}, not a VM's tap or a container's veth" ;;
+    esac
+}
+
+# Whether a route sends anything that leaves this host by the interface, in
+# any routing table. A default route whose device cannot be told counts as
+# one, and so does a failed query.
+default_route_by() {
+    local family routes leaves
+    for family in -4 -6; do
+        routes=$(ip "$family" -j route show table all) || return 0
+        leaves=$(jq -r --arg dev "$1" '
+            any(.[]; (.dst == "default" or .dst == "0.0.0.0/0" or .dst == "::/0")
+                and (.type // "unicast") == "unicast"
+                and (.dev == $dev or any(.nexthops[]?; .dev == $dev) or (.dev == null and (.nexthops // []) == [])))' <<<"$routes") ||
+            return 0
+        [ "$leaves" = false ] || return 0
+    done
+    return 1
+}
+
+# Sets GUEST_INTERFACES and GUEST_ADDRESSES from RTC_GUEST_BRIDGES, refusing
+# any interface that could reach beyond this host and its own guests: one that
+# is no bridge or is itself a port, one with any port but a guest's, one a
+# default route leaves by, one with an IPv4 address outside the private ranges
+# or an IPv6 address beyond its link.
+GUEST_INTERFACES=()
+GUEST_ADDRESSES=()
+guest_bridges() {
+    local name info port family address scope
+    local -a names ports addresses
+    IFS=, read -ra names <<<"$RTC_GUEST_BRIDGES"
+    for name in "${names[@]}"; do
+        [ -n "$name" ] || continue
+        if ! [[ $name =~ ^[A-Za-z0-9_.-]+$ ]] || [ ! -d "/sys/class/net/$name" ]; then
+            refuse_bridge "there is no interface $name"
+            return
+        fi
+        info=$(ip -d -j link show dev "$name" | jq -r '.[0] | "\(.linkinfo.info_kind // "none") \(.master // "none")"') ||
+            info="unknown none"
+        if [ "${info% *}" != bridge ]; then
+            refuse_bridge "$name is not a bridge"
+            return
+        fi
+        if [ "${info#* }" != none ]; then
+            refuse_bridge "$name is a port of ${info#* }"
+            return
+        fi
+        ports=()
+        for port in "/sys/class/net/$name"/brif/* "/sys/class/net/$name"/lower_*; do
+            [ -e "$port" ] || continue
+            port=${port##*/}
+            ports+=("${port#lower_}")
+        done
+        for port in "${ports[@]}"; do
+            guest_port "$name" "$port" || return
+        done
+        if default_route_by "$name"; then
+            refuse_bridge "a default route leaves by $name, or the routes could not be read"
+            return
+        fi
+        if ! mapfile -t addresses < <(ip -j addr show dev "$name" | jq -r '.[0].addr_info[] | "\(.family) \(.local) \(.scope)"'); then
+            refuse_bridge "cannot read the addresses of $name"
+            return
+        fi
+        local found=
+        for address in "${addresses[@]}"; do
+            read -r family address scope <<<"$address"
+            if [ "$family" = inet6 ]; then
+                if [ "$scope" != link ]; then
+                    refuse_bridge "$name has the IPv6 address $address, which reaches beyond its link"
+                    return
+                fi
+                continue
+            fi
+            if [ "$family" != inet ] || ! rfc1918 "$address"; then
+                refuse_bridge "$address of $name is not a private (RFC 1918) address"
+                return
+            fi
+            GUEST_ADDRESSES+=("$address")
+            found=1
+        done
+        if [ -z "$found" ]; then
+            refuse_bridge "$name has no IPv4 address"
+            return
+        fi
+        GUEST_INTERFACES+=("$name")
+    done
+}
+
+# What LiveKit's UDP media binds and offers as ICE candidates.
+media_interfaces() {
+    local IFS=,
+    echo "lo${GUEST_INTERFACES[*]:+,${GUEST_INTERFACES[*]}}"
+}
+
+# Where LiveKit's signalling listens: guests reach it there without tunnels
+# through their own ssh servers, which do not all survive one.
+guest_reachable() {
+    local IFS=,
+    echo "127.0.0.1${GUEST_ADDRESSES[*]:+,${GUEST_ADDRESSES[*]}}"
+}
+
+media_networks() {
+    local address networks=127.0.0.1/32
+    for address in "${GUEST_ADDRESSES[@]}"; do
+        networks+=",$address/32"
+    done
+    echo "$networks"
+}
+
+# A node IP given in the configuration replaces the address of every
+# candidate, so with guest bridges LiveKit has to find it itself, which would
+# also have it ask public STUN servers for its own address, were it not for
+# ICE lite.
+candidate_addresses() {
+    if [ ${#GUEST_ADDRESSES[@]} -eq 0 ]; then
+        echo "  node_ip: 127.0.0.1"
+    else
+        echo "  use_ice_lite: true"
+    fi
+}
+
+# LiveKit hands its clients the TURN server, which relays from 127.0.0.1 to
+# LiveKit's loopback candidate.
+turn_servers() {
+    if [ -n "$RTC_TURN_TCP" ]; then
+        echo "  turn_servers: [{host: 127.0.0.1, port: $TURN_PORT, protocol: tcp, username: meteor, credential: $TURN_SECRET}]"
+    fi
 }
 
 tcp_port_taken() {
@@ -142,6 +314,7 @@ write_configs() {
     mkdir -p "$RTC_WORK"/{rtc-synapse,legacy-synapse,livekit,element-call,pulse}
     local lk_key=meteor lk_secret as_token hs_token
     lk_secret=$(openssl rand -hex 24)
+    TURN_SECRET=$(openssl rand -hex 16)
     as_token=$(openssl rand -hex 16)
     hs_token=$(openssl rand -hex 16)
 
@@ -199,18 +372,19 @@ YAML
 
     cat > "$RTC_WORK/livekit/livekit.yaml" <<YAML
 port: $LIVEKIT_PORT
-bind_addresses: [127.0.0.1]
+bind_addresses: [$(guest_reachable)]
 rtc:
   # No ICE over TCP: LiveKit gives that listener no address, so it would take
   # every one. The UDP mux binds each address that passes these filters, so
-  # only the loopback one.
+  # only the loopback one and those of RTC_GUEST_BRIDGES.
   tcp_port: 0
   udp_port: $LIVEKIT_UDP_PORT
-  interfaces: {includes: [lo]}
-  ips: {includes: [127.0.0.1/32]}
+  interfaces: {includes: [$(media_interfaces)]}
+  ips: {includes: [$(media_networks)]}
   use_external_ip: false
-  node_ip: 127.0.0.1
+$(candidate_addresses)
   enable_loopback_candidate: true
+$(turn_servers)
 room: {auto_create: false}
 keys: {$lk_key: $lk_secret}
 webhook: {api_key: $lk_key, urls: ["$LK_JWT_URL/sfu_webhook"]}
@@ -296,6 +470,7 @@ start() {
         podman build -q --build-arg "BASE=$PULSE_BASE_IMAGE" -t "$PULSE_IMAGE" "$here/pulse" >/dev/null
     fi
     write_configs
+    media_networks >"$RTC_WORK/media-networks"
 
     run pulse --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp \
         -v "$RTC_WORK/pulse:/run/pulse:Z" -v "$here/pulse/rtc.pa:/etc/pulse/rtc.pa:ro,Z" \
@@ -309,14 +484,26 @@ start() {
     run lk-jwt --env-file "$RTC_WORK/lk-jwt.env" "$LK_JWT_IMAGE"
     run element-call -v "$RTC_WORK/element-call:/config:ro,Z" \
         -v "$RTC_WORK/element-call/default.conf:/etc/nginx/conf.d/default.conf:ro,Z" "$ELEMENT_CALL_IMAGE"
+    # The relay only sends UDP to 127.0.0.1, where LiveKit's candidate is:
+    # coturn knows no per-port rule, but no more than a process of this host
+    # could reach anyway, and nothing over TCP, such as ssh.
+    if [ -n "$RTC_TURN_TCP" ]; then
+        run turn "$TURN_IMAGE" -n --no-cli --log-file=stdout --listening-ip=127.0.0.1 --relay-ip=127.0.0.1 \
+            --listening-port="$TURN_PORT" --min-port="${TURN_RELAY_PORTS%-*}" --max-port="${TURN_RELAY_PORTS#*-}" \
+            --no-udp --no-tls --no-dtls --no-stun --no-tcp-relay --no-multicast-peers --allow-loopback-peers \
+            --denied-peer-ip=0.0.0.0-255.255.255.255 --denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff \
+            --allowed-peer-ip=127.0.0.1 \
+            --lt-cred-mech --realm=meteor --user="meteor:$TURN_SECRET"
+    fi
 
     ready
 }
 
 up() {
+    guest_bridges
     # Running containers are only up once they answer, and an earlier start
     # may have been cut short before they did.
-    if all_up && [ -d "$RTC_WORK" ]; then
+    if all_up && [ -d "$RTC_WORK" ] && [ "$(cat "$RTC_WORK/media-networks" 2>/dev/null)" = "$(media_networks)" ]; then
         if ready already; then
             echo "already up"
             return
@@ -374,6 +561,17 @@ CONF
     unset DISPLAY
 }
 
+# A session bus of the Flutter peer's own: on the user's, it would hand itself
+# over to any other Meteor running there, such as another environment's peer,
+# and quit. Only the peer gets it, as podman needs the user's.
+start_peer_bus() {
+    local address
+    { read -r address && read -r PEER_BUS_PID; } < <(dbus-daemon --session --fork --nopidfile --address="unix:tmpdir=$RTC_WORK" --print-address=1 --print-pid=1)
+    [ -n "$PEER_BUS_PID" ] || { echo "the Flutter peer's session bus did not start" >&2; return 1; }
+    RTC_PEER_BUS=$address
+    export RTC_PEER_BUS
+}
+
 print_env() {
     cat <<ENV
 export RTC_HOMESERVER=$RTC_HOMESERVER
@@ -386,6 +584,7 @@ export EC_MATRIX_2_0=$EC_MATRIX_2_0
 export EC_COMPATIBILITY=$EC_COMPATIBILITY
 export EC_LEGACY=$EC_LEGACY
 export PULSE_SERVER=unix:$PULSE_SOCKET
+export RTC_GUEST_ADDRESSES="${GUEST_ADDRESSES[*]}"
 ENV
 }
 
@@ -396,7 +595,10 @@ case "${1:-}" in
         names=$(running)
         echo "${names:-down}"
         ;;
-    env) print_env ;;
+    env)
+        guest_bridges
+        print_env
+        ;;
     probe)
         shift
         build_probe
@@ -412,11 +614,14 @@ case "${1:-}" in
     flutter-check)
         shift
         need_up
+        guest_bridges
+        export RTC_GUEST_ADDRESSES="${GUEST_ADDRESSES[*]}"
         build_probe
         build_flutter_peer
         [ -d "$here/node_modules" ] || (cd "$here" && npm ci --silent --no-audit --no-fund)
         start_display
-        trap 'kill "$DISPLAY_PID" 2>/dev/null || true' EXIT
+        start_peer_bus
+        trap 'kill "$DISPLAY_PID" "$PEER_BUS_PID" 2>/dev/null || true' EXIT
         node "$here/flutter-check.mjs" "$@"
         ;;
     live-tests)

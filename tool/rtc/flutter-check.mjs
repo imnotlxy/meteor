@@ -12,11 +12,25 @@
 // other's key directly, since giving them out over to-device messages is not
 // the media layer's job, and each must decrypt the other's audio and video.
 //
-// RTC_FLUTTER_PEER is the built peer, RTC_PROBE the probe, which sends the
-// peer's membership and gets its token. Prints a line per check and exits 0
-// only if all of them passed.
+// Last, the peer hangs up, is hot restarted, and calls again.
+//
+// RTC_FLUTTER_PEER is the built peer, which runs on the session bus
+// RTC_PEER_BUS, RTC_PROBE the probe, which sends the peer's membership and
+// gets its token. Prints a line per check and exits 0 only if all of them
+// passed.
+//
+// With RTC_PEER_LAUNCH, the peer runs elsewhere, such as on a VM or a phone:
+// that shell command starts a peer built with
+// --dart-define=RTC_PEER_CONTROL=127.0.0.1:$RTC_PEER_CONTROL_PORT, which
+// connects to that port here, and lasts as long as the peer, with its exit
+// status. The port is on 127.0.0.1, for a tunnel such as `adb reverse`, or on
+// RTC_PEER_CONTROL_HOST, one of the guest bridge addresses LiveKit listens on
+// as well, which the guest can forward its own 127.0.0.1 to. The checks that
+// stop this host's sound server are left out then. RTC_PEER_VIDEO=none has
+// the peer publish only audio, for a machine without a camera.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { createServer, isIPv4 } from 'node:net';
 import { createInterface } from 'node:readline';
 import { setups, register, sharedRoom } from './matrix.mjs';
 import { launchBrowser, joinCall } from './element-call.mjs';
@@ -35,15 +49,96 @@ function record(ok, what, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${what}${detail ? ` (${detail})` : ''}`);
 }
 
+const peerLaunch = process.env.RTC_PEER_LAUNCH;
+const peerControlPort = Number(process.env.RTC_PEER_CONTROL_PORT);
+// The peer is handed tokens and media keys over the control port, so it may
+// only listen where the host's own guests are, never on every address.
+const peerControlHost = process.env.RTC_PEER_CONTROL_HOST || '127.0.0.1';
+const peerControlHosts = ['127.0.0.1', ...(process.env.RTC_GUEST_ADDRESSES ?? '').split(' ').filter(isIPv4)];
+if (peerLaunch && !peerControlHosts.includes(peerControlHost)) {
+  console.error(`RTC_PEER_CONTROL_HOST ${peerControlHost} is neither 127.0.0.1 nor an address of RTC_GUEST_BRIDGES`);
+  process.exit(64);
+}
+if (peerLaunch && !(Number.isInteger(peerControlPort) && peerControlPort > 0 && peerControlPort < 65536)) {
+  console.error(`RTC_PEER_CONTROL_PORT ${process.env.RTC_PEER_CONTROL_PORT} is no port`);
+  process.exit(64);
+}
+const peerVideo = process.env.RTC_PEER_VIDEO !== 'none';
+
 /** A child that speaks JSON lines on stdout; other lines are its own logging. */
 function jsonChild(name, command, args, env) {
   const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, ...env } });
+  return jsonLines(name, child, child.stdout, child.stdin);
+}
+
+// Launchers run in process groups of their own, so that one whose peer never
+// connects can be stopped with everything it started, but then a signal to
+// this process no longer reaches them.
+const launchers = new Set();
+function stopLauncher(launcher) {
+  if (!launchers.delete(launcher)) return;
+  try {
+    process.kill(-launcher.pid, 'SIGTERM');
+  } catch {
+    // The group is already gone.
+  }
+}
+process.on('exit', () => [...launchers].forEach(stopLauncher));
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
+  process.on(signal, () => process.exit(code));
+}
+
+/**
+ * The peer RTC_PEER_LAUNCH starts elsewhere, speaking JSON lines over the
+ * connection it makes to the control port. Commands sent before it connects
+ * wait for it. Leaving before it connected stops the launcher instead.
+ */
+function remotePeer() {
+  let output = null;
+  const pending = [];
+  const input = { write: (line) => (output ? output.write(line) : pending.push(line)), end: () => output?.end() };
+  const server = createServer();
+  const launcher = spawn('sh', ['-c', peerLaunch], { stdio: ['ignore', 'inherit', 'inherit'], detached: true });
+  launchers.add(launcher);
+  const abandon = (why) => {
+    if (why) console.error(`the control port: ${why}`);
+    server.close();
+    stopLauncher(launcher);
+  };
+  launcher.on('exit', () => {
+    launchers.delete(launcher);
+    server.close();
+  });
+  server.on('error', (error) => abandon(error.message));
+  server.on('listening', () => {
+    const { address } = server.address();
+    if (address !== peerControlHost) abandon(`listens on ${address} instead of ${peerControlHost}`);
+  });
+  const connected = new Promise((resolve) => server.once('connection', (socket) => {
+    server.close();
+    output = socket;
+    for (const line of pending.splice(0)) socket.write(line);
+    resolve(socket);
+  }));
+  server.listen(peerControlPort, peerControlHost);
+  const peer = jsonLines('the Flutter peer', launcher, connected, input);
+  return {
+    ...peer,
+    get alive() {
+      return peer.alive;
+    },
+    leave: () => (output ? peer.send({ op: 'leave' }) : abandon()),
+  };
+}
+
+/** `child` lasts as long as the peer; `stdout` may be a promise of a stream. */
+function jsonLines(name, child, stdout, stdin) {
   const events = [];
   const waiters = new Set();
   const wake = () => {
     for (const waiter of [...waiters]) waiter();
   };
-  createInterface({ input: child.stdout }).on('line', (line) => {
+  Promise.resolve(stdout).then((input) => createInterface({ input }).on('line', (line) => {
     if (!line.startsWith('{')) return;
     try {
       events.push(JSON.parse(line));
@@ -51,7 +146,7 @@ function jsonChild(name, command, args, env) {
       return;
     }
     wake();
-  });
+  }));
   let exitCode = null;
   let exitSignal = null;
   const exited = new Promise((resolve) => child.on('exit', (code, signal) => {
@@ -67,8 +162,9 @@ function jsonChild(name, command, args, env) {
     get alive() {
       return exitCode === null && exitSignal === null;
     },
-    send: (command) => child.stdin.write(`${JSON.stringify(command)}\n`),
-    close: () => child.stdin.end(),
+    send: (command) => stdin.write(`${JSON.stringify(command)}\n`),
+    leave: () => stdin.write(`${JSON.stringify({ op: 'leave' })}\n`),
+    close: () => stdin.end(),
     /** The first event matching `predicate`, waiting for it until `deadline`. */
     async next(what, deadline, predicate, from = 0) {
       for (;;) {
@@ -93,7 +189,8 @@ function jsonChild(name, command, args, env) {
 }
 
 function startPeer(env) {
-  return jsonChild('the Flutter peer', peerBinary, [], env);
+  if (peerLaunch) return remotePeer();
+  return jsonChild('the Flutter peer', peerBinary, [], { DBUS_SESSION_BUS_ADDRESS: process.env.RTC_PEER_BUS, ...env });
 }
 
 async function until(what, deadline, condition, next, describe = async () => '') {
@@ -124,7 +221,7 @@ async function checkWithoutAudioService() {
   } catch (error) {
     record(false, 'without an audio service', error.message);
   } finally {
-    peer.send({ op: 'leave' });
+    peer.leave();
     const { code, signal } = await peer.exited;
     record(code === 0, 'the peer exits normally', `${signal ?? `exit ${code}`}`);
   }
@@ -211,7 +308,7 @@ async function checkSoundServerGoesAway() {
       soundServer('start');
       await until('the sound server to come back', Date.now() + DEADLINE_MS, () => soundServerAnswers(), tick);
     }
-    peer.send({ op: 'leave' });
+    peer.leave();
     const { code, signal } = await peer.exited;
     record(code === 0, 'the peer exits normally', `${signal ?? `exit ${code}`}`);
     probe.close();
@@ -253,9 +350,75 @@ async function checkHotRestart() {
   } catch (error) {
     record(false, 'a hot restart during a call', error.message);
   } finally {
-    peer.send({ op: 'leave' });
+    peer.leave();
     const { code, signal } = await peer.exited;
     record(code === 0, 'the peer exits normally', `${signal ?? `exit ${code}`}`);
+  }
+}
+
+// What a hot restart leaves must not keep the next calls from working. The
+// peer's resident memory after each call is printed, for a leak to show.
+async function checkCallsAcrossHotRestart() {
+  const setup = 'matrix_2_0';
+  console.log('--- calls before and after a hot restart');
+  const { homeserver, mode } = setups[setup];
+  const other = await register(homeserver, 'probe');
+  const peerUser = await register(homeserver, 'flutter');
+  const roomId = await sharedRoom(other, [peerUser], 'Calls across a hot restart');
+  const deadline = Date.now() + 3 * DEADLINE_MS;
+  const probeArgs = (user, media) => [
+    '--homeserver', user.homeserver, '--user', user.userId, '--device', user.deviceId,
+    '--token', user.accessToken, '--room', roomId, '--mode', mode, '--media', media,
+  ];
+  const probe = jsonChild('the probe', probeBinary, probeArgs(other, 'on'));
+  const membership = jsonChild('the probe', probeBinary, probeArgs(peerUser, 'off'));
+  const peer = startPeer({ PULSE_SERVER: `unix:${process.env.PULSE_SOCKET}` });
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 500));
+  let statsId = 0;
+  const stats = async () => {
+    const id = ++statsId;
+    peer.send({ op: 'stats', id });
+    return peer.next('the peer to report stats', Date.now() + DEADLINE_MS, (e) => e.event === 'stats' && e.id === id);
+  };
+  const step = async (op, event, command = {}) => {
+    const from = peer.events.length;
+    peer.send({ op, ...command });
+    const answer = await peer.next(`the peer to answer ${op}`, deadline, (e) => e.event === event || (e.event === 'error' && e.op === op), from);
+    if (answer.event === 'error') throw new Error(`${op}: ${answer.error}`);
+    if (answer.problem) throw new Error(`${op}: ${answer.problem}`);
+    return answer;
+  };
+  const call = async (token, what) => {
+    await step('start', 'started');
+    await step('connect', 'connected', { url: token.url, jwt: token.jwt, audio: true, video: peerVideo });
+    const received = await until(`audio and video to arrive ${what}`, deadline, async () => {
+      const { tracks } = await stats();
+      const video = tracks.find((t) => t.kind === 'video' && t.framesDecoded >= FRAMES);
+      const audio = tracks.find((t) => t.kind === 'audio' && t.totalAudioEnergy > 0);
+      return video && audio ? { video, audio } : null;
+    }, tick, async () => JSON.stringify((await stats()).tracks));
+    await step('hangUp', 'hungUp');
+    const { rss } = await stats();
+    record(peer.alive, `a call ${what}`,
+      `${received.video.framesDecoded} video frames decoded, audio energy ${received.audio.totalAudioEnergy.toPrecision(3)}, ${(rss / 2 ** 20).toFixed(0)} MiB resident after hanging up`);
+  };
+  try {
+    const token = await membership.next('the probe to send the membership and get a token', deadline, (e) => e.event === 'token');
+    await call(token, 'before a hot restart');
+    await call(token, 'after hanging up');
+    await step('start', 'started');
+    await step('restart', 'restarted');
+    await call(token, 'after a hot restart during a lease');
+    await call(token, 'after that');
+  } catch (error) {
+    record(false, 'calls before and after a hot restart', error.message);
+  } finally {
+    peer.leave();
+    const { code, signal } = await peer.exited;
+    record(code === 0, 'the peer exits normally', `${signal ?? `exit ${code}`}`);
+    probe.close();
+    membership.close();
+    await Promise.all([probe.exited, membership.exited]);
   }
 }
 
@@ -281,10 +444,10 @@ async function checkSetup(browser, setup) {
     record(!started.problem, 'WebRTC starts with the sound server of the environment', JSON.stringify(started));
 
     const peerKey = randomBytes(32).toString('base64');
-    peer.send({ op: 'connect', url: token.url, jwt: token.jwt, key: peerKey, keyIndex: PEER_KEY_INDEX, audio: true, video: true });
+    peer.send({ op: 'connect', url: token.url, jwt: token.jwt, key: peerKey, keyIndex: PEER_KEY_INDEX, audio: true, video: peerVideo });
     const { identity } = await peer.next('the peer to connect and publish', deadline, (e) => e.event === 'connected' || e.event === 'error');
     if (!identity) throw new Error(`the peer did not connect: ${JSON.stringify(peer.events.at(-1))}`);
-    record(true, 'the peer joins the SFU with HKDF frame encryption and publishes microphone and camera', identity);
+    record(true, `the peer joins the SFU with HKDF frame encryption and publishes microphone${peerVideo ? ' and camera' : ''}`, identity);
     await call.setMediaKey(identity, PEER_KEY_INDEX, peerKey);
 
     // Element Call makes its key once it is in the call and may make new
@@ -314,15 +477,15 @@ async function checkSetup(browser, setup) {
       return video && audio ? { video, audio } : null;
     }, pageNext, async () => JSON.stringify(await peerStats()));
     record(true, "the peer decrypts Element Call's audio and video",
-      `${received.video.framesDecoded} video frames decoded, audio energy ${received.audio.totalAudioEnergy.toFixed(3)}`);
+      `${received.video.framesDecoded} video frames decoded, audio energy ${received.audio.totalAudioEnergy.toPrecision(3)}`);
 
     const stats = await until('Element Call to decrypt the peer\'s audio and video', deadline, async () => {
       await forwardKeys();
       const s = await call.stats();
-      return s.videoFramesDecoded >= FRAMES && s.audioEnergy > 0 ? s : null;
+      return (!peerVideo || s.videoFramesDecoded >= FRAMES) && s.audioEnergy > 0 ? s : null;
     }, pageNext, async () => JSON.stringify(await call.stats()));
     record(true, "Element Call decrypts the peer's audio and video, sent under key index 255",
-      `${stats.videoFramesDecoded} video frames decoded, audio energy ${stats.audioEnergy.toFixed(3)}`);
+      `${stats.videoFramesDecoded} video frames decoded, audio energy ${stats.audioEnergy.toPrecision(3)}`);
 
     // Frames that arrive before the key is handed over are missing it; what
     // counts is that every track ends up decrypting.
@@ -340,7 +503,7 @@ async function checkSetup(browser, setup) {
   } catch (error) {
     record(false, setup, error.message);
   } finally {
-    peer.send({ op: 'leave' });
+    peer.leave();
     const { code, signal } = await peer.exited;
     record(code === 0, 'the peer leaves and exits normally', `${signal ?? `exit ${code}`}`);
     membership.close();
@@ -356,14 +519,17 @@ for (const name of wanted) {
     process.exit(64);
   }
 }
-await checkWithoutAudioService();
-await checkSoundServerGoesAway();
-await checkHotRestart();
+if (!peerLaunch) {
+  await checkWithoutAudioService();
+  await checkSoundServerGoesAway();
+  await checkHotRestart();
+}
 const browser = await launchBrowser();
 try {
   for (const setup of wanted.length ? wanted : Object.keys(setups)) await checkSetup(browser, setup);
 } finally {
   await browser.close();
 }
+await checkCallsAcrossHotRestart();
 console.log(failures ? `${failures} failed` : 'all passed');
 process.exit(failures ? 1 : 0);
