@@ -6,6 +6,7 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 
 import 'bindings.dart';
+import 'camera.dart';
 import 'events.dart';
 
 /// The Rust player library and the port its events arrive on, one per
@@ -51,6 +52,9 @@ class GstBackend {
   final Map<int, StreamController<GstPlayerEvent>> _players = {};
   final Map<int, Completer<Map<String, Object?>>> _probes = {};
   int _nextProbe = 1;
+  final Map<int, Completer<GstCameraListing>> _cameraListings = {};
+  int _nextCameraListing = 1;
+  final Map<int, StreamController<GstCameraEvent>> _cameras = {};
 
   /// The URI each player opened, and why it failed if it did; kept until the
   /// player is disposed, which its owner does after asking [failureFor].
@@ -160,6 +164,112 @@ class GstBackend {
     );
   }
 
+  /// Inside Flatpak, waits for the user to answer the camera portal.
+  GstCameraLookup listCameras() {
+    final bindings = _bindings;
+    if (bindings == null || !isAvailable) {
+      return GstCameraLookup(
+        listing: Future.value(
+          const GstCameraListing([], failure: GstCameraFailure.unavailable),
+        ),
+        open: (device, {frames}) => _openCamera(0, device, frames),
+        release: () {},
+      );
+    }
+    final request = _nextCameraListing++;
+    final completer = Completer<GstCameraListing>();
+    _cameraListings[request] = completer;
+    bindings.listCameras(request);
+    var released = false;
+    return GstCameraLookup(
+      listing: completer.future,
+      open: (device, {frames}) => _openCamera(request, device, frames),
+      release: () {
+        if (released) {
+          return;
+        }
+        released = true;
+        _cameraListings
+            .remove(request)
+            ?.complete(
+              const GstCameraListing([], failure: GstCameraFailure.other),
+            );
+        _bindings?.releaseCameras(request);
+      },
+    );
+  }
+
+  /// Opens the camera [device] of the listing [request]. Its events are
+  /// buffered until listened to. Rust owns [frames] from here on, even when
+  /// the camera could not be opened.
+  GstCamera _openCamera(int request, String device, GstFrameSink? frames) {
+    final bindings = _bindings;
+    if (bindings == null || !isAvailable) {
+      return GstCamera(
+        textureId: null,
+        events: Stream.value(
+          const GstCameraFailed(GstCameraFailure.unavailable),
+        ),
+        close: () {},
+      );
+    }
+    final (id, textureId) = bindings.openCamera(request, device, frames);
+    final controller = StreamController<GstCameraEvent>();
+    _cameras[id] = controller;
+    return GstCamera(
+      textureId: textureId,
+      events: controller.stream,
+      close: () => _closeCamera(id),
+    );
+  }
+
+  void _closeCamera(int id) {
+    final controller = _cameras.remove(id);
+    if (controller == null) {
+      return;
+    }
+    _bindings?.closeCamera(id);
+    unawaited(controller.close());
+  }
+
+  @visibleForTesting
+  int get openCameraCount => _cameras.length;
+
+  void _handleCameraMessage(Map<String, Object?> message) {
+    if (message['type'] == 'cameras') {
+      final request = message['request'];
+      if (request is! int) {
+        return;
+      }
+      final failure = message['failure'];
+      _cameraListings
+          .remove(request)
+          ?.complete(
+            GstCameraListing(
+              [
+                for (final camera
+                    in message['cameras'] as List<Object?>? ?? const [])
+                  if (camera case {
+                    'id': final String id,
+                    'name': final String name,
+                  })
+                    GstCameraInfo(id: id, name: name),
+              ],
+              failure: failure == null
+                  ? null
+                  : GstCameraFailure.fromJson(failure),
+            ),
+          );
+      return;
+    }
+    final camera = message['camera'];
+    final event = GstCameraEvent.fromJson(message);
+    final controller = camera is int ? _cameras[camera] : null;
+    if (event != null && controller != null && !controller.isClosed) {
+      controller.add(event);
+    }
+  }
+
   void _handleMessage(Object? message) {
     if (message is! String) {
       return;
@@ -171,6 +281,10 @@ class GstBackend {
       return;
     }
     if (decoded is! Map<String, Object?>) {
+      return;
+    }
+    if (decoded['type'] case 'cameras' || 'cameraStarted' || 'cameraFailed') {
+      _handleCameraMessage(decoded);
       return;
     }
     if (decoded['type'] == 'probed') {

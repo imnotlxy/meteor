@@ -6015,4 +6015,55 @@ class AppLocalizationsEn extends AppLocalizations {
   String chatBackgroundSolidColorLabel(int number) {
     return 'Solid color $number';
   }
+
+  @override
+  String get qrScannerStarting => 'Starting the camera';
+
+  @override
+  String get qrScannerHint => 'Point the camera at a QR code';
+
+  @override
+  String get qrScannerSwitchCamera => 'Switch camera';
+
+  @override
+  String get qrScannerScanned => 'QR code read';
+
+  @override
+  String get qrScannerPermissionDenied => 'Camera access was denied';
+
+  @override
+  String get qrScannerPermissionDeniedHint =>
+      'Allow Meteor to use the camera in your system settings, then try again.';
+
+  @override
+  String get qrScannerNoCamera => 'No camera found';
+
+  @override
+  String get qrScannerNoCameraHint => 'Connect a camera, then try again.';
+
+  @override
+  String get qrScannerBusy => 'The camera is in use';
+
+  @override
+  String get qrScannerBusyHint =>
+      'Another app or a call is using the camera. Close it, then try again.';
+
+  @override
+  String get qrScannerUnavailable => 'The camera can\'t be used here';
+
+  @override
+  String get qrScannerUnavailableHint =>
+      'Scanning QR codes isn\'t available on this device yet.';
+
+  @override
+  String get qrScannerFailed => 'The camera stopped working';
+
+  @override
+  String get qrScannerFailedHint => 'Try again, or use another camera.';
+
+  @override
+  String get qrScannerDebugTitle => 'QR scanner (debug)';
+
+  @override
+  String get qrScannerDebugScanAgain => 'Scan again';
 }

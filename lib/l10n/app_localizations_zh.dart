@@ -6015,6 +6015,57 @@ class AppLocalizationsZh extends AppLocalizations {
   String chatBackgroundSolidColorLabel(int number) {
     return 'Solid color $number';
   }
+
+  @override
+  String get qrScannerStarting => 'Starting the camera';
+
+  @override
+  String get qrScannerHint => 'Point the camera at a QR code';
+
+  @override
+  String get qrScannerSwitchCamera => 'Switch camera';
+
+  @override
+  String get qrScannerScanned => 'QR code read';
+
+  @override
+  String get qrScannerPermissionDenied => 'Camera access was denied';
+
+  @override
+  String get qrScannerPermissionDeniedHint =>
+      'Allow Meteor to use the camera in your system settings, then try again.';
+
+  @override
+  String get qrScannerNoCamera => 'No camera found';
+
+  @override
+  String get qrScannerNoCameraHint => 'Connect a camera, then try again.';
+
+  @override
+  String get qrScannerBusy => 'The camera is in use';
+
+  @override
+  String get qrScannerBusyHint =>
+      'Another app or a call is using the camera. Close it, then try again.';
+
+  @override
+  String get qrScannerUnavailable => 'The camera can\'t be used here';
+
+  @override
+  String get qrScannerUnavailableHint =>
+      'Scanning QR codes isn\'t available on this device yet.';
+
+  @override
+  String get qrScannerFailed => 'The camera stopped working';
+
+  @override
+  String get qrScannerFailedHint => 'Try again, or use another camera.';
+
+  @override
+  String get qrScannerDebugTitle => 'QR scanner (debug)';
+
+  @override
+  String get qrScannerDebugScanAgain => 'Scan again';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -11751,4 +11802,52 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String chatBackgroundSolidColorLabel(int number) {
     return '纯色 $number';
   }
+
+  @override
+  String get qrScannerStarting => '正在启动相机';
+
+  @override
+  String get qrScannerHint => '将相机对准二维码';
+
+  @override
+  String get qrScannerSwitchCamera => '切换相机';
+
+  @override
+  String get qrScannerScanned => '已读取二维码';
+
+  @override
+  String get qrScannerPermissionDenied => '相机权限被拒绝';
+
+  @override
+  String get qrScannerPermissionDeniedHint => '请在系统设置中允许 Meteor 使用相机，然后重试。';
+
+  @override
+  String get qrScannerNoCamera => '未找到相机';
+
+  @override
+  String get qrScannerNoCameraHint => '请连接相机后重试。';
+
+  @override
+  String get qrScannerBusy => '相机正被占用';
+
+  @override
+  String get qrScannerBusyHint => '其他应用或通话正在使用相机，请关闭后重试。';
+
+  @override
+  String get qrScannerUnavailable => '此处无法使用相机';
+
+  @override
+  String get qrScannerUnavailableHint => '此设备暂不支持扫描二维码。';
+
+  @override
+  String get qrScannerFailed => '相机停止工作';
+
+  @override
+  String get qrScannerFailedHint => '请重试，或换用其他相机。';
+
+  @override
+  String get qrScannerDebugTitle => '扫码器（调试）';
+
+  @override
+  String get qrScannerDebugScanAgain => '再扫一次';
 }

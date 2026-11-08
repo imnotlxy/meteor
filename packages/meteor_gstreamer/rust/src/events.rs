@@ -1,5 +1,6 @@
 //! Events posted to Dart, one JSON object per message.
 
+use crate::camera::{CameraFailure, CameraInfo};
 use crate::dart_port::DartPort;
 use crate::failure::Failure;
 use crate::probe::VideoProbe;
@@ -51,6 +52,21 @@ pub enum Event {
         request: i64,
         probe: Option<VideoProbe>,
         failure: Option<Failure>,
+    },
+    Cameras {
+        request: i64,
+        cameras: Vec<CameraInfo>,
+        failure: Option<CameraFailure>,
+    },
+    /// The first frame is on its way to the preview.
+    CameraStarted {
+        camera: i64,
+        width: u32,
+        height: u32,
+    },
+    CameraFailed {
+        camera: i64,
+        failure: CameraFailure,
     },
 }
 

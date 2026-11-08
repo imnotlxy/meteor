@@ -9590,6 +9590,102 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Solid color {number}'**
   String chatBackgroundSolidColorLabel(int number);
+
+  /// No description provided for @qrScannerStarting.
+  ///
+  /// In en, this message translates to:
+  /// **'Starting the camera'**
+  String get qrScannerStarting;
+
+  /// No description provided for @qrScannerHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Point the camera at a QR code'**
+  String get qrScannerHint;
+
+  /// No description provided for @qrScannerSwitchCamera.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch camera'**
+  String get qrScannerSwitchCamera;
+
+  /// No description provided for @qrScannerScanned.
+  ///
+  /// In en, this message translates to:
+  /// **'QR code read'**
+  String get qrScannerScanned;
+
+  /// No description provided for @qrScannerPermissionDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera access was denied'**
+  String get qrScannerPermissionDenied;
+
+  /// No description provided for @qrScannerPermissionDeniedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow Meteor to use the camera in your system settings, then try again.'**
+  String get qrScannerPermissionDeniedHint;
+
+  /// No description provided for @qrScannerNoCamera.
+  ///
+  /// In en, this message translates to:
+  /// **'No camera found'**
+  String get qrScannerNoCamera;
+
+  /// No description provided for @qrScannerNoCameraHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect a camera, then try again.'**
+  String get qrScannerNoCameraHint;
+
+  /// No description provided for @qrScannerBusy.
+  ///
+  /// In en, this message translates to:
+  /// **'The camera is in use'**
+  String get qrScannerBusy;
+
+  /// No description provided for @qrScannerBusyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Another app or a call is using the camera. Close it, then try again.'**
+  String get qrScannerBusyHint;
+
+  /// No description provided for @qrScannerUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The camera can\'t be used here'**
+  String get qrScannerUnavailable;
+
+  /// No description provided for @qrScannerUnavailableHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Scanning QR codes isn\'t available on this device yet.'**
+  String get qrScannerUnavailableHint;
+
+  /// No description provided for @qrScannerFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The camera stopped working'**
+  String get qrScannerFailed;
+
+  /// No description provided for @qrScannerFailedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Try again, or use another camera.'**
+  String get qrScannerFailedHint;
+
+  /// No description provided for @qrScannerDebugTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'QR scanner (debug)'**
+  String get qrScannerDebugTitle;
+
+  /// No description provided for @qrScannerDebugScanAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan again'**
+  String get qrScannerDebugScanAgain;
 }
 
 class _AppLocalizationsDelegate

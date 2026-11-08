@@ -1,0 +1,14 @@
+[package]
+name = "meteor-qr"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[dependencies]
+# Only the QR code reader: no image loading, other symbologies or encoders.
+rxing = { version = "0.9.3", default-features = false, features = ["qrcode", "decoders", "encoding_rs"] }
+
+[dev-dependencies]
+qrcode = { version = "0.14.1", default-features = false }

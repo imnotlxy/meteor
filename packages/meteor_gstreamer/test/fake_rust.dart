@@ -15,6 +15,12 @@ class FakeRust {
   final rates = <double>[];
   final cancelledProbes = <int>[];
   final disposed = <int>[];
+  final cameraListings = <int>[];
+  final releasedCameraListings = <int>[];
+  final openedCameraListings = <int>[];
+  final openedCameraFrames = <int>[];
+  final closedCameras = <int>[];
+  int _lastCamera = 0;
   late final backend = GstBackend.forTesting(
     GstBindings.from(
       init: (_, _) {},
@@ -34,9 +40,21 @@ class FakeRust {
       dispose: disposed.add,
       probeVideo: (_, _, _) {},
       cancelProbe: cancelledProbes.add,
+      listCameras: cameraListings.add,
+      releaseCameras: releasedCameraListings.add,
+      openCamera: (listing, _, decoder, _, _, textureId) {
+        openedCameraListings.add(listing);
+        openedCameraFrames.add(decoder.address);
+        textureId.value = 7;
+        return ++_lastCamera;
+      },
+      closeCamera: closedCameras.add,
     ),
     port,
   );
+
+  void postRaw(Map<String, Object?> event) =>
+      port.sendPort.send(jsonEncode(event));
 
   void post(Map<String, Object?> event) =>
       port.sendPort.send(jsonEncode({'player': 1, ...event}));

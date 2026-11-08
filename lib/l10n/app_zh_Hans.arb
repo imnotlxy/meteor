@@ -1573,5 +1573,21 @@
   "chatBackgroundGradients": "渐变",
   "chatBackgroundImageUnreadable": "无法将此图片用作背景",
   "chatBackgroundGradientLabel": "渐变 {number}",
-  "chatBackgroundSolidColorLabel": "纯色 {number}"
+  "chatBackgroundSolidColorLabel": "纯色 {number}",
+  "qrScannerStarting": "正在启动相机",
+  "qrScannerHint": "将相机对准二维码",
+  "qrScannerSwitchCamera": "切换相机",
+  "qrScannerScanned": "已读取二维码",
+  "qrScannerPermissionDenied": "相机权限被拒绝",
+  "qrScannerPermissionDeniedHint": "请在系统设置中允许 Meteor 使用相机，然后重试。",
+  "qrScannerNoCamera": "未找到相机",
+  "qrScannerNoCameraHint": "请连接相机后重试。",
+  "qrScannerBusy": "相机正被占用",
+  "qrScannerBusyHint": "其他应用或通话正在使用相机，请关闭后重试。",
+  "qrScannerUnavailable": "此处无法使用相机",
+  "qrScannerUnavailableHint": "此设备暂不支持扫描二维码。",
+  "qrScannerFailed": "相机停止工作",
+  "qrScannerFailedHint": "请重试，或换用其他相机。",
+  "qrScannerDebugTitle": "扫码器（调试）",
+  "qrScannerDebugScanAgain": "再扫一次"
 }

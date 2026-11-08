@@ -1,16 +1,18 @@
 /// GStreamer playback on Linux, as the `video_player` and `just_audio`
 /// backend, plus what else the app needs from GStreamer: why a file could
-/// not be played and a video's still frame.
+/// not be played, a video's still frame, and live camera frames.
 library;
 
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 import 'src/backend.dart';
+import 'src/camera.dart';
 import 'src/events.dart';
 import 'src/just_audio.dart';
 import 'src/video_player.dart';
 
+export 'src/camera.dart';
 export 'src/events.dart'
     show
         GstFileNotFound,
@@ -52,4 +54,8 @@ class MeteorGstreamer {
     thumbnailPath,
     cancelled: cancelled,
   );
+
+  /// Looks for the cameras there are. Inside Flatpak this asks the camera
+  /// portal for access first, which waits for the user to answer.
+  static GstCameraLookup listCameras() => GstBackend.instance.listCameras();
 }

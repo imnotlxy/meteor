@@ -17,6 +17,8 @@ wildcard_imports = "deny"
 # no GStreamer to link, so the crate is empty there and `--workspace` commands
 # work everywhere.
 [target.'cfg(target_os = "linux")'.dependencies]
+# The camera portal, over the D-Bus support of the GLib GStreamer runs on.
+gio = "0.22"
 gstreamer = "0.25"
 gstreamer-app = "0.25"
 gstreamer-pbutils = "0.25"
@@ -27,4 +29,6 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+meteor-qr = { path = "../../../native/meteor-qr" }
+qrcode = { version = "0.14.1", default-features = false }
 tempfile = "3.27.0"

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor/app_settings.dart';
@@ -13,6 +14,7 @@ import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/ignored_users_page.dart';
 import 'package:meteor/pages/profile_settings_page.dart';
+import 'package:meteor/pages/qr_scanner_debug_page.dart';
 import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/linux_window_frame.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -258,6 +260,17 @@ class _SettingsPageState extends State<SettingsPage> {
               icon: Icons.keyboard_outlined,
               title: l10n.settingsKeyboardShortcuts,
               onTap: () => showShortcutsHelpDialog(context),
+            ),
+          // A const false in release builds, which leaves the page out.
+          if (kDebugMode)
+            _SettingsTile(
+              icon: Icons.qr_code_scanner_rounded,
+              title: l10n.qrScannerDebugTitle,
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const QrScannerDebugPage()),
+                );
+              },
             ),
           _SettingsTile(
             icon: Icons.info_outline,

@@ -3,14 +3,15 @@
 //! Every call returns without waiting on GStreamer: commands are queued to
 //! the player's control thread and their outcome arrives as an event.
 
+use crate::camera::{self, Camera, CameraFailure, FrameSink, OfferFrame, ReleaseDecoder};
 use crate::dart_port::{DartPort, PostCObject};
-use crate::events::{self, Event, emit_to};
+use crate::events::{self, Event, emit, emit_to};
 use crate::failure::Failure;
 use crate::player::{self, Kind, Player};
 use crate::probe;
 use crate::texture::{self, Frame, FrameSlot, TextureApi};
 use gstreamer as gst;
-use std::ffi::{CStr, c_char};
+use std::ffi::{CStr, c_char, c_void};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -49,6 +50,7 @@ fn gst_ready() -> bool {
 pub unsafe extern "C" fn meteor_gst_init(post_cobject: PostCObject, port: i64) {
     events::set_port(DartPort::new(post_cobject, port));
     player::dispose_all();
+    camera::close_all();
     ISOLATE.fetch_add(1, Ordering::SeqCst);
     // Nobody waits for the probes of the isolate before any more.
     for running in probes().iter() {
@@ -307,4 +309,113 @@ pub unsafe extern "C" fn meteor_gst_frame_release(slot: *const FrameSlot, frame:
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn meteor_gst_frame_slot_release(slot: *const FrameSlot) {
     unsafe { texture::release(slot) };
+}
+
+/// Lists the cameras on a background thread and posts a `cameras` event for
+/// `request`, which cameras are then opened from until
+/// [`meteor_gst_cameras_release`]. Inside Flatpak this asks the camera
+/// portal for access first, which may wait on the user; releasing the
+/// request before it is answered takes the question back.
+#[unsafe(no_mangle)]
+pub extern "C" fn meteor_gst_list_cameras(request: i64) {
+    let port = events::current_port();
+    let answer = move |result: Result<Vec<camera::CameraInfo>, CameraFailure>| {
+        let (cameras, failure) = match result {
+            Ok(cameras) => (cameras, None),
+            Err(failure) => (Vec::new(), Some(failure)),
+        };
+        emit_to(
+            port,
+            &Event::Cameras {
+                request,
+                cameras,
+                failure,
+            },
+        );
+    };
+    // Begun before returning, so a release that follows finds it.
+    let cancel = camera::begin(request);
+    let spawned = std::thread::Builder::new()
+        .name("meteor-gst-cameras".into())
+        .spawn(move || {
+            let found = if gst_ready() {
+                camera::discover(&cancel)
+            } else {
+                Err(CameraFailure::Unavailable)
+            };
+            if let Some(result) = camera::finish(request, found) {
+                answer(result);
+            }
+        });
+    if spawned.is_err()
+        && let Some(result) = camera::finish(request, Err(CameraFailure::Other))
+    {
+        answer(result);
+    }
+}
+
+/// Lets go of the listing `request`, or stops it looking. Cameras opened
+/// from it keep running.
+#[unsafe(no_mangle)]
+pub extern "C" fn meteor_gst_cameras_release(request: i64) {
+    camera::release(request);
+}
+
+/// Opens the camera `device` of the listing `listing` and returns its id; it
+/// then reports `cameraStarted` or `cameraFailed`. Its preview's texture id
+/// is written to `texture_id`, -1 when it has none. The camera owns
+/// `decoder`, a handle `release` gives up, and offers it every frame it can
+/// take through `offer`; with any of the three null it previews only.
+///
+/// # Safety
+/// `device` must be a NUL-terminated string, `texture_id` valid for
+/// writing, and `decoder` null or a handle `offer` and `release` take.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_gst_camera_open(
+    listing: i64,
+    device: *const c_char,
+    decoder: *const c_void,
+    offer: Option<OfferFrame>,
+    release: Option<ReleaseDecoder>,
+    texture_id: *mut i64,
+) -> i64 {
+    let sink = match (decoder.is_null(), offer, release) {
+        (false, Some(offer), Some(release)) => {
+            Some(unsafe { FrameSink::new(decoder, offer, release) })
+        }
+        _ => None,
+    };
+    if !texture_id.is_null() {
+        unsafe { *texture_id = -1 };
+    }
+    let opened = if gst_ready() {
+        string(device)
+            .ok_or(CameraFailure::NoCamera)
+            .and_then(|device| camera::source_for(listing, &device))
+            .and_then(|(source, remote)| Camera::open(source, remote, sink))
+    } else {
+        Err(CameraFailure::Unavailable)
+    };
+    match opened {
+        Ok(camera) => {
+            if !texture_id.is_null() {
+                unsafe { *texture_id = camera.texture_id.unwrap_or(-1) };
+            }
+            camera.id
+        }
+        Err(failure) => {
+            let id = camera::reserve_id();
+            emit(&Event::CameraFailed {
+                camera: id,
+                failure,
+            });
+            id
+        }
+    }
+}
+
+/// Stops a camera and releases it and its decoder handle.
+#[unsafe(no_mangle)]
+pub extern "C" fn meteor_gst_camera_close(id: i64) {
+    camera::close(id);
 }

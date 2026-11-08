@@ -4216,5 +4216,21 @@
         "type": "int"
       }
     }
-  }
+  },
+  "qrScannerStarting": "Starting the camera",
+  "qrScannerHint": "Point the camera at a QR code",
+  "qrScannerSwitchCamera": "Switch camera",
+  "qrScannerScanned": "QR code read",
+  "qrScannerPermissionDenied": "Camera access was denied",
+  "qrScannerPermissionDeniedHint": "Allow Meteor to use the camera in your system settings, then try again.",
+  "qrScannerNoCamera": "No camera found",
+  "qrScannerNoCameraHint": "Connect a camera, then try again.",
+  "qrScannerBusy": "The camera is in use",
+  "qrScannerBusyHint": "Another app or a call is using the camera. Close it, then try again.",
+  "qrScannerUnavailable": "The camera can't be used here",
+  "qrScannerUnavailableHint": "Scanning QR codes isn't available on this device yet.",
+  "qrScannerFailed": "The camera stopped working",
+  "qrScannerFailedHint": "Try again, or use another camera.",
+  "qrScannerDebugTitle": "QR scanner (debug)",
+  "qrScannerDebugScanAgain": "Scan again"
 }

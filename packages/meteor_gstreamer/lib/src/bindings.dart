@@ -3,6 +3,8 @@ import 'dart:ffi';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 
+import 'camera.dart';
+
 /// The C ABI of the Rust player, `rust/src/ffi.rs`.
 final class GstBindings {
   GstBindings(DynamicLibrary library)
@@ -64,6 +66,37 @@ final class GstBindings {
       cancelProbe = library
           .lookupFunction<Void Function(Int64), void Function(int)>(
             'meteor_gst_cancel_probe',
+          ),
+      listCameras = library
+          .lookupFunction<Void Function(Int64), void Function(int)>(
+            'meteor_gst_list_cameras',
+          ),
+      releaseCameras = library
+          .lookupFunction<Void Function(Int64), void Function(int)>(
+            'meteor_gst_cameras_release',
+          ),
+      _openCamera = library
+          .lookupFunction<
+            Int64 Function(
+              Int64,
+              Pointer<Utf8>,
+              Pointer<Void>,
+              Pointer<Void>,
+              Pointer<Void>,
+              Pointer<Int64>,
+            ),
+            int Function(
+              int,
+              Pointer<Utf8>,
+              Pointer<Void>,
+              Pointer<Void>,
+              Pointer<Void>,
+              Pointer<Int64>,
+            )
+          >('meteor_gst_camera_open'),
+      closeCamera = library
+          .lookupFunction<Void Function(Int64), void Function(int)>(
+            'meteor_gst_camera_close',
           );
 
   /// Stands in for the library in tests, with no GStreamer behind it.
@@ -83,6 +116,10 @@ final class GstBindings {
     required this.dispose,
     required this._probeVideo,
     required this.cancelProbe,
+    required this.listCameras,
+    required this.releaseCameras,
+    required this._openCamera,
+    required this.closeCamera,
   });
 
   /// Installs the isolate's port and starts loading GStreamer.
@@ -105,6 +142,22 @@ final class GstBindings {
 
   /// Ends a probe, which then answers as failed.
   final void Function(int request) cancelProbe;
+
+  /// Answers with a `cameras` event for [request].
+  final void Function(int request) listCameras;
+
+  /// Lets go of the listing [request], or stops it looking.
+  final void Function(int request) releaseCameras;
+  final int Function(
+    int listing,
+    Pointer<Utf8> device,
+    Pointer<Void> decoder,
+    Pointer<Void> offer,
+    Pointer<Void> release,
+    Pointer<Int64> textureId,
+  )
+  _openCamera;
+  final void Function(int id) closeCamera;
 
   /// Returns the player id, 0 when none could be made, and the texture id
   /// of a video player.
@@ -135,6 +188,27 @@ final class GstBindings {
     } finally {
       calloc.free(nativeUri);
       calloc.free(nativePath);
+    }
+  }
+
+  /// Returns the camera's id and its preview's texture id. The camera owns
+  /// [frames] from here on, and reports how it went as events.
+  (int, int?) openCamera(int listing, String device, GstFrameSink? frames) {
+    final nativeDevice = device.toNativeUtf8();
+    final textureId = calloc<Int64>();
+    try {
+      final id = _openCamera(
+        listing,
+        nativeDevice,
+        frames?.decoder ?? nullptr,
+        frames?.offer.cast() ?? nullptr,
+        frames?.release.cast() ?? nullptr,
+        textureId,
+      );
+      return (id, textureId.value >= 0 ? textureId.value : null);
+    } finally {
+      calloc.free(nativeDevice);
+      calloc.free(textureId);
     }
   }
 }

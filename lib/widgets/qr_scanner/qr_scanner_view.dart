@@ -1,0 +1,352 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/services/native/qr_decoder.dart';
+import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
+import 'package:meteor/widgets/status_view.dart';
+
+/// A live camera preview that reports the first QR code it reads, once,
+/// through [onScanned], and lets go of the camera right after.
+///
+/// It tells the user when there is no picture and why: access refused, no
+/// camera, the camera in use elsewhere, or none usable here. With several
+/// cameras it can switch between them. While the app is in the background
+/// the camera is closed, for other applications to have, and opened again
+/// when the app comes back.
+class QrScannerView extends StatefulWidget {
+  const QrScannerView({required this.onScanned, this.backend, super.key});
+
+  final ValueChanged<ScannedQrCode> onScanned;
+
+  /// The platform's own unless given, as by tests.
+  final QrCameraBackend? backend;
+
+  @override
+  State<QrScannerView> createState() => _QrScannerViewState();
+}
+
+sealed class _ScannerState {
+  const _ScannerState();
+}
+
+final class _Starting extends _ScannerState {
+  const _Starting();
+}
+
+final class _Previewing extends _ScannerState {
+  final int textureId;
+  final Size frameSize;
+
+  const _Previewing(this.textureId, this.frameSize);
+}
+
+final class _Problem extends _ScannerState {
+  final QrCameraProblem problem;
+
+  const _Problem(this.problem);
+}
+
+final class _Scanned extends _ScannerState {
+  const _Scanned();
+}
+
+class _QrScannerViewState extends State<QrScannerView> {
+  late final QrCameraBackend _backend =
+      widget.backend ?? QrCameraBackend.forPlatform();
+  late final AppLifecycleListener _lifecycle;
+
+  _ScannerState _state = const _Starting();
+
+  /// What [_cameras] were found by, which they are opened from. Held only
+  /// while the view may still open a camera: inside Flatpak it keeps the
+  /// portal's PipeWire remote, or the user's permission prompt, open.
+  QrCameraLookup? _lookup;
+  List<QrCamera> _cameras = const [];
+  int _cameraIndex = 0;
+
+  /// The camera chosen, kept across lookups as their ids differ.
+  String? _cameraName;
+  QrCameraSession? _session;
+  StreamSubscription<QrCameraEvent>? _events;
+  StreamSubscription<ScannedQrCode>? _codes;
+  bool _inBackground = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onStateChange: _lifecycleChanged);
+    unawaited(_listCameras());
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _closeSession();
+    _releaseCameras();
+    super.dispose();
+  }
+
+  Future<void> _listCameras() async {
+    _releaseCameras();
+    final lookup = _backend.listCameras();
+    _lookup = lookup;
+    _setState(const _Starting());
+    final found = await lookup.listing;
+    if (!mounted || _lookup != lookup) {
+      return;
+    }
+    final problem =
+        found.problem ??
+        (found.cameras.isEmpty ? QrCameraProblem.noCamera : null);
+    if (problem != null) {
+      _releaseCameras();
+      _setState(_Problem(problem));
+      return;
+    }
+    _cameras = found.cameras;
+    _cameraIndex = max(
+      0,
+      _cameras.indexWhere((camera) => camera.name == _cameraName),
+    );
+    _openCamera();
+  }
+
+  void _releaseCameras() {
+    _lookup?.release();
+    _lookup = null;
+    _cameras = const [];
+  }
+
+  void _openCamera() {
+    _closeSession();
+    final lookup = _lookup;
+    if (lookup == null || _inBackground || _state is _Scanned) {
+      return;
+    }
+    final camera = _cameras[_cameraIndex];
+    _cameraName = camera.name;
+    final session = lookup.open(camera);
+    _session = session;
+    _setState(const _Starting());
+    _events = session.events.listen((event) {
+      switch (event) {
+        case QrCameraStarted(:final frameSize):
+          final textureId = session.textureId;
+          _setState(
+            textureId == null
+                ? const _Problem(QrCameraProblem.unavailable)
+                : _Previewing(textureId, frameSize),
+          );
+        case QrCameraFailed(:final problem):
+          _closeSession();
+          _setState(_Problem(problem));
+      }
+    });
+    _codes = session.codes.listen(_scanned);
+  }
+
+  void _scanned(ScannedQrCode code) {
+    _closeSession();
+    _releaseCameras();
+    _setState(const _Scanned());
+    widget.onScanned(code);
+  }
+
+  void _closeSession() {
+    unawaited(_events?.cancel());
+    unawaited(_codes?.cancel());
+    _events = null;
+    _codes = null;
+    _session?.close();
+    _session = null;
+  }
+
+  void _setState(_ScannerState state) {
+    if (mounted) {
+      setState(() => _state = state);
+    }
+  }
+
+  void _lifecycleChanged(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.hidden ||
+          AppLifecycleState.paused ||
+          AppLifecycleState.detached:
+        if (_inBackground) {
+          return;
+        }
+        _inBackground = true;
+        _closeSession();
+        _releaseCameras();
+      case AppLifecycleState.resumed:
+        if (!_inBackground) {
+          return;
+        }
+        _inBackground = false;
+        _retry();
+      case AppLifecycleState.inactive:
+        break;
+    }
+  }
+
+  /// Opens the camera again, or looks for one again when there was none to
+  /// open, as access may have been granted or a camera plugged in since, or
+  /// when the cameras were let go of in the background.
+  void _retry() {
+    if (_state is _Scanned) {
+      return;
+    }
+    if (_cameras.isEmpty) {
+      unawaited(_listCameras());
+    } else {
+      _openCamera();
+    }
+  }
+
+  void _switchCamera() {
+    _cameraIndex = (_cameraIndex + 1) % _cameras.length;
+    _openCamera();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
+    final content = switch (_state) {
+      _Starting() => Center(
+        child: CircularProgressIndicator(
+          semanticsLabel: l10n.qrScannerStarting,
+        ),
+      ),
+      _Previewing(:final textureId, :final frameSize) => _Preview(
+        textureId: textureId,
+        frameSize: frameSize,
+      ),
+      _Problem(:final problem) => _ProblemView(
+        problem: problem,
+        onRetry: problem == QrCameraProblem.unavailable ? null : _retry,
+      ),
+      _Scanned() => StatusView(
+        icon: Icons.check_circle_outline_rounded,
+        title: l10n.qrScannerScanned,
+      ),
+    };
+    final canSwitch =
+        _cameras.length > 1 && _state is! _Scanned && !_inBackground;
+    return ColoredBox(
+      color: colorScheme.surfaceContainerHighest,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          content,
+          if (canSwitch)
+            Positioned(
+              right: 12,
+              bottom: 12,
+              child: IconButton.filledTonal(
+                tooltip: l10n.qrScannerSwitchCamera,
+                onPressed: _switchCamera,
+                icon: const Icon(Icons.cameraswitch_outlined),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The camera's picture, filling the view, with a hint to aim it.
+class _Preview extends StatelessWidget {
+  const _Preview({required this.textureId, required this.frameSize});
+
+  final int textureId;
+  final Size frameSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ClipRect(
+          child: FittedBox(
+            fit: BoxFit.cover,
+            child: SizedBox.fromSize(
+              size: frameSize.isEmpty ? const Size(4, 3) : frameSize,
+              child: Texture(textureId: textureId),
+            ),
+          ),
+        ),
+        Align(
+          alignment: Alignment.topCenter,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: colorScheme.inverseSurface,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                child: Text(
+                  context.l10n.qrScannerHint,
+                  style: TextStyle(color: colorScheme.onInverseSurface),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ProblemView extends StatelessWidget {
+  const _ProblemView({required this.problem, required this.onRetry});
+
+  final QrCameraProblem problem;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final (icon, title, message) = switch (problem) {
+      QrCameraProblem.permissionDenied => (
+        Icons.no_photography_outlined,
+        l10n.qrScannerPermissionDenied,
+        l10n.qrScannerPermissionDeniedHint,
+      ),
+      QrCameraProblem.noCamera => (
+        Icons.videocam_off_outlined,
+        l10n.qrScannerNoCamera,
+        l10n.qrScannerNoCameraHint,
+      ),
+      QrCameraProblem.busy => (
+        Icons.videocam_off_outlined,
+        l10n.qrScannerBusy,
+        l10n.qrScannerBusyHint,
+      ),
+      QrCameraProblem.unavailable => (
+        Icons.no_photography_outlined,
+        l10n.qrScannerUnavailable,
+        l10n.qrScannerUnavailableHint,
+      ),
+      QrCameraProblem.failed => (
+        Icons.error_outline_rounded,
+        l10n.qrScannerFailed,
+        l10n.qrScannerFailedHint,
+      ),
+    };
+    return StatusView.error(
+      icon: icon,
+      title: title,
+      message: message,
+      onRetry: onRetry,
+    );
+  }
+}

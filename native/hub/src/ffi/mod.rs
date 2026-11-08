@@ -20,6 +20,7 @@ mod commands;
 mod events;
 #[cfg(feature = "headless")]
 pub mod headless;
+mod qr;
 pub(crate) mod runtime;
 #[cfg(test)]
 mod test_fixture;
