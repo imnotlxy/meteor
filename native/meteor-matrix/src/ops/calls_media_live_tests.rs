@@ -10,11 +10,12 @@
 //! ```
 
 use super::calls_live_tests::{
-    ElementCall, KeyedCall, Meteor, element_call_user, homeserver_of, keyed_call, meteor, must,
+    ElementCall, ElementCallUser, KeyedCall, Meteor, element_call_user, homeserver_of, keyed_call,
+    meteor, must,
 };
 use super::{
-    call_livekit_token, call_media_connected, call_media_keys, call_session, join_call, leave_call,
-    open_call_slot,
+    call_livekit_token, call_media_connected, call_media_keys, call_session, invite_user_to_room,
+    join_call, leave_call, open_call_slot,
 };
 use meteor_dto::CallIntentData;
 use ruma::RoomId;
@@ -38,14 +39,25 @@ const STATS_EVERY: Duration = Duration::from_millis(250);
 struct FlutterPeer {
     process: Child,
     /// Held until the peer is gone, as `Drop` waits for it before the fields
-    /// go.
-    _camera: File,
+    /// go, by a peer that may capture from the camera.
+    _camera: Option<File>,
     stdin: Option<ChildStdin>,
     events: mpsc::UnboundedReceiver<Value>,
+    /// The controller's state as it last told of it.
+    media: Option<Value>,
 }
 
 impl FlutterPeer {
     fn start() -> Self {
+        Self::launch(Some(camera_lock()))
+    }
+
+    /// A peer that never captures from the camera, so leaves it to others.
+    fn start_without_camera() -> Self {
+        Self::launch(None)
+    }
+
+    fn launch(camera: Option<File>) -> Self {
         let binary = match env::var("RTC_FLUTTER_PEER") {
             Ok(binary) => binary,
             Err(_) => panic!("set RTC_FLUTTER_PEER, as `just rtc live-tests` does"),
@@ -56,7 +68,6 @@ impl FlutterPeer {
             Ok(bus) => bus,
             Err(_) => panic!("set RTC_PEER_BUS, as `just rtc live-tests` does"),
         };
-        let camera = camera_lock();
         let mut process = must(
             Command::new(binary)
                 .env("DBUS_SESSION_BUS_ADDRESS", bus)
@@ -86,6 +97,7 @@ impl FlutterPeer {
             _camera: camera,
             stdin,
             events,
+            media: None,
         }
     }
 
@@ -104,10 +116,22 @@ impl FlutterPeer {
                 panic!("the peer ended");
             };
             assert_ne!(event["event"], "error", "{event}");
+            if event["event"] == "media" {
+                self.media = Some(event.clone());
+            }
             if wanted(&event) {
                 return event;
             }
         }
+    }
+
+    /// The controller's state once `wanted` takes it, which it may already.
+    async fn until_media(&mut self, wanted: impl Fn(&Value) -> bool) -> Value {
+        if let Some(media) = self.media.as_ref().filter(|media| wanted(media)) {
+            return media.clone();
+        }
+        self.next(|event| event["event"] == "media" && wanted(event))
+            .await
     }
 
     async fn stats(&mut self, id: u64) -> Vec<Value> {
@@ -554,4 +578,265 @@ async fn the_call_media_controller_starts_a_call_in_an_encrypted_direct_chat_for
 async fn the_call_media_controller_starts_a_call_in_an_encrypted_direct_chat_for_element_call_without_matrix_rtc()
  {
     controller_starts_a_call_in_an_encrypted_direct_chat("legacy").await;
+}
+
+/// The probe of `tool/rtc/probe` in the call of a room, publishing a tone
+/// and a moving picture without encrypting them and with no media key handed
+/// to anyone, until dropped.
+struct PlaintextProbe {
+    process: Child,
+    stdin: Option<ChildStdin>,
+}
+
+impl PlaintextProbe {
+    fn joins(setup: &str, user: &ElementCallUser, room_id: &RoomId) -> Self {
+        let binary = match env::var("RTC_PROBE") {
+            Ok(binary) => binary,
+            Err(_) => panic!("set RTC_PROBE, as `just rtc live-tests` does"),
+        };
+        let mut process = must(
+            Command::new(binary)
+                .args([
+                    "--homeserver",
+                    &user.homeserver,
+                    "--user",
+                    &user.user_id,
+                    "--device",
+                    &user.device_id,
+                    "--token",
+                    &user.access_token,
+                    "--room",
+                    room_id.as_str(),
+                    "--mode",
+                    setup,
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn(),
+        );
+        let stdin = process.stdin.take();
+        Self { process, stdin }
+    }
+}
+
+impl Drop for PlaintextProbe {
+    fn drop(&mut self) {
+        // The probe leaves once its stdin closes.
+        drop(self.stdin.take());
+        let _ = self.process.wait();
+    }
+}
+
+/// What the peer received of `identity`'s tracks: packets of audio and of
+/// video, video frames decoded, and audio energy played.
+fn received_of(tracks: &[Value], identity: &str) -> (f64, f64, f64, f64) {
+    let of = |kind: &str, field: &str| {
+        tracks
+            .iter()
+            .filter(|track| track["from"] == identity && track["kind"] == kind)
+            .map(|track| number(&track[field]))
+            .sum::<f64>()
+    };
+    (
+        of("audio", "packetsReceived"),
+        of("video", "packetsReceived"),
+        of("video", "framesDecoded"),
+        of("audio", "totalAudioEnergy"),
+    )
+}
+
+/// Enough packets of each kind for any of them to have been decoded and
+/// played, had they been let through.
+const PACKETS: f64 = 200.0;
+
+/// When the member sending unencrypted media joins the call.
+#[derive(Clone, Copy, PartialEq)]
+enum ProbeJoins {
+    /// Before the app's call media connects, so that its tracks come with
+    /// the first negotiation.
+    First,
+    /// Once the app's call media decodes Element Call's, so that its tracks
+    /// come with a renegotiation over the transport already up.
+    Later,
+}
+
+/// A member who sends unencrypted media into an encrypted call, and has
+/// handed nobody a key: the app's call media decodes and plays none of it
+/// from the first packet on, says it cannot decrypt it, and goes on
+/// decrypting Element Call's.
+async fn plaintext_media_is_not_played(setup: &str, joins: ProbeJoins) {
+    let KeyedCall {
+        meteor,
+        room_id,
+        element_call: _element_call,
+        ..
+    } = keyed_call(setup, "calls-live-plaintext", CallIntentData::Audio).await;
+    let room = room_id.as_str();
+    let intruder = element_call_user(&homeserver_of(setup)).await;
+    must(invite_user_to_room(&meteor.account, room, &intruder.user_id).await);
+    intruder.joins(&room_id).await;
+    let mut probe = None;
+    if joins == ProbeJoins::First {
+        probe = Some(PlaintextProbe::joins(setup, &intruder, &room_id));
+        meteor
+            .until_in_call(&room_id, &intruder.user_id, true)
+            .await;
+    }
+    let session = must(call_session(&meteor.account, room).await);
+    let token = must(call_livekit_token(&meteor.account, room).await);
+    let keys = must(call_media_keys(&meteor.account, room).await);
+
+    let mut peer = FlutterPeer::start_without_camera();
+    peer.send(json!({
+        "op": "follow",
+        "session": session,
+        "token": token,
+        "keys": keys,
+        "microphone": true,
+        "camera": false,
+    }));
+    if joins == ProbeJoins::Later {
+        until_decoded_by_peer(&mut peer).await;
+        probe = Some(PlaintextProbe::joins(setup, &intruder, &room_id));
+        meteor
+            .until_in_call(&room_id, &intruder.user_id, true)
+            .await;
+        let session = must(call_session(&meteor.account, room).await);
+        peer.send(json!({ "op": "session", "session": session }));
+    }
+    let _probe = probe;
+    let published = |event: &Value| {
+        event["event"] == "media"
+            && participant(event, &intruder.user_id).is_some_and(|participant| {
+                participant["audioPublished"] == true && participant["videoPublished"] == true
+            })
+    };
+    let media = peer.next(published).await;
+    assert_eq!(media["encrypted"], true, "{media}");
+    let Some(identity) = participant(&media, &intruder.user_id)
+        .and_then(|participant| participant["identity"].as_str())
+        .map(str::to_owned)
+    else {
+        panic!("no identity for the probe in {media}");
+    };
+
+    // The counts are those of the tracks' whole lives, so a frame decoded
+    // or a sound played before the app got to the track counts as well.
+    let mut every = tokio::time::interval(STATS_EVERY);
+    let mut id = 1_000;
+    loop {
+        every.tick().await;
+        id += 1;
+        let (audio, video, decoded, energy) = received_of(&peer.stats(id).await, &identity);
+        assert_eq!(decoded, 0.0, "video of the probe was decoded");
+        assert_eq!(energy, 0.0, "audio of the probe was played");
+        if audio >= PACKETS && video >= PACKETS {
+            break;
+        }
+    }
+    peer.until_media(|media| {
+        participant(media, &intruder.user_id)
+            .is_some_and(|participant| participant["undecryptable"] == true)
+    })
+    .await;
+    // Element Call's media is decrypted all along.
+    until_decoded_by_peer(&mut peer).await;
+    let (.., decoded, energy) = received_of(&peer.stats(id + 1).await, &identity);
+    assert_eq!(decoded, 0.0, "video of the probe was decoded");
+    assert_eq!(energy, 0.0, "audio of the probe was played");
+
+    peer.send(json!({ "op": "leave" }));
+    peer.next(|event| event["event"] == "left").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
+async fn unencrypted_media_of_a_member_without_a_key_is_not_played_in_matrix_2_0_mode() {
+    plaintext_media_is_not_played("matrix_2_0", ProbeJoins::First).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
+async fn unencrypted_media_of_a_member_without_a_key_is_not_played_in_compatibility_mode() {
+    plaintext_media_is_not_played("compatibility", ProbeJoins::First).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
+async fn unencrypted_media_of_a_member_joining_later_without_a_key_is_not_played_in_matrix_2_0_mode()
+ {
+    plaintext_media_is_not_played("matrix_2_0", ProbeJoins::Later).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
+async fn unencrypted_media_of_a_member_joining_later_without_a_key_is_not_played_in_compatibility_mode()
+ {
+    plaintext_media_is_not_played("compatibility", ProbeJoins::Later).await;
+}
+
+/// Element Call's key reaches the app's call media only after its media
+/// does: the media cannot be decrypted until then, and plays as soon as the
+/// key is in, with nothing waited for but the key.
+async fn media_plays_once_a_late_key_arrives(setup: &str) {
+    let KeyedCall {
+        meteor,
+        room_id,
+        element_call: _element_call,
+        element_call_user_id,
+        element_call_key,
+        ..
+    } = keyed_call(setup, "calls-live-late-key", CallIntentData::Audio).await;
+    let room = room_id.as_str();
+    let session = must(call_session(&meteor.account, room).await);
+    let token = must(call_livekit_token(&meteor.account, room).await);
+    let identity = element_call_key["participantIdentity"].clone();
+    let keys: Vec<_> = must(call_media_keys(&meteor.account, room).await)
+        .into_iter()
+        .filter(|key| must(serde_json::to_value(key))["participantIdentity"] != identity)
+        .collect();
+
+    let mut peer = FlutterPeer::start_without_camera();
+    peer.send(json!({
+        "op": "follow",
+        "session": session,
+        "token": token,
+        "keys": keys,
+        "microphone": true,
+        "camera": false,
+    }));
+    let undecryptable = |state: bool| {
+        let user_id = element_call_user_id.clone();
+        move |event: &Value| {
+            event["event"] == "media"
+                && participant(event, &user_id)
+                    .is_some_and(|participant| participant["undecryptable"] == state)
+        }
+    };
+    peer.until_media(undecryptable(true)).await;
+    let Some(identity) = identity.as_str() else {
+        panic!("no identity in {element_call_key}");
+    };
+    let (_, _, _, energy) = received_of(&peer.stats(1).await, identity);
+    assert_eq!(energy, 0.0, "audio played without its key");
+
+    peer.send(json!({ "op": "callMediaKey", "key": element_call_key }));
+    peer.until_media(undecryptable(false)).await;
+    until_decoded_by_peer(&mut peer).await;
+
+    peer.send(json!({ "op": "leave" }));
+    peer.next(|event| event["event"] == "left").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
+async fn media_of_element_call_in_matrix_2_0_mode_plays_once_its_late_key_arrives() {
+    media_plays_once_a_late_key_arrives("matrix_2_0").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
+async fn media_of_element_call_in_compatibility_mode_plays_once_its_late_key_arrives() {
+    media_plays_once_a_late_key_arrives("compatibility").await;
 }

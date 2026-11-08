@@ -254,10 +254,10 @@ const ELEMENT_CALL_PASSWORD: &str = "element-call-password";
 /// A user for Element Call, registered over HTTP.
 #[derive(Clone)]
 pub(super) struct ElementCallUser {
-    homeserver: String,
+    pub(super) homeserver: String,
     pub(super) user_id: String,
-    device_id: String,
-    access_token: String,
+    pub(super) device_id: String,
+    pub(super) access_token: String,
 }
 
 pub(super) async fn element_call_user(homeserver: &str) -> ElementCallUser {
@@ -288,7 +288,7 @@ pub(super) async fn element_call_user(homeserver: &str) -> ElementCallUser {
 }
 
 impl ElementCallUser {
-    async fn joins(&self, room_id: &RoomId) {
+    pub(super) async fn joins(&self, room_id: &RoomId) {
         let response = must(
             reqwest::Client::new()
                 .post(format!(

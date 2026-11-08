@@ -645,6 +645,7 @@ case "${1:-}" in
     live-tests)
         shift
         need_up
+        build_probe
         build_flutter_peer
         [ -d "$here/node_modules" ] || (cd "$here" && npm ci --silent --no-audit --no-fund)
         trap stop_peer_surroundings EXIT

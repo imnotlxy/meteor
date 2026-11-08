@@ -15,6 +15,12 @@ const matrixRtcRatchetWindowSize = 10;
 
 const matrixRtcRatchetSalt = 'LKFrameEncryptionKey';
 
+/// How many frames of a participant may fail to decrypt before its key is
+/// taken for a wrong one: the cryptor then reports it, and tries no frame of
+/// it until a key for it is set. What livekit-client, and so Element Call,
+/// uses.
+const matrixRtcFailureTolerance = 10;
+
 /// A key provider for per-participant MatrixRTC media keys: HKDF derivation,
 /// a ring of 256 keys per participant, and Element Call's ratchet window.
 ///
@@ -30,10 +36,12 @@ Future<BaseKeyProvider> createMatrixRtcKeyProvider() async {
     sharedKey: false,
     ratchetSalt: Uint8List.fromList(utf8.encode(matrixRtcRatchetSalt)),
     ratchetWindowSize: matrixRtcRatchetWindowSize,
+    // The SFU's own blank frames carry these bytes. WebRTC lets such a frame
+    // through undecrypted only if it is one of those blank frames.
     uncryptedMagicBytes: Uint8List.fromList(utf8.encode(defaultMagicBytes)),
-    failureTolerance: defaultFailureTolerance,
+    failureTolerance: matrixRtcFailureTolerance,
     keyRingSize: matrixRtcKeyRingSize,
-    discardFrameWhenCryptorNotReady: defaultDiscardFrameWhenCryptorNotReady,
+    discardFrameWhenCryptorNotReady: true,
     keyDerivationAlgorithm: webrtc.KeyDerivationAlgorithm.kHKDF,
   );
   final native = await webrtc.frameCryptorFactory.createDefaultKeyProvider(

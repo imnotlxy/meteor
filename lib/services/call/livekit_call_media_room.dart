@@ -10,7 +10,6 @@ import 'package:livekit_client/src/core/engine.dart' show Engine;
 import 'package:meteor/models/call_session.dart';
 
 import 'call_frame_encryption.dart';
-import 'call_media_key_feed.dart';
 import 'call_media_room.dart';
 import 'matrix_rtc_key_provider.dart';
 
@@ -54,7 +53,9 @@ Future<CallMediaRoom> createLiveKitCallMediaRoom({
 
 class LiveKitCallMediaRoom implements CallMediaRoom {
   LiveKitCallMediaRoom._(this._room, this._keys, this._encryption) {
-    _encryption?.onReceiverState = _onE2eeState;
+    _encryption?.onDecryptionChanged = () {
+      if (!_disposed) _events.add(const CallMediaRoomChanged());
+    };
     _listener = _room.createListener()
       ..on<RoomReconnectingEvent>(
         (_) => _events.add(const CallMediaRoomReconnecting()),
@@ -73,7 +74,6 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
   final CallFrameEncryption? _encryption;
   late final EventsListener<RoomEvent> _listener;
   final _events = StreamController<CallMediaRoomEvent>.broadcast(sync: true);
-  final _undecryptable = <String>{};
   bool _disposed = false;
 
   /// The room itself, for what the controller does not wrap, such as
@@ -107,24 +107,6 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
     }
   }
 
-  void _onE2eeState(Participant participant, E2EEState state) {
-    if (_disposed) return;
-    final identity = participant.identity;
-    final failed = switch (state) {
-      E2EEState.kMissingKey ||
-      E2EEState.kDecryptionFailed ||
-      E2EEState.kInternalError => true,
-      E2EEState.kNew ||
-      E2EEState.kOk ||
-      E2EEState.kKeyRatcheted ||
-      E2EEState.kEncryptionFailed => false,
-    };
-    final changed = failed
-        ? _undecryptable.add(identity)
-        : _undecryptable.remove(identity);
-    if (changed) _events.add(const CallMediaRoomChanged());
-  }
-
   @override
   Stream<CallMediaRoomEvent> get events => _events.stream;
 
@@ -143,6 +125,8 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
     );
     final camera = participant.getTrackPublicationBySource(TrackSource.camera);
     final video = camera?.track;
+    final undecryptable =
+        _encryption?.undecryptable(participant.identity) ?? false;
     return CallMediaRoomParticipant(
       identity: participant.identity,
       audioPublished: audio != null,
@@ -150,8 +134,10 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
       videoPublished: camera != null,
       videoMuted: camera?.muted ?? false,
       video: video is VideoTrack ? video : null,
-      speaking: participant.isSpeaking,
-      undecryptable: _undecryptable.contains(participant.identity),
+      // The SFU tells who speaks from what they send, which is not played
+      // while it cannot be decrypted.
+      speaking: participant.isSpeaking && !undecryptable,
+      undecryptable: undecryptable,
     );
   }
 
@@ -168,16 +154,8 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
   }
 
   @override
-  Future<void> putKey(CallMediaKey key, {required String localIdentity}) {
-    final keys = _keys;
-    final encryption = _encryption;
-    if (keys == null || encryption == null) return Future.value();
-    return keyProviderSink(
-      keys,
-      localIdentity: localIdentity,
-      setOwnKeyIndex: (index) => encryption.useOwnKey(localIdentity, index),
-    )(key);
-  }
+  Future<void> putKey(CallMediaKey key, {required String localIdentity}) =>
+      _encryption?.putKey(key, localIdentity: localIdentity) ?? Future.value();
 
   @override
   Future<void> setMicrophoneEnabled(bool enabled) =>

@@ -9,11 +9,28 @@
 // a track added to one gets an enabled cryptor under this device's own key
 // before livekit_client even has the sender, let alone negotiates it: no
 // frame of a track is sent before it can be encrypted.
+//
+// On the receiving side, livekit_client trusts what a publisher says of its
+// track and decrypts nothing that claims to be unencrypted, so anyone in the
+// call could play plaintext media into it; and it enables every remote track
+// it subscribes, whatever became of its frames. Here each remote track, from
+// the native event that brings it on, is a reception of its own: it is
+// muted at once, gets an enabled cryptor before the answer that lets the SFU
+// send it goes out, and livekit_client is only handed a stand-in for it, so
+// that the track plays only while livekit_client wants it to and its own
+// cryptor last decrypted a frame. As livekit_client may learn whose track it
+// is only later, the cryptor decrypts under the publisher's participant sid,
+// into which the keys of its identity are copied once that is known.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:livekit_client/livekit_client.dart';
+import 'package:meteor/models/call_session.dart';
+
+import 'call_media_key_feed.dart';
 
 /// Makes a peer connection, as livekit_client's `Engine` takes it.
 typedef CallPeerConnectionCreate = Future<rtc.RTCPeerConnection> Function(
@@ -40,16 +57,34 @@ class CallFrameEncryption extends E2EEManager {
   final CallPeerConnectionCreate _peerConnections;
   static const _algorithm = rtc.Algorithm.kAesGcm;
 
-  /// How decrypting a remote participant's track goes.
-  void Function(Participant participant, E2EEState state)? onReceiverState;
+  /// Some participant's media started or stopped failing to decrypt.
+  void Function()? onDecryptionChanged;
 
   final _ownKey = Completer<void>();
   String? _ownIdentity;
   int _ownIndex = 0;
   final _connections = <_EncryptingPeerConnection>{};
-  final _receivers = <(String, String), rtc.FrameCryptor>{};
+  Room? _room;
   EventsListener<RoomEvent>? _listener;
   var _closing = false;
+
+  /// The identities of the remote participants, by participant sid.
+  final _identities = <String, String>{};
+
+  /// The keys put in for each remote identity, by key index.
+  final _keys = <String, Map<int, Uint8List>>{};
+
+  /// The key provider is written in this order only, so that a key copied
+  /// to a participant sid never lands after a newer one with its index.
+  Future<void> _keyWrites = Future.value();
+
+  Iterable<_Reception> get _receptions =>
+      _connections.expand((connection) => connection._receptions.values);
+
+  /// Whether some media of [identity] cannot be decrypted.
+  bool undecryptable(String identity) => _receptions.any(
+    (reception) => reception.failing && reception.identity == identity,
+  );
 
   Future<rtc.RTCPeerConnection> createPeerConnection(
     Map<String, dynamic> configuration, [
@@ -76,6 +111,52 @@ class CallFrameEncryption extends E2EEManager {
     if (!_ownKey.isCompleted) _ownKey.complete();
   }
 
+  /// Puts [key] into the key provider, where this device is [localIdentity];
+  /// a remote participant's key also goes to each participant sid of it.
+  Future<void> putKey(CallMediaKey key, {required String localIdentity}) =>
+      _writeKeys(() async {
+        await keyProviderSink(
+          keyProvider,
+          localIdentity: localIdentity,
+          setOwnKeyIndex: (index) => useOwnKey(localIdentity, index),
+        )(key);
+        final identity = key.participantIdentity;
+        if (identity == null) return;
+        final raw = base64.decode(key.key);
+        (_keys[identity] ??= {})[key.index] = raw;
+        for (final MapEntry(key: sid, value: of) in _identities.entries) {
+          if (of != identity) continue;
+          await keyProvider.setRawKey(
+            raw,
+            participantId: sid,
+            keyIndex: key.index,
+          );
+        }
+      });
+
+  Future<void> _writeKeys(Future<void> Function() write) {
+    final written = _keyWrites.then((_) => write());
+    _keyWrites = written.then((_) {}, onError: (Object _) {});
+    return written;
+  }
+
+  /// [identity] is the participant of [sid]: the keys it has go to [sid].
+  void _learn(String sid, String identity) {
+    if (_identities[sid] == identity) return;
+    _identities[sid] = identity;
+    // A key that does not get to the sid leaves its cryptor without one,
+    // which tells as much.
+    _writeKeys(() async {
+      for (final MapEntry(key: index, value: raw)
+          in (_keys[identity] ?? const <int, Uint8List>{}).entries) {
+        await keyProvider.setRawKey(raw, participantId: sid, keyIndex: index);
+      }
+    }).ignore();
+    if (_receptions.any((r) => r.failing && r.participantSid == sid)) {
+      onDecryptionChanged?.call();
+    }
+  }
+
   /// Puts an enabled cryptor under the own key on [sender], before anything
   /// can be sent with it.
   Future<rtc.FrameCryptor> _protect(rtc.RTCRtpSender sender) async {
@@ -99,43 +180,109 @@ class CallFrameEncryption extends E2EEManager {
 
   @override
   Future<void> setup(Room room) async {
+    _room = room;
+    for (final participant in room.remoteParticipants.values) {
+      _learn(participant.sid, participant.identity);
+    }
     _listener = room.createListener()
-      ..on<TrackSubscribedEvent>(_onSubscribed)
-      ..on<TrackUnsubscribedEvent>(
+      ..on<ParticipantConnectedEvent>(
         (event) =>
-            _dropReceiver(event.participant.identity, event.publication.sid),
+            learnParticipant(event.participant.sid, event.participant.identity),
+      )
+      ..on<TrackPublishedEvent>(
+        (event) =>
+            learnParticipant(event.participant.sid, event.participant.identity),
+      )
+      ..on<TrackSubscribedEvent>(
+        (event) =>
+            learnParticipant(event.participant.sid, event.participant.identity),
+      )
+      ..on<TrackUnsubscribedEvent>(
+        (event) => letGo(event.track.mediaStreamTrack),
       );
   }
 
-  Future<void> _onSubscribed(TrackSubscribedEvent event) async {
-    final publication = event.publication;
-    final receiver = event.track.receiver;
-    final codec = publication.mimeType.split('/').last.toLowerCase();
-    // livekit_client does not encrypt AV1 either.
-    if (publication.encryptionType == EncryptionType.kNone ||
-        codec == 'av1' ||
-        receiver == null ||
-        _closing) {
-      return;
-    }
-    final participant = event.participant;
-    final cryptor = await _cryptors.createFrameCryptorForRtpReceiver(
-      participantId: participant.identity,
-      receiver: receiver,
-      algorithm: _algorithm,
-      keyProvider: keyProvider.keyProvider,
-    );
-    if (_closing) return _dispose(cryptor);
-    _receivers[(participant.identity, publication.sid)] = cryptor;
-    cryptor.onFrameCryptorStateChanged = (_, state) =>
-        onReceiverState?.call(participant, _stateOf(state));
-    await cryptor.setEnabled(true);
-    await cryptor.setKeyIndex(keyProvider.getLatestIndex(participant.identity));
+  /// livekit_client let go of [track], one it was handed for a remote track.
+  @visibleForTesting
+  Future<void> letGo(rtc.MediaStreamTrack track) async {
+    if (track is _ReceivedTrack) await track._reception.end();
   }
 
-  Future<void> _dropReceiver(String identity, String sid) async {
-    final cryptor = _receivers.remove((identity, sid));
-    if (cryptor != null) await _dispose(cryptor);
+  /// [identity] is the participant of [sid], as livekit_client tells.
+  @visibleForTesting
+  void learnParticipant(String sid, String identity) => _learn(sid, identity);
+
+  /// Takes on a remote track as the native layer brings it on [connection]:
+  /// mutes it, ends the last reception of its receiver, and starts putting a
+  /// cryptor on it; returns what livekit_client is to be handed instead.
+  rtc.RTCTrackEvent _receive(
+    _EncryptingPeerConnection connection,
+    rtc.RTCTrackEvent event,
+  ) {
+    final receiver = event.receiver;
+    final receiverId = receiver?.receiverId ?? event.track.id ?? '';
+    unawaited(connection._receptions.remove(receiverId)?.end());
+    // A LiveKit stream id is the publisher's participant sid, then the
+    // track's sid.
+    final participantSid = event.streams.firstOrNull?.id.split('|').first;
+    final reception = _Reception(this, event.track, participantSid);
+    connection._receptions[receiverId] = reception;
+    reception.apply();
+    if (participantSid != null) {
+      final participant = _room?.remoteParticipants.values
+          .where((participant) => participant.sid == participantSid)
+          .firstOrNull;
+      if (participant != null) _learn(participantSid, participant.identity);
+    }
+    if (receiver != null && participantSid != null && !_closing) {
+      reception.attached = _attach(reception, receiver, participantSid);
+    }
+    return rtc.RTCTrackEvent(
+      receiver: receiver,
+      streams: event.streams,
+      track: reception.track,
+      transceiver: event.transceiver,
+    );
+  }
+
+  Future<void> _attach(
+    _Reception reception,
+    rtc.RTCRtpReceiver receiver,
+    String participantSid,
+  ) async {
+    final rtc.FrameCryptor cryptor;
+    try {
+      cryptor = await _cryptors.createFrameCryptorForRtpReceiver(
+        participantId: participantSid,
+        receiver: receiver,
+        algorithm: _algorithm,
+        keyProvider: keyProvider.keyProvider,
+      );
+    } on Object {
+      return reception.decrypted(false);
+    }
+    if (reception.ended) return _dispose(cryptor);
+    reception.cryptor = cryptor;
+    cryptor.onFrameCryptorStateChanged = (_, state) {
+      switch (state) {
+        case rtc.FrameCryptorState.FrameCryptorStateOk ||
+            rtc.FrameCryptorState.FrameCryptorStateKeyRatcheted:
+          reception.decrypted(true);
+        case rtc.FrameCryptorState.FrameCryptorStateMissingKey ||
+            rtc.FrameCryptorState.FrameCryptorStateDecryptionFailed ||
+            rtc.FrameCryptorState.FrameCryptorStateEncryptionFailed ||
+            rtc.FrameCryptorState.FrameCryptorStateInternalError:
+          reception.decrypted(false);
+        case rtc.FrameCryptorState.FrameCryptorStateNew:
+          break;
+      }
+    };
+    try {
+      await cryptor.setEnabled(true);
+      await cryptor.setKeyIndex(keyProvider.getLatestIndex(participantSid));
+    } on Object {
+      reception.decrypted(false);
+    }
   }
 
   /// Fails the tracks waiting to be added, while the cryptors of those that
@@ -153,14 +300,11 @@ class CallFrameEncryption extends E2EEManager {
     abandon();
     await _listener?.dispose();
     _listener = null;
+    _room = null;
     for (final connection in _connections.toList()) {
-      await connection.releaseSenders();
+      await connection.release();
     }
     _connections.clear();
-    for (final cryptor in _receivers.values.toList()) {
-      await _dispose(cryptor);
-    }
-    _receivers.clear();
   }
 
   /// Cryptors are disposed only as everything else is torn down, where
@@ -178,9 +322,9 @@ class CallFrameEncryption extends E2EEManager {
     if (participantIdentity == null || participantIdentity == _ownIdentity) {
       return useOwnKey(_ownIdentity!, keyIndex);
     }
-    for (final MapEntry(key: (identity, _), value: cryptor)
-        in _receivers.entries.toList()) {
-      if (identity == participantIdentity) await cryptor.setKeyIndex(keyIndex);
+    for (final reception in _receptions.toList()) {
+      if (reception.identity != participantIdentity) continue;
+      await reception.cryptor?.setKeyIndex(keyIndex);
     }
   }
 
@@ -189,9 +333,11 @@ class CallFrameEncryption extends E2EEManager {
     if (participantIdentity == null || participantIdentity == _ownIdentity) {
       return _ownKey.isCompleted ? _ownIndex : -1;
     }
-    for (final MapEntry(key: (identity, _), value: cryptor)
-        in _receivers.entries) {
-      if (identity == participantIdentity) return cryptor.keyIndex;
+    for (final reception in _receptions) {
+      final cryptor = reception.cryptor;
+      if (reception.identity == participantIdentity && cryptor != null) {
+        return cryptor.keyIndex;
+      }
     }
     return -1;
   }
@@ -213,31 +359,146 @@ class CallFrameEncryption extends E2EEManager {
     required String participantIdentity,
     required int keyIndex,
   }) async => null;
+}
 
-  static E2EEState _stateOf(rtc.FrameCryptorState state) => switch (state) {
-    rtc.FrameCryptorState.FrameCryptorStateNew => E2EEState.kNew,
-    rtc.FrameCryptorState.FrameCryptorStateOk => E2EEState.kOk,
-    rtc.FrameCryptorState.FrameCryptorStateMissingKey => E2EEState.kMissingKey,
-    rtc.FrameCryptorState.FrameCryptorStateEncryptionFailed =>
-      E2EEState.kEncryptionFailed,
-    rtc.FrameCryptorState.FrameCryptorStateDecryptionFailed =>
-      E2EEState.kDecryptionFailed,
-    rtc.FrameCryptorState.FrameCryptorStateInternalError =>
-      E2EEState.kInternalError,
-    rtc.FrameCryptorState.FrameCryptorStateKeyRatcheted =>
-      E2EEState.kKeyRatcheted,
-  };
+/// One remote track from the native event that brought it on until another
+/// takes its receiver, livekit_client lets go of it, or its connection goes:
+/// the cryptor that decrypts it, and whether it may play.
+class _Reception {
+  _Reception(this._encryption, this._native, this.participantSid);
+
+  final CallFrameEncryption _encryption;
+  final rtc.MediaStreamTrack _native;
+
+  /// The publisher's participant sid, if the track came with its stream.
+  final String? participantSid;
+
+  /// What livekit_client is handed in place of the track.
+  late final track = _ReceivedTrack(this, _native);
+
+  /// Completes once the cryptor is on and enabled, or could not be.
+  Future<void> attached = Future.value();
+  rtc.FrameCryptor? cryptor;
+
+  /// Whether livekit_client has the track enabled.
+  var _wanted = true;
+
+  /// Whether the cryptor last decrypted a frame.
+  var _decrypts = false;
+  var failing = false;
+  var ended = false;
+  bool? _played;
+
+  String? get identity => _encryption._identities[participantSid];
+
+  /// Sets the native track playing exactly while it may.
+  void apply() {
+    final play = _wanted && _decrypts && !ended;
+    if (_played == play) return;
+    _played = play;
+    _native.enabled = play;
+  }
+
+  void decrypted(bool ok) {
+    if (ended) return;
+    _decrypts = ok;
+    apply();
+    if (failing == ok) {
+      failing = !ok;
+      _encryption.onDecryptionChanged?.call();
+    }
+  }
+
+  /// Mutes the track for good and disposes its cryptor; [quietly] leaves the
+  /// native track alone, as it goes with its connection.
+  Future<void> end({bool quietly = false}) async {
+    if (ended) return;
+    ended = true;
+    if (!quietly) apply();
+    if (failing) {
+      failing = false;
+      _encryption.onDecryptionChanged?.call();
+    }
+    final cryptor = this.cryptor;
+    this.cryptor = null;
+    if (cryptor != null) await CallFrameEncryption._dispose(cryptor);
+  }
+}
+
+/// A remote track as livekit_client gets it: enabling it only says that
+/// livekit_client wants it to play, which the native track does only while
+/// its reception also lets it.
+class _ReceivedTrack extends rtc.MediaStreamTrack {
+  _ReceivedTrack(this._reception, this._native);
+
+  final _Reception _reception;
+  final rtc.MediaStreamTrack _native;
+
+  @override
+  String? get id => _native.id;
+  @override
+  String? get label => _native.label;
+  @override
+  String? get kind => _native.kind;
+
+  @override
+  rtc.StreamTrackCallback? get onMute => _native.onMute;
+  @override
+  set onMute(rtc.StreamTrackCallback? value) => _native.onMute = value;
+  @override
+  rtc.StreamTrackCallback? get onUnMute => _native.onUnMute;
+  @override
+  set onUnMute(rtc.StreamTrackCallback? value) => _native.onUnMute = value;
+  @override
+  rtc.StreamTrackCallback? get onEnded => _native.onEnded;
+  @override
+  set onEnded(rtc.StreamTrackCallback? value) => _native.onEnded = value;
+
+  @override
+  bool get enabled => _reception._wanted;
+  @override
+  set enabled(bool enabled) {
+    _reception._wanted = enabled;
+    _reception.apply();
+  }
+
+  @override
+  bool? get muted => _native.muted;
+
+  @override
+  Map<String, dynamic> getConstraints() => _native.getConstraints();
+  @override
+  Future<void> applyConstraints([Map<String, dynamic>? constraints]) =>
+      _native.applyConstraints(constraints);
+  @override
+  Map<String, dynamic> getSettings() => _native.getSettings();
+  @override
+  Future<ByteBuffer> captureFrame() => _native.captureFrame();
+  @override
+  Future<void> stop() => _native.stop();
+  @override
+  // ignore: deprecated_member_use
+  Future<void> dispose() => _native.dispose();
 }
 
 /// A peer connection whose senders are encrypted before they are handed out.
 class _EncryptingPeerConnection implements rtc.RTCPeerConnection {
-  _EncryptingPeerConnection(this._pc, this._encryption);
+  _EncryptingPeerConnection(this._pc, this._encryption) {
+    // Every remote track is taken on, whether livekit_client listens yet or
+    // not.
+    _pc.onTrack = (event) => _onTrack?.call(_encryption._receive(this, event));
+  }
 
   final rtc.RTCPeerConnection _pc;
   final CallFrameEncryption _encryption;
 
   /// The cryptors of this connection's senders, by sender id.
   final _senderCryptors = <String, rtc.FrameCryptor>{};
+
+  /// The receptions of this connection's remote tracks, by receiver id.
+  final _receptions = <String, _Reception>{};
+
+  Function(rtc.RTCTrackEvent event)? _onTrack;
 
   Future<void> _protect(rtc.RTCRtpSender sender) async {
     final rtc.FrameCryptor cryptor;
@@ -257,6 +518,30 @@ class _EncryptingPeerConnection implements rtc.RTCPeerConnection {
       await CallFrameEncryption._dispose(cryptor);
     }
     _senderCryptors.clear();
+  }
+
+  /// Disposes every cryptor of this connection, once it is closed.
+  Future<void> release() async {
+    await releaseSenders();
+    final receptions = _receptions.values.toList();
+    _receptions.clear();
+    for (final reception in receptions) {
+      await reception.end(quietly: true);
+    }
+  }
+
+  /// Before an answer lets the SFU send what it offered, every track it
+  /// brought decrypts or is muted; one the native layer has not told of
+  /// would play as it is, so it is muted.
+  Future<void> _guardAnswer() async {
+    for (final reception in _receptions.values.toList()) {
+      await reception.attached;
+    }
+    for (final receiver in await _pc.getReceivers()) {
+      final reception = _receptions[receiver.receiverId];
+      if (reception != null && !reception.ended) continue;
+      receiver.track?.enabled = false;
+    }
   }
 
   @override
@@ -299,12 +584,12 @@ class _EncryptingPeerConnection implements rtc.RTCPeerConnection {
   @override
   Future<void> close() async {
     await _pc.close();
-    await releaseSenders();
+    await release();
   }
 
   @override
   Future<void> dispose() async {
-    await releaseSenders();
+    await release();
     _encryption._connections.remove(this);
     await _pc.dispose();
   }
@@ -385,9 +670,9 @@ class _EncryptingPeerConnection implements rtc.RTCPeerConnection {
       _pc.onRenegotiationNeeded = value;
 
   @override
-  Function(rtc.RTCTrackEvent event)? get onTrack => _pc.onTrack;
+  Function(rtc.RTCTrackEvent event)? get onTrack => _onTrack;
   @override
-  set onTrack(Function(rtc.RTCTrackEvent event)? value) => _pc.onTrack = value;
+  set onTrack(Function(rtc.RTCTrackEvent event)? value) => _onTrack = value;
 
   @override
   rtc.RTCSignalingState? get signalingState => _pc.signalingState;
@@ -436,8 +721,13 @@ class _EncryptingPeerConnection implements rtc.RTCPeerConnection {
   Future<rtc.RTCSessionDescription?> getLocalDescription() =>
       _pc.getLocalDescription();
   @override
-  Future<void> setLocalDescription(rtc.RTCSessionDescription description) =>
-      _pc.setLocalDescription(description);
+  Future<void> setLocalDescription(
+    rtc.RTCSessionDescription description,
+  ) async {
+    if (description.type == 'answer') await _guardAnswer();
+    await _pc.setLocalDescription(description);
+  }
+
   @override
   Future<rtc.RTCSessionDescription?> getRemoteDescription() =>
       _pc.getRemoteDescription();
