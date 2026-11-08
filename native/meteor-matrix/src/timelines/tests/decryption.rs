@@ -828,7 +828,10 @@ async fn the_row_keeps_its_undecryptable_message_until_history_shows_what_came_b
     for row in since_shown {
         assert_eq!(row["lastMessage"]["eventId"], "$newest", "{row}");
         assert_eq!(row["lastMessage"]["timestampMillis"], 7, "{row}");
-        assert_eq!(row["lastMessage"]["preview"]["type"], "unableToDecrypt", "{row}");
+        assert_eq!(
+            row["lastMessage"]["preview"]["type"], "unableToDecrypt",
+            "{row}"
+        );
     }
     held.release();
     until_row(&chat, ROOM, |row| row.to_string().contains("secret")).await;
@@ -1329,6 +1332,151 @@ async fn a_backup_opening_reads_what_an_open_room_waits_for() {
     open_backup(&chat, &holding).await;
 
     chat.until_bodies(&target, &["secret"]).await;
+}
+
+const OTHER_ROOM: &str = "!other:localhost";
+/// Where the backup walk comes first, its room ID sorting before the others.
+const FIRST_ROOM: &str = "!first:localhost";
+
+/// Bob's message in a room of its own, which Alice lacks the key of. Gives its
+/// session.
+async fn message_in_another_room(chat: &Chat, bob: &Writer, room_id: &str, id: &str) -> String {
+    let other = must(ruma::RoomId::parse(room_id));
+    let guard = must(bob.device.driver.guard().await);
+    must(
+        guard
+            .share_room_key(&other, std::iter::empty(), EncryptionSettings::default())
+            .await,
+    );
+    let content: RoomMessageEventContent = must(serde_json::from_value(plain("elsewhere")));
+    let encrypted = must(guard.encrypt_room_event(&other, content).await);
+    drop(guard);
+    let content: Value = must(serde_json::from_str(encrypted.content.json().get()));
+    let session = content["session_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let mut event = super::event(id, BOB, 1, content);
+    event["type"] = json!("m.room.encrypted");
+    let members = vec![
+        crate::runtime::testing::member(ALICE, "join", None),
+        crate::runtime::testing::member(BOB, "join", Some("Bob")),
+    ];
+    let mut room = crate::runtime::testing::new_room(members, true);
+    room["timeline"] = json!([event]);
+    chat.app.sync_rooms(json!({ room_id: room })).await;
+    session
+}
+
+/// Opens a backup holding these sessions, by room, with the request for
+/// `walk_first` held. What was asked for so far found no backup.
+async fn restore_with_the_walk_held(
+    chat: &Chat,
+    bob: &Writer,
+    sessions: &[(&str, &str)],
+    walk_first: &str,
+) -> HeldAnswers {
+    until_new_events_were_asked_for(chat).await;
+    let key = BackupDecryptionKey::new();
+    let rooms = backed_up(bob, &key, "1").await;
+    let walk = chat.app.server.requests.hold(&in_the_path(walk_first));
+    let routes = sessions
+        .iter()
+        .map(|(room_id, session)| {
+            let backed_up = rooms[*room_id]["sessions"][*session].clone();
+            (in_the_path(session), Route::ok(backed_up))
+        })
+        .collect();
+    serve_only(chat, &key, routes);
+    open_backup(chat, &key.to_base64()).await;
+    walk
+}
+
+#[tokio::test]
+async fn a_backup_opening_asks_first_for_what_an_open_room_shows() {
+    let chat = Chat::start("restore-while-open", true).await;
+    let bob = Writer::new(&chat).await;
+    let elsewhere = message_in_another_room(&chat, &bob, OTHER_ROOM, "$elsewhere").await;
+    let session = message_without_key(&chat, &bob).await;
+    let target = chat.open().await;
+    until_key_download(&chat, "backupUnavailable").await;
+
+    let walk = restore_with_the_walk_held(
+        &chat,
+        &bob,
+        &[(ROOM, &session), (OTHER_ROOM, &elsewhere)],
+        &elsewhere,
+    )
+    .await;
+
+    walk.until_arrived().await;
+    chat.until_bodies(&target, &["secret"]).await;
+    until_key_download(&chat, "complete").await;
+    walk.release();
+}
+
+#[tokio::test]
+async fn a_backup_opening_leaves_a_room_no_longer_shown_to_the_walk() {
+    let chat = Chat::start("restore-after-close", true).await;
+    let bob = Writer::new(&chat).await;
+    let first = message_in_another_room(&chat, &bob, FIRST_ROOM, "$first").await;
+    let shown = message_in_another_room(&chat, &bob, OTHER_ROOM, "$shown").await;
+    let closed = message_without_key(&chat, &bob).await;
+    let kept = chat.open().await;
+    chat.session.timelines.close(&kept).await;
+    let other = must(ruma::RoomId::parse(OTHER_ROOM));
+    let target = crate::timelines::TimelineTarget::room(&other);
+    chat.open_target(&target).await;
+    until_key_download(&chat, "backupUnavailable").await;
+    let asked_for_closed = || chat.requests_with(&in_the_path(&closed)).len();
+    let asked_before = asked_for_closed();
+
+    let walk = restore_with_the_walk_held(
+        &chat,
+        &bob,
+        &[(FIRST_ROOM, &first), (OTHER_ROOM, &shown), (ROOM, &closed)],
+        &first,
+    )
+    .await;
+
+    walk.until_arrived().await;
+    chat.until_bodies(&target, &["elsewhere"]).await;
+    assert_eq!(asked_for_closed(), asked_before);
+    walk.release();
+    chat.session.security.until_room_keys_settled(room()).await;
+    assert_eq!(asked_for_closed(), asked_before + 1);
+}
+
+#[tokio::test]
+async fn a_backup_opening_asks_first_for_what_an_open_thread_shows() {
+    let chat = Chat::start("restore-thread", true).await;
+    let bob = Writer::new(&chat).await;
+    let first = message_in_another_room(&chat, &bob, FIRST_ROOM, "$first").await;
+    chat.say(vec![text("$root", "root", 1)]).await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let content = json!({
+        "msgtype": "m.text",
+        "body": "in the thread",
+        "m.relates_to": { "rel_type": "m.thread", "event_id": "$root" },
+    });
+    let (reply, session) = bob.encrypted("$reply", content, 2).await;
+    chat.say(vec![reply]).await;
+    let thread = thread_of("$root");
+    chat.open_target(&thread).await;
+    until_key_download(&chat, "backupUnavailable").await;
+
+    let walk = restore_with_the_walk_held(
+        &chat,
+        &bob,
+        &[(FIRST_ROOM, &first), (ROOM, &session)],
+        &first,
+    )
+    .await;
+
+    walk.until_arrived().await;
+    chat.until_bodies(&thread, &["root", "in the thread"]).await;
+    walk.release();
 }
 
 #[tokio::test]

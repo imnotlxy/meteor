@@ -507,6 +507,29 @@ impl RoomCore {
         })
     }
 
+    /// What the views show that lacks a key, leaving out the live main view
+    /// unless it is on screen.
+    pub(super) fn lacking_in_views(
+        &self,
+        tx: &ReadTx<'_>,
+        main_shown: bool,
+    ) -> Result<Vec<Raw<EncryptedEvent>>, StoreError> {
+        let mut seen = HashSet::new();
+        let mut lacking = Vec::new();
+        let views = self.views.values();
+        for entry in views.filter(|entry| main_shown || !entry.target.is_live_main()) {
+            for event_id in entry.view.order() {
+                if !seen.insert(event_id) {
+                    continue;
+                }
+                if let Some(event) = tx.event(&self.room_id, event_id)? {
+                    lacking.extend(lacking_keys(std::slice::from_ref(&event)));
+                }
+            }
+        }
+        Ok(lacking)
+    }
+
     fn has_item(&self, event_id: &EventId) -> bool {
         self.aggregator
             .item(

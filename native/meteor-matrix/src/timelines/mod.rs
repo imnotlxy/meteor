@@ -320,7 +320,7 @@ impl Timelines {
                 account.emit(event);
             }
         };
-        Self {
+        let timelines = Self {
             inner: Arc::new(Inner {
                 own_user_id,
                 store,
@@ -355,7 +355,14 @@ impl Timelines {
                 caught_up_receiver: Mutex::new(Some(caught_up_receiver)),
                 unbounded_receiver: Mutex::new(Some(unbounded_receiver)),
             }),
-        }
+        };
+        timelines
+            .inner
+            .security
+            .show_keys_on_screen(Arc::new(decrypt::OpenTimelines(Arc::downgrade(
+                &timelines.inner,
+            ))));
+        timelines
     }
 
     /// Marks a command the user waits for as at work until this is dropped:

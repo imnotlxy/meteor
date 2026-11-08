@@ -1,13 +1,13 @@
 //! Decrypting the room's events, as they arrive and as their keys do.
 
-use super::{Commit, RoomChange, Timelines, lock, pagination::ids_of};
+use super::{Commit, Inner, RoomChange, Timelines, lock, pagination::ids_of};
 use crate::accounts::AccountEvent;
-use crate::crypto::{FetchedRoomKeys, KeyReport, KeyRequest, pause};
+use crate::crypto::{FetchedRoomKeys, KeyReport, KeyRequest, KeysOnScreen, pause};
 use crate::rooms::{
     RowHold,
     event_log::{is_undecrypted, with_decrypted},
 };
-use futures_util::StreamExt;
+use futures_util::{StreamExt, future::BoxFuture};
 use matrix_sdk_crypto::{
     DecryptionSettings, OlmMachine, RoomEventDecryptionResult, TrustRequirement,
     store::types::RoomKeyInfo, types::events::room::encrypted::EncryptedEvent,
@@ -15,7 +15,10 @@ use matrix_sdk_crypto::{
 use meteor_dto::{HubResult, RoomKeyDownloadData};
 use meteor_store::{StoreError, StoredEvent};
 use ruma::{OwnedEventId, OwnedRoomId, RoomId, events::AnySyncTimelineEvent, serde::Raw};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Weak,
+};
 use tokio::sync::broadcast;
 
 /// Only keys reaching this device count, not who it thinks sent them: what
@@ -43,6 +46,20 @@ enum Decryption {
     Clear(Box<StoredEvent>),
     LacksKey,
     Failed,
+}
+
+/// What a backup opening asks for first.
+pub(super) struct OpenTimelines(pub(super) Weak<Inner>);
+
+impl KeysOnScreen for OpenTimelines {
+    fn lacking(&self) -> BoxFuture<'_, BTreeMap<OwnedRoomId, Vec<Raw<EncryptedEvent>>>> {
+        Box::pin(async move {
+            match self.0.upgrade() {
+                Some(inner) => Timelines { inner }.lacking_on_screen().await,
+                None => BTreeMap::new(),
+            }
+        })
+    }
 }
 
 /// Runs for as long as the account does. What a crash left undecrypted
@@ -132,6 +149,30 @@ pub async fn run(timelines: Timelines) {
 }
 
 impl Timelines {
+    async fn lacking_on_screen(&self) -> BTreeMap<OwnedRoomId, Vec<Raw<EncryptedEvent>>> {
+        let cores: Vec<_> = lock(&self.inner.cores)
+            .iter()
+            .map(|(room_id, core)| (room_id.clone(), core.clone()))
+            .collect();
+        let mut on_screen = BTreeMap::new();
+        for (room_id, core) in cores {
+            let main_shown = lock(&self.inner.retained).is_shown(&room_id);
+            let lacking = self
+                .run_on(core, move |core, tx, _| {
+                    core.lacking_in_views(tx, main_shown)
+                })
+                .await;
+            match lacking {
+                Ok(lacking) if !lacking.is_empty() => {
+                    on_screen.insert(room_id, lacking);
+                }
+                Ok(_) => {}
+                Err(error) => eprintln!("meteor: reading what a timeline shows failed: {error}"),
+            }
+        }
+        on_screen
+    }
+
     async fn take_commit(&self, mut commit: Commit) {
         pause::at("timelines.commit.taking").await;
         let mut tried = BTreeSet::new();

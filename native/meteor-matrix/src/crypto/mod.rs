@@ -39,7 +39,9 @@ pub use catch_up::CatchUp;
 pub use driver::{CryptoDriver, CryptoError, CryptoGuard, CryptoStoreAccess, Holder};
 #[cfg(test)]
 pub(crate) use key_downloads::UNDECRYPTABLE_GRACE;
-pub use key_downloads::{DecryptedEvents, FetchedRoomKeys, KeyReport, KeyRequest, RoomKeysOutcome};
+pub use key_downloads::{
+    DecryptedEvents, FetchedRoomKeys, KeyReport, KeyRequest, KeysOnScreen, RoomKeysOutcome,
+};
 pub use outgoing::{OutgoingHost, OutgoingRequests};
 pub use recovery::RecoveryState;
 pub use refresh_lock::LeaseRefreshLock;

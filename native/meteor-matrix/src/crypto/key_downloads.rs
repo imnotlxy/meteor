@@ -27,8 +27,9 @@
 //!
 //! An answer stands for the session, the message index it was asked for and
 //! the current backup, until something happens that may change it:
-//! - a backup opens or changes: the undecrypted sessions of all rooms are asked
-//!   for, whichever are open. A version looked through completely is not gone
+//! - a backup opens or changes: what the open timelines show goes first, as
+//!   though their rooms had just been opened, then the undecrypted sessions of
+//!   all rooms are asked for. A version looked through completely is not gone
 //!   through again on the next start.
 //! - a verification finishes, or the user retries: what was missing is asked
 //!   for again.
@@ -40,7 +41,7 @@
 //! that on, so asking on it would go round in circles.
 
 use super::{backup::BackedUpKey, pause, security::Security, security_error::SecurityError};
-use futures_util::future::join_all;
+use futures_util::future::{BoxFuture, join_all};
 use matrix_sdk_crypto::{
     types::events::room::encrypted::EncryptedEvent, vodozemac::megolm::MegolmMessage,
 };
@@ -51,7 +52,7 @@ use ruma::{OwnedEventId, OwnedRoomId, RoomId, api::error::ErrorKind, serde::Raw}
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
-    sync::{Mutex as StdMutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError},
     time::Duration,
 };
 use tokio::sync::{broadcast, mpsc, watch};
@@ -90,6 +91,13 @@ pub(super) fn wanted_key_of(room_id: &RoomId, event: &Raw<EncryptedEvent>) -> Op
     let message_index = MegolmMessage::from_base64(&content.ciphertext)
         .map_or(0, |message| message.message_index());
     Some(((room_id.to_owned(), content.session_id), message_index))
+}
+
+/// The open timelines, which the backup opening asks what they show without
+/// its key: what was asked for before the backup was there got no answer, and
+/// nobody asks again for what stays on screen.
+pub trait KeysOnScreen: Send + Sync {
+    fn lacking(&self) -> BoxFuture<'_, BTreeMap<OwnedRoomId, Vec<Raw<EncryptedEvent>>>>;
 }
 
 /// Why keys are asked for.
@@ -798,6 +806,7 @@ pub(super) struct KeyDownloads {
     new_events: mpsc::UnboundedSender<WantedKey>,
     new_events_receiver: StdMutex<Option<mpsc::UnboundedReceiver<WantedKey>>>,
     decrypted: broadcast::Sender<DecryptedEvents>,
+    on_screen: StdMutex<Option<Arc<dyn KeysOnScreen>>>,
 }
 
 impl Default for KeyDownloads {
@@ -822,6 +831,7 @@ impl Default for KeyDownloads {
             new_events,
             new_events_receiver: StdMutex::new(Some(new_events_receiver)),
             decrypted: broadcast::Sender::new(DECRYPTED_EVENTS_BACKLOG),
+            on_screen: StdMutex::default(),
         }
     }
 }
@@ -870,6 +880,15 @@ impl KeyDownloads {
 }
 
 impl Security {
+    /// Whom a backup opening asks what is on screen.
+    pub fn show_keys_on_screen(&self, on_screen: Arc<dyn KeysOnScreen>) {
+        *self
+            .key_downloads
+            .on_screen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(on_screen);
+    }
+
     /// This event just arrived and could not be decrypted for lack of its key.
     pub fn want_room_key(&self, room_id: &RoomId, event: &Raw<EncryptedEvent>) {
         if let Some(wanted) = wanted_key_of(room_id, event) {
@@ -1043,6 +1062,7 @@ impl Security {
     /// A start opens the backup it knows from before, which is no news to
     /// what was waiting back then.
     async fn look_through_stored_sessions(&self, version: String) {
+        self.ask_for_keys_on_screen().await;
         let looked_up = self
             .store
             .read(|tx| tx.meta(MetaKey::KeysLookedUpInBackup))
@@ -1063,6 +1083,23 @@ impl Security {
                 queue.add(&room_id, keys, KeyRequest::Chance);
             }
         });
+    }
+
+    /// Before the rest of the store is looked through, so that it goes ahead
+    /// of all that.
+    async fn ask_for_keys_on_screen(&self) {
+        let on_screen = self
+            .key_downloads
+            .on_screen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(on_screen) = on_screen else {
+            return;
+        };
+        for (room_id, lacking) in on_screen.lacking().await {
+            self.request_room_keys(&room_id, &lacking, KeyRequest::RoomOpened);
+        }
     }
 
     /// What the stored events wait for, of one room or of all.
