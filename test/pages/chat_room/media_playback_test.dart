@@ -814,10 +814,20 @@ void main() {
 
       Finder slider() => find.byKey(VoicePlaybackBar.sliderKey);
 
+      /// While it plays, just_audio moves the shown time on with the wall
+      /// clock from the last event, which a loaded machine stretches past a
+      /// second; paused, it shows the position the player reported.
+      Future<void> pausePlayback(WidgetTester tester) async {
+        await tester.tap(find.byTooltip('Pause'));
+        await settle(tester);
+        expect(find.byTooltip('Play'), findsOneWidget);
+      }
+
       testWidgets('shows the waveform and the time, as the bubble does', (
         tester,
       ) async {
         await playOutsideItsChat(tester);
+        await pausePlayback(tester);
 
         expect(slider(), findsOneWidget);
         activePlayer().advance(const Duration(seconds: 1));
@@ -830,6 +840,7 @@ void main() {
         tester,
       ) async {
         await playOutsideItsChat(tester);
+        await pausePlayback(tester);
 
         final rect = tester.getRect(slider());
         final drag = await tester.startGesture(rect.centerLeft);
