@@ -7,11 +7,12 @@ use crate::{
     item::{CallItem, ItemContent, ItemId, ItemModel, LocalSendState, ReactionGroup},
 };
 use meteor_dto::{
-    CallIntentData, ChatCallData, ChatCallOutcomeData, ChatCallParticipantData, ChatMessageData,
-    ChatMessageReactionData, ChatMessageReactionSenderData, ChatMessageSendState,
-    ChatPollAnswerData, ChatPollData, ChatPollVoterData, ChatReadReceiptData, ChatReplyDetailsData,
-    ChatTextKind, ChatThreadSummaryData, ChatVideoData, MessageContentKind, MessagePreviewData,
-    RoomMediaKind, ThreadEventPreviewData, plain_chat_message,
+    CallIntentData, ChatAudioData, ChatCallData, ChatCallOutcomeData, ChatCallParticipantData,
+    ChatFileData, ChatImageData, ChatMessageData, ChatMessageReactionData,
+    ChatMessageReactionSenderData, ChatMessageSendState, ChatPollAnswerData, ChatPollData,
+    ChatPollVoterData, ChatReadReceiptData, ChatReplyDetailsData, ChatSpoilerData,
+    ChatThreadSummaryData, ChatVideoData, MessageContent, MessageContentKind, MessagePreviewData,
+    ThreadEventPreviewData, plain_chat_message,
 };
 use meteor_rules::{
     animation::media_animation_hints,
@@ -164,34 +165,36 @@ fn fill_content(data: &mut ChatMessageData, item: &ItemModel, ctx: &ProjectionCo
     match &item.content {
         ItemContent::Message(msgtype) => fill_message(data, item, msgtype),
         ItemContent::Sticker(sticker) => {
-            data.is_sticker = true;
             data.body = sticker.body.clone();
-            fill_sticker(data, sticker);
+            data.content = sticker_content(sticker);
             data.preview = sticker_preview(sticker);
         }
         ItemContent::Poll(poll) => {
             data.body = poll.content.question.clone();
-            data.poll = Some(chat_poll_data(poll, ctx.own_user_id));
+            data.content = MessageContent::Poll {
+                poll: chat_poll_data(poll, ctx.own_user_id),
+            };
             data.preview = MessagePreviewData::Poll {
                 question: poll.content.question.clone(),
             };
         }
         ItemContent::UnableToDecrypt => {
-            data.is_unable_to_decrypt = true;
+            data.content = MessageContent::UnableToDecrypt;
             data.preview = MessagePreviewData::UnableToDecrypt;
         }
         ItemContent::Redacted(redaction) => {
-            data.is_system = true;
-            data.redaction = Some(redaction_data(redaction.as_ref(), ctx));
+            data.content = MessageContent::Redacted {
+                redaction: redaction_data(redaction.as_ref(), ctx),
+            };
             data.preview = MessagePreviewData::Deleted;
         }
         ItemContent::Call(call) => {
-            data.is_system = true;
-            data.call = Some(chat_call_data(call, ctx));
+            data.content = MessageContent::Call {
+                call: chat_call_data(call, ctx),
+            };
             data.preview = call_preview(&call.session);
         }
         ItemContent::RoomEvent(draft) => {
-            data.is_system = true;
             let event = draft.clone().into_data(
                 &data.sender_id,
                 data.sender_name.clone(),
@@ -200,7 +203,7 @@ fn fill_content(data: &mut ChatMessageData, item: &ItemModel, ctx: &ProjectionCo
             data.preview = MessagePreviewData::RoomEvent {
                 event: event.clone(),
             };
-            data.room_event = Some(event);
+            data.content = MessageContent::RoomEvent { event };
         }
     }
 }
@@ -223,14 +226,13 @@ fn fill_message(data: &mut ChatMessageData, item: &ItemModel, msgtype: &MessageT
         .filter(|html| !(item.is_edited && is_plain_text_html(html, &data.body)));
     data.body = spoiler_safe_body(&data.body, data.formatted_body.as_deref());
     let events_newest_first = || item.latest_edit.iter().chain([&item.original]);
-    let blurhash = fill_media(data, msgtype, &item.original, events_newest_first);
+    let media = fill_media(data, msgtype, &item.original, events_newest_first);
     data.preview = room_preview_from_msgtype(
         msgtype,
         item.is_edited,
         &MediaPreviewHints {
-            is_spoiler: data.is_spoiler,
-            blurhash,
             has_reply_fallback: keeps_reply_fallback(item, msgtype),
+            ..media
         },
     );
 }
@@ -246,38 +248,49 @@ fn keeps_reply_fallback(item: &ItemModel, msgtype: &MessageType) -> bool {
 }
 
 /// The spoiler belongs to the media, so it comes from the original event:
-/// caption edits rebuild the content without it. Returns the blurhash to show.
+/// caption edits rebuild the content without it. Returns what the preview
+/// shows of the media.
 fn fill_media<'a, Events>(
     data: &mut ChatMessageData,
     msgtype: &MessageType,
     original: &Raw<AnySyncTimelineEvent>,
     events_newest_first: impl Fn() -> Events,
-) -> Option<String>
+) -> MediaPreviewHints
 where
     Events: Iterator<Item = &'a Raw<AnySyncTimelineEvent>>,
 {
-    let media = visual_media(msgtype)?;
-    if let Some(spoiler) = media_spoiler_from_event_json(original.json().get()) {
-        data.is_spoiler = true;
-        data.spoiler_reason = spoiler.reason;
-    }
+    let Some(media) = visual_media(msgtype) else {
+        return MediaPreviewHints::default();
+    };
+    let media_spoiler =
+        media_spoiler_from_event_json(original.json().get()).map(|spoiler| ChatSpoilerData {
+            reason: spoiler.reason,
+        });
     let blurhash = media_blurhash(events_newest_first(), media.info_blurhash);
     let hints = media_animation_hints(events_newest_first());
-    match media.kind {
-        RoomMediaKind::Image => {
-            data.image_blurhash = blurhash.clone();
-            data.image_is_animated = hints.is_animated;
+    let is_spoiler = media_spoiler.is_some();
+    match &mut data.content {
+        MessageContent::Image { image, spoiler } => {
+            image.blurhash = blurhash.clone();
+            image.is_animated = hints.is_animated;
+            *spoiler = media_spoiler;
         }
-        RoomMediaKind::Video => {
-            data.video = Some(video_data(&media, blurhash.clone(), hints.loops));
+        MessageContent::Video { video, spoiler, .. } => {
+            *video = video_data(&media, blurhash.clone(), hints.loops);
+            *spoiler = media_spoiler;
         }
+        _ => {}
     }
-    blurhash
+    MediaPreviewHints {
+        is_spoiler,
+        blurhash,
+        ..MediaPreviewHints::default()
+    }
 }
 
 fn fill_permissions(data: &mut ChatMessageData, item: &ItemModel, ctx: &ProjectionContext<'_>) {
     let is_sent = data.event_id.is_some();
-    let is_content = !data.is_system;
+    let is_content = !data.content.is_system();
     let may_redact = if data.is_me {
         ctx.permissions.can_redact_own
     } else {
@@ -292,7 +305,7 @@ fn fill_permissions(data: &mut ChatMessageData, item: &ItemModel, ctx: &Projecti
     // Changing the answers of a poll someone already voted in would turn
     // their vote into one for something else, so polls are only editable
     // until the first vote.
-    let is_supported_edit_type = match (&item.content, &data.poll) {
+    let is_supported_edit_type = match (&item.content, data.content.poll()) {
         (_, Some(poll)) => !poll.is_closed && !poll.has_votes,
         (ItemContent::Message(msgtype), _) => message_type_supports_edit(msgtype),
         _ => false,
@@ -520,25 +533,13 @@ fn poll_voters(voters: &[String], own_user_id: &str) -> Vec<ChatPollVoterData> {
 /// caller knows about edits, so the media parts read from events are left to
 /// [`fill_media`].
 fn fill_msgtype(data: &mut ChatMessageData, msgtype: &MessageType, is_reply: bool) {
-    data.text_kind = chat_text_kind(msgtype);
     data.content_kind = message_content_kind(msgtype);
+    data.content = message_content(msgtype).unwrap_or(MessageContent::Text);
     let (body, formatted) = match msgtype {
-        MessageType::Image(image) => {
-            fill_image(data, msgtype);
-            (image.caption().unwrap_or(""), image.formatted_caption())
-        }
-        MessageType::Audio(audio) => {
-            fill_audio(data, audio);
-            (audio.caption().unwrap_or(""), audio.formatted_caption())
-        }
-        MessageType::File(file) => {
-            fill_file(data, file);
-            (file.caption().unwrap_or(""), file.formatted_caption())
-        }
-        MessageType::Video(video) => {
-            fill_video_file(data, msgtype);
-            (video.caption().unwrap_or(""), video.formatted_caption())
-        }
+        MessageType::Image(image) => (image.caption().unwrap_or(""), image.formatted_caption()),
+        MessageType::Audio(audio) => (audio.caption().unwrap_or(""), audio.formatted_caption()),
+        MessageType::File(file) => (file.caption().unwrap_or(""), file.formatted_caption()),
+        MessageType::Video(video) => (video.caption().unwrap_or(""), video.formatted_caption()),
         MessageType::Text(text) => (text.body.as_str(), text.formatted.as_ref()),
         MessageType::Notice(notice) => (notice.body.as_str(), notice.formatted.as_ref()),
         MessageType::Emote(emote) => (emote.body.as_str(), emote.formatted.as_ref()),
@@ -617,119 +618,138 @@ pub fn search_result_to_chat_message(
     data.body = spoiler_safe_body(&data.body, data.formatted_body.as_deref());
     // Search results show plain text only.
     data.formatted_body = None;
-    let blurhash = fill_media(&mut data, msgtype, raw, || std::iter::once(raw));
+    let media = fill_media(&mut data, msgtype, raw, || std::iter::once(raw));
     data.preview = room_preview_from_msgtype(
         msgtype,
         false,
         &MediaPreviewHints {
-            is_spoiler: data.is_spoiler,
-            blurhash,
             has_reply_fallback: is_reply,
+            ..media
         },
     );
     Some(data)
-}
-
-fn chat_text_kind(msgtype: &MessageType) -> ChatTextKind {
-    match msgtype {
-        MessageType::Notice(_) => ChatTextKind::Notice,
-        MessageType::Emote(_) => ChatTextKind::Emote,
-        _ => ChatTextKind::Text,
-    }
 }
 
 fn html_formatted_body(formatted: &FormattedBody) -> Option<String> {
     (formatted.format.as_str() == "org.matrix.custom.html").then(|| formatted.body.clone())
 }
 
-fn fill_image(data: &mut ChatMessageData, msgtype: &MessageType) {
-    let Some(media) = visual_media(msgtype) else {
-        return;
-    };
-    let Some(source) = media_source_json(media.source) else {
-        return;
-    };
-    data.image_source = Some(source);
-    data.image_thumbnail_source = media.thumbnail_source.and_then(media_source_json);
-    data.image_width = media.width;
-    data.image_height = media.height;
-    data.image_file_name = Some(media.file_name.to_owned());
-    data.image_mime_type = media.mime_type.map(str::to_owned);
-    data.image_size = media.size;
+/// Media whose source cannot be read is `None`, which shows as its body.
+/// What only the events say of the media is left to [`fill_media`].
+fn message_content(msgtype: &MessageType) -> Option<MessageContent> {
+    Some(match msgtype {
+        MessageType::Notice(_) => MessageContent::Notice,
+        MessageType::Emote(_) => MessageContent::Emote,
+        MessageType::Image(_) => {
+            let media = visual_media(msgtype)?;
+            MessageContent::Image {
+                image: ChatImageData {
+                    source: media_source_json(media.source)?,
+                    thumbnail_source: media.thumbnail_source.and_then(media_source_json),
+                    blurhash: None,
+                    width: media.width,
+                    height: media.height,
+                    file_name: Some(media.file_name.to_owned()),
+                    mime_type: media.mime_type.map(str::to_owned),
+                    size: media.size,
+                    is_animated: None,
+                },
+                spoiler: None,
+            }
+        }
+        MessageType::Video(_) => {
+            let media = visual_media(msgtype)?;
+            MessageContent::Video {
+                file: visual_media_file(&media)?,
+                video: video_data(&media, None, false),
+                spoiler: None,
+            }
+        }
+        MessageType::Audio(audio) if audio.voice.is_some() => MessageContent::Voice {
+            audio: chat_audio_data(audio)?,
+        },
+        MessageType::Audio(audio) => MessageContent::Audio {
+            audio: chat_audio_data(audio)?,
+        },
+        MessageType::File(file) => MessageContent::File {
+            file: chat_file_data(file)?,
+        },
+        _ => MessageContent::Text,
+    })
 }
 
 /// Thumbnails would flatten animated stickers, so only the original is
 /// offered. A sticker's body describes it rather than naming a file.
-fn fill_sticker(data: &mut ChatMessageData, sticker: &StickerEventContent) {
-    data.image_blurhash = valid_blurhash(sticker.info.blurhash.as_deref());
-    data.image_source = media_source_json(&MediaSource::from(sticker.source.clone()));
-    if data.image_source.is_none() {
-        return;
+fn sticker_content(sticker: &StickerEventContent) -> MessageContent {
+    let Some(source) = media_source_json(&MediaSource::from(sticker.source.clone())) else {
+        return MessageContent::Text;
+    };
+    MessageContent::Sticker {
+        image: ChatImageData {
+            source,
+            thumbnail_source: None,
+            blurhash: valid_blurhash(sticker.info.blurhash.as_deref()),
+            width: sticker
+                .info
+                .width
+                .and_then(|width| u32::try_from(width).ok()),
+            height: sticker
+                .info
+                .height
+                .and_then(|height| u32::try_from(height).ok()),
+            file_name: None,
+            mime_type: sticker.info.mimetype.clone(),
+            size: sticker.info.size.map(u64::from),
+            is_animated: None,
+        },
     }
-    data.image_width = sticker
-        .info
-        .width
-        .and_then(|width| u32::try_from(width).ok());
-    data.image_height = sticker
-        .info
-        .height
-        .and_then(|height| u32::try_from(height).ok());
-    data.image_mime_type = sticker.info.mimetype.clone();
-    data.image_size = sticker.info.size.map(u64::from);
 }
 
-fn fill_audio(data: &mut ChatMessageData, audio: &AudioMessageEventContent) {
-    let Some(source) = media_source_json(&audio.source) else {
-        return;
-    };
+fn chat_audio_data(audio: &AudioMessageEventContent) -> Option<ChatAudioData> {
     let info = audio.info.as_deref();
-    data.audio_source = Some(source);
-    data.audio_mime_type = info.and_then(|info| info.mimetype.clone());
-    data.audio_duration_millis = audio
-        .audio
-        .as_ref()
-        .and_then(|details| duration_millis_u32(details.duration))
-        .or_else(|| {
-            info.and_then(|info| info.duration)
-                .and_then(duration_millis_u32)
-        });
-    data.audio_size = info.and_then(|info| info.size).map(u64::from);
-    data.audio_file_name = Some(audio.filename().to_owned());
-    data.audio_waveform = audio
-        .audio
-        .as_ref()
-        .map(|details| {
-            details
-                .waveform
-                .iter()
-                .map(|amplitude| u32::try_from(amplitude.get()).unwrap_or(0))
-                .collect()
-        })
-        .unwrap_or_default();
-    data.is_voice_message = audio.voice.is_some();
+    Some(ChatAudioData {
+        source: media_source_json(&audio.source)?,
+        mime_type: info.and_then(|info| info.mimetype.clone()),
+        duration_millis: audio
+            .audio
+            .as_ref()
+            .and_then(|details| duration_millis_u32(details.duration))
+            .or_else(|| {
+                info.and_then(|info| info.duration)
+                    .and_then(duration_millis_u32)
+            }),
+        size: info.and_then(|info| info.size).map(u64::from),
+        file_name: audio.filename().to_owned(),
+        waveform: audio
+            .audio
+            .as_ref()
+            .map(|details| {
+                details
+                    .waveform
+                    .iter()
+                    .map(|amplitude| u32::try_from(amplitude.get()).unwrap_or(0))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    })
 }
 
-fn fill_file(data: &mut ChatMessageData, file: &FileMessageEventContent) {
-    let Some(source) = media_source_json(&file.source) else {
-        return;
-    };
+fn chat_file_data(file: &FileMessageEventContent) -> Option<ChatFileData> {
     let info = file.info.as_deref();
-    data.file_source = Some(source);
-    data.file_name = Some(file.filename().to_owned());
-    data.file_mime_type = info.and_then(|info| info.mimetype.clone());
-    data.file_size = info.and_then(|info| info.size).map(u64::from);
+    Some(ChatFileData {
+        source: media_source_json(&file.source)?,
+        name: file.filename().to_owned(),
+        mime_type: info.and_then(|info| info.mimetype.clone()),
+        size: info.and_then(|info| info.size).map(u64::from),
+    })
 }
 
 /// Videos are also offered as a downloadable file alongside their caption.
-fn fill_video_file(data: &mut ChatMessageData, msgtype: &MessageType) {
-    let Some(media) = visual_media(msgtype) else {
-        return;
-    };
-    let Some(source) = media_source_json(media.source) else {
-        return;
-    };
-    data.file_source = Some(source);
-    data.file_name = Some(media.file_name.to_owned());
-    data.file_mime_type = media.mime_type.map(str::to_owned);
-    data.file_size = media.size;
+fn visual_media_file(media: &VisualMedia<'_>) -> Option<ChatFileData> {
+    Some(ChatFileData {
+        source: media_source_json(media.source)?,
+        name: media.file_name.to_owned(),
+        mime_type: media.mime_type.map(str::to_owned),
+        size: media.size,
+    })
 }

@@ -28,8 +28,7 @@ ChatMessage _message(ChatCall call, {bool isMe = false}) => ChatMessage(
   body: '',
   timestamp: call.startedAt,
   isMe: isMe,
-  isSystem: true,
-  call: call,
+  content: CallContent(call),
 );
 
 Map<String, Object?> _session({

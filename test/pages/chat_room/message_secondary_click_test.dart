@@ -31,9 +31,9 @@ ChatMessage _message({
   senderName: 'Erin',
   body: body,
   formattedBody: formattedBody,
-  imageSource: imageSource,
-  imageWidth: imageSource == null ? null : 200,
-  imageHeight: imageSource == null ? null : 150,
+  content: imageSource == null
+      ? TextContent.text
+      : ImageContent(ChatImage(source: imageSource, width: 200, height: 150)),
   timestamp: DateTime(2026, 1, 1, 10),
 );
 

@@ -15,9 +15,7 @@ from typing import Any, Callable
 ID_PATTERN = re.compile(r"[$!#@][^\s\"<>]+|mxc://[^\s\"<>]+")
 TIMESTAMP_KEYS = frozenset({"timestampMillis", "timestamp", "originServerTs", "ts"})
 # Random by nature, so only whether they are there can be compared.
-PRESENCE_ONLY_KEYS = frozenset(
-    {"transactionId", "imageSource", "imageThumbnailSource", "audioSource", "fileSource"}
-)
+PRESENCE_ONLY_KEYS = frozenset({"transactionId", "source", "thumbnailSource"})
 # The id of a timeline item is an implementation detail of a build; what it
 # stands for is the event, which `eventId` compares.
 ITEM_IDENTITY_KEYS = frozenset({"id"})
@@ -26,6 +24,87 @@ ITEM_IDENTITY_KEYS = frozenset({"id"})
 ADDED_FOR_THE_PROTOCOL_KEYS = frozenset({"targetId"})
 # A barrier's own reaction, on whichever message was newest when it ran.
 BARRIER_REACTION_PREFIX = "barrier "
+# What builds before the tagged message `content` said of an item in flat fields.
+LEGACY_CONTENT_KEYS = frozenset(
+    {
+        "isSystem", "roomEvent", "isUnableToDecrypt", "redaction", "textKind",
+        "imageSource", "imageThumbnailSource", "imageBlurhash", "imageWidth",
+        "imageHeight", "imageFileName", "imageMimeType", "imageSize",
+        "imageIsAnimated", "isSticker", "isSpoiler", "spoilerReason", "audioSource",
+        "audioMimeType", "audioDurationMillis", "audioSize", "audioFileName",
+        "audioWaveform", "isVoiceMessage", "fileSource", "fileName", "fileMimeType",
+        "fileSize", "video", "poll", "call",
+    }
+)
+
+
+def content_of(item: dict) -> dict:
+    """What a timeline item is, as `MessageContent` in `meteor-dto` tells it,
+    whichever build reported it."""
+    content = item.get("content")
+    return content if isinstance(content, dict) else legacy_content(item)
+
+
+def legacy_content(item: dict) -> dict:
+    def spoiler() -> dict | None:
+        return {"reason": item.get("spoilerReason")} if item.get("isSpoiler") else None
+
+    def file() -> dict:
+        return {
+            "source": item.get("fileSource"),
+            "name": item.get("fileName"),
+            "mimeType": item.get("fileMimeType"),
+            "size": item.get("fileSize"),
+        }
+
+    if item.get("call"):
+        return {"kind": "call", "call": item["call"]}
+    if item.get("roomEvent"):
+        return {"kind": "roomEvent", "event": item["roomEvent"]}
+    if item.get("redaction"):
+        return {"kind": "redacted", "redaction": item["redaction"]}
+    if item.get("isUnableToDecrypt"):
+        return {"kind": "unableToDecrypt"}
+    if item.get("poll"):
+        return {"kind": "poll", "poll": item["poll"]}
+    if item.get("imageSource"):
+        image = {
+            "source": item["imageSource"],
+            "thumbnailSource": item.get("imageThumbnailSource"),
+            "blurhash": item.get("imageBlurhash"),
+            "width": item.get("imageWidth"),
+            "height": item.get("imageHeight"),
+            "fileName": item.get("imageFileName"),
+            "mimeType": item.get("imageMimeType"),
+            "size": item.get("imageSize"),
+            "isAnimated": item.get("imageIsAnimated"),
+        }
+        if item.get("isSticker"):
+            return {"kind": "sticker", "image": image}
+        return {"kind": "image", "image": image, "spoiler": spoiler()}
+    if item.get("video") and item.get("fileSource"):
+        return {"kind": "video", "file": file(), "video": item["video"], "spoiler": spoiler()}
+    if item.get("audioSource"):
+        audio = {
+            "source": item["audioSource"],
+            "mimeType": item.get("audioMimeType"),
+            "durationMillis": item.get("audioDurationMillis"),
+            "size": item.get("audioSize"),
+            "fileName": item.get("audioFileName"),
+            "waveform": item.get("audioWaveform", []),
+        }
+        return {"kind": "voice" if item.get("isVoiceMessage") else "audio", "audio": audio}
+    if item.get("fileSource"):
+        return {"kind": "file", "file": file()}
+    return {"kind": item.get("textKind") or "text"}
+
+
+def with_content(item: dict) -> dict:
+    """`item` in the shape of the builds that have `content`."""
+    if "content" in item:
+        return item
+    kept = {key: value for key, value in item.items() if key not in LEGACY_CONTENT_KEYS}
+    return kept | {"content": legacy_content(item)}
 
 
 class Labels:
@@ -122,7 +201,7 @@ def item_key(
         return label
     if identity in given:
         return given[identity]
-    room_event = item.get("roomEvent") or {}
+    room_event = content_of(item).get("event") or {}
     kind = f"{item.get('senderId')}:{room_event.get('kind', 'item')}"
     seen[kind] = seen.get(kind, 0) + 1
     key = f"{kind}:{seen[kind]}"
@@ -155,7 +234,7 @@ def normalize_timeline(snapshot: dict | None, labels: Labels) -> dict | None:
     so that a moved item is one difference and not one per item after it."""
     if snapshot is None:
         return None
-    reported = snapshot.get("items", [])
+    reported = [with_content(item) for item in snapshot.get("items", [])]
     items = strip_run_specifics(rewrite_ids(reported, labels))
     for item in items:
         item["reactions"] = [

@@ -267,6 +267,254 @@ class ChatMessageVideo {
   }
 }
 
+/// An image or a sticker. Mirrors `ChatImageData` in
+/// `native/meteor-dto/src/messages.rs`.
+class ChatImage {
+  /// `MediaSource` JSON, which the media commands take back.
+  final String source;
+  final String? thumbnailSource;
+  final String? blurhash;
+  final int? width;
+  final int? height;
+
+  /// What saving the image names the file; null for stickers.
+  final String? fileName;
+  final String? mimeType;
+  final int? size;
+
+  /// MSC4230: whether the sender says the image is animated; null when it
+  /// did not say, which leaves it to [mimeType].
+  final bool? isAnimated;
+
+  const ChatImage({
+    required this.source,
+    this.thumbnailSource,
+    this.blurhash,
+    this.width,
+    this.height,
+    this.fileName,
+    this.mimeType,
+    this.size,
+    this.isAnimated,
+  });
+
+  /// The mxc URI of an unencrypted image, which other events can reuse.
+  String? get plainUrl {
+    try {
+      final decoded = jsonDecode(source);
+      final url = decoded is Map ? decoded['url'] : null;
+      return url is String && url.startsWith('mxc://') ? url : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  factory ChatImage.fromJson(JsonMap json) {
+    return ChatImage(
+      source: json.string('source'),
+      thumbnailSource: json.stringOrNull('thumbnailSource'),
+      blurhash: json.stringOrNull('blurhash'),
+      width: json.integerOrNull('width'),
+      height: json.integerOrNull('height'),
+      fileName: json.stringOrNull('fileName'),
+      mimeType: json.stringOrNull('mimeType'),
+      size: json.integerOrNull('size'),
+      isAnimated: json.booleanOrNull('isAnimated'),
+    );
+  }
+}
+
+/// MSC4193: the media is blurred until the user reveals it.
+class ChatSpoiler {
+  final String? reason;
+
+  const ChatSpoiler({this.reason});
+
+  static ChatSpoiler? fromJsonOrNull(JsonMap? json) =>
+      json == null ? null : ChatSpoiler(reason: json.stringOrNull('reason'));
+}
+
+/// A file to download, or the file of a video. Mirrors `ChatFileData`.
+class ChatMediaFile {
+  final String source;
+  final String name;
+  final String? mimeType;
+  final int? size;
+
+  const ChatMediaFile({
+    required this.source,
+    required this.name,
+    this.mimeType,
+    this.size,
+  });
+
+  factory ChatMediaFile.fromJson(JsonMap json) {
+    return ChatMediaFile(
+      source: json.string('source'),
+      name: json.string('name'),
+      mimeType: json.stringOrNull('mimeType'),
+      size: json.integerOrNull('size'),
+    );
+  }
+}
+
+/// Mirrors `ChatAudioData`.
+class ChatAudio {
+  final String source;
+  final String? mimeType;
+  final Duration? duration;
+  final int? size;
+
+  /// What saving the audio names the file.
+  final String fileName;
+  final List<int> waveform;
+
+  const ChatAudio({
+    required this.source,
+    this.mimeType,
+    this.duration,
+    this.size,
+    required this.fileName,
+    this.waveform = const [],
+  });
+
+  factory ChatAudio.fromJson(JsonMap json) {
+    final durationMillis = json.integerOrNull('durationMillis');
+    return ChatAudio(
+      source: json.string('source'),
+      mimeType: json.stringOrNull('mimeType'),
+      duration: durationMillis == null
+          ? null
+          : Duration(milliseconds: durationMillis),
+      size: json.integerOrNull('size'),
+      fileName: json.string('fileName'),
+      waveform: json.intList('waveform'),
+    );
+  }
+}
+
+/// What kind of message it is, with what only that kind carries. Mirrors
+/// `MessageContent` in `native/meteor-dto/src/messages.rs`.
+sealed class MessageContent {
+  const MessageContent();
+
+  factory MessageContent.fromJson(JsonMap json) {
+    return switch (json.string('kind')) {
+      'notice' => TextContent.notice,
+      'emote' => TextContent.emote,
+      'image' => ImageContent(
+        ChatImage.fromJson(json.mapOrNull('image')!),
+        spoiler: ChatSpoiler.fromJsonOrNull(json.mapOrNull('spoiler')),
+      ),
+      'sticker' => StickerContent(ChatImage.fromJson(json.mapOrNull('image')!)),
+      'video' => VideoContent(
+        ChatMediaFile.fromJson(json.mapOrNull('file')!),
+        ChatMessageVideo.fromJson(json.mapOrNull('video')!),
+        spoiler: ChatSpoiler.fromJsonOrNull(json.mapOrNull('spoiler')),
+      ),
+      'audio' => AudioContent(ChatAudio.fromJson(json.mapOrNull('audio')!)),
+      'voice' => AudioContent(
+        ChatAudio.fromJson(json.mapOrNull('audio')!),
+        isVoiceMessage: true,
+      ),
+      'file' => FileContent(ChatMediaFile.fromJson(json.mapOrNull('file')!)),
+      'poll' => PollContent(ChatPoll.fromJson(json.mapOrNull('poll')!)),
+      'call' => CallContent(ChatCall.fromJson(json.mapOrNull('call')!)),
+      'roomEvent' => RoomEventContent(
+        RoomEvent.fromJson(json.mapOrNull('event')!),
+      ),
+      'redacted' => RedactedContent(
+        ChatRedaction.fromJson(json.mapOrNull('redaction')!),
+      ),
+      'unableToDecrypt' => const UndecryptableContent(),
+      // The spec has messages of unknown types shown as their body.
+      _ => TextContent.text,
+    };
+  }
+}
+
+/// Text, a notice or an emote; also media whose source could not be read
+/// and message types this client does not know, shown as their body.
+final class TextContent extends MessageContent {
+  final ChatTextKind kind;
+
+  const TextContent(this.kind);
+
+  static const text = TextContent(ChatTextKind.text);
+  static const notice = TextContent(ChatTextKind.notice);
+  static const emote = TextContent(ChatTextKind.emote);
+}
+
+final class ImageContent extends MessageContent {
+  final ChatImage image;
+  final ChatSpoiler? spoiler;
+
+  const ImageContent(this.image, {this.spoiler});
+}
+
+/// An `m.sticker` event: the message body is its alt text, not a caption,
+/// and it renders without a bubble.
+final class StickerContent extends MessageContent {
+  final ChatImage image;
+
+  const StickerContent(this.image);
+}
+
+final class VideoContent extends MessageContent {
+  final ChatMediaFile file;
+  final ChatMessageVideo video;
+  final ChatSpoiler? spoiler;
+
+  const VideoContent(this.file, this.video, {this.spoiler});
+}
+
+final class AudioContent extends MessageContent {
+  final ChatAudio audio;
+
+  /// MSC3245: recorded as a voice message rather than sent as a file.
+  final bool isVoiceMessage;
+
+  const AudioContent(this.audio, {this.isVoiceMessage = false});
+}
+
+final class FileContent extends MessageContent {
+  final ChatMediaFile file;
+
+  const FileContent(this.file);
+}
+
+final class PollContent extends MessageContent {
+  final ChatPoll poll;
+
+  const PollContent(this.poll);
+}
+
+/// The item of a call, which stands for all the events of it.
+final class CallContent extends MessageContent {
+  final ChatCall call;
+
+  const CallContent(this.call);
+}
+
+/// A state event shown as a system line.
+final class RoomEventContent extends MessageContent {
+  final RoomEvent event;
+
+  const RoomEventContent(this.event);
+}
+
+/// A deleted message, which the timeline shows only when the user asked to
+/// see them.
+final class RedactedContent extends MessageContent {
+  final ChatRedaction redaction;
+
+  const RedactedContent(this.redaction);
+}
+
+final class UndecryptableContent extends MessageContent {
+  const UndecryptableContent();
+}
+
 /// Who deleted a message, and why. Mirrors `ChatRedactionData` in
 /// `native/meteor-dto/src/messages.rs`.
 class ChatRedaction {
@@ -314,13 +562,7 @@ class ChatRedaction {
   }
 }
 
-/// Delivery state of an outgoing local echo; `null` on [ChatMessage] means the
-/// server has acknowledged the event.
-///
-/// [waiting] means the room's send queue is paused, e.g. after a transient
-/// failure; it resumes on its own, so it is not shown as an error.
-/// Mirrors `ChatTextKind` in `native/meteor-dto/src/messages.rs`: how a
-/// text-like message reads. Media and unknown message types are [text].
+/// How a [TextContent] reads.
 enum ChatTextKind {
   text,
 
@@ -331,6 +573,11 @@ enum ChatTextKind {
   emote,
 }
 
+/// Delivery state of an outgoing local echo; `null` on [ChatMessage] means the
+/// server has acknowledged the event.
+///
+/// [waiting] means the room's send queue is paused, e.g. after a transient
+/// failure; it resumes on its own, so it is not shown as an error.
 enum ChatMessageSendState {
   sending,
   waiting,
@@ -379,64 +626,18 @@ class ChatReplyDetails {
 class ChatMessage {
   final String id;
   final String? eventId;
-  final bool isSystem;
   final String senderId;
   final String senderName;
   final String? senderAvatarUrl;
 
-  /// Empty for [roomEvent]s and undecryptable messages; see [displayBody].
+  /// The text, a media caption, a sticker's description or a poll's
+  /// question. Empty for system events and undecryptable messages; see
+  /// [displayBody].
   final String body;
 
-  /// Set on system messages ([isSystem]).
-  final RoomEvent? roomEvent;
-  final bool isUnableToDecrypt;
-
-  /// Set on deleted messages, which are system messages ([isSystem]) the
-  /// timeline shows only when the user asked to see them.
-  final ChatRedaction? redaction;
+  /// The HTML of [body], for text and media captions.
   final String? formattedBody;
-  final ChatTextKind textKind;
-  final String? imageSource;
-  final String? imageThumbnailSource;
-  final String? imageBlurhash;
-  final int? imageWidth;
-  final int? imageHeight;
-
-  /// What saving the image names the file; null for stickers.
-  final String? imageFileName;
-  final String? imageMimeType;
-  final int? imageSize;
-
-  /// MSC4230: whether the sender says the image is animated; null when it
-  /// did not say, which leaves it to [imageMimeType].
-  final bool? imageIsAnimated;
-
-  /// An `m.sticker` event: [body] is its alt text, not a caption.
-  final bool isSticker;
-
-  /// MSC4193: the media is blurred until the user reveals it.
-  final bool isSpoiler;
-  final String? spoilerReason;
-  final String? audioSource;
-  final String? audioMimeType;
-  final int? audioDurationMillis;
-  final int? audioSize;
-
-  /// What saving the audio names the file.
-  final String? audioFileName;
-  final List<int> audioWaveform;
-  final bool isVoiceMessage;
-  final String? fileSource;
-  final String? fileName;
-  final String? fileMimeType;
-  final int? fileSize;
-
-  /// Set on videos, which also carry their file in the `file*` fields.
-  final ChatMessageVideo? video;
-  final ChatPoll? poll;
-
-  /// Set on the item of a call, which stands for all the events of it.
-  final ChatCall? call;
+  final MessageContent content;
   final DateTime timestamp;
   final bool isMe;
 
@@ -468,7 +669,48 @@ class ChatMessage {
   final ChatMessageSendState? sendState;
   final String? transactionId;
 
-  bool get isDeleted => redaction != null;
+  /// System messages tell of the room rather than say something.
+  bool get isSystem => switch (content) {
+    CallContent() || RoomEventContent() || RedactedContent() => true,
+    _ => false,
+  };
+
+  bool get isDeleted => content is RedactedContent;
+
+  bool get isUnableToDecrypt => content is UndecryptableContent;
+
+  bool get isSticker => content is StickerContent;
+
+  ChatTextKind get textKind => switch (content) {
+    TextContent(:final kind) => kind,
+    _ => ChatTextKind.text,
+  };
+
+  /// The picture of an image or a sticker.
+  ChatImage? get image => switch (content) {
+    ImageContent(:final image) || StickerContent(:final image) => image,
+    _ => null,
+  };
+
+  ChatAudio? get audio => switch (content) {
+    AudioContent(:final audio) => audio,
+    _ => null,
+  };
+
+  bool get isVoiceMessage => switch (content) {
+    AudioContent(:final isVoiceMessage) => isVoiceMessage,
+    _ => false,
+  };
+
+  ChatPoll? get poll => switch (content) {
+    PollContent(:final poll) => poll,
+    _ => null,
+  };
+
+  ChatSpoiler? get spoiler => switch (content) {
+    ImageContent(:final spoiler) || VideoContent(:final spoiler) => spoiler,
+    _ => null,
+  };
 
   bool get isSending => sendState == ChatMessageSendState.sending;
 
@@ -478,68 +720,39 @@ class ChatMessage {
   bool get hasUnsentActions =>
       sendState == ChatMessageSendState.waiting || isSendFailed;
 
-  bool get hasImage => imageSource != null;
-
   /// The picture a preview may show: none while it is a spoiler the user has
   /// not [revealed], so every preview masks spoilers the same way.
   String? previewImageSource({required bool revealed}) =>
-      isSpoiler && !revealed ? null : imageSource;
-
-  bool get hasAudio => audioSource != null;
-
-  /// A file still uploading past the send queue has a name but no source yet.
-  bool get hasFile => fileSource != null || fileName != null;
-
-  bool get hasPoll => poll != null;
+      spoiler != null && !revealed ? null : image?.source;
 
   /// Poll edits are not listed, as the edit history only reads message
   /// versions.
-  bool get hasEditHistory => isEdited && eventId != null && !hasPoll;
+  bool get hasEditHistory =>
+      isEdited && eventId != null && content is! PollContent;
 
   /// The bubble shows an edit that has not reached the homeserver yet.
   bool get hasPendingEdit => isEdited && latestEditEventId == null;
 
-  /// The mxc URI of an unencrypted image, which other events can reuse.
-  String? get plainImageUrl {
-    final source = imageSource;
-    if (source == null) {
-      return null;
-    }
-    try {
-      final decoded = jsonDecode(source);
-      final url = decoded is Map ? decoded['url'] : null;
-      return url is String && url.startsWith('mxc://') ? url : null;
-    } on FormatException {
-      return null;
-    }
-  }
-
   /// Media messages keep their attachment when edited; only the caption, which
   /// may be empty, is replaced.
-  bool get hasAttachment => hasImage || hasAudio || hasFile;
-
-  Duration? get audioDuration => audioDurationMillis == null
-      ? null
-      : Duration(milliseconds: audioDurationMillis!);
+  bool get hasAttachment => switch (content) {
+    ImageContent() ||
+    StickerContent() ||
+    VideoContent() ||
+    AudioContent() ||
+    FileContent() => true,
+    _ => false,
+  };
 
   /// Text shown in the timeline for this message.
   String displayBody(AppLocalizations l10n) {
-    final call = this.call;
-    if (call != null) {
-      return call.describe(l10n);
-    }
-    final event = roomEvent;
-    if (event != null) {
-      return event.describe(l10n);
-    }
-    if (isUnableToDecrypt) {
-      return l10n.messagePreviewUnableToDecrypt;
-    }
-    final redaction = this.redaction;
-    if (redaction != null) {
-      return redaction.describe(l10n, this);
-    }
-    return body;
+    return switch (content) {
+      CallContent(:final call) => call.describe(l10n),
+      RoomEventContent(:final event) => event.describe(l10n),
+      UndecryptableContent() => l10n.messagePreviewUnableToDecrypt,
+      RedactedContent(:final redaction) => redaction.describe(l10n, this),
+      _ => body,
+    };
   }
 
   /// [displayBody] as the bubble shows it: an emote reads as an action of
@@ -586,14 +799,15 @@ class ChatMessage {
       isSticker ? l10n.messagePreviewSticker : l10n.messagePreviewImage;
 
   String previewText(AppLocalizations l10n) {
-    if (isDeleted) {
-      return l10n.messagePreviewDeleted;
-    }
-    if (roomEvent != null || isUnableToDecrypt || call != null) {
-      return displayBody(l10n);
-    }
-    if (isSticker) {
-      return l10n.messagePreviewSticker;
+    final content = this.content;
+    switch (content) {
+      case RedactedContent():
+        return l10n.messagePreviewDeleted;
+      case RoomEventContent() || UndecryptableContent() || CallContent():
+        return displayBody(l10n);
+      case StickerContent():
+        return l10n.messagePreviewSticker;
+      default:
     }
     if (body.trim().isNotEmpty) {
       final text = body.trim().replaceAll(RegExp(r'\s+'), ' ');
@@ -601,62 +815,26 @@ class ChatMessage {
           ? l10n.messageEmote(senderName, text)
           : text;
     }
-    if (hasImage) {
-      return l10n.messagePreviewImage;
-    }
-    if (hasAudio) {
-      return isVoiceMessage
-          ? l10n.messagePreviewVoiceMessage
-          : l10n.messagePreviewAudio;
-    }
-    if (hasFile) {
-      return l10n.messagePreviewFile(fileName ?? l10n.messagePreviewAttachment);
-    }
-    if (hasPoll) {
-      return l10n.messagePreviewPoll(poll!.question);
-    }
-    return l10n.messagePreviewGeneric;
+    return switch (content) {
+      ImageContent() => l10n.messagePreviewImage,
+      AudioContent(isVoiceMessage: true) => l10n.messagePreviewVoiceMessage,
+      AudioContent() => l10n.messagePreviewAudio,
+      VideoContent(:final file) ||
+      FileContent(:final file) => l10n.messagePreviewFile(file.name),
+      PollContent(:final poll) => l10n.messagePreviewPoll(poll.question),
+      _ => l10n.messagePreviewGeneric,
+    };
   }
 
   const ChatMessage({
     required this.id,
     this.eventId,
-    this.isSystem = false,
     required this.senderId,
     required this.senderName,
     this.senderAvatarUrl,
     required this.body,
-    this.roomEvent,
-    this.isUnableToDecrypt = false,
-    this.redaction,
     this.formattedBody,
-    this.textKind = ChatTextKind.text,
-    this.imageSource,
-    this.imageThumbnailSource,
-    this.imageBlurhash,
-    this.imageWidth,
-    this.imageHeight,
-    this.imageFileName,
-    this.imageMimeType,
-    this.imageSize,
-    this.imageIsAnimated,
-    this.isSticker = false,
-    this.isSpoiler = false,
-    this.spoilerReason,
-    this.audioSource,
-    this.audioMimeType,
-    this.audioDurationMillis,
-    this.audioSize,
-    this.audioFileName,
-    this.audioWaveform = const [],
-    this.isVoiceMessage = false,
-    this.fileSource,
-    this.fileName,
-    this.fileMimeType,
-    this.fileSize,
-    this.video,
-    this.poll,
-    this.call,
+    this.content = TextContent.text,
     required this.timestamp,
     this.isMe = false,
     this.isHighlighted = false,
@@ -678,57 +856,17 @@ class ChatMessage {
 
   /// Decodes `ChatMessageData` from `native/meteor-dto/src/messages.rs`.
   factory ChatMessage.fromJson(JsonMap json) {
-    final poll = json.mapOrNull('poll');
-    final call = json.mapOrNull('call');
-    final video = json.mapOrNull('video');
     final threadSummary = json.mapOrNull('threadSummary');
-    final roomEvent = json.mapOrNull('roomEvent');
-    final redaction = json.mapOrNull('redaction');
     final replyDetails = json.mapOrNull('replyDetails');
     return ChatMessage(
       id: json.string('id'),
       eventId: json.stringOrNull('eventId'),
-      isSystem: json.boolean('isSystem'),
       senderId: json.string('senderId'),
       senderName: json.string('senderName'),
       senderAvatarUrl: json.stringOrNull('senderAvatarUrl'),
       body: json.string('body'),
-      roomEvent: roomEvent == null ? null : RoomEvent.fromJson(roomEvent),
-      isUnableToDecrypt: json.boolean('isUnableToDecrypt'),
-      redaction: redaction == null ? null : ChatRedaction.fromJson(redaction),
       formattedBody: json.stringOrNull('formattedBody'),
-      textKind:
-          enumFromJsonOrNull(
-            ChatTextKind.values,
-            json.stringOrNull('textKind'),
-          ) ??
-          ChatTextKind.text,
-      imageSource: json.stringOrNull('imageSource'),
-      imageThumbnailSource: json.stringOrNull('imageThumbnailSource'),
-      imageBlurhash: json.stringOrNull('imageBlurhash'),
-      imageWidth: json.integerOrNull('imageWidth'),
-      imageHeight: json.integerOrNull('imageHeight'),
-      imageFileName: json.stringOrNull('imageFileName'),
-      imageMimeType: json.stringOrNull('imageMimeType'),
-      imageSize: json.integerOrNull('imageSize'),
-      imageIsAnimated: json.booleanOrNull('imageIsAnimated'),
-      isSticker: json.boolean('isSticker'),
-      isSpoiler: json.boolean('isSpoiler'),
-      spoilerReason: json.stringOrNull('spoilerReason'),
-      audioSource: json.stringOrNull('audioSource'),
-      audioMimeType: json.stringOrNull('audioMimeType'),
-      audioDurationMillis: json.integerOrNull('audioDurationMillis'),
-      audioSize: json.integerOrNull('audioSize'),
-      audioFileName: json.stringOrNull('audioFileName'),
-      audioWaveform: json.intList('audioWaveform'),
-      isVoiceMessage: json.boolean('isVoiceMessage'),
-      fileSource: json.stringOrNull('fileSource'),
-      fileName: json.stringOrNull('fileName'),
-      fileMimeType: json.stringOrNull('fileMimeType'),
-      fileSize: json.integerOrNull('fileSize'),
-      video: video == null ? null : ChatMessageVideo.fromJson(video),
-      poll: poll == null ? null : ChatPoll.fromJson(poll),
-      call: call == null ? null : ChatCall.fromJson(call),
+      content: MessageContent.fromJson(json.mapOrNull('content')!),
       timestamp: DateTime.fromMillisecondsSinceEpoch(
         json.integer('timestampMillis'),
       ),

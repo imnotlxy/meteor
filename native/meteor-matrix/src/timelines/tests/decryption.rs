@@ -47,7 +47,7 @@ fn plain(body: &str) -> Value {
 }
 
 fn utd(message: &Value) -> bool {
-    message["isUnableToDecrypt"] == true
+    message["content"]["kind"] == "unableToDecrypt"
 }
 
 /// Holds back to-device events, as if the key had yet to arrive.

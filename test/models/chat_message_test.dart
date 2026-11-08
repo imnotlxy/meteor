@@ -10,8 +10,9 @@ ChatMessage _message({String body = '', String? fileSource}) => ChatMessage(
   senderId: '@edit:localhost',
   senderName: 'edit',
   body: body,
-  fileSource: fileSource,
-  fileName: fileSource == null ? null : 'report.pdf',
+  content: fileSource == null
+      ? TextContent.text
+      : FileContent(ChatMediaFile(source: fileSource, name: 'report.pdf')),
   timestamp: DateTime(2026),
 );
 
@@ -37,7 +38,7 @@ void main() {
   test('decodes the reply target of a pending local echo', () {
     final message = ChatMessage.fromJson({
       'id': 'local',
-      'isSystem': false,
+      'content': {'kind': 'text'},
       'senderId': '@edit:localhost',
       'senderName': 'edit',
       'body': 'reply',
@@ -50,13 +51,8 @@ void main() {
       'isPinned': false,
       'canPin': false,
       'isEdited': false,
-      'isVoiceMessage': false,
-      'isUnableToDecrypt': false,
-      'isSticker': false,
-      'isSpoiler': false,
       'reactions': <Object>[],
       'readReceipts': <Object>[],
-      'audioWaveform': <Object>[],
       'replyToEventId': r'$original',
       'sendState': 'sending',
     });
@@ -96,24 +92,27 @@ void main() {
       senderId: '@sticker:localhost',
       senderName: 'sticker',
       body: 'A waving cat',
-      imageSource: '{"url":"mxc://localhost/cat"}',
-      isSticker: true,
+      content: const StickerContent(
+        ChatImage(source: '{"url":"mxc://localhost/cat"}'),
+      ),
       timestamp: DateTime(2026),
     );
 
     expect(message.previewText(l10n), 'Sticker');
-    expect(message.plainImageUrl, 'mxc://localhost/cat');
+    expect(message.image?.plainUrl, 'mxc://localhost/cat');
   });
 
   test('beside its picture, a message keeps only its caption', () {
+    const image = ChatImage(source: '{"url":"mxc://localhost/a"}');
     ChatMessage picture({String body = '', bool isSticker = false}) =>
         ChatMessage(
           id: 'id',
           senderId: '@a:localhost',
           senderName: 'a',
           body: body,
-          imageSource: '{"url":"mxc://localhost/a"}',
-          isSticker: isSticker,
+          content: isSticker
+              ? const StickerContent(image)
+              : const ImageContent(image),
           timestamp: DateTime(2026),
         );
 
@@ -131,15 +130,18 @@ void main() {
   test('decodes the image blurhash', () {
     final message = ChatMessage.fromJson({
       'id': 'image',
-      'isSystem': false,
+      'content': {
+        'kind': 'image',
+        'image': {
+          'source': '{"url":"mxc://localhost/i"}',
+          'blurhash': 'LEHV6nWB2yk8pyo0adR*.7kCMdnj',
+          'width': 640,
+          'height': 480,
+        },
+      },
       'senderId': '@bob:localhost',
       'senderName': 'bob',
       'body': '',
-      'imageSource': '{"url":"mxc://localhost/i"}',
-      'imageBlurhash': 'LEHV6nWB2yk8pyo0adR*.7kCMdnj',
-      'imageWidth': 640,
-      'imageHeight': 480,
-      'isSticker': false,
       'timestampMillis': 0,
       'isMe': false,
       'isHighlighted': false,
@@ -149,26 +151,23 @@ void main() {
       'isPinned': false,
       'canPin': false,
       'isEdited': false,
-      'isVoiceMessage': false,
-      'isUnableToDecrypt': false,
-      'isSpoiler': false,
       'reactions': <Object>[],
       'readReceipts': <Object>[],
-      'audioWaveform': <Object>[],
     });
 
-    expect(message.imageBlurhash, 'LEHV6nWB2yk8pyo0adR*.7kCMdnj');
-    expect(message.hasImage, isTrue);
+    expect(message.image?.blurhash, 'LEHV6nWB2yk8pyo0adR*.7kCMdnj');
+    expect(message.image?.width, 640);
+    expect(message.image?.height, 480);
+    expect(message.content, isA<ImageContent>());
   });
 
   test('decodes whether the message mentions the user', () {
     final message = ChatMessage.fromJson({
       'id': 'mention',
-      'isSystem': false,
+      'content': {'kind': 'text'},
       'senderId': '@bob:localhost',
       'senderName': 'bob',
       'body': 'hi me',
-      'isSticker': false,
       'timestampMillis': 0,
       'isMe': false,
       'isHighlighted': true,
@@ -178,12 +177,8 @@ void main() {
       'isPinned': false,
       'canPin': false,
       'isEdited': false,
-      'isVoiceMessage': false,
-      'isUnableToDecrypt': false,
-      'isSpoiler': false,
       'reactions': <Object>[],
       'readReceipts': <Object>[],
-      'audioWaveform': <Object>[],
     });
 
     expect(message.isHighlighted, isTrue);
@@ -192,12 +187,14 @@ void main() {
   test('decodes MSC4193 media spoiler fields', () {
     final message = ChatMessage.fromJson({
       'id': 'img',
-      'isSystem': false,
+      'content': {
+        'kind': 'image',
+        'image': {'source': '{"url":"mxc://localhost/i"}'},
+        'spoiler': {'reason': 'ending of the book'},
+      },
       'senderId': '@bob:localhost',
       'senderName': 'bob',
       'body': '',
-      'imageSource': '{"url":"mxc://localhost/i"}',
-      'isSticker': false,
       'timestampMillis': 0,
       'isMe': false,
       'isHighlighted': false,
@@ -207,17 +204,11 @@ void main() {
       'isPinned': false,
       'canPin': false,
       'isEdited': false,
-      'isVoiceMessage': false,
-      'isUnableToDecrypt': false,
-      'isSpoiler': true,
-      'spoilerReason': 'ending of the book',
       'reactions': <Object>[],
       'readReceipts': <Object>[],
-      'audioWaveform': <Object>[],
     });
 
-    expect(message.isSpoiler, isTrue);
-    expect(message.spoilerReason, 'ending of the book');
+    expect(message.spoiler?.reason, 'ending of the book');
     expect(message.previewText(l10n), 'Image');
   });
 
@@ -237,12 +228,11 @@ void main() {
       bool isMe = false,
     }) => ChatMessage(
       id: 'deleted',
-      isSystem: true,
       senderId: isMe ? '@me:localhost' : '@bob:localhost',
       senderName: isMe ? 'Me' : 'Bob',
       body: '',
       isMe: isMe,
-      redaction: redaction,
+      content: RedactedContent(redaction),
       timestamp: DateTime(2026),
     );
 
@@ -315,7 +305,15 @@ void main() {
       final message = ChatMessage.fromJson({
         'id': 'deleted',
         'eventId': r'$deleted',
-        'isSystem': true,
+        'content': {
+          'kind': 'redacted',
+          'redaction': {
+            'redactedById': '@carol:localhost',
+            'redactedByName': 'Carol',
+            'isRedactedByMe': false,
+            'reason': 'Spam',
+          },
+        },
         'senderId': '@bob:localhost',
         'senderName': 'Bob',
         'body': '',
@@ -328,24 +326,15 @@ void main() {
         'isPinned': false,
         'canPin': false,
         'isEdited': false,
-        'isVoiceMessage': false,
-        'isUnableToDecrypt': false,
-        'isSticker': false,
-        'isSpoiler': false,
         'reactions': <Object>[],
         'readReceipts': <Object>[],
-        'audioWaveform': <Object>[],
-        'redaction': {
-          'redactedById': '@carol:localhost',
-          'redactedByName': 'Carol',
-          'isRedactedByMe': false,
-          'reason': 'Spam',
-        },
       });
 
       expect(message.isDeleted, isTrue);
-      expect(message.redaction?.redactedById, '@carol:localhost');
-      expect(message.redaction?.reason, 'Spam');
+      expect(message.isSystem, isTrue);
+      final redaction = (message.content as RedactedContent).redaction;
+      expect(redaction.redactedById, '@carol:localhost');
+      expect(redaction.reason, 'Spam');
     });
   });
 }

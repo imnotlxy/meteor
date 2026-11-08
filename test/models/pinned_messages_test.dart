@@ -6,12 +6,11 @@ import 'package:meteor/models/pinned_messages.dart';
 Map<String, Object?> _messageJson(String eventId, String body) => {
   'id': 'id-$eventId',
   'eventId': eventId,
-  'isSystem': false,
+  'content': {'kind': 'text'},
   'senderId': '@alice:localhost',
   'senderName': 'Alice',
   'body': body,
   'timestampMillis': 0,
-  'isSticker': false,
   'isMe': false,
   'isHighlighted': false,
   'canDelete': false,
@@ -20,12 +19,8 @@ Map<String, Object?> _messageJson(String eventId, String body) => {
   'isPinned': true,
   'canPin': true,
   'isEdited': false,
-  'isVoiceMessage': false,
-  'isUnableToDecrypt': false,
-  'isSpoiler': false,
   'reactions': <Object>[],
   'readReceipts': <Object>[],
-  'audioWaveform': <Object>[],
 };
 
 void main() {

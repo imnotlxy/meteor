@@ -42,15 +42,16 @@ ChatMessage _message(
 ChatMessage _deleted(ChatMessage message) => ChatMessage(
   id: message.id,
   eventId: message.eventId,
-  isSystem: true,
   senderId: message.senderId,
   senderName: message.senderName,
   body: '',
   isMe: message.isMe,
-  redaction: const ChatRedaction(
-    redactedById: '@me:localhost',
-    redactedByName: 'Me',
-    isRedactedByMe: true,
+  content: const RedactedContent(
+    ChatRedaction(
+      redactedById: '@me:localhost',
+      redactedByName: 'Me',
+      isRedactedByMe: true,
+    ),
   ),
   timestamp: message.timestamp,
 );

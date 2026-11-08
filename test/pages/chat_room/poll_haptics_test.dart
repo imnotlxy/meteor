@@ -13,19 +13,21 @@ ChatMessage _pollMessage({String? selectedAnswerId, bool isClosed = false}) {
     senderName: 'Alice',
     body: 'Lunch?',
     timestamp: DateTime(2026, 10, 30),
-    poll: ChatPoll(
-      question: 'Lunch?',
-      answers: [
-        for (final id in ['noodles', 'rice'])
-          ChatPollAnswer(
-            id: id,
-            text: id,
-            voteCount: id == selectedAnswerId ? 1 : 0,
-            isSelected: id == selectedAnswerId,
-          ),
-      ],
-      totalVotes: selectedAnswerId == null ? 0 : 1,
-      isClosed: isClosed,
+    content: PollContent(
+      ChatPoll(
+        question: 'Lunch?',
+        answers: [
+          for (final id in ['noodles', 'rice'])
+            ChatPollAnswer(
+              id: id,
+              text: id,
+              voteCount: id == selectedAnswerId ? 1 : 0,
+              isSelected: id == selectedAnswerId,
+            ),
+        ],
+        totalVotes: selectedAnswerId == null ? 0 : 1,
+        isClosed: isClosed,
+      ),
     ),
   );
 }

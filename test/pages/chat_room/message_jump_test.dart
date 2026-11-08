@@ -26,12 +26,11 @@ Map<String, Object?> _searchResults(List<String> eventIds) => {
 Map<String, Object?> _searchHit(String eventId) => {
   'id': 'hit-$eventId',
   'eventId': eventId,
-  'isSystem': false,
+  'content': {'kind': 'text'},
   'senderId': '@l65_bob:localhost',
   'senderName': 'bob',
   'body': 'needle $eventId',
   'timestampMillis': 0,
-  'isSticker': false,
   'isMe': false,
   'isHighlighted': false,
   'canDelete': false,
@@ -40,12 +39,8 @@ Map<String, Object?> _searchHit(String eventId) => {
   'isPinned': false,
   'canPin': false,
   'isEdited': false,
-  'isVoiceMessage': false,
-  'isUnableToDecrypt': false,
-  'isSpoiler': false,
   'reactions': <Object>[],
   'readReceipts': <Object>[],
-  'audioWaveform': <Object>[],
 };
 
 class _FakeTimeline extends FakeTimeline {

@@ -25,6 +25,7 @@ from harness.headless import Client, CommandFailed, Launch
 from harness.matrix import PASSWORD, quote
 from normalize import (
     TIMESTAMP_KEYS,
+    content_of,
     keyed_by,
     normalize_timeline,
     normalize_verification,
@@ -183,9 +184,12 @@ def rooms_of(client: Client) -> list[dict]:
 
 def attachment_of(item: dict, name: str) -> str | None:
     """The media source of `item` if it is the attachment called `name`."""
+    content = content_of(item)
+    audio = content.get("audio") or {}
+    file = content.get("file") or {}
     candidates = (
-        (item.get("audioFileName"), item.get("audioSource")),
-        (item.get("fileName"), item.get("fileSource")),
+        (audio.get("fileName"), audio.get("source")),
+        (file.get("name"), file.get("source")),
     )
     if not item.get("eventId"):
         return None
@@ -290,7 +294,7 @@ class Surfaces:
         shown = [item for item in snapshot["items"] if item.get("eventId") == event_id]
         return {
             "times": len(shown),
-            "readable": [not item["isUnableToDecrypt"] for item in shown],
+            "readable": [content_of(item)["kind"] != "unableToDecrypt" for item in shown],
         }
 
     def exported(self, value: Any) -> Any:
@@ -522,7 +526,8 @@ class Surfaces:
                 (
                     item
                     for item in snapshot["items"]
-                    if item.get("imageFileName") == name and item.get("eventId")
+                    if (content_of(item).get("image") or {}).get("fileName") == name
+                    and item.get("eventId")
                 ),
                 None,
             )
@@ -534,8 +539,8 @@ class Surfaces:
             "message_image",
             {
                 "roomId": self.secret,
-                "imageSource": item["imageSource"],
-                "imageThumbnailSource": item.get("imageThumbnailSource"),
+                "imageSource": content_of(item)["image"]["source"],
+                "imageThumbnailSource": content_of(item)["image"].get("thumbnailSource"),
                 "width": IMAGE_SIDE,
                 "height": IMAGE_SIDE,
                 "original": True,
@@ -709,7 +714,9 @@ class Surfaces:
         readable = [self.await_readable(event, "a missed message") for event in missed]
         return {
             "timeline": self.timeline(),
-            "missedReadable": [not item["isUnableToDecrypt"] for item in readable],
+            "missedReadable": [
+                content_of(item)["kind"] != "unableToDecrypt" for item in readable
+            ],
             "atPeer": self.at_peer(sent),
             "syncState": self.tested.command("sync_state")["state"],
         }
@@ -783,7 +790,7 @@ class Surfaces:
         restored.command("timeline_open", {"roomId": self.secret})
         item = restored.until(
             lambda: (found := item_by_event(restored, self.secret, event_id))
-            and not found["isUnableToDecrypt"]
+            and content_of(found)["kind"] != "unableToDecrypt"
             and found,
             "waiting for the new device to read the message",
         )
@@ -1094,7 +1101,7 @@ class Surfaces:
 
         def pin_came_back() -> bool:
             snapshot = self.tested.snapshot(room) or {"items": []}
-            events = [item.get("roomEvent") or {} for item in snapshot["items"]]
+            events = [content_of(item).get("event") or {} for item in snapshot["items"]]
             return any(event.get("kind") == "messagePinned" for event in events)
 
         self.tested.until(pin_came_back, "waiting for the pin to come back")

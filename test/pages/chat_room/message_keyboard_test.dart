@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -32,8 +33,12 @@ ChatMessage _message(
   body: body,
   isMe: isMe,
   canEdit: canEdit,
-  isSystem: isSystem,
+  content: isSystem ? _joined : TextContent.text,
   timestamp: DateTime(2026, 10, 30, 12, index),
+);
+
+const _joined = RoomEventContent(
+  RoomEvent(kind: RoomEventKind.memberJoined, senderName: 'bob'),
 );
 
 /// Own messages in the middle, the newest one by someone else.

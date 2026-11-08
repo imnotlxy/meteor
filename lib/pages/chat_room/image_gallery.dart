@@ -45,16 +45,20 @@ class _GalleryImageItem {
     this.isSpoiler = false,
   });
 
-  factory _GalleryImageItem.fromMessage(ChatMessage message) {
+  factory _GalleryImageItem.ofImage(
+    ChatMessage message,
+    ChatImage image, {
+    required bool isSpoiler,
+  }) {
     return _GalleryImageItem(
       messageId: message.id,
-      imageSource: message.imageSource!,
-      imageThumbnailSource: message.imageThumbnailSource,
-      imageBlurhash: message.imageBlurhash,
-      imageWidth: message.imageWidth,
-      imageHeight: message.imageHeight,
+      imageSource: image.source,
+      imageThumbnailSource: image.thumbnailSource,
+      imageBlurhash: image.blurhash,
+      imageWidth: image.width,
+      imageHeight: image.height,
       timestamp: message.timestamp,
-      isSpoiler: message.isSpoiler,
+      isSpoiler: isSpoiler,
     );
   }
 

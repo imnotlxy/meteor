@@ -19,11 +19,15 @@ ChatMessage _image(String id, {String mimeType = 'image/gif'}) => ChatMessage(
   senderId: '@a:localhost',
   senderName: 'A',
   body: '',
-  imageSource: '{"url":"mxc://localhost/$id"}',
-  imageMimeType: mimeType,
-  imageSize: 4096,
-  imageWidth: 240,
-  imageHeight: 180,
+  content: ImageContent(
+    ChatImage(
+      source: '{"url":"mxc://localhost/$id"}',
+      mimeType: mimeType,
+      size: 4096,
+      width: 240,
+      height: 180,
+    ),
+  ),
   timestamp: DateTime(2026),
 );
 

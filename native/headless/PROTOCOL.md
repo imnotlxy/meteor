@@ -203,9 +203,9 @@ An item is a `ChatMessageData` object, which has these keys for tools:
 | Key | Meaning |
 |---|---|
 | `shield` | Present if something speaks against the message's authenticity: `{"colour":"grey" or "red","code":...}`, the code being one of `authenticityNotGuaranteed`, `unknownDevice`, `unsignedDevice`, `unverifiedIdentity`, `verificationViolation`, `mismatchedSender` and `sentInClear`. Absent for a message that is fine, a local echo, an undecryptable message and any message of an unencrypted room. Unverified senders count as fine, as in the lax check of the crypto library. |
-| `isUnableToDecrypt` | The message cannot be read at the moment. |
-| `roomEvent.targetId` | The user a membership change applies to, where `roomEvent.targetName` is the name the app shows. Absent from other room events. |
-| `decryption` | Present if and only if `isUnableToDecrypt` is true. `decrypting` while the client downloads missing keys or retries decryption for that room; `failed` once no attempt is running. |
+| `content.kind` | What the message is: `text`, `notice`, `emote`, `image`, `sticker`, `video`, `audio`, `voice`, `file`, `poll`, `call`, `roomEvent`, `redacted`, or `unableToDecrypt` for a message that cannot be read at the moment. The other keys of `content` depend on the kind, e.g. `content.file.name` for a file or video, `content.image.source` for an image. |
+| `content.event.targetId` | For `roomEvent`, the user a membership change applies to, where `content.event.targetName` is the name the app shows. Absent from other room events. |
+| `decryption` | Present if and only if `content.kind` is `unableToDecrypt`. `decrypting` while the client downloads missing keys or retries decryption for that room; `failed` once no attempt is running. |
 
 `decryption` is only in this command's result, because it is worked out when the snapshot is read. Each attempt ends with a `room_key_download` event for the room, sent after the state left `decrypting`. A tool that needs a settled state reads the snapshot, and on `decrypting` waits for that event and reads it again.
 

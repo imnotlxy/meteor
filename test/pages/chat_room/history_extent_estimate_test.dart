@@ -134,7 +134,7 @@ double _adjacent(double value, int direction) {
 ChatMessage _message(String body, {bool isEdited = false}) =>
     ChatMessage.fromJson({
       'id': '\$${body.hashCode}',
-      'isSystem': false,
+      'content': {'kind': 'text'},
       'senderId': '@tpl1:localhost',
       'senderName': 'tpl1',
       'body': body,
@@ -147,13 +147,8 @@ ChatMessage _message(String body, {bool isEdited = false}) =>
       'isPinned': false,
       'canPin': false,
       'isEdited': isEdited,
-      'isVoiceMessage': false,
-      'isUnableToDecrypt': false,
-      'isSticker': false,
-      'isSpoiler': false,
       'reactions': <Object>[],
       'readReceipts': <Object>[],
-      'audioWaveform': <Object>[],
     });
 
 void main() {

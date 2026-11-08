@@ -26,14 +26,15 @@ final _messages = [
   ChatMessage(
     id: 'moderated',
     eventId: r'$moderated',
-    isSystem: true,
     senderId: '@bob:localhost',
     senderName: 'Bob',
     body: '',
-    redaction: const ChatRedaction(
-      redactedById: '@carol:localhost',
-      redactedByName: 'Carol',
-      reason: 'Spam',
+    content: const RedactedContent(
+      ChatRedaction(
+        redactedById: '@carol:localhost',
+        redactedByName: 'Carol',
+        reason: 'Spam',
+      ),
     ),
     timestamp: DateTime(2026, 1, 1, 10, 1),
   ),

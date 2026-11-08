@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from facts import WorkloadFacts
-from normalize import Labels, rank_timestamps
+from normalize import Labels, content_of, rank_timestamps
 from surfaces import EXERCISED, NOT_PORTED, REQUIRED_SURFACES, UNCOVERED
 
 MISSING = "<missing>"
@@ -143,7 +143,7 @@ class ItemAllowance:
             side == self.side
             and place is not None
             and matches(self.segments, segments)
-            and item.get(self.field) is not None
+            and (item.get(self.field) or content_of(item).get(self.field)) is not None
             and facts.is_redacted_thread_reply(*place, key)
         )
 

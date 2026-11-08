@@ -82,9 +82,15 @@ abstract final class MediaAutoplay {
   /// muted keeps it silent either way. Its size must be known and small
   /// enough to download without a tap.
   static bool loopsInline(ChatMessage message) {
-    final video = message.video;
-    final size = message.fileSize;
-    if (video == null || message.fileSource == null || size == null) {
+    if (message.content case VideoContent(:final file, :final video)) {
+      return _loopsInline(file, video);
+    }
+    return false;
+  }
+
+  static bool _loopsInline(ChatMediaFile file, ChatMessageVideo video) {
+    final size = file.size;
+    if (size == null) {
       return false;
     }
     if (size <= 0 || size > maxUntappedDownloadBytes) {

@@ -346,14 +346,14 @@ class _ForwardPreviewCard extends StatelessWidget {
 
   IconData get _icon {
     if (messages.length > 1) return Icons.library_books_outlined;
-    final message = messages.first;
-    if (message.hasImage) return Icons.image_outlined;
-    if (message.hasAudio) {
-      return message.isVoiceMessage ? Icons.mic_none : Icons.audiotrack;
-    }
-    if (message.hasFile) return Icons.insert_drive_file_outlined;
-    if (message.hasPoll) return Icons.poll_outlined;
-    return Icons.chat_bubble_outline;
+    return switch (messages.first.content) {
+      ImageContent() || StickerContent() => Icons.image_outlined,
+      AudioContent(isVoiceMessage: true) => Icons.mic_none,
+      AudioContent() => Icons.audiotrack,
+      VideoContent() || FileContent() => Icons.insert_drive_file_outlined,
+      PollContent() => Icons.poll_outlined,
+      _ => Icons.chat_bubble_outline,
+    };
   }
 
   @override

@@ -1,7 +1,10 @@
 //! What a search matches, apart from where it looks.
 
 use super::super::criteria::{MessageSearchCriteria, MessageSearchQuery};
-use meteor_dto::{ChatMessageData, MessageContentKind, MessageSearchFilterData};
+use meteor_dto::{
+    ChatFileData, ChatMessageData, ChatRedactionData, MessageContent, MessageContentKind,
+    MessageSearchFilterData,
+};
 
 const ALICE: &str = "@alice:localhost";
 const BOB: &str = "@bob:localhost";
@@ -20,7 +23,18 @@ fn message(index: usize) -> ChatMessageData {
         sender_id: sender.to_owned(),
         content_kind: Some(kind),
         timestamp_millis: (index as i64 / 4) * DAY + 1,
-        file_name: (kind == MessageContentKind::File).then(|| format!("report-{index}.pdf")),
+        content: if kind == MessageContentKind::File {
+            MessageContent::File {
+                file: ChatFileData {
+                    source: String::new(),
+                    name: format!("report-{index}.pdf"),
+                    mime_type: None,
+                    size: None,
+                },
+            }
+        } else {
+            MessageContent::Text
+        },
         ..meteor_dto::test_chat_message(&format!("$e{index}"), &body)
     }
 }
@@ -118,12 +132,19 @@ fn filters_without_a_query_skip_messages_no_kind_covers() {
         },
     );
     let undecryptable = ChatMessageData {
-        is_unable_to_decrypt: true,
+        content: MessageContent::UnableToDecrypt,
         content_kind: None,
         ..message(0)
     };
     let system = ChatMessageData {
-        is_system: true,
+        content: MessageContent::Redacted {
+            redaction: ChatRedactionData {
+                redacted_by_id: None,
+                redacted_by_name: None,
+                is_redacted_by_me: false,
+                reason: None,
+            },
+        },
         ..message(0)
     };
     assert!(criteria.matches(&message(0)));

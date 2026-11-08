@@ -396,93 +396,93 @@ class _MessageBubble extends StatelessWidget {
               ) +
               _MessageBubbleFooter.inlineGap
         : null;
-    final messageContent = message.hasImage
-        ? _ImageMessageContent(
-            roomId: roomId,
-            message: message,
-            imageSize: imageSize,
-            imageBorderRadius: isImageOnly && !isBareSticker
-                ? BorderRadius.zero
-                : const BorderRadius.all(Radius.circular(12)),
-            bodyStyle: bodyStyle,
-            onOpenImage: actions.openImage,
-            onMentionTap: actions.openUserProfileByUserId,
-            mentionColors: mentionColors,
-            linkColor: linkColor,
-            bodyTrailingInset: bodyTrailingInset,
-          )
-        : message.video != null
-        ? _VideoMessageContent(
-            roomId: roomId,
-            message: message,
-            size: _HistoryExtentEstimator.videoPreviewSize(
-              message,
-              bodyMaxWidth,
-            ),
-            bodyStyle: bodyStyle,
-            onMentionTap: actions.openUserProfileByUserId,
-            mentionColors: mentionColors,
-            linkColor: linkColor,
-            bodyTrailingInset: bodyTrailingInset,
-          )
-        : message.hasAudio
-        ? _AudioMessageContent(
-            roomId: roomId,
-            message: message,
-            bodyStyle: bodyStyle,
-            onMentionTap: actions.openUserProfileByUserId,
-            mentionColors: mentionColors,
-            linkColor: linkColor,
-            bodyTrailingInset: bodyTrailingInset,
-          )
-        : message.hasFile
-        ? _FileMessageContent(
-            roomId: roomId,
-            message: message,
-            bodyStyle: bodyStyle,
-            onMentionTap: actions.openUserProfileByUserId,
-            mentionColors: mentionColors,
-            linkColor: linkColor,
-            bodyTrailingInset: bodyTrailingInset,
-          )
-        : message.hasPoll
-        ? _PollMessageContent(
-            message: message,
-            chatFontScale: chatFontScale,
-            onVote: switch (message.eventId) {
-              final eventId? => (answerIds) => actions.votePoll(
-                eventId,
-                answerIds,
-              ),
-              null => null,
-            },
-            onEndPoll: () {
-              final eventId = message.eventId;
-              if (eventId != null) {
-                actions.endPoll(eventId);
-              }
-            },
-            onShowVoters: (answerId) => _showPollVoters(
-              context,
-              roomId: roomId,
-              poll: actions.watchPoll(message),
-              initialAnswerId: answerId,
-              onOpenProfile: actions.openUserProfileByUserId,
-            ),
-          )
-        : _MessageText(
-            text: message.bubbleBody(context.l10n),
-            formattedText: message.bubbleFormattedBody(context.l10n),
-            style: bodyStyle,
-            onMentionTap: actions.openUserProfileByUserId,
-            mentionColors: mentionColors,
-            linkColor: linkColor,
-            selectable: true,
-            trailingInset: bodyTrailingInset,
-            spoilerScope: _textSpoilerScope(message),
-            detailsScope: _MessageDetailsScope.of(roomId, message),
-            quotableMessageId: message.id,
-          );
+    final messageContent = switch (message.content) {
+      ImageContent(:final image) ||
+      StickerContent(:final image) => _ImageMessageContent(
+        roomId: roomId,
+        message: message,
+        image: image,
+        imageSize: imageSize,
+        imageBorderRadius: isImageOnly && !isBareSticker
+            ? BorderRadius.zero
+            : const BorderRadius.all(Radius.circular(12)),
+        bodyStyle: bodyStyle,
+        onOpenImage: actions.openImage,
+        onMentionTap: actions.openUserProfileByUserId,
+        mentionColors: mentionColors,
+        linkColor: linkColor,
+        bodyTrailingInset: bodyTrailingInset,
+      ),
+      final VideoContent content => _VideoMessageContent(
+        roomId: roomId,
+        message: message,
+        content: content,
+        size: _HistoryExtentEstimator.videoPreviewSize(message, bodyMaxWidth),
+        bodyStyle: bodyStyle,
+        onMentionTap: actions.openUserProfileByUserId,
+        mentionColors: mentionColors,
+        linkColor: linkColor,
+        bodyTrailingInset: bodyTrailingInset,
+      ),
+      AudioContent(:final audio) => _AudioMessageContent(
+        roomId: roomId,
+        message: message,
+        audio: audio,
+        bodyStyle: bodyStyle,
+        onMentionTap: actions.openUserProfileByUserId,
+        mentionColors: mentionColors,
+        linkColor: linkColor,
+        bodyTrailingInset: bodyTrailingInset,
+      ),
+      FileContent(:final file) => _FileMessageContent(
+        roomId: roomId,
+        message: message,
+        file: file,
+        bodyStyle: bodyStyle,
+        onMentionTap: actions.openUserProfileByUserId,
+        mentionColors: mentionColors,
+        linkColor: linkColor,
+        bodyTrailingInset: bodyTrailingInset,
+      ),
+      PollContent() => _PollMessageContent(
+        message: message,
+        chatFontScale: chatFontScale,
+        onVote: switch (message.eventId) {
+          final eventId? => (answerIds) => actions.votePoll(eventId, answerIds),
+          null => null,
+        },
+        onEndPoll: () {
+          final eventId = message.eventId;
+          if (eventId != null) {
+            actions.endPoll(eventId);
+          }
+        },
+        onShowVoters: (answerId) => _showPollVoters(
+          context,
+          roomId: roomId,
+          poll: actions.watchPoll(message),
+          initialAnswerId: answerId,
+          onOpenProfile: actions.openUserProfileByUserId,
+        ),
+      ),
+      TextContent() ||
+      CallContent() ||
+      RoomEventContent() ||
+      RedactedContent() ||
+      UndecryptableContent() => _MessageText(
+        text: message.bubbleBody(context.l10n),
+        formattedText: message.bubbleFormattedBody(context.l10n),
+        style: bodyStyle,
+        onMentionTap: actions.openUserProfileByUserId,
+        mentionColors: mentionColors,
+        linkColor: linkColor,
+        selectable: true,
+        trailingInset: bodyTrailingInset,
+        spoilerScope: _textSpoilerScope(message),
+        detailsScope: _MessageDetailsScope.of(roomId, message),
+        quotableMessageId: message.id,
+      ),
+    };
 
     final mainContent = hasReplyPreview
         ? Column(

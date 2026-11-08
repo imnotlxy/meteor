@@ -105,7 +105,7 @@ def read_by(reader: Client, sender: Client, room: str) -> Counter:
         return None if busy else snapshot
 
     items = reader.until(settled, "waiting for the room to settle at the reader")["items"]
-    unreadable = [item for item in items if item.get("isUnableToDecrypt")]
+    unreadable = [item for item in items if item["content"]["kind"] == "unableToDecrypt"]
     assert not unreadable, f"{len(unreadable)} messages the reader can't read"
     return Counter(item.get("body") for item in items)
 

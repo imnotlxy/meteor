@@ -46,12 +46,18 @@ ChatMessage _voice(String id, {int? durationMillis = 4000}) => ChatMessage(
   senderId: '@alice:localhost',
   senderName: 'Alice',
   body: '',
-  audioSource: 'mxc://localhost/$id',
-  audioMimeType: 'audio/ogg',
-  audioDurationMillis: durationMillis,
-  audioSize: 3,
-  audioFileName: '$id.ogg',
-  isVoiceMessage: true,
+  content: AudioContent(
+    ChatAudio(
+      source: 'mxc://localhost/$id',
+      mimeType: 'audio/ogg',
+      duration: durationMillis == null
+          ? null
+          : Duration(milliseconds: durationMillis),
+      size: 3,
+      fileName: '$id.ogg',
+    ),
+    isVoiceMessage: true,
+  ),
   timestamp: DateTime(2026),
 );
 

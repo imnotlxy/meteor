@@ -15,16 +15,14 @@ const _roomId = '!pins:localhost';
 
 Map<String, Object?> _imageMessage({required bool isSpoiler}) => {
   'id': r'$pinned',
-  'isSystem': false,
+  'content': {
+    'kind': 'image',
+    'image': {'source': 'mxc://test/secret'},
+    if (isSpoiler) 'spoiler': <String, Object?>{},
+  },
   'senderId': '@alice:test',
   'senderName': 'Alice',
   'body': 'secret.png',
-  'isUnableToDecrypt': false,
-  'imageSource': 'mxc://test/secret',
-  'isSticker': false,
-  'isSpoiler': isSpoiler,
-  'audioWaveform': <int>[],
-  'isVoiceMessage': false,
   'timestampMillis': 0,
   'isMe': false,
   'isHighlighted': false,

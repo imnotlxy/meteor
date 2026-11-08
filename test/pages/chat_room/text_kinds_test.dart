@@ -24,7 +24,7 @@ ChatMessage _message(
   senderName: 'Bob <3',
   body: body,
   formattedBody: formattedBody,
-  textKind: textKind,
+  content: TextContent(textKind),
   timestamp: DateTime(2026, 11, 3),
 );
 

@@ -110,7 +110,7 @@ class _VoicePlaybackBarContent extends StatelessWidget {
       hasError: false,
       position: snapshot.position,
       bufferedPosition: snapshot.bufferedPosition,
-      duration: snapshot.duration ?? track.message.audioDuration,
+      duration: snapshot.duration ?? track.message.audio?.duration,
       onTogglePlayback: onTogglePlayback,
       onSeek: onSeek,
       maxWidth: double.infinity,

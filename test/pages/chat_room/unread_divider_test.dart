@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -68,10 +69,15 @@ ChatMessage _message(
   senderName: isMe ? 'me' : 'bob',
   body: body ?? 'message #$index.',
   timestamp: DateTime(2026, 11, 3, 12, index ~/ 60, index % 60),
-  redaction: redaction,
+  content: switch ((redaction, isSystem)) {
+    (final redaction?, _) => RedactedContent(redaction),
+    (null, true) => const RoomEventContent(
+      RoomEvent(kind: RoomEventKind.roomNameChanged, senderName: 'bob'),
+    ),
+    (null, false) => TextContent.text,
+  },
   isMe: isMe,
   isHighlighted: isHighlighted,
-  isSystem: isSystem,
 );
 
 ChatMessage _deleted(ChatMessage message) => _message(

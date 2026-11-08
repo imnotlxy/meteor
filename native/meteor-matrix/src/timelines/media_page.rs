@@ -9,6 +9,7 @@ use meteor_dto::{
 use meteor_timeline::snapshot::{SnapshotItem, TimelineSnapshot};
 use ruma::RoomId;
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use std::sync::Arc;
 
 const MAX_ITEMS: u32 = 100;
@@ -20,30 +21,46 @@ const MAX_BATCHES: u8 = 12;
 /// What an item of a snapshot has to say about its image.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ShownImage {
-    image_source: Option<String>,
-    image_thumbnail_source: Option<String>,
-    image_blurhash: Option<String>,
-    image_width: Option<u32>,
-    image_height: Option<u32>,
-    is_spoiler: bool,
-    is_sticker: bool,
+struct ShownItem {
+    content: ShownContent,
     timestamp_millis: i64,
 }
 
+/// Stickers and the rest stay out of the gallery.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum ShownContent {
+    Image {
+        image: ShownImage,
+        spoiler: Option<IgnoredAny>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ShownImage {
+    source: String,
+    thumbnail_source: Option<String>,
+    blurhash: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
 fn media_item(item: &SnapshotItem) -> Option<RoomMediaItemData> {
-    let shown: ShownImage = serde_json::from_slice(&item.encoded).ok()?;
-    if shown.is_sticker {
+    let shown: ShownItem = serde_json::from_slice(&item.encoded).ok()?;
+    let ShownContent::Image { image, spoiler } = shown.content else {
         return None;
-    }
+    };
     Some(RoomMediaItemData {
         message_id: item.message_id.clone(),
-        image_source: shown.image_source?,
-        image_thumbnail_source: shown.image_thumbnail_source,
-        image_blurhash: shown.image_blurhash,
-        image_width: shown.image_width,
-        image_height: shown.image_height,
-        is_spoiler: shown.is_spoiler,
+        image_source: image.source,
+        image_thumbnail_source: image.thumbnail_source,
+        image_blurhash: image.blurhash,
+        image_width: image.width,
+        image_height: image.height,
+        is_spoiler: spoiler.is_some(),
         timestamp_millis: shown.timestamp_millis,
     })
 }

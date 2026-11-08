@@ -1198,29 +1198,37 @@ class _ResultThumbnail extends StatelessWidget {
 
   const _ResultThumbnail._(this.roomId, this.message);
 
+  /// Spoiler images show no thumbnail; spoiler videos show a hidden one.
   static Widget? of(String roomId, ChatMessage message) {
-    final hasPicture =
-        message.video != null ||
-        (message.previewImageSource(revealed: false) != null &&
-            !message.isSticker);
-    return hasPicture ? _ResultThumbnail._(roomId, message) : null;
+    return switch (message.content) {
+      ImageContent(spoiler: null) ||
+      VideoContent() => _ResultThumbnail._(roomId, message),
+      _ => null,
+    };
   }
 
   @override
   Widget build(BuildContext context) {
-    final video = message.video;
-    if (video == null) {
-      return MessageImagePreview(
+    return switch (message.content) {
+      ImageContent(:final image) => MessageImagePreview(
         roomId: roomId,
-        imageSource: message.imageSource!,
-        imageThumbnailSource: message.imageThumbnailSource,
-        blurhash: message.imageBlurhash,
+        imageSource: image.source,
+        imageThumbnailSource: image.thumbnailSource,
+        blurhash: image.blurhash,
         width: _extent,
         height: _extent,
         borderRadius: _borderRadius,
         fit: BoxFit.cover,
-      );
-    }
+      ),
+      VideoContent(:final video, :final spoiler) => _videoThumbnail(
+        video,
+        isSpoiler: spoiler != null,
+      ),
+      _ => const SizedBox.shrink(),
+    };
+  }
+
+  Widget _videoThumbnail(ChatMessageVideo video, {required bool isSpoiler}) {
     final showsStill = _showsVideoStill(message);
     return SizedBox.square(
       dimension: _extent,
@@ -1229,7 +1237,7 @@ class _ResultThumbnail extends StatelessWidget {
           VideoThumbnail(
             roomId: roomId,
             thumbnailSource: showsStill ? video.thumbnailSource : null,
-            blurhash: message.isSpoiler ? null : video.blurhash,
+            blurhash: isSpoiler ? null : video.blurhash,
             width: _extent,
             height: _extent,
             borderRadius: _borderRadius,
@@ -1250,8 +1258,10 @@ class _ResultThumbnail extends StatelessWidget {
 Future<List<RoomMember>> _loadRoomMembers(String roomId) async =>
     (await Hub.roomMembers(roomId)).members;
 
-bool _showsVideoStill(ChatMessage message) =>
-    message.video?.thumbnailSource != null && !message.isSpoiler;
+bool _showsVideoStill(ChatMessage message) => switch (message.content) {
+  VideoContent(:final video, spoiler: null) => video.thumbnailSource != null,
+  _ => false,
+};
 
 class _UnavailableResultNote extends StatelessWidget {
   const _UnavailableResultNote();
@@ -1394,12 +1404,10 @@ String _searchSnippet(AppLocalizations l10n, ChatMessage message) {
   if (body.isNotEmpty) {
     return body;
   }
-  if (message.video case final video?) {
+  if (message.content case VideoContent(:final file, :final video)) {
     // Without its still frame, the file name is what tells a video apart.
     if (!_showsVideoStill(message)) {
-      return l10n.messageSearchVideoWithName(
-        message.fileName ?? l10n.messagePreviewAttachment,
-      );
+      return l10n.messageSearchVideoWithName(file.name);
     }
     if (video.duration case final duration?) {
       return l10n.messageSearchVideoWithDuration(formatMediaDuration(duration));

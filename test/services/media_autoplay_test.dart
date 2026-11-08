@@ -11,11 +11,15 @@ ChatMessage _video({
   senderId: '@a:localhost',
   senderName: 'A',
   body: '',
-  fileSource: 'mxc://localhost/clip',
-  fileName: 'clip.mp4',
-  fileMimeType: 'video/mp4',
-  fileSize: size,
-  video: ChatMessageVideo(duration: duration, loops: loops),
+  content: VideoContent(
+    ChatMediaFile(
+      source: 'mxc://localhost/clip',
+      name: 'clip.mp4',
+      mimeType: 'video/mp4',
+      size: size,
+    ),
+    ChatMessageVideo(duration: duration, loops: loops),
+  ),
   timestamp: DateTime(2026),
 );
 

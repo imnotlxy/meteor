@@ -13,10 +13,7 @@ TextStyle _messageBodyStyleForMessage(
 }
 
 bool _shouldUseLargeEmojiMessageStyle(ChatMessage message) {
-  if (message.isSystem ||
-      message.hasImage ||
-      message.hasAudio ||
-      message.hasFile) {
+  if (message.isSystem || message.hasAttachment) {
     return false;
   }
   final formattedBody = message.formattedBody;

@@ -11,7 +11,13 @@ from harness.headless import Client, ClientDied, CommandFailed, HeadlessError, L
 from harness.homeservers import REGISTRATION_TOKEN, homeserver
 from harness.matrix import PASSWORD, quote, register
 from harness.proxy import Proxy
-from normalize import BARRIER_REACTION_PREFIX, Labels, normalize_rooms, normalize_timeline
+from normalize import (
+    BARRIER_REACTION_PREFIX,
+    Labels,
+    content_of,
+    normalize_rooms,
+    normalize_timeline,
+)
 from surfaces import Surfaces, start_peer
 from workload import CLOCK, PEER, ROOMS, RoomPlan, TESTED
 
@@ -340,7 +346,8 @@ class Run:
         reactable = [
             item["eventId"]
             for item in items
-            if item.get("eventId") and not item["isSystem"] and not item.get("redaction")
+            if item.get("eventId")
+            and content_of(item)["kind"] not in ("call", "roomEvent", "redacted")
         ]
         if not reactable:
             return

@@ -72,7 +72,12 @@ fn a_poll_ends_by_extreme_power_levels_without_harm() {
     })));
     room.apply(&poll_start("$p", ALICE, 1, DISCLOSED, 1));
     room.apply(&poll_end("$end", MALLORY, 2, "$p"));
-    assert!(room.message("$p").poll.is_some_and(|poll| poll.is_closed));
+    assert!(
+        room.message("$p")
+            .content
+            .poll()
+            .is_some_and(|poll| poll.is_closed)
+    );
 }
 
 #[test]

@@ -303,8 +303,10 @@ async fn a_redacted_copy_reaches_a_focused_timeline_with_no_live_one_open() {
 
     chat.say(vec![redacted_copy(focused)]).await;
 
-    chat.until_shown(&target, |shown| shown[0]["redaction"].is_object())
-        .await;
+    chat.until_shown(&target, |shown| {
+        shown[0]["content"]["redaction"].is_object()
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -320,7 +322,7 @@ async fn a_redacted_copy_reaches_a_thread_timeline_with_no_live_one_open() {
     chat.say(vec![redacted_copy(reply)]).await;
 
     chat.until_shown(&thread, |shown| {
-        shown.len() == 2 && shown[1]["redaction"].is_object()
+        shown.len() == 2 && shown[1]["content"]["redaction"].is_object()
     })
     .await;
 }
@@ -341,7 +343,7 @@ async fn a_redacted_copy_fetched_by_id_reaches_the_timeline_showing_the_event() 
     must(chat.session.timelines.fetch_event(room(), &reply_id).await);
 
     chat.until_shown(&thread, |shown| {
-        shown.len() == 2 && shown[1]["redaction"].is_object()
+        shown.len() == 2 && shown[1]["content"]["redaction"].is_object()
     })
     .await;
 }
@@ -367,7 +369,7 @@ async fn a_redacted_copy_in_a_page_of_history_reaches_what_is_shown_after_the_ga
     chat.until_shown(&live, |shown| {
         shown
             .last()
-            .is_some_and(|last| last["redaction"].is_object())
+            .is_some_and(|last| last["content"]["redaction"].is_object())
     })
     .await;
 }

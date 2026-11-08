@@ -516,10 +516,10 @@ class Case:
         item = self.item_by_event(label, event_id)
         if item is None:
             return MISSING
-        if not item["isUnableToDecrypt"]:
+        if item["content"]["kind"] != "unableToDecrypt":
             return READABLE
         settled = settled_item(self.a, self.rooms[label], event_id)
-        return UNDECRYPTABLE if settled["isUnableToDecrypt"] else READABLE
+        return UNDECRYPTABLE if settled["content"]["kind"] == "unableToDecrypt" else READABLE
 
     # The verdict.
 
@@ -640,7 +640,7 @@ class Case:
             return None if busy else snapshot
 
         snapshot = self.b.until(settled, f"waiting for {label} to settle at B")
-        unreadable = [item for item in snapshot["items"] if item.get("isUnableToDecrypt")]
+        unreadable = [item for item in snapshot["items"] if item["content"]["kind"] == "unableToDecrypt"]
         if unreadable:
             self.outcome.record("messages", VIOLATED, f"{len(unreadable)} unreadable at B")
         return Counter(item.get("body") for item in snapshot["items"])

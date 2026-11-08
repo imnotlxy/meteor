@@ -53,7 +53,20 @@ def changed(old: object, new: object) -> dict:
 
 
 def undecryptable(timeline: list[dict]) -> list[str]:
-    return [item.get("eventId", "?") for item in timeline if item.get("isUnableToDecrypt")]
+    return [item.get("eventId", "?") for item in timeline if kind_of(item) == "unableToDecrypt"]
+
+
+def kind_of(item: dict) -> str | None:
+    """Builds before the tagged message content said what an item is in flat fields."""
+    if "content" in item:
+        return item["content"]["kind"]
+    return "unableToDecrypt" if item.get("isUnableToDecrypt") else None
+
+
+def file_name_of(item: dict) -> str | None:
+    if "content" in item:
+        return (item["content"].get("file") or {}).get("name")
+    return item.get("fileName")
 
 
 def shown_events(timeline: list[dict]) -> dict[str, str]:
@@ -226,7 +239,7 @@ def main() -> None:
 
         def sent_once(body: str) -> bool:
             timeline = items(client, plain, first["id"])
-            shown = [item for item in timeline if body in (item.get("body"), item.get("fileName")) and item.get("eventId")]
+            shown = [item for item in timeline if body in (item.get("body"), file_name_of(item)) and item.get("eventId")]
             return len(shown) == 1
 
         judge.eventually(client, "the queued text went out", lambda: sent_once("Queued text"))

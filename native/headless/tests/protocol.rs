@@ -1176,9 +1176,9 @@ mod integration {
 
         let event_id = send_text(&mut alice.client, &room, "hello over the protocol");
 
-        let message = bob
-            .client
-            .message(&room, &event_id, |item| item["isUnableToDecrypt"] == false);
+        let message = bob.client.message(&room, &event_id, |item| {
+            item["content"]["kind"] != "unableToDecrypt"
+        });
         assert_eq!(message["body"], "hello over the protocol");
         assert_eq!(message["senderId"], json!(alice.user_id));
         assert!(message.get("decryption").is_none());
@@ -1251,7 +1251,7 @@ mod integration {
             .ok("retry_room_decryption", json!({ "roomId": &room }));
         loop {
             let message = bob.client.message(&room, event_id, |_| true);
-            assert_eq!(message["isUnableToDecrypt"], true);
+            assert_eq!(message["content"]["kind"], "unableToDecrypt");
             if message["decryption"] == "failed" {
                 return;
             }
@@ -1270,8 +1270,9 @@ mod integration {
         let room = create_room(&mut alice.client, true);
         join(&mut alice.client, &mut bob, &room);
         let event_id = send_text(&mut alice.client, &room, "seen from the extension");
-        bob.client
-            .message(&room, &event_id, |item| item["isUnableToDecrypt"] == false);
+        bob.client.message(&room, &event_id, |item| {
+            item["content"]["kind"] != "unableToDecrypt"
+        });
 
         let working_dir = scratch_dir("push-process");
         let mut extension = Client::start_in(&working_dir);

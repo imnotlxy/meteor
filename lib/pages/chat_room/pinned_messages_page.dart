@@ -229,8 +229,8 @@ class _PinnedPicturePreview extends StatelessWidget {
             child: MessageImagePreview(
               roomId: roomId,
               imageSource: imageSource,
-              imageThumbnailSource: message.imageThumbnailSource,
-              blurhash: message.imageBlurhash,
+              imageThumbnailSource: message.image?.thumbnailSource,
+              blurhash: message.image?.blurhash,
               width: extent,
               height: extent,
               borderRadius: BorderRadius.circular(4),

@@ -34,6 +34,7 @@ from normalize import (  # noqa: E402
     normalize_timeline,
     rank_timestamps,
     rewrite_ids,
+    with_content,
 )
 from stack_diff import AGREEMENT, UNEXPLAINED, UNFINISHED, compare_results  # noqa: E402
 from surfaces import (  # noqa: E402
@@ -127,6 +128,47 @@ class Normalizing(unittest.TestCase):
         rank_timestamps(late, Labels())
         self.assertEqual(early, late)
 
+
+    def test_flat_items_of_older_builds_compare_as_tagged_content(self):
+        flat_video = {
+            "id": "a",
+            "body": "",
+            "isSystem": False,
+            "isSticker": False,
+            "isSpoiler": True,
+            "spoilerReason": None,
+            "fileSource": "src",
+            "fileName": "clip.mp4",
+            "fileMimeType": "video/mp4",
+            "fileSize": 10,
+            "video": {"loops": False},
+            "audioWaveform": [],
+            "isVoiceMessage": False,
+            "isUnableToDecrypt": False,
+        }
+        tagged_video = {
+            "id": "a",
+            "body": "",
+            "content": {
+                "kind": "video",
+                "file": {"source": "src", "name": "clip.mp4", "mimeType": "video/mp4", "size": 10},
+                "video": {"loops": False},
+                "spoiler": {"reason": None},
+            },
+        }
+        self.assertEqual(with_content(flat_video), tagged_video)
+        self.assertIs(with_content(tagged_video), tagged_video)
+
+    def test_flat_voice_notices_and_deletions_get_their_kind(self):
+        def kind(item):
+            return with_content(item)["content"]["kind"]
+
+        self.assertEqual(kind({"audioSource": "a", "isVoiceMessage": True}), "voice")
+        self.assertEqual(kind({"audioSource": "a", "isVoiceMessage": False}), "audio")
+        self.assertEqual(kind({"textKind": "notice"}), "notice")
+        self.assertEqual(kind({"isSystem": True, "redaction": {"reason": None}}), "redacted")
+        self.assertEqual(kind({"imageSource": "i", "isSticker": True}), "sticker")
+        self.assertEqual(kind({"isUnableToDecrypt": True}), "unableToDecrypt")
 
 class Repeats(unittest.TestCase):
     def test_an_event_shown_twice_is_a_difference(self):

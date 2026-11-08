@@ -1283,7 +1283,7 @@ impl RoomCore {
         let with_receipts: HashSet<&EventId> = entry
             .view
             .shown()
-            .filter(|(_, message)| message.room_event.is_none())
+            .filter(|(_, message)| message.content.room_event().is_none())
             .filter_map(|(id, _)| match id {
                 ItemId::Event(event_id) => Some(&**event_id),
                 ItemId::Local(_) => None,

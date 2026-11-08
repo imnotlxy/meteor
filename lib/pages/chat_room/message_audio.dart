@@ -7,6 +7,7 @@ Widget audioMessageContentForTesting({
 }) => _AudioMessageContent(
   roomId: roomId,
   message: message,
+  audio: message.audio!,
   bodyStyle: const TextStyle(),
 );
 
@@ -73,6 +74,7 @@ Future<void> resetVoicePlaybackForTesting({
 class _AudioMessageContent extends StatelessWidget {
   final String roomId;
   final ChatMessage message;
+  final ChatAudio audio;
   final TextStyle bodyStyle;
   final ValueChanged<String>? onMentionTap;
   final MentionColors? mentionColors;
@@ -82,6 +84,7 @@ class _AudioMessageContent extends StatelessWidget {
   const _AudioMessageContent({
     required this.roomId,
     required this.message,
+    required this.audio,
     required this.bodyStyle,
     this.onMentionTap,
     this.mentionColors,
@@ -100,10 +103,10 @@ class _AudioMessageContent extends StatelessWidget {
           message: message,
           trailing: _MediaDownloadButton(
             roomId: roomId,
-            source: message.audioSource!,
-            fileName: message.audioFileName,
-            mimeType: message.audioMimeType,
-            size: message.audioSize,
+            source: audio.source,
+            fileName: audio.fileName,
+            mimeType: audio.mimeType,
+            size: audio.size,
             color: message.isMe
                 ? Theme.of(context).colorScheme.onPrimary
                 : Theme.of(context).colorScheme.primary,
@@ -164,7 +167,7 @@ class _AudioTranscriptionContentState
   void didUpdateWidget(covariant _AudioTranscriptionContent oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.roomId != widget.roomId ||
-        oldWidget.message.audioSource != widget.message.audioSource) {
+        oldWidget.message.audio?.source != widget.message.audio?.source) {
       _syncSubscription();
     }
   }
@@ -176,7 +179,7 @@ class _AudioTranscriptionContentState
   }
 
   void _syncSubscription() {
-    final audioSource = widget.message.audioSource;
+    final audioSource = widget.message.audio?.source;
     if (audioSource == null) {
       return;
     }
@@ -348,7 +351,7 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
   void didUpdateWidget(covariant _MessageAudioPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.roomId != widget.roomId ||
-        oldWidget.message.audioSource != widget.message.audioSource) {
+        oldWidget.message.audio?.source != widget.message.audio?.source) {
       _syncAudioRequest();
     }
   }
@@ -373,7 +376,7 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
   }
 
   void _syncAudioRequest() {
-    final audioSource = widget.message.audioSource;
+    final audioSource = widget.message.audio?.source;
     if (audioSource == null) {
       return;
     }
@@ -402,7 +405,7 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
   }
 
   Future<void> _togglePlayback() async {
-    final audioSource = widget.message.audioSource;
+    final audioSource = widget.message.audio?.source;
     if (audioSource == null) {
       return;
     }
@@ -434,8 +437,8 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
     final isActive = key != null && snapshot.activeKey == key;
     final position = isActive ? snapshot.position : Duration.zero;
     final duration = isActive
-        ? snapshot.duration ?? widget.message.audioDuration
-        : widget.message.audioDuration;
+        ? snapshot.duration ?? widget.message.audio?.duration
+        : widget.message.audio?.duration;
     final bufferedPosition = isActive
         ? snapshot.bufferedPosition
         : (_path == null ? Duration.zero : duration ?? Duration.zero);
@@ -570,7 +573,7 @@ class _AudioPlayerSurface extends StatelessWidget {
                   position: position,
                   bufferedPosition: bufferedPosition,
                   duration: duration,
-                  waveformSamples: message.audioWaveform,
+                  waveformSamples: message.audio?.waveform ?? const [],
                   activeColor: foreground,
                   bufferedColor: bufferedColor,
                   inactiveColor: trackColor,

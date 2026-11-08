@@ -222,7 +222,9 @@ void main() {
       timestamp: DateTime(2026),
       isEdited: true,
       latestEditEventId: r'$pollEdit',
-      poll: const ChatPoll(question: 'Lunch?', answers: [], totalVotes: 0),
+      content: const PollContent(
+        ChatPoll(question: 'Lunch?', answers: [], totalVotes: 0),
+      ),
     );
     final actions = MessageMenuActions.forMessage(
       poll,

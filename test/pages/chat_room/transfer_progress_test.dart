@@ -24,10 +24,14 @@ final _fileMessage = ChatMessage(
   senderId: '@me:localhost',
   senderName: 'Me',
   body: '',
-  fileSource: _source,
-  fileName: 'report.pdf',
-  fileMimeType: 'application/pdf',
-  fileSize: 4 * 1024 * 1024,
+  content: const FileContent(
+    ChatMediaFile(
+      source: _source,
+      name: 'report.pdf',
+      mimeType: 'application/pdf',
+      size: 4 * 1024 * 1024,
+    ),
+  ),
   timestamp: DateTime(2026),
 );
 

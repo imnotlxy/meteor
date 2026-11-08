@@ -57,8 +57,9 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
   }
 
   Future<void> _addStickerToUserPack(ChatMessage message) async {
-    final url = message.plainImageUrl;
-    if (url == null) {
+    final image = message.image;
+    final url = image?.plainUrl;
+    if (image == null || url == null) {
       return;
     }
     final messenger = ScaffoldMessenger.of(context);
@@ -71,10 +72,10 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
           shortcode: _shortcodeSuggestion(message.body),
           url: url,
           body: message.body.trim().isEmpty ? null : message.body.trim(),
-          width: message.imageWidth,
-          height: message.imageHeight,
-          mimeType: message.imageMimeType,
-          size: message.imageSize,
+          width: image.width,
+          height: image.height,
+          mimeType: image.mimeType,
+          size: image.size,
           isEmoticon: false,
         ),
         roomId: roomId,
@@ -130,18 +131,18 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
   /// on desktop, through the system's save sheet on mobile. The transfers
   /// button follows the download from there.
   Future<void> _saveMessageImage(ChatMessage message) async {
-    final source = message.imageSource;
-    if (source == null) {
+    final image = message.image;
+    if (image == null) {
       return;
     }
     final messenger = ScaffoldMessenger.of(context);
     final l10n = context.l10n;
     final download = FileDownloads.instance.of(
       roomId: widget.roomId,
-      source: source,
-      fileName: _imageFileName(message),
-      mimeType: message.imageMimeType,
-      declaredSize: message.imageSize,
+      source: image.source,
+      fileName: _imageFileName(message, image),
+      mimeType: image.mimeType,
+      declaredSize: image.size,
     );
     await download.start(confirmButtonText: l10n.save);
     if (download.stage
@@ -158,10 +159,11 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
   /// Copies the original picture, which the bubble may already have loaded
   /// for showing it full size.
   Future<void> _copyMessageImage(ChatMessage message) async {
-    final source = message.imageSource;
-    if (source == null) {
+    final image = message.image;
+    if (image == null) {
       return;
     }
+    final source = image.source;
     final messenger = ScaffoldMessenger.of(context);
     final l10n = context.l10n;
     final images = MessageImageRepository.instance;
@@ -170,8 +172,8 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
       roomId: widget.roomId,
       imageSource: source,
       imageThumbnailSource: null,
-      width: message.imageWidth ?? 0,
-      height: message.imageHeight ?? 0,
+      width: image.width ?? 0,
+      height: image.height ?? 0,
       original: true,
       retryIfFailed: true,
     );
@@ -179,10 +181,7 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
     var copied = false;
     if (bytes != null) {
       try {
-        await ImageClipboard.instance.write(
-          bytes,
-          mimeType: message.imageMimeType,
-        );
+        await ImageClipboard.instance.write(bytes, mimeType: image.mimeType);
         copied = true;
       } on ImageClipboardException {
         copied = false;
@@ -440,8 +439,8 @@ FormattedText _quotableContentOf(ChatMessage message, AppLocalizations l10n) {
 
 /// What saving an image names the file; stickers have only a description,
 /// and some clients send a caption where the file name belongs.
-String _imageFileName(ChatMessage message) {
-  final extension = switch (message.imageMimeType) {
+String _imageFileName(ChatMessage message, ChatImage image) {
+  final extension = switch (image.mimeType) {
     'image/png' => 'png',
     'image/jpeg' => 'jpg',
     'image/gif' => 'gif',
@@ -452,7 +451,7 @@ String _imageFileName(ChatMessage message) {
   };
   final name = message.isSticker
       ? null
-      : message.imageFileName?.trim().replaceAll(RegExp(r'\s+'), ' ');
+      : image.fileName?.trim().replaceAll(RegExp(r'\s+'), ' ');
   final base = name == null || name.isEmpty
       ? (message.isSticker ? 'sticker' : 'image')
       : name;
@@ -579,7 +578,7 @@ class _PageMessageRowActions implements _MessageRowActions {
           _page._openThread(eventId, focusComposer: true);
         }
       case MessageMenuAction.edit:
-        if (message.hasPoll) {
+        if (message.content is PollContent) {
           await _page._editPoll(message);
         } else {
           _page._editMessage(message);

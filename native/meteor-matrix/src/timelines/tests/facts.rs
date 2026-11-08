@@ -72,7 +72,7 @@ async fn an_end_of_a_poll_is_judged_once_the_power_levels_arrive() {
     let target = must(TimelineTarget::parse(LATER_ROOM, None, Some("$poll")));
     must(chat.session.timelines.open_focused(&target).await);
     chat.until_shown(&target, |shown| shown.len() == 1).await;
-    assert_eq!(chat.shown(&target)[0]["poll"]["isClosed"], false);
+    assert_eq!(chat.shown(&target)[0]["content"]["poll"]["isClosed"], false);
 
     let arrived = json!({ "users": { ALICE: 100, MALLORY: 50 }, "redact": 50 });
     let mut room = new_room(vec![member(ALICE, "join", None)], false);
@@ -81,8 +81,10 @@ async fn an_end_of_a_poll_is_judged_once_the_power_levels_arrive() {
     }
     chat.app.sync_rooms(json!({ LATER_ROOM: room })).await;
 
-    chat.until_shown(&target, |shown| shown[0]["poll"]["isClosed"] == true)
-        .await;
+    chat.until_shown(&target, |shown| {
+        shown[0]["content"]["poll"]["isClosed"] == true
+    })
+    .await;
 }
 
 /// CVE-2025-59047 took clients down from a timeline's power level lookups.

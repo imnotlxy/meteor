@@ -82,7 +82,7 @@ class _FakeNative extends FakeNative {
 
 Map<String, Object?> _messageJson(String id) => {
   'id': id,
-  'isSystem': false,
+  'content': {'kind': 'text'},
   'senderId': '@tpl1:localhost',
   'senderName': 'tpl1',
   'body': 'decrypted secret',
@@ -95,13 +95,8 @@ Map<String, Object?> _messageJson(String id) => {
   'isPinned': false,
   'canPin': false,
   'isEdited': false,
-  'isVoiceMessage': false,
-  'isUnableToDecrypt': false,
-  'isSticker': false,
-  'isSpoiler': false,
   'reactions': <Object>[],
   'readReceipts': <Object>[],
-  'audioWaveform': <Object>[],
 };
 
 void main() {

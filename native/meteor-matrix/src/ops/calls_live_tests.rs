@@ -1127,7 +1127,7 @@ impl Meteor {
             .iter()
             .filter_map(|item| {
                 let message: Value = serde_json::from_slice(&item.encoded).ok()?;
-                message.get("call").filter(|call| !call.is_null()).cloned()
+                (message["content"]["kind"] == "call").then(|| message["content"]["call"].clone())
             })
             .collect()
     }

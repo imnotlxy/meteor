@@ -49,7 +49,7 @@ ChatMessage _message(ChatPoll poll) => ChatMessage(
   senderName: 'Carol',
   body: poll.question,
   timestamp: DateTime(2026, 11, 3),
-  poll: poll,
+  content: PollContent(poll),
 );
 
 void main() {

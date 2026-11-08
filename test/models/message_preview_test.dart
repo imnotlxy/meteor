@@ -266,11 +266,10 @@ void main() {
   test('timeline messages word room events and decryption failures', () {
     final system = ChatMessage(
       id: 'system',
-      isSystem: true,
       senderId: '@alice:localhost',
       senderName: 'Alice',
       body: '',
-      roomEvent: _event('memberJoined', targetName: 'Alice'),
+      content: RoomEventContent(_event('memberJoined', targetName: 'Alice')),
       timestamp: DateTime(2026),
     );
     expect(system.displayBody(zh), 'Alice 加入了房间');
@@ -281,7 +280,7 @@ void main() {
       senderId: '@alice:localhost',
       senderName: 'Alice',
       body: '',
-      isUnableToDecrypt: true,
+      content: const UndecryptableContent(),
       timestamp: DateTime(2026),
     );
     expect(undecryptable.displayBody(zh), '无法解密消息');
@@ -349,7 +348,7 @@ void main() {
       senderId: '@alice:localhost',
       senderName: 'Alice',
       body: '  waves\n hello ',
-      textKind: ChatTextKind.emote,
+      content: TextContent.emote,
       timestamp: DateTime(2026),
     );
     expect(message.previewText(en), '* Alice waves hello');
@@ -363,7 +362,7 @@ void main() {
       senderName: 'A<b>',
       body: 'waves',
       formattedBody: html,
-      textKind: ChatTextKind.emote,
+      content: TextContent.emote,
       timestamp: DateTime(2026),
     );
     expect(

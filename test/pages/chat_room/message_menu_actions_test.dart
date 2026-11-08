@@ -1,20 +1,18 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/pages/chat_room/message_menu_actions.dart';
 
 ChatMessage _message({
   String body = 'hello',
   String? eventId = r'$event',
   bool isMe = false,
-  bool isSystem = false,
   bool canEdit = false,
   bool canDelete = false,
   bool canForward = true,
   bool canPin = false,
   bool isPinned = false,
-  bool isSticker = false,
-  String? imageSource,
-  String? audioSource,
+  MessageContent content = TextContent.text,
   ChatMessageSendState? sendState,
 }) => ChatMessage(
   id: 'id',
@@ -24,15 +22,12 @@ ChatMessage _message({
   body: body,
   timestamp: DateTime(2026),
   isMe: isMe,
-  isSystem: isSystem,
   canEdit: canEdit,
   canDelete: canDelete,
   canForward: canForward,
   canPin: canPin,
   isPinned: isPinned,
-  isSticker: isSticker,
-  imageSource: imageSource,
-  audioSource: audioSource,
+  content: content,
   sendState: sendState,
 );
 
@@ -55,7 +50,11 @@ List<MessageMenuAction> _all(MessageMenuActions actions) => [
   ...actions.more,
 ];
 
-const _imageSource = '{"url":"mxc://localhost/photo"}';
+const _image = ChatImage(source: '{"url":"mxc://localhost/photo"}');
+
+const _joined = RoomEventContent(
+  RoomEvent(kind: RoomEventKind.memberJoined, senderName: 'l62_b'),
+);
 
 void main() {
   test('own text message keeps frequent actions at the top level', () {
@@ -103,8 +102,9 @@ void main() {
     final sticker = _actionsFor(
       _message(
         body: 'cat',
-        isSticker: true,
-        imageSource: '{"url":"mxc://localhost/cat"}',
+        content: const StickerContent(
+          ChatImage(source: '{"url":"mxc://localhost/cat"}'),
+        ),
       ),
     );
     expect(sticker.primary, contains(MessageMenuAction.addToMyStickers));
@@ -112,7 +112,12 @@ void main() {
     expect(sticker.more, isNot(contains(MessageMenuAction.selectText)));
 
     final voice = _actionsFor(
-      _message(body: '', audioSource: '{"url":"mxc://localhost/a"}'),
+      _message(
+        body: '',
+        content: const AudioContent(
+          ChatAudio(source: '{"url":"mxc://localhost/a"}', fileName: 'a.ogg'),
+        ),
+      ),
       canTranscribe: true,
     );
     expect(voice.primary, contains(MessageMenuAction.transcribeAudio));
@@ -135,7 +140,7 @@ void main() {
 
   test('images can be saved and copied right from the menu', () {
     final actions = _actionsFor(
-      _message(body: '', imageSource: _imageSource),
+      _message(body: '', content: const ImageContent(_image)),
       canCopyImages: true,
     );
 
@@ -149,7 +154,9 @@ void main() {
   });
 
   test('copying an image is left out where the clipboard takes no images', () {
-    final actions = _actionsFor(_message(body: '', imageSource: _imageSource));
+    final actions = _actionsFor(
+      _message(body: '', content: const ImageContent(_image)),
+    );
 
     expect(actions.primary, contains(MessageMenuAction.saveImage));
     expect(_all(actions), isNot(contains(MessageMenuAction.copyImage)));
@@ -157,7 +164,7 @@ void main() {
 
   test('stickers keep saving and copying behind "more"', () {
     final actions = _actionsFor(
-      _message(body: 'cat', isSticker: true, imageSource: _imageSource),
+      _message(body: 'cat', content: const StickerContent(_image)),
       canCopyImages: true,
     );
 
@@ -175,7 +182,7 @@ void main() {
     final actions = _actionsFor(
       _message(
         body: '',
-        imageSource: _imageSource,
+        content: const ImageContent(_image),
         eventId: null,
         isMe: true,
         canForward: false,
@@ -205,7 +212,7 @@ void main() {
       isNot(contains(MessageMenuAction.replyPrivately)),
     );
     expect(
-      _all(_actionsFor(_message(isSystem: true), canReplyPrivately: true)),
+      _all(_actionsFor(_message(content: _joined), canReplyPrivately: true)),
       isNot(contains(MessageMenuAction.replyPrivately)),
     );
   });

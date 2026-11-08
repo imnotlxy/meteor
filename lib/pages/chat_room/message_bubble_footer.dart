@@ -31,7 +31,9 @@ class _MessageBubbleFooter extends StatelessWidget {
   /// line with. Block layouts (tables, `<details>`, nested quotes) and polls
   /// have no free trailing space to borrow.
   static bool canInlineWithBody(ChatMessage message) {
-    if (message.hasPoll || message.isSticker || message.body.isEmpty) {
+    if (message.content is PollContent ||
+        message.isSticker ||
+        message.body.isEmpty) {
       return false;
     }
     final formattedBody = message.formattedBody;

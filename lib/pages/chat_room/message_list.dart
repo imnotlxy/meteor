@@ -578,7 +578,7 @@ class _MessageListState extends State<_MessageList> {
     }
 
     for (final message in widget.messages) {
-      final audioSource = message.audioSource;
+      final audioSource = message.audio?.source;
       if (audioSource == null) {
         continue;
       }
@@ -1588,8 +1588,7 @@ class _MessageListState extends State<_MessageList> {
     double maxBubbleWidth,
     _MessageTextStyles messageTextStyles,
   ) {
-    final call = message.call;
-    if (call != null) {
+    if (message.content case CallContent(:final call)) {
       return MessageCallTile(
         key: ValueKey('call-${message.id}'),
         roomId: _rowInputs.roomId,
@@ -1749,7 +1748,7 @@ class _MessageListState extends State<_MessageList> {
     );
     for (var index = firstIndex; index <= lastIndex; index++) {
       final message = _messageMetricsForViewportIndex(index)?.message;
-      if (message == null || !message.hasAudio) {
+      if (message == null || message.content is! AudioContent) {
         continue;
       }
       repository.preload(roomId: _rowInputs.roomId, message: message);

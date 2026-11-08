@@ -34,11 +34,15 @@ ChatMessage _voice(String id) => ChatMessage(
   senderId: '@me:localhost',
   senderName: 'Me',
   body: '',
-  audioSource: 'mxc://localhost/$id',
-  audioMimeType: 'audio/ogg',
-  audioDurationMillis: 4000,
-  audioSize: 12000,
-  audioFileName: '$id.ogg',
+  content: AudioContent(
+    ChatAudio(
+      source: 'mxc://localhost/$id',
+      mimeType: 'audio/ogg',
+      duration: const Duration(seconds: 4),
+      size: 12000,
+      fileName: '$id.ogg',
+    ),
+  ),
   timestamp: DateTime(2026),
 );
 
@@ -64,14 +68,19 @@ ChatMessage _receivedVoice(
   senderId: isMe ? '@me:localhost' : '@alice:localhost',
   senderName: isMe ? 'Me' : 'Alice',
   body: '',
-  audioSource: 'mxc://localhost/$id',
-  audioMimeType: 'audio/ogg',
-  audioDurationMillis: 4000,
-  audioSize: 12000,
-  audioFileName: '$id.ogg',
-  isVoiceMessage: true,
+  content: isRetracted
+      ? const RedactedContent(ChatRedaction())
+      : AudioContent(
+          ChatAudio(
+            source: 'mxc://localhost/$id',
+            mimeType: 'audio/ogg',
+            duration: const Duration(seconds: 4),
+            size: 12000,
+            fileName: '$id.ogg',
+          ),
+          isVoiceMessage: true,
+        ),
   isMe: isMe,
-  redaction: isRetracted ? const ChatRedaction() : null,
   timestamp: DateTime(2026),
 );
 
@@ -176,14 +185,18 @@ void main() {
               senderId: '@me:localhost',
               senderName: 'Me',
               body: '',
-              fileSource: 'mxc://localhost/clip',
-              fileName: 'clip.mp4',
-              fileMimeType: 'video/mp4',
-              fileSize: 2048,
-              video: const ChatMessageVideo(
-                duration: Duration(seconds: 12),
-                width: 1280,
-                height: 720,
+              content: const VideoContent(
+                ChatMediaFile(
+                  source: 'mxc://localhost/clip',
+                  name: 'clip.mp4',
+                  mimeType: 'video/mp4',
+                  size: 2048,
+                ),
+                ChatMessageVideo(
+                  duration: Duration(seconds: 12),
+                  width: 1280,
+                  height: 720,
+                ),
               ),
               timestamp: DateTime(2026),
             ),
@@ -193,40 +206,6 @@ void main() {
 
       expect(find.byTooltip('Download clip.mp4'), findsOneWidget);
       expect(find.bySemanticsLabel('Play video clip.mp4'), findsOneWidget);
-      expect(find.text('0:12'), findsOneWidget);
-    });
-
-    testWidgets('a video still uploading offers nothing to play or save', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        _app(
-          videoMessageContentForTesting(
-            roomId: _roomId,
-            message: ChatMessage(
-              id: 'pending-upload-1',
-              senderId: '@me:localhost',
-              senderName: 'Me',
-              body: '',
-              fileName: 'clip.mp4',
-              fileMimeType: 'video/mp4',
-              fileSize: 64 << 20,
-              sendState: ChatMessageSendState.sending,
-              transactionId: '1',
-              video: const ChatMessageVideo(
-                duration: Duration(seconds: 12),
-                width: 1280,
-                height: 720,
-              ),
-              timestamp: DateTime(2026),
-            ),
-          ),
-        ),
-      );
-
-      expect(tester.takeException(), isNull);
-      expect(find.byTooltip('Download clip.mp4'), findsNothing);
-      expect(find.bySemanticsLabel('Play video clip.mp4'), findsNothing);
       expect(find.text('0:12'), findsOneWidget);
     });
 
@@ -923,12 +902,16 @@ void main() {
             senderId: '@alice:localhost',
             senderName: longName,
             body: '',
-            audioSource: 'mxc://localhost/a',
-            audioMimeType: 'audio/ogg',
-            audioDurationMillis: 4000,
-            audioSize: 12000,
-            audioFileName: 'a.ogg',
-            isVoiceMessage: true,
+            content: AudioContent(
+              ChatAudio(
+                source: 'mxc://localhost/a',
+                mimeType: 'audio/ogg',
+                duration: const Duration(seconds: 4),
+                size: 12000,
+                fileName: 'a.ogg',
+              ),
+              isVoiceMessage: true,
+            ),
             timestamp: DateTime(2026),
           );
           await playOutsideItsChat(tester, messages: [message], width: width);

@@ -76,12 +76,11 @@ Map<String, Object?> _summary({required int unreadMentionsCount}) => {
 Map<String, Object?> _searchHit(int index, {bool withEventId = true}) => {
   'id': 'id$index',
   if (withEventId) 'eventId': '\$event$index',
-  'isSystem': false,
+  'content': {'kind': 'text'},
   'senderId': '@bob:localhost',
   'senderName': 'bob',
   'body': 'needle $index',
   'timestampMillis': 0,
-  'isSticker': false,
   'isMe': false,
   'isHighlighted': false,
   'canDelete': false,
@@ -90,12 +89,8 @@ Map<String, Object?> _searchHit(int index, {bool withEventId = true}) => {
   'isPinned': false,
   'canPin': false,
   'isEdited': false,
-  'isVoiceMessage': false,
-  'isUnableToDecrypt': false,
-  'isSpoiler': false,
   'reactions': <Object>[],
   'readReceipts': <Object>[],
-  'audioWaveform': <Object>[],
 };
 
 /// One message a minute on 29 October 2026 from noon on.

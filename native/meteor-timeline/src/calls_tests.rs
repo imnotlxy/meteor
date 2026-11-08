@@ -7,7 +7,7 @@ use crate::{
         redaction, stored_as, text,
     },
 };
-use meteor_dto::{CallIntentData, ChatCallOutcomeData, MessagePreviewData};
+use meteor_dto::{CallIntentData, ChatCallOutcomeData, MessageContent, MessagePreviewData};
 use serde_json::{Value, json};
 
 const MEMBER: &str = "org.matrix.msc4143.rtc.member";
@@ -166,9 +166,9 @@ fn a_call_shows_once_at_its_first_event() {
 
     assert_eq!(shown(&room), ["$alice_in"]);
     let message = room.message("$alice_in");
-    assert!(message.is_system);
+    assert!(message.content.is_system());
     assert_eq!(message.preview, MessagePreviewData::Call { is_video: true });
-    let Some(call) = message.call else {
+    let MessageContent::Call { call } = message.content else {
         panic!("no call");
     };
     assert_eq!(call.outcome, ChatCallOutcomeData::Ended);
@@ -220,7 +220,7 @@ fn a_call_others_declined_tells_who() {
     ]);
 
     assert_eq!(outcome(&room, "$me_in"), CallOutcome::DeclinedByOthers);
-    let Some(call) = room.message("$me_in").call else {
+    let MessageContent::Call { call } = room.message("$me_in").content else {
         panic!("no call");
     };
     assert!(call.is_outgoing);
@@ -293,7 +293,7 @@ fn calls_one_after_another_are_items_of_their_own() {
     ]);
 
     assert_eq!(shown(&room), ["$a_in", "$b_again", "$chat"]);
-    let Some(first) = room.message("$a_in").call else {
+    let MessageContent::Call { call: first } = room.message("$a_in").content else {
         panic!("no call");
     };
     assert_eq!(first.ended_at_millis, Some(6_000));
@@ -313,7 +313,7 @@ fn state_memberships_make_calls_like_sticky_ones() {
     ]);
 
     assert_eq!(shown(&room), ["$a_in"]);
-    let Some(call) = room.message("$a_in").call else {
+    let MessageContent::Call { call } = room.message("$a_in").content else {
         panic!("no call");
     };
     assert_eq!(call.intent, Some(CallIntentData::Audio));
@@ -329,7 +329,8 @@ fn a_membership_that_ran_out_ends_its_call_without_an_end_time() {
     ]);
 
     assert_eq!(shown(&room), ["$a_in", "$b_in"]);
-    let (Some(first), Some(second)) = (room.message("$a_in").call, room.message("$b_in").call)
+    let (MessageContent::Call { call: first }, MessageContent::Call { call: second }) =
+        (room.message("$a_in").content, room.message("$b_in").content)
     else {
         panic!("no calls");
     };
@@ -352,7 +353,12 @@ fn a_renewed_membership_keeps_its_member_in_the_call() {
 #[test]
 fn an_open_call_stays_open_until_its_last_member_leaves() {
     let mut room = Room::with(&[join("$a_in", ALICE, 1_000, "ALICE")]);
-    let open = |room: &Room| room.message("$a_in").call.is_some_and(|call| call.is_open);
+    let open = |room: &Room| {
+        room.message("$a_in")
+            .content
+            .call()
+            .is_some_and(|call| call.is_open)
+    };
     assert!(open(&room));
 
     room.apply(&text("$chat", BOB, 2_000, "hi"));
@@ -398,7 +404,7 @@ fn history_that_brings_the_start_of_a_call_moves_it_there() {
     assert!(dirty.contains(&item_id("$ring")));
     assert!(dirty.contains(&item_id("$a_in")));
     assert_eq!(shown(&room), ["$a_in"]);
-    let Some(call) = room.message("$a_in").call else {
+    let MessageContent::Call { call } = room.message("$a_in").content else {
         panic!("no call");
     };
     assert_eq!(call.started_at_millis, 1_000);
@@ -426,7 +432,8 @@ fn a_membership_joins_its_call_once_it_is_decrypted() {
     assert_eq!(shown(&room), ["$a_in", "$me_in"]);
     let ended_at = |room: &Room| {
         room.message("$a_in")
-            .call
+            .content
+            .call()
             .and_then(|call| call.ended_at_millis)
     };
     assert_eq!(ended_at(&room), Some(60_000));
@@ -438,7 +445,7 @@ fn a_membership_joins_its_call_once_it_is_decrypted() {
 
     assert_eq!(shown(&room), ["$a_in"]);
     assert_eq!(ended_at(&room), None);
-    let Some(call) = room.message("$a_in").call else {
+    let MessageContent::Call { call } = room.message("$a_in").content else {
         panic!("no call");
     };
     assert_eq!(call.participants.len(), 2);
@@ -465,7 +472,7 @@ fn a_notification_before_any_membership_starts_the_call() {
     ]);
 
     assert_eq!(shown(&room), ["$ring"]);
-    let Some(call) = room.message("$ring").call else {
+    let MessageContent::Call { call } = room.message("$ring").content else {
         panic!("no call");
     };
     assert_eq!(call.started_at_millis, 1_000);
@@ -538,7 +545,7 @@ fn a_membership_someone_else_cleared_ends_it() {
     ]);
 
     assert_eq!(shown(&room), ["$a_in", "$b_in"]);
-    let Some(call) = room.message("$a_in").call else {
+    let MessageContent::Call { call } = room.message("$a_in").content else {
         panic!("no call");
     };
     assert_eq!(call.ended_at_millis, Some(3_000));
@@ -553,7 +560,7 @@ fn a_membership_renewed_after_it_ran_out_is_still_in_its_call() {
     ]);
 
     assert_eq!(shown(&room), ["$a_in"]);
-    let Some(call) = room.message("$a_in").call else {
+    let MessageContent::Call { call } = room.message("$a_in").content else {
         panic!("no call");
     };
     assert_eq!(call.ended_at_millis, Some(20_000));
@@ -667,7 +674,7 @@ fn keeping_calls_up_takes_only_the_events_of_the_calls_that_change() {
         room.apply(&event);
         assert!(taken(&room) - before <= 5, "took {}", taken(&room) - before);
     }
-    let Some(call) = room.message("$in_120").call else {
+    let MessageContent::Call { call } = room.message("$in_120").content else {
         panic!("no call");
     };
     assert_eq!(call.participants.len(), 2);

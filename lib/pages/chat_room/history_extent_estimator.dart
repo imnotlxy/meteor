@@ -216,12 +216,18 @@ class _HistoryExtentEstimator {
     required ChatMessage message,
     required double bodyMaxWidth,
   }) {
-    final audioSource = message.audioSource;
-    if (!message.hasAudio || audioSource == null) {
-      return 0;
+    if (message.content case AudioContent(:final audio)) {
+      return _audioTranscriptionExtent(roomId, audio, bodyMaxWidth);
     }
+    return 0;
+  }
 
-    final key = _MessageAudioRepository.instance.buildKey(roomId, audioSource);
+  double _audioTranscriptionExtent(
+    String roomId,
+    ChatAudio audio,
+    double bodyMaxWidth,
+  ) {
+    final key = _MessageAudioRepository.instance.buildKey(roomId, audio.source);
     final snapshot = _MessageAudioTranscriptionRepository.instance.snapshotFor(
       key,
     );
@@ -259,8 +265,9 @@ class _HistoryExtentEstimator {
   }
 
   double systemMessageExtent(ChatMessage message) {
-    final call = message.call;
-    if (call != null) return callExtent(message, call);
+    if (message.content case CallContent(:final call)) {
+      return callExtent(message, call);
+    }
     final textHeight = _estimateTextHeight(
       _messageTextForEstimate(message),
       _systemStyle,
@@ -311,12 +318,12 @@ class _HistoryExtentEstimator {
     final imageMaxWidth = isImageOnly ? maxBubbleWidth : bodyMaxWidth;
     final imageSize = imagePreviewSize(message, imageMaxWidth);
     final imageHeight = imageSize.height;
-    final audioHeight = message.hasAudio ? _audioContentExtent : 0.0;
-    final fileHeight = message.video != null
-        ? videoPreviewSize(message, bodyMaxWidth).height
-        : message.hasFile
-        ? _fileContentExtent
-        : 0.0;
+    final (audioHeight, fileHeight) = switch (message.content) {
+      AudioContent() => (_audioContentExtent, 0.0),
+      VideoContent() => (0.0, videoPreviewSize(message, bodyMaxWidth).height),
+      FileContent() => (0.0, _fileContentExtent),
+      _ => (0.0, 0.0),
+    };
     final transcriptionHeight = audioTranscriptionExtent(
       roomId: roomId,
       message: message,
@@ -334,9 +341,7 @@ class _HistoryExtentEstimator {
       message,
     );
     final textHeight =
-        message.isSticker ||
-            message.body.isEmpty &&
-                (message.hasImage || message.hasAudio || message.hasFile)
+        message.isSticker || message.body.isEmpty && message.hasAttachment
         ? 0.0
         : _estimateMessageTextHeight(
                 message,
@@ -422,9 +427,11 @@ class _HistoryExtentEstimator {
   /// Whether the bubble is just the image, with the footer overlaid on it.
   /// A sticker's body is alt text rather than a caption, so it never counts.
   static bool isImageOnly(ChatMessage message) {
-    return message.hasImage &&
-        (message.body.isEmpty || message.isSticker) &&
-        message.replyToEventId == null;
+    return switch (message.content) {
+      StickerContent() => message.replyToEventId == null,
+      ImageContent() => message.body.isEmpty && message.replyToEventId == null,
+      _ => false,
+    };
   }
 
   static const double _videoMaxWidth = 320;
@@ -433,10 +440,11 @@ class _HistoryExtentEstimator {
   /// The still frame's size in the bubble, from the size the sender gave
   /// and widescreen without one.
   static Size videoPreviewSize(ChatMessage message, double maxWidth) {
-    final video = message.video;
-    if (video == null || maxWidth <= 0) {
+    final content = message.content;
+    if (content is! VideoContent || maxWidth <= 0) {
       return Size.zero;
     }
+    final video = content.video;
     final aspectRatio = video.aspectRatio ?? 16 / 9;
     var width = math.min(maxWidth, _videoMaxWidth);
     var height = width / aspectRatio;
@@ -448,15 +456,16 @@ class _HistoryExtentEstimator {
   }
 
   static Size imagePreviewSize(ChatMessage message, double maxWidth) {
-    if (!message.hasImage || maxWidth <= 0) {
+    final image = message.image;
+    if (image == null || maxWidth <= 0) {
       return Size.zero;
     }
 
     final boundedWidth = message.isSticker
         ? math.min(maxWidth, _stickerMaxExtent)
         : maxWidth;
-    final width = message.imageWidth;
-    final height = message.imageHeight;
+    final width = image.width;
+    final height = image.height;
     final maxHeight = message.isSticker ? boundedWidth : boundedWidth * 1.25;
     final upperBound = maxHeight < 260.0 ? maxHeight : 260.0;
 

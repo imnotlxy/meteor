@@ -7,6 +7,7 @@ Widget videoMessageContentForTesting({
 }) => _VideoMessageContent(
   roomId: roomId,
   message: message,
+  content: message.content as VideoContent,
   size: _HistoryExtentEstimator.videoPreviewSize(message, 320),
   bodyStyle: const TextStyle(),
 );
@@ -20,6 +21,7 @@ Widget imageMessageContentForTesting({
 }) => _ImageMessageContent(
   roomId: roomId,
   message: message,
+  image: message.image!,
   imageSize: size,
   imageBorderRadius: BorderRadius.zero,
   bodyStyle: const TextStyle(),
@@ -29,6 +31,9 @@ Widget imageMessageContentForTesting({
 class _ImageMessageContent extends StatelessWidget {
   final String roomId;
   final ChatMessage message;
+
+  /// The image or sticker of [message].
+  final ChatImage image;
   final Size imageSize;
   final BorderRadius imageBorderRadius;
   final TextStyle bodyStyle;
@@ -41,6 +46,7 @@ class _ImageMessageContent extends StatelessWidget {
   const _ImageMessageContent({
     required this.roomId,
     required this.message,
+    required this.image,
     required this.imageSize,
     required this.imageBorderRadius,
     required this.bodyStyle,
@@ -58,19 +64,19 @@ class _ImageMessageContent extends StatelessWidget {
     final copy = message.isSticker
         ? TimelineImageCopy.thumbnail
         : MediaAutoplay.imageCopyFor(
-            mimeType: message.imageMimeType,
-            isAnimated: message.imageIsAnimated,
-            size: message.imageSize,
-            isEncrypted: message.plainImageUrl == null,
-            hasAttachedThumbnail: message.imageThumbnailSource != null,
+            mimeType: image.mimeType,
+            isAnimated: image.isAnimated,
+            size: image.size,
+            isEncrypted: image.plainUrl == null,
+            hasAttachedThumbnail: image.thumbnailSource != null,
           );
     final openImage = message.isSticker ? null : () => onOpenImage(message);
     Widget preview({required bool playsAnimation, VoidCallback? onTap}) =>
         MessageImagePreview(
           roomId: roomId,
-          imageSource: message.imageSource!,
-          imageThumbnailSource: message.imageThumbnailSource,
-          blurhash: message.imageBlurhash,
+          imageSource: image.source,
+          imageThumbnailSource: image.thumbnailSource,
+          blurhash: image.blurhash,
           width: imageSize.width,
           height: imageSize.height,
           borderRadius: imageBorderRadius,
@@ -90,8 +96,8 @@ class _ImageMessageContent extends StatelessWidget {
           borderRadius: imageBorderRadius,
           child: _MediaSpoilerCover(
             messageId: message.id,
-            isSpoiler: message.isSpoiler,
-            reason: message.spoilerReason,
+            isSpoiler: message.spoiler != null,
+            reason: message.spoiler?.reason,
             child: switch (copy) {
               TimelineImageCopy.thumbnail || TimelineImageCopy.none => preview(
                 playsAnimation: message.isSticker,
@@ -133,6 +139,9 @@ class _ImageMessageContent extends StatelessWidget {
 class _VideoMessageContent extends StatelessWidget {
   final String roomId;
   final ChatMessage message;
+
+  /// The content of [message].
+  final VideoContent content;
   final Size size;
   final TextStyle bodyStyle;
   final ValueChanged<String>? onMentionTap;
@@ -143,6 +152,7 @@ class _VideoMessageContent extends StatelessWidget {
   const _VideoMessageContent({
     required this.roomId,
     required this.message,
+    required this.content,
     required this.size,
     required this.bodyStyle,
     this.onMentionTap,
@@ -151,18 +161,14 @@ class _VideoMessageContent extends StatelessWidget {
     this.bodyTrailingInset,
   });
 
-  PlayableVideo? get _playable {
-    final video = message.video;
-    final source = message.fileSource;
-    if (video == null || source == null) {
-      return null;
-    }
+  PlayableVideo get _playable {
+    final VideoContent(:file, :video) = content;
     return PlayableVideo(
       roomId: roomId,
-      source: source,
-      fileName: safeFileName(message.fileName),
-      mimeType: message.fileMimeType,
-      size: message.fileSize,
+      source: file.source,
+      fileName: safeFileName(file.name),
+      mimeType: file.mimeType,
+      size: file.size,
       thumbnailSource: video.thumbnailSource,
       blurhash: video.blurhash,
       aspectRatio: video.aspectRatio,
@@ -171,9 +177,6 @@ class _VideoMessageContent extends StatelessWidget {
 
   void _open(BuildContext context) {
     final playable = _playable;
-    if (playable == null) {
-      return;
-    }
     _MessageAudioPlaybackController.instance.stop();
     unawaited(
       Navigator.of(context).push(
@@ -186,11 +189,8 @@ class _VideoMessageContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final video = message.video!;
-    final fileName = safeFileName(message.fileName);
-    // A large video still uploading has nothing to play or save until the
-    // server has it, and its caption says how far it got.
-    final source = message.fileSource;
+    final VideoContent(:file, :video, :spoiler) = content;
+    final fileName = safeFileName(file.name);
     const borderRadius = BorderRadius.all(Radius.circular(12));
     final scrims = ScrimColors.of(context);
     final overlayForeground = scrims.onScrim;
@@ -214,8 +214,8 @@ class _VideoMessageContent extends StatelessWidget {
           borderRadius: borderRadius,
           child: _MediaSpoilerCover(
             messageId: message.id,
-            isSpoiler: message.isSpoiler,
-            reason: message.spoilerReason,
+            isSpoiler: spoiler != null,
+            reason: spoiler?.reason,
             child: SizedBox(
               width: size.width,
               height: size.height,
@@ -225,32 +225,31 @@ class _VideoMessageContent extends StatelessWidget {
                   if (loopsInline)
                     ViewportVisibilityBuilder(
                       builder: (context, isVisible) => InlineLoopingVideo(
-                        video: _playable!,
+                        video: _playable,
                         plays: isVisible && autoplays,
                         still: still,
                       ),
                     )
                   else
                     still,
-                  if (source != null)
-                    Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        onTap: () => _open(context),
-                        child: Semantics(
-                          button: true,
-                          label: context.l10n.messageVideoPlay(fileName),
-                          child: loopsInline && autoplays
-                              ? const SizedBox.expand()
-                              : Center(
-                                  child: _PlayBadge(
-                                    foreground: overlayForeground,
-                                    background: overlayBackground,
-                                  ),
+                  Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      onTap: () => _open(context),
+                      child: Semantics(
+                        button: true,
+                        label: context.l10n.messageVideoPlay(fileName),
+                        child: loopsInline && autoplays
+                            ? const SizedBox.expand()
+                            : Center(
+                                child: _PlayBadge(
+                                  foreground: overlayForeground,
+                                  background: overlayBackground,
                                 ),
-                        ),
+                              ),
                       ),
                     ),
+                  ),
                   if (video.duration case final duration?)
                     PositionedDirectional(
                       start: 8,
@@ -263,25 +262,24 @@ class _VideoMessageContent extends StatelessWidget {
                         ),
                       ),
                     ),
-                  if (source != null)
-                    PositionedDirectional(
-                      top: 4,
-                      end: 4,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: overlayBackground,
-                          shape: BoxShape.circle,
-                        ),
-                        child: _MediaDownloadButton(
-                          roomId: roomId,
-                          source: source,
-                          fileName: message.fileName,
-                          mimeType: message.fileMimeType,
-                          size: message.fileSize,
-                          color: overlayForeground,
-                        ),
+                  PositionedDirectional(
+                    top: 4,
+                    end: 4,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: overlayBackground,
+                        shape: BoxShape.circle,
+                      ),
+                      child: _MediaDownloadButton(
+                        roomId: roomId,
+                        source: file.source,
+                        fileName: file.name,
+                        mimeType: file.mimeType,
+                        size: file.size,
+                        color: overlayForeground,
                       ),
                     ),
+                  ),
                 ],
               ),
             ),

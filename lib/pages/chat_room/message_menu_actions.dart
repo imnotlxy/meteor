@@ -49,7 +49,7 @@ class MessageMenuActions {
     final hasEvent = message.eventId != null;
     final isSent = hasEvent && message.sendState == null;
     final hasCopyableText = message.body.isNotEmpty && !message.isSticker;
-    final hasSavableImage = isSent && message.hasImage && !message.isDeleted;
+    final hasSavableImage = isSent && message.image != null;
     final imageActions = [
       if (hasSavableImage) MessageMenuAction.saveImage,
       if (hasSavableImage && canCopyImages) MessageMenuAction.copyImage,
@@ -62,9 +62,10 @@ class MessageMenuActions {
         if (hasCopyableText) MessageMenuAction.copy,
         if (!message.isSticker) ...imageActions,
         if (message.canForward) MessageMenuAction.forward,
-        if (message.isSticker && message.plainImageUrl != null)
+        if (message.content case StickerContent(:final image)
+            when image.plainUrl != null)
           MessageMenuAction.addToMyStickers,
-        if (message.hasAudio && canTranscribe)
+        if (message.content is AudioContent && canTranscribe)
           MessageMenuAction.transcribeAudio,
         if (message.canDelete && hasEvent) MessageMenuAction.delete,
       ],

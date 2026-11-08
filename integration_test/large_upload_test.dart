@@ -115,8 +115,11 @@ void main() {
     await app.waitUntil('the sent file to reach the timeline', () {
       final messages = timeline.readMessages() ?? const <ChatMessage>[];
       final matches = messages.where(
-        (message) =>
-            message.fileName == 'secret.bin' && message.eventId != null,
+        (message) => switch (message.content) {
+          FileContent(:final file) =>
+            file.name == 'secret.bin' && message.eventId != null,
+          _ => false,
+        },
       );
       if (matches.isEmpty) {
         return false;
@@ -126,7 +129,9 @@ void main() {
     });
     timeline.dispose();
 
-    final file = (jsonDecode(sent.fileSource!) as Map)['file'] as Map;
+    final file =
+        (jsonDecode((sent.content as FileContent).file.source) as Map)['file']
+            as Map;
     final ciphertext = await friend.download(file['url'] as String);
     expect(
       sha256.convert(ciphertext).bytes,

@@ -94,19 +94,6 @@ pub enum MessageContentKind {
     Voice,
 }
 
-/// How a text-like message reads. Media and message types this client does
-/// not know are [`Self::Text`]: the spec has unknown types shown as their body.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ChatTextKind {
-    #[default]
-    Text,
-    /// `m.notice`, sent by bots and bridges.
-    Notice,
-    /// `m.emote`, written as an action of the sender.
-    Emote,
-}
-
 /// One page of a room message search.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -184,60 +171,20 @@ pub struct MessageSearchFilterData {
 pub struct ChatMessageData {
     pub id: String,
     pub event_id: Option<String>,
-    pub is_system: bool,
     pub sender_id: String,
     pub sender_name: String,
     pub sender_avatar_url: Option<String>,
-    /// Empty for system events and undecryptable messages, which Dart words
-    /// from `room_event` / `is_unable_to_decrypt` in the current locale.
+    /// The text, a media caption, a sticker's description or a poll's
+    /// question. Empty for system events and undecryptable messages, which
+    /// Dart words from `content` in the current locale.
     pub body: String,
-    pub room_event: Option<RoomEventData>,
-    pub is_unable_to_decrypt: bool,
+    /// The HTML of `body`, for text and media captions.
+    pub formatted_body: Option<String>,
+    pub content: MessageContent,
     /// What speaks against the authenticity of this message. Tools read it;
     /// the app does not show it yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shield: Option<MessageShield>,
-    /// Set on deleted messages, which are system messages without a body.
-    /// Dart decides whether to show them, so the setting applies to an open
-    /// timeline without rebuilding it.
-    pub redaction: Option<ChatRedactionData>,
-    pub formatted_body: Option<String>,
-    pub text_kind: ChatTextKind,
-    pub image_source: Option<String>,
-    pub image_thumbnail_source: Option<String>,
-    /// Already validated, so Dart can decode it without further checks.
-    pub image_blurhash: Option<String>,
-    pub image_width: Option<u32>,
-    pub image_height: Option<u32>,
-    /// What saving the image names the file; `None` for stickers.
-    pub image_file_name: Option<String>,
-    pub image_mime_type: Option<String>,
-    pub image_size: Option<u64>,
-    /// MSC4230: whether the sender says the image is animated; `None` when
-    /// it did not say, which leaves it to the mimetype.
-    pub image_is_animated: Option<bool>,
-    /// `m.sticker` events reuse the image fields but render without a bubble.
-    pub is_sticker: bool,
-    /// MSC4193: the image or video must stay hidden until the user reveals it.
-    pub is_spoiler: bool,
-    pub spoiler_reason: Option<String>,
-    pub audio_source: Option<String>,
-    pub audio_mime_type: Option<String>,
-    pub audio_duration_millis: Option<u32>,
-    pub audio_size: Option<u64>,
-    /// What saving the audio names the file.
-    pub audio_file_name: Option<String>,
-    pub audio_waveform: Vec<u32>,
-    pub is_voice_message: bool,
-    pub file_source: Option<String>,
-    pub file_name: Option<String>,
-    pub file_mime_type: Option<String>,
-    pub file_size: Option<u64>,
-    /// Set on videos, which also carry their file in the `file_*` fields.
-    pub video: Option<ChatVideoData>,
-    pub poll: Option<ChatPollData>,
-    /// Set on the item of a call, which stands for all the events of it.
-    pub call: Option<ChatCallData>,
     pub timestamp_millis: i64,
     pub is_me: bool,
     pub can_delete: bool,
@@ -277,6 +224,184 @@ pub struct ChatMessageData {
     /// polls and undecryptable events.
     #[serde(skip)]
     pub content_kind: Option<MessageContentKind>,
+}
+
+/// What kind of message it is, with what only that kind carries.
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum MessageContent {
+    /// Also media whose source cannot be read and message types this client
+    /// does not know: the spec has those shown as their body.
+    Text,
+    /// `m.notice`, sent by bots and bridges.
+    Notice,
+    /// `m.emote`, written as an action of the sender.
+    Emote,
+    Image {
+        image: ChatImageData,
+        spoiler: Option<ChatSpoilerData>,
+    },
+    /// Renders without a bubble; the body describes it.
+    Sticker {
+        image: ChatImageData,
+    },
+    Video {
+        file: ChatFileData,
+        video: ChatVideoData,
+        spoiler: Option<ChatSpoilerData>,
+    },
+    Audio {
+        audio: ChatAudioData,
+    },
+    /// MSC3245 voice messages.
+    Voice {
+        audio: ChatAudioData,
+    },
+    File {
+        file: ChatFileData,
+    },
+    Poll {
+        poll: ChatPollData,
+    },
+    /// The item of a call, which stands for all the events of it.
+    Call {
+        call: ChatCallData,
+    },
+    /// A state event shown as a system line.
+    RoomEvent {
+        event: RoomEventData,
+    },
+    /// A deleted message. Dart decides whether to show it, so the setting
+    /// applies to an open timeline without rebuilding it.
+    Redacted {
+        redaction: ChatRedactionData,
+    },
+    UnableToDecrypt,
+}
+
+impl MessageContent {
+    /// System messages tell of the room rather than say something, so they
+    /// cannot be deleted, edited or pinned.
+    pub fn is_system(&self) -> bool {
+        matches!(
+            self,
+            Self::Call { .. } | Self::RoomEvent { .. } | Self::Redacted { .. }
+        )
+    }
+
+    pub fn poll(&self) -> Option<&ChatPollData> {
+        match self {
+            Self::Poll { poll } => Some(poll),
+            _ => None,
+        }
+    }
+
+    /// The picture of an image or a sticker.
+    pub fn image(&self) -> Option<&ChatImageData> {
+        match self {
+            Self::Image { image, .. } | Self::Sticker { image } => Some(image),
+            _ => None,
+        }
+    }
+
+    /// The file of a file or a video.
+    pub fn file(&self) -> Option<&ChatFileData> {
+        match self {
+            Self::File { file } | Self::Video { file, .. } => Some(file),
+            _ => None,
+        }
+    }
+
+    pub fn audio(&self) -> Option<&ChatAudioData> {
+        match self {
+            Self::Audio { audio } | Self::Voice { audio } => Some(audio),
+            _ => None,
+        }
+    }
+
+    pub fn video(&self) -> Option<&ChatVideoData> {
+        match self {
+            Self::Video { video, .. } => Some(video),
+            _ => None,
+        }
+    }
+
+    pub fn spoiler(&self) -> Option<&ChatSpoilerData> {
+        match self {
+            Self::Image { spoiler, .. } | Self::Video { spoiler, .. } => spoiler.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn call(&self) -> Option<&ChatCallData> {
+        match self {
+            Self::Call { call } => Some(call),
+            _ => None,
+        }
+    }
+
+    pub fn room_event(&self) -> Option<&RoomEventData> {
+        match self {
+            Self::RoomEvent { event } => Some(event),
+            _ => None,
+        }
+    }
+
+    pub fn redaction(&self) -> Option<&ChatRedactionData> {
+        match self {
+            Self::Redacted { redaction } => Some(redaction),
+            _ => None,
+        }
+    }
+}
+
+/// An image or a sticker.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatImageData {
+    /// `MediaSource` JSON, which Dart hands back to the media commands.
+    pub source: String,
+    pub thumbnail_source: Option<String>,
+    /// Already validated, so Dart can decode it without further checks.
+    pub blurhash: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// What saving the image names the file; `None` for stickers.
+    pub file_name: Option<String>,
+    pub mime_type: Option<String>,
+    pub size: Option<u64>,
+    /// MSC4230: whether the sender says the image is animated; `None` when
+    /// it did not say, which leaves it to the mimetype.
+    pub is_animated: Option<bool>,
+}
+
+/// MSC4193: the image or video must stay hidden until the user reveals it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSpoilerData {
+    pub reason: Option<String>,
+}
+
+/// A file to download, or the file of a video.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatFileData {
+    pub source: String,
+    pub name: String,
+    pub mime_type: Option<String>,
+    pub size: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatAudioData {
+    pub source: String,
+    pub mime_type: Option<String>,
+    pub duration_millis: Option<u32>,
+    pub size: Option<u64>,
+    /// What saving the audio names the file.
+    pub file_name: String,
+    pub waveform: Vec<u32>,
 }
 
 /// One call of the room, as its events tell it.
@@ -572,42 +697,13 @@ pub fn plain_chat_message(
     ChatMessageData {
         id: String::new(),
         event_id,
-        is_system: false,
         sender_id,
         sender_name,
         sender_avatar_url: None,
         body,
-        room_event: None,
-        is_unable_to_decrypt: false,
-        shield: None,
-        redaction: None,
         formatted_body: None,
-        text_kind: ChatTextKind::Text,
-        image_source: None,
-        image_thumbnail_source: None,
-        image_blurhash: None,
-        image_width: None,
-        image_height: None,
-        image_file_name: None,
-        image_mime_type: None,
-        image_size: None,
-        image_is_animated: None,
-        is_sticker: false,
-        is_spoiler: false,
-        spoiler_reason: None,
-        audio_source: None,
-        audio_mime_type: None,
-        audio_duration_millis: None,
-        audio_size: None,
-        audio_file_name: None,
-        audio_waveform: Vec::new(),
-        is_voice_message: false,
-        file_source: None,
-        file_name: None,
-        file_mime_type: None,
-        file_size: None,
-        poll: None,
-        call: None,
+        content: MessageContent::Text,
+        shield: None,
         timestamp_millis: 0,
         is_me: false,
         can_delete: false,
@@ -627,6 +723,5 @@ pub fn plain_chat_message(
         preview: MessagePreviewData::Message,
         is_highlighted: false,
         content_kind: Some(MessageContentKind::Text),
-        video: None,
     }
 }

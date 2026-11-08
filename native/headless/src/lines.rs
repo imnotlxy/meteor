@@ -153,7 +153,10 @@ pub fn rows(rows: Vec<Arc<[u8]>>) -> Result<Value, HubError> {
 fn message(encoded: &[u8], decrypting: bool) -> Result<Value, HubError> {
     let mut item: Map<String, Value> = serde_json::from_slice(encoded)
         .map_err(|error| HubError::new(ErrorCode::Unknown, format!("Unreadable item: {error}")))?;
-    let undecryptable = item.get("isUnableToDecrypt") == Some(&Value::Bool(true));
+    let undecryptable = item
+        .get("content")
+        .and_then(|content| content.get("kind"))
+        .is_some_and(|kind| kind == "unableToDecrypt");
     if undecryptable {
         let state = if decrypting { "decrypting" } else { "failed" };
         item.insert("decryption".to_owned(), json!(state));
@@ -280,8 +283,8 @@ mod tests {
             revision: 3,
             read_marker_index: None,
             items: vec![
-                br#"{"id":"a","isUnableToDecrypt":false}"#.to_vec(),
-                br#"{"id":"b","isUnableToDecrypt":true}"#.to_vec(),
+                br#"{"id":"a","content":{"kind":"text"}}"#.to_vec(),
+                br#"{"id":"b","content":{"kind":"unableToDecrypt"}}"#.to_vec(),
             ],
             decrypting,
         }

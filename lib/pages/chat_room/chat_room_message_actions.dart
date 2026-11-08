@@ -372,18 +372,15 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
   }
 
   void _openImageGallery(ChatMessage message) {
-    final images = _messages
-        .where(
-          (message) =>
-              message.hasImage &&
-              !message.isSticker &&
-              !_isMediaSpoilerHidden(
-                messageId: message.id,
-                isSpoiler: message.isSpoiler,
-              ),
-        )
-        .map(_GalleryImageItem.fromMessage)
-        .toList(growable: false);
+    final images = [
+      for (final message in _messages)
+        if (message.content case ImageContent(:final image, :final spoiler)
+            when !_isMediaSpoilerHidden(
+              messageId: message.id,
+              isSpoiler: spoiler != null,
+            ))
+          _GalleryImageItem.ofImage(message, image, isSpoiler: spoiler != null),
+    ];
     if (images.isEmpty) {
       return;
     }

@@ -2,17 +2,15 @@
 //! the same on every machine. Each test compares the same step under little
 //! and under a lot of data: what doesn't grow doesn't depend on it.
 
-use super::{
-    BOB, Fixture, ME, ROOM, TestResult, joined_room, me, member, room_id, text, update,
-};
+use super::{BOB, Fixture, ME, ROOM, TestResult, joined_room, me, member, room_id, text, update};
 use crate::rooms::event_log::place_history_page;
 use meteor_store::{ReceiptRow, query_stats};
+use ruma::serde::Raw;
 use ruma::{
     UserId,
     events::receipt::{ReceiptThread, ReceiptType},
     owned_event_id,
 };
-use ruma::serde::Raw;
 use serde_json::{Map, json};
 use std::collections::BTreeSet;
 

@@ -236,3 +236,63 @@ async fn a_room_nobody_has_open_gets_a_timeline_that_can_go_again() {
     assert_eq!(page.items.len(), 1);
     assert!(!lock(&chat.session.timelines.inner.retained).is_shown(room_id));
 }
+
+#[tokio::test]
+async fn items_carry_the_picture_and_whether_it_is_a_spoiler() {
+    let chat = Chat::start("media-page-spoiler", false).await;
+    chat.say(vec![
+        event(
+            "$plain",
+            ALICE,
+            1,
+            json!({
+                "msgtype": "m.image",
+                "body": "a.png",
+                "url": "mxc://localhost/a",
+                "info": { "w": 640, "h": 480, "thumbnail_url": "mxc://localhost/t" },
+            }),
+        ),
+        event(
+            "$hidden",
+            ALICE,
+            2,
+            json!({
+                "msgtype": "m.image",
+                "body": "b.png",
+                "url": "mxc://localhost/b",
+                "m.spoiler": { "reason": "plot" },
+            }),
+        ),
+    ])
+    .await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| shown.len() == 2).await;
+
+    let page = must(
+        chat.session
+            .timelines
+            .room_media_page(&target.room_id, None, RoomMediaPageDirection::Older, 10)
+            .await,
+    );
+
+    let [plain, hidden] = page.items.as_slice() else {
+        panic!(
+            "expected both images, got {:?}",
+            events_of(&chat, &target, &page)
+        );
+    };
+    assert_eq!(
+        plain.image_source,
+        json!({ "url": "mxc://localhost/a" }).to_string()
+    );
+    assert_eq!(
+        plain.image_thumbnail_source.as_deref(),
+        Some(json!({ "url": "mxc://localhost/t" }).to_string().as_str())
+    );
+    assert_eq!(
+        (plain.image_width, plain.image_height),
+        (Some(640), Some(480))
+    );
+    assert!(!plain.is_spoiler);
+    assert!(hidden.is_spoiler);
+}

@@ -141,7 +141,9 @@ fn message_state(
     };
     Ok(MessageState::Readable {
         timestamp: i64::from(message.ts.get()),
-        texts: std::iter::once(shown.body).chain(shown.file_name).collect(),
+        texts: std::iter::once(shown.body)
+            .chain(shown.content.file().map(|file| file.name.clone()))
+            .collect(),
         edits: edits.iter().map(|edit| edit.event_id.to_string()).collect(),
     })
 }

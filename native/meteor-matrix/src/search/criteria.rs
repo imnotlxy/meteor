@@ -39,9 +39,9 @@ impl MessageSearchCriteria {
             Some(query) => {
                 query.matches(&message.body)
                     || message
-                        .file_name
-                        .as_deref()
-                        .is_some_and(|file_name| query.matches(file_name))
+                        .content
+                        .file()
+                        .is_some_and(|file| query.matches(&file.name))
             }
             None => message.content_kind.is_some(),
         }
@@ -50,7 +50,7 @@ impl MessageSearchCriteria {
     /// Everything but the query, for results the server already matched the
     /// query against.
     pub(crate) fn matches_filters(&self, message: &ChatMessageData) -> bool {
-        !(message.is_system
+        !(message.content.is_system()
             || (!self.sender_ids.is_empty() && !self.sender_ids.contains(&message.sender_id))
             || self.precedes_date_range(message)
             || self

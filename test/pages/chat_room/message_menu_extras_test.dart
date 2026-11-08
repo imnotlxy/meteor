@@ -84,10 +84,16 @@ ChatMessage _message({
   senderId: '@erin:localhost',
   senderName: 'Erin',
   body: body,
-  imageSource: imageSource,
-  imageWidth: imageSource == null ? null : 200,
-  imageHeight: imageSource == null ? null : 150,
-  imageMimeType: imageMimeType,
+  content: imageSource == null
+      ? TextContent.text
+      : ImageContent(
+          ChatImage(
+            source: imageSource,
+            width: 200,
+            height: 150,
+            mimeType: imageMimeType,
+          ),
+        ),
   timestamp: DateTime(2026, 1, 1, 10),
 );
 

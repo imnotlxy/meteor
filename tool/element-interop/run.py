@@ -32,7 +32,7 @@ def messaging():
             got=wait(lambda: [x for x in e.clear_bodies(room) if x["body"]==t and x["enc"] and not x["failed"]],"at element")
             t2=f"{who} e->m {i}"; e.send(room,t2)
             it=wait(lambda: m.readable(room,t2),"at meteor")
-            assert not it["isUnableToDecrypt"]
+            assert it["content"]["kind"] != "unableToDecrypt"
         record(f"Encrypted both ways, 3 each: {who}",True)
     e.page(f"await p.goto('{ELEMENT}/#/room/{room}'); await p.waitForTimeout(2500);")
     t=e.text(); record("  Element's room view shows the messages",f"{who} m->e 2" in t)
@@ -168,7 +168,7 @@ await p.locator('.mx_Dialog').getByRole('button',{name:'Create recovery key'}).c
     record("  Element sees the new Meteor device cross-signed",True,str(t))
     n.cmd("timeline_open",{"roomId":room})
     def clear():
-        return all((i:=n.readable(room,b)) and not i["isUnableToDecrypt"] for b in ("before meteor restore from me","before meteor restore from peer"))
+        return all((i:=n.readable(room,b)) and i["content"]["kind"] != "unableToDecrypt" for b in ("before meteor restore from me","before meteor restore from peer"))
     def paged():
         n.cmd("timeline_load_previous",{"roomId":room,"limit":20}); return clear()
     wait(paged,"old messages at meteor",60)

@@ -13,8 +13,9 @@ use crate::{
     },
 };
 use meteor_dto::{
-    ChatMessageData, ChatMessageSendState, ChatReadReceiptData, ChatReplyDetailsData, ChatTextKind,
-    ChatThreadSummaryData, ChatVideoData, MessageContentKind, MessagePreviewData, RoomEventKind,
+    ChatAudioData, ChatFileData, ChatImageData, ChatMessageData, ChatMessageSendState,
+    ChatReadReceiptData, ChatReplyDetailsData, ChatSpoilerData, ChatThreadSummaryData,
+    ChatVideoData, MessageContent, MessageContentKind, MessagePreviewData, RoomEventKind,
 };
 use ruma::{EventId, MilliSecondsSinceUnixEpoch, UInt, UserId};
 use serde_json::{Value, json};
@@ -116,7 +117,13 @@ fn search_result_keeps_media_kind_and_file_name() {
         "url": "mxc://localhost/cat",
     }));
     assert_eq!(result.content_kind, Some(MessageContentKind::Image));
-    assert_eq!(result.image_file_name.as_deref(), Some("cat.png"));
+    assert_eq!(
+        result
+            .content
+            .image()
+            .and_then(|image| image.file_name.as_deref()),
+        Some("cat.png")
+    );
     assert_eq!(result.formatted_body, None);
 }
 
@@ -137,16 +144,26 @@ fn search_kinds_follow_the_msgtype() {
 fn only_audio_marked_as_voice_is_a_voice_message() {
     let audio = json!({ "msgtype": "m.audio", "body": "a.ogg", "url": "mxc://localhost/a" });
     let plain = shown(audio.clone());
-    assert!(!plain.is_voice_message);
+    assert!(matches!(plain.content, MessageContent::Audio { .. }));
     assert_eq!(plain.content_kind, Some(MessageContentKind::File));
     let mut voice = audio;
     voice["org.matrix.msc3245.voice"] = json!({});
     voice["org.matrix.msc1767.audio"] = json!({ "duration": 1500, "waveform": [0, 512, 1024] });
     let voice = shown(voice);
-    assert!(voice.is_voice_message);
     assert_eq!(voice.content_kind, Some(MessageContentKind::Voice));
-    assert_eq!(voice.audio_duration_millis, Some(1500));
-    assert_eq!(voice.audio_waveform, [0, 512, 1024]);
+    assert!(
+        voice.content
+            == MessageContent::Voice {
+                audio: ChatAudioData {
+                    source: r#"{"url":"mxc://localhost/a"}"#.to_owned(),
+                    mime_type: None,
+                    duration_millis: Some(1500),
+                    size: None,
+                    file_name: "a.ogg".to_owned(),
+                    waveform: vec![0, 512, 1024],
+                },
+            }
+    );
     assert_eq!(voice.preview, MessagePreviewData::VoiceMessage);
 }
 
@@ -180,21 +197,24 @@ fn videos_carry_their_thumbnail_blurhash_duration_and_size() {
         "thumbnail_url": "mxc://localhost/thumb",
         "xyz.amorgan.blurhash": BLURHASH,
     })));
-    let Some(data) = &message.video else {
-        panic!("a video has video data");
+    let expected = MessageContent::Video {
+        file: ChatFileData {
+            source: r#"{"url":"mxc://localhost/clip"}"#.to_owned(),
+            name: "clip.mp4".to_owned(),
+            mime_type: Some("video/mp4".to_owned()),
+            size: Some(1000),
+        },
+        video: ChatVideoData {
+            thumbnail_source: Some(r#"{"url":"mxc://localhost/thumb"}"#.to_owned()),
+            blurhash: Some(BLURHASH.to_owned()),
+            duration_millis: Some(1500),
+            width: Some(640),
+            height: Some(360),
+            loops: false,
+        },
+        spoiler: None,
     };
-    let expected = ChatVideoData {
-        thumbnail_source: Some(r#"{"url":"mxc://localhost/thumb"}"#.to_owned()),
-        blurhash: Some(BLURHASH.to_owned()),
-        duration_millis: Some(1500),
-        width: Some(640),
-        height: Some(360),
-        loops: false,
-    };
-    assert!(*data == expected);
-    assert_eq!(message.file_name.as_deref(), Some("clip.mp4"));
-    assert_eq!(message.file_size, Some(1000));
-    assert_eq!(message.image_blurhash, None);
+    assert!(message.content == expected);
 }
 
 #[test]
@@ -216,7 +236,7 @@ fn a_video_preview_shows_the_blurhash_only_the_event_json_carries() {
 #[test]
 fn a_gif_stand_in_loops() {
     let message = shown(video(json!({ "fi.mau.gif": true })));
-    assert!(message.video.is_some_and(|video| video.loops));
+    assert!(message.content.video().is_some_and(|video| video.loops));
 }
 
 #[test]
@@ -234,18 +254,21 @@ fn images_carry_what_saving_them_needs() {
             "xyz.amorgan.blurhash": BLURHASH,
         },
     }));
-    assert_eq!(
-        message.image_source.as_deref(),
-        Some(r#"{"url":"mxc://localhost/cat"}"#)
-    );
-    assert_eq!(message.image_width, Some(10));
-    assert_eq!(message.image_height, Some(20));
-    assert_eq!(message.image_file_name.as_deref(), Some("cat.png"));
-    assert_eq!(message.image_mime_type.as_deref(), Some("image/png"));
-    assert_eq!(message.image_size, Some(30));
-    assert_eq!(message.image_is_animated, Some(true));
-    assert_eq!(message.image_blurhash.as_deref(), Some(BLURHASH));
-    assert!(message.video.is_none());
+    let expected = MessageContent::Image {
+        image: ChatImageData {
+            source: r#"{"url":"mxc://localhost/cat"}"#.to_owned(),
+            thumbnail_source: None,
+            blurhash: Some(BLURHASH.to_owned()),
+            width: Some(10),
+            height: Some(20),
+            file_name: Some("cat.png".to_owned()),
+            mime_type: Some("image/png".to_owned()),
+            size: Some(30),
+            is_animated: Some(true),
+        },
+        spoiler: None,
+    };
+    assert!(message.content == expected);
 }
 
 #[test]
@@ -259,7 +282,13 @@ fn a_caption_is_the_body_and_a_bare_file_name_is_not() {
         "url": "mxc://l/c",
     }));
     assert_eq!(captioned.body, "look");
-    assert_eq!(captioned.image_file_name.as_deref(), Some("cat.png"));
+    assert_eq!(
+        captioned
+            .content
+            .image()
+            .and_then(|image| image.file_name.as_deref()),
+        Some("cat.png")
+    );
 }
 
 #[test]
@@ -288,8 +317,12 @@ fn a_spoiler_stays_with_the_media_through_a_caption_edit() {
     ]);
     let shown = room.message("$m");
     assert_eq!(shown.body, "new caption");
-    assert!(shown.is_spoiler);
-    assert_eq!(shown.spoiler_reason.as_deref(), Some("cute"));
+    assert!(
+        shown.content.spoiler()
+            == Some(&ChatSpoilerData {
+                reason: Some("cute".to_owned())
+            })
+    );
 }
 
 #[test]
@@ -306,11 +339,13 @@ fn stickers_show_their_description_and_no_file_name() {
         }),
     )]);
     let sticker = room.message("$s");
-    assert!(sticker.is_sticker);
     assert_eq!(sticker.body, "a cat");
-    assert_eq!(sticker.image_file_name, None);
-    assert_eq!(sticker.image_width, Some(10));
-    assert_eq!(sticker.image_blurhash.as_deref(), Some(BLURHASH));
+    let MessageContent::Sticker { image } = &sticker.content else {
+        panic!("a sticker shows as one");
+    };
+    assert_eq!(image.file_name, None);
+    assert_eq!(image.width, Some(10));
+    assert_eq!(image.blurhash.as_deref(), Some(BLURHASH));
     assert_eq!(sticker.content_kind, None);
     assert!(sticker.can_forward);
 }
@@ -318,9 +353,9 @@ fn stickers_show_their_description_and_no_file_name() {
 #[test]
 fn emotes_and_notices_keep_their_msgtype() {
     let emote = shown(json!({ "msgtype": "m.emote", "body": "waves" }));
-    assert_eq!(emote.text_kind, ChatTextKind::Emote);
+    assert!(emote.content == MessageContent::Emote);
     let notice = shown(json!({ "msgtype": "m.notice", "body": "note" }));
-    assert_eq!(notice.text_kind, ChatTextKind::Notice);
+    assert!(notice.content == MessageContent::Notice);
 }
 
 #[test]
@@ -490,10 +525,10 @@ fn an_undecryptable_reply_still_says_what_it_replies_to() {
         crate::event::Encryption::Undecryptable,
     ));
     let shown = room.message("$m");
-    assert!(shown.is_unable_to_decrypt);
+    assert!(shown.content == MessageContent::UnableToDecrypt);
     assert_eq!(shown.reply_to_event_id.as_deref(), Some("$q"));
     assert_eq!(shown.preview, MessagePreviewData::UnableToDecrypt);
-    assert!(!shown.is_system);
+    assert!(!shown.content.is_system());
 }
 
 #[test]
@@ -532,8 +567,8 @@ fn state_events_read_as_system_messages_with_a_preview() {
     let mut name = event("m.room.name", "$s", ALICE, 1, json!({ "name": "Lobby" }));
     name["state_key"] = json!("");
     let shown = Room::with(&[name]).message("$s");
-    assert!(shown.is_system);
-    let Some(room_event) = &shown.room_event else {
+    assert!(shown.content.is_system());
+    let Some(room_event) = shown.content.room_event() else {
         panic!("the state event is described");
     };
     assert_eq!(room_event.kind, RoomEventKind::RoomNameChanged);
@@ -564,7 +599,7 @@ fn a_redacted_member_change_stays_a_fact_and_a_redacted_name_change_goes() {
         redaction("$r1", ALICE, 3, "$j"),
         redaction("$r2", ALICE, 4, "$n"),
     ]);
-    assert!(room.message("$j").room_event.is_some());
+    assert!(room.message("$j").content.room_event().is_some());
     assert!(room.item(&item_id("$n")).is_none());
 }
 
@@ -737,11 +772,12 @@ fn a_deleter_shows_by_their_room_name() {
     let Some(item) = room.item(&item_id("$m")) else {
         panic!("the message has an item");
     };
-    let deleted = project(&item, &ctx).redaction;
+    let deleted = project(&item, &ctx);
     assert_eq!(
         deleted
-            .and_then(|deleted| deleted.redacted_by_name)
-            .as_deref(),
+            .content
+            .redaction()
+            .and_then(|deleted| deleted.redacted_by_name.as_deref()),
         Some("Alice")
     );
 }

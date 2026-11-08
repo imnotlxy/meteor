@@ -140,7 +140,7 @@ class _MessageAudioTranscriptionRepository {
       return;
     }
 
-    final audioSource = message.audioSource;
+    final audioSource = message.audio?.source;
     if (audioSource == null) {
       return;
     }
@@ -180,8 +180,8 @@ class _MessageAudioTranscriptionRepository {
 
       final transcript = await MeteorSpeech.transcribe(
         bytes,
-        mimeType: message.audioMimeType,
-        duration: message.audioDuration,
+        mimeType: message.audio?.mimeType,
+        duration: message.audio?.duration,
         localeIdentifier: _recognitionLocale(settings).toLanguageTag(),
         allowServer: settings?.allowAppleSpeechServers ?? false,
       );
@@ -224,7 +224,7 @@ class _MessageAudioTranscriptionRepository {
       WidgetsBinding.instance.platformDispatcher.locale;
 
   String _keyFor(String roomId, ChatMessage message) {
-    final audioSource = message.audioSource;
+    final audioSource = message.audio?.source;
     return audioSource == null
         ? '$roomId|${message.id}'
         : _MessageAudioRepository.instance.buildKey(roomId, audioSource);

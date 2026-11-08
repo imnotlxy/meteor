@@ -22,7 +22,6 @@ const _stillSource = '{"url":"mxc://test/still"}';
 ChatMessage _message(
   String id, {
   String body = '',
-  String? fileName,
   ChatMessageVideo? video,
   String? imageSource,
   bool isSpoiler = false,
@@ -32,11 +31,18 @@ ChatMessage _message(
   senderId: '@alice:test',
   senderName: 'Alice',
   body: body,
-  fileSource: fileName == null ? null : '{"url":"mxc://test/$id"}',
-  fileName: fileName,
-  video: video,
-  imageSource: imageSource,
-  isSpoiler: isSpoiler,
+  content: switch ((video, imageSource)) {
+    (final video?, _) => VideoContent(
+      ChatMediaFile(source: '{"url":"mxc://test/$id"}', name: 'clip.mp4'),
+      video,
+      spoiler: isSpoiler ? const ChatSpoiler() : null,
+    ),
+    (null, final imageSource?) => ImageContent(
+      ChatImage(source: imageSource),
+      spoiler: isSpoiler ? const ChatSpoiler() : null,
+    ),
+    (null, null) => TextContent.text,
+  },
   timestamp: DateTime(2026, 10, 30, 12),
 );
 
@@ -131,7 +137,6 @@ void main() {
     await showResults(tester, [
       _message(
         r'$video',
-        fileName: 'clip.mp4',
         video: const ChatMessageVideo(
           thumbnailSource: _stillSource,
           duration: Duration(minutes: 1, seconds: 23),
@@ -163,7 +168,6 @@ void main() {
       await showResults(tester, [
         _message(
           r'$video',
-          fileName: 'clip.mp4',
           video: const ChatMessageVideo(duration: Duration(seconds: 5)),
         ),
       ]);
@@ -186,7 +190,6 @@ void main() {
     await showResults(tester, [
       _message(
         r'$video',
-        fileName: 'clip.mp4',
         isSpoiler: true,
         video: const ChatMessageVideo(
           thumbnailSource: _stillSource,
@@ -210,7 +213,6 @@ void main() {
       _message(
         r'$video',
         body: 'clip of the launch',
-        fileName: 'clip.mp4',
         video: const ChatMessageVideo(thumbnailSource: _stillSource),
       ),
     ]);
@@ -242,22 +244,19 @@ void main() {
   test('decodes the video of a message', () {
     final message = ChatMessage.fromJson({
       'id': 'id',
-      'isSystem': false,
+      'content': {
+        'kind': 'video',
+        'file': {'source': '{"url":"mxc://test/clip"}', 'name': 'clip.mp4'},
+        'video': {
+          'thumbnailSource': _stillSource,
+          'blurhash': null,
+          'durationMillis': 83000,
+          'loops': false,
+        },
+      },
       'senderId': '@alice:test',
       'senderName': 'Alice',
       'body': '',
-      'isUnableToDecrypt': false,
-      'isSticker': false,
-      'isSpoiler': false,
-      'audioWaveform': <int>[],
-      'isVoiceMessage': false,
-      'fileName': 'clip.mp4',
-      'video': {
-        'thumbnailSource': _stillSource,
-        'blurhash': null,
-        'durationMillis': 83000,
-        'loops': false,
-      },
       'timestampMillis': 0,
       'isMe': false,
       'isHighlighted': false,
@@ -271,9 +270,11 @@ void main() {
       'readReceipts': <Object>[],
     });
 
-    expect(message.video?.thumbnailSource, _stillSource);
-    expect(message.video?.blurhash, isNull);
-    expect(message.video?.duration, const Duration(seconds: 83));
+    final content = message.content as VideoContent;
+    expect(content.file.name, 'clip.mp4');
+    expect(content.video.thumbnailSource, _stillSource);
+    expect(content.video.blurhash, isNull);
+    expect(content.video.duration, const Duration(seconds: 83));
   });
 
   test('voice messages are their own kind, sent by name', () {

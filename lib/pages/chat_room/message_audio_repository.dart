@@ -45,7 +45,7 @@ class _MessageAudioRepository {
     required String roomId,
     required ChatMessage message,
   }) async {
-    final audioSource = message.audioSource;
+    final audioSource = message.audio?.source;
     if (audioSource == null) {
       return null;
     }
@@ -56,9 +56,9 @@ class _MessageAudioRepository {
       lease = await Hub.mediaFile(
         roomId: roomId,
         mediaSource: audioSource,
-        fileName: message.audioFileName,
-        mimeType: message.audioMimeType,
-        declaredSize: message.audioSize,
+        fileName: message.audio?.fileName,
+        mimeType: message.audio?.mimeType,
+        declaredSize: message.audio?.size,
       );
     } on HubException {
       lease = null;
@@ -91,8 +91,8 @@ class _MessageAudioRepository {
       _listeners.watch(key, listener);
 
   void preload({required String roomId, required ChatMessage message}) {
-    final audioSource = message.audioSource;
-    final duration = message.audioDuration;
+    final audioSource = message.audio?.source;
+    final duration = message.audio?.duration;
     if (audioSource == null ||
         duration == null ||
         duration > preloadDurationLimit) {
@@ -106,7 +106,7 @@ class _MessageAudioRepository {
     required String roomId,
     required ChatMessage message,
   }) async {
-    final audioSource = message.audioSource;
+    final audioSource = message.audio?.source;
     if (audioSource == null) {
       return;
     }
@@ -140,9 +140,9 @@ class _MessageAudioRepository {
       final lease = await Hub.mediaFile(
         roomId: roomId,
         mediaSource: audioSource,
-        fileName: message.audioFileName,
-        mimeType: message.audioMimeType,
-        declaredSize: message.audioSize,
+        fileName: message.audio?.fileName,
+        mimeType: message.audio?.mimeType,
+        declaredSize: message.audio?.size,
       );
       // Only fetches the copy: playing it takes a lease of its own.
       lease.release();
@@ -594,7 +594,7 @@ class _MessageAudioPlaybackController {
     required String roomId,
     required ChatMessage message,
   }) {
-    final audioSource = message.audioSource;
+    final audioSource = message.audio?.source;
     if (audioSource == null) {
       return Future.value();
     }
@@ -603,7 +603,7 @@ class _MessageAudioPlaybackController {
     return playFile(
       key: key,
       path: repository.cachedPathFor(key),
-      fallbackDuration: message.audioDuration,
+      fallbackDuration: message.audio?.duration,
       leaseFile: () => repository.lease(roomId: roomId, message: message),
       onFailed: () => repository.forget(key),
       roomId: roomId,
@@ -730,7 +730,7 @@ class _MessageAudioPlaybackController {
     }
     final repository = _MessageAudioRepository.instance;
     for (final message in messages.skip(index + 1)) {
-      final audioSource = message.audioSource;
+      final audioSource = message.audio?.source;
       if (audioSource == null ||
           !message.isVoiceMessage ||
           message.isMe ||

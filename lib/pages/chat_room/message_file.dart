@@ -3,6 +3,7 @@ part of 'chat_room_page.dart';
 class _FileMessageContent extends StatelessWidget {
   final String roomId;
   final ChatMessage message;
+  final ChatMediaFile file;
   final TextStyle bodyStyle;
   final ValueChanged<String> onMentionTap;
   final MentionColors? mentionColors;
@@ -12,6 +13,7 @@ class _FileMessageContent extends StatelessWidget {
   const _FileMessageContent({
     required this.roomId,
     required this.message,
+    required this.file,
     required this.bodyStyle,
     required this.onMentionTap,
     this.mentionColors,
@@ -21,29 +23,26 @@ class _FileMessageContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final source = message.fileSource;
-    final download = source == null
-        ? null
-        : FileDownloads.instance.of(
-            roomId: roomId,
-            source: source,
-            fileName: message.fileName,
-            mimeType: message.fileMimeType,
-            declaredSize: message.fileSize,
-          );
+    final download = FileDownloads.instance.of(
+      roomId: roomId,
+      source: file.source,
+      fileName: file.name,
+      mimeType: file.mimeType,
+      declaredSize: file.size,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (download == null)
-          _FileDownloadRow(message: message, download: null)
-        else
-          ListenableBuilder(
-            listenable: download,
-            builder: (context, _) =>
-                _FileDownloadRow(message: message, download: download),
+        ListenableBuilder(
+          listenable: download,
+          builder: (context, _) => _FileDownloadRow(
+            message: message,
+            file: file,
+            download: download,
           ),
+        ),
         if (message.body.isNotEmpty) ...[
           const SizedBox(height: 8),
           _MessageText(
@@ -69,9 +68,14 @@ class _FileMessageContent extends StatelessWidget {
 /// action: download, cancel, retry.
 class _FileDownloadRow extends StatelessWidget {
   final ChatMessage message;
-  final FileDownload? download;
+  final ChatMediaFile file;
+  final FileDownload download;
 
-  const _FileDownloadRow({required this.message, required this.download});
+  const _FileDownloadRow({
+    required this.message,
+    required this.file,
+    required this.download,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -81,10 +85,9 @@ class _FileDownloadRow extends StatelessWidget {
     final secondary = isMe
         ? colorScheme.onPrimary.withValues(alpha: 0.76)
         : colorScheme.onSurfaceVariant;
-    final fileName = safeFileName(message.fileName);
+    final fileName = safeFileName(file.name);
     final l10n = context.l10n;
-    final download = this.download;
-    final transfer = download?.transfer;
+    final transfer = download.transfer;
     final showsProgress = transfer != null && transfer.isActive;
 
     return Semantics(
@@ -95,7 +98,7 @@ class _FileDownloadRow extends StatelessWidget {
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
           child: InkWell(
-            onTap: download == null || download.isBusy
+            onTap: download.isBusy
                 ? null
                 : () => download.start(confirmButtonText: l10n.save),
             borderRadius: BorderRadius.circular(10),
@@ -111,8 +114,8 @@ class _FileDownloadRow extends StatelessWidget {
                       Expanded(
                         child: _FileSummary(
                           fileName: fileName,
-                          mimeType: message.fileMimeType,
-                          size: message.fileSize,
+                          mimeType: file.mimeType,
+                          size: file.size,
                           foreground: foreground,
                           secondary: secondary,
                           iconBackground: isMe
@@ -121,9 +124,10 @@ class _FileDownloadRow extends StatelessWidget {
                           iconForeground: isMe
                               ? colorScheme.onPrimary
                               : colorScheme.onPrimaryContainer,
-                          subtitleOverride: download == null
-                              ? null
-                              : _fileDownloadStatusLabel(l10n, download),
+                          subtitleOverride: _fileDownloadStatusLabel(
+                            l10n,
+                            download,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -402,6 +406,7 @@ Widget fileMessageContentForTesting({
 }) => _FileMessageContent(
   roomId: roomId,
   message: message,
+  file: (message.content as FileContent).file,
   bodyStyle: const TextStyle(),
   onMentionTap: (_) {},
 );

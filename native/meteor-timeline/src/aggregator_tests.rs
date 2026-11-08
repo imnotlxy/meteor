@@ -11,7 +11,7 @@ use crate::{
         reaction, redaction, stored_as, text, user, vote,
     },
 };
-use meteor_dto::{ChatMessageSendState, ChatPollData, ChatTextKind};
+use meteor_dto::{ChatMessageSendState, ChatPollData, MessageContent};
 use ruma::{MilliSecondsSinceUnixEpoch, OwnedTransactionId, UInt};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -77,9 +77,9 @@ fn voters(poll: &ChatPollData, answer: &str) -> Vec<String> {
 }
 
 fn poll_of(room: &Room, id: &str) -> ChatPollData {
-    match room.message(id).poll {
-        Some(poll) => poll,
-        None => panic!("{id} is a poll"),
+    match room.message(id).content {
+        MessageContent::Poll { poll } => poll,
+        _ => panic!("{id} is a poll"),
     }
 }
 
@@ -324,7 +324,7 @@ fn a_decrypted_copy_takes_the_place_of_the_undecryptable_one() {
         &encrypted("$m", ALICE, 1, None),
         Encryption::Undecryptable,
     ));
-    assert!(room.message("$m").is_unable_to_decrypt);
+    assert!(room.message("$m").content == MessageContent::UnableToDecrypt);
 
     let dirty = room.apply_stored(stored_as(
         &text("$m", ALICE, 1, "hi"),
@@ -353,7 +353,7 @@ fn an_edit_decrypted_late_applies_then() {
         Encryption::Undecryptable,
     ));
     assert_eq!(room.message("$m").body, "hi");
-    assert!(room.message("$e").is_unable_to_decrypt);
+    assert!(room.message("$e").content == MessageContent::UnableToDecrypt);
 
     let dirty = room.apply_stored(stored_as(
         &edit("$e", ALICE, 2, "$m", "edited"),
@@ -489,7 +489,7 @@ fn a_redacted_message_keeps_who_did_it_and_nothing_of_what_it_said() {
         redaction("$r", MODERATOR, 3, "$m"),
     ]);
     let shown = room.message("$m");
-    let Some(deleted) = shown.redaction else {
+    let MessageContent::Redacted { redaction: deleted } = shown.content else {
         panic!("the message reads as deleted");
     };
     assert_eq!(deleted.redacted_by_id.as_deref(), Some(MODERATOR));
@@ -506,7 +506,7 @@ fn a_stripped_event_names_its_redaction_from_unsigned() {
     let mut stripped = message("$m", ALICE, 1, json!({}));
     stripped["unsigned"] = json!({ "redacted_because": redaction("$r", ME, 2, "$m") });
     let shown = Room::with(&[stripped]).message("$m");
-    let Some(deleted) = shown.redaction else {
+    let MessageContent::Redacted { redaction: deleted } = shown.content else {
         panic!("the message reads as deleted");
     };
     assert!(deleted.is_redacted_by_me);
@@ -517,7 +517,7 @@ fn a_stripped_event_whose_redaction_is_unusable_still_reads_as_deleted() {
     let mut stripped = message("$m", ALICE, 1, json!({}));
     stripped["unsigned"] = json!({ "redacted_because": { "unexpected": true } });
     let shown = Room::with(&[stripped]).message("$m");
-    let Some(deleted) = shown.redaction else {
+    let MessageContent::Redacted { redaction: deleted } = shown.content else {
         panic!("the message reads as deleted");
     };
     assert_eq!(deleted.redacted_by_id, None);
@@ -528,7 +528,7 @@ fn v11_redactions_name_their_target_in_the_content_and_older_ones_at_the_top() {
     let mut older = event("m.room.redaction", "$r", ALICE, 2, json!({}));
     older["redacts"] = json!("$m");
     let room = Room::with(&[text("$m", ALICE, 1, "hi"), older]);
-    assert!(room.message("$m").redaction.is_some());
+    assert!(room.message("$m").content.redaction().is_some());
 }
 
 #[test]
@@ -538,7 +538,7 @@ fn redacting_a_redaction_does_not_bring_the_message_back() {
         redaction("$r", ALICE, 2, "$m"),
         redaction("$r2", ALICE, 3, "$r"),
     ]);
-    assert!(room.message("$m").redaction.is_some());
+    assert!(room.message("$m").content.redaction().is_some());
 }
 
 #[test]
@@ -1165,7 +1165,7 @@ fn a_local_echo_shows_the_spoiler_its_content_carries() {
     });
     assert!(
         room.projected(&local_id("t1"))
-            .is_some_and(|message| message.is_spoiler)
+            .is_some_and(|message| message.content.spoiler().is_some())
     );
 }
 
@@ -1604,7 +1604,7 @@ fn a_notice_stays_a_notice_through_an_edit_that_says_so() {
         ),
         notice_edit,
     ]);
-    assert_eq!(room.message("$m").text_kind, ChatTextKind::Notice);
+    assert!(room.message("$m").content == MessageContent::Notice);
 }
 
 fn ignoring(room: &mut Room, user_id: &str) {
