@@ -42,6 +42,10 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         connection.execute_batch(include_str!("schema/v7.sql"))?;
         Ok(())
     },
+    |connection| {
+        connection.execute_batch(include_str!("schema/v8.sql"))?;
+        Ok(())
+    },
 ];
 
 pub(crate) fn current_version() -> u32 {
@@ -147,6 +151,36 @@ mod tests {
             connection.query_row(select, (), |row| Ok((row.get(0)?, row.get(1)?)))?;
         assert!(known);
         assert_eq!(silent, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_thread_count_keeps_its_count_and_is_bounded_anew_after_v8() -> TestResult {
+        let mut connection = Connection::open_in_memory()?;
+        migrate(&mut connection, &MIGRATIONS[..6])?;
+        connection.execute(
+            "INSERT INTO thread_counts(room_id, thread_root, replies, until, redacted)
+             VALUES ('!room:localhost', '$root', 5, 7, 1)",
+            (),
+        )?;
+
+        let select = "SELECT replies, until, redacted FROM thread_counts";
+        let read = |connection: &Connection| -> rusqlite::Result<(i64, Option<i64>, Option<i64>)> {
+            connection.query_row(select, (), |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+        };
+
+        migrate(&mut connection, &MIGRATIONS[..7])?;
+        assert_eq!(read(&connection)?, (5, Some(7), Some(1)));
+        migrate(&mut connection, MIGRATIONS)?;
+
+        assert_eq!(read(&connection)?, (5, None, None));
+        let listed = "SELECT COUNT(*) FROM thread_count_replies";
+        assert_eq!(
+            connection.query_row(listed, (), |row| row.get::<_, i64>(0))?,
+            0
+        );
         Ok(())
     }
 

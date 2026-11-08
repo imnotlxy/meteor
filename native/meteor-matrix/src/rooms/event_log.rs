@@ -249,25 +249,21 @@ pub(crate) fn bundled_thread_of(raw: &Raw<AnySyncTimelineEvent>) -> Option<Bundl
     })
 }
 
-/// What `bundled` says as of now, with `until` as how far it goes.
+/// What `bundled` says of the thread of `thread_root`. Which redactions the
+/// server knew of when it answered is not known.
 pub(crate) fn thread_count_of(
-    tx: &ReadTx<'_>,
     room_id: &RoomId,
     thread_root: &EventId,
     bundled: BundledThread,
-    until: Option<MilliSecondsSinceUnixEpoch>,
-) -> Result<ThreadCountRow, StoreError> {
-    let redacted = match until {
-        Some(until) => tx.thread_redacted_until(room_id, thread_root, until)?,
-        None => 0,
-    };
-    Ok(ThreadCountRow {
+) -> ThreadCountRow {
+    ThreadCountRow {
         room_id: room_id.to_owned(),
         thread_root: thread_root.to_owned(),
         replies: bundled.count,
-        until,
-        redacted,
-    })
+        until: bundled.latest,
+        redacted: None,
+        listed: Vec::new(),
+    }
 }
 
 /// What became of a copy of an event on reaching the store.
@@ -292,9 +288,7 @@ fn merge_content(
 ) -> Result<Merged, StoreError> {
     if tx.insert_event(copy)? {
         if let Some(bundled) = bundled_thread_of(&copy.raw) {
-            let until = bundled.latest;
-            let count = thread_count_of(tx, &copy.room_id, &copy.event_id, bundled, until)?;
-            tx.put_thread_count(&count)?;
+            tx.put_thread_count(&thread_count_of(&copy.room_id, &copy.event_id, bundled))?;
         }
         apply_stored_redaction(tx, copy, own_user)?;
         return Ok(Merged::New);

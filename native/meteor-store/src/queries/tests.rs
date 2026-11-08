@@ -1206,11 +1206,13 @@ async fn a_thread_count_comes_back_as_written_and_leaves_with_its_room() -> Test
         thread_root: root.clone(),
         replies: 5,
         until: None,
-        redacted: 0,
+        redacted: None,
+        listed: Vec::new(),
     };
     let bounded = crate::ThreadCountRow {
         until: Some(MilliSecondsSinceUnixEpoch(ruma::uint!(7))),
-        redacted: 2,
+        redacted: Some(2),
+        listed: vec![owned_event_id!("$b"), owned_event_id!("$a")],
         ..count.clone()
     };
     let written = count.clone();
@@ -1833,5 +1835,63 @@ async fn only_sticky_events_still_encrypted_wait_for_decryption() -> TestResult 
 
     let ids: Vec<_> = undecrypted.into_iter().map(|row| row.event_id).collect();
     assert_eq!(ids, vec![event_id!("$waiting").to_owned()]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_thread_reply_is_redacted_once_however_many_say_so() -> TestResult {
+    let fixture = fixture().await?;
+    let room = room_id!("!room:server");
+    let at = |ms: u32| MilliSecondsSinceUnixEpoch(UInt::from(ms));
+    let reply =
+        |id: &str, root: &str, ts: u32| -> Result<StoredEvent, Box<dyn std::error::Error>> {
+            Ok(StoredEvent {
+                ts: at(ts),
+                thread_root: Some(ruma::OwnedEventId::try_from(root)?),
+                ..event(room, id)?
+            })
+        };
+    let redaction = |id: &str, ts: u32| -> Result<StoredEvent, Box<dyn std::error::Error>> {
+        Ok(StoredEvent {
+            ts: at(ts),
+            event_type: TimelineEventType::RoomRedaction,
+            relates_to: Some(owned_event_id!("$by_both")),
+            ..event(room, id)?
+        })
+    };
+    let events = [
+        StoredEvent {
+            raw: raw(r#"{"unsigned":{"redacted_because":{"origin_server_ts":9}}}"#)?,
+            redacted: true,
+            ..reply("$by_both", "$root", 2)?
+        },
+        redaction("$redaction", 5)?,
+        redaction("$again", 15)?,
+        reply("$standing", "$root", 3)?,
+        StoredEvent {
+            redacted: true,
+            ..reply("$elsewhere", "$other", 4)?
+        },
+    ];
+    fixture
+        .store
+        .write_replayable(move |tx| events.iter().try_for_each(|event| tx.put_event(event)))
+        .await?;
+
+    let redacted = fixture
+        .store
+        .read(move |tx| {
+            let of_root = tx.redacted_thread_replies(room, Some(event_id!("$root")))?;
+            let of_room = tx.redacted_thread_replies(room, None)?;
+            Ok((of_root, of_room.len()))
+        })
+        .await?;
+
+    let by_both = crate::RedactedReply {
+        thread_root: owned_event_id!("$root"),
+        ts: at(2),
+        sender: event(room, "$by_both")?.sender,
+    };
+    assert_eq!(redacted, (vec![by_both], 2));
     Ok(())
 }

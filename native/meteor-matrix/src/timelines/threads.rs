@@ -3,8 +3,18 @@
 //! A page says how a thread stood when the server answered. What came since
 //! is in the store, and is worked out whenever the list is read: replies newer
 //! than the newest the server knew of count on top of its count, and those it
-//! counted that were redacted since come off it. The list keeps its order and
-//! takes in no new threads until it is reloaded.
+//! counted that were redacted after it answered come off it. The list keeps
+//! its order and takes in no new threads until it is reloaded.
+//!
+//! Which redactions a server had seen when it answered is only certain for
+//! those the store held before asking, as everything in the store came from
+//! that server. The time of a redaction tells nothing of when it reached the
+//! server, which federation may take long for, and neither does the time of
+//! the answer, which servers need not give. So a count with a redaction of a
+//! reply it took in that the store learned of later, or of no known time, is
+//! shown less that reply, and asked for anew when it shows. Replies older
+//! than the latest one the server knew of are taken to be in its count
+//! whenever they arrive.
 //!
 //! A count only means something with how far it goes, so the two always come
 //! from one snapshot. Synapse bundles both. Continuwuity bundles neither the
@@ -15,19 +25,23 @@ use super::{
     Timelines, lock,
     pagination::{ids_of, store_error},
 };
-use crate::rooms::event_log;
+use crate::rooms::{account::AccountView, event_log};
 use futures_util::{
     FutureExt, StreamExt,
     future::{BoxFuture, Shared, join_all},
     stream::FuturesUnordered,
 };
 use meteor_dto::{HubResult, RoomThreadData, RoomThreadsPageData, ThreadEventPreviewData};
-use meteor_store::{ReadTx, StoreError, ThreadCountRow};
+use meteor_net::{NetError, SendOptions};
+use meteor_store::{ReadTx, RedactedReply, StoreError, ThreadCountRow};
 use ruma::{
-    EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, RoomId,
+    EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId,
     api::{
         Direction,
-        client::{relations::get_relating_events_with_rel_type, threads::get_threads},
+        client::{
+            relations::get_relating_events_with_rel_type, room::get_room_event,
+            threads::get_threads,
+        },
     },
     events::{AnySyncTimelineEvent, relation::RelationType},
     serde::Raw,
@@ -35,7 +49,7 @@ use ruma::{
 };
 use serde::Deserialize;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::Arc,
 };
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
@@ -48,7 +62,7 @@ struct ThreadList {
     end_reached: bool,
     threads: Vec<ListedThread>,
     /// Latest replies on their way, which whoever else needs them joins.
-    fills: HashMap<OwnedEventId, ReplyFill>,
+    fills: HashMap<(OwnedEventId, Lack), ReplyFill>,
     /// Which load of the list this is, as a fill outliving a reload must not
     /// write to the thread of the same root in the new list.
     generation: u64,
@@ -61,108 +75,224 @@ struct ListedThread {
     root: OwnedEventId,
     latest: Option<OwnedEventId>,
     num_replies: u32,
-    /// How far `num_replies` goes. Unknown as long as the server only gave
-    /// the content of the latest reply, until that reply is fetched.
+    /// What `num_replies` took in. Unknown as long as the server gave no time
+    /// of the latest reply, until the replies are listed.
     counted: Option<Counted>,
 }
 
-/// The replies `num_replies` took in.
-#[derive(Clone, Copy)]
+/// The replies a server's answer took in, which left out those of whom the
+/// user ignored then.
+#[derive(Clone)]
 struct Counted {
-    until: MilliSecondsSinceUnixEpoch,
-    /// Redacted before the count, which so left them out.
-    redacted: u64,
+    ignored: Arc<BTreeSet<OwnedUserId>>,
+    replies: CountedReplies,
+}
+
+#[derive(Clone)]
+enum CountedReplies {
+    /// Those up to `until`, of which the server had left out at least the
+    /// `redacted` the store knew as redacted before asking.
+    Stated {
+        until: MilliSecondsSinceUnixEpoch,
+        redacted: Option<u64>,
+    },
+    Listed(Arc<ListedReplies>),
 }
 
 impl Counted {
-    fn at(
-        tx: &ReadTx<'_>,
-        room_id: &RoomId,
-        root: &EventId,
-        until: MilliSecondsSinceUnixEpoch,
-    ) -> Result<Self, StoreError> {
-        let redacted = tx.thread_redacted_until(room_id, root, until)?;
-        Ok(Self { until, redacted })
+    fn until(&self) -> MilliSecondsSinceUnixEpoch {
+        match &self.replies {
+            CountedReplies::Stated { until, .. } => *until,
+            CountedReplies::Listed(listed) => listed.until,
+        }
     }
 }
 
-/// A reply fetched for a thread the list has none to show of.
-#[derive(Clone)]
-struct LatestReply {
-    event_id: OwnedEventId,
-    preview: Option<ThreadEventPreviewData>,
+/// What a thread of the list lacks, which only the server can tell.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Lack {
+    /// Its count is sure, but not which reply is the latest.
+    Latest,
+    /// A count that is sure.
+    Count,
+    /// A count that goes by anything, as the server gave no time with it.
+    Bound,
 }
 
-/// What a fill found. A thread whose count goes by nothing also gets a new
-/// count, as the one the page gave says nothing of the replies now known.
+/// What a fill found. A count comes with what it took in, as the one the page
+/// gave says nothing of the replies now known.
 #[derive(Clone)]
 struct Fill {
-    latest: LatestReply,
-    listed: Option<Arc<ListedReplies>>,
+    latest: Option<OwnedEventId>,
+    counted: Option<(u32, Counted)>,
 }
 
-/// The replies of a thread as `/relations` lists them, from the newest of its
-/// first page back. Later pages go on from that page, so replies sent in the
-/// meantime stay out however busy the thread is, and come on top by their
-/// time. Redacted replies are not listed, which makes this the count too.
+/// The replies of a thread as `/relations` lists them, newest first, from the
+/// newest of its first page back. Later pages go on from that page, so
+/// replies sent in the meantime stay out however busy the thread is, and come
+/// on top by their time. Redacted replies are not listed, so those listed
+/// that still stand are the count.
 struct ListedReplies {
     replies: Vec<OwnedEventId>,
     latest: OwnedEventId,
     until: MilliSecondsSinceUnixEpoch,
 }
 
-impl ListedReplies {
-    /// Those a redaction seen since being listed has not taken away.
-    fn standing(&self, tx: &ReadTx<'_>, room_id: &RoomId) -> Result<u64, StoreError> {
-        let mut standing = 0;
-        for reply in &self.replies {
-            standing += u64::from(tx.event_stands(room_id, reply)?);
-        }
-        Ok(standing)
-    }
-}
-
-/// A thread's size and how far it goes, as of one moment.
+/// A thread's size and how far it goes, as of one answer.
 enum ThreadSnapshot {
     Stated {
         count: u64,
         until: MilliSecondsSinceUnixEpoch,
-        /// When the replies known as redacted before asking were sent. Only
-        /// those are sure to be out of `count`: one seen later may be news
-        /// to the answer.
-        redacted_before: Vec<MilliSecondsSinceUnixEpoch>,
+        latest: Option<OwnedEventId>,
+        redacted: u64,
     },
     Listed(ListedReplies),
 }
 
 impl ThreadSnapshot {
-    fn row(
-        self,
-        tx: &ReadTx<'_>,
-        room_id: &RoomId,
-        root: &EventId,
-    ) -> Result<ThreadCountRow, StoreError> {
-        let (replies, until, redacted) = match self {
+    fn row(self, room_id: &RoomId, root: &EventId) -> ThreadCountRow {
+        let (replies, until, redacted, listed) = match self {
             Self::Stated {
                 count,
                 until,
-                redacted_before,
-            } => {
-                let before = redacted_before.iter().filter(|ts| **ts <= until);
-                (count, until, before.count() as u64)
-            }
+                redacted,
+                ..
+            } => (count, until, Some(redacted), Vec::new()),
             Self::Listed(listed) => {
-                let redacted = tx.thread_redacted_until(room_id, root, listed.until)?;
-                (listed.standing(tx, room_id)?, listed.until, redacted)
+                let replies = listed.replies.len() as u64;
+                (replies, listed.until, None, listed.replies)
             }
         };
-        Ok(ThreadCountRow {
+        ThreadCountRow {
             room_id: room_id.to_owned(),
             thread_root: root.to_owned(),
             replies,
             until: Some(until),
             redacted,
+            listed,
+        }
+    }
+
+    fn into_fill(self, ignored: BTreeSet<OwnedUserId>) -> Fill {
+        let ignored = Arc::new(ignored);
+        let (num_replies, latest, replies) = match self {
+            Self::Stated {
+                count,
+                until,
+                latest,
+                redacted,
+            } => {
+                let redacted = Some(redacted);
+                (count, latest, CountedReplies::Stated { until, redacted })
+            }
+            Self::Listed(listed) => {
+                let num_replies = listed.replies.len() as u64;
+                let latest = Some(listed.latest.clone());
+                (
+                    num_replies,
+                    latest,
+                    CountedReplies::Listed(Arc::new(listed)),
+                )
+            }
+        };
+        Fill {
+            latest,
+            counted: Some((saturated(num_replies), Counted { ignored, replies })),
+        }
+    }
+}
+
+/// What the store knew before a server was asked: who was ignored, and which
+/// replies were redacted.
+struct KnownBefore {
+    ignored: BTreeSet<OwnedUserId>,
+    redacted: Vec<RedactedReply>,
+}
+
+impl KnownBefore {
+    /// How many replies of the thread up to `until` that the server counts
+    /// it had left out as redacted.
+    fn redacted(&self, root: &EventId, until: MilliSecondsSinceUnixEpoch) -> u64 {
+        let redacted = self.redacted.iter().filter(|reply| {
+            reply.thread_root == root && reply.ts <= until && !self.ignored.contains(&reply.sender)
+        });
+        redacted.count() as u64
+    }
+}
+
+/// A count as it stands by what the store holds now.
+pub(super) struct Standing {
+    pub(super) count: u64,
+    /// Whether the server's count is known to hold all the redactions it
+    /// took off. One it may have missed was taken off as well, but only the
+    /// server can tell.
+    pub(super) sure: bool,
+}
+
+/// Which replies of a thread count, by what the store holds now: those not
+/// redacted, by no one ignored. A server leaves out the replies of those
+/// ignored too.
+pub(super) struct Counting<'a> {
+    pub(super) tx: &'a ReadTx<'a>,
+    pub(super) room_id: &'a RoomId,
+    pub(super) root: &'a EventId,
+    pub(super) ignored: &'a BTreeSet<OwnedUserId>,
+}
+
+impl Counting<'_> {
+    /// Of the `replies` a server counted up to `until`, how many still count,
+    /// with the `redacted` known before asking as left out already.
+    pub(super) fn stated(
+        &self,
+        replies: u64,
+        until: MilliSecondsSinceUnixEpoch,
+        redacted: Option<u64>,
+    ) -> Result<Standing, StoreError> {
+        let now = self
+            .tx
+            .redacted_thread_replies(self.room_id, Some(self.root))?;
+        let now = now
+            .iter()
+            .filter(|reply| reply.ts <= until && self.counts(&reply.sender))
+            .count() as u64;
+        let since = now.saturating_sub(redacted.unwrap_or_default());
+        Ok(Standing {
+            count: replies.saturating_sub(since),
+            sure: since == 0,
         })
+    }
+
+    /// Those of `listed` that still count, in their order.
+    pub(super) fn listed(&self, listed: &[OwnedEventId]) -> Result<Vec<OwnedEventId>, StoreError> {
+        let standing = self.tx.standing_senders(self.room_id, listed)?;
+        Ok(self.counted(standing))
+    }
+
+    /// The replies newer than `after` that count, newest first.
+    fn newer(&self, after: MilliSecondsSinceUnixEpoch) -> Result<Vec<OwnedEventId>, StoreError> {
+        let standing = self
+            .tx
+            .thread_standing_after(self.room_id, self.root, Some(after))?;
+        Ok(self.counted(standing))
+    }
+
+    /// Whether the reply is stored, not redacted and by no one ignored.
+    fn shows(&self, reply: &OwnedEventId) -> Result<bool, StoreError> {
+        let standing = self
+            .tx
+            .standing_senders(self.room_id, std::slice::from_ref(reply))?;
+        Ok(!self.counted(standing).is_empty())
+    }
+
+    fn counted(&self, replies: Vec<(OwnedEventId, OwnedUserId)>) -> Vec<OwnedEventId> {
+        let counted = replies
+            .into_iter()
+            .filter(|(_, sender)| self.counts(sender));
+        counted.map(|(reply, _)| reply).collect()
+    }
+
+    fn counts(&self, sender: &OwnedUserId) -> bool {
+        !self.ignored.contains(sender)
     }
 }
 
@@ -228,36 +358,41 @@ impl Timelines {
             }
             (list.threads.clone(), list.end_reached, list.generation)
         };
-        let shown = self.threads_as_shown(room_id, threads).await?;
+        let shown = self.threads_as_shown(room_id, threads.clone()).await?;
         let threads = self
-            .with_latest_replies(room_id, &list, generation, shown)
-            .await;
+            .with_latest_replies(room_id, &list, generation, threads, shown)
+            .await?;
         Ok(RoomThreadsPageData {
             threads,
             end_reached,
         })
     }
 
-    /// Fills in what the list has no latest reply of. That goes to the
-    /// network, which the next request need not wait for.
+    /// Fills in what the list lacks of its threads. That goes to the network,
+    /// which the next request need not wait for. A reply may come with the
+    /// fill, so the threads are shown anew from the store afterwards, the
+    /// count along with the latest reply.
     async fn with_latest_replies(
         &self,
         room_id: &RoomId,
         list: &AsyncMutex<ThreadList>,
         generation: u64,
+        threads: Vec<ListedThread>,
         shown: Vec<ShownThread>,
-    ) -> Vec<RoomThreadData> {
+    ) -> HubResult<Vec<RoomThreadData>> {
         let fills: Vec<_> = {
             let mut list = list.lock().await;
             shown
                 .iter()
                 .map(|thread| {
-                    thread
-                        .needs_latest_reply
-                        .then(|| self.fill_of(&mut list, room_id, thread))
+                    let lack = thread.lack?;
+                    Some(self.fill_of(&mut list, room_id, &thread.root_id, lack))
                 })
                 .collect()
         };
+        if fills.iter().all(Option::is_none) {
+            return Ok(shown.into_iter().map(ShownThread::into_data).collect());
+        }
         let fetched = join_all(fills.into_iter().map(|fill| async move {
             match fill {
                 Some(fill) => fill.await,
@@ -265,115 +400,52 @@ impl Timelines {
             }
         }))
         .await;
-        let recounted = self
-            .remember_fills(room_id, list, generation, &shown, &fetched)
-            .await;
-        let threads = shown.into_iter().zip(fetched);
-        threads
-            .map(|(thread, fetched)| RoomThreadData {
-                num_replies: recounted
-                    .get(&thread.root_id)
-                    .copied()
-                    .unwrap_or(thread.num_replies),
-                root: thread.root,
-                latest_reply: match fetched {
-                    Some(fetched) => fetched.latest.preview,
-                    None => thread.latest_reply,
-                },
-            })
-            .collect()
+        let threads = remember_fills(list, generation, threads, &shown, &fetched).await;
+        let shown = self.threads_as_shown(room_id, threads).await?;
+        Ok(shown.into_iter().map(ShownThread::into_data).collect())
     }
 
-    fn fill_of(&self, list: &mut ThreadList, room_id: &RoomId, thread: &ShownThread) -> ReplyFill {
-        let (this, room_id) = (self.clone(), room_id.to_owned());
-        let (root, uncounted) = (thread.root_id.clone(), thread.uncounted);
+    fn fill_of(
+        &self,
+        list: &mut ThreadList,
+        room_id: &RoomId,
+        root: &EventId,
+        lack: Lack,
+    ) -> ReplyFill {
+        let (this, room_id, root) = (self.clone(), room_id.to_owned(), root.to_owned());
         list.fills
-            .entry(thread.root_id.clone())
+            .entry((root.clone(), lack))
             .or_insert_with(|| {
-                async move { this.fill_thread(&room_id, &root, uncounted).await }
+                async move { this.fill_thread(&room_id, &root, lack).await }
                     .boxed()
                     .shared()
             })
             .clone()
     }
 
-    async fn fill_thread(&self, room_id: &RoomId, root: &EventId, uncounted: bool) -> Option<Fill> {
-        if !uncounted {
-            let latest = self.fetch_latest_reply(room_id, root).await?;
-            return Some(Fill {
-                latest,
-                listed: None,
-            });
-        }
-        let listed = self.list_replies(room_id, root).await?;
-        let latest = self.latest_reply(room_id, listed.latest.clone()).await?;
-        Some(Fill {
-            latest,
-            listed: Some(Arc::new(listed)),
-        })
-    }
-
-    /// What was fetched is not asked for again until the thread changes.
-    /// What failed gets its next chance when the list is next read. Gives the
-    /// count of each thread that got a new one.
-    async fn remember_fills(
-        &self,
-        room_id: &RoomId,
-        list: &AsyncMutex<ThreadList>,
-        generation: u64,
-        shown: &[ShownThread],
-        fetched: &[Option<Fill>],
-    ) -> HashMap<OwnedEventId, u32> {
-        let filled: Vec<_> = shown.iter().zip(fetched).collect();
-        let asked = filled
-            .iter()
-            .filter(|(thread, _)| thread.needs_latest_reply);
-        if asked.clone().next().is_none() {
-            return HashMap::new();
-        }
-        let listed: Vec<_> = filled
-            .iter()
-            .filter_map(|(thread, fetched)| {
-                let listed = fetched.as_ref()?.listed.clone()?;
-                Some((thread.root_id.clone(), listed))
-            })
-            .collect();
-        let read_room = room_id.to_owned();
-        let recounted = self
-            .inner
-            .store
-            .read(move |tx| {
-                let recounted = listed.into_iter().map(|(root, listed)| {
-                    let recount = Recount::of(tx, &read_room, &root, &listed)?;
-                    Ok((root, recount))
-                });
-                recounted.collect::<Result<HashMap<_, _>, StoreError>>()
-            })
-            .await;
-        let Ok(recounted) = recounted else {
-            return HashMap::new();
-        };
-        let mut list = list.lock().await;
-        if list.generation == generation {
-            for (thread, fetched) in asked {
-                list.fills.remove(&thread.root_id);
-                let Some(fetched) = fetched else { continue };
-                let mut threads = list.threads.iter_mut();
-                let Some(listed) = threads.find(|listed| listed.root == thread.root_id) else {
-                    continue;
-                };
-                listed.latest = Some(fetched.latest.event_id.clone());
-                if let Some(recount) = recounted.get(&thread.root_id) {
-                    listed.num_replies = recount.num_replies;
-                    listed.counted = Some(recount.counted);
-                }
+    async fn fill_thread(&self, room_id: &RoomId, root: &EventId, lack: Lack) -> Option<Fill> {
+        match lack {
+            Lack::Latest => Some(Fill {
+                latest: Some(self.fetch_latest_reply(room_id, root).await?),
+                counted: None,
+            }),
+            Lack::Count => {
+                let (ignored, snapshot) = self.thread_snapshot(room_id, root).await?;
+                Some(snapshot.into_fill(ignored))
+            }
+            Lack::Bound => {
+                let known = self.known_before(room_id, Some(root)).await.ok()?;
+                let listed = self.list_replies(room_id, root).await?;
+                Some(ThreadSnapshot::Listed(listed).into_fill(known.ignored))
             }
         }
-        let shown = recounted.into_iter();
-        shown.map(|(root, recount)| (root, recount.shown)).collect()
     }
 
     async fn load_thread_page(&self, room_id: &RoomId, list: &mut ThreadList) -> HubResult<()> {
+        let known = self
+            .known_before(room_id, None)
+            .await
+            .map_err(store_error)?;
         let mut request = get_threads::v1::Request::new(room_id.to_owned());
         request.from = list.next_batch.clone();
         let response = self
@@ -393,25 +465,36 @@ impl Timelines {
             .collect();
         self.store_events(room_id, &roots).await?;
         self.store_events(room_id, &latest).await?;
-        let read_room = room_id.to_owned();
-        let listed = self
-            .inner
-            .store
-            .read(move |tx| {
-                let readable = roots.iter().filter_map(|root| {
-                    let event = event_log::stored_event(&read_room, root)?;
-                    Some((event.event_id, thread_of(root)))
-                });
-                readable
-                    .map(|(root, summary)| listed_thread(tx, &read_room, root, summary))
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .await
-            .map_err(store_error)?;
+        let ignored = Arc::new(known.ignored.clone());
+        let listed = roots.iter().filter_map(|root| {
+            let event = event_log::stored_event(room_id, root)?;
+            Some(listed_thread(event.event_id, root, &known, &ignored))
+        });
         list.threads.extend(listed);
         list.end_reached = response.next_batch.is_none();
         list.next_batch = response.next_batch;
         Ok(())
+    }
+
+    /// Who is ignored and what replies of the room's threads, or of the
+    /// thread of `root`, the store knows as redacted, to read before asking
+    /// the server.
+    async fn known_before(
+        &self,
+        room_id: &RoomId,
+        root: Option<&EventId>,
+    ) -> Result<KnownBefore, StoreError> {
+        let own_user_id = self.inner.own_user_id.clone();
+        let (room_id, root) = (room_id.to_owned(), root.map(ToOwned::to_owned));
+        self.inner
+            .store
+            .read(move |tx| {
+                Ok(KnownBefore {
+                    ignored: AccountView::read(tx, &own_user_id)?.ignored,
+                    redacted: tx.redacted_thread_replies(&room_id, root.as_deref())?,
+                })
+            })
+            .await
     }
 
     /// What of `threads` shows, as they stand now: a root that's hidden takes
@@ -428,18 +511,31 @@ impl Timelines {
                 let Some(root) = core.preview_of_stored(tx, &thread.root)? else {
                     continue;
                 };
-                let (num_replies, latest) = standing_of(tx, &owned_room, &thread)?;
+                let counting = Counting {
+                    tx,
+                    room_id: &owned_room,
+                    root: &thread.root,
+                    ignored: core.ignored(),
+                };
+                let (num_replies, latest, sure) = standing_of(&counting, &thread)?;
                 let latest_reply = match &latest {
                     Some(latest) => core.preview_of_stored(tx, latest)?,
                     None => None,
+                };
+                let lack = match &thread.counted {
+                    Some(counted) if !sure || *counted.ignored != *core.ignored() => {
+                        Some(Lack::Count)
+                    }
+                    _ if num_replies == 0 => None,
+                    None => Some(Lack::Bound),
+                    Some(_) => latest.is_none().then_some(Lack::Latest),
                 };
                 shown.push(ShownThread {
                     root,
                     root_id: thread.root,
                     num_replies,
                     latest_reply,
-                    needs_latest_reply: latest.is_none() && num_replies > 0,
-                    uncounted: thread.counted.is_none(),
+                    lack,
                 });
             }
             Ok(shown)
@@ -447,11 +543,9 @@ impl Timelines {
         .await
     }
 
-    /// For thread summaries without a latest reply to show, because some
-    /// homeservers bundle only its content.
-    /// Answers what threads whose server gave no time for their count ask
-    /// for, side by side so that a long thread holds up no other. Runs as
-    /// long as the account does.
+    /// Answers what threads ask whose count goes by nothing, or by what only
+    /// the server can confirm, side by side so that a long thread holds up
+    /// no other. Runs as long as the account does.
     pub(super) async fn bound_thread_counts(
         &self,
         mut unbounded: mpsc::UnboundedReceiver<(OwnedRoomId, OwnedEventId)>,
@@ -478,18 +572,30 @@ impl Timelines {
     }
 
     /// What the stored root says may date from long before the replies
-    /// stored since, so the count and how far it goes are asked for anew.
+    /// stored since, so the count and how far it goes are asked for anew. A
+    /// count the server gave before the user ignored someone else, or no
+    /// longer did, says nothing any more and is asked for again.
     async fn bound_thread_count(&self, room_id: &RoomId, root: &EventId) -> Option<()> {
-        let snapshot = self.thread_snapshot(room_id, root).await?;
-        let (wanted, thread) = (room_id.to_owned(), root.to_owned());
-        self.inner
-            .store
-            .write_replayable(move |tx| {
-                let count = snapshot.row(tx, &wanted, &thread)?;
-                tx.put_thread_count(&count)
-            })
-            .await
-            .ok()?;
+        loop {
+            let (ignored, snapshot) = self.thread_snapshot(room_id, root).await?;
+            let row = snapshot.row(room_id, root);
+            let own_user_id = self.inner.own_user_id.clone();
+            let written = self
+                .inner
+                .store
+                .write_replayable(move |tx| {
+                    if AccountView::read(tx, &own_user_id)?.ignored != ignored {
+                        return Ok(false);
+                    }
+                    tx.put_thread_count(&row)?;
+                    Ok(true)
+                })
+                .await
+                .ok()?;
+            if written {
+                break;
+            }
+        }
         let core = self.existing_core(room_id)?;
         let root = root.to_owned();
         self.run_on(core, move |core, tx, sink| {
@@ -499,9 +605,17 @@ impl Timelines {
         .ok()
     }
 
-    async fn thread_snapshot(&self, room_id: &RoomId, root: &EventId) -> Option<ThreadSnapshot> {
-        let redacted_before = self.redacted_replies(room_id, root).await?;
-        let fresh = self.request_event(room_id, root).await.ok()?;
+    /// The thread as the server tells of it now, with who was ignored when
+    /// it was asked.
+    async fn thread_snapshot(
+        &self,
+        room_id: &RoomId,
+        root: &EventId,
+    ) -> Option<(BTreeSet<OwnedUserId>, ThreadSnapshot)> {
+        let known = self.known_before(room_id, Some(root)).await.ok()?;
+        let fresh = self.event_now(room_id, root).await.ok()?;
+        let latest = thread_of(&fresh).and_then(|thread| thread.latest_event);
+        self.store_events(room_id, latest.as_slice()).await.ok()?;
         let bundled = event_log::bundled_thread_of(&fresh).unwrap_or_default();
         let until = match (bundled.latest, &bundled.latest_id) {
             (Some(latest), _) => latest,
@@ -509,35 +623,29 @@ impl Timelines {
             (None, None) if bundled.count == 0 => fresh.get_field("origin_server_ts").ok()??,
             (None, None) => {
                 let listed = self.list_replies(room_id, root).await?;
-                return Some(ThreadSnapshot::Listed(listed));
+                return Some((known.ignored, ThreadSnapshot::Listed(listed)));
             }
         };
-        Some(ThreadSnapshot::Stated {
+        let snapshot = ThreadSnapshot::Stated {
             count: bundled.count,
             until,
-            redacted_before,
-        })
+            latest: bundled.latest_id,
+            redacted: known.redacted(root, until),
+        };
+        Some((known.ignored, snapshot))
     }
 
-    async fn redacted_replies(
+    /// An event as the server has it now. A rate limit is waited out, as
+    /// what asks for it waits for nothing else.
+    async fn event_now(
         &self,
         room_id: &RoomId,
-        root: &EventId,
-    ) -> Option<Vec<MilliSecondsSinceUnixEpoch>> {
-        let (wanted, thread) = (room_id.to_owned(), root.to_owned());
-        self.inner
-            .store
-            .read(move |tx| {
-                let mut redacted = Vec::new();
-                for reply in tx.thread_events(&wanted, &thread)? {
-                    if !tx.event_stands(&wanted, &reply.event_id)? {
-                        redacted.push(reply.ts);
-                    }
-                }
-                Ok(redacted)
-            })
-            .await
-            .ok()
+        event_id: &EventId,
+    ) -> Result<Raw<AnySyncTimelineEvent>, NetError> {
+        let request = get_room_event::v3::Request::new(room_id.to_owned(), event_id.to_owned());
+        let options = SendOptions::waiting_out_rate_limits();
+        let response = self.inner.net.send_with(request, options).await?;
+        Ok(response.event.cast_unchecked())
     }
 
     async fn time_of(
@@ -555,7 +663,7 @@ impl Timelines {
         if let Some(stored) = stored {
             return Some(stored.ts);
         }
-        let fetched = self.request_event(room_id, event_id).await.ok()?;
+        let fetched = self.event_now(room_id, event_id).await.ok()?;
         fetched.get_field("origin_server_ts").ok()?
     }
 
@@ -572,7 +680,8 @@ impl Timelines {
             let mut request = thread_relations(room_id, root);
             request.limit = Some(uint!(100));
             request.from = from;
-            let response = self.inner.net.send(request).await.ok()?;
+            let options = SendOptions::waiting_out_rate_limits();
+            let response = self.inner.net.send_with(request, options).await.ok()?;
             let events: Vec<Raw<AnySyncTimelineEvent>> = response
                 .chunk
                 .into_iter()
@@ -606,33 +715,27 @@ impl Timelines {
         room_id: &RoomId,
         root: &EventId,
     ) -> HubResult<Option<ThreadEventPreviewData>> {
-        let fetched = self.fetch_latest_reply(room_id, root).await;
-        Ok(fetched.and_then(|fetched| fetched.preview))
+        let Some(latest) = self.fetch_latest_reply(room_id, root).await else {
+            return Ok(None);
+        };
+        self.with_core(room_id, move |core, tx, _| {
+            core.preview_of_stored(tx, &latest)
+        })
+        .await
     }
 
-    async fn fetch_latest_reply(&self, room_id: &RoomId, root: &EventId) -> Option<LatestReply> {
+    async fn fetch_latest_reply(&self, room_id: &RoomId, root: &EventId) -> Option<OwnedEventId> {
         let mut request = thread_relations(room_id, root);
         request.limit = Some(uint!(1));
-        let response = self.inner.net.send(request).await.ok()?;
+        let options = SendOptions::waiting_out_rate_limits();
+        let response = self.inner.net.send_with(request, options).await.ok()?;
         let events: Vec<Raw<AnySyncTimelineEvent>> = response
             .chunk
             .into_iter()
             .map(Raw::cast_unchecked)
             .collect();
         self.store_events(room_id, &events).await.ok()?;
-        let event_id = ids_of(room_id, &events).into_iter().next()?;
-        self.latest_reply(room_id, event_id).await
-    }
-
-    async fn latest_reply(&self, room_id: &RoomId, event_id: OwnedEventId) -> Option<LatestReply> {
-        let shown_id = event_id.clone();
-        let preview = self
-            .with_core(room_id, move |core, tx, _| {
-                core.preview_of_stored(tx, &shown_id)
-            })
-            .await
-            .ok()?;
-        Some(LatestReply { event_id, preview })
+        ids_of(room_id, &events).into_iter().next()
     }
 
     /// Those holding on to the room's fills, each of which the list holds too.
@@ -655,32 +758,58 @@ struct ShownThread {
     root_id: OwnedEventId,
     num_replies: u32,
     latest_reply: Option<ThreadEventPreviewData>,
-    needs_latest_reply: bool,
-    uncounted: bool,
+    lack: Option<Lack>,
 }
 
-/// A list entry's count as listing its replies gave it.
-struct Recount {
-    num_replies: u32,
-    counted: Counted,
-    /// With the replies stored since on top.
-    shown: u32,
+impl ShownThread {
+    fn into_data(self) -> RoomThreadData {
+        RoomThreadData {
+            root: self.root,
+            num_replies: self.num_replies,
+            latest_reply: self.latest_reply,
+        }
+    }
 }
 
-impl Recount {
-    fn of(
-        tx: &ReadTx<'_>,
-        room_id: &RoomId,
-        root: &EventId,
-        listed: &ListedReplies,
-    ) -> Result<Self, StoreError> {
-        let standing = listed.standing(tx, room_id)?;
-        let newer = tx.thread_replies_after(room_id, root, Some(listed.until))?;
-        Ok(Self {
-            num_replies: saturated(standing),
-            counted: Counted::at(tx, room_id, root, listed.until)?,
-            shown: saturated(standing + newer),
-        })
+/// What was fetched is not asked for again until the thread changes. What
+/// failed gets its next chance when the list is next read. Gives `threads`
+/// with what was fetched.
+async fn remember_fills(
+    list: &AsyncMutex<ThreadList>,
+    generation: u64,
+    mut threads: Vec<ListedThread>,
+    shown: &[ShownThread],
+    fetched: &[Option<Fill>],
+) -> Vec<ListedThread> {
+    let mut list = list.lock().await;
+    let current = list.generation == generation;
+    for (thread, fetched) in shown.iter().zip(fetched) {
+        let Some(lack) = thread.lack else { continue };
+        if current {
+            list.fills.remove(&(thread.root_id.clone(), lack));
+        }
+        let Some(fetched) = fetched else { continue };
+        let listed = current
+            .then_some(list.threads.iter_mut())
+            .into_iter()
+            .flatten();
+        for filled in threads.iter_mut().chain(listed) {
+            if filled.root == thread.root_id {
+                take_fill(filled, fetched);
+            }
+        }
+    }
+    threads
+}
+
+fn take_fill(thread: &mut ListedThread, fill: &Fill) {
+    match &fill.counted {
+        Some((num_replies, counted)) => {
+            thread.latest = fill.latest.clone();
+            thread.num_replies = *num_replies;
+            thread.counted = Some(counted.clone());
+        }
+        None => thread.latest = fill.latest.clone().or(thread.latest.take()),
     }
 }
 
@@ -702,55 +831,63 @@ fn thread_relations(
 }
 
 fn listed_thread(
-    tx: &ReadTx<'_>,
-    room_id: &RoomId,
     root: OwnedEventId,
-    summary: Option<RootThread>,
-) -> Result<ListedThread, StoreError> {
-    let Some(summary) = summary else {
-        return Ok(ListedThread {
+    raw: &Raw<AnySyncTimelineEvent>,
+    known: &KnownBefore,
+    ignored: &Arc<BTreeSet<OwnedUserId>>,
+) -> ListedThread {
+    let Some(summary) = thread_of(raw) else {
+        return ListedThread {
             root,
             latest: None,
             num_replies: 0,
             counted: None,
-        });
+        };
     };
-    let bundled = summary.latest_event.as_ref();
-    let latest = bundled.and_then(|latest| latest.get_field("event_id").ok().flatten());
-    let until = bundled.and_then(|latest| latest.get_field("origin_server_ts").ok().flatten());
-    let counted = until
-        .map(|until| Counted::at(tx, room_id, &root, until))
-        .transpose()?;
-    Ok(ListedThread {
+    let bundled = event_log::bundled_thread_of(raw).unwrap_or_default();
+    let latest = summary.latest_event.as_ref();
+    let latest = latest.and_then(|latest| latest.get_field("event_id").ok().flatten());
+    let counted = bundled.latest.map(|until| Counted {
+        ignored: ignored.clone(),
+        replies: CountedReplies::Stated {
+            until,
+            redacted: Some(known.redacted(&root, until)),
+        },
+    });
+    ListedThread {
         root,
         latest,
         num_replies: summary.count.unwrap_or_default(),
         counted,
-    })
+    }
 }
 
-/// The number of replies and the latest of them, as they are by now. `None`
-/// for the latest when only the server can tell.
+/// The number of replies, the latest of them, and whether the number is
+/// sure, as they are by now. `None` for the latest when only the server can
+/// tell.
 fn standing_of(
-    tx: &ReadTx<'_>,
-    room_id: &RoomId,
+    counting: &Counting<'_>,
     thread: &ListedThread,
-) -> Result<(u32, Option<OwnedEventId>), StoreError> {
-    let Some(counted) = thread.counted else {
-        return Ok((thread.num_replies, thread.latest.clone()));
+) -> Result<(u32, Option<OwnedEventId>, bool), StoreError> {
+    let Some(counted) = &thread.counted else {
+        return Ok((thread.num_replies, thread.latest.clone(), true));
     };
-    let newer = tx.thread_replies_after(room_id, &thread.root, Some(counted.until))?;
-    let redacted = tx.thread_redacted_until(room_id, &thread.root, counted.until)?;
-    let num_replies = (u64::from(thread.num_replies) + newer)
-        .saturating_sub(redacted.saturating_sub(counted.redacted));
-    let num_replies = saturated(num_replies);
-    if newer > 0 {
-        let latest = tx.thread_latest_unredacted(room_id, &thread.root)?;
-        return Ok((num_replies, latest.map(|latest| latest.event_id)));
-    }
-    let latest = match &thread.latest {
-        Some(latest) if tx.event_stands(room_id, latest)? => Some(latest.clone()),
-        _ => None,
+    let newer = counting.newer(counted.until())?;
+    let (taken_in, latest, sure) = match &counted.replies {
+        CountedReplies::Stated { until, redacted } => {
+            let latest = match &thread.latest {
+                Some(latest) if counting.shows(latest)? => Some(latest.clone()),
+                _ => None,
+            };
+            let replies = u64::from(thread.num_replies);
+            let standing = counting.stated(replies, *until, *redacted)?;
+            (standing.count, latest, standing.sure)
+        }
+        CountedReplies::Listed(listed) => {
+            let standing = counting.listed(&listed.replies)?;
+            (standing.len() as u64, standing.into_iter().next(), true)
+        }
     };
-    Ok((num_replies, latest))
+    let num_replies = saturated(taken_in + newer.len() as u64);
+    Ok((num_replies, newer.into_iter().next().or(latest), sure))
 }

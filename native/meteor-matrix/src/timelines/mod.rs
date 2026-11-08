@@ -67,7 +67,8 @@ pub(crate) const MAX_RETAINED_MAIN_TIMELINES: usize = 10;
 pub(crate) struct Sink {
     pub(crate) snapshots: Arc<SnapshotStore>,
     pub(crate) emit: Arc<dyn Fn(AccountEvent) + Send + Sync>,
-    /// Threads the server has yet to say how far their count goes.
+    /// Threads the server has yet to say how far their count goes, or to
+    /// confirm it.
     pub(crate) unbounded_threads: mpsc::UnboundedSender<(OwnedRoomId, OwnedEventId)>,
 }
 

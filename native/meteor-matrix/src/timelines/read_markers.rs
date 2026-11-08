@@ -862,6 +862,13 @@ impl Timelines {
             .map_or(0, |core| std::mem::take(&mut lock(&core).largest_refresh))
     }
 
+    /// The threads the room asked the server about, in the order it asked.
+    #[cfg(test)]
+    pub(super) fn bounds_sent(&self, room_id: &RoomId) -> Vec<ruma::OwnedEventId> {
+        self.existing_core(room_id)
+            .map_or_else(Vec::new, |core| lock(&core).bounds_sent.clone())
+    }
+
     #[cfg(test)]
     pub(super) fn decrypt_attempts(&self) -> usize {
         self.inner

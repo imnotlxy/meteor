@@ -6,6 +6,10 @@ use crate::crypto::test_server::{ALICE, BOB};
 use crate::runtime::testing::state_event;
 use meteor_net::testing::Route;
 use serde_json::{Value, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 const CAROL: &str = "@carol:localhost";
 
@@ -211,4 +215,165 @@ async fn ignoring_yourself_hides_nothing() {
     chat.all_taken().await;
 
     assert_eq!(chat.bodies(&target), ["a"]);
+}
+
+/// `$root` as a server bundling only the content of its latest reply sends
+/// it, and `/relations` listing `$a`, `$b` and `$hidden` by Carol.
+fn listing_one_by_carol(chat: &Chat) -> Value {
+    let mut root = text("$root", "root", 1);
+    root["unsigned"] = json!({
+        "m.relations": {
+            "m.thread": {
+                "latest_event": { "content": { "msgtype": "m.text", "body": "?" } },
+                "count": 3,
+                "current_user_participated": false,
+            },
+        },
+    });
+    let answered = root.clone();
+    chat.answer(move |line, _| {
+        if line.contains("/relations/") {
+            let listed = [
+                in_thread(by(CAROL, "$hidden", "hidden", 4), "$root"),
+                in_thread(text("$b", "b", 3), "$root"),
+                in_thread(text("$a", "a", 2), "$root"),
+            ];
+            return Some(Route::ok(json!({ "chunk": listed })));
+        }
+        if line.contains("/threads") {
+            return Some(Route::ok(json!({ "chunk": [answered.clone()] })));
+        }
+        line.contains("/event/")
+            .then(|| Route::ok(answered.clone()))
+    });
+    root
+}
+
+#[tokio::test]
+async fn a_listed_reply_by_someone_ignored_neither_counts_nor_shows_in_a_summary() {
+    let chat = Chat::start("ignore-listed-summary", false).await;
+    let root = listing_one_by_carol(&chat);
+    ignore(&chat, &[CAROL]).await;
+    chat.say(vec![root]).await;
+
+    let target = chat.open().await;
+
+    chat.until_shown(&target, |shown| {
+        shown[0]["threadSummary"]["latestReply"]["eventId"] == "$b"
+    })
+    .await;
+    chat.settled(&target).await;
+    let shown = chat.shown(&target);
+    assert_eq!(shown[0]["threadSummary"]["numReplies"], 2, "{shown:?}");
+}
+
+#[tokio::test]
+async fn a_listed_reply_by_someone_ignored_neither_counts_nor_shows_in_the_thread_list() {
+    let chat = Chat::start("ignore-listed-threads", false).await;
+    listing_one_by_carol(&chat);
+    ignore(&chat, &[CAROL]).await;
+    chat.all_taken().await;
+
+    let page = must(
+        chat.session
+            .timelines
+            .room_threads(super::room(), false)
+            .await,
+    );
+
+    let thread = must(serde_json::to_value(&page.threads[0]));
+    assert_eq!(thread["numReplies"], 2, "{thread}");
+    assert_eq!(thread["latestReply"]["eventId"], "$b", "{thread}");
+}
+
+/// `$root` as servers count it with `$hidden` by Carol as its latest reply,
+/// or, once `ignoring` is set, without it.
+fn counting_one_by_carol(chat: &Chat, ignoring: &Arc<AtomicBool>) -> Value {
+    let root_counting = |count: u32, latest: Value| {
+        let mut root = text("$root", "root", 1);
+        root["unsigned"] = json!({
+            "m.relations": {
+                "m.thread": {
+                    "latest_event": latest,
+                    "count": count,
+                    "current_user_participated": false,
+                },
+            },
+        });
+        root
+    };
+    let hidden = in_thread(by(CAROL, "$hidden", "hidden", 4), "$root");
+    let before = root_counting(3, hidden);
+    let after = root_counting(2, in_thread(text("$b", "b", 3), "$root"));
+    let (answered, ignoring) = (before.clone(), ignoring.clone());
+    chat.answer(move |line, _| {
+        let root = if ignoring.load(Ordering::SeqCst) {
+            after.clone()
+        } else {
+            answered.clone()
+        };
+        if line.contains("/threads") {
+            return Some(Route::ok(json!({ "chunk": [root] })));
+        }
+        line.contains("/event/").then(|| Route::ok(root))
+    });
+    before
+}
+
+fn replies_one_by_carol() -> Vec<Value> {
+    vec![
+        in_thread(text("$a", "a", 2), "$root"),
+        in_thread(text("$b", "b", 3), "$root"),
+        in_thread(by(CAROL, "$hidden", "hidden", 4), "$root"),
+    ]
+}
+
+#[tokio::test]
+async fn ignoring_someone_asks_anew_for_a_count_that_took_them_in() {
+    let chat = Chat::start("ignore-stated-summary", false).await;
+    let ignoring = Arc::new(AtomicBool::new(false));
+    let root = counting_one_by_carol(&chat, &ignoring);
+    chat.say([vec![root], replies_one_by_carol()].concat())
+        .await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| {
+        shown[0]["threadSummary"]["numReplies"] == 3
+            && shown[0]["threadSummary"]["latestReply"]["eventId"] == "$hidden"
+    })
+    .await;
+
+    ignoring.store(true, Ordering::SeqCst);
+    ignore(&chat, &[CAROL]).await;
+
+    chat.until_shown(&target, |shown| {
+        shown[0]["threadSummary"]["numReplies"] == 2
+            && shown[0]["threadSummary"]["latestReply"]["eventId"] == "$b"
+    })
+    .await;
+    assert_eq!(chat.requests_with("/event/").len(), 1);
+}
+
+#[tokio::test]
+async fn ignoring_someone_asks_anew_for_a_listed_thread_they_were_latest_in() {
+    let chat = Chat::start("ignore-stated-threads", false).await;
+    let ignoring = Arc::new(AtomicBool::new(false));
+    counting_one_by_carol(&chat, &ignoring);
+    let said = by(CAROL, "$said", "said", 5);
+    chat.say([replies_one_by_carol(), vec![said]].concat())
+        .await;
+    let target = chat.open().await;
+    chat.until_bodies(&target, &["said"]).await;
+    let threads = &chat.session.timelines;
+    let page = must(threads.room_threads(super::room(), false).await);
+    let thread = must(serde_json::to_value(&page.threads[0]));
+    assert_eq!(thread["latestReply"]["eventId"], "$hidden", "{thread}");
+
+    ignoring.store(true, Ordering::SeqCst);
+    ignore(&chat, &[CAROL]).await;
+    chat.until_bodies(&target, &[]).await;
+    let page = must(threads.room_threads(super::room(), true).await);
+
+    let thread = must(serde_json::to_value(&page.threads[0]));
+    assert_eq!(thread["numReplies"], 2, "{thread}");
+    assert_eq!(thread["latestReply"]["eventId"], "$b", "{thread}");
 }

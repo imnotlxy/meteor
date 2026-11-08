@@ -597,8 +597,11 @@ async fn a_reply_redacted_before_the_count_does_not_come_off_it() {
 async fn a_redacted_latest_reply_is_asked_for_again_once() {
     let chat = Chat::start("thread-latest-gone", false).await;
     chat.answer(|line, _| {
-        if line.contains("/relations/") {
-            return Some(relations_page(vec![thread_reply("$before", "Before", 1)]));
+        if line.contains("/event/") {
+            return Some(Route::ok(root_counting(
+                1,
+                thread_reply("$before", "Before", 1),
+            )));
         }
         line.contains("/threads").then(|| {
             let mut page = thread_page();
@@ -621,7 +624,7 @@ async fn a_redacted_latest_reply_is_asked_for_again_once() {
     assert_eq!(thread["numReplies"], 1, "{thread}");
     assert_eq!(thread["latestReply"]["eventId"], "$before", "{thread}");
     must(chat.session.timelines.room_threads(room(), true).await);
-    assert_eq!(chat.requests_with("/relations/").len(), 1);
+    assert_eq!(chat.requests_with("/event/").len(), 1);
 }
 
 #[tokio::test]
@@ -830,6 +833,151 @@ async fn a_fill_outliving_a_reload_leaves_the_new_list_alone() {
     assert_eq!(listed(&page, 0)["latestReply"]["eventId"], "$reply");
 }
 
+/// `$root` with `count` replies, `latest` the newest, as servers bundle it
+/// with no word of when they answered.
+fn root_counting(count: u32, latest: Value) -> Value {
+    let mut root = text("$root", "Root", 1);
+    root["unsigned"] = json!({
+        "m.relations": {
+            "m.thread": {
+                "latest_event": latest,
+                "count": count,
+                "current_user_participated": false,
+            },
+        },
+    });
+    root
+}
+
+/// A first page of `/threads` with `$root` alone, as [`root_counting`].
+fn threads_page(count: u32, latest: Value) -> Value {
+    json!({ "chunk": [root_counting(count, latest)], "next_batch": "more" })
+}
+
+fn redaction_at(target: &str, ts: u64) -> Value {
+    let mut redaction = redaction_of(target, ts);
+    redaction["event_id"] = json!(format!("$redaction-{target}-{ts}"));
+    redaction
+}
+
+fn second_page_empty(line: &str) -> Option<Route> {
+    (line.contains("/threads") && line.contains("from=")).then(|| Route::ok(json!({ "chunk": [] })))
+}
+
+#[tokio::test]
+async fn a_reply_that_comes_with_a_fill_counts_in_the_same_answer() {
+    let chat = Chat::start("thread-fill-new-reply", false).await;
+    chat.say(vec![thread_reply("$a", "A", 2), thread_reply("$b", "B", 3)])
+        .await;
+    chat.answer(|line, _| {
+        if let Some(route) = second_page_empty(line) {
+            return Some(route);
+        }
+        if line.contains("/threads") {
+            let unnamed = json!({
+                "origin_server_ts": 3,
+                "content": { "msgtype": "m.text", "body": "B" },
+            });
+            return Some(Route::ok(threads_page(2, unnamed)));
+        }
+        line.contains("/relations/")
+            .then(|| relations_page(vec![thread_reply("$d", "D", 6)]))
+    });
+
+    let page = must(chat.session.timelines.room_threads(room(), false).await);
+
+    let thread = listed(&page, 0);
+    assert_eq!(thread["latestReply"]["eventId"], "$d", "{thread}");
+    assert_eq!(thread["numReplies"], 3, "{thread}");
+    chat.say(vec![thread_reply("$d", "D", 6)]).await;
+    chat.all_taken().await;
+    let page = must(chat.session.timelines.room_threads(room(), true).await);
+    assert_eq!(listed(&page, 0)["numReplies"], 3);
+}
+
+/// Answers `/threads` and `/event` of `$root` with as many replies as
+/// `count` holds when they are asked, `$c` the newest, holding back the
+/// first page of `/threads` with `held`.
+fn counting_from(chat: &Chat, count: &Arc<AtomicUsize>, held: &HeldAnswers) {
+    let (count, held) = (count.clone(), held.clone());
+    chat.answer(move |line, _| {
+        if let Some(route) = second_page_empty(line) {
+            return Some(route);
+        }
+        let now = count.load(Ordering::SeqCst) as u32;
+        let latest = thread_reply("$c", "C", 4);
+        if line.contains("/event/") {
+            return Some(Route::ok(root_counting(now, latest)));
+        }
+        line.contains("/threads")
+            .then(|| Route::ok(threads_page(now, latest)).held_by(&held))
+    });
+}
+
+#[tokio::test]
+async fn a_redaction_a_threads_page_may_not_have_seen_is_asked_about() {
+    let chat = Chat::start("thread-page-redactions", false).await;
+    let (count, held) = (Arc::new(AtomicUsize::new(2)), HeldAnswers::default());
+    counting_from(&chat, &count, &held);
+    chat.say(vec![
+        thread_reply("$a", "A", 2),
+        thread_reply("$b", "B", 3),
+        thread_reply("$c", "C", 4),
+    ])
+    .await;
+    let timelines = chat.session.timelines.clone();
+    let loading = tokio::spawn(async move { timelines.room_threads(room(), false).await });
+    held.until_arrived().await;
+    chat.say(vec![redaction_at("$b", 15)]).await;
+    chat.all_taken().await;
+    held.release();
+    let page = must(must(loading.await));
+    assert_eq!(listed(&page, 0)["numReplies"], 2);
+    assert_eq!(chat.requests_with("/event/").len(), 1);
+
+    count.store(1, Ordering::SeqCst);
+    chat.say(vec![redaction_at("$a", 1)]).await;
+    chat.all_taken().await;
+
+    let page = must(chat.session.timelines.room_threads(room(), true).await);
+    assert_eq!(listed(&page, 0)["numReplies"], 1);
+    chat.say(vec![redaction_at("$a", 1), redaction_at("$b", 15)])
+        .await;
+    chat.all_taken().await;
+    let page = must(chat.session.timelines.room_threads(room(), false).await);
+    assert_eq!(listed(&page, 0)["numReplies"], 1);
+    must(chat.session.timelines.room_threads(room(), true).await);
+    assert_eq!(chat.requests_with("/event/").len(), 2);
+}
+
+#[tokio::test]
+async fn a_listed_thread_named_by_its_latest_reply_alone_takes_in_later_replies() {
+    let chat = Chat::start("thread-latest-id-only", false).await;
+    chat.say(vec![thread_reply("$a", "A", 2), thread_reply("$b", "B", 3)])
+        .await;
+    chat.answer(|line, _| {
+        if let Some(route) = second_page_empty(line) {
+            return Some(route);
+        }
+        if line.contains("/threads") {
+            let named =
+                json!({ "event_id": "$b", "content": { "msgtype": "m.text", "body": "B" } });
+            return Some(Route::ok(threads_page(2, named)));
+        }
+        line.contains("/relations/")
+            .then(|| relations_page(vec![thread_reply("$b", "B", 3), thread_reply("$a", "A", 2)]))
+    });
+    must(chat.session.timelines.room_threads(room(), false).await);
+
+    chat.say(vec![thread_reply("$c", "C", 4)]).await;
+    chat.all_taken().await;
+
+    let page = must(chat.session.timelines.room_threads(room(), true).await);
+    let thread = listed(&page, 0);
+    assert_eq!(thread["numReplies"], 3, "{thread}");
+    assert_eq!(thread["latestReply"]["eventId"], "$c", "{thread}");
+}
+
 #[tokio::test]
 async fn a_thread_summary_shows_its_latest_reply_and_count() {
     let chat = Chat::start("thread-summary", false).await;
@@ -841,4 +989,19 @@ async fn a_thread_summary_shows_its_latest_reply_and_count() {
     let encoded = must(serde_json::to_value(&page.threads[0]));
     assert_eq!(encoded["numReplies"], 1, "{encoded}");
     assert_eq!(encoded["latestReply"]["eventId"], "$reply", "{encoded}");
+}
+
+#[tokio::test]
+async fn a_count_no_timeline_shows_is_not_asked_about_for_timelines() {
+    let chat = Chat::start("thread-list-only", false).await;
+    chat.say(vec![text("$other", "Other", 5)]).await;
+    let target = chat.open().await;
+    chat.until_bodies(&target, &["Other"]).await;
+    chat.answer(|line, _| line.contains("/threads").then(|| Route::ok(thread_page())));
+    must(chat.session.timelines.room_threads(room(), false).await);
+
+    chat.say(vec![redaction_of("$reply", 4)]).await;
+    chat.settled(&target).await;
+
+    assert!(chat.session.timelines.bounds_sent(room()).is_empty());
 }

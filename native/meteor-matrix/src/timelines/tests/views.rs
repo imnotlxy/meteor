@@ -836,8 +836,13 @@ fn three_replies() -> Vec<Value> {
     ]
 }
 
-/// `$a` is redacted while `held` keeps back the answer that still counts it.
-async fn redacting_during_an_answer(chat: &Chat, held: &HeldAnswers) {
+/// `$a` is redacted while `held` keeps back the answer that still counts it,
+/// and `server_redacts` after that.
+async fn redacting_during_an_answer(
+    chat: &Chat,
+    held: &HeldAnswers,
+    server_redacts: impl FnOnce(),
+) -> TimelineTarget {
     chat.say([vec![root_counting(3)], three_replies()].concat())
         .await;
     let target = chat.open().await;
@@ -845,24 +850,47 @@ async fn redacting_during_an_answer(chat: &Chat, held: &HeldAnswers) {
 
     chat.say(vec![redaction_of("$a", 9)]).await;
     chat.all_taken().await;
+    server_redacts();
     held.release();
 
     chat.until_shown(&target, |shown| summary_says(shown, 2))
         .await;
+    target
+}
+
+/// Answers `/event` of `$root` with as many replies up to `$c` as `count`
+/// holds when asked, holding back the first answer with `held`.
+fn counting_from(chat: &Chat, count: &Arc<AtomicUsize>, held: &HeldAnswers) {
+    let (count, held) = (count.clone(), held.clone());
+    let asked = AtomicUsize::new(0);
+    chat.answer(move |line, _| {
+        if !line.contains("/event/") {
+            return None;
+        }
+        let now = count.load(Ordering::SeqCst) as u32;
+        let latest = in_thread(text("$c", "c", 4), "$root");
+        let route = Route::ok(root_counting_until(now, latest));
+        Some(if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+            route.held_by(&held)
+        } else {
+            route
+        })
+    });
 }
 
 #[tokio::test]
 async fn a_redaction_after_the_server_counted_comes_off_its_count() {
     let chat = Chat::start("thread-redacted-stated", false).await;
-    let held = HeldAnswers::default();
-    let holding = held.clone();
-    let latest = in_thread(text("$c", "c", 4), "$root");
-    chat.answer(move |line, _| {
-        line.contains("/event/")
-            .then(|| Route::ok(root_counting_until(3, latest.clone())).held_by(&holding))
-    });
+    let (count, held) = (Arc::new(AtomicUsize::new(3)), HeldAnswers::default());
+    counting_from(&chat, &count, &held);
 
-    redacting_during_an_answer(&chat, &held).await;
+    let target =
+        redacting_during_an_answer(&chat, &held, || count.store(2, Ordering::SeqCst)).await;
+    while chat.requests_with("/event/").len() < 2 {
+        tokio::task::yield_now().await;
+    }
+    chat.settled(&target).await;
+    assert!(summary_says(&chat.shown(&target), 2));
 }
 
 #[tokio::test]
@@ -880,7 +908,138 @@ async fn a_redaction_after_the_replies_were_listed_comes_off_them() {
             .then(|| Route::ok(root_counting(3)))
     });
 
-    redacting_during_an_answer(&chat, &held).await;
+    redacting_during_an_answer(&chat, &held, || ()).await;
+}
+
+#[tokio::test]
+async fn a_count_with_no_time_of_its_answer_takes_off_no_redaction_twice() {
+    let chat = Chat::start("thread-redacted-untimed", false).await;
+    let (count, held) = (Arc::new(AtomicUsize::new(2)), HeldAnswers::default());
+    counting_from(&chat, &count, &held);
+
+    let target = redacting_during_an_answer(&chat, &held, || ()).await;
+    while chat.requests_with("/event/").len() < 2 {
+        tokio::task::yield_now().await;
+    }
+    chat.settled(&target).await;
+
+    assert!(
+        summary_says(&chat.shown(&target), 2),
+        "{:?}",
+        chat.shown(&target)
+    );
+    assert_eq!(chat.requests_with("/event/").len(), 2);
+}
+
+#[tokio::test]
+async fn a_redaction_from_long_ago_that_reached_the_server_late_comes_off() {
+    let chat = Chat::start("thread-redacted-federated", false).await;
+    let count = Arc::new(AtomicUsize::new(4));
+    let counted = count.clone();
+    chat.answer(move |line, _| {
+        let now = counted.load(Ordering::SeqCst) as u32;
+        let newest = in_thread(text("$d", "d", 5), "$root");
+        line.contains("/event/")
+            .then(|| Route::ok(root_counting_until(now, newest)))
+    });
+    chat.say([vec![root_counting(4)], three_replies()].concat())
+        .await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| {
+        shown[0]["threadSummary"]["latestReply"]["eventId"] == "$d"
+    })
+    .await;
+
+    count.store(3, Ordering::SeqCst);
+    chat.say(vec![redaction_of("$a", 2)]).await;
+
+    chat.until_shown(&target, |shown| summary_says(shown, 3))
+        .await;
+    while chat.requests_with("/event/").len() < 2 {
+        tokio::task::yield_now().await;
+    }
+    chat.settled(&target).await;
+    assert!(summary_says(&chat.shown(&target), 3));
+}
+
+#[tokio::test]
+async fn a_reply_redacted_by_its_copy_and_then_by_an_event_comes_off_once() {
+    let chat = Chat::start("thread-redacted-twice", false).await;
+    let newest = in_thread(text("$d", "d", 5), "$root");
+    let answered = root_counting_until(3, newest);
+    chat.answer(move |line, _| {
+        line.contains("/event/")
+            .then(|| Route::ok(answered.clone()))
+    });
+    let mut copy = in_thread(text("$a", "a", 2), "$root");
+    copy["content"] = json!({});
+    copy["unsigned"] = json!({ "redacted_because": redaction_of("$a", 6) });
+    chat.say([vec![root_counting(3)], three_replies(), vec![copy]].concat())
+        .await;
+    let target = chat.open().await;
+    chat.until_shown(&target, |shown| {
+        summary_says(shown, 3) && shown[0]["threadSummary"]["latestReply"]["eventId"] == "$d"
+    })
+    .await;
+
+    chat.say(vec![redaction_of("$a", 20)]).await;
+    chat.settled(&target).await;
+
+    assert!(
+        summary_says(&chat.shown(&target), 3),
+        "{:?}",
+        chat.shown(&target)
+    );
+    assert_eq!(chat.requests_with("/event/").len(), 1);
+}
+
+#[tokio::test]
+async fn a_rate_limited_count_is_asked_again_when_the_server_said() {
+    let chat = Chat::start("thread-bound-rate-limited", false).await;
+    let asked = AtomicUsize::new(0);
+    chat.answer(move |line, _| {
+        if !line.contains("/event/") {
+            return None;
+        }
+        Some(match asked.fetch_add(1, Ordering::SeqCst) {
+            0 => Route::with_status(
+                "429 Too Many Requests",
+                json!({ "errcode": "M_LIMIT_EXCEEDED", "error": "slow", "retry_after_ms": 1 }),
+            ),
+            _ => Route::ok(root_counting_until(
+                6,
+                in_thread(text("$f", "f", 7), "$root"),
+            )),
+        })
+    });
+    chat.say(vec![root_counting(5)]).await;
+
+    let target = chat.open().await;
+
+    chat.until_shown(&target, |shown| summary_says(shown, 6))
+        .await;
+    assert_eq!(chat.requests_with("/event/").len(), 2);
+}
+
+#[tokio::test]
+async fn the_newest_threads_are_asked_about_first() {
+    let chat = Chat::start("thread-bound-order", false).await;
+    let root = |id: &str, ts: u64| {
+        let mut root = root_counting(2);
+        root["event_id"] = json!(id);
+        root["origin_server_ts"] = json!(ts);
+        root
+    };
+    chat.say(vec![root("$early", 1), root("$late", 5)]).await;
+
+    let target = chat.open().await;
+    chat.settled(&target).await;
+
+    let sent = chat.session.timelines.bounds_sent(room());
+    assert_eq!(
+        sent,
+        ["$late", "$early"].map(|id| must(OwnedEventId::try_from(id)))
+    );
 }
 
 #[tokio::test]

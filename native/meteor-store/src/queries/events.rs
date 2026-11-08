@@ -84,9 +84,22 @@ pub struct ThreadCountRow {
     /// `None` as long as the server gave no time, which leaves no telling
     /// which stored replies it took in.
     pub until: Option<MilliSecondsSinceUnixEpoch>,
-    /// How many of those up to `until` the store knew as redacted back then:
-    /// they no longer were in `replies`.
-    pub redacted: u64,
+    /// How many of the replies up to `until` the store knew as redacted
+    /// before the server was asked, of those by someone not ignored. The
+    /// server knew of those redactions and had left them out. `None` when
+    /// the count came along with an event, asked for without knowing that.
+    pub redacted: Option<u64>,
+    /// The replies, newest first, when the server listed them rather than
+    /// counting them. Those of them that stand are the count then.
+    pub listed: Vec<OwnedEventId>,
+}
+
+/// A redacted reply of a thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedactedReply {
+    pub thread_root: OwnedEventId,
+    pub ts: MilliSecondsSinceUnixEpoch,
+    pub sender: OwnedUserId,
 }
 
 pub(crate) fn thread_events_sql() -> String {
@@ -307,39 +320,109 @@ impl ReadTx<'_> {
             "SELECT replies, until, redacted FROM thread_counts
              WHERE room_id = ?1 AND thread_root = ?2",
         )?;
-        Ok(statement
-            .query_row(params![room_id.as_str(), thread_root.as_str()], |row| {
-                Ok(ThreadCountRow {
-                    room_id: room_id.to_owned(),
-                    thread_root: thread_root.to_owned(),
-                    replies: row.get(0)?,
-                    until: row.get::<_, Option<Timestamp>>(1)?.map(|until| until.0),
-                    redacted: row.get(2)?,
-                })
+        let thread = params![room_id.as_str(), thread_root.as_str()];
+        let Some((replies, until, redacted)) = statement
+            .query_row(thread, |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get::<_, Option<Timestamp>>(1)?.map(|until| until.0),
+                    row.get(2)?,
+                ))
             })
-            .optional()?)
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let mut statement = self.connection.prepare_cached(
+            "SELECT event_id FROM thread_count_replies
+             WHERE room_id = ?1 AND thread_root = ?2 ORDER BY position",
+        )?;
+        let listed = statement
+            .query_map(thread, |row| Ok(row.get::<_, Parsed<_>>(0)?.0))?
+            .collect::<Result<_, _>>()?;
+        Ok(Some(ThreadCountRow {
+            room_id: room_id.to_owned(),
+            thread_root: thread_root.to_owned(),
+            replies,
+            until,
+            redacted,
+            listed,
+        }))
     }
 
-    /// How many redacted replies stored of the thread are no newer than
-    /// `until`.
-    pub fn thread_redacted_until(
+    /// The redacted replies of the room's threads, or of the thread of
+    /// `thread_root` alone.
+    pub fn redacted_thread_replies(
+        &self,
+        room_id: &RoomId,
+        thread_root: Option<&EventId>,
+    ) -> Result<Vec<RedactedReply>, StoreError> {
+        let of_thread = if thread_root.is_some() {
+            "thread_root = ?2"
+        } else {
+            "thread_root IS NOT NULL AND ?2 IS NULL"
+        };
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT thread_root, ts, sender FROM events
+             WHERE room_id = ?1 AND {of_thread} AND {IS_REDACTED}"
+        ))?;
+        let rows = statement.query_map(
+            params![room_id.as_str(), thread_root.map(EventId::as_str)],
+            |row| {
+                Ok(RedactedReply {
+                    thread_root: row.get::<_, Parsed<_>>(0)?.0,
+                    ts: row.get::<_, Timestamp>(1)?.0,
+                    sender: row.get::<_, Parsed<_>>(2)?.0,
+                })
+            },
+        )?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Those of `events` that are stored and were not redacted, in their
+    /// order, with their senders.
+    pub fn standing_senders(
+        &self,
+        room_id: &RoomId,
+        events: &[OwnedEventId],
+    ) -> Result<Vec<(OwnedEventId, OwnedUserId)>, StoreError> {
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT sender FROM events
+             WHERE room_id = ?1 AND event_id = ?2 AND NOT {IS_REDACTED}"
+        ))?;
+        let mut standing = Vec::new();
+        for event_id in events {
+            let sender = statement
+                .query_row(params![room_id.as_str(), event_id.as_str()], |row| {
+                    Ok(row.get::<_, Parsed<OwnedUserId>>(0)?.0)
+                })
+                .optional()?;
+            if let Some(sender) = sender {
+                standing.push((event_id.clone(), sender));
+            }
+        }
+        Ok(standing)
+    }
+
+    /// The thread's stored replies newer than `after` that were not
+    /// redacted, newest first, with their senders.
+    pub fn thread_standing_after(
         &self,
         room_id: &RoomId,
         thread_root: &EventId,
-        until: MilliSecondsSinceUnixEpoch,
-    ) -> Result<u64, StoreError> {
+        after: Option<MilliSecondsSinceUnixEpoch>,
+    ) -> Result<Vec<(OwnedEventId, OwnedUserId)>, StoreError> {
         let mut statement = self.connection.prepare_cached(&format!(
-            "SELECT COUNT(*) FROM events
-             WHERE room_id = ?1 AND thread_root = ?2 AND ts <= ?3 AND {IS_REDACTED}"
+            "SELECT event_id, sender FROM events
+             WHERE room_id = ?1 AND thread_root = ?2 AND ts > ?3 AND NOT {IS_REDACTED}
+             ORDER BY ts DESC, event_id DESC"
         ))?;
-        Ok(statement.query_row(
-            params![
-                room_id.as_str(),
-                thread_root.as_str(),
-                stored_timestamp(until)
-            ],
-            |row| row.get(0),
-        )?)
+        let after = after.map_or(i64::MIN, stored_timestamp);
+        let rows = statement.query_map(
+            params![room_id.as_str(), thread_root.as_str(), after],
+            |row| Ok((row.get::<_, Parsed<_>>(0)?.0, row.get::<_, Parsed<_>>(1)?.0)),
+        )?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// How many replies stored of the thread are newer than `after`.
@@ -453,7 +536,17 @@ impl ReplayableTx<'_> {
         Ok(())
     }
 
+    /// Leaves every thread count without a bound, so that each is asked for
+    /// anew when it shows.
+    pub fn unbound_thread_counts(&mut self) -> Result<(), StoreError> {
+        self.connection
+            .prepare_cached("UPDATE thread_counts SET until = NULL")?
+            .execute(())?;
+        Ok(())
+    }
+
     pub fn put_thread_count(&mut self, count: &ThreadCountRow) -> Result<(), StoreError> {
+        let thread = params![count.room_id.as_str(), count.thread_root.as_str()];
         self.connection
             .prepare_cached(
                 "INSERT OR REPLACE INTO thread_counts(room_id, thread_root, replies, until, redacted)
@@ -466,6 +559,23 @@ impl ReplayableTx<'_> {
                 count.until.map(stored_timestamp),
                 count.redacted,
             ])?;
+        self.connection
+            .prepare_cached(
+                "DELETE FROM thread_count_replies WHERE room_id = ?1 AND thread_root = ?2",
+            )?
+            .execute(thread)?;
+        let mut listing = self.connection.prepare_cached(
+            "INSERT OR IGNORE INTO thread_count_replies(room_id, thread_root, event_id, position)
+             VALUES (?1, ?2, ?3, ?4)",
+        )?;
+        for (position, reply) in count.listed.iter().enumerate() {
+            listing.execute(params![
+                count.room_id.as_str(),
+                count.thread_root.as_str(),
+                reply.as_str(),
+                i64::try_from(position).unwrap_or(i64::MAX),
+            ])?;
+        }
         Ok(())
     }
 

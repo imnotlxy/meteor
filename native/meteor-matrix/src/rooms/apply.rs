@@ -135,6 +135,14 @@ pub fn apply_batch(
         ..ApplyOutcome::default()
     };
     let account_changed = outcome.changed_account_data.iter().any(reaches_rooms);
+    if outcome
+        .changed_account_data
+        .contains(&GlobalAccountDataEventType::IgnoredUserList)
+    {
+        // Servers count no replies of those ignored, so no count stored
+        // goes by the list as it is now.
+        tx.unbound_thread_counts()?;
+    }
     let account = AccountView::read(tx, context.user_id)?;
     tx.remove_expired_sticky_events(context.received_at)?;
 

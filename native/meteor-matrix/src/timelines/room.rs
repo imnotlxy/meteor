@@ -8,6 +8,7 @@ use super::{
     Sink,
     pagination::{Older, OlderEnd, read_older, window_after},
     target::TimelineTarget,
+    threads::{Counting, Standing},
     view::View,
 };
 use crate::accounts::{AccountEvent, TimelineChanged};
@@ -182,7 +183,8 @@ pub(super) struct RoomCore {
     /// Who quotes whom, for a quoted message that changes.
     replies: HashMap<String, BTreeSet<ItemId>>,
     reply_fetches: HashMap<String, ReplyFetch>,
-    /// Threads whose count waits for the server to say how far it goes.
+    /// Threads whose count waits for the server to say how far it goes, or
+    /// to confirm it.
     bounds_asked: HashSet<OwnedEventId>,
     summaries: HashMap<OwnedEventId, ChatThreadSummaryData>,
     pub(super) facts: Facts,
@@ -192,6 +194,8 @@ pub(super) struct RoomCore {
     read_facts_due: bool,
     #[cfg(test)]
     pub(super) largest_refresh: usize,
+    #[cfg(test)]
+    pub(super) bounds_sent: Vec<OwnedEventId>,
     /// After an in-thread `m.fully_read` event: the first event that comes
     /// after it outside of threads. No view of the main timeline holds the
     /// event itself.
@@ -220,6 +224,8 @@ impl RoomCore {
             read_facts_due: false,
             #[cfg(test)]
             largest_refresh: 0,
+            #[cfg(test)]
+            bounds_sent: Vec::new(),
             thread_anchor_successor: None,
             views: BTreeMap::new(),
         }
@@ -961,10 +967,12 @@ impl RoomCore {
         dirty: &DirtySet,
         sink: &Sink,
     ) -> Result<(), StoreError> {
+        let mut unbounded = Vec::new();
         for id in dirty {
             let item = self
                 .aggregator
                 .item(id, &self.facts.context(&self.own_user_id));
+            let timestamp = item.as_ref().map(|item| item.timestamp);
             if let Some(reply_to) = item.and_then(|item| item.reply_to) {
                 self.replies
                     .entry(reply_to.clone())
@@ -977,46 +985,62 @@ impl RoomCore {
                     self.take_in(tx, &event)?;
                 }
             }
-            if let ItemId::Event(event_id) = id {
-                self.refresh_summary(tx, event_id, sink)?;
+            if let ItemId::Event(event_id) = id
+                && self.refresh_summary(tx, event_id)?
+                && self
+                    .views
+                    .values()
+                    .any(|entry| entry.view.contains(event_id))
+            {
+                unbounded.push((timestamp, event_id.clone()));
+            }
+        }
+        // Only what shows is asked about, the newest first, as those at the
+        // live end are the likeliest to be on screen.
+        unbounded.sort_by(|a, b| b.cmp(a));
+        for (_, root) in unbounded {
+            if self.bounds_asked.insert(root.clone()) {
+                #[cfg(test)]
+                self.bounds_sent.push(root.clone());
+                let _ = sink.unbounded_threads.send((self.room_id.clone(), root));
             }
         }
         Ok(())
     }
 
-    fn refresh_summary(
-        &mut self,
-        tx: &ReadTx<'_>,
-        root: &EventId,
-        sink: &Sink,
-    ) -> Result<(), StoreError> {
+    /// Gives whether only the server can tell the count.
+    fn refresh_summary(&mut self, tx: &ReadTx<'_>, root: &EventId) -> Result<bool, StoreError> {
         let stated = tx.thread_count(&self.room_id, root)?;
         let until = stated.as_ref().and_then(|stated| stated.until);
         let (latest, newer) = self.thread_as_shown(tx, root, until)?;
-        let num_replies = match &stated {
+        let (num_replies, unsure) = match &stated {
             Some(ThreadCountRow {
                 replies,
                 until: Some(until),
                 redacted,
+                listed,
                 ..
             }) => {
-                let redacted_since = tx
-                    .thread_redacted_until(&self.room_id, root, *until)?
-                    .saturating_sub(*redacted);
-                (replies + newer).saturating_sub(redacted_since)
+                let counting = Counting {
+                    tx,
+                    room_id: &self.room_id,
+                    root,
+                    ignored: &self.facts.ignored,
+                };
+                let standing = if listed.is_empty() {
+                    counting.stated(*replies, *until, *redacted)?
+                } else {
+                    let count = counting.listed(listed)?.len() as u64;
+                    Standing { count, sure: true }
+                };
+                (standing.count + newer, !standing.sure)
             }
-            Some(stated) => {
-                if self.bounds_asked.insert(root.to_owned()) {
-                    let thread = (self.room_id.clone(), root.to_owned());
-                    let _ = sink.unbounded_threads.send(thread);
-                }
-                stated.replies
-            }
-            None => newer,
+            Some(stated) => (stated.replies, true),
+            None => (newer, false),
         };
         if num_replies == 0 {
             self.summaries.remove(root);
-            return Ok(());
+            return Ok(unsure);
         }
         let latest_reply = match latest {
             Some(latest) => {
@@ -1045,7 +1069,12 @@ impl RoomCore {
                 latest_reply,
             },
         );
-        Ok(())
+        Ok(unsure)
+    }
+
+    /// Those whose events do not show.
+    pub(super) fn ignored(&self) -> &BTreeSet<OwnedUserId> {
+        &self.facts.ignored
     }
 
     /// The next change of the thread asks the server again.
