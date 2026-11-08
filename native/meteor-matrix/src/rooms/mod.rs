@@ -196,6 +196,7 @@ pub struct RoomsModel {
     /// One request to fill a room's gaps at a time, whoever asks: what comes
     /// back rewires the chunk chain around the gap it was asked for.
     gap_turns: Mutex<HashMap<OwnedRoomId, Arc<AsyncMutex<()>>>>,
+    members_turns: Mutex<HashMap<OwnedRoomId, Arc<AsyncMutex<()>>>>,
     /// Moves on when a room goes out whose preview takes older history.
     previews_unsettled: watch::Sender<u64>,
     /// Holds a publish back between its read and taking the result in.
@@ -214,6 +215,23 @@ impl RoomsModel {
             .entry(room_id.to_owned())
             .or_default()
             .clone();
+        turn.lock_owned().await
+    }
+
+    /// Waits for the room's turn to tell the machine of its members from what
+    /// the store says, which lasts until what was told is committed: a room
+    /// turning encrypted between a sync and a `/members` answer would
+    /// otherwise have each read the room before the other went in, and the
+    /// devices of whoever only the other brought would go unasked for.
+    pub(crate) async fn members_turn(&self, room_id: &RoomId) -> OwnedMutexGuard<()> {
+        let turn = self
+            .members_turns
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(room_id.to_owned())
+            .or_default()
+            .clone();
+        pause::at("rooms.members.turn").await;
         turn.lock_owned().await
     }
 
@@ -245,6 +263,7 @@ impl RoomsModel {
             accepted: Arc::default(),
             changes,
             gap_turns: Mutex::default(),
+            members_turns: Mutex::default(),
             previews_unsettled: watch::Sender::new(0),
             #[cfg(test)]
             read_pause: Mutex::default(),

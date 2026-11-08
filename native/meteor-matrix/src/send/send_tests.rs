@@ -501,6 +501,108 @@ async fn a_followed_member_of_a_room_turning_encrypted_reads_what_is_sent() {
     assert!(!chat.app.server.state().inbox(BOB, "BOB").is_empty());
 }
 
+const CLEAR_ROOM: &str = "!clear:localhost";
+
+fn clear_room() -> &'static RoomId {
+    room_id!("!clear:localhost")
+}
+
+/// Bob, looked up with no device and holding one by now, is joined to a room
+/// that is still unencrypted, of whose members the store knows only Alice.
+async fn bob_unseen_in_a_clear_room(name: &str) -> (Chat, TestDevice) {
+    let chat = bob_looked_up_while_invited(name).await;
+    let bob = chat.bob().await;
+    let joined = vec![member(ALICE, "join", None), member(BOB, "join", None)];
+    chat.app
+        .server
+        .state()
+        .members
+        .insert(CLEAR_ROOM.to_owned(), joined);
+    let synced = vec![member(ALICE, "join", None)];
+    chat.app
+        .sync_rooms(json!({ CLEAR_ROOM: new_room(synced, false) }))
+        .await;
+    (chat, bob)
+}
+
+fn turning_encrypted() -> Value {
+    let turned = state_event("m.room.encryption", "", encryption());
+    json!({ CLEAR_ROOM: { "required_state": [turned], "timeline": [] } })
+}
+
+async fn bob_gets_the_key_of_the_next_message(chat: &Chat) {
+    let target = SendTarget::room(clear_room().to_owned());
+    let sent = chat
+        .messages
+        .send_text_and_wait(&target, text("hello bob"), None)
+        .await;
+
+    assert!(matches!(sent, Ok(SendOutcome::Sent(_))), "{sent:?}");
+    assert!(!chat.app.server.state().inbox(BOB, "BOB").is_empty());
+}
+
+/// The answer was read against the room as unencrypted, and the sync that
+/// turns it encrypted would read the members before Bob went in.
+#[tokio::test]
+async fn a_room_turning_encrypted_before_the_members_go_in_finds_their_devices() {
+    let (chat, _bob) = bob_unseen_in_a_clear_room("send-encrypted-before-members").await;
+    let found = pause::arm("rooms.members.found");
+    let session = chat.session.clone();
+    let reloading = tokio::spawn(async move {
+        reload_members(&session, clear_room(), SendOptions::until_cancelled()).await
+    });
+    found.until_arrived().await;
+
+    let turn = pause::arm("rooms.members.turn");
+    let syncing = chat.app.sync_rooms(turning_encrypted());
+    tokio::pin!(syncing);
+    let synced = tokio::select! {
+        () = &mut syncing => true,
+        () = turn.until_arrived() => false,
+    };
+    turn.release();
+    found.release();
+    if !synced {
+        syncing.await;
+    }
+    let reloaded = reloading.await;
+    assert!(matches!(reloaded, Ok(Ok(()))), "{reloaded:?}");
+
+    bob_gets_the_key_of_the_next_message(&chat).await;
+}
+
+/// The sync that turns the room encrypted read the members before Bob went
+/// in, and the answer would be read against the room as still unencrypted.
+#[tokio::test]
+async fn members_going_in_while_the_room_turns_encrypted_have_their_devices_found() {
+    let (chat, _bob) = bob_unseen_in_a_clear_room("send-members-while-encrypted").await;
+    let followed = pause::arm("rooms.sync.followed");
+    let syncing = chat.app.sync_rooms(turning_encrypted());
+    tokio::pin!(syncing);
+    tokio::select! {
+        () = &mut syncing => panic!("the sync went in without stopping"),
+        () = followed.until_arrived() => {}
+    }
+
+    let turn = pause::arm("rooms.members.turn");
+    let reloading = reload_members(&chat.session, clear_room(), SendOptions::until_cancelled());
+    tokio::pin!(reloading);
+    let reloaded = tokio::select! {
+        reloaded = &mut reloading => Some(reloaded),
+        () = turn.until_arrived() => None,
+    };
+    turn.release();
+    followed.release();
+    syncing.await;
+    let reloaded = match reloaded {
+        Some(reloaded) => reloaded,
+        None => reloading.await,
+    };
+    assert!(reloaded.is_ok(), "{reloaded:?}");
+
+    bob_gets_the_key_of_the_next_message(&chat).await;
+}
+
 /// Creates the encrypted room with Bob invited. Sync hasn't brought it, so
 /// what `create_room` left behind is all there is to go by.
 pub(super) async fn created_before_any_sync(chat: &Chat) {

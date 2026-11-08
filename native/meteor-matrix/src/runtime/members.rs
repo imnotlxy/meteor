@@ -3,7 +3,7 @@
 
 use super::Session;
 use crate::{
-    crypto::{CryptoError, RoomMembersChange, changes_key_recipients},
+    crypto::{CryptoError, RoomMembersChange, changes_key_recipients, pause},
     rooms::MembersAsked,
 };
 use meteor_net::{NetError, SendOptions};
@@ -26,6 +26,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+use tokio::sync::OwnedMutexGuard;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MembersError {
@@ -150,7 +151,12 @@ fn arrivals(
 
 /// Tells the machine of the members in `batch`. Rooms the batch has nothing
 /// to say about the members of cost nothing, and the store is asked once.
-pub(super) async fn follow_batch(session: &Session, batch: &SyncBatch) -> Result<(), MembersError> {
+/// The members turns of rooms the batch may turn encrypted come back, to be
+/// held until the batch is committed.
+pub(super) async fn follow_batch(
+    session: &Session,
+    batch: &SyncBatch,
+) -> Result<Vec<OwnedMutexGuard<()>>, MembersError> {
     let by_room: BTreeMap<&OwnedRoomId, RoomMembers> = batch
         .rooms
         .iter()
@@ -160,7 +166,11 @@ pub(super) async fn follow_batch(session: &Session, batch: &SyncBatch) -> Result
         .filter(|(_, members)| members.turns_encrypted || !members.transitions.is_empty())
         .collect();
     if by_room.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
+    }
+    let mut turns = Vec::new();
+    for (room_id, _) in by_room.iter().filter(|(_, room)| room.turns_encrypted) {
+        turns.push(session.rooms.members_turn(room_id).await);
     }
     let wanted: Vec<(OwnedRoomId, BTreeSet<OwnedUserId>)> = by_room
         .iter()
@@ -219,7 +229,7 @@ pub(super) async fn follow_batch(session: &Session, batch: &SyncBatch) -> Result
         }
     }
     session.crypto.refresh_devices_of(&arrived).await?;
-    Ok(())
+    Ok(turns)
 }
 
 async fn active_members(
@@ -272,10 +282,12 @@ async fn take_in_members(
     answer: MembersAnswer,
 ) -> Result<(), MembersError> {
     let MembersAnswer { asked, chunk } = answer;
+    let _members_turn = session.rooms.members_turn(room_id).await;
     let found = session
         .rooms
         .members_found(room_id, asked.clone(), chunk.clone())
         .await?;
+    pause::at("rooms.members.found").await;
     if found.encrypted {
         let no_change = BTreeSet::new();
         session

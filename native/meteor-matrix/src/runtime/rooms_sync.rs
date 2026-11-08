@@ -9,7 +9,7 @@ use super::{
     status::Link,
     supervision::{PairEnd, Running, reload_members_of},
 };
-use crate::crypto::RoomTimeline;
+use crate::crypto::{RoomTimeline, pause};
 use crate::ops::publish_account_changes;
 use crate::rooms::{ApplyOutcome, RoomCountWatch, RowHolds};
 use crate::rtc::{is_decline_type, is_notification_type};
@@ -232,14 +232,16 @@ async fn store_batch(
     received_at: MilliSecondsSinceUnixEpoch,
 ) -> Result<(ApplyOutcome, RowHolds), String> {
     let session = &running.session;
-    members::follow_batch(session, &batch)
+    let members_turns = members::follow_batch(session, &batch)
         .await
         .map_err(|error| error.to_string())?;
+    pause::at("rooms.sync.followed").await;
     let applied = session
         .rooms
         .apply_held(batch.clone(), received_at)
         .await
         .map_err(|error| error.to_string())?;
+    drop(members_turns);
     if let Err(error) = session.send.settle(&batch).await {
         eprintln!("meteor: taking sent rows off the queue failed: {error}");
     }
