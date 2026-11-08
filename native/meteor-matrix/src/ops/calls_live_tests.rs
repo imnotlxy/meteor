@@ -311,9 +311,76 @@ fn urlencoding_of(value: &str) -> String {
         .collect()
 }
 
+/// A tool of `tool/rtc` and the browser it launches, which Playwright starts
+/// in a session of its own. Dropping kills them all outright rather than
+/// waiting for them to end: a browser that hangs on its way out would keep a
+/// test that passed from ending.
+struct ToolProcess(Child);
+
+impl ToolProcess {
+    fn spawn(command: &mut Command) -> Self {
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(command, 0);
+        Self(must(command.spawn()))
+    }
+}
+
+impl Drop for ToolProcess {
+    fn drop(&mut self) {
+        let group = self.0.id();
+        // Stopped, the tool launches nothing between finding its browser and
+        // its browser being killed.
+        signal_group("STOP", group);
+        for browser in groups_below(group) {
+            signal_group("KILL", browser);
+        }
+        signal_group("KILL", group);
+        let _ = self.0.wait();
+    }
+}
+
+fn signal_group(signal: &str, group: u32) {
+    let _ = Command::new("kill")
+        .args(["-s", signal, "--", &format!("-{group}")])
+        .status();
+}
+
+/// The process groups of the processes below `pid`, as `/proc` tells.
+fn groups_below(pid: u32) -> BTreeSet<u32> {
+    let processes: Vec<(u32, u32, u32)> = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_str()?.parse().ok()?;
+            let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
+            // What follows the name in parentheses: state, parent, group.
+            let (_, fields) = stat.rsplit_once(')')?;
+            let mut fields = fields.split_whitespace().skip(1);
+            let parent = fields.next()?.parse().ok()?;
+            let group = fields.next()?.parse().ok()?;
+            Some((pid, parent, group))
+        })
+        .collect();
+    let mut below = BTreeSet::from([pid]);
+    let mut groups = BTreeSet::new();
+    let mut grown = true;
+    while grown {
+        grown = false;
+        for (pid, parent, group) in &processes {
+            if below.contains(parent) && below.insert(*pid) {
+                groups.insert(*group);
+                grown = true;
+            }
+        }
+    }
+    groups
+}
+
 /// Element Call of a setup, in the call of a room until dropped.
 pub(super) struct ElementCall {
-    process: Child,
+    /// Held for being killed on drop.
+    _process: ToolProcess,
     stdin: Option<ChildStdin>,
     tiles: mpsc::UnboundedReceiver<Vec<String>>,
     keys: mpsc::UnboundedReceiver<Vec<Value>>,
@@ -328,7 +395,7 @@ fn rtc_tool() -> PathBuf {
 
 impl ElementCall {
     fn joins(setup: &str, user: &ElementCallUser, room_id: &RoomId) -> Self {
-        let mut process = must(
+        let mut process = ToolProcess::spawn(
             Command::new("node")
                 .arg(rtc_tool().join("members.mjs"))
                 .args([
@@ -339,11 +406,10 @@ impl ElementCall {
                     room_id.as_str(),
                 ])
                 .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn(),
+                .stdout(Stdio::piped()),
         );
-        let stdin = process.stdin.take();
-        let Some(stdout) = process.stdout.take() else {
+        let stdin = process.0.stdin.take();
+        let Some(stdout) = process.0.stdout.take() else {
             panic!("Element Call has no stdout");
         };
         let (shown, tiles) = mpsc::unbounded_channel();
@@ -369,7 +435,7 @@ impl ElementCall {
             }
         });
         Self {
-            process,
+            _process: process,
             stdin,
             tiles,
             keys,
@@ -420,13 +486,6 @@ impl ElementCall {
             Some(stats) => stats,
             None => panic!("Element Call ended"),
         }
-    }
-}
-
-impl Drop for ElementCall {
-    fn drop(&mut self) {
-        drop(self.stdin.take());
-        let _ = self.process.wait();
     }
 }
 
@@ -497,14 +556,16 @@ async fn element_call_in_compatibility_mode_sees_a_killed_meteor_leave() {
 /// Element Call starting a call that rings the others, through
 /// `tool/rtc/ring.mjs`, until dropped.
 struct RingingElementCall {
-    process: Child,
-    stdin: Option<ChildStdin>,
+    /// Held for being killed on drop.
+    _process: ToolProcess,
+    /// Held open: the tool ends once it closes, as when the test is killed.
+    _stdin: Option<ChildStdin>,
     told: mpsc::UnboundedReceiver<String>,
 }
 
 impl RingingElementCall {
     fn starts(setup: &str, kind: &str, user: &ElementCallUser, room_id: &RoomId) -> Self {
-        let mut process = must(
+        let mut process = ToolProcess::spawn(
             Command::new("node")
                 .arg(rtc_tool().join("ring.mjs"))
                 .args([
@@ -516,11 +577,10 @@ impl RingingElementCall {
                     room_id.as_str(),
                 ])
                 .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn(),
+                .stdout(Stdio::piped()),
         );
-        let stdin = process.stdin.take();
-        let Some(stdout) = process.stdout.take() else {
+        let stdin = process.0.stdin.take();
+        let Some(stdout) = process.0.stdout.take() else {
             panic!("Element Call has no stdout");
         };
         let (tell, told) = mpsc::unbounded_channel();
@@ -534,8 +594,8 @@ impl RingingElementCall {
             }
         });
         Self {
-            process,
-            stdin,
+            _process: process,
+            _stdin: stdin,
             told,
         }
     }
@@ -548,13 +608,6 @@ impl RingingElementCall {
                 None => panic!("Element Call ended before {event}"),
             }
         }
-    }
-}
-
-impl Drop for RingingElementCall {
-    fn drop(&mut self) {
-        drop(self.stdin.take());
-        let _ = self.process.wait();
     }
 }
 
@@ -995,4 +1048,132 @@ async fn element_call_in_compatibility_mode_and_meteor_get_each_others_media_key
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_on_a_homeserver_without_matrix_rtc_and_meteor_get_each_others_media_keys() {
     media_keys("legacy").await;
+}
+
+impl Meteor {
+    /// The calls the timeline of `room_id` shows, oldest first.
+    fn calls_shown(&self, room_id: &RoomId) -> Vec<Value> {
+        let target = crate::timelines::TimelineTarget::room(room_id);
+        let Some(snapshot) = self.account.timelines().current(&target.key()) else {
+            return Vec::new();
+        };
+        snapshot
+            .items
+            .iter()
+            .filter_map(|item| {
+                let message: Value = serde_json::from_slice(&item.encoded).ok()?;
+                message.get("call").filter(|call| !call.is_null()).cloned()
+            })
+            .collect()
+    }
+
+    /// Opens the timeline of `room_id` and waits for it to show one call
+    /// that `shows`, which it returns.
+    async fn until_call_shown(&self, room_id: &RoomId, shows: impl Fn(&Value) -> bool) -> Value {
+        let target = crate::timelines::TimelineTarget::room(room_id);
+        must(self.session.timelines.open(&target).await);
+        let last_call = || -> Option<Value> {
+            match self.calls_shown(room_id).as_slice() {
+                [call] if shows(call) => Some(call.clone()),
+                _ => None,
+            }
+        };
+        self.heard.until(|_| last_call().is_some()).await;
+        match last_call() {
+            Some(call) => call,
+            None => panic!("the call went away again"),
+        }
+    }
+}
+
+fn user_ids_of(people: &Value) -> Vec<&str> {
+    people
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|person| person["userId"].as_str())
+        .collect()
+}
+
+/// Element Call rings Meteor three times, as another user in a room of its
+/// own each, which the timeline shows as one item each: one in an encrypted
+/// direct chat that Meteor never answers, one it declines, in a room without
+/// encryption as Element Call only reads declines it needn't decrypt and
+/// where it only tells of the call, and
+/// one in an encrypted direct chat it answers.
+async fn call_history(setup: &str) {
+    let homeserver = homeserver_of(setup);
+    let meteor = meteor(&format!("calls-live-history-{setup}"), &homeserver).await;
+    let own_user_id = meteor.user_id();
+
+    let other = element_call_user(&homeserver).await;
+    let room_id = meteor.direct_chat_with(&other).await;
+    let mut element_call = RingingElementCall::starts(setup, "ring", &other, &room_id);
+    element_call.until("joined").await;
+    meteor.until_rung(&room_id, &other.user_id, true).await;
+    drop(element_call);
+    let missed = meteor
+        .until_call_shown(&room_id, |call| call["outcome"] == "missed")
+        .await;
+    assert_eq!(
+        user_ids_of(&missed["participants"]),
+        [other.user_id.as_str()]
+    );
+    assert_eq!(missed["isOutgoing"], false);
+
+    let other = element_call_user(&homeserver).await;
+    let room_id = meteor.call_room_with(&other, false).await;
+    meteor.notified_of_every_message(&room_id).await;
+    let mut element_call = RingingElementCall::starts(setup, "ring", &other, &room_id);
+    element_call.until("joined").await;
+    let call = meteor.until_rung(&room_id, &other.user_id, true).await;
+    decline(&meteor, &room_id, call).await;
+    element_call.until("ended").await;
+    let declined = meteor
+        .until_call_shown(&room_id, |call| {
+            call["outcome"] == "declined" && !call["endedAtMillis"].is_null()
+        })
+        .await;
+    assert_eq!(
+        user_ids_of(&declined["participants"]),
+        [other.user_id.as_str()]
+    );
+
+    let other = element_call_user(&homeserver).await;
+    let room_id = meteor.direct_chat_with(&other).await;
+    let mut element_call = RingingElementCall::starts(setup, "ring", &other, &room_id);
+    element_call.until("joined").await;
+    meteor.until_rung(&room_id, &other.user_id, true).await;
+    must(join_call(&meteor.account, room_id.as_str(), CallIntentData::Video).await);
+    meteor.until_in_call(&room_id, &own_user_id, true).await;
+    must(leave_call(&meteor.account, room_id.as_str()).await);
+    element_call.until("ended").await;
+    let answered = meteor
+        .until_call_shown(&room_id, |call| {
+            call["outcome"] == "ended" && !call["endedAtMillis"].is_null()
+        })
+        .await;
+    assert_eq!(
+        user_ids_of(&answered["participants"]),
+        [other.user_id.as_str(), own_user_id.as_str()]
+    );
+    assert!(answered["startedAtMillis"].as_u64() < answered["endedAtMillis"].as_u64());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_calls_in_matrix_2_0_mode_show_in_the_timeline_as_how_they_went() {
+    call_history("matrix_2_0").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_calls_in_compatibility_mode_show_in_the_timeline_as_how_they_went() {
+    call_history("compatibility").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_calls_on_a_homeserver_without_matrix_rtc_show_in_the_timeline_as_how_they_went() {
+    call_history("legacy").await;
 }

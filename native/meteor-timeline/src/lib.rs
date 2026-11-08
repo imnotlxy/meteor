@@ -6,6 +6,7 @@
 //! plain data or asks a narrow trait, so it does no I/O.
 
 pub mod aggregator;
+pub mod calls;
 pub mod event;
 pub mod item;
 pub mod project;
@@ -14,6 +15,8 @@ pub mod snapshot;
 
 #[cfg(test)]
 mod aggregator_tests;
+#[cfg(test)]
+mod calls_tests;
 #[cfg(test)]
 mod malformed_tests;
 #[cfg(test)]

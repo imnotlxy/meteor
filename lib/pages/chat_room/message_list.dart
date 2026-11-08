@@ -1588,6 +1588,16 @@ class _MessageListState extends State<_MessageList> {
     double maxBubbleWidth,
     _MessageTextStyles messageTextStyles,
   ) {
+    final call = message.call;
+    if (call != null) {
+      return MessageCallTile(
+        key: ValueKey('call-${message.id}'),
+        roomId: _rowInputs.roomId,
+        message: message,
+        call: call,
+        textStyle: messageTextStyles.systemStyle,
+      );
+    }
     return message.isSystem
         ? _SystemTimelineEvent(
             message: message,

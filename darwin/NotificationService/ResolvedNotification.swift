@@ -111,6 +111,7 @@ struct NotificationPreview: Decodable {
     case name = "name"
     case question = "question"
     case isEmote = "isEmote"
+    case isVideo = "isVideo"
   }
 
   let type: String
@@ -119,6 +120,7 @@ struct NotificationPreview: Decodable {
   let name: String?
   let question: String?
   let isEmote: Bool?
+  let isVideo: Bool?
 
   var isRoomEvent: Bool {
     type == "roomEvent"
@@ -151,6 +153,8 @@ struct NotificationPreview: Decodable {
       return "Message deleted"
     case "incomingCall":
       return "Incoming call"
+    case "call":
+      return isVideo == true ? "Video call" : "Voice call"
     case "sending":
       return "Sending…"
     case "invitation":

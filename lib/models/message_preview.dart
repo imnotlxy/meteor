@@ -238,6 +238,7 @@ enum MessagePreviewType {
   encrypted,
   deleted,
   incomingCall,
+  call,
   sending,
   invitation,
   message,
@@ -329,6 +330,9 @@ class MessagePreview {
   /// action of its sender; see [describeBy].
   final bool isEmote;
 
+  /// A [MessagePreviewType.call] of a video call.
+  final bool isVideo;
+
   const MessagePreview({
     required this.type,
     this.body,
@@ -339,6 +343,7 @@ class MessagePreview {
     this.question,
     this.event,
     this.isEmote = false,
+    this.isVideo = false,
   });
 
   const MessagePreview.text(
@@ -350,7 +355,8 @@ class MessagePreview {
        thumbnail = null,
        fileName = null,
        question = null,
-       event = null;
+       event = null,
+       isVideo = false;
 
   const MessagePreview.roomEvent(RoomEvent this.event)
     : type = MessagePreviewType.roomEvent,
@@ -360,7 +366,8 @@ class MessagePreview {
       thumbnail = null,
       fileName = null,
       question = null,
-      isEmote = false;
+      isEmote = false,
+      isVideo = false;
 
   factory MessagePreview.fromJson(JsonMap json) {
     final event = json.mapOrNull('event');
@@ -381,6 +388,7 @@ class MessagePreview {
       question: json.stringOrNull('question'),
       event: event == null ? null : RoomEvent.fromJson(event),
       isEmote: json['isEmote'] as bool? ?? false,
+      isVideo: json['isVideo'] as bool? ?? false,
     );
   }
 
@@ -432,6 +440,9 @@ class MessagePreview {
       MessagePreviewType.encrypted => l10n.messagePreviewEncrypted,
       MessagePreviewType.deleted => l10n.messagePreviewDeleted,
       MessagePreviewType.incomingCall => l10n.messagePreviewIncomingCall,
+      MessagePreviewType.call => l10n.messagePreviewCall(
+        isVideo ? 'video' : 'voice',
+      ),
       MessagePreviewType.sending => l10n.messagePreviewSending,
       MessagePreviewType.invitation => l10n.roomTileInvitedYou,
       MessagePreviewType.roomEvent =>

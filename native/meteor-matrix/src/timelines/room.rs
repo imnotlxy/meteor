@@ -73,6 +73,7 @@ pub(super) struct Facts {
     pinned_ids: HashSet<String>,
     pub(super) is_encrypted: bool,
     hide_unknown_msgtypes: bool,
+    is_direct: bool,
     ignored: BTreeSet<OwnedUserId>,
     fully_read: Option<OwnedEventId>,
     has_unread: bool,
@@ -89,6 +90,7 @@ struct ReadFacts {
     pinned: Vec<OwnedEventId>,
     is_encrypted: bool,
     hide_unknown_msgtypes: bool,
+    is_direct: bool,
     ignored: BTreeSet<OwnedUserId>,
 }
 
@@ -99,6 +101,7 @@ impl Facts {
             power_levels: self.power_levels.as_ref(),
             push: self.push.as_ref(),
             hide_unknown_msgtypes: self.hide_unknown_msgtypes,
+            is_direct: self.is_direct,
             ignored: &self.ignored,
         }
     }
@@ -307,6 +310,7 @@ impl RoomCore {
             pinned: pinned.clone(),
             is_encrypted,
             hide_unknown_msgtypes: hide_unknown,
+            is_direct: account.direct_targets(&room_id).is_some(),
             ignored: account.ignored.clone(),
         };
         self.read_marker_facts(tx)?;
@@ -338,6 +342,7 @@ impl RoomCore {
         self.facts.pinned = pinned;
         self.facts.is_encrypted = is_encrypted;
         self.facts.hide_unknown_msgtypes = hide_unknown;
+        self.facts.is_direct = read.is_direct;
         self.facts.ignored = read.ignored.clone();
         self.read_facts = Some(read);
         if power_levels_changed {

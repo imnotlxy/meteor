@@ -4008,6 +4008,97 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messagePreviewIncomingCall => 'Incoming call';
 
   @override
+  String messagePreviewCall(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': 'Video call',
+      'other': 'Voice call',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileOngoing(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': 'Video call in progress',
+      'other': 'Voice call in progress',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileMissed(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': 'Missed video call',
+      'other': 'Missed voice call',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileDeclined(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': 'Declined video call',
+      'other': 'Declined voice call',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileDeclinedByOthers(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': 'Video call declined',
+      'other': 'Voice call declined',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileNoAnswer(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': 'Video call, no answer',
+      'other': 'Voice call, no answer',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileStartedBy(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'Started by you',
+      'other': 'Started by $name',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileDeclinedBy(String names) {
+    return 'Declined by $names';
+  }
+
+  @override
+  String callTileParticipants(String names) {
+    return 'With $names';
+  }
+
+  @override
+  String get callTileYou => 'You';
+
+  @override
+  String get callTileNameSeparator => ', ';
+
+  @override
+  String get callTileFactSeparator => ' · ';
+
+  @override
+  String get callTileJoin => 'Join';
+
+  @override
+  String get callTileHangUp => 'Hang up';
+
+  @override
+  String get callTileJoinFailed => 'Couldn\'t join the call';
+
+  @override
   String get messagePreviewSending => 'Sending…';
 
   @override

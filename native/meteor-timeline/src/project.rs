@@ -2,9 +2,13 @@
 //! the room as it is now, so re-projecting an item is always safe and only
 //! ever needed for what a [`crate::item::DirtySet`] names.
 
-use crate::item::{ItemContent, ItemId, ItemModel, LocalSendState, ReactionGroup};
+use crate::{
+    calls::{CallOutcome, CallSession},
+    item::{CallItem, ItemContent, ItemId, ItemModel, LocalSendState, ReactionGroup},
+};
 use meteor_dto::{
-    ChatMessageData, ChatMessageReactionData, ChatMessageReactionSenderData, ChatMessageSendState,
+    CallIntentData, ChatCallData, ChatCallOutcomeData, ChatCallParticipantData, ChatMessageData,
+    ChatMessageReactionData, ChatMessageReactionSenderData, ChatMessageSendState,
     ChatPollAnswerData, ChatPollData, ChatPollVoterData, ChatReadReceiptData, ChatReplyDetailsData,
     ChatTextKind, ChatThreadSummaryData, ChatVideoData, MessageContentKind, MessagePreviewData,
     RoomMediaKind, ThreadEventPreviewData, plain_chat_message,
@@ -12,6 +16,7 @@ use meteor_dto::{
 use meteor_rules::{
     animation::media_animation_hints,
     blurhash::{media_blurhash, valid_blurhash},
+    calls::CallIntent,
     content::{
         MediaPreviewHints, VisualMedia, custom_formatted_body, duration_millis_u32,
         media_source_json, message_type_is_forwardable, message_type_supports_edit,
@@ -23,7 +28,7 @@ use meteor_rules::{
     spoilers::{media_spoiler_from_event_json, spoiler_safe_body},
 };
 use ruma::{
-    EventId, UserId,
+    EventId, OwnedUserId, UserId,
     events::{
         AnySyncMessageLikeEvent, AnySyncTimelineEvent, MessageLikeEventType, StateEventType,
         SyncMessageLikeEvent,
@@ -179,6 +184,11 @@ fn fill_content(data: &mut ChatMessageData, item: &ItemModel, ctx: &ProjectionCo
             data.is_system = true;
             data.redaction = Some(redaction_data(redaction.as_ref(), ctx));
             data.preview = MessagePreviewData::Deleted;
+        }
+        ItemContent::Call(call) => {
+            data.is_system = true;
+            data.call = Some(chat_call_data(call, ctx));
+            data.preview = call_preview(&call.session);
         }
         ItemContent::RoomEvent(draft) => {
             data.is_system = true;
@@ -403,6 +413,48 @@ fn content_preview(item: &ItemModel) -> MessagePreviewData {
         ItemContent::Redacted(_) => MessagePreviewData::Deleted,
         ItemContent::Sticker(sticker) => sticker_preview(sticker),
         ItemContent::RoomEvent(_) => MessagePreviewData::Message,
+        ItemContent::Call(call) => call_preview(&call.session),
+    }
+}
+
+fn call_preview(session: &CallSession) -> MessagePreviewData {
+    MessagePreviewData::Call {
+        is_video: session.intent == Some(CallIntent::Video),
+    }
+}
+
+fn chat_call_data(call: &CallItem, ctx: &ProjectionContext<'_>) -> ChatCallData {
+    let session = &call.session;
+    let participant = |user_id: &OwnedUserId| {
+        let (name, avatar_url) = sender_name_and_avatar(user_id, ctx.profiles);
+        ChatCallParticipantData {
+            user_id: user_id.to_string(),
+            name,
+            avatar_url,
+            is_me: user_id == ctx.own_user_id,
+        }
+    };
+    ChatCallData {
+        intent: session.intent.map(|intent| match intent {
+            CallIntent::Audio => CallIntentData::Audio,
+            CallIntent::Video => CallIntentData::Video,
+        }),
+        outcome: match call.outcome {
+            CallOutcome::Ended => ChatCallOutcomeData::Ended,
+            CallOutcome::Missed => ChatCallOutcomeData::Missed,
+            CallOutcome::DeclinedByUser => ChatCallOutcomeData::Declined,
+            CallOutcome::DeclinedByOthers => ChatCallOutcomeData::DeclinedByOthers,
+            CallOutcome::NoAnswer => ChatCallOutcomeData::NoAnswer,
+        },
+        is_outgoing: session.started_by == ctx.own_user_id,
+        is_open: session.is_open,
+        started_at_millis: session.started_at.get().into(),
+        ended_at_millis: session.ended_at.map(|ended_at| ended_at.get().into()),
+        participants: session.participants.iter().map(participant).collect(),
+        decliners: session
+            .decliners(ctx.own_user_id)
+            .map(participant)
+            .collect(),
     }
 }
 

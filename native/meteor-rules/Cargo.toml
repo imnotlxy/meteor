@@ -8,6 +8,7 @@ workspace = true
 
 [dependencies]
 meteor-dto = { path = "../meteor-dto" }
+meteor-sync = { path = "../meteor-sync" }
 ruma = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

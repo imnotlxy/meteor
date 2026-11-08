@@ -2650,6 +2650,114 @@
   "@messagePreviewIncomingCall": {
     "description": "Notification preview of a call invitation."
   },
+  "messagePreviewCall": "{kind, select, video{Video call} other{Voice call}}",
+  "@messagePreviewCall": {
+    "description": "A call in the room list, the timeline and notifications; kind is video or voice.",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "callTileOngoing": "{kind, select, video{Video call in progress} other{Voice call in progress}}",
+  "@callTileOngoing": {
+    "description": "Title of a call in the timeline that is still going on; kind is video or voice.",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "callTileMissed": "{kind, select, video{Missed video call} other{Missed voice call}}",
+  "@callTileMissed": {
+    "description": "Title of a call in the timeline that rang for the user, who never answered it; kind is video or voice.",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "callTileDeclined": "{kind, select, video{Declined video call} other{Declined voice call}}",
+  "@callTileDeclined": {
+    "description": "Title of a call in the timeline that the user declined; kind is video or voice.",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "callTileDeclinedByOthers": "{kind, select, video{Video call declined} other{Voice call declined}}",
+  "@callTileDeclinedByOthers": {
+    "description": "Title of a call the user started that the others declined; kind is video or voice.",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "callTileNoAnswer": "{kind, select, video{Video call, no answer} other{Voice call, no answer}}",
+  "@callTileNoAnswer": {
+    "description": "Title of a call the user started that nobody answered; kind is video or voice.",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "callTileStartedBy": "{perspective, select, you{Started by you} other{Started by {name}}}",
+  "@callTileStartedBy": {
+    "description": "Who started a call, in the call's timeline item.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "callTileDeclinedBy": "Declined by {names}",
+  "@callTileDeclinedBy": {
+    "description": "Who declined a call the user started.",
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "callTileParticipants": "With {names}",
+  "@callTileParticipants": {
+    "description": "Who was in a call, in the call's timeline item.",
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "callTileYou": "You",
+  "@callTileYou": {
+    "description": "The user, in the list of who was in a call."
+  },
+  "callTileNameSeparator": ", ",
+  "@callTileNameSeparator": {
+    "description": "Separator between names in a call's timeline item."
+  },
+  "callTileFactSeparator": " · ",
+  "@callTileFactSeparator": {
+    "description": "Separator between who started a call, when, and how long it lasted."
+  },
+  "callTileJoin": "Join",
+  "@callTileJoin": {
+    "description": "Button that joins a call still going on."
+  },
+  "callTileHangUp": "Hang up",
+  "@callTileHangUp": {
+    "description": "Button that leaves a call the user is in."
+  },
+  "callTileJoinFailed": "Couldn't join the call",
+  "@callTileJoinFailed": {
+    "description": "Error shown when joining a call from the timeline fails."
+  },
   "messagePreviewSending": "Sending…",
   "@messagePreviewSending": {
     "description": "Room list preview while the user's own message is being sent."

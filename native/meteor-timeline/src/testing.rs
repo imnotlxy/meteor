@@ -254,6 +254,7 @@ pub(crate) struct Room {
     pub(crate) aggregator: Aggregator,
     pub(crate) power_levels: Option<RoomPowerLevels>,
     pub(crate) hide_unknown_msgtypes: bool,
+    pub(crate) is_direct: bool,
     pub(crate) ignored: BTreeSet<OwnedUserId>,
 }
 
@@ -263,6 +264,7 @@ impl Room {
             aggregator: Aggregator::default(),
             power_levels: Some(power_levels()),
             hide_unknown_msgtypes: false,
+            is_direct: false,
             ignored: BTreeSet::new(),
         }
     }
@@ -281,6 +283,7 @@ impl Room {
             power_levels: self.power_levels.as_ref(),
             push: None,
             hide_unknown_msgtypes: self.hide_unknown_msgtypes,
+            is_direct: self.is_direct,
             ignored: &self.ignored,
         }
     }
@@ -298,6 +301,7 @@ impl Room {
                 power_levels: power_levels.as_ref(),
                 push: None,
                 hide_unknown_msgtypes: self.hide_unknown_msgtypes,
+                is_direct: self.is_direct,
                 ignored: &self.ignored,
             },
         );
@@ -314,6 +318,7 @@ impl Room {
             power_levels: power_levels.as_ref(),
             push: None,
             hide_unknown_msgtypes: self.hide_unknown_msgtypes,
+            is_direct: self.is_direct,
             ignored: &self.ignored,
         });
         self.power_levels = power_levels;

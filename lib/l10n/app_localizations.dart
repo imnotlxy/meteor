@@ -6621,6 +6621,96 @@ abstract class AppLocalizations {
   /// **'Incoming call'**
   String get messagePreviewIncomingCall;
 
+  /// A call in the room list, the timeline and notifications; kind is video or voice.
+  ///
+  /// In en, this message translates to:
+  /// **'{kind, select, video{Video call} other{Voice call}}'**
+  String messagePreviewCall(String kind);
+
+  /// Title of a call in the timeline that is still going on; kind is video or voice.
+  ///
+  /// In en, this message translates to:
+  /// **'{kind, select, video{Video call in progress} other{Voice call in progress}}'**
+  String callTileOngoing(String kind);
+
+  /// Title of a call in the timeline that rang for the user, who never answered it; kind is video or voice.
+  ///
+  /// In en, this message translates to:
+  /// **'{kind, select, video{Missed video call} other{Missed voice call}}'**
+  String callTileMissed(String kind);
+
+  /// Title of a call in the timeline that the user declined; kind is video or voice.
+  ///
+  /// In en, this message translates to:
+  /// **'{kind, select, video{Declined video call} other{Declined voice call}}'**
+  String callTileDeclined(String kind);
+
+  /// Title of a call the user started that the others declined; kind is video or voice.
+  ///
+  /// In en, this message translates to:
+  /// **'{kind, select, video{Video call declined} other{Voice call declined}}'**
+  String callTileDeclinedByOthers(String kind);
+
+  /// Title of a call the user started that nobody answered; kind is video or voice.
+  ///
+  /// In en, this message translates to:
+  /// **'{kind, select, video{Video call, no answer} other{Voice call, no answer}}'**
+  String callTileNoAnswer(String kind);
+
+  /// Who started a call, in the call's timeline item.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{Started by you} other{Started by {name}}}'**
+  String callTileStartedBy(String perspective, String name);
+
+  /// Who declined a call the user started.
+  ///
+  /// In en, this message translates to:
+  /// **'Declined by {names}'**
+  String callTileDeclinedBy(String names);
+
+  /// Who was in a call, in the call's timeline item.
+  ///
+  /// In en, this message translates to:
+  /// **'With {names}'**
+  String callTileParticipants(String names);
+
+  /// The user, in the list of who was in a call.
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get callTileYou;
+
+  /// Separator between names in a call's timeline item.
+  ///
+  /// In en, this message translates to:
+  /// **', '**
+  String get callTileNameSeparator;
+
+  /// Separator between who started a call, when, and how long it lasted.
+  ///
+  /// In en, this message translates to:
+  /// **' · '**
+  String get callTileFactSeparator;
+
+  /// Button that joins a call still going on.
+  ///
+  /// In en, this message translates to:
+  /// **'Join'**
+  String get callTileJoin;
+
+  /// Button that leaves a call the user is in.
+  ///
+  /// In en, this message translates to:
+  /// **'Hang up'**
+  String get callTileHangUp;
+
+  /// Error shown when joining a call from the timeline fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t join the call'**
+  String get callTileJoinFailed;
+
   /// Room list preview while the user's own message is being sent.
   ///
   /// In en, this message translates to:

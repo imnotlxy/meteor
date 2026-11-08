@@ -1,4 +1,4 @@
-use super::{MessagePreviewData, RoomEventData};
+use super::{CallIntentData, MessagePreviewData, RoomEventData};
 use crate::error::ErrorCode;
 use serde::{Deserialize, Serialize};
 
@@ -236,6 +236,8 @@ pub struct ChatMessageData {
     /// Set on videos, which also carry their file in the `file_*` fields.
     pub video: Option<ChatVideoData>,
     pub poll: Option<ChatPollData>,
+    /// Set on the item of a call, which stands for all the events of it.
+    pub call: Option<ChatCallData>,
     pub timestamp_millis: i64,
     pub is_me: bool,
     pub can_delete: bool,
@@ -275,6 +277,52 @@ pub struct ChatMessageData {
     /// polls and undecryptable events.
     #[serde(skip)]
     pub content_kind: Option<MessageContentKind>,
+}
+
+/// One call of the room, as its events tell it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatCallData {
+    pub intent: Option<CallIntentData>,
+    pub outcome: ChatCallOutcomeData,
+    /// The user started it.
+    pub is_outgoing: bool,
+    /// Nobody left it last and no later call followed: whether it still
+    /// goes on is up to the room's live call, which knows the time.
+    pub is_open: bool,
+    pub started_at_millis: i64,
+    /// When the last member left; `None` while it may go on, and for a call
+    /// whose members ran out without leaving.
+    pub ended_at_millis: Option<i64>,
+    /// In the order they first joined.
+    pub participants: Vec<ChatCallParticipantData>,
+    /// The others who declined it.
+    pub decliners: Vec<ChatCallParticipantData>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatCallParticipantData {
+    pub user_id: String,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    pub is_me: bool,
+}
+
+/// How a call went for the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChatCallOutcomeData {
+    /// The user was in it with someone, or nobody asked anyone in.
+    Ended,
+    /// It rang for the user, who never joined nor declined it.
+    Missed,
+    /// The user declined it.
+    Declined,
+    /// The user called and the others declined.
+    DeclinedByOthers,
+    /// The user called and nobody else came or declined.
+    NoAnswer,
 }
 
 /// What a video message shows before it is downloaded.
@@ -559,6 +607,7 @@ pub fn plain_chat_message(
         file_mime_type: None,
         file_size: None,
         poll: None,
+        call: None,
         timestamp_millis: 0,
         is_me: false,
         can_delete: false,

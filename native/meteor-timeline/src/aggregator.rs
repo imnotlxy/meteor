@@ -15,9 +15,11 @@
 //! Dart does not remount a bubble when its event comes back.
 
 use crate::{
+    calls::{CallFact, CallHistory, is_call_type},
     event::{Encryption, EventKey, Header, StoredEvent, read_event},
     item::{
-        DirtySet, ItemContent, ItemId, ItemModel, LocalSendState, ReactionGroup, ReactionSender,
+        CallItem, DirtySet, ItemContent, ItemId, ItemModel, LocalSendState, ReactionGroup,
+        ReactionSender,
     },
 };
 use meteor_rules::{
@@ -78,6 +80,9 @@ pub struct RoomContext<'a> {
     /// highlighted.
     pub push: Option<&'a PushEvaluator>,
     pub hide_unknown_msgtypes: bool,
+    /// Whether `m.direct` has the room, where a call's notification that
+    /// doesn't say how to tell of it rings.
+    pub is_direct: bool,
     /// Whom the account ignores: what they sent stays stored and stops
     /// showing, so that it is back as soon as they are no longer ignored.
     pub ignored: &'a BTreeSet<OwnedUserId>,
@@ -182,6 +187,8 @@ pub struct Aggregator {
     /// Also what keeps the id of the bubble: an event listed here goes by the
     /// transaction id. An event already shown under its own id is not listed.
     echo_transactions: HashMap<OwnedEventId, OwnedTransactionId>,
+    /// What the events of calls say, and the calls drawn from that.
+    calls: CallHistory,
     #[cfg(test)]
     pub(crate) ends_judged: usize,
 }
@@ -202,7 +209,34 @@ impl Aggregator {
         let event_id = header.event_id.clone();
         self.record(header, event, ctx, &mut dirty);
         self.apply_bundled(&event_id, &json, ctx, &mut dirty);
+        self.follow_calls(&mut dirty);
         dirty
+    }
+
+    /// Takes what the events of `dirty` now say of calls, and marks the
+    /// calls that read differently for it.
+    fn follow_calls(&mut self, dirty: &mut DirtySet) {
+        for id in dirty.iter() {
+            let ItemId::Event(event_id) = id else {
+                continue;
+            };
+            let fact = self
+                .events
+                .get(event_id)
+                .filter(|entry| is_call_type(&entry.header.event_type))
+                .filter(|entry| {
+                    !entry.header.is_stripped && !self.redactions.contains_key(event_id)
+                })
+                .and_then(|entry| CallFact::parse(&entry.raw.deserialize_as_unchecked().ok()?));
+            self.calls.set(event_id, fact);
+        }
+        dirty.extend(self.calls.settle().into_iter().map(ItemId::Event));
+    }
+
+    /// How many events of calls were taken so far.
+    #[cfg(test)]
+    pub(crate) fn call_events_taken(&self) -> usize {
+        self.calls.taken
     }
 
     fn record(
@@ -594,10 +628,15 @@ impl Aggregator {
         }
         let resolved = self.resolve(id, entry, ctx)?;
         let is_highlighted = entry.header.sender != ctx.own_user_id
-            && !matches!(resolved.content, ItemContent::Redacted(_))
+            && !matches!(
+                resolved.content,
+                ItemContent::Redacted(_) | ItemContent::Call(_)
+            )
             && self.is_highlighted(entry, resolved.latest_edit.as_ref(), ctx);
         let reactions = match resolved.content {
-            ItemContent::Redacted(_) | ItemContent::RoomEvent(_) => Vec::new(),
+            ItemContent::Redacted(_) | ItemContent::RoomEvent(_) | ItemContent::Call(_) => {
+                Vec::new()
+            }
             _ => self.reactions(id, ctx),
         };
         let event_id = match (id, &send_state) {
@@ -633,6 +672,11 @@ impl Aggregator {
         let header = &entry.header;
         if header.event_type == REACTION_TYPE {
             return None;
+        }
+        if let ItemId::Event(event_id) = id
+            && self.calls.knows(event_id)
+        {
+            return self.call_item(event_id, ctx);
         }
         // A redaction that does its work shows nothing, one stripped of its
         // target is like any other stripped event.
@@ -695,6 +739,16 @@ impl Aggregator {
             }
             _ => None,
         }
+    }
+
+    /// The call `event_id` starts, `None` for the other events of calls.
+    fn call_item(&self, event_id: &EventId, ctx: &RoomContext<'_>) -> Option<Resolved> {
+        let session = self.calls.started_by(event_id)?;
+        let outcome = session.outcome(ctx.own_user_id, ctx.power_levels, ctx.is_direct);
+        Some(Resolved::new(ItemContent::Call(Box::new(CallItem {
+            session: session.clone(),
+            outcome,
+        }))))
     }
 
     fn resolve_message(

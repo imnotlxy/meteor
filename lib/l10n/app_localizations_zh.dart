@@ -4008,6 +4008,97 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messagePreviewIncomingCall => 'Incoming call';
 
   @override
+  String messagePreviewCall(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': 'Video call',
+      'other': 'Voice call',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileOngoing(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': 'Video call in progress',
+      'other': 'Voice call in progress',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileMissed(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': 'Missed video call',
+      'other': 'Missed voice call',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileDeclined(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': 'Declined video call',
+      'other': 'Declined voice call',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileDeclinedByOthers(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': 'Video call declined',
+      'other': 'Voice call declined',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileNoAnswer(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': 'Video call, no answer',
+      'other': 'Voice call, no answer',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileStartedBy(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'Started by you',
+      'other': 'Started by $name',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileDeclinedBy(String names) {
+    return 'Declined by $names';
+  }
+
+  @override
+  String callTileParticipants(String names) {
+    return 'With $names';
+  }
+
+  @override
+  String get callTileYou => 'You';
+
+  @override
+  String get callTileNameSeparator => ', ';
+
+  @override
+  String get callTileFactSeparator => ' · ';
+
+  @override
+  String get callTileJoin => 'Join';
+
+  @override
+  String get callTileHangUp => 'Hang up';
+
+  @override
+  String get callTileJoinFailed => 'Couldn\'t join the call';
+
+  @override
   String get messagePreviewSending => 'Sending…';
 
   @override
@@ -9741,6 +9832,97 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messagePreviewIncomingCall => '来电';
+
+  @override
+  String messagePreviewCall(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': '视频通话',
+      'other': '语音通话',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileOngoing(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': '视频通话中',
+      'other': '语音通话中',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileMissed(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': '未接视频通话',
+      'other': '未接语音通话',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileDeclined(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': '已拒绝视频通话',
+      'other': '已拒绝语音通话',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileDeclinedByOthers(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': '视频通话被拒绝',
+      'other': '语音通话被拒绝',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileNoAnswer(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': '视频通话无人接听',
+      'other': '语音通话无人接听',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileStartedBy(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '由你发起',
+      'other': '由 $name 发起',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callTileDeclinedBy(String names) {
+    return '$names 已拒绝';
+  }
+
+  @override
+  String callTileParticipants(String names) {
+    return '参与者：$names';
+  }
+
+  @override
+  String get callTileYou => '你';
+
+  @override
+  String get callTileNameSeparator => '、';
+
+  @override
+  String get callTileFactSeparator => ' · ';
+
+  @override
+  String get callTileJoin => '加入';
+
+  @override
+  String get callTileHangUp => '挂断';
+
+  @override
+  String get callTileJoinFailed => '无法加入通话';
 
   @override
   String get messagePreviewSending => '正在发送…';

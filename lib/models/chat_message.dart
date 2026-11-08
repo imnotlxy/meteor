@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:meteor/l10n/app_localizations.dart';
+import 'package:meteor/models/chat_call.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_thread.dart';
@@ -433,6 +434,9 @@ class ChatMessage {
   /// Set on videos, which also carry their file in the `file*` fields.
   final ChatMessageVideo? video;
   final ChatPoll? poll;
+
+  /// Set on the item of a call, which stands for all the events of it.
+  final ChatCall? call;
   final DateTime timestamp;
   final bool isMe;
 
@@ -520,6 +524,10 @@ class ChatMessage {
 
   /// Text shown in the timeline for this message.
   String displayBody(AppLocalizations l10n) {
+    final call = this.call;
+    if (call != null) {
+      return call.describe(l10n);
+    }
     final event = roomEvent;
     if (event != null) {
       return event.describe(l10n);
@@ -581,7 +589,7 @@ class ChatMessage {
     if (isDeleted) {
       return l10n.messagePreviewDeleted;
     }
-    if (roomEvent != null || isUnableToDecrypt) {
+    if (roomEvent != null || isUnableToDecrypt || call != null) {
       return displayBody(l10n);
     }
     if (isSticker) {
@@ -648,6 +656,7 @@ class ChatMessage {
     this.fileSize,
     this.video,
     this.poll,
+    this.call,
     required this.timestamp,
     this.isMe = false,
     this.isHighlighted = false,
@@ -670,6 +679,7 @@ class ChatMessage {
   /// Decodes `ChatMessageData` from `native/meteor-dto/src/messages.rs`.
   factory ChatMessage.fromJson(JsonMap json) {
     final poll = json.mapOrNull('poll');
+    final call = json.mapOrNull('call');
     final video = json.mapOrNull('video');
     final threadSummary = json.mapOrNull('threadSummary');
     final roomEvent = json.mapOrNull('roomEvent');
@@ -718,6 +728,7 @@ class ChatMessage {
       fileSize: json.integerOrNull('fileSize'),
       video: video == null ? null : ChatMessageVideo.fromJson(video),
       poll: poll == null ? null : ChatPoll.fromJson(poll),
+      call: call == null ? null : ChatCall.fromJson(call),
       timestamp: DateTime.fromMillisecondsSinceEpoch(
         json.integer('timestampMillis'),
       ),

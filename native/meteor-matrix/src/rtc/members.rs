@@ -11,64 +11,15 @@
 
 use super::livekit::{legacy_livekit_identity, livekit_identity};
 use super::sticky::StickyMap;
-use ruma::{
-    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, UInt, UserId, serde::JsonObject,
+pub use meteor_rules::calls::{
+    CALL_APPLICATION, CALL_MEMBER, CALL_SLOT_ID, CallIntent, MembershipKind, RTC_MEMBER,
+    is_call_slot,
 };
+use meteor_rules::calls::{Joined, is_member_type, state_membership, sticky_membership};
+use ruma::{MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, UserId, serde::JsonObject};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
-
-/// The sticky member event of MSC4143, as servers and clients send it so far.
-pub const RTC_MEMBER: &str = "org.matrix.msc4143.rtc.member";
-/// The stable name, read but not sent: no server takes it yet.
-pub const STABLE_RTC_MEMBER: &str = "m.rtc.member";
-/// The member state event of the call modes from before slots.
-pub const CALL_MEMBER: &str = "org.matrix.msc3401.call.member";
-
-/// The application of calls (MSC4196).
-pub const CALL_APPLICATION: &str = "m.call";
-/// The slot of a room's call as the reference implementations name it, which
-/// LiveKit room names are derived from, so it is the one to send.
-pub const CALL_SLOT_ID: &str = "m.call#ROOM";
-/// The slot as MSC4143 names it.
-const MSC_CALL_SLOT_ID: &str = "m.call#room";
-
-/// How long a `call.member` state event counts without an `expires` of its
-/// own, as the reference implementation reads it.
-const DEFAULT_STATE_EXPIRY_MS: u64 = 4 * 60 * 60 * 1000;
-
-/// What a member says it came for. Nothing follows from it for the others:
-/// answering never turns a camera on by itself (MSC4196).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CallIntent {
-    Audio,
-    Video,
-}
-
-impl CallIntent {
-    /// As the reference implementations write it.
-    pub fn reference_name(self) -> &'static str {
-        match self {
-            Self::Audio => "audio",
-            Self::Video => "video",
-        }
-    }
-
-    pub(crate) fn parse(name: &str) -> Option<Self> {
-        match name {
-            "audio" | "m.audio" => Some(Self::Audio),
-            "video" | "m.video" => Some(Self::Video),
-            _ => None,
-        }
-    }
-}
-
-/// Which kind of event a membership is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum MembershipKind {
-    Sticky,
-    State,
-}
 
 /// One member of a room's call.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -189,7 +140,7 @@ pub fn own_activity(
 ) -> Vec<MilliSecondsSinceUnixEpoch> {
     let sticky = sticky.entries.values().filter_map(|entry| {
         let event: Envelope = entry.raw.deserialize_as_unchecked().ok()?;
-        let of_call = (event.event_type == RTC_MEMBER || event.event_type == STABLE_RTC_MEMBER)
+        let of_call = is_member_type(&event.event_type)
             && is_call_slot(event.content.get("slot_id")?.as_str()?);
         (of_call && event.sender == own_user_id).then_some(event.origin_server_ts)
     });
@@ -204,11 +155,6 @@ pub fn own_activity(
     sticky.chain(state).collect()
 }
 
-/// Whether `slot_id` is the slot of the room's call.
-pub fn is_call_slot(slot_id: &str) -> bool {
-    slot_id == CALL_SLOT_ID || slot_id == MSC_CALL_SLOT_ID
-}
-
 #[derive(Deserialize)]
 struct Envelope {
     #[serde(rename = "type")]
@@ -221,56 +167,21 @@ struct Envelope {
 }
 
 fn sticky_member(event: Envelope) -> Option<CallMember> {
-    if event.event_type != RTC_MEMBER && event.event_type != STABLE_RTC_MEMBER {
-        return None;
-    }
-    let content = &event.content;
-    if !is_call_slot(content.get("slot_id")?.as_str()?) {
-        return None;
-    }
-    let member = content.get("member")?.as_object()?;
-    let joined = member
-        .get("membership")
-        .is_none_or(|membership| membership.as_str() == Some("join"));
-    if !joined {
-        return None;
-    }
-    // Nobody may say that someone else is in a call.
-    if let Some(user_id) = member.get("user_id")
-        && user_id.as_str() != Some(event.sender.as_str())
-    {
-        return None;
-    }
-    let application = content.get("application")?.as_object()?;
-    if application.get("type")?.as_str()? != CALL_APPLICATION {
-        return None;
-    }
-    let intent = ["m.call.intent", "intent"]
-        .iter()
-        .find_map(|field| CallIntent::parse(application.get(*field)?.as_str()?));
-    let transports = content
-        .get("transports")
-        .and_then(|transports| transports.get("published"))
-        .map(objects)
-        .unwrap_or_default();
-    let member_id = member.get("id")?.as_str()?.to_owned();
-    let device_id = member
-        .get("device_id")
-        .or_else(|| member.get("claimed_device_id"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    Some(with_identities(CallMember {
-        user_id: event.sender,
-        device_id,
+    let membership = sticky_membership(
+        &event.event_type,
+        &event.sender,
+        &event.content,
+        event.origin_server_ts,
+    )?;
+    let joined = membership.joined?;
+    let member_id = joined.member_id.clone()?;
+    Some(member_of(
+        event.sender,
+        event.event_id,
+        MembershipKind::Sticky,
         member_id,
-        kind: MembershipKind::Sticky,
-        event_id: event.event_id,
-        joined_at: event.origin_server_ts,
-        intent,
-        transports,
-        livekit_identities: Vec::new(),
-        encrypted_event: None,
-    }))
+        joined,
+    ))
 }
 
 /// The member and when its membership runs out, `None` for one that left or
@@ -279,85 +190,50 @@ fn state_member(
     membership: &StateMembership<'_>,
 ) -> Option<(CallMember, MilliSecondsSinceUnixEpoch)> {
     let event: Envelope = serde_json::from_value(Value::Object(membership.event.clone())).ok()?;
-    let content = &event.content;
-    if content.get("application")?.as_str()? != CALL_APPLICATION {
-        return None;
-    }
-    if content
-        .get("scope")
-        .and_then(Value::as_str)
-        .is_some_and(|scope| scope != "m.room")
-    {
-        return None;
-    }
-    let call_id = content.get("call_id")?.as_str()?;
-    if !call_id.is_empty() && !is_call_slot(&format!("{CALL_APPLICATION}#{call_id}")) {
-        return None;
-    }
-    let device_id = content.get("device_id")?.as_str()?.to_owned();
-    // The state key names the device, which only its own user may send for.
-    let own_key = format!("{}_{device_id}", event.sender);
-    let key = membership.state_key;
-    if !key.starts_with(&own_key)
-        && !key
-            .strip_prefix('_')
-            .is_some_and(|key| key.starts_with(&own_key))
-    {
-        return None;
-    }
-    let member_id = content
-        .get("membershipID")
-        .and_then(Value::as_str)
-        .map_or_else(
-            || legacy_livekit_identity(event.sender.as_str(), &device_id),
-            str::to_owned,
-        );
-    let created = content
-        .get("created_ts")
-        .and_then(Value::as_u64)
-        .and_then(UInt::new)
-        .map_or(event.origin_server_ts, MilliSecondsSinceUnixEpoch);
-    let expires = content
-        .get("expires")
-        .and_then(Value::as_u64)
-        .unwrap_or(DEFAULT_STATE_EXPIRY_MS);
-    let expires_at = UInt::new(u64::from(created.0).saturating_add(expires)).map_or(
-        MilliSecondsSinceUnixEpoch(UInt::MAX),
-        MilliSecondsSinceUnixEpoch,
-    );
-    let intent = content
-        .get("m.call.intent")
-        .and_then(Value::as_str)
-        .and_then(CallIntent::parse);
-    let transports = content
-        .get("foci_preferred")
-        .map(objects)
-        .unwrap_or_default();
-    let member = with_identities(CallMember {
-        user_id: event.sender,
-        device_id: Some(device_id),
-        member_id,
-        kind: MembershipKind::State,
-        event_id: membership.event_id.clone(),
-        joined_at: created,
-        intent,
-        transports,
-        livekit_identities: Vec::new(),
-        encrypted_event: None,
+    let joined = state_membership(
+        &event.event_type,
+        &event.sender,
+        membership.state_key,
+        &event.content,
+        event.origin_server_ts,
+    )?
+    .joined?;
+    let expires_at = joined.expires_at?;
+    let member_id = joined.member_id.clone().unwrap_or_else(|| {
+        legacy_livekit_identity(
+            event.sender.as_str(),
+            joined.device_id.as_deref().unwrap_or_default(),
+        )
     });
+    let member = member_of(
+        event.sender,
+        membership.event_id.clone(),
+        MembershipKind::State,
+        member_id,
+        joined,
+    );
     Some((member, expires_at))
 }
 
-fn objects(value: &Value) -> Vec<JsonObject> {
-    value
-        .as_array()
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(|value| value.as_object().cloned())
-                .collect()
-        })
-        .unwrap_or_default()
+fn member_of(
+    user_id: OwnedUserId,
+    event_id: OwnedEventId,
+    kind: MembershipKind,
+    member_id: String,
+    joined: Joined,
+) -> CallMember {
+    with_identities(CallMember {
+        user_id,
+        device_id: joined.device_id,
+        member_id,
+        kind,
+        event_id,
+        joined_at: joined.joined_at,
+        intent: joined.intent,
+        transports: joined.transports,
+        livekit_identities: Vec::new(),
+        encrypted_event: None,
+    })
 }
 
 /// A member on a transport the homeserver hands out tokens for has the

@@ -5,6 +5,7 @@
 use super::event_log::effective_raw;
 use meteor_dto::MessagePreviewData;
 use meteor_rules::{
+    calls::{CallIntent, invite_of, is_notification_type},
     content::{MediaPreviewHints, poll_start_question, room_preview_from_msgtype, sticker_preview},
     edits::{EditCandidate, EditEvent, check_replacement, valid_edits_latest_first},
     room_events::{RoomEventDraft, sync_state_event},
@@ -12,10 +13,15 @@ use meteor_rules::{
 };
 use meteor_store::StoredEvent;
 use meteor_timeline::event::read_event;
-use ruma::events::{
-    AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
-    room::message::{MessageType, OriginalSyncRoomMessageEvent, Relation},
+use ruma::{
+    MilliSecondsSinceUnixEpoch,
+    events::{
+        AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
+        room::message::{MessageType, OriginalSyncRoomMessageEvent, Relation},
+    },
+    serde::{JsonObject, Raw},
 };
+use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One line of a stored draft of the room's main timeline. The composer owns
@@ -50,6 +56,21 @@ fn original_message(event: &StoredEvent) -> Option<OriginalSyncRoomMessageEvent>
         )) => Some(message),
         _ => None,
     }
+}
+
+/// A call shows in the room list by the notification that rang others in:
+/// its memberships say nothing on their own of whether they started it.
+fn call_preview(raw: &Raw<AnySyncTimelineEvent>) -> Option<MessagePreviewData> {
+    #[derive(Deserialize)]
+    struct Notification {
+        origin_server_ts: MilliSecondsSinceUnixEpoch,
+        content: JsonObject,
+    }
+    let event: Notification = raw.deserialize_as_unchecked().ok()?;
+    let invite = invite_of(&event.content, event.origin_server_ts)?;
+    Some(MessagePreviewData::Call {
+        is_video: invite.intent == Some(CallIntent::Video),
+    })
 }
 
 fn replacement_msgtype(edit: &StoredEvent) -> Option<MessageType> {
@@ -92,6 +113,11 @@ impl RoomRules {
             AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Sticker(
                 SyncMessageLikeEvent::Original(sticker),
             )) => sticker_preview(&sticker.content),
+            AnySyncTimelineEvent::MessageLike(other)
+                if is_notification_type(&other.event_type().to_string()) =>
+            {
+                call_preview(effective_raw(event))?
+            }
             AnySyncTimelineEvent::MessageLike(other) => MessagePreviewData::Poll {
                 question: poll_start_question(&other)?,
             },

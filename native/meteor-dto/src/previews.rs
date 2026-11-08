@@ -127,6 +127,12 @@ pub enum MessagePreviewData {
     Encrypted,
     Deleted,
     IncomingCall,
+    /// A call of the room, which its first notification or membership
+    /// stands for.
+    Call {
+        #[serde(rename = "isVideo")]
+        is_video: bool,
+    },
     Sending,
     Invitation,
     /// Any message whose content has no dedicated preview.

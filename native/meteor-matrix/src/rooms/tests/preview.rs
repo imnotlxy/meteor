@@ -806,3 +806,50 @@ async fn an_edit_that_does_not_count_leaves_the_mention_of_the_original() -> Tes
     assert_eq!(fixture.row(ROOM)?["lastMessage"]["isMention"], json!(true));
     Ok(())
 }
+
+#[tokio::test]
+async fn a_call_shows_by_its_notification_and_not_by_its_memberships() -> TestResult {
+    let fixture = Fixture::new("call").await?;
+    let membership = |id: &str, membership: &str| {
+        event(
+            BOB,
+            id,
+            "org.matrix.msc4143.rtc.member",
+            json!({
+                "application": { "type": "m.call", "m.call.intent": "video" },
+                "slot_id": "m.call#ROOM",
+                "member": { "id": "BOB", "device_id": "BOB", "membership": membership },
+                "msc4354_sticky_key": "BOB",
+            }),
+        )
+    };
+    let notification = event(
+        BOB,
+        "$ring",
+        "org.matrix.msc4075.rtc.notification",
+        json!({
+            "slot_id": "m.call#ROOM",
+            "notification_type": "ring",
+            "m.mentions": { "user_ids": [ME], "room": false },
+            "sender_ts": 100,
+            "lifetime": 90_000,
+            "m.call.intent": "video",
+        }),
+    );
+    fixture
+        .joined(
+            ROOM,
+            vec![
+                text("$a", "one"),
+                membership("$in", "join"),
+                notification,
+                membership("$out", "leave"),
+            ],
+        )
+        .await?;
+    assert_eq!(fixture.preview_event(ROOM)?.as_deref(), Some("$ring"));
+    let preview = &fixture.row(ROOM)?["lastMessage"]["preview"];
+    assert_eq!(preview["type"], json!("call"));
+    assert_eq!(preview["isVideo"], json!(true));
+    Ok(())
+}

@@ -259,12 +259,37 @@ class _HistoryExtentEstimator {
   }
 
   double systemMessageExtent(ChatMessage message) {
+    final call = message.call;
+    if (call != null) return callExtent(message, call);
     final textHeight = _estimateTextHeight(
       _messageTextForEstimate(message),
       _systemStyle,
       maxWidth: contentWidth - _systemHorizontalPadding,
     );
     return textHeight + 20;
+  }
+
+  double callExtent(ChatMessage message, ChatCall call) {
+    final textMaxWidth =
+        math.min(contentWidth - 32, MessageCallTile.maxWidth) -
+        2 * MessageCallTile.padding -
+        MessageCallTile.iconSize -
+        10;
+    final titleStyle = _systemStyle.copyWith(fontWeight: FontWeight.w600);
+    var textHeight = _estimateTextHeight(
+      call.describe(_l10n),
+      titleStyle,
+      maxWidth: textMaxWidth,
+    );
+    for (final line in callTileDetails(_l10n, message: message, call: call)) {
+      textHeight += _estimateTextHeight(
+        line,
+        _systemStyle,
+        maxWidth: textMaxWidth,
+      );
+    }
+    return 2 * (MessageCallTile.verticalMargin + MessageCallTile.padding) +
+        math.max(textHeight, MessageCallTile.iconSize);
   }
 
   double messageBubbleExtent({

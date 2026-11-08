@@ -1,6 +1,7 @@
 //! What the aggregator concludes about one timeline item, before it is
 //! worded for Dart.
 
+use crate::calls::{CallOutcome, CallSession};
 use meteor_rules::{polls::ResolvedPoll, redactions::Redaction, room_events::RoomEventDraft};
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId,
@@ -55,6 +56,14 @@ pub enum ItemContent {
     /// `None` when only the stripped event says that it was deleted.
     Redacted(Option<Redaction>),
     RoomEvent(RoomEventDraft),
+    /// The first event of a call, which shows for all of them.
+    Call(Box<CallItem>),
+}
+
+#[derive(Clone, Debug)]
+pub struct CallItem {
+    pub session: CallSession,
+    pub outcome: CallOutcome,
 }
 
 /// One item with everything aggregated onto it.

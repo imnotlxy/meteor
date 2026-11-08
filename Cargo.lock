@@ -2556,6 +2556,7 @@ name = "meteor-rules"
 version = "0.1.0"
 dependencies = [
  "meteor-dto",
+ "meteor-sync",
  "ruma",
  "serde",
  "serde_json",

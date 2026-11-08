@@ -257,6 +257,25 @@
     "senderId": "@alice:localhost",
     "senderName": "Alice",
     "preview": {
+      "type": "call",
+      "isVideo": true
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "awaitingKey": false,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
       "type": "sending"
     },
     "isMention": true,

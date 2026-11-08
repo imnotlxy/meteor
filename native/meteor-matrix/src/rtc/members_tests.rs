@@ -1,7 +1,7 @@
 use super::*;
 use crate::rtc::sticky::StickyEntry;
 use meteor_sync::sticky::StickyEvent;
-use ruma::{owned_event_id, user_id};
+use ruma::{UInt, owned_event_id, user_id};
 use serde_json::{Value, json};
 
 const ALICE: &str = "@alice:localhost";

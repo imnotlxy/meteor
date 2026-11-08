@@ -4,6 +4,7 @@
 
 pub mod animation;
 pub mod blurhash;
+pub mod calls;
 pub mod content;
 pub mod edits;
 pub mod emoticons;
