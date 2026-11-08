@@ -616,6 +616,107 @@ async fn element_call_in_compatibility_mode_sees_a_killed_meteor_leave() {
     killed("compatibility").await;
 }
 
+/// The delayed events `name` has scheduled in `room_id` and not sent, as the
+/// homeserver lists them (MSC4140).
+async fn delayed_events_in(
+    homeserver: &str,
+    name: &str,
+    password: &str,
+    room_id: &RoomId,
+) -> Vec<Value> {
+    let client = reqwest::Client::new();
+    let login = json!({
+        "type": "m.login.password",
+        "identifier": { "type": "m.id.user", "user": name },
+        "password": password,
+    });
+    let response = must(
+        client
+            .post(format!("{homeserver}/_matrix/client/v3/login"))
+            .header("content-type", "application/json")
+            .body(login.to_string())
+            .send()
+            .await,
+    );
+    let session: Value = must(serde_json::from_str(&must(response.text().await)));
+    let Some(token) = session["access_token"].as_str() else {
+        panic!("no access token: {session}");
+    };
+    let response = must(
+        client
+            .get(format!(
+                "{homeserver}/_matrix/client/unstable/org.matrix.msc4140/delayed_events"
+            ))
+            .bearer_auth(token)
+            .send()
+            .await,
+    );
+    let listed: Value = must(serde_json::from_str(&must(response.text().await)));
+    let Some(events) = listed["delayed_events"].as_array() else {
+        panic!("no delayed events listed: {listed}");
+    };
+    events
+        .iter()
+        .filter(|event| event["room_id"] == room_id.as_str())
+        .cloned()
+        .collect()
+}
+
+/// A Meteor killed in an encrypted call and started again on the same device
+/// joins again, and Element Call gets the key it encrypts with now under the
+/// identity it publishes with. Element Call takes a key for the oldest
+/// membership of the device that sent it, which is the one the killed
+/// process left behind until its delayed leave fires: the new process takes
+/// that membership over, and calls off the leave that would end it.
+async fn rejoined_after_being_killed(setup: &str) {
+    let homeserver = homeserver_of(setup);
+    let meteor = meteor(&format!("calls-live-rejoin-{setup}"), &homeserver).await;
+    let other = element_call_user(&homeserver).await;
+    let room_id = meteor.call_room_with(&other, true).await;
+    let kept = crate::testing::scratch_dir(&format!("calls-live-rejoin-kept-{setup}"));
+    MeteorInACall::sign_in_in(&kept, &homeserver, &meteor.name, &meteor.password, &room_id);
+    let mut element_call = ElementCall::joins(setup, &other, &room_id);
+    meteor.until_in_call(&room_id, &other.user_id, true).await;
+
+    let (first, first_key) =
+        MeteorInACall::start_in(&kept, &homeserver, &meteor.name, &meteor.password, &room_id);
+    element_call
+        .until_key(|key| {
+            key["participant"] == first_key["identity"] && key["key"] == first_key["key"]
+        })
+        .await;
+    first.kill();
+
+    let (_second, second_key) =
+        MeteorInACall::start_in(&kept, &homeserver, &meteor.name, &meteor.password, &room_id);
+    let reached = element_call
+        .until_key(|key| {
+            key["participant"] == second_key["identity"] && key["key"] == second_key["key"]
+        })
+        .await;
+    assert_eq!(reached["index"], second_key["index"]);
+    let pending = delayed_events_in(&homeserver, &meteor.name, &meteor.password, &room_id).await;
+    assert_eq!(
+        pending.len(),
+        1,
+        "only the leave of the new process: {pending:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_in_matrix_2_0_mode_gets_the_key_of_a_meteor_that_was_killed_and_joined_again()
+{
+    rejoined_after_being_killed("matrix_2_0").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_in_compatibility_mode_gets_the_key_of_a_meteor_that_was_killed_and_joined_again()
+ {
+    rejoined_after_being_killed("compatibility").await;
+}
+
 /// Element Call starting a call that rings the others, through
 /// `tool/rtc/ring.mjs`, until dropped.
 struct RingingElementCall {

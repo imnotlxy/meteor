@@ -17,7 +17,7 @@ use super::support::{own_user, parse_room, send_state, session_of, store_failure
 use crate::accounts::{Account, AccountEvent};
 use crate::rtc::{
     CALL_SLOT_ID, DelayedEventSupport, LiveKitError, LiveKitTransport, OwnDevice, SfuRole,
-    TokenRequest, open_slot_content, opened_to_members,
+    TokenRequest, open_slot_content, opened_to_members, sticky_left_behind,
 };
 use crate::runtime::Session;
 use futures_util::{FutureExt, StreamExt};
@@ -299,10 +299,17 @@ impl Calls {
                 && member.device_id.as_deref() == Some(own.device_id)
                 && Some(&member.member_id) == status.member_id.as_ref()
         });
+        let left_behind = status
+            .member_id
+            .as_deref()
+            .map_or_else(Vec::new, |member_id| {
+                sticky_left_behind(&call.members.members, own, Some(member_id))
+            });
         // A keeper gone means the account is going away.
         let _ = control.send(Control::Membership {
             present,
             may_stay: call.slot.holds_members(),
+            left_behind,
         });
         if let (Some(media), Some(member_id)) = (media, &status.member_id) {
             let _ = media.send(MediaInput::Members {
@@ -742,6 +749,7 @@ pub async fn join_call(
         own_user_id,
         device_id,
         starting,
+        left_behind,
     } = prepared?;
     let (joined, joined_rx) = oneshot::channel();
     let keeper = Keeper {
@@ -753,6 +761,7 @@ pub async fn join_call(
         offer,
         transport,
         control: control.clone(),
+        left_behind,
     };
     account.tasks().spawn(keeper.run(controls, joined));
     registration.handed_over = true;
@@ -803,6 +812,8 @@ struct Prepared {
     device_id: String,
     /// Nobody else is in the call, so joining starts it.
     starting: bool,
+    /// The sticky memberships of this device in the call.
+    left_behind: Vec<String>,
 }
 
 async fn prepare(session: &Arc<Session>, room: &RoomId) -> Result<Prepared, HubError> {
@@ -830,6 +841,7 @@ async fn prepare(session: &Arc<Session>, room: &RoomId) -> Result<Prepared, HubE
         device_id: &device_id,
     };
     let starting = !call.is_ongoing(own);
+    let left_behind = sticky_left_behind(&call.members.members, own, None);
     if !call.slot.allows_joining(!starting) {
         return Err(HubError::new(
             ErrorCode::Forbidden,
@@ -854,6 +866,7 @@ async fn prepare(session: &Arc<Session>, room: &RoomId) -> Result<Prepared, HubE
         });
     Ok(Prepared {
         starting,
+        left_behind,
         offer,
         transport,
         own_user_id,

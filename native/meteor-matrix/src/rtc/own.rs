@@ -9,7 +9,7 @@
 //! `member.user_id` and `member.device_id`, `m.call.intent`, the `livekit`
 //! transport type and the slot `m.call#ROOM`.
 
-use super::members::{CALL_APPLICATION, CALL_SLOT_ID, CallIntent};
+use super::members::{CALL_APPLICATION, CALL_SLOT_ID, CallIntent, CallMember, MembershipKind};
 use meteor_sync::sticky::STICKY_KEY_FIELD;
 use ruma::{MilliSecondsSinceUnixEpoch, UserId, serde::JsonObject};
 use serde_json::{Value, json};
@@ -88,6 +88,28 @@ pub fn sticky_join(
         STICKY_KEY_FIELD: member_id,
         "transports": { "published": [transport], "can_subscribe": ["livekit", "m.livekit"] },
     })
+}
+
+/// The sticky memberships of this device in the call other than `member_id`,
+/// the one it is in the call as: those a process of it that ended without
+/// leaving left behind, which stay until their delayed leave fires. A state
+/// membership has the device's one state key, which the one it is in the call
+/// with replaces.
+pub fn sticky_left_behind(
+    members: &[CallMember],
+    device: OwnDevice<'_>,
+    member_id: Option<&str>,
+) -> Vec<String> {
+    members
+        .iter()
+        .filter(|member| {
+            member.kind == MembershipKind::Sticky
+                && member.user_id == device.user_id
+                && member.device_id.as_deref() == Some(device.device_id)
+                && Some(member.member_id.as_str()) != member_id
+        })
+        .map(|member| member.member_id.clone())
+        .collect()
 }
 
 /// Why a sticky membership ends.

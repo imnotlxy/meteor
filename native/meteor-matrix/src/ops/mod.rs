@@ -11,6 +11,7 @@ mod account_presence;
 mod account_profile;
 mod account_push;
 mod calls;
+mod calls_handover;
 mod calls_keeper;
 pub(crate) mod calls_media;
 mod calls_ringing;

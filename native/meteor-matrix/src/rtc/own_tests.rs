@@ -125,3 +125,64 @@ fn a_sticky_leave_names_the_member_and_why() {
     assert_eq!(leave["leave_reason"]["code"], json!("delayed_leave"));
     assert_eq!(state_leave(), json!({}));
 }
+
+fn member(user_id: &str, device_id: &str, member_id: &str, kind: MembershipKind) -> CallMember {
+    let user_id = match ruma::UserId::parse(user_id) {
+        Ok(user_id) => user_id,
+        Err(error) => panic!("{error}"),
+    };
+    CallMember {
+        user_id,
+        device_id: Some(device_id.to_owned()),
+        member_id: member_id.to_owned(),
+        kind,
+        event_id: owned_event_id!("$member"),
+        joined_at: ts(1),
+        intent: None,
+        transports: Vec::new(),
+        livekit_identities: Vec::new(),
+        encrypted_event: None,
+    }
+}
+
+/// A process that ended without leaving leaves its sticky membership in the
+/// call under a member id of its own, which peers take for this device.
+#[test]
+fn the_sticky_memberships_of_this_device_but_another_member_are_left_behind() {
+    let members = [
+        member("@me:localhost", "MYDEVICE", "old", MembershipKind::Sticky),
+        member(
+            "@me:localhost",
+            "MYDEVICE",
+            "current",
+            MembershipKind::Sticky,
+        ),
+        member(
+            "@me:localhost",
+            "OTHER",
+            "elsewhere",
+            MembershipKind::Sticky,
+        ),
+        member(
+            "@you:localhost",
+            "MYDEVICE",
+            "yours",
+            MembershipKind::Sticky,
+        ),
+        member(
+            "@me:localhost",
+            "MYDEVICE",
+            "@me:localhost:MYDEVICE",
+            MembershipKind::State,
+        ),
+    ];
+
+    assert_eq!(
+        sticky_left_behind(&members, device(), Some("current")),
+        ["old"]
+    );
+    assert_eq!(
+        sticky_left_behind(&members, device(), None),
+        ["old", "current"]
+    );
+}

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::crypto::test_server::ALICE;
+use crate::ops::calls_handover;
 use crate::ops::calls_ringing::publish_incoming_calls;
 use crate::ops::support::session_of;
 use crate::ops::{decline_call, incoming_calls};
@@ -314,6 +315,334 @@ async fn where_events_are_not_sticky_the_membership_is_a_state_event_with_a_dela
     assert!(sent.contains("/d0/send"), "{sent}");
     let data = session(&account).await;
     assert_eq!(data.own.state, OwnCallStateData::Idle);
+}
+
+/// A sticky membership of Alice's device under `member_id`, as sync brings
+/// one that a process before this one published.
+fn alices_sticky_membership(account: &Account, member_id: &str, event_id: &str) -> Value {
+    let device = device_of(account);
+    let Ok(user_id) = ruma::UserId::parse(ALICE) else {
+        panic!("not a user id");
+    };
+    let own = crate::rtc::OwnDevice {
+        user_id: &user_id,
+        device_id: &device,
+    };
+    let transport = match json!({ "type": "livekit", "livekit_service_url": SERVICE }) {
+        Value::Object(transport) => transport,
+        _ => unreachable!(),
+    };
+    let content =
+        crate::rtc::sticky_join(own, member_id, crate::rtc::CallIntent::Video, &transport);
+    json!({
+        "type": "org.matrix.msc4143.rtc.member",
+        "event_id": event_id,
+        "sender": ALICE,
+        "origin_server_ts": MilliSecondsSinceUnixEpoch::now(),
+        "content": content,
+        "msc4354_sticky": { "duration_ms": 3_600_000 },
+        "unsigned": { "msc4354_sticky_duration_ttl_ms": 3_600_000 },
+    })
+}
+
+/// A killed process leaves its membership in the call until its delayed
+/// leave fires. Joining again takes that member over, so that peers which
+/// key the media of a device by its oldest membership key the new media,
+/// and calls off the leaves that would end it; another membership the device
+/// left behind is ended.
+#[tokio::test]
+async fn joining_again_takes_over_the_membership_a_killed_process_left() {
+    let (app, account, mut heard) = in_room("calls-take-over", open_slot(), STICKY, 0).await;
+    let Some(session) = account.session() else {
+        panic!("signed out");
+    };
+    let kept = calls_handover::Handover {
+        member_id: "killed".to_owned(),
+        delay_ids: vec!["killed-leave".to_owned(), "handed-leave".to_owned()],
+    };
+    calls_handover::keep(&session, &room(), Some(kept)).await;
+    let timeline = vec![
+        alices_sticky_membership(&account, "older", "$older"),
+        alices_sticky_membership(&account, "killed", "$killed"),
+    ];
+    app.sync_rooms(json!({ ROOM: { "timeline": timeline } }))
+        .await;
+
+    let joined = join_call(&account, ROOM, CallIntentData::Video).await;
+
+    assert!(joined.is_ok(), "{joined:?}");
+    let restarted = heard.next("/delayed_events/").await;
+    assert!(restarted.contains("/killed-leave/restart"), "{restarted}");
+    let restarted = heard.next("/delayed_events/").await;
+    assert!(restarted.contains("/handed-leave/restart"), "{restarted}");
+    heard.next("/send/org.matrix.msc4143.rtc.member/").await;
+    let cancelled = heard.next("/delayed_events/").await;
+    assert!(cancelled.contains("/killed-leave/cancel"), "{cancelled}");
+    let cancelled = heard.next("/delayed_events/").await;
+    assert!(cancelled.contains("/handed-leave/cancel"), "{cancelled}");
+    let (_, join) = &requests(&app, "/send/org.matrix.msc4143.rtc.member/")[0];
+    assert_eq!(join["member"]["id"], "killed");
+    assert_eq!(join["msc4354_sticky_key"], "killed");
+    let kept = calls_handover::left_behind(&session, &room()).await;
+    assert_eq!(
+        kept,
+        Some(calls_handover::Handover {
+            member_id: "killed".to_owned(),
+            delay_ids: vec!["d0".to_owned()],
+        })
+    );
+
+    app.sync_rooms(json!({ ROOM: { "timeline": [{
+        "type": "org.matrix.msc4143.rtc.member",
+        "event_id": "$sticky0",
+        "sender": ALICE,
+        "origin_server_ts": MilliSecondsSinceUnixEpoch::now(),
+        "content": join,
+        "msc4354_sticky": { "duration_ms": 3_600_000 },
+        "unsigned": { "msc4354_sticky_duration_ttl_ms": 3_600_000 },
+    }] } }))
+    .await;
+
+    heard.next("/send/org.matrix.msc4143.rtc.member/").await;
+    let sent = requests(&app, "/send/org.matrix.msc4143.rtc.member/");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(
+        sent[1].1["member"],
+        json!({ "id": "older", "membership": "leave" })
+    );
+    assert_eq!(sent[1].1["msc4354_sticky_key"], "older");
+}
+
+/// A membership kept for a member no longer in the call is no member to
+/// take over: its leave has ended it already.
+#[tokio::test]
+async fn a_kept_membership_no_longer_in_the_call_is_not_taken_over() {
+    let (app, account, mut heard) = in_room("calls-take-over-gone", open_slot(), STICKY, 0).await;
+    let Some(session) = account.session() else {
+        panic!("signed out");
+    };
+    let kept = calls_handover::Handover {
+        member_id: "killed".to_owned(),
+        delay_ids: vec!["killed-leave".to_owned()],
+    };
+    calls_handover::keep(&session, &room(), Some(kept)).await;
+
+    let joined = join_call(&account, ROOM, CallIntentData::Video).await;
+
+    assert!(joined.is_ok(), "{joined:?}");
+    heard.next("/send/org.matrix.msc4143.rtc.member/").await;
+    let (_, join) = &requests(&app, "/send/org.matrix.msc4143.rtc.member/")[0];
+    assert_ne!(join["member"]["id"], "killed");
+    assert!(requests(&app, "/killed-leave/").is_empty());
+}
+
+/// Answers the requests `answer` picks as it says instead, after the
+/// scripted server heard them.
+fn answering(app: &App, mut answer: impl FnMut(&str, &Value) -> Option<Route> + Send + 'static) {
+    let mut state = app.server.state();
+    let Some(mut scripted) = state.rooms_api.take() else {
+        panic!("no scripted server");
+    };
+    state.rooms_api = Some(Box::new(move |line: &str, body: &Value| {
+        let scripted = scripted(line, body);
+        answer(line, body).or(scripted)
+    }));
+}
+
+fn refused() -> Option<Route> {
+    Some(Route::with_status(
+        "400 Bad Request",
+        json!({ "errcode": "M_UNKNOWN", "error": "refused" }),
+    ))
+}
+
+fn not_found() -> Option<Route> {
+    Some(Route::with_status(
+        "404 Not Found",
+        json!({ "errcode": "M_NOT_FOUND", "error": "no such delayed event" }),
+    ))
+}
+
+/// Alice's own sticky membership event `event_id` with `content`.
+fn alices_sticky_event(content: &Value, event_id: &str) -> Value {
+    json!({
+        "type": "org.matrix.msc4143.rtc.member",
+        "event_id": event_id,
+        "sender": ALICE,
+        "origin_server_ts": MilliSecondsSinceUnixEpoch::now(),
+        "content": content,
+        "msc4354_sticky": { "duration_ms": 3_600_000 },
+        "unsigned": { "msc4354_sticky_duration_ttl_ms": 3_600_000 },
+    })
+}
+
+/// Alice in the call with the member `killed` a killed process left
+/// behind, kept with `leaves`.
+async fn left_behind_by_a_killed_process(
+    test: &str,
+    leaves: &[&str],
+) -> (App, Arc<Account>, Heard) {
+    let (app, account, heard) = in_room(test, open_slot(), STICKY, 0).await;
+    let Some(session) = account.session() else {
+        panic!("signed out");
+    };
+    let kept = calls_handover::Handover {
+        member_id: "killed".to_owned(),
+        delay_ids: leaves.iter().map(|leave| (*leave).to_owned()).collect(),
+    };
+    calls_handover::keep(&session, &room(), Some(kept)).await;
+    let killed = alices_sticky_membership(&account, "killed", "$killed");
+    app.sync_rooms(json!({ ROOM: { "timeline": [killed] } }))
+        .await;
+    (app, account, heard)
+}
+
+async fn kept_for_the_next_process(account: &Arc<Account>) -> Option<calls_handover::Handover> {
+    let Some(session) = account.session() else {
+        panic!("signed out");
+    };
+    calls_handover::left_behind(&session, &room()).await
+}
+
+/// A leave of the member taken over that the server wouldn't call off may
+/// still end the membership: it is kept for the next process, and it ending
+/// the membership is the device's own leave, which it joins again after.
+#[tokio::test]
+async fn a_taken_over_leave_that_could_not_be_called_off_counts_as_the_devices_own() {
+    let (app, account, mut heard) =
+        left_behind_by_a_killed_process("calls-take-over-uncancelled", &["killed-leave"]).await;
+    let restarts = AtomicUsize::new(0);
+    let cancels = AtomicUsize::new(0);
+    answering(&app, move |line, _| {
+        if line.contains("/killed-leave/restart") && restarts.fetch_add(1, Ordering::Relaxed) > 0 {
+            return not_found();
+        }
+        if line.contains("/killed-leave/cancel") {
+            return match cancels.fetch_add(1, Ordering::Relaxed) {
+                0 => refused(),
+                _ => not_found(),
+            };
+        }
+        None
+    });
+
+    let joined = join_call(&account, ROOM, CallIntentData::Video).await;
+
+    assert!(joined.is_ok(), "{joined:?}");
+    heard.next("/killed-leave/restart").await;
+    heard.next("/send/org.matrix.msc4143.rtc.member/").await;
+    assert_eq!(
+        kept_for_the_next_process(&account).await,
+        Some(calls_handover::Handover {
+            member_id: "killed".to_owned(),
+            delay_ids: vec!["d0".to_owned(), "killed-leave".to_owned()],
+        })
+    );
+    let (_, join) = requests(&app, "/send/org.matrix.msc4143.rtc.member/").remove(0);
+    app.sync_rooms(json!({ ROOM: { "timeline": [alices_sticky_event(&join, "$sticky0")] } }))
+        .await;
+    app.heard
+        .until(|heard| {
+            heard.iter().any(|heard| {
+                heard.name == "call_session" && heard.data["participants"][0]["isOwnDevice"] == true
+            })
+        })
+        .await;
+    let leave = json!({
+        "member": { "id": "killed", "membership": "leave" },
+        "msc4354_sticky_key": "killed",
+    });
+
+    app.sync_rooms(json!({ ROOM: { "timeline": [alices_sticky_event(&leave, "$left")] } }))
+        .await;
+
+    heard.next("/killed-leave/restart").await;
+    heard.next("/send/org.matrix.msc4143.rtc.member/").await;
+    let (_, again) = &requests(&app, "/send/org.matrix.msc4143.rtc.member/")[1];
+    assert_eq!(again["member"]["id"], "killed");
+    assert_ne!(again["member"]["membership"], "leave");
+}
+
+/// A leave of the member taken over that is gone by the time it would be
+/// called off may have been sent after the membership went out, ending it:
+/// the membership goes out once more.
+#[tokio::test]
+async fn a_taken_over_leave_gone_when_called_off_has_the_membership_sent_again() {
+    let (app, account, mut heard) =
+        left_behind_by_a_killed_process("calls-take-over-gone-leave", &["handed-leave"]).await;
+    answering(&app, |line, _| {
+        line.contains("/handed-leave/cancel")
+            .then(not_found)
+            .flatten()
+    });
+
+    let joined = join_call(&account, ROOM, CallIntentData::Video).await;
+
+    assert!(joined.is_ok(), "{joined:?}");
+    heard.next("/send/org.matrix.msc4143.rtc.member/").await;
+    heard.next("/send/org.matrix.msc4143.rtc.member/").await;
+    let sent = requests(&app, "/send/org.matrix.msc4143.rtc.member/");
+    assert_eq!(sent[0].1["member"]["id"], "killed");
+    assert_eq!(sent[1].1["member"]["id"], "killed");
+    assert_ne!(sent[1].1["member"]["membership"], "leave");
+}
+
+/// A member left behind that can't be taken over is no reason to join as
+/// another beside it, which would get the media keys of the device: the
+/// join fails, and the next one tries again.
+#[tokio::test]
+async fn a_member_left_behind_that_cannot_be_taken_over_fails_the_join() {
+    let (app, account, _heard) =
+        left_behind_by_a_killed_process("calls-take-over-refused", &["killed-leave"]).await;
+    answering(&app, |line, _| {
+        line.contains("/killed-leave/restart")
+            .then(refused)
+            .flatten()
+    });
+
+    let joined = join_call(&account, ROOM, CallIntentData::Video).await;
+
+    assert!(joined.is_err(), "{joined:?}");
+    assert!(requests(&app, "/send/org.matrix.msc4143.rtc.member/").is_empty());
+    assert!(requests(&app, "/delayed_event/").is_empty());
+    assert_eq!(
+        kept_for_the_next_process(&account).await,
+        Some(calls_handover::Handover {
+            member_id: "killed".to_owned(),
+            delay_ids: vec!["killed-leave".to_owned()],
+        })
+    );
+}
+
+/// A leave that didn't go out leaves the membership in the call: the next
+/// process needs it to take the member over.
+#[tokio::test]
+async fn a_membership_that_could_not_leave_is_kept_for_the_next_process() {
+    let (app, account, mut heard) = in_room("calls-leave-failed", open_slot(), STICKY, 0).await;
+    answering(&app, |line, body| {
+        let leaving = line.contains("/send/org.matrix.msc4143.rtc.member/")
+            && body["member"]["membership"] == "leave";
+        (leaving || line.contains("/d0/send"))
+            .then(refused)
+            .flatten()
+    });
+    let joined = join_call(&account, ROOM, CallIntentData::Video).await;
+    assert!(joined.is_ok(), "{joined:?}");
+    heard.next("/send/org.matrix.msc4143.rtc.member/").await;
+    let (_, join) = requests(&app, "/send/org.matrix.msc4143.rtc.member/").remove(0);
+    let member_id = join["member"]["id"].as_str().unwrap_or_default().to_owned();
+
+    let left = leave_call(&account, ROOM).await;
+
+    assert!(left.is_ok(), "{left:?}");
+    assert!(!requests(&app, "/d0/send").is_empty());
+    assert_eq!(
+        kept_for_the_next_process(&account).await,
+        Some(calls_handover::Handover {
+            member_id,
+            delay_ids: vec!["d0".to_owned()],
+        })
+    );
 }
 
 #[tokio::test]

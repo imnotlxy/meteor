@@ -25,6 +25,7 @@
 //! slot that closes, or counts as closed, ends the call too.
 
 use super::calls::{Offer, livekit_failure, now};
+use super::calls_handover::{self, Handover};
 use super::calls_view::OwnStatus;
 use super::support::send_state;
 use crate::rtc::{
@@ -41,7 +42,7 @@ use ruma::{
     serde::Raw,
 };
 use serde_json::Value;
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
@@ -56,10 +57,13 @@ pub(crate) enum Control {
     MediaConnected(oneshot::Sender<Result<(), HubError>>),
     Lease(oneshot::Sender<Option<Lease>>),
     /// What sync brought of the call: whether the membership is among its
-    /// members, and whether the slot still lets the device be in the call.
+    /// members, whether the slot still lets the device be in the call, and
+    /// the sticky memberships of this device a process of it that ended
+    /// without leaving left behind.
     Membership {
         present: bool,
         may_stay: bool,
+        left_behind: Vec<String>,
     },
     /// The delayed leave `id` is gone: the server sent it.
     LeaveSent {
@@ -86,6 +90,9 @@ pub(crate) struct Keeper {
     pub(crate) offer: Offer,
     pub(crate) transport: LiveKitTransport,
     pub(crate) control: mpsc::UnboundedSender<Control>,
+    /// The sticky memberships of this device in the call when it joined,
+    /// which a process before this one left behind.
+    pub(crate) left_behind: Vec<String>,
 }
 
 /// Restarts a delayed leave every half delay until dropped, and tells the
@@ -143,9 +150,32 @@ struct Publication {
     event_id: OwnedEventId,
     member_id: String,
     delay: Option<Delay>,
+    /// Other delayed leaves of the member that may still end it, which the
+    /// device restarts as its own: those of a member it took over, and those
+    /// the server couldn't be asked to call off.
+    others: Vec<Delay>,
     /// When a state membership began, which it keeps when renewed.
     created: MilliSecondsSinceUnixEpoch,
     renew_at: Instant,
+}
+
+/// The member a process of this device before this one left in the call,
+/// with those of its delayed leaves that were still pending, restarted now.
+struct TakenOver {
+    member_id: String,
+    leaves: Vec<Delay>,
+}
+
+/// What calling off delayed leaves came to.
+struct CalledOff {
+    /// Those the server couldn't be asked about, restarted still.
+    pending: Vec<Delay>,
+    /// Whether one was gone already: sent, or called off before.
+    gone: bool,
+}
+
+fn delay_ids(delays: &[Delay]) -> Vec<String> {
+    delays.iter().map(|delay| delay.id.clone()).collect()
 }
 
 /// Where the membership stands.
@@ -277,7 +307,11 @@ impl Keeper {
             }
             return;
         }
-        let publication = match self.publish(None).await {
+        let published = match self.take_over().await {
+            Ok(taken_over) => self.publish_first(taken_over).await,
+            Err(error) => Err(error),
+        };
+        let publication = match published {
             Ok(publication) => publication,
             Err(error) => {
                 let code = error.code;
@@ -299,6 +333,7 @@ impl Keeper {
         let mut standing = Standing::Out(publication);
         let mut seen = false;
         let mut media_connected = false;
+        let mut ended = BTreeSet::new();
         loop {
             let (renew_at, retry_at) = match &standing {
                 Standing::Out(publication) => (Some(publication.renew_at), None),
@@ -337,8 +372,12 @@ impl Keeper {
                         self.end(CallEndReasonData::SlotClosed);
                         return;
                     }
-                    Some(Control::Membership { present: true, .. }) => seen = true,
-                    Some(Control::Membership { present: false, .. }) => {
+                    Some(Control::Membership { present: true, left_behind, .. }) => {
+                        seen = true;
+                        self.end_left_behind(left_behind, &mut ended).await;
+                    }
+                    Some(Control::Membership { present: false, left_behind, .. }) => {
+                        self.end_left_behind(left_behind, &mut ended).await;
                         let Standing::Out(publication) = &standing else {
                             continue;
                         };
@@ -354,9 +393,12 @@ impl Keeper {
                                 }
                             }
                             Missing::EndedElsewhere => {
-                                if let Some(delay) = standing.into_publication().delay {
-                                    self.cancel(Some(delay)).await;
+                                let publication = standing.into_publication();
+                                self.cancel(publication.delay).await;
+                                for other in publication.others {
+                                    self.cancel(Some(other)).await;
                                 }
+                                calls_handover::keep(&self.session, &self.room_id, None).await;
                                 self.end(CallEndReasonData::RemovedElsewhere);
                                 return;
                             }
@@ -378,7 +420,11 @@ impl Keeper {
                     Some(Control::LeaveSent { id }) => {
                         let ours = matches!(
                             &standing,
-                            Standing::Out(Publication { delay: Some(delay), .. }) if delay.id == id
+                            Standing::Out(publication) if publication
+                                .delay
+                                .iter()
+                                .chain(&publication.others)
+                                .any(|delay| delay.id == id)
                         );
                         if ours {
                             seen = false;
@@ -463,27 +509,62 @@ impl Keeper {
         self.session.calls.keeper_done(&self.room_id, &self.control);
     }
 
-    /// Asks the server about the delayed leave of a membership that went
-    /// missing: gone means that it was sent.
+    /// Asks the server about the delayed leaves of a membership that went
+    /// missing: one gone means that it was sent.
     async fn why_missing(&self, publication: &Publication) -> Missing {
         let Some(delay) = &publication.delay else {
             return Missing::EndedElsewhere;
         };
-        match self
-            .session
-            .rtc
-            .delayed
-            .update(&delay.id, DelayedAction::Restart)
-            .await
-        {
-            Ok(()) => Missing::EndedElsewhere,
-            Err(DelayedEventError::NotFound) => Missing::LeaveSent,
-            Err(error) => {
+        let mut missing = Missing::EndedElsewhere;
+        for delay in std::iter::once(delay).chain(&publication.others) {
+            match self
+                .session
+                .rtc
+                .delayed
+                .update(&delay.id, DelayedAction::Restart)
+                .await
+            {
+                Ok(()) => {}
+                Err(DelayedEventError::NotFound) => return Missing::LeaveSent,
+                Err(error) => {
+                    eprintln!(
+                        "meteor: asking for the leave of the call of {} failed: {error}",
+                        self.room_id
+                    );
+                    missing = Missing::Unknown;
+                }
+            }
+        }
+        missing
+    }
+
+    /// Ends the memberships `left_behind` that weren't ended yet, as their
+    /// delayed leave would: they are the device's, which this process is the
+    /// only one to use, and only stand in the way of the one it is in the
+    /// call as. A leave that fails is left to the delayed one.
+    async fn end_left_behind(&self, left_behind: Vec<String>, ended: &mut BTreeSet<String>) {
+        for member_id in left_behind {
+            if !ended.insert(member_id.clone()) {
+                continue;
+            }
+            let leave = match message(sticky_leave(&member_id, LeaveReason::DelayedLeave)) {
+                Ok(leave) => leave,
+                Err(error) => {
+                    eprintln!("meteor: {}", error.message);
+                    continue;
+                }
+            };
+            if let Err(error) = self
+                .session
+                .rtc
+                .sticky
+                .send(&self.room_id, RTC_MEMBER, leave, MEMBERSHIP_LIFETIME)
+                .await
+            {
                 eprintln!(
-                    "meteor: asking for the leave of the call of {} failed: {error}",
+                    "meteor: ending a membership left behind in the call of {} failed: {error}",
                     self.room_id
                 );
-                Missing::Unknown
             }
         }
     }
@@ -539,11 +620,19 @@ impl Keeper {
             return None;
         }
         let mut previous = standing.into_publication();
-        // The old leave may still be pending, and must not end the new
-        // membership; if it is gone, so much the better.
-        self.cancel(previous.delay.take()).await;
-        match self.publish(Some(&previous)).await {
+        // The old leaves may still be pending, and must not end the new
+        // membership; if they are gone, so much the better.
+        let leaves = previous
+            .delay
+            .take()
+            .into_iter()
+            .chain(std::mem::take(&mut previous.others))
+            .collect();
+        previous.others = self.call_off(leaves).await.pending;
+        match self.publish(Some(&previous), None).await {
             Ok(mut publication) => {
+                publication.others = std::mem::take(&mut previous.others);
+                self.keep_publication(&publication).await;
                 let member_id = publication.member_id.clone();
                 self.set_status(|status| {
                     status.state = OwnCallStateData::Joined;
@@ -575,16 +664,44 @@ impl Keeper {
         }
     }
 
-    async fn publish(&self, previous: Option<&Publication>) -> Result<Publication, HubError> {
+    /// Publishes the membership for the first time, as the member taken over
+    /// where there is one. Its leaves are called off only once it is out
+    /// again, as until then they end it as they would have; one gone by then
+    /// may have ended it after it went out, so it goes out once more.
+    async fn publish_first(&self, taken_over: Option<TakenOver>) -> Result<Publication, HubError> {
+        let Some(TakenOver { member_id, leaves }) = taken_over else {
+            return self.publish(None, None).await;
+        };
+        let mut publication = self.publish(None, Some((&member_id, &leaves))).await?;
+        if publication.member_id != member_id {
+            return Ok(publication);
+        }
+        let called_off = self.call_off(leaves).await;
+        publication.others = called_off.pending;
+        if called_off.gone {
+            publication.renew_at = Instant::now();
+        }
+        self.keep_publication(&publication).await;
+        Ok(publication)
+    }
+
+    /// Publishes the membership as the member of `previous`, or of
+    /// `taken_over` with its pending leaves, where the mode allows.
+    async fn publish(
+        &self,
+        previous: Option<&Publication>,
+        taken_over: Option<(&str, &[Delay])>,
+    ) -> Result<Publication, HubError> {
         let mode = PublishMode::choose(self.offer.sticky, self.session.calls.sticky_refused());
         if mode == PublishMode::Sticky {
-            let member_id = previous
-                .filter(|previous| previous.mode == PublishMode::Sticky)
-                .map_or_else(
-                    || TransactionId::new().to_string(),
-                    |previous| previous.member_id.clone(),
-                );
-            match self.publish_sticky(member_id).await {
+            let (member_id, others) = match (previous, taken_over) {
+                (Some(previous), _) if previous.mode == PublishMode::Sticky => {
+                    (previous.member_id.clone(), delay_ids(&previous.others))
+                }
+                (None, Some((member_id, leaves))) => (member_id.to_owned(), delay_ids(leaves)),
+                _ => (TransactionId::new().to_string(), Vec::new()),
+            };
+            match self.publish_sticky(member_id, others).await {
                 Ok(publication) => return Ok(publication),
                 Err(StickyOutcome::Refused) => self.session.calls.refuse_sticky(),
                 Err(StickyOutcome::Failed(error)) => return Err(error),
@@ -650,11 +767,105 @@ impl Keeper {
         }))
     }
 
-    async fn publish_sticky(&self, member_id: String) -> Result<Publication, StickyOutcome> {
+    /// The member a process of this device before this one left behind in
+    /// the call, if it kept its delayed leaves. A leave the server can't be
+    /// asked to wait fails the join: joining as another member beside it
+    /// would get the media keys of the device to it (see `calls_handover`).
+    /// The next join asks again.
+    async fn take_over(&self) -> Result<Option<TakenOver>, HubError> {
+        let Some(handover) = calls_handover::left_behind(&self.session, &self.room_id).await else {
+            return Ok(None);
+        };
+        if !self.left_behind.contains(&handover.member_id) {
+            calls_handover::keep(&self.session, &self.room_id, None).await;
+            return Ok(None);
+        }
+        let mut leaves = Vec::new();
+        for id in handover.delay_ids {
+            match self
+                .session
+                .rtc
+                .delayed
+                .update(&id, DelayedAction::Restart)
+                .await
+            {
+                Ok(()) => leaves.push(self.restarted(id)),
+                // Sent already, so before the membership goes out again.
+                Err(DelayedEventError::NotFound) => {}
+                Err(error) => return Err(delayed_failure(error)),
+            }
+        }
+        Ok(Some(TakenOver {
+            member_id: handover.member_id,
+            leaves,
+        }))
+    }
+
+    /// The delayed leave `id`, just restarted, restarted from now on.
+    fn restarted(&self, id: String) -> Delay {
+        Delay {
+            restarter: leave_delay(self.offer.delayed)
+                .map(|delay| Restarter::start(self, id.clone(), delay)),
+            id,
+        }
+    }
+
+    /// Calls off the delayed leaves `delays`. One the server couldn't be
+    /// asked about may still end the membership, so it stays pending and is
+    /// restarted on.
+    async fn call_off(&self, delays: Vec<Delay>) -> CalledOff {
+        let mut called_off = CalledOff {
+            pending: Vec::new(),
+            gone: false,
+        };
+        for Delay { id, restarter } in delays {
+            match self
+                .session
+                .rtc
+                .delayed
+                .update(&id, DelayedAction::Cancel)
+                .await
+            {
+                Ok(()) => {}
+                Err(DelayedEventError::NotFound) => called_off.gone = true,
+                Err(error) => {
+                    eprintln!("meteor: cancelling the leave of a call failed: {error}");
+                    called_off.pending.push(match restarter {
+                        Some(restarter) => Delay {
+                            id,
+                            restarter: Some(restarter),
+                        },
+                        None => self.restarted(id),
+                    });
+                }
+            }
+        }
+        called_off
+    }
+
+    /// Keeps the membership `member_id` with `delay` for the next process,
+    /// along with its `others` leaves that may still be pending.
+    async fn keep_handover(&self, member_id: &str, delay: Option<&Delay>, others: &[String]) {
+        let mut delay_ids: Vec<String> = delay.map(|delay| delay.id.clone()).into_iter().collect();
+        delay_ids.extend_from_slice(others);
+        let handover = (!delay_ids.is_empty()).then(|| Handover {
+            member_id: member_id.to_owned(),
+            delay_ids,
+        });
+        calls_handover::keep(&self.session, &self.room_id, handover).await;
+    }
+
+    async fn publish_sticky(
+        &self,
+        member_id: String,
+        others: Vec<String>,
+    ) -> Result<Publication, StickyOutcome> {
         let delay = self
             .kept_leave(PublishMode::Sticky, &member_id)
             .await
             .map_err(StickyOutcome::Failed)?;
+        self.keep_handover(&member_id, delay.as_ref(), &others)
+            .await;
         let join = message(sticky_join(
             self.device(),
             &member_id,
@@ -673,11 +884,13 @@ impl Keeper {
                 event_id,
                 member_id,
                 delay,
+                others: Vec::new(),
                 created: now(),
                 renew_at: later(MEMBERSHIP_LIFETIME / 2),
             }),
             Err(error) => {
                 self.cancel(delay).await;
+                self.keep_handover(&member_id, None, &others).await;
                 match error {
                     StickyError::NotHonoured(_) => Err(StickyOutcome::Refused),
                     other => Err(StickyOutcome::Failed(sticky_failure(other))),
@@ -688,6 +901,7 @@ impl Keeper {
 
     async fn publish_state(&self, previous: Option<&Publication>) -> Result<Publication, HubError> {
         let member_id = self.device().state_member_id();
+        calls_handover::keep(&self.session, &self.room_id, None).await;
         let delay = self.kept_leave(PublishMode::State, &member_id).await?;
         let created = previous
             .filter(|previous| previous.mode == PublishMode::State)
@@ -698,6 +912,7 @@ impl Keeper {
                 event_id,
                 member_id,
                 delay,
+                others: Vec::new(),
                 created,
                 renew_at: later(MEMBERSHIP_LIFETIME / 2),
             }),
@@ -827,6 +1042,12 @@ impl Keeper {
             id,
             restarter: None,
         };
+        if publication.mode == PublishMode::Sticky {
+            let mut others = delay_ids(&publication.others);
+            others.push(handed.id.clone());
+            self.keep_handover(&publication.member_id, Some(current), &others)
+                .await;
+        }
         let delegated = self
             .session
             .rtc
@@ -843,22 +1064,45 @@ impl Keeper {
         match delegated {
             Ok(()) => {
                 let short = publication.delay.replace(handed);
-                self.cancel(short).await;
+                self.call_off_others(publication, short.into_iter().collect())
+                    .await;
                 Ok(())
             }
             Err(LiveKitError::Unsupported) => {
-                self.cancel(Some(handed)).await;
+                self.call_off_others(publication, vec![handed]).await;
                 Ok(())
             }
             Err(error) => {
-                self.cancel(Some(handed)).await;
+                self.call_off_others(publication, vec![handed]).await;
                 Err(livekit_failure(error))
             }
         }
     }
 
+    /// Calls off the leaves `delays` besides those of `publication`, which
+    /// keeps those that may still be pending.
+    async fn call_off_others(&self, publication: &mut Publication, delays: Vec<Delay>) {
+        let pending = self.call_off(delays).await.pending;
+        publication.others.extend(pending);
+        self.keep_publication(publication).await;
+    }
+
+    /// Keeps what the next process needs to take `publication` over.
+    async fn keep_publication(&self, publication: &Publication) {
+        match publication.mode {
+            PublishMode::Sticky => {
+                let others = delay_ids(&publication.others);
+                self.keep_handover(&publication.member_id, publication.delay.as_ref(), &others)
+                    .await;
+            }
+            PublishMode::State => calls_handover::keep(&self.session, &self.room_id, None).await,
+        }
+    }
+
     /// Ends the membership: the leave goes out now, and the delayed one is
     /// either it or cancelled.
+    /// What the next process needs to take the membership over is kept until
+    /// it is known to have left.
     async fn unpublish(&self, publication: Publication, reason: LeaveReason) {
         let left = match publication.mode {
             PublishMode::Sticky => {
@@ -879,6 +1123,9 @@ impl Keeper {
                 match sent {
                     Ok(()) => {
                         self.cancel(publication.delay).await;
+                        for other in publication.others {
+                            self.cancel(Some(other)).await;
+                        }
                         Ok(())
                     }
                     Err(error) => self.send_delayed_leave(publication.delay, error).await,
@@ -901,11 +1148,12 @@ impl Keeper {
                 None => self.send_state_leave().await,
             },
         };
-        if let Err(error) = left {
-            eprintln!(
+        match left {
+            Ok(()) => calls_handover::keep(&self.session, &self.room_id, None).await,
+            Err(error) => eprintln!(
                 "meteor: leaving the call of {} failed: {}",
                 self.room_id, error.message
-            );
+            ),
         }
     }
 

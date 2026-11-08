@@ -45,7 +45,7 @@ pub use members::{
 };
 pub use own::{
     DELEGATED_LEAVE_DELAY, LEAVE_DELAY, LeaveReason, MEMBERSHIP_LIFETIME, OwnDevice, PublishMode,
-    state_join, state_leave, sticky_join, sticky_leave,
+    state_join, state_leave, sticky_join, sticky_leave, sticky_left_behind,
 };
 pub use power::{
     MEMBERSHIP_STATE_TYPES, creation_power_levels, may_open_to_members, opened_to_members,
