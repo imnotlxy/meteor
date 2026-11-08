@@ -49,6 +49,8 @@ Results by test name are in `target/nextest/default/junit.xml`. Failures are nev
 just stress 'test(reconnect)' 50
 ```
 
+A workspace build turns on the features any crate asks for in every crate, so a crate can build there and still fail on its own. Before merging a change to a manifest or to what a crate uses of a dependency, `just crates-check` checks each crate alone, with its tests, without its default features and with all of them.
+
 ## Building for iOS / macOS
 
 The Apple Developer Team ID is not committed. Before opening the Xcode project, create a `Local.xcconfig` for each platform from the example file and fill in your own Team ID:

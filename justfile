@@ -65,6 +65,18 @@ fcm-lock:
 fcm-build target *args: fcm
     flutter build {{ target }} {{ args }}
 
+# Check every Rust crate on its own, so none builds only thanks to features another crate turns on
+crates-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    crates=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(*(p["name"] for p in json.load(sys.stdin)["packages"]))')
+    for crate in $crates; do
+        for args in "" "--all-targets" "--all-targets --no-default-features" "--all-targets --all-features"; do
+            echo "cargo check -p $crate $args" >&2
+            cargo check --quiet -p "$crate" $args
+        done
+    done
+
 # Repeat the Rust tests matching a nextest filter under full CPU load, e.g. `just stress 'test(reconnect)' 50`
 stress filter count='20':
     #!/usr/bin/env bash
