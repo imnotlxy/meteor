@@ -1,7 +1,7 @@
 //! What an answer of sync does to a write it may not know.
 
 use super::{BOB, Fixture, ME, ROOM, TestResult, member, room_id, text};
-use crate::rooms::Tags;
+use crate::rooms::{TagWrite, Tags};
 use ruma::{
     event_id,
     events::{RoomAccountDataEventType, StateEventType, room::member::MembershipState},
@@ -28,12 +28,28 @@ async fn tag_names(
     Ok(tags.keys().cloned().collect())
 }
 
-async fn accept_folder(fixture: &Fixture, name: &str) -> TestResult {
+fn folder_leaves(fixture: &Fixture, name: &str) -> TagWrite {
     let tag = Some(Map::new());
     fixture
         .model
-        .accept_tag(&room_id(ROOM), name.to_owned(), tag)
-        .await?;
+        .tag_write_leaves(&room_id(ROOM), name.to_owned(), tag)
+}
+
+fn removal_leaves(fixture: &Fixture, name: &str) -> TagWrite {
+    fixture
+        .model
+        .tag_write_leaves(&room_id(ROOM), name.to_owned(), None)
+}
+
+async fn accept_folder(fixture: &Fixture, name: &str) -> TestResult {
+    let write = folder_leaves(fixture, name);
+    fixture.model.accept_tag(write).await?;
+    Ok(())
+}
+
+async fn accept_removal(fixture: &Fixture, name: &str) -> TestResult {
+    let write = removal_leaves(fixture, name);
+    fixture.model.accept_tag(write).await?;
     Ok(())
 }
 
@@ -71,10 +87,7 @@ async fn an_answer_older_than_a_removal_does_not_bring_the_tag_back() -> TestRes
     let before = tags(json!({ "u.Work": {} }));
     fixture.room_data(ROOM, "m.tag", before.clone()).await?;
     fixture.model.sync_request_leaves();
-    fixture
-        .model
-        .accept_tag(&room_id(ROOM), "u.Work".to_owned(), None)
-        .await?;
+    accept_removal(&fixture, "u.Work").await?;
 
     fixture.room_data(ROOM, "m.tag", before).await?;
 
@@ -86,10 +99,7 @@ async fn an_answer_older_than_a_removal_does_not_bring_the_tag_back() -> TestRes
 async fn writes_come_back_in_the_order_the_server_took_them() -> TestResult {
     let fixture = with_a_room("older-answer-order").await?;
     accept_folder(&fixture, "u.Work").await?;
-    fixture
-        .model
-        .accept_tag(&room_id(ROOM), "u.Work".to_owned(), None)
-        .await?;
+    accept_removal(&fixture, "u.Work").await?;
 
     fixture.room_data(ROOM, "m.tag", tags(json!({}))).await?;
 
@@ -135,6 +145,69 @@ async fn an_answer_to_a_later_request_has_the_last_word() -> TestResult {
     fixture.room_data(ROOM, "m.tag", tags(json!({}))).await?;
 
     assert!(tag_names(&fixture, ROOM).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_removal_by_another_device_after_the_tag_came_back_stands() -> TestResult {
+    let fixture = with_a_room("removal-after-tag-came-back").await?;
+    let write = folder_leaves(&fixture, "u.Work");
+    fixture
+        .room_data(ROOM, "m.tag", tags(json!({ "u.Work": {} })))
+        .await?;
+    fixture.model.sync_request_leaves();
+    fixture.model.accept_tag(write).await?;
+
+    fixture.room_data(ROOM, "m.tag", tags(json!({}))).await?;
+
+    assert!(tag_names(&fixture, ROOM).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_removal_stored_before_the_server_took_the_tag_stands() -> TestResult {
+    let fixture = with_a_room("removal-before-tag-taken").await?;
+    let write = folder_leaves(&fixture, "u.Work");
+    fixture
+        .room_data(ROOM, "m.tag", tags(json!({ "u.Work": {} })))
+        .await?;
+    fixture.model.sync_request_leaves();
+    fixture.room_data(ROOM, "m.tag", tags(json!({}))).await?;
+
+    fixture.model.accept_tag(write).await?;
+
+    assert!(tag_names(&fixture, ROOM).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tag_another_device_put_back_after_a_removal_came_back_stands() -> TestResult {
+    let fixture = with_a_room("tag-after-removal-came-back").await?;
+    let theirs = tags(json!({ "u.Work": {} }));
+    fixture.room_data(ROOM, "m.tag", theirs.clone()).await?;
+    fixture.model.sync_request_leaves();
+    let write = removal_leaves(&fixture, "u.Work");
+    fixture.room_data(ROOM, "m.tag", tags(json!({}))).await?;
+    fixture.model.sync_request_leaves();
+    fixture.model.accept_tag(write).await?;
+
+    fixture.room_data(ROOM, "m.tag", theirs).await?;
+
+    assert_eq!(tag_names(&fixture, ROOM).await?, ["u.Work"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_answer_of_another_tag_does_not_tell_a_write_came_back() -> TestResult {
+    let fixture = with_a_room("other-tag-not-came-back").await?;
+    let write = folder_leaves(&fixture, "u.Work");
+    let theirs = tags(json!({ "m.favourite": {} }));
+    fixture.room_data(ROOM, "m.tag", theirs.clone()).await?;
+    fixture.model.accept_tag(write).await?;
+
+    fixture.room_data(ROOM, "m.tag", theirs).await?;
+
+    assert_eq!(tag_names(&fixture, ROOM).await?, ["m.favourite", "u.Work"]);
     Ok(())
 }
 

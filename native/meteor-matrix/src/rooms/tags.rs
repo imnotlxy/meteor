@@ -1,7 +1,7 @@
 //! Room tags with every field they came with: other clients may keep more on
 //! a tag than `order`, and a write must not cost them that.
 
-use super::{RoomsModel, accepted::AcceptedWrite, state::RoomStateView, upgrades};
+use super::{RoomsModel, accepted::TagWrite, state::RoomStateView, upgrades};
 use meteor_store::{ReadTx, ReplayableTx, RoomRow as StoredRoom, StoreError};
 use ruma::{
     OwnedRoomId, RoomId,
@@ -39,6 +39,16 @@ pub(super) fn stored_tags(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<Tags, Sto
         .and_then(|raw| raw.get_field::<TagsContent>("content").ok().flatten())
         .unwrap_or_default()
         .tags)
+}
+
+/// The tags of an `m.tag` event, none for any other.
+pub(super) fn tags_in(raw: &Raw<AnyRoomAccountDataEvent>) -> Option<Tags> {
+    let event_type = raw.get_field::<String>("type").ok().flatten()?;
+    if RoomAccountDataEventType::from(event_type.as_str()) != RoomAccountDataEventType::Tag {
+        return None;
+    }
+    let content = raw.get_field::<TagsContent>("content").ok().flatten();
+    Some(content.unwrap_or_default().tags)
 }
 
 fn is_listed(tx: &ReadTx<'_>, room: &StoredRoom) -> Result<bool, StoreError> {
@@ -95,15 +105,24 @@ impl RoomsModel {
             .await
     }
 
-    /// The server took a change of a tag, which shows at once: the edit after
-    /// it starts from here, whenever sync brings it back.
-    pub async fn accept_tag(
+    /// To be called before the change of a tag leaves for the server, so
+    /// that an answer of sync that brings it back first is told apart from
+    /// one that is older than it.
+    pub fn tag_write_leaves(
         &self,
         room_id: &RoomId,
         name: String,
         tag: Option<Map<String, Value>>,
-    ) -> Result<(), StoreError> {
-        self.accept_write(room_id, AcceptedWrite::Tag { name, tag })
-            .await
+    ) -> TagWrite {
+        self.accepted.tag_leaves(room_id, name, tag)
+    }
+
+    /// The server took a change of a tag, which shows at once: the edit after
+    /// it starts from here, whenever sync brings it back.
+    pub async fn accept_tag(&self, write: TagWrite) -> Result<(), StoreError> {
+        let Some((room_id, accepted)) = self.accepted.tag_accepted(&write) else {
+            return Ok(());
+        };
+        self.store_accepted(&room_id, accepted).await
     }
 }

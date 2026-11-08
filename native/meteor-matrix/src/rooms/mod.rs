@@ -44,7 +44,7 @@ mod upgrades;
 #[cfg(test)]
 mod tests;
 
-pub use accepted::AcceptedWrites;
+pub use accepted::{AcceptedWrites, TagWrite};
 pub(crate) use apply::power_of as member_power;
 pub use apply::{AllMembers, Appended, ApplyContext, ApplyOutcome, MembersAsked, apply_batch};
 pub use backfill::{
@@ -320,6 +320,7 @@ impl RoomsModel {
         let rules = self.rules.clone();
         let pack_revisions = self.pack_revisions.clone();
         let accepted = self.accepted.clone();
+        let answer = batch.clone();
         let outcome = self
             .store
             .write_replayable(move |tx| {
@@ -335,6 +336,9 @@ impl RoomsModel {
                 Ok(outcome)
             })
             .await?;
+        for (room_id, room) in &answer.rooms {
+            self.accepted.answered(room_id, room);
+        }
         if !outcome.changed_rooms.is_empty() {
             pause::at("rooms.sync.stored").await;
         }
@@ -518,6 +522,14 @@ impl RoomsModel {
 
     async fn accept_write(&self, room_id: &RoomId, write: AcceptedWrite) -> Result<(), StoreError> {
         self.accepted.note(room_id, write.clone());
+        self.store_accepted(room_id, write).await
+    }
+
+    async fn store_accepted(
+        &self,
+        room_id: &RoomId,
+        write: AcceptedWrite,
+    ) -> Result<(), StoreError> {
         let write_room = room_id.to_owned();
         self.write_and_publish(room_id.to_owned(), move |tx| {
             write.store(tx, &write_room).map(|_| ())

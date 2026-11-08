@@ -143,6 +143,9 @@ async fn put_tag(
     name: &str,
     tag: Map<String, Value>,
 ) -> Result<(), HubError> {
+    let write = session
+        .rooms
+        .tag_write_leaves(room_id, name.to_owned(), Some(tag.clone()));
     let request = RawTagWrite {
         request: create_tag::v3::Request::new(
             own_user(session)?,
@@ -150,31 +153,26 @@ async fn put_tag(
             name.to_owned(),
             Default::default(),
         ),
-        tag: tag.clone(),
+        tag,
     };
     tag_written(
         session.send_while_wanted(request).await.map(|_| ()),
         "Failed to update room tag",
     )?;
-    session
-        .rooms
-        .accept_tag(room_id, name.to_owned(), Some(tag))
-        .await
-        .map_err(store_failure)
+    session.rooms.accept_tag(write).await.map_err(store_failure)
 }
 
 async fn remove_tag(session: &Session, room_id: &RoomId, name: &str) -> Result<(), HubError> {
+    let write = session
+        .rooms
+        .tag_write_leaves(room_id, name.to_owned(), None);
     let request =
         delete_tag::v3::Request::new(own_user(session)?, room_id.to_owned(), name.to_owned());
     tag_written(
         session.send_while_wanted(request).await.map(|_| ()),
         "Failed to remove room tag",
     )?;
-    session
-        .rooms
-        .accept_tag(room_id, name.to_owned(), None)
-        .await
-        .map_err(store_failure)
+    session.rooms.accept_tag(write).await.map_err(store_failure)
 }
 
 fn tag_written(sent: Result<(), NetError>, failure: &str) -> Result<(), HubError> {
