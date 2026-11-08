@@ -286,8 +286,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
 
     return RefreshIndicator(
       onRefresh: _requestDetails,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      child: SettingsListView(
         children: [
           _RoomDetailsHero(
             details: details,

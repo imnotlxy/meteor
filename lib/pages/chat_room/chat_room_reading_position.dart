@@ -359,7 +359,7 @@ mixin _ChatRoomReadingPosition
   void didChangeDependencies() {
     super.didChangeDependencies();
     final wasOnTopRoute = _isOnTopRoute;
-    _isOnTopRoute = ModalRoute.isCurrentOf(context) ?? true;
+    _isOnTopRoute = isRouteOnTop(context);
     if (_isOnTopRoute && !wasOnTopRoute) {
       _reportOnceInView();
     }

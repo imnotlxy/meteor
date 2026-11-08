@@ -11,6 +11,7 @@ import 'package:meteor/pages/member_moderation_dialogs.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/search_clear_button.dart';
 import 'package:meteor/widgets/status_view.dart';
@@ -317,22 +318,26 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
     final filteredMembers = _filteredMembers;
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-          child: _MembersHero(
-            roomName: widget.roomName,
-            activeCount: _activeCount,
-            joinedCount: _joinedCount,
-            invitedCount: _invitedCount,
-            bannedCount: _bannedCount,
-            moderatorCount: _moderatorCount,
+        ContentWidth(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+            child: _MembersHero(
+              roomName: widget.roomName,
+              activeCount: _activeCount,
+              joinedCount: _joinedCount,
+              invitedCount: _invitedCount,
+              bannedCount: _bannedCount,
+              moderatorCount: _moderatorCount,
+            ),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-          child: _MemberSearchField(
-            controller: _searchController,
-            onChanged: _onSearchChanged,
+        ContentWidth(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+            child: _MemberSearchField(
+              controller: _searchController,
+              onChanged: _onSearchChanged,
+            ),
           ),
         ),
         Expanded(
@@ -640,37 +645,41 @@ class _MemberList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CustomScrollView(
-      slivers: [
-        for (final (index, section) in sections.indexed) ...[
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(16, index == 0 ? 0 : 14, 16, 10),
-            sliver: SliverToBoxAdapter(
-              child: _MembersSectionHeader(
-                label: section.label,
-                countLabel: section.countLabel(section.members.length),
+    return ContentWidthPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      builder: (context, sides) => CustomScrollView(
+        slivers: [
+          for (final (index, section) in sections.indexed) ...[
+            SliverPadding(
+              padding: sides.copyWith(top: index == 0 ? 0 : 14, bottom: 10),
+              sliver: SliverToBoxAdapter(
+                child: _MembersSectionHeader(
+                  label: section.label,
+                  countLabel: section.countLabel(section.members.length),
+                ),
               ),
             ),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            sliver: SliverList.separated(
-              itemCount: section.members.length,
-              separatorBuilder: (context, index) => const SizedBox(height: 10),
-              itemBuilder: (context, index) {
-                final member = section.members[index];
-                return _MemberCard(
-                  roomId: roomId,
-                  member: member,
-                  identityFeedback: identityFeedback[member.userId],
-                  onAction: (action) => onAction(member, action),
-                );
-              },
+            SliverPadding(
+              padding: sides,
+              sliver: SliverList.separated(
+                itemCount: section.members.length,
+                separatorBuilder: (context, index) =>
+                    const SizedBox(height: 10),
+                itemBuilder: (context, index) {
+                  final member = section.members[index];
+                  return _MemberCard(
+                    roomId: roomId,
+                    member: member,
+                    identityFeedback: identityFeedback[member.userId],
+                    onAction: (action) => onAction(member, action),
+                  );
+                },
+              ),
             ),
-          ),
+          ],
+          const SliverToBoxAdapter(child: SizedBox(height: 24)),
         ],
-        const SliverToBoxAdapter(child: SizedBox(height: 24)),
-      ],
+      ),
     );
   }
 }

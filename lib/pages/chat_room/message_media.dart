@@ -187,7 +187,8 @@ class _VideoMessageContent extends StatelessWidget {
     final playable = _playable;
     _MessageAudioPlaybackController.instance.stop();
     unawaited(
-      Navigator.of(context).push(
+      // Media fills the window, not the detail pane the room may be in.
+      Navigator.of(context, rootNavigator: true).push(
         MaterialPageRoute<void>(
           builder: (context) => VideoPlayerPage(video: playable),
         ),

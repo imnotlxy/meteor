@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/widgets/route_on_top.dart';
 import 'package:meteor_files/meteor_files.dart';
 
 /// Receives files dragged from other apps onto [child], highlighting it while
@@ -69,7 +70,7 @@ class _AttachmentDropRegionState extends State<AttachmentDropRegion> {
   }
 
   bool _contains(Offset globalPosition) {
-    if (!widget.enabled || !(ModalRoute.of(context)?.isCurrent ?? true)) {
+    if (!widget.enabled || !isRouteOnTop(context)) {
       return false;
     }
     final box = context.findRenderObject();

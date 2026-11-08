@@ -1,11 +1,11 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/widgets/content_width.dart';
 
 /// Scrollable body for settings-style pages: content is centered and capped
 /// in width so grouped cards stay readable on wide desktop windows.
 class SettingsListView extends StatelessWidget {
   const SettingsListView({required this.children, super.key});
 
-  static const maxContentWidth = 720.0;
   static const _padding = EdgeInsets.fromLTRB(16, 8, 16, 24);
 
   final List<Widget> children;
@@ -14,7 +14,7 @@ class SettingsListView extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListView(
       padding: _padding,
-      children: [for (final child in children) _CappedWidth(child: child)],
+      children: [for (final child in children) ContentWidth(child: child)],
     );
   }
 }
@@ -34,24 +34,6 @@ class SettingsSliverView extends StatelessWidget {
           sliver: SliverMainAxisGroup(slivers: slivers),
         ),
       ],
-    );
-  }
-}
-
-class _CappedWidth extends StatelessWidget {
-  const _CappedWidth({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          maxWidth: SettingsListView.maxContentWidth,
-        ),
-        child: SizedBox(width: double.infinity, child: child),
-      ),
     );
   }
 }
@@ -126,10 +108,10 @@ class SliverSettingsGroup extends StatelessWidget {
         itemCount: itemCount + 1,
         itemBuilder: (context, index) {
           if (index == 0) {
-            return _CappedWidth(child: _GroupTitle(title));
+            return ContentWidth(child: _GroupTitle(title));
           }
           final row = index - 1;
-          return _CappedWidth(
+          return ContentWidth(
             child: Material(
               color: color,
               clipBehavior: Clip.antiAlias,

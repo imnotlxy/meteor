@@ -6,6 +6,7 @@ import 'package:meteor/models/discovery.dart';
 import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
@@ -108,24 +109,26 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.directChatTitle)),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            SearchBar(
-              enabled: !_isCreating,
-              onChanged: _onQueryChanged,
-              leading: const Icon(Icons.search),
-              hintText: l10n.directChatSearchHint,
-            ),
-            const SizedBox(height: 16),
-            Expanded(
-              child: ListenableBuilder(
-                listenable: _search,
-                builder: (context, _) => _buildResults(l10n),
+      body: ContentWidth(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              SearchBar(
+                enabled: !_isCreating,
+                onChanged: _onQueryChanged,
+                leading: const Icon(Icons.search),
+                hintText: l10n.directChatSearchHint,
               ),
-            ),
-          ],
+              const SizedBox(height: 16),
+              Expanded(
+                child: ListenableBuilder(
+                  listenable: _search,
+                  builder: (context, _) => _buildResults(l10n),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

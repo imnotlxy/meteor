@@ -9,6 +9,7 @@ import 'package:meteor/pages/room_list/room_tile.dart'
     show formatRoomListTimestamp;
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/inline_error.dart';
 
 /// Lists a room's pending requests to join for the members who may answer
@@ -83,24 +84,28 @@ class _KnockRequestsPageState extends State<KnockRequestsPage> {
               ),
             );
           }
-          return ListView.separated(
+          return ContentWidthPadding(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            itemCount: requests.length,
-            separatorBuilder: (context, index) => const Divider(height: 1),
-            itemBuilder: (context, index) {
-              final request = requests[index];
-              return KnockRequestTile(
-                key: ValueKey(request.eventId),
-                request: request,
-                isBusy: _controller.isBusy(request),
-                failure: _controller.failureOf(request),
-                onAccept: () =>
-                    unawaited(_controller.answer(request, KnockAnswer.accept)),
-                onDecline: () =>
-                    unawaited(_decline(request, KnockAnswer.decline)),
-                onBan: () => unawaited(_decline(request, KnockAnswer.ban)),
-              );
-            },
+            builder: (context, padding) => ListView.separated(
+              padding: padding,
+              itemCount: requests.length,
+              separatorBuilder: (context, index) => const Divider(height: 1),
+              itemBuilder: (context, index) {
+                final request = requests[index];
+                return KnockRequestTile(
+                  key: ValueKey(request.eventId),
+                  request: request,
+                  isBusy: _controller.isBusy(request),
+                  failure: _controller.failureOf(request),
+                  onAccept: () => unawaited(
+                    _controller.answer(request, KnockAnswer.accept),
+                  ),
+                  onDecline: () =>
+                      unawaited(_decline(request, KnockAnswer.decline)),
+                  onBan: () => unawaited(_decline(request, KnockAnswer.ban)),
+                );
+              },
+            ),
           );
         },
       ),

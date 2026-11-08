@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/status_view.dart';
 
@@ -137,27 +138,30 @@ class _IgnoredUsersPageState extends State<IgnoredUsersPage> {
       );
     }
 
-    return ListView.separated(
+    return ContentWidthPadding(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: _userIds.length,
-      separatorBuilder: (_, _) => const Divider(height: 1),
-      itemBuilder: (context, index) {
-        final userId = _userIds[index];
-        final isPending = _pendingUserIds.contains(userId);
-        return ListTile(
-          leading: const CircleAvatar(child: Icon(Icons.person_outline)),
-          title: Text(userId),
-          trailing: isPending
-              ? const SizedBox.square(
-                  dimension: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : TextButton(
-                  onPressed: () => _unblock(userId),
-                  child: Text(context.l10n.ignoredUsersUnblock),
-                ),
-        );
-      },
+      builder: (context, padding) => ListView.separated(
+        padding: padding,
+        itemCount: _userIds.length,
+        separatorBuilder: (_, _) => const Divider(height: 1),
+        itemBuilder: (context, index) {
+          final userId = _userIds[index];
+          final isPending = _pendingUserIds.contains(userId);
+          return ListTile(
+            leading: const CircleAvatar(child: Icon(Icons.person_outline)),
+            title: Text(userId),
+            trailing: isPending
+                ? const SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : TextButton(
+                    onPressed: () => _unblock(userId),
+                    child: Text(context.l10n.ignoredUsersUnblock),
+                  ),
+          );
+        },
+      ),
     );
   }
 }

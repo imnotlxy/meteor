@@ -5,6 +5,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
@@ -102,34 +103,36 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.inviteToRoomTitle(widget.roomName))),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            SearchBar(
-              controller: _searchController,
-              onChanged: _onSearchChanged,
-              hintText: l10n.inviteSearchHint,
-              leading: const Icon(Icons.search),
-              trailing: [
-                IconButton(
-                  icon: const Icon(Icons.close),
-                  tooltip: l10n.clearSearch,
-                  onPressed: () {
-                    _searchController.clear();
-                    _onSearchChanged('');
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Expanded(
-              child: ListenableBuilder(
-                listenable: _search,
-                builder: (context, _) => _buildResults(),
+      body: ContentWidth(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              SearchBar(
+                controller: _searchController,
+                onChanged: _onSearchChanged,
+                hintText: l10n.inviteSearchHint,
+                leading: const Icon(Icons.search),
+                trailing: [
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    tooltip: l10n.clearSearch,
+                    onPressed: () {
+                      _searchController.clear();
+                      _onSearchChanged('');
+                    },
+                  ),
+                ],
               ),
-            ),
-          ],
+              const SizedBox(height: 16),
+              Expanded(
+                child: ListenableBuilder(
+                  listenable: _search,
+                  builder: (context, _) => _buildResults(),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

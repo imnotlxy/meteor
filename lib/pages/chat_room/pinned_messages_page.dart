@@ -65,24 +65,28 @@ class _PinnedMessagesPageState extends State<_PinnedMessagesPage> {
               title: context.l10n.pinnedMessagesEmptyTitle,
               message: context.l10n.pinnedMessagesEmptyDetail,
             )
-          : ListView.separated(
-              itemCount: pins.length,
-              separatorBuilder: (context, index) =>
-                  const Divider(height: 1, indent: 72),
-              itemBuilder: (context, index) {
-                final pinned = pins[index];
-                return _PinnedMessageTile(
-                  roomId: widget.roomId,
-                  pinned: pinned,
-                  preview: _pinnedMessages.previewTextOf(pinned, l10n),
-                  canUnpin: _pinnedMessages.canPin,
-                  isUnpinning: _unpinningEventIds.contains(pinned.eventId),
-                  onTap: pinned.message == null
-                      ? null
-                      : () => Navigator.of(context).pop(pinned.eventId),
-                  onUnpin: () => _unpin(pinned.eventId),
-                );
-              },
+          : ContentWidthPadding(
+              padding: EdgeInsets.zero,
+              builder: (context, padding) => ListView.separated(
+                padding: padding,
+                itemCount: pins.length,
+                separatorBuilder: (context, index) =>
+                    const Divider(height: 1, indent: 72),
+                itemBuilder: (context, index) {
+                  final pinned = pins[index];
+                  return _PinnedMessageTile(
+                    roomId: widget.roomId,
+                    pinned: pinned,
+                    preview: _pinnedMessages.previewTextOf(pinned, l10n),
+                    canUnpin: _pinnedMessages.canPin,
+                    isUnpinning: _unpinningEventIds.contains(pinned.eventId),
+                    onTap: pinned.message == null
+                        ? null
+                        : () => Navigator.of(context).pop(pinned.eventId),
+                    onUnpin: () => _unpin(pinned.eventId),
+                  );
+                },
+              ),
             ),
     );
   }

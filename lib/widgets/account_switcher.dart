@@ -21,10 +21,12 @@ import 'package:meteor/widgets/error_snack_bar.dart';
 ///
 /// Opens as a bottom sheet on compact windows and as a dialog on wide ones.
 /// [showManageAccount] offers the running account's settings, which the
-/// settings page itself leaves out.
+/// settings page itself leaves out, through [onManageAccount] when given so
+/// that the caller decides where the settings open.
 Future<void> showAccountSwitcher(
   BuildContext context, {
   bool showManageAccount = true,
+  VoidCallback? onManageAccount,
 }) async {
   unawaited(AccountsStore.instance.refresh());
   final navigator = Navigator.of(context);
@@ -54,6 +56,8 @@ Future<void> showAccountSwitcher(
   switch (choice) {
     case null:
       return;
+    case _ManageAccount() when onManageAccount != null:
+      onManageAccount();
     case _ManageAccount():
       unawaited(
         navigator.push(
@@ -514,7 +518,11 @@ class AccountAvatar extends StatelessWidget {
 /// The running account's avatar as an app bar action, opening the account
 /// switcher.
 class AccountSwitcherButton extends StatefulWidget {
-  const AccountSwitcherButton({super.key});
+  /// Opens the running account's settings in place of the default full
+  /// window route.
+  final VoidCallback? onManageAccount;
+
+  const AccountSwitcherButton({super.key, this.onManageAccount});
 
   @override
   State<AccountSwitcherButton> createState() => _AccountSwitcherButtonState();
@@ -571,7 +579,10 @@ class _AccountSwitcherButtonState extends State<AccountSwitcherButton> {
           tooltip: othersHaveUnread
               ? context.l10n.accountsSwitchOthersUnread
               : context.l10n.accountsSwitch,
-          onPressed: () => showAccountSwitcher(context),
+          onPressed: () => showAccountSwitcher(
+            context,
+            onManageAccount: widget.onManageAccount,
+          ),
           icon: othersHaveUnread
               ? Badge(
                   key: const ValueKey('accountSwitcherUnreadDot'),

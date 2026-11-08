@@ -195,7 +195,8 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
     final width = item.width;
     final height = item.height;
     unawaited(
-      Navigator.of(context).push(
+      // Media fills the window, not the detail pane this page may be in.
+      Navigator.of(context, rootNavigator: true).push(
         MaterialPageRoute<void>(
           builder: (context) => VideoPlayerPage(
             video: PlayableVideo(
@@ -238,7 +239,7 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
     }
     var isGalleryOpen = true;
     unawaited(
-      Navigator.of(context)
+      Navigator.of(context, rootNavigator: true)
           .push(
             MaterialPageRoute<void>(
               builder: (context) => _ImageGalleryPage(

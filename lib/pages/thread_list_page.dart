@@ -8,6 +8,7 @@ import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/status_view.dart';
 
 /// Lists a room's threads in the homeserver's order. Selecting a thread pops
@@ -167,26 +168,29 @@ class _ThreadListPageState extends State<ThreadListPage> {
       onRefresh: _reload,
       child: NotificationListener<ScrollNotification>(
         onNotification: _onScrollNotification,
-        child: ListView.separated(
+        child: ContentWidthPadding(
           padding: const EdgeInsets.symmetric(vertical: 8),
-          itemCount: _threads.length + (_isLoadingMore ? 1 : 0),
-          separatorBuilder: (context, index) =>
-              const Divider(height: 1, indent: 72),
-          itemBuilder: (context, index) {
-            if (index == _threads.length) {
-              return const Padding(
-                padding: EdgeInsets.all(16),
-                child: Center(child: CircularProgressIndicator()),
+          builder: (context, padding) => ListView.separated(
+            padding: padding,
+            itemCount: _threads.length + (_isLoadingMore ? 1 : 0),
+            separatorBuilder: (context, index) =>
+                const Divider(height: 1, indent: 72),
+            itemBuilder: (context, index) {
+              if (index == _threads.length) {
+                return const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Center(child: CircularProgressIndicator()),
+                );
+              }
+              final thread = _threads[index];
+              return _ThreadListTile(
+                roomId: widget.roomId,
+                thread: thread,
+                today: today,
+                onTap: () => _openThread(thread),
               );
-            }
-            final thread = _threads[index];
-            return _ThreadListTile(
-              roomId: widget.roomId,
-              thread: thread,
-              today: today,
-              onTap: () => _openThread(thread),
-            );
-          },
+            },
+          ),
         ),
       ),
     );

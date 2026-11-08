@@ -20,6 +20,7 @@ import 'package:meteor/widgets/highlighted_item_reveal.dart';
 import 'package:meteor/widgets/media_preview_gate.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/video_thumbnail.dart';
+import 'package:meteor/widgets/route_on_top.dart';
 
 typedef MessageSearchLoader = Future<MessageSearchPage> Function({
   required String roomId,
@@ -544,7 +545,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     }
     // A sender or date picker opened meanwhile is on top, and popping would
     // close it instead of the search page.
-    if (ModalRoute.isCurrentOf(context) != true) {
+    if (ModalRoute.of(context) == null || !isRouteOnTop(context)) {
       widget.discardPreparedResult?.call();
       return;
     }

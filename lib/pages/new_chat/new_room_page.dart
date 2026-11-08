@@ -11,6 +11,7 @@ import 'package:meteor/models/space.dart';
 import 'package:meteor/models/trimmed_text.dart';
 import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/inline_error.dart';
@@ -185,125 +186,128 @@ class _NewRoomPageState extends State<NewRoomPage> {
           null => l10n.newRoomTitle,
         }),
       ),
-      body: SingleChildScrollView(
+      body: ContentWidthPadding(
         padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: CircleAvatar(
-                radius: 64,
-                backgroundColor: colorScheme.primaryContainer,
-                foregroundColor: colorScheme.onPrimaryContainer,
-                child: const Icon(Icons.groups_outlined, size: 64),
+        builder: (context, padding) => SingleChildScrollView(
+          padding: padding,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: CircleAvatar(
+                  radius: 64,
+                  backgroundColor: colorScheme.primaryContainer,
+                  foregroundColor: colorScheme.onPrimaryContainer,
+                  child: const Icon(Icons.groups_outlined, size: 64),
+                ),
               ),
-            ),
-            const SizedBox(height: 20),
-            TextField(
-              controller: _nameController,
-              focusNode: _nameFocusNode,
-              textInputAction: TextInputAction.next,
-              onChanged: (_) {
-                if (_isNameMissing) setState(() => _isNameMissing = false);
-              },
-              decoration: InputDecoration(
-                labelText: l10n.newRoomName,
-                errorText: _isNameMissing ? l10n.newRoomNameRequired : null,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _aliasController,
-              focusNode: _aliasFocusNode,
-              textInputAction: TextInputAction.next,
-              onChanged: (_) {
-                if (_isAliasTaken) setState(() => _isAliasTaken = false);
-              },
-              decoration: InputDecoration(
-                labelText: l10n.newRoomAddress,
-                hintText: l10n.newRoomAddressHint,
-                prefixText: '#',
-                suffixText: _serverName == null ? null : ':$_serverName',
-                errorText: _isAliasTaken ? l10n.errorAddressInUse : null,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _topicController,
-              minLines: 4,
-              maxLines: 6,
-              decoration: InputDecoration(
-                labelText: l10n.newRoomDescription,
-                alignLabelWithHint: true,
-              ),
-            ),
-            const SizedBox(height: 16),
-            _JoinRuleChoice(
-              joinRule: _joinRule,
-              onChanged: (joinRule) => setState(() {
-                _joinRule = joinRule;
-                if (joinRule == RoomJoinRule.invite) {
-                  _publishInDirectory = false;
-                }
-              }),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(l10n.newRoomPublish),
-              subtitle: Text(l10n.newRoomPublishSubtitle),
-              value: _publishInDirectory,
-              // Nobody found through the directory could get into an
-              // invite-only room.
-              onChanged: _joinRule == RoomJoinRule.invite
-                  ? null
-                  : (value) => setState(() => _publishInDirectory = value),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(l10n.newRoomEncrypt),
-              subtitle: Text(l10n.newRoomEncryptSubtitle),
-              value: _isEncrypted,
-              onChanged: (value) {
-                setState(() {
-                  _isEncrypted = value;
-                });
-              },
-            ),
-            const SizedBox(height: 12),
-            ListenableBuilder(
-              listenable: _search,
-              builder: (context, _) => _InviteeSection(
-                invitees: _invitees,
-                searchResults: _search.items,
-                searchError: _search.error,
-                isSearching: _search.isLoading,
-                onRetrySearch: () => _search.retry(_sendInviteSearchRequest),
-                controller: _inviteSearchController,
-                onSearchChanged: _onInviteSearchChanged,
-                onAddInvitee: _addInvitee,
-                onRemoveInvitee: _removeInvitee,
-              ),
-            ),
-            const SizedBox(height: 20),
-            if (_createError case final error?) ...[
-              InlineError(
-                hubErrorMessage(l10n, l10n.newRoomCreateFailed, error),
+              const SizedBox(height: 20),
+              TextField(
+                controller: _nameController,
+                focusNode: _nameFocusNode,
+                textInputAction: TextInputAction.next,
+                onChanged: (_) {
+                  if (_isNameMissing) setState(() => _isNameMissing = false);
+                },
+                decoration: InputDecoration(
+                  labelText: l10n.newRoomName,
+                  errorText: _isNameMissing ? l10n.newRoomNameRequired : null,
+                ),
               ),
               const SizedBox(height: 12),
-            ],
-            FilledButton.icon(
-              onPressed: _isCreating ? null : _createRoom,
-              icon: _isCreating
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.add),
-              label: Text(
-                _isCreating ? l10n.newRoomCreating : l10n.newRoomCreate,
+              TextField(
+                controller: _aliasController,
+                focusNode: _aliasFocusNode,
+                textInputAction: TextInputAction.next,
+                onChanged: (_) {
+                  if (_isAliasTaken) setState(() => _isAliasTaken = false);
+                },
+                decoration: InputDecoration(
+                  labelText: l10n.newRoomAddress,
+                  hintText: l10n.newRoomAddressHint,
+                  prefixText: '#',
+                  suffixText: _serverName == null ? null : ':$_serverName',
+                  errorText: _isAliasTaken ? l10n.errorAddressInUse : null,
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: 12),
+              TextField(
+                controller: _topicController,
+                minLines: 4,
+                maxLines: 6,
+                decoration: InputDecoration(
+                  labelText: l10n.newRoomDescription,
+                  alignLabelWithHint: true,
+                ),
+              ),
+              const SizedBox(height: 16),
+              _JoinRuleChoice(
+                joinRule: _joinRule,
+                onChanged: (joinRule) => setState(() {
+                  _joinRule = joinRule;
+                  if (joinRule == RoomJoinRule.invite) {
+                    _publishInDirectory = false;
+                  }
+                }),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(l10n.newRoomPublish),
+                subtitle: Text(l10n.newRoomPublishSubtitle),
+                value: _publishInDirectory,
+                // Nobody found through the directory could get into an
+                // invite-only room.
+                onChanged: _joinRule == RoomJoinRule.invite
+                    ? null
+                    : (value) => setState(() => _publishInDirectory = value),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(l10n.newRoomEncrypt),
+                subtitle: Text(l10n.newRoomEncryptSubtitle),
+                value: _isEncrypted,
+                onChanged: (value) {
+                  setState(() {
+                    _isEncrypted = value;
+                  });
+                },
+              ),
+              const SizedBox(height: 12),
+              ListenableBuilder(
+                listenable: _search,
+                builder: (context, _) => _InviteeSection(
+                  invitees: _invitees,
+                  searchResults: _search.items,
+                  searchError: _search.error,
+                  isSearching: _search.isLoading,
+                  onRetrySearch: () => _search.retry(_sendInviteSearchRequest),
+                  controller: _inviteSearchController,
+                  onSearchChanged: _onInviteSearchChanged,
+                  onAddInvitee: _addInvitee,
+                  onRemoveInvitee: _removeInvitee,
+                ),
+              ),
+              const SizedBox(height: 20),
+              if (_createError case final error?) ...[
+                InlineError(
+                  hubErrorMessage(l10n, l10n.newRoomCreateFailed, error),
+                ),
+                const SizedBox(height: 12),
+              ],
+              FilledButton.icon(
+                onPressed: _isCreating ? null : _createRoom,
+                icon: _isCreating
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.add),
+                label: Text(
+                  _isCreating ? l10n.newRoomCreating : l10n.newRoomCreate,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -24,6 +24,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
+import 'package:meteor/pages/room_list/detail_pane_navigator.dart';
 import 'package:meteor/pages/room_list/favourite_order.dart';
 import 'package:meteor/pages/room_list/optimistic_room_field.dart';
 import 'package:meteor/pages/room_list/room_folder_editor_page.dart';
@@ -203,7 +204,12 @@ class _RoomListPageState extends State<RoomListPage>
   ({String roomId, String eventId})? _linkedEvent;
   String? _roomRoutePopKeepsSelectionId;
   bool? _isTwoPane;
-  bool _showSelectedRoomInlineInSinglePane = false;
+
+  /// Whether a single pane shows the detail pane in place of the list, as it
+  /// does after collapsing from two panes with a room or a page open there.
+  bool _showDetailPaneInSinglePane = false;
+  final GlobalKey<NavigatorState> _detailNavigatorKey = GlobalKey();
+  bool _detailPaneHandlesBack = false;
   bool _isLoading = true;
   _RoomListSection _section = _RoomListSection.chats;
   NotificationCoordinator? _notificationCoordinator;
@@ -264,7 +270,7 @@ class _RoomListPageState extends State<RoomListPage>
         _selectedRoomNoLongerJoined?.id != _selectedRoomId &&
         !_rooms.any((room) => room.id == _selectedRoomId)) {
       _selectedRoomId = null;
-      _showSelectedRoomInlineInSinglePane = false;
+      _showDetailPaneInSinglePane = false;
       _notificationCoordinator?.setActiveRoom(null);
     }
   }
@@ -303,8 +309,69 @@ class _RoomListPageState extends State<RoomListPage>
       return;
     }
     _isTwoPane = isTwoPane;
-    _showSelectedRoomInlineInSinglePane =
-        !isTwoPane && wasTwoPane == true && _selectedRoomId != null;
+    _showDetailPaneInSinglePane =
+        !isTwoPane &&
+        wasTwoPane == true &&
+        (_selectedRoomId != null || _detailPaneHasPages);
+  }
+
+  NavigatorState? get _detailNavigator => _detailNavigatorKey.currentState;
+
+  bool get _detailPaneHasPages => _detailNavigator?.canPop() ?? false;
+
+  void _onDetailPaneHistoryChanged(bool handlesBack) {
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _detailPaneHandlesBack = handlesBack;
+      // The pane stood in for the list only to keep its pages open.
+      if (_isTwoPane == false &&
+          _selectedRoom == null &&
+          !_detailPaneHasPages) {
+        _showDetailPaneInSinglePane = false;
+      }
+    });
+  }
+
+  /// The navigator for a page opened from the list: the detail pane's, while
+  /// it is next to the list, so that the list stays in view.
+  NavigatorState _pageNavigator() {
+    if (_isTwoPane == true && ModalRoute.isCurrentOf(context) != false) {
+      final detailNavigator = _detailNavigator;
+      if (detailNavigator != null) {
+        return detailNavigator;
+      }
+    }
+    return Navigator.of(context);
+  }
+
+  /// Closes the pages open in the detail pane one at a time through
+  /// `maybePop`, like [_switchToRoom] does with those over a room; false if
+  /// one refused to close.
+  Future<bool> _closeDetailPanePages() async {
+    while (mounted) {
+      final navigator = _detailNavigator;
+      if (navigator == null || !navigator.canPop()) {
+        return true;
+      }
+      late final Route<dynamic> topRoute;
+      navigator.popUntil((route) {
+        topRoute = route;
+        return true;
+      });
+      await navigator.maybePop();
+      if (topRoute.isActive) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /// Closes the pages open in the detail pane outright, as [_popToRoomList]
+  /// does with those over the room list.
+  void _popDetailPanePages() {
+    _detailNavigator?.popUntil((route) => route.isFirst);
   }
 
   @override
@@ -368,9 +435,17 @@ class _RoomListPageState extends State<RoomListPage>
         onInvoke: () => chatRoom()?.searchMessages(),
         enabledWhen: () => chatRoom() != null,
       ),
+      // Escape closes a page open in the detail pane before it goes back to
+      // the room's composer.
       FocusComposerIntent: AppShortcutAction<FocusComposerIntent>(
-        onInvoke: () => chatRoom()?.focusComposer(),
-        enabledWhen: () => chatRoom() != null,
+        onInvoke: () {
+          if (_detailPaneHasPages) {
+            unawaited(_detailNavigator?.maybePop());
+            return;
+          }
+          chatRoom()?.focusComposer();
+        },
+        enabledWhen: () => _detailPaneHasPages || chatRoom() != null,
       ),
       ReplyToAdjacentMessageIntent:
           AppShortcutAction<ReplyToAdjacentMessageIntent>.withIntent(
@@ -404,7 +479,7 @@ class _RoomListPageState extends State<RoomListPage>
 
   ChatRoomShortcutTarget? _shownChatRoom() {
     final roomId = _selectedRoomId;
-    if (roomId == null) {
+    if (roomId == null || _detailPaneHasPages) {
       return null;
     }
     return _shortcutTargetOf(_responsiveChatRoomKey.keyOf(roomId));
@@ -463,7 +538,16 @@ class _RoomListPageState extends State<RoomListPage>
       }
       return;
     }
-    _showSelectedRoomInlineInSinglePane = false;
+    if (_detailPaneHasPages && !await _closeDetailPanePages()) {
+      if (_focusComposerOnOpenRoomId == room.id) {
+        _focusComposerOnOpenRoomId = null;
+      }
+      return;
+    }
+    if (!mounted) {
+      return;
+    }
+    _showDetailPaneInSinglePane = false;
     _openRoom(
       room,
       isTwoPane: MediaQuery.widthOf(context) >= kTwoPaneBreakpoint,
@@ -476,47 +560,102 @@ class _RoomListPageState extends State<RoomListPage>
   // ---------------------------------------------------------------------------
 
   Widget _buildSinglePaneLayout() {
-    final selectedRoom = _showSelectedRoomInlineInSinglePane
-        ? _selectedRoom
-        : null;
-    if (selectedRoom != null && _activeRoomRouteId == null) {
-      return _buildSinglePaneInlineRoom(selectedRoom);
+    if (_showDetailPaneInSinglePane && _activeRoomRouteId == null) {
+      return _buildSinglePaneDetail();
     }
 
-    return _buildSinglePaneList();
+    if (MediaQuery.widthOf(context) >= kMediumWidthBreakpoint) {
+      return _buildMediumLayout();
+    }
+    return _buildSinglePaneList(hasRail: false);
   }
 
-  Widget _buildSinglePaneInlineRoom(RoomSummary selectedRoom) {
+  Widget _buildSinglePaneDetail() {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) {
+        if (didPop) {
+          return;
+        }
+        if (_detailPaneHandlesBack) {
+          unawaited(_detailNavigator?.maybePop());
+        } else {
           _closeSinglePaneInlineRoom();
         }
       },
-      child: ChatRoomPage(
-        key: _responsiveChatRoomKey.keyFor(selectedRoom.id),
-        roomId: selectedRoom.id,
-        roomName: selectedRoom.name,
-        initialJumpEventId: _linkedEventIn(selectedRoom.id),
-        directUserId: selectedRoom.directUserId,
-        joinedMembersCount: selectedRoom.joinedMembersCount,
-        successor: selectedRoom.successor,
-        predecessor: selectedRoom.predecessor,
-        unreadMentionsCount: selectedRoom.unreadMentionsCount,
-        timelineFactory: widget.timelineFactory,
-        focusComposerOnOpen: _takeFocusComposerOnOpen(selectedRoom.id),
-        onBack: _closeSinglePaneInlineRoom,
-        onLeaveRoom: ({bool confirmed = false}) =>
-            _leaveRoom(selectedRoom, confirmed: confirmed),
-        isLeaveRoomPending: _pendingLeaveRoomIds.value.contains(
-          selectedRoom.id,
-        ),
+      child: _buildDetailPaneNavigator(),
+    );
+  }
+
+  /// A medium window has room for a navigation rail beside the list, but not
+  /// yet for the room next to it.
+  Widget _buildMediumLayout() {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Material(
+      color: colorScheme.surface,
+      child: Row(
+        children: [
+          SafeArea(
+            right: false,
+            child: _buildNavigationRail(backgroundColor: colorScheme.surface),
+          ),
+          Expanded(child: _buildSinglePaneList(hasRail: true)),
+        ],
       ),
     );
   }
 
-  Widget _buildSinglePaneList() {
+  Widget _buildNavigationRail({required Color backgroundColor}) {
+    final l10n = context.l10n;
+    final isChats = _section == _RoomListSection.chats;
+
+    return NavigationRail(
+      backgroundColor: backgroundColor,
+      selectedIndex: _section.index,
+      onDestinationSelected: _selectSection,
+      labelType: NavigationRailLabelType.all,
+      groupAlignment: -1,
+      // The spaces keep their own buttons in their pane; the slot stays so
+      // that the destinations do not move between sections.
+      leading: Visibility(
+        visible: isChats,
+        maintainSize: true,
+        maintainAnimation: true,
+        maintainState: true,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 8, bottom: 4),
+          child: FloatingActionButton(
+            heroTag: null,
+            elevation: 0,
+            tooltip: l10n.roomListNewChat,
+            onPressed: isChats ? _openNewChatActions : null,
+            child: const Icon(Icons.add),
+          ),
+        ),
+      ),
+      destinations: [
+        NavigationRailDestination(
+          icon: _ChatsIcon(waitingCount: _waitingChatsCount),
+          selectedIcon: _ChatsIcon(
+            waitingCount: _waitingChatsCount,
+            isSelected: true,
+          ),
+          label: Text(l10n.roomListChats),
+        ),
+        NavigationRailDestination(
+          icon: _SpacesIcon(inviteCount: _spaceInvites.length),
+          selectedIcon: _SpacesIcon(
+            inviteCount: _spaceInvites.length,
+            isSelected: true,
+          ),
+          label: Text(l10n.roomListSpaces),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSinglePaneList({required bool hasRail}) {
     final colorScheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
     final isChats = _section == _RoomListSection.chats;
@@ -535,7 +674,7 @@ class _RoomListPageState extends State<RoomListPage>
                   icon: const Icon(Icons.settings),
                   onPressed: _openSettings,
                 ),
-                const AccountSwitcherButton(),
+                AccountSwitcherButton(onManageAccount: _openSettings),
                 const SizedBox(width: 4),
               ],
             )
@@ -547,7 +686,7 @@ class _RoomListPageState extends State<RoomListPage>
           Expanded(child: _buildSinglePaneSections()),
         ],
       ),
-      floatingActionButton: isChats
+      floatingActionButton: isChats && !hasRail
           ? FloatingActionButton.extended(
               heroTag: null,
               onPressed: _openNewChatActions,
@@ -555,28 +694,30 @@ class _RoomListPageState extends State<RoomListPage>
               label: Text(l10n.roomListNewChat),
             )
           : null,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _section.index,
-        onDestinationSelected: _selectSection,
-        destinations: [
-          NavigationDestination(
-            icon: _ChatsIcon(waitingCount: _waitingChatsCount),
-            selectedIcon: _ChatsIcon(
-              waitingCount: _waitingChatsCount,
-              isSelected: true,
+      bottomNavigationBar: hasRail
+          ? null
+          : NavigationBar(
+              selectedIndex: _section.index,
+              onDestinationSelected: _selectSection,
+              destinations: [
+                NavigationDestination(
+                  icon: _ChatsIcon(waitingCount: _waitingChatsCount),
+                  selectedIcon: _ChatsIcon(
+                    waitingCount: _waitingChatsCount,
+                    isSelected: true,
+                  ),
+                  label: l10n.roomListChats,
+                ),
+                NavigationDestination(
+                  icon: _SpacesIcon(inviteCount: _spaceInvites.length),
+                  selectedIcon: _SpacesIcon(
+                    inviteCount: _spaceInvites.length,
+                    isSelected: true,
+                  ),
+                  label: l10n.roomListSpaces,
+                ),
+              ],
             ),
-            label: l10n.roomListChats,
-          ),
-          NavigationDestination(
-            icon: _SpacesIcon(inviteCount: _spaceInvites.length),
-            selectedIcon: _SpacesIcon(
-              inviteCount: _spaceInvites.length,
-              isSelected: true,
-            ),
-            label: l10n.roomListSpaces,
-          ),
-        ],
-      ),
     );
   }
 
@@ -618,67 +759,28 @@ class _RoomListPageState extends State<RoomListPage>
 
   Widget _buildTwoPaneLayout() {
     final colorScheme = Theme.of(context).colorScheme;
-    final l10n = context.l10n;
 
     return Scaffold(
       backgroundColor: colorScheme.surfaceContainer,
       body: Row(
         children: [
-          NavigationRail(
-            backgroundColor: Colors.transparent,
-            selectedIndex: _section.index,
-            onDestinationSelected: _selectSection,
-            labelType: NavigationRailLabelType.all,
-            groupAlignment: -1,
-            destinations: [
-              NavigationRailDestination(
-                icon: _ChatsIcon(waitingCount: _waitingChatsCount),
-                selectedIcon: _ChatsIcon(
-                  waitingCount: _waitingChatsCount,
-                  isSelected: true,
-                ),
-                label: Text(l10n.roomListChats),
-              ),
-              NavigationRailDestination(
-                icon: _SpacesIcon(inviteCount: _spaceInvites.length),
-                selectedIcon: _SpacesIcon(
-                  inviteCount: _spaceInvites.length,
-                  isSelected: true,
-                ),
-                label: Text(l10n.roomListSpaces),
-              ),
-            ],
-          ),
+          _buildNavigationRail(backgroundColor: Colors.transparent),
           Expanded(
             flex: _leftPaneFlex,
             child: IndexedStack(
               index: _section.index,
               children: [
-                Stack(
+                Column(
                   children: [
-                    Column(
-                      children: [
-                        // Lines the title up with the chat header inside the
-                        // inset detail pane.
-                        const SizedBox(height: 8),
-                        _RoomListHeader(onOpenSettings: _openSettings),
-                        if (_selectedRoom == null)
-                          const VoicePlaybackBar(inset: true),
-                        RoomSearchBar(controller: _searchController),
-                        _buildFilterBar(),
-                        Expanded(child: _buildRoomListBody(isTwoPane: true)),
-                      ],
-                    ),
-                    PositionedDirectional(
-                      end: kFloatingActionButtonMargin,
-                      bottom: floatingFabBottomOffset(context),
-                      child: FloatingActionButton.extended(
-                        heroTag: null,
-                        onPressed: _openNewChatActions,
-                        icon: const Icon(Icons.add),
-                        label: Text(l10n.roomListNewChat),
-                      ),
-                    ),
+                    // Lines the title up with the chat header inside the
+                    // inset detail pane.
+                    const SizedBox(height: 8),
+                    _RoomListHeader(onOpenSettings: _openSettings),
+                    if (_selectedRoom == null)
+                      const VoicePlaybackBar(inset: true),
+                    RoomSearchBar(controller: _searchController),
+                    _buildFilterBar(),
+                    Expanded(child: _buildRoomListBody(isTwoPane: true)),
                   ],
                 ),
                 _buildSpacesPane(isTwoPane: true),
@@ -695,7 +797,15 @@ class _RoomListPageState extends State<RoomListPage>
                 shape: const RoundedRectangleBorder(
                   borderRadius: BorderRadius.all(Radius.circular(24)),
                 ),
-                child: _buildDetailPane(),
+                child: PopScope(
+                  canPop: !_detailPaneHandlesBack,
+                  onPopInvokedWithResult: (didPop, result) {
+                    if (!didPop) {
+                      unawaited(_detailNavigator?.maybePop());
+                    }
+                  },
+                  child: _buildDetailPaneNavigator(),
+                ),
               ),
             ),
           ),
@@ -704,10 +814,24 @@ class _RoomListPageState extends State<RoomListPage>
     );
   }
 
-  Widget _buildDetailPane() {
+  Widget _buildDetailPaneNavigator() {
+    return DetailPaneNavigator(
+      navigatorKey: _detailNavigatorKey,
+      onHistoryChanged: _onDetailPaneHistoryChanged,
+      child: _buildDetailPaneRoot(),
+    );
+  }
+
+  /// The selected room, under whatever pages are open in the detail pane.
+  Widget _buildDetailPaneRoot() {
     final selectedRoom = _selectedRoom;
+    final isTwoPane = _isTwoPane!;
     if (selectedRoom == null) {
-      return const _ChatPlaceholder();
+      // A single pane shows the pane only while pages are open in it, and
+      // goes back to the list once they are closed.
+      return isTwoPane
+          ? const _ChatPlaceholder()
+          : ColoredBox(color: Theme.of(context).colorScheme.surface);
     }
 
     return ChatRoomPage(
@@ -722,6 +846,7 @@ class _RoomListPageState extends State<RoomListPage>
       unreadMentionsCount: selectedRoom.unreadMentionsCount,
       timelineFactory: widget.timelineFactory,
       focusComposerOnOpen: _takeFocusComposerOnOpen(selectedRoom.id),
+      onBack: isTwoPane ? null : _closeSinglePaneInlineRoom,
       onLeaveRoom: ({bool confirmed = false}) =>
           _leaveRoom(selectedRoom, confirmed: confirmed),
       isLeaveRoomPending: _pendingLeaveRoomIds.value.contains(selectedRoom.id),
@@ -819,8 +944,13 @@ class _RoomListPageState extends State<RoomListPage>
       ),
     );
 
+    // With a navigation rail the button sits in the rail, not over the list.
     final fabClearance = SliverPadding(
-      padding: EdgeInsets.only(bottom: extendedFabClearance(context)),
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.widthOf(context) >= kMediumWidthBreakpoint
+            ? MediaQuery.paddingOf(context).bottom + 8
+            : extendedFabClearance(context),
+      ),
     );
 
     final favourites = _reorderableFavouritesRange(sortedRooms);
@@ -893,7 +1023,9 @@ class _RoomListPageState extends State<RoomListPage>
       onEditFolders: () => unawaited(_editRoomFolders(room.id)),
       onTap: room.isInvited
           ? null
-          : () => _openRoom(room, isTwoPane: isTwoPane),
+          : isTwoPane
+          ? () => unawaited(_switchToRoom(room))
+          : () => _openRoom(room, isTwoPane: false),
       onAcceptInvite: room.isInvited ? () => _acceptInvite(room.id) : null,
       onRejectInvite: room.isInvited ? () => _rejectInvite(room.id) : null,
       onDeclineAndBlockInvite: room.isInvited
@@ -1088,10 +1220,7 @@ class _RoomListPageState extends State<RoomListPage>
         name: spaceRoom.name,
       );
     }
-    _openRoom(
-      room,
-      isTwoPane: MediaQuery.widthOf(context) >= kTwoPaneBreakpoint,
-    );
+    await _switchToRoom(room);
   }
 
   // ---------------------------------------------------------------------------
@@ -1104,7 +1233,7 @@ class _RoomListPageState extends State<RoomListPage>
   @override
   void openUserLink(MatrixUserLink link) {
     unawaited(
-      Navigator.of(context).push(
+      _pageNavigator().push(
         MaterialPageRoute<void>(
           builder: (context) =>
               UserProfilePage(userId: link.userId, displayName: link.userId),
@@ -1183,6 +1312,7 @@ class _RoomListPageState extends State<RoomListPage>
     if (ownRoute != null) {
       Navigator.of(context).popUntil((route) => route == ownRoute);
     }
+    _popDetailPanePages();
   }
 
   void _showLinkedSpace(SpaceRoom space) {
@@ -1205,6 +1335,7 @@ class _RoomListPageState extends State<RoomListPage>
           ? _activeRoomRoute
           : ModalRoute.of(context);
       navigator.popUntil((route) => route == pageRoute);
+      _popDetailPanePages();
       if (eventId != null) {
         shownPage.showEvent(eventId);
       }
@@ -1219,7 +1350,7 @@ class _RoomListPageState extends State<RoomListPage>
       return;
     }
     _popToRoomList();
-    _showSelectedRoomInlineInSinglePane = false;
+    _showDetailPaneInSinglePane = false;
     _openRoom(
       room,
       isTwoPane: MediaQuery.widthOf(context) >= kTwoPaneBreakpoint,
@@ -1274,7 +1405,7 @@ class _RoomListPageState extends State<RoomListPage>
   void _closeSinglePaneInlineRoom() {
     setState(() {
       _selectedRoomId = null;
-      _showSelectedRoomInlineInSinglePane = false;
+      _showDetailPaneInSinglePane = false;
       _refilterRooms();
     });
     _notificationCoordinator?.setActiveRoom(null);
@@ -1311,7 +1442,10 @@ class _RoomListPageState extends State<RoomListPage>
     _linkedEvent = eventId == null ? null : (roomId: roomId, eventId: eventId);
     if (_selectedRoomId == roomId) {
       _notificationCoordinator?.setActiveRoom(roomId);
-      if (!isTwoPane && _activeRoomRouteId == null) {
+      if (_activeRoomRouteId == null &&
+          (isTwoPane || _showDetailPaneInSinglePane)) {
+        unawaited(_revealRoomInDetailPane(roomId, eventId));
+      } else if (_activeRoomRouteId == null) {
         _pushRoomRoute(room);
       } else if (eventId != null) {
         _linkedEvent = null;
@@ -1321,6 +1455,20 @@ class _RoomListPageState extends State<RoomListPage>
     }
 
     unawaited(_switchToRoom(room));
+  }
+
+  /// Brings the chat in the detail pane back into view, closing the pages
+  /// open over it the way [_switchToRoom] does, so one guarding unsaved work
+  /// can refuse.
+  Future<void> _revealRoomInDetailPane(String roomId, String? eventId) async {
+    _linkedEvent = null;
+    if (_detailPaneHasPages && !await _closeDetailPanePages()) {
+      return;
+    }
+    if (!mounted || eventId == null) {
+      return;
+    }
+    _shownChatRoomPage(roomId)?.showEvent(eventId);
   }
 
   void _pushRoomRoute(RoomSummary room) {
@@ -1406,7 +1554,7 @@ class _RoomListPageState extends State<RoomListPage>
 
     setState(() {
       _selectedRoomId = null;
-      _showSelectedRoomInlineInSinglePane = false;
+      _showDetailPaneInSinglePane = false;
       _refilterRooms();
     });
     _notificationCoordinator?.setActiveRoom(null);
@@ -1606,8 +1754,9 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   void _openSettings() {
-    Navigator.of(context)
-        .push(MaterialPageRoute(builder: (context) => const SettingsPage()));
+    _pageNavigator().push(
+      MaterialPageRoute(builder: (context) => const SettingsPage()),
+    );
   }
 
   Future<void> _openNewChatActions() async {
@@ -1638,9 +1787,9 @@ class _RoomListPageState extends State<RoomListPage>
 
     switch (action) {
       case _NewChatAction.discover:
-        final opened = await Navigator.of(
-          context,
-        ).push<Object>(MaterialPageRoute(builder: (context) => DiscoverPage()));
+        final opened = await _pageNavigator().push<Object>(
+          MaterialPageRoute(builder: (context) => DiscoverPage()),
+        );
         if (!mounted) {
           return;
         }
@@ -1659,8 +1808,9 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   Future<void> _openRoomCreationPage({required WidgetBuilder builder}) async {
-    final roomId = await Navigator.of(context)
-        .push<String>(MaterialPageRoute(builder: builder));
+    final roomId = await _pageNavigator().push<String>(
+      MaterialPageRoute(builder: builder),
+    );
 
     if (!mounted || roomId == null) {
       return;
@@ -1677,10 +1827,7 @@ class _RoomListPageState extends State<RoomListPage>
       return;
     }
 
-    _openRoom(
-      room,
-      isTwoPane: MediaQuery.widthOf(context) >= kTwoPaneBreakpoint,
-    );
+    await _switchToRoom(room);
   }
 
   RoomSummary? _findRoom(String roomId) {
@@ -1710,7 +1857,7 @@ class _RoomListPageState extends State<RoomListPage>
         _folderEdits.forget(roomId);
         if (wasSelectedRoom) {
           _selectedRoomId = null;
-          _showSelectedRoomInlineInSinglePane = false;
+          _showDetailPaneInSinglePane = false;
         }
         _serverRooms = _serverRooms
             .where((room) => room.id != roomId)
@@ -2535,7 +2682,7 @@ class _RoomListHeader extends StatelessWidget {
                 icon: const Icon(Icons.settings),
                 onPressed: onOpenSettings,
               ),
-              const AccountSwitcherButton(),
+              AccountSwitcherButton(onManageAccount: onOpenSettings),
             ],
           ),
         ),

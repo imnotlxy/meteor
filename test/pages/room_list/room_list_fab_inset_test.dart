@@ -77,7 +77,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> expectLastRoomClearOfFab(WidgetTester tester) async {
+  Future<Rect> scrollToLastRoom(WidgetTester tester) async {
     final roomList = find
         .ancestor(
           of: find.byType(RoomTile).first,
@@ -95,11 +95,14 @@ void main() {
     expect(position.pixels, position.maxScrollExtent);
 
     final roomTiles = find.byType(RoomTile);
-    final lastTileRect = [
+    return [
       for (var i = 0; i < roomTiles.evaluate().length; i++)
         tester.getRect(roomTiles.at(i)),
     ].reduce((a, b) => a.bottom > b.bottom ? a : b);
+  }
 
+  Future<void> expectLastRoomClearOfFab(WidgetTester tester) async {
+    final lastTileRect = await scrollToLastRoom(tester);
     final fab = find.byType(FloatingActionButton);
     final fabRect = tester.getRect(fab);
     expect(fabRect.height, extendedFabHeight);
@@ -114,19 +117,17 @@ void main() {
     await expectLastRoomClearOfFab(tester);
   });
 
-  testWidgets('wide layout keeps the last room above the button', (
-    tester,
-  ) async {
-    await pumpPage(tester, size: const Size(1200, 800));
-    await expectLastRoomClearOfFab(tester);
-  });
-
-  testWidgets('wide layout clears the button above the system inset', (
+  testWidgets('wide layout has the button in the rail, off the rooms', (
     tester,
   ) async {
     await pumpPage(tester, size: const Size(1200, 800), bottomInset: 40);
-    final fabRect = tester.getRect(find.byType(FloatingActionButton));
-    expect(fabRect.bottom, 800 - 40 - kFloatingActionButtonMargin);
-    await expectLastRoomClearOfFab(tester);
+    final fab = find.byType(FloatingActionButton);
+    expect(
+      find.descendant(of: find.byType(NavigationRail), matching: fab),
+      findsOneWidget,
+    );
+    final lastTileRect = await scrollToLastRoom(tester);
+    expect(lastTileRect.overlaps(tester.getRect(fab)), isFalse);
+    expect(lastTileRect.bottom, lessThanOrEqualTo(800 - 40));
   });
 }

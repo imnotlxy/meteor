@@ -237,7 +237,7 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
         event.logicalKey != LogicalKeyboardKey.escape ||
         !_selection.isActive ||
         !mounted ||
-        ModalRoute.of(context)?.isCurrent == false) {
+        !isRouteOnTop(context)) {
       return false;
     }
     _selection.clear();
@@ -414,7 +414,8 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
       (image) => image.messageId == message.id,
     );
     unawaited(
-      Navigator.of(context)
+      // Media fills the window, not the detail pane the room may be in.
+      Navigator.of(context, rootNavigator: true)
           .push(
             MaterialPageRoute(
               builder: (context) => _ImageGalleryPage(
