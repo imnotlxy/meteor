@@ -39,11 +39,12 @@ export async function register(homeserver, prefix) {
 }
 
 /**
- * An unencrypted room that `creator` made and every one of `members` joined.
- * Like the rooms Element Call creates, it lets every member send call
- * membership state events, which compatibility mode needs.
+ * A room that `creator` made and every one of `members` joined, unencrypted
+ * unless `encrypted` is set. Like the rooms Element Call creates, it lets
+ * every member send call membership state events, which compatibility mode
+ * needs.
  */
-export async function sharedRoom(creator, members, name = 'Call') {
+export async function sharedRoom(creator, members, name = 'Call', { encrypted = false } = {}) {
   const { room_id: roomId } = await call(creator.homeserver, 'POST', '/_matrix/client/v3/createRoom', {
     token: creator.accessToken,
     body: {
@@ -51,6 +52,9 @@ export async function sharedRoom(creator, members, name = 'Call') {
       preset: 'private_chat',
       invite: members.map((m) => m.userId),
       power_level_content_override: { events: { 'org.matrix.msc3401.call.member': 0 } },
+      initial_state: encrypted
+        ? [{ type: 'm.room.encryption', state_key: '', content: { algorithm: 'm.megolm.v1.aes-sha2' } }]
+        : [],
     },
   });
   for (const member of members) {

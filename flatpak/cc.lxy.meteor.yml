@@ -60,4 +60,5 @@ modules:
           - linux/flutter/ephemeral
           - target
       - generated-sources/pub.json
+      - generated-sources/libwebrtc.json
       - generated-sources/cargo.json

@@ -8,13 +8,16 @@ and fails if the result differs from what is committed.
 
 import argparse
 import asyncio
+import configparser
 import filecmp
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.request
 import venv
 from pathlib import Path
 
@@ -104,6 +107,53 @@ def generate_pub(out_dir, sdk):
     write_json(out_dir / 'pub.json', sources)
 
 
+def locked_version(package):
+    for line_index, line in enumerate(lines := (REPO / 'pubspec.lock').read_text().splitlines()):
+        if line == f'  {package}:':
+            for entry in lines[line_index + 1:]:
+                if entry.startswith('    version: '):
+                    return entry.split('"')[1]
+    return None
+
+
+def generate_libwebrtc(out_dir):
+    """flutter_webrtc's CMake downloads a prebuilt libwebrtc while it configures,
+    unless the archive is already in its third_party/downloads."""
+    version = locked_version('flutter_webrtc')
+    if version is None:
+        write_json(out_dir / 'libwebrtc.json', [])
+        return
+    package = f'flutter_webrtc-{version}'
+    pub_cache = Path(os.environ.get('PUB_CACHE', Path.home() / '.pub-cache'))
+    ini = configparser.ConfigParser()
+    ini.read_string((pub_cache / 'hosted' / 'pub.dev' / package / 'third_party' / 'libwebrtc_version.ini').read_text())
+    base = ini['libwebrtc']['download_url'].rstrip('/')
+    release = ini['libwebrtc']['binary_version']
+    try:
+        committed = {source['url']: source for source in json.loads((GENERATED / 'libwebrtc.json').read_text())}
+    except FileNotFoundError:
+        committed = {}
+    sources = []
+    for flatpak_arch, arch in (('x86_64', 'x64'), ('aarch64', 'arm64')):
+        asset = f'libwebrtc-linux-{arch}-release.zip'
+        url = f'{base}/{release}/{asset}'
+        source = {
+            'type': 'file',
+            'url': url,
+            'sha256': None,
+            'dest': f'.pub-cache/hosted/pub.dev/{package}/third_party/downloads',
+            'only-arches': [flatpak_arch],
+        }
+        # A release's archives do not change, so they are only hashed once.
+        if url in committed and committed[url]['dest'] == source['dest']:
+            source['sha256'] = committed[url]['sha256']
+        else:
+            with urllib.request.urlopen(url) as response:
+                source['sha256'] = hashlib.file_digest(response, 'sha256').hexdigest()
+        sources.append(source)
+    write_json(out_dir / 'libwebrtc.json', sources)
+
+
 def generate_cargo(out_dir):
     from cargo_generator.cargo_generator import generate_sources
 
@@ -115,6 +165,7 @@ def generate(out_dir):
     sdk, tag, commit = flutter_sdk()
     generate_flutter_sdk(out_dir, sdk, tag, commit)
     generate_pub(out_dir, sdk)
+    generate_libwebrtc(out_dir)
     generate_cargo(out_dir)
 
 

@@ -173,6 +173,7 @@ void main() {
 just rtc up       # start it, or report that it is already up
 just rtc env      # the URLs and PULSE_SERVER, as shell exports
 just rtc check    # Element Call and the probe call each other in every setup
+just rtc flutter-check  # Meteor's call media against Element Call, encrypted, and without a sound server
 just rtc down     # remove the containers and everything under RTC_WORK
 ```
 
@@ -199,11 +200,14 @@ The setups are the ways Element Call v0.28 can be in a call, and Meteor has to w
 
 `just rtc check [setup...]` registers two users per setup, puts them into a new unencrypted room, joins one through Element Call and the other through the probe, and checks that each side receives the other's audio and video and that Element Call shows the probe as a member. Media flows over LiveKit whether or not the membership event is right, so only the last check shows that the probe's membership is understood. The test rooms let every member send call state events, as rooms Element Call creates do.
 
+`just rtc flutter-check [setup...]` checks the media layer the app uses for calls: `livekit_client` behind `CallMediaEngine` with the key provider of `lib/services/call/`, built as `tool/rtc/flutter_peer.dart` into the app's debug bundle, which it replaces, and run in a headless sway of its own. It checks that, with the sound server unreachable, WebRTC refuses to start and the process lives on; that a call goes on when the environment's sound server is stopped in the middle of it, the next call is refused, and calls work again once it is back; that the engine coming after a hot restart, which the peer stands in for with a new engine that never gave its lease back, closes the peer connection its predecessor kept the audio device open with, seen by the peer's connections to the sound server; and, for each setup in a new encrypted room, that the peer and Element Call decrypt each other's audio and video, the peer sending under key index 255. Each side is handed the other's media key directly: Element Call's from what it posts to LiveKit's E2EE worker, the peer's through a `setKey` message to that worker. Handing them out over to-device messages is not part of this check. Decryption shows in the stats: with a key that does not fit, packets arrive but no frame decodes and the audio energy stays 0. It also needs `sway`.
+
 The building blocks can also be used on their own:
 
-- `tool/rtc/probe` is a MatrixRTC peer written with the Rust `livekit` crate (`just rtc probe --homeserver <url> --user <id> --device <id> --token <token> --room <id> --mode <matrix_2_0|compatibility>`). It finds the transport the way Element Call does, sends the membership of the mode, publishes a tone and a moving picture, prints JSON lines as audio and video arrive, and leaves when stdin closes or on SIGTERM. It has its own `[workspace]` and builds into `build/rtc-probe`, so neither the app nor `cargo nextest run --workspace` builds or links it.
+- `tool/rtc/probe` is a MatrixRTC peer written with the Rust `livekit` crate (`just rtc probe --homeserver <url> --user <id> --device <id> --token <token> --room <id> --mode <matrix_2_0|compatibility> [--media off]`). It finds the transport the way Element Call does, sends the membership of the mode, publishes a tone and a moving picture, prints JSON lines as audio and video arrive, and leaves when stdin closes or on SIGTERM. With `--media off` it prints the SFU's URL and a token instead and leaves the media to whoever uses them. It has its own `[workspace]` and builds into `build/rtc-probe`, so neither the app nor `cargo nextest run --workspace` builds or links it.
 - `tool/rtc/element-call.mjs` drives Element Call in headless Chromium with fake camera and microphone: `joinCall` and `stats` for scripts, or `node tool/rtc/element-call.mjs <setup> <user id> <device id> <token> <room id>`, which prints the RTP packets it sent and received once a second until it is stopped.
-- `tool/rtc/matrix.mjs` lists the setups and registers users and makes rooms on their homeservers.
+- `tool/rtc/matrix.mjs` lists the setups and registers users and makes rooms, encrypted if asked, on their homeservers.
+- `tool/rtc/flutter_peer.dart` is a LiveKit participant made of the app's call media pieces, driven by JSON lines on stdin and stdout, or, built with `--dart-define=RTC_PEER_CONTROL=host:port` for Android, over a connection it makes there (through `adb reverse`); its header lists the commands.
 
 The Rust side of calls has tests against the environment too, which are ignored unless asked for: `eval "$(just rtc env)"` and then `cargo nextest run -p meteor-matrix --run-ignored only -E 'test(/rtc::livekit_live_tests/)'` finds the transport of each homeserver, gets tokens the way of its setup, has LiveKit check them, and hands delayed leaves over where the homeserver takes them.
 

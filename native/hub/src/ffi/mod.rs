@@ -32,6 +32,7 @@ use meteor_net::RetryWatch;
 use meteor_timeline::snapshot::TimelineSnapshot;
 use std::ffi::{CStr, CString, c_char};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio_util::sync::CancellationToken;
 
 /// Borrowed view into memory owned by a live snapshot.
@@ -131,6 +132,19 @@ pub extern "C" fn meteor_cancel_command(request_id: u64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn meteor_retry_command(request_id: u64) {
     runtime::retry_command_now(request_id);
+}
+
+/// The word `meteor_call_media_guard_swap` keeps; see there.
+static CALL_MEDIA_GUARD: AtomicUsize = AtomicUsize::new(0);
+
+/// Stores `value` and returns what was stored before. The call media engine
+/// keeps the address of the native string naming the peer connection that
+/// holds WebRTC's audio device open here: unlike the Dart isolate, this
+/// survives a hot restart, so the engine that comes after one can close the
+/// connection its predecessor left open.
+#[unsafe(no_mangle)]
+pub extern "C" fn meteor_call_media_guard_swap(value: usize) -> usize {
+    CALL_MEDIA_GUARD.swap(value, Ordering::AcqRel)
 }
 
 /// Runs a command as issued now, by the current isolate, on `account`.

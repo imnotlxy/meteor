@@ -2,11 +2,12 @@
 
 use super::{
     acquire_snapshot, cancellation_of, issued_command, meteor_account_timeline_snapshot,
-    meteor_room_list_snapshot, meteor_room_list_snapshot_len, meteor_room_list_snapshot_release,
-    meteor_room_list_snapshot_revision, meteor_room_list_snapshot_row_bytes,
-    meteor_snapshot_item_bytes, meteor_snapshot_item_revision, meteor_snapshot_len,
-    meteor_snapshot_read_marker_index, meteor_snapshot_release, meteor_snapshot_revision,
-    meteor_work_cancel, meteor_work_free, meteor_work_new, test_fixture::two_accounts,
+    meteor_call_media_guard_swap, meteor_room_list_snapshot, meteor_room_list_snapshot_len,
+    meteor_room_list_snapshot_release, meteor_room_list_snapshot_revision,
+    meteor_room_list_snapshot_row_bytes, meteor_snapshot_item_bytes, meteor_snapshot_item_revision,
+    meteor_snapshot_len, meteor_snapshot_read_marker_index, meteor_snapshot_release,
+    meteor_snapshot_revision, meteor_work_cancel, meteor_work_free, meteor_work_new,
+    test_fixture::two_accounts,
 };
 use meteor_dto::{AccountId, ErrorCode, plain_chat_message};
 use meteor_matrix::accounts::{Account, AccountManager, SyncPolicy};
@@ -293,4 +294,11 @@ fn without_work_only_the_end_of_the_process_ends_a_call() {
     unsafe { meteor_work_free(std::ptr::null_mut()) };
 
     assert!(!handed.is_cancelled());
+}
+
+#[test]
+fn the_call_media_guard_word_hands_back_what_was_stored_before() {
+    assert_eq!(meteor_call_media_guard_swap(0x1000), 0);
+    assert_eq!(meteor_call_media_guard_swap(0x2000), 0x1000);
+    assert_eq!(meteor_call_media_guard_swap(0), 0x2000);
 }

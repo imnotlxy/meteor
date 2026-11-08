@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# rtc.sh up|down|status|env|check: a throwaway MatrixRTC environment on
-# 127.0.0.1, see README.md.
+# rtc.sh up|down|status|env|check|flutter-check: a throwaway MatrixRTC
+# environment on 127.0.0.1, see README.md.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -299,7 +299,7 @@ start() {
 
     run pulse --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp \
         -v "$RTC_WORK/pulse:/run/pulse:Z" -v "$here/pulse/rtc.pa:/etc/pulse/rtc.pa:ro,Z" \
-        "$PULSE_IMAGE" pulseaudio --daemonize=no --exit-idle-time=-1 --disallow-exit \
+        "$PULSE_IMAGE" pulseaudio --daemonize=no --use-pid-file=no --exit-idle-time=-1 --disallow-exit \
         --log-target=stderr -n -F /etc/pulse/rtc.pa
 
     synapse rtc-synapse "$RTC_SERVER_NAME"
@@ -340,6 +340,40 @@ build_probe() {
     cargo build --quiet --release --manifest-path "$here/probe/Cargo.toml" --target-dir "$here/../../build/rtc-probe"
 }
 
+# The Flutter peer replaces the debug bundle of the app, as `flutter test -d
+# linux` does.
+build_flutter_peer() {
+    (cd "$here/../.." && flutter build linux --debug -t tool/rtc/flutter_peer.dart >"$RTC_WORK/flutter-peer-build.log" 2>&1) || {
+        echo "the Flutter peer did not build, see $RTC_WORK/flutter-peer-build.log" >&2
+        return 1
+    }
+    RTC_FLUTTER_PEER=$(ls "$here"/../../build/linux/*/debug/bundle/meteor)
+    export RTC_FLUTTER_PEER
+}
+
+# A headless sway of its own for the Flutter peer's window. Its socket is
+# handed over as an absolute WAYLAND_DISPLAY, so that the peer keeps the
+# user's XDG_RUNTIME_DIR, which podman needs.
+start_display() {
+    local runtime="$RTC_WORK/display"
+    rm -rf "$runtime"
+    mkdir -m 700 "$runtime"
+    cat >"$runtime/sway.conf" <<CONF
+output HEADLESS-1 resolution 1280x720 scale 1
+exec sh -c 'echo "\$WAYLAND_DISPLAY" >"$runtime/display.new" && mv "$runtime/display.new" "$runtime/display"'
+CONF
+    XDG_RUNTIME_DIR=$runtime WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
+        sway -c "$runtime/sway.conf" >"$runtime/sway.log" 2>&1 &
+    DISPLAY_PID=$!
+    until [ -s "$runtime/display" ]; do
+        kill -0 "$DISPLAY_PID" 2>/dev/null || { echo "sway did not start, see $runtime/sway.log" >&2; return 1; }
+        sleep 0.1
+    done
+    WAYLAND_DISPLAY="$runtime/$(cat "$runtime/display")"
+    export WAYLAND_DISPLAY GDK_BACKEND=wayland
+    unset DISPLAY
+}
+
 print_env() {
     cat <<ENV
 export RTC_HOMESERVER=$RTC_HOMESERVER
@@ -375,11 +409,21 @@ case "${1:-}" in
         [ -d "$here/node_modules" ] || (cd "$here" && npm ci --silent --no-audit --no-fund)
         exec node "$here/check.mjs" "$@"
         ;;
+    flutter-check)
+        shift
+        need_up
+        build_probe
+        build_flutter_peer
+        [ -d "$here/node_modules" ] || (cd "$here" && npm ci --silent --no-audit --no-fund)
+        start_display
+        trap 'kill "$DISPLAY_PID" 2>/dev/null || true' EXIT
+        node "$here/flutter-check.mjs" "$@"
+        ;;
     "" | -h | --help | help)
         sed -n '2,3p' "$0" | sed 's/^# \{0,1\}//'
         ;;
     *)
-        echo "usage: $0 up|down|status|env|probe <args>|check [matrix_2_0|compatibility|legacy...]" >&2
+        echo "usage: $0 up|down|status|env|probe <args>|check|flutter-check [matrix_2_0|compatibility|legacy...]" >&2
         exit 64
         ;;
 esac

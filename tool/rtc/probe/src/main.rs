@@ -2,6 +2,10 @@
 //! Call does in the given mode, publishes a tone and a moving picture, and
 //! reports on stdout, as JSON lines, when audio and video arrive from the other
 //! members. It leaves when stdin closes or on SIGTERM or SIGINT.
+//!
+//! With `--media off` it only does the Matrix side: it sends the membership,
+//! prints the SFU's URL and a token for it, and leaves the media to whoever
+//! uses that token, such as the Flutter peer.
 
 use std::io::Read;
 use std::process::ExitCode;
@@ -32,7 +36,7 @@ const AUDIO_FRAMES_WITH_SOUND: u32 = 50;
 const VIDEO_FRAMES: u32 = 15;
 
 const USAGE: &str = "usage: meteor-rtc-probe --homeserver <url> --user <user id> --device <device id> \
---token <access token> --room <room id> --mode <matrix_2_0|compatibility>";
+--token <access token> --room <room id> --mode <matrix_2_0|compatibility> [--media <on|off>]";
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -51,6 +55,7 @@ struct Args {
     token: String,
     room: String,
     mode: Mode,
+    media: bool,
 }
 
 fn args() -> Result<Args, String> {
@@ -60,6 +65,11 @@ fn args() -> Result<Args, String> {
         let value = it.next().ok_or(USAGE)?;
         values.insert(flag, value);
     }
+    let media = match values.remove("--media").as_deref() {
+        None | Some("on") => true,
+        Some("off") => false,
+        Some(other) => return Err(format!("unknown --media {other}\n{USAGE}")),
+    };
     let mut take = |flag: &str| {
         values
             .remove(flag)
@@ -77,6 +87,7 @@ fn args() -> Result<Args, String> {
         token: take("--token")?,
         room: take("--room")?,
         mode,
+        media,
     })
 }
 
@@ -485,6 +496,20 @@ async fn run(args: Args) -> Result<(), Error> {
         transport: transport.describe(&args.room),
     };
     membership.join(&matrix).await?;
+
+    if !args.media {
+        report(json!({
+            "event": "token",
+            "url": url,
+            "jwt": jwt,
+            "member_id": membership.id,
+            "transport": membership.transport,
+        }));
+        stopped().await;
+        membership.leave(&matrix).await?;
+        report(json!({"event": "left"}));
+        return Ok(());
+    }
 
     let (room, mut events) = Room::connect(&url, &jwt, RoomOptions::default()).await?;
     report(json!({

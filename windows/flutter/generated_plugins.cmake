@@ -3,9 +3,12 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  connectivity_plus
   dynamic_color
   file_selector_windows
+  flutter_webrtc
   just_audio_windows
+  livekit_client
   meteor_media
   record_windows
   url_launcher_windows

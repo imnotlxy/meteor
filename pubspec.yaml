@@ -19,6 +19,8 @@ dependencies:
   image_picker_platform_interface: ^2.11.2
   just_audio: ^0.10.6
   just_audio_windows: ^0.2.3
+  livekit_client: ^2.13.2
+  flutter_webrtc: ^1.6.3
   meteor_cargo:
     path: packages/meteor_cargo
   meteor_files:
