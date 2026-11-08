@@ -54,19 +54,8 @@ pub fn on_stdin_hang_up(action: impl FnOnce() + Send + 'static) {
         let waiter = std::thread::Builder::new()
             .name("headless-hang-up".to_owned())
             .spawn(move || {
-                let mut stdin = libc::pollfd {
-                    fd: libc::STDIN_FILENO,
-                    events: 0,
-                    revents: 0,
-                };
-                loop {
-                    // SAFETY: the pointer is valid for the call, for one entry.
-                    if unsafe { libc::poll(&mut stdin, 1, -1) } > 0 {
-                        return action();
-                    }
-                    if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                        return;
-                    }
+                if stdin_hung_up() {
+                    action();
                 }
             });
         if let Err(error) = waiter {
@@ -75,4 +64,76 @@ pub fn on_stdin_hang_up(action: impl FnOnce() + Send + 'static) {
     }
     #[cfg(not(unix))]
     drop(action);
+}
+
+/// Waits for POLLHUP, which a poll for no events still reports.
+#[cfg(all(unix, not(any(target_vendor = "apple", target_os = "freebsd"))))]
+fn stdin_hung_up() -> bool {
+    let mut stdin = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: 0,
+        revents: 0,
+    };
+    loop {
+        // SAFETY: the pointer is valid for the call, for one entry.
+        if unsafe { libc::poll(&mut stdin, 1, -1) } > 0 {
+            return true;
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return false;
+        }
+    }
+}
+
+/// Waits for EV_EOF. There poll reports no hang-up while unread data is left,
+/// but kqueue flags the end of a pipe or socket whatever is still in it. The
+/// filter is edge triggered so that unread data does not wake it again and
+/// again: only new data or the end does.
+#[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
+fn stdin_hung_up() -> bool {
+    // SAFETY: `kqueue` takes no arguments; a negative result is checked.
+    let queue = unsafe { libc::kqueue() };
+    if queue < 0 {
+        return false;
+    }
+    // SAFETY: an all-zero kevent is a valid value that every field is then set on.
+    let mut watch: libc::kevent = unsafe { std::mem::zeroed() };
+    watch.ident = libc::STDIN_FILENO as libc::uintptr_t;
+    watch.filter = libc::EVFILT_READ;
+    watch.flags = libc::EV_ADD | libc::EV_CLEAR;
+    let mut changes = std::ptr::from_ref(&watch);
+    let mut change_count = 1;
+    let hung_up = loop {
+        // SAFETY: as above.
+        let mut event: libc::kevent = unsafe { std::mem::zeroed() };
+        // SAFETY: `changes` points to `change_count` entries, `event` has room
+        // for one, and a null timeout waits without end.
+        let found = unsafe {
+            libc::kevent(
+                queue,
+                changes,
+                change_count,
+                &mut event,
+                1,
+                std::ptr::null(),
+            )
+        };
+        if found < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            break false;
+        }
+        changes = std::ptr::null();
+        change_count = 0;
+        if found > 0 && event.flags & libc::EV_ERROR != 0 {
+            break false;
+        }
+        if found > 0 && event.flags & libc::EV_EOF != 0 {
+            break true;
+        }
+    };
+    // SAFETY: the queue is this function's own and closed once.
+    unsafe { libc::close(queue) };
+    hung_up
 }
