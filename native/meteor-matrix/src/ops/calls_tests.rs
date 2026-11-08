@@ -938,6 +938,53 @@ async fn a_membership_its_own_leave_ended_is_published_again() {
     assert_eq!(session(&account).await.own.state, OwnCallStateData::Joined);
 }
 
+/// The media leaving the SFU first sends the leave the JWT service holds, so
+/// the membership can go missing while the device is leaving: it must not
+/// come back before the leave.
+#[tokio::test]
+async fn a_membership_gone_while_leaving_is_not_published_again() {
+    let (app, account, mut heard) = in_room("calls-gone-leaving", open_slot(), STATE_ONLY, 1).await;
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+    sync_published_membership(&app, &account).await;
+    app.heard
+        .until(|heard| {
+            heard.iter().any(|heard| {
+                heard.name == "call_session" && heard.data["participants"][0]["isOwnDevice"] == true
+            })
+        })
+        .await;
+    let asking = app.server.requests.hold("/d0/restart");
+
+    sync_own_membership(&app, &account, json!({})).await;
+    asking.until_arrived().await;
+    let Some(session) = account.session() else {
+        panic!("signed out");
+    };
+    let Some(control) = session.calls.keeper_of(&room()) else {
+        panic!("no keeper");
+    };
+    let (left, left_rx) = oneshot::channel();
+    assert!(control.send(Control::Leave(left)).is_ok());
+    asking.release();
+    assert!(left_rx.await.is_ok());
+
+    assert_eq!(requests(&app, "/delayed_event/").len(), 1);
+    assert_eq!(
+        requests(&app, "/state/org.matrix.msc3401.call.member/").len(),
+        1
+    );
+    assert_eq!(requests(&app, "/d0/send").len(), 1);
+    assert_eq!(
+        session.calls.own_status(&room()).map(|status| status.state),
+        None
+    );
+}
+
 #[tokio::test]
 async fn a_hot_restart_tells_the_calls_again() {
     let (app, account, _heard) = in_room("calls-hot-restart", open_slot(), STATE_ONLY, 0).await;

@@ -201,6 +201,7 @@ pub(super) async fn follow_batch(
         })
         .await?;
     let mut arrived = BTreeSet::new();
+    let mut reached = Vec::new();
     for (room_id, members) in by_room {
         let before = stored.remove(room_id);
         let (was_encrypted, memberships) = before.map_or((false, BTreeMap::new()), |before| {
@@ -222,13 +223,24 @@ pub(super) async fn follow_batch(
             .await?;
         arrived.extend(active);
         if was_encrypted {
-            arrived.extend(arrivals(&memberships, &members.transitions));
+            let room_arrivals = arrivals(&memberships, &members.transitions);
+            if !room_arrivals.is_empty() {
+                reached.push(room_id);
+            }
+            arrived.extend(room_arrivals);
             if recipients_change(memberships, members.transitions) {
                 session.crypto.discard_room_key(room_id).await?;
             }
+        } else if is_encrypted {
+            reached.push(room_id);
         }
     }
     session.crypto.refresh_devices_of(&arrived).await?;
+    // Only a message to each keeper: their sending takes no members turn,
+    // so the turns held for the batch can't keep it.
+    for room_id in reached {
+        session.calls.new_key_recipients(room_id);
+    }
     Ok(turns)
 }
 
@@ -302,6 +314,9 @@ async fn take_in_members(
         session.crypto.refresh_devices_of(&found.arrived).await?;
         if found.recipients_changed {
             session.crypto.discard_room_key(room_id).await?;
+        }
+        if !found.arrived.is_empty() {
+            session.calls.new_key_recipients(room_id);
         }
     }
     session

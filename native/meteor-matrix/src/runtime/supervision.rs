@@ -376,6 +376,7 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
         account.clone(),
         running.session.clone(),
     ));
+    tasks.spawn(crate::ops::follow_new_devices(running.session.clone()));
     tasks.spawn(send::follow_uploads(RoomMessages::new(
         running.session.clone(),
     )));

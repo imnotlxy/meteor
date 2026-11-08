@@ -4,7 +4,11 @@
 // comes, until stdin closes. For tests that wait on Element Call seeing a
 // member come and go, and on media keys reaching it. A line `stats` on stdin
 // asks for what its peer connections sent and received, as `element-call.mjs`
-// prints it:
+// prints it. A JSON line `media` with the state of each tile's media, what
+// Element Call shows of a participant's camera and microphone, also comes
+// each time that changes; `toggle microphone` and `toggle camera` on stdin
+// press Element Call's own buttons for them. `e2ee errors` asks for what
+// LiveKit's E2EE worker reported, such as frames it could not decrypt:
 //
 //   node members.mjs <setup> <user id> <device id> <access token> <room id>
 import { createInterface } from 'node:readline';
@@ -22,7 +26,12 @@ let closing = false;
 let call = null;
 const commands = createInterface({ input: process.stdin });
 commands.on('line', async (line) => {
-  if (line.trim() === 'stats' && call) console.log(JSON.stringify({ event: 'stats', ...(await call.stats()) }));
+  if (!call) return;
+  const command = line.trim();
+  if (command === 'stats') console.log(JSON.stringify({ event: 'stats', ...(await call.stats()) }));
+  if (command === 'toggle microphone') await call.page.getByTestId('incall_mute').click();
+  if (command === 'toggle camera') await call.page.getByTestId('incall_videomute').click();
+  if (command === 'e2ee errors') console.log(JSON.stringify({ event: 'e2eeErrors', errors: await call.e2eeErrors() }));
 });
 commands.on('close', async () => {
   closing = true;
@@ -34,6 +43,20 @@ call = await joinCall(browser, { setup, session: { userId, deviceId, accessToken
 // The tiles once they differ from `before`, read in the page.
 const changed = (before) => {
   const now = JSON.stringify([...document.querySelectorAll('[data-testid="videoTile"]')].map((tile) => tile.innerText).sort());
+  return now === before ? null : now;
+};
+// Each tile's name, whether it shows video, and whether its mute icon says
+// the microphone is off, once that differs from `before`.
+const mediaChanged = (before) => {
+  const now = JSON.stringify(
+    [...document.querySelectorAll('[data-testid="videoTile"]')]
+      .map((tile) => ({
+        name: tile.innerText,
+        video: tile.getAttribute('data-video-enabled') === 'true',
+        muted: tile.querySelector('[data-muted]')?.getAttribute('data-muted') === 'true',
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  );
   return now === before ? null : now;
 };
 // The number of media keys once there are more than `before`.
@@ -57,5 +80,6 @@ async function tell(differs, read) {
 }
 await Promise.all([
   tell(changed, (shown) => ({ event: 'tiles', tiles: JSON.parse(shown) })),
+  tell(mediaChanged, (shown) => ({ event: 'media', tiles: JSON.parse(shown) })),
   tell(moreKeys, async () => ({ event: 'keys', keys: await call.mediaKeys() })),
 ]);

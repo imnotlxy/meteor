@@ -84,6 +84,101 @@ void main() {
     await updates.close();
   });
 
+  test('keys that cannot be had leave no feed behind', () async {
+    final updates = StreamController<CallMediaKey>.broadcast();
+    final put = <String>[];
+
+    await expectLater(
+      CallMediaKeyFeed.start(
+        roomId: '!call:x',
+        updates: updates.stream,
+        known: () async => throw const FormatException('gone'),
+        sink: (key) async => put.add('${key.index}'),
+      ),
+      throwsFormatException,
+    );
+
+    expect(updates.hasListener, isFalse);
+    await updates.close();
+  });
+
+  test(
+    'a key that cannot be put in at the start leaves no feed behind',
+    () async {
+      final updates = StreamController<CallMediaKey>.broadcast();
+      final put = <String>[];
+
+      await expectLater(
+        CallMediaKeyFeed.start(
+          roomId: '!call:x',
+          updates: updates.stream,
+          known: () async => [key(0), key(1, identity: 'bob')],
+          sink: (key) async {
+            if (key.index == 0) throw const FormatException('refused');
+            put.add('${key.index}');
+          },
+        ),
+        throwsFormatException,
+      );
+
+      expect(updates.hasListener, isFalse);
+      expect(put, isEmpty);
+      await updates.close();
+    },
+  );
+
+  test('a key that cannot be put in later is told of, and no key after it '
+      'is put in', () async {
+    final updates = StreamController<CallMediaKey>();
+    final put = <String>[];
+    final feed = await CallMediaKeyFeed.start(
+      roomId: '!call:x',
+      updates: updates.stream,
+      known: () async => [key(0)],
+      sink: (key) async {
+        if (key.index == 1) throw const FormatException('refused');
+        put.add('${key.index}');
+      },
+    );
+    final failed = expectLater(feed.failure, throwsFormatException);
+
+    updates.add(key(1));
+    updates.add(key(2));
+    await failed;
+    await pumpEventQueue();
+
+    expect(put, ['0']);
+    await feed.stop();
+    await updates.close();
+  });
+
+  test('stopping returns once the keys taken are in', () async {
+    final updates = StreamController<CallMediaKey>();
+    final putting = Completer<void>();
+    final put = <String>[];
+    final feed = await CallMediaKeyFeed.start(
+      roomId: '!call:x',
+      updates: updates.stream,
+      known: () async => [],
+      sink: (key) async {
+        await putting.future;
+        put.add('${key.index}');
+      },
+    );
+
+    updates.add(key(1));
+    await pumpEventQueue();
+    var stopped = false;
+    final stopping = feed.stop().then((_) => stopped = true);
+    await pumpEventQueue();
+    expect(stopped, isFalse);
+
+    putting.complete();
+    await stopping;
+    expect(put, ['1']);
+    await updates.close();
+  });
+
   test('a participant key goes into its key ring and the own one also '
       'becomes the key media is sent under', () async {
     final provider = RecordingKeyProvider();

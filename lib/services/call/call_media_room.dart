@@ -1,0 +1,127 @@
+// What the call media controller needs of a LiveKit room, so that it can be
+// driven by a fake in tests: livekit_client's `Room` cannot be made without
+// WebRTC.
+import 'package:livekit_client/livekit_client.dart'
+    show MediaDevice, VideoTrack;
+import 'package:meteor/models/call_session.dart';
+
+/// One participant of the SFU room as it is now.
+class CallMediaRoomParticipant {
+  final String identity;
+  final bool audioPublished;
+  final bool audioMuted;
+  final bool videoPublished;
+  final bool videoMuted;
+
+  /// The camera's track once subscribed to, `null` in fakes.
+  final VideoTrack? video;
+  final bool speaking;
+
+  /// One of its tracks failed to decrypt, or its key is missing.
+  final bool undecryptable;
+
+  const CallMediaRoomParticipant({
+    required this.identity,
+    this.audioPublished = false,
+    this.audioMuted = false,
+    this.videoPublished = false,
+    this.videoMuted = false,
+    this.video,
+    this.speaking = false,
+    this.undecryptable = false,
+  });
+}
+
+/// Why the SFU room ended without the controller ending it. Mirrors what
+/// matters of livekit_client's `DisconnectReason`.
+enum CallMediaRoomEnd {
+  /// The connection was lost and LiveKit's own reconnecting gave up; a new
+  /// connection may work.
+  lost,
+
+  /// Someone took this device's place in the room, or the room is gone:
+  /// connecting again would undo what someone else did.
+  replaced,
+}
+
+sealed class CallMediaRoomEvent {
+  const CallMediaRoomEvent();
+}
+
+/// Participants, tracks, mutes or speakers changed.
+class CallMediaRoomChanged extends CallMediaRoomEvent {
+  const CallMediaRoomChanged();
+}
+
+/// LiveKit lost the connection and is getting it back by itself.
+class CallMediaRoomReconnecting extends CallMediaRoomEvent {
+  const CallMediaRoomReconnecting();
+}
+
+class CallMediaRoomReconnected extends CallMediaRoomEvent {
+  const CallMediaRoomReconnected();
+}
+
+class CallMediaRoomEnded extends CallMediaRoomEvent {
+  const CallMediaRoomEnded(this.end);
+
+  final CallMediaRoomEnd end;
+}
+
+/// Capture that failed without ending the call, such as a camera that is
+/// in use or that the user did not allow.
+class CallCaptureException implements Exception {
+  const CallCaptureException(this.cause);
+
+  final Object cause;
+
+  @override
+  String toString() => 'CallCaptureException($cause)';
+}
+
+/// The SFU could not be joined. Carries what livekit_client threw.
+class CallSfuException implements Exception {
+  const CallSfuException(this.cause);
+
+  final Object cause;
+
+  @override
+  String toString() => 'CallSfuException($cause)';
+}
+
+/// An SFU room for one connection: made, connected once, then disposed.
+abstract interface class CallMediaRoom {
+  /// Never emits after [dispose].
+  Stream<CallMediaRoomEvent> get events;
+
+  /// Throws [CallSfuException].
+  Future<void> connect(String url, String jwt);
+
+  List<CallMediaRoomParticipant> get remoteParticipants;
+
+  /// This device's own media, once connected.
+  CallMediaRoomParticipant? get local;
+
+  /// Puts a media key in: a participant's, or this device's own for a key
+  /// without identity, under [localIdentity].
+  Future<void> putKey(CallMediaKey key, {required String localIdentity});
+
+  /// Throws [CallCaptureException].
+  Future<void> setMicrophoneEnabled(bool enabled);
+
+  /// Throws [CallCaptureException].
+  Future<void> setCameraEnabled(bool enabled);
+
+  /// Where capture and playback go, now and for tracks made later.
+  Future<void> useDevice(MediaDevice device);
+
+  /// Ends the connection; the room emits [CallMediaRoomEnded] no more.
+  Future<void> dispose();
+}
+
+/// Makes a room: with frame encryption under MatrixRTC keys if [encrypted],
+/// capturing from [devices] where given.
+typedef CallMediaRoomFactory = Future<CallMediaRoom> Function({
+  required bool encrypted,
+  required List<MediaDevice> devices,
+});

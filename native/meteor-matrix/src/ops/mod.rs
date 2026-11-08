@@ -49,11 +49,11 @@ pub use account_profile::{
     change_password, deactivate_account, update_account_profile,
 };
 pub use account_push::{NewPusher, delete_pusher, set_pusher, set_room_notification_mode};
-pub(crate) use calls::follow_calls;
 pub use calls::{
     Calls, call_livekit_token, call_media_connected, call_media_keys, call_session, join_call,
     leave_all_calls, leave_call, open_call_slot,
 };
+pub(crate) use calls::{follow_calls, follow_new_devices};
 pub(crate) use calls_ringing::notification_rings;
 pub use calls_ringing::{decline_call, incoming_calls};
 pub use direct::{DirectChatLocks, set_room_direct};

@@ -20,13 +20,14 @@ use crate::rtc::{
     TokenRequest, open_slot_content, opened_to_members,
 };
 use crate::runtime::Session;
+use futures_util::{FutureExt, StreamExt};
 use meteor_dto::{
     CallIntentData, CallMediaKeyData, CallSessionData, CallSlotOpenedData, CallTokenData,
     ErrorCode, HubError, OwnCallStateData,
 };
 use meteor_net::NetError;
 use ruma::{
-    MilliSecondsSinceUnixEpoch, OwnedRoomId, RoomId,
+    MilliSecondsSinceUnixEpoch, OwnedRoomId, OwnedUserId, RoomId,
     api::FeatureFlag,
     events::{StateEventType, room::member::MembershipState},
 };
@@ -128,6 +129,29 @@ impl Calls {
             // Nobody listening means the account is going away.
             let _ = self.changed.send(rooms);
         }
+    }
+
+    /// Devices that may not have the room key came to `room_id`: its members
+    /// changed, or the room turned encrypted.
+    pub(crate) fn new_key_recipients(&self, room_id: &RoomId) {
+        if let Some(control) = self.keeper_of(room_id) {
+            // A keeper gone means the call is over.
+            let _ = control.send(Control::NewKeyRecipients);
+        }
+    }
+
+    fn keeper_of(&self, room_id: &RoomId) -> Option<mpsc::UnboundedSender<Control>> {
+        self.own_calls()
+            .get(room_id)
+            .and_then(|call| call.control.clone())
+    }
+
+    fn rooms_with_keepers(&self) -> Vec<OwnedRoomId> {
+        self.own_calls()
+            .iter()
+            .filter(|(_, call)| call.control.is_some())
+            .map(|(room_id, _)| room_id.clone())
+            .collect()
     }
 
     fn own_calls(&self) -> std::sync::MutexGuard<'_, BTreeMap<OwnedRoomId, OwnCall>> {
@@ -703,7 +727,12 @@ pub async fn join_call(
                 Some(Control::Lease(lease)) => {
                     let _ = lease.send(None);
                 }
-                Some(Control::Membership { .. } | Control::LeaveSent { .. }) | None => {}
+                Some(
+                    Control::Membership { .. }
+                    | Control::LeaveSent { .. }
+                    | Control::NewKeyRecipients,
+                )
+                | None => {}
             },
         }
     };
@@ -1047,3 +1076,75 @@ pub(crate) fn livekit_failure(error: LiveKitError) -> HubError {
 #[cfg(test)]
 #[path = "calls_tests.rs"]
 mod tests;
+
+/// Tells the calls this device is in of new devices of their rooms' members,
+/// for as long as the account runs. On a task of its own, as the stream of the
+/// machine drops what isn't read in time.
+pub(crate) async fn follow_new_devices(session: Arc<Session>) {
+    let crypto = &session.crypto;
+    let mut rebuilds = crypto.rebuilds();
+    let mut changes = crypto.machine().store().identities_stream_raw().boxed();
+    loop {
+        let change = tokio::select! {
+            change = changes.next() => change,
+            rebuilt = rebuilds.changed() => {
+                if rebuilt.is_err() {
+                    return;
+                }
+                changes = crypto.machine().store().identities_stream_raw().boxed();
+                continue;
+            }
+        };
+        // A machine that was replaced ends its stream, which can be the first
+        // thing heard of that.
+        let Some((_, devices)) = change else {
+            changes = crypto.machine().store().identities_stream_raw().boxed();
+            continue;
+        };
+        let mut owners: BTreeSet<OwnedUserId> = devices
+            .new
+            .iter()
+            .map(|device| device.user_id().to_owned())
+            .collect();
+        while let Some(Some((_, devices))) = changes.next().now_or_never() {
+            owners.extend(devices.new.iter().map(|device| device.user_id().to_owned()));
+        }
+        if !owners.is_empty() {
+            tell_rooms_of(&session, owners).await;
+        }
+    }
+}
+
+async fn tell_rooms_of(session: &Session, owners: BTreeSet<OwnedUserId>) {
+    let rooms = session.calls.rooms_with_keepers();
+    if rooms.is_empty() {
+        return;
+    }
+    let reached = session
+        .store
+        .read(move |tx| {
+            let mut reached = Vec::new();
+            for room_id in rooms {
+                for owner in &owners {
+                    let membership = tx.member(&room_id, owner)?.map(|member| member.membership);
+                    if matches!(
+                        membership,
+                        Some(MembershipState::Join | MembershipState::Invite)
+                    ) {
+                        reached.push(room_id);
+                        break;
+                    }
+                }
+            }
+            Ok(reached)
+        })
+        .await;
+    match reached {
+        Ok(reached) => {
+            for room_id in reached {
+                session.calls.new_key_recipients(&room_id);
+            }
+        }
+        Err(error) => eprintln!("meteor: reading who is in a call's room failed: {error}"),
+    }
+}

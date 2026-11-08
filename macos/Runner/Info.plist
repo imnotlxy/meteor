@@ -41,8 +41,10 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Meteor uses the camera for video calls.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Meteor needs microphone access to record and send voice messages.</string>
+	<string>Meteor needs microphone access to record and send voice messages, and for calls.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Meteor uses Apple Speech to transcribe audio messages when you request it.</string>
 	<key>NSUserNotificationAlertStyle</key>

@@ -64,7 +64,7 @@ pub(super) struct Meteor {
     heard: Arc<Heards>,
     pub(super) account: Arc<Account>,
     session: Arc<Session>,
-    name: String,
+    pub(super) name: String,
     password: String,
     _manager: Arc<AccountManager>,
     _dir: ScratchDir,
@@ -122,7 +122,7 @@ impl Meteor {
     }
 
     /// A direct chat as Meteor creates it, which Element Call takes for one.
-    async fn direct_chat_with(&self, invitee: &ElementCallUser) -> OwnedRoomId {
+    pub(super) async fn direct_chat_with(&self, invitee: &ElementCallUser) -> OwnedRoomId {
         let created = must(create_direct_chat(&self.account, &invitee.user_id).await);
         let room_id = must(OwnedRoomId::try_from(created));
         invitee.joins(&room_id).await;
@@ -130,7 +130,7 @@ impl Meteor {
     }
 
     /// Waits for the call of `room_id` to have `user_id` in it, or not.
-    async fn until_in_call(&self, room_id: &RoomId, user_id: &str, present: bool) {
+    pub(super) async fn until_in_call(&self, room_id: &RoomId, user_id: &str, present: bool) {
         self.until_call(room_id, |call| {
             let participants = call["participants"].as_array();
             let shown = participants
@@ -208,6 +208,13 @@ impl Meteor {
         (reached == devices, trusted.map(|(_, trust)| trust))
     }
 
+    /// The calls of `room_id` told of so far.
+    pub(super) fn call_sessions(&self, room_id: &RoomId) -> Vec<Value> {
+        let room = room_id.as_str();
+        let sessions = self.heard.named("call_session").into_iter();
+        sessions.filter(|call| call["roomId"] == room).collect()
+    }
+
     /// The media keys of `room_id` told of so far.
     fn media_keys(&self, room_id: &RoomId) -> Vec<Value> {
         let room = room_id.as_str();
@@ -216,7 +223,11 @@ impl Meteor {
     }
 
     /// Waits for a media key of `room_id` that `wanted` takes, and returns it.
-    async fn until_media_key(&self, room_id: &RoomId, wanted: impl Fn(&Value) -> bool) -> Value {
+    pub(super) async fn until_media_key(
+        &self,
+        room_id: &RoomId,
+        wanted: impl Fn(&Value) -> bool,
+    ) -> Value {
         let room = room_id.as_str();
         self.heard
             .until(|heard| {
@@ -242,14 +253,14 @@ const ELEMENT_CALL_PASSWORD: &str = "element-call-password";
 
 /// A user for Element Call, registered over HTTP.
 #[derive(Clone)]
-struct ElementCallUser {
+pub(super) struct ElementCallUser {
     homeserver: String,
-    user_id: String,
+    pub(super) user_id: String,
     device_id: String,
     access_token: String,
 }
 
-async fn element_call_user(homeserver: &str) -> ElementCallUser {
+pub(super) async fn element_call_user(homeserver: &str) -> ElementCallUser {
     let body = json!({
         "username": format!("ec{}", ruma::TransactionId::new()).to_lowercase(),
         "password": ELEMENT_CALL_PASSWORD,
@@ -385,6 +396,12 @@ pub(super) struct ElementCall {
     tiles: mpsc::UnboundedReceiver<Vec<String>>,
     keys: mpsc::UnboundedReceiver<Vec<Value>>,
     stats: mpsc::UnboundedReceiver<Value>,
+    /// What its tiles show of each participant's media, `{name, video,
+    /// muted}`, each time that changes.
+    media: mpsc::UnboundedReceiver<Vec<Value>>,
+    /// What LiveKit's E2EE worker reported, `{participant, error}`, each time
+    /// asked.
+    e2ee_errors: mpsc::UnboundedReceiver<Vec<Value>>,
     /// The media keys last told of.
     known_keys: Vec<Value>,
 }
@@ -394,7 +411,7 @@ fn rtc_tool() -> PathBuf {
 }
 
 impl ElementCall {
-    fn joins(setup: &str, user: &ElementCallUser, room_id: &RoomId) -> Self {
+    pub(super) fn joins(setup: &str, user: &ElementCallUser, room_id: &RoomId) -> Self {
         let mut process = ToolProcess::spawn(
             Command::new("node")
                 .arg(rtc_tool().join("members.mjs"))
@@ -415,6 +432,8 @@ impl ElementCall {
         let (shown, tiles) = mpsc::unbounded_channel();
         let (set, keys) = mpsc::unbounded_channel();
         let (counted, stats) = mpsc::unbounded_channel();
+        let (seen, media) = mpsc::unbounded_channel();
+        let (reported, e2ee_errors) = mpsc::unbounded_channel();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 let told: Value = must(serde_json::from_str(&line));
@@ -423,6 +442,12 @@ impl ElementCall {
                         .send(told["keys"].as_array().cloned().unwrap_or_default())
                         .is_ok(),
                     Some("stats") => counted.send(told).is_ok(),
+                    Some("media") => seen
+                        .send(told["tiles"].as_array().cloned().unwrap_or_default())
+                        .is_ok(),
+                    Some("e2eeErrors") => reported
+                        .send(told["errors"].as_array().cloned().unwrap_or_default())
+                        .is_ok(),
                     _ => {
                         let texts = told["tiles"].as_array().into_iter().flatten();
                         let texts = texts.filter_map(|text| text.as_str().map(str::to_owned));
@@ -440,12 +465,14 @@ impl ElementCall {
             tiles,
             keys,
             stats,
+            media,
+            e2ee_errors,
             known_keys: Vec::new(),
         }
     }
 
     /// Waits for a tile to show `name`, or for none to.
-    async fn until_shown(&mut self, name: &str, shown: bool) {
+    pub(super) async fn until_shown(&mut self, name: &str, shown: bool) {
         loop {
             let Some(tiles) = self.tiles.recv().await else {
                 panic!("Element Call ended");
@@ -486,6 +513,42 @@ impl ElementCall {
             Some(stats) => stats,
             None => panic!("Element Call ended"),
         }
+    }
+}
+
+impl ElementCall {
+    /// Waits for the tiles to show media as `wanted` takes it, and returns
+    /// them.
+    pub(super) async fn until_media(&mut self, wanted: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+        loop {
+            let Some(tiles) = self.media.recv().await else {
+                panic!("Element Call ended");
+            };
+            if wanted(&tiles) {
+                return tiles;
+            }
+        }
+    }
+
+    /// What LiveKit's E2EE worker in Element Call reported so far, such as
+    /// frames it could not decrypt, as `{participant, error}`.
+    pub(super) async fn e2ee_errors(&mut self) -> Vec<Value> {
+        let Some(stdin) = &mut self.stdin else {
+            panic!("Element Call is closing");
+        };
+        must(writeln!(stdin, "e2ee errors"));
+        match self.e2ee_errors.recv().await {
+            Some(errors) => errors,
+            None => panic!("Element Call ended"),
+        }
+    }
+
+    /// Presses Element Call's own button for its `microphone` or `camera`.
+    pub(super) fn toggle(&mut self, device: &str) {
+        let Some(stdin) = &mut self.stdin else {
+            panic!("Element Call is closing");
+        };
+        must(writeln!(stdin, "toggle {device}"));
     }
 }
 
@@ -812,6 +875,7 @@ pub(super) struct KeyedCall {
     pub(super) meteor: Meteor,
     pub(super) room_id: OwnedRoomId,
     pub(super) element_call: ElementCall,
+    pub(super) element_call_user_id: String,
     /// Meteor's own key, as it tells Dart of it.
     pub(super) own_key: Value,
     /// Element Call's key, as Meteor tells Dart of it.
@@ -852,6 +916,7 @@ pub(super) async fn keyed_call(setup: &str, test: &str, intent: CallIntentData) 
         meteor,
         room_id,
         element_call,
+        element_call_user_id: other.user_id,
         own_key,
         element_call_key,
     }

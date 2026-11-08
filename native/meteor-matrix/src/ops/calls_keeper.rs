@@ -65,6 +65,9 @@ pub(crate) enum Control {
     LeaveSent {
         id: String,
     },
+    /// Devices came that the room key the membership went out under may not
+    /// have reached.
+    NewKeyRecipients,
 }
 
 /// What the media of the call connects with.
@@ -305,10 +308,7 @@ impl Keeper {
                 control = controls.recv() => match control {
                     None => return,
                     Some(Control::Leave(left)) => {
-                        self.set_status(|status| status.state = OwnCallStateData::Leaving);
-                        self.unpublish(standing.into_publication(), LeaveReason::Leave).await;
-                        self.session.calls.keeper_done(&self.room_id, &self.control);
-                        let _ = left.send(());
+                        self.leave(standing, vec![left]).await;
                         return;
                     }
                     Some(Control::Intent(intent)) => {
@@ -348,7 +348,10 @@ impl Keeper {
                         match self.why_missing(publication).await {
                             Missing::LeaveSent => {
                                 seen = false;
-                                standing = self.rejoin(standing, media_connected).await;
+                                match self.rejoin(standing, media_connected, &mut controls).await {
+                                    Some(rejoined) => standing = rejoined,
+                                    None => return,
+                                }
                             }
                             Missing::EndedElsewhere => {
                                 if let Some(delay) = standing.into_publication().delay {
@@ -361,6 +364,17 @@ impl Keeper {
                             Missing::Unknown => {}
                         }
                     }
+                    // An encrypted sticky membership is no member to a device
+                    // that can't read it, and only one sent from now on
+                    // reaches it: Element Call keeps the media keys of such a
+                    // device's peer back for want of its membership.
+                    Some(Control::NewKeyRecipients) => {
+                        if let Standing::Out(publication) = &mut standing
+                            && publication.mode == PublishMode::Sticky
+                        {
+                            publication.renew_at = Instant::now();
+                        }
+                    }
                     Some(Control::LeaveSent { id }) => {
                         let ours = matches!(
                             &standing,
@@ -368,7 +382,10 @@ impl Keeper {
                         );
                         if ours {
                             seen = false;
-                            standing = self.rejoin(standing, media_connected).await;
+                            match self.rejoin(standing, media_connected, &mut controls).await {
+                                Some(rejoined) => standing = rejoined,
+                                None => return,
+                            }
                         }
                     }
                 },
@@ -377,11 +394,17 @@ impl Keeper {
                         && !self.renew(publication).await
                     {
                         seen = false;
-                        standing = self.rejoin(standing, media_connected).await;
+                        match self.rejoin(standing, media_connected, &mut controls).await {
+                            Some(rejoined) => standing = rejoined,
+                            None => return,
+                        }
                     }
                 }
                 () = until(retry_at) => {
-                    standing = self.rejoin(standing, media_connected).await;
+                    match self.rejoin(standing, media_connected, &mut controls).await {
+                        Some(rejoined) => standing = rejoined,
+                        None => return,
+                    }
                 }
             }
         }
@@ -465,10 +488,56 @@ impl Keeper {
         }
     }
 
+    /// Takes the membership back and says so to everyone who asked.
+    async fn leave(&self, standing: Standing, asked: Vec<oneshot::Sender<()>>) {
+        self.set_status(|status| status.state = OwnCallStateData::Leaving);
+        self.unpublish(standing.into_publication(), LeaveReason::Leave)
+            .await;
+        self.session.calls.keeper_done(&self.room_id, &self.control);
+        for left in asked {
+            let _ = left.send(());
+        }
+    }
+
+    /// The leaves asked for and not read yet; the other controls go back to
+    /// be read next.
+    fn asked_to_leave(
+        &self,
+        controls: &mut mpsc::UnboundedReceiver<Control>,
+    ) -> Vec<oneshot::Sender<()>> {
+        let mut asked = Vec::new();
+        let mut kept = Vec::new();
+        while let Ok(control) = controls.try_recv() {
+            match control {
+                Control::Leave(left) => asked.push(left),
+                other => kept.push(other),
+            }
+        }
+        for control in kept {
+            // Its own channel, which the keeper reads from next.
+            let _ = self.control.send(control);
+        }
+        asked
+    }
+
     /// Publishes the membership again after its delayed leave was sent, as
     /// the member of `previous` where the mode allows, and hands the new
-    /// leave to the JWT service again if the media was connected.
-    async fn rejoin(&self, standing: Standing, media_connected: bool) -> Standing {
+    /// leave to the JWT service again if the media was connected. A leave
+    /// asked for meanwhile is done instead, and `None` says the call is
+    /// over: the media leaving the SFU first sends the delayed leave the
+    /// JWT service holds, and a membership published again would show the
+    /// device back in the call until the leave came.
+    async fn rejoin(
+        &self,
+        standing: Standing,
+        media_connected: bool,
+        controls: &mut mpsc::UnboundedReceiver<Control>,
+    ) -> Option<Standing> {
+        let asked = self.asked_to_leave(controls);
+        if !asked.is_empty() {
+            self.leave(standing, asked).await;
+            return None;
+        }
         let mut previous = standing.into_publication();
         // The old leave may still be pending, and must not end the new
         // membership; if it is gone, so much the better.
@@ -487,7 +556,7 @@ impl Keeper {
                         self.room_id, error.message
                     );
                 }
-                Standing::Out(publication)
+                Some(Standing::Out(publication))
             }
             Err(error) => {
                 eprintln!(
@@ -498,10 +567,10 @@ impl Keeper {
                     status.state = OwnCallStateData::Joining;
                     status.error = Some(error.code);
                 });
-                Standing::Lost {
+                Some(Standing::Lost {
                     previous,
                     retry_at: later(retry_interval(self.offer.delayed)),
-                }
+                })
             }
         }
     }
@@ -669,14 +738,17 @@ impl Keeper {
             return;
         };
         drop(restarter);
-        if let Err(error) = self
+        match self
             .session
             .rtc
             .delayed
             .update(&id, DelayedAction::Cancel)
             .await
         {
-            eprintln!("meteor: cancelling the leave of a call failed: {error}");
+            // The leave was sent or cancelled already, by the server or the
+            // SFU it was handed to: either way it will not run.
+            Ok(()) | Err(DelayedEventError::NotFound) => {}
+            Err(error) => eprintln!("meteor: cancelling the leave of a call failed: {error}"),
         }
     }
 

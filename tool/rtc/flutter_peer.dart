@@ -22,8 +22,29 @@
 //       lease back, as a hot restart does, and goes on with a new engine
 //   {"op": "leave"}  hangs up and exits
 //
+// Or as the app does it, through CallMediaController, with the call session
+// that Rust would hand it given in the commands instead:
+//   {"op": "follow", "session", "token", "keys", "microphone", "camera"}
+//       a controller for the call of `session` (CallSessionData), which gets
+//       `token` (CallTokenData) and the media keys `keys` (CallMediaKeyData)
+//       when it asks, and sends what `microphone` and `camera` ask for; with
+//       no `token` it waits for one when it asks
+//   {"op": "join", "intent", "microphone", "camera"}  joins through the
+//       controller, as the app does when someone starts or answers a call
+//   {"op": "token", "token", "keys"}  what the hub answers once joined
+//   {"op": "session", "session"}  the call session changed
+//   {"op": "callMediaKey", "key"}  a new media key, as the hub tells of it
+//   {"op": "microphone" | "camera", "enabled"}  turns it on or off
+//   {"op": "useDevice", "deviceId"}  captures from that device, or plays to it
+//   {"op": "leaveCall"}  leaves through the controller, which asks the hub
+//       to leave (leaveCall on stdout) and waits for leftCall
+//   {"op": "leftCall"}  the hub took the membership back
+//
+
 // Events on stdout: started (with `problem` if WebRTC could not start),
-// connected, e2ee, stats, error, hungUp, restarted, left. Anything else the process prints is
+// connected, e2ee, stats, error, hungUp, restarted, left; for a controller
+// also media (its state, each time it changes), mediaConnected and
+// leaveCall (what it asked of the session), and done (with the op). Anything else the process prints is
 // not JSON and is to be ignored.
 //
 // Where a process has no stdin and stdout to speak of, as on Android, build it
@@ -36,8 +57,12 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:livekit_client/livekit_client.dart';
 import 'package:meteor/models/call_session.dart';
+import 'package:meteor/models/json.dart';
+import 'package:meteor/services/call/call_media_controller.dart';
 import 'package:meteor/services/call/call_media_engine.dart';
 import 'package:meteor/services/call/call_media_key_feed.dart';
+import 'package:meteor/services/call/call_session_link.dart';
+import 'package:meteor/services/call/livekit_call_media_room.dart';
 import 'package:meteor/services/call/matrix_rtc_key_provider.dart';
 
 const _control = String.fromEnvironment('RTC_PEER_CONTROL');
@@ -64,6 +89,9 @@ class _Peer {
   Room? _room;
   BaseKeyProvider? _keys;
   EventsListener<RoomEvent>? _listener;
+  CallMediaController? _call;
+  _ScriptedLink? _link;
+  String? _lastMedia;
 
   Future<void> run() async {
     final lines = const LineSplitter().bind(utf8.decoder.bind(_commands));
@@ -131,9 +159,127 @@ class _Peer {
         _emit({'event': 'restarted'});
       case 'leave':
         await _leave();
+      case 'follow':
+        await _follow(command);
+      case 'session':
+        _link!.tell(CallSession.fromJson(command['session']! as JsonMap));
+        _emit({'event': 'done', 'op': 'session'});
+      case 'callMediaKey':
+        _link!.keyEvents.add(CallMediaKey.fromJson(command['key']! as JsonMap));
+        _emit({'event': 'done', 'op': 'callMediaKey'});
+      case 'microphone':
+        await _call!.setMicrophoneEnabled(command['enabled']! as bool);
+        _emit({'event': 'done', 'op': 'microphone'});
+      case 'camera':
+        await _call!.setCameraEnabled(command['enabled']! as bool);
+        _emit({'event': 'done', 'op': 'camera'});
+      case 'useDevice':
+        final devices = _call!.state.value.devices;
+        final device = [
+          ...devices.audioInputs,
+          ...devices.videoInputs,
+          ...devices.audioOutputs,
+        ].firstWhere((device) => device.deviceId == command['deviceId']);
+        await _call!.useDevice(device);
+        _emit({'event': 'done', 'op': 'useDevice'});
+      case 'join':
+        await _call!.join(
+          CallIntent.values.byName(command['intent']! as String),
+          microphone: command['microphone'] as bool? ?? true,
+          camera: command['camera'] as bool? ?? false,
+        );
+        _emit({'event': 'done', 'op': 'join'});
+      case 'token':
+        _link!.give(
+          CallToken.fromJson(command['token']! as JsonMap),
+          _keysOf(command),
+        );
+        _emit({'event': 'done', 'op': 'token'});
+      case 'leaveCall':
+        // Not awaited: the leave waits for leftCall, a later command.
+        unawaited(
+          _call!.leave().then(
+            (_) => _emit({'event': 'done', 'op': 'leaveCall'}),
+            onError: (Object error) =>
+                _emit({'event': 'error', 'op': 'leaveCall', 'error': '$error'}),
+          ),
+        );
+      case 'leftCall':
+        _link!.left.complete();
+        _emit({'event': 'done', 'op': 'leftCall'});
       default:
         throw ArgumentError.value(command['op'], 'op');
     }
+  }
+
+  Future<void> _follow(Map<String, Object?> command) async {
+    final session = CallSession.fromJson(command['session']! as JsonMap);
+    final link = _ScriptedLink(session, _emit);
+    final token = command['token'] as JsonMap?;
+    if (token != null) link.give(CallToken.fromJson(token), _keysOf(command));
+    _link = link;
+    final call = CallMediaController(
+      roomId: session.roomId,
+      link: link,
+      engine: _engine,
+      rooms: ({required encrypted, required devices}) async {
+        final made = await createLiveKitCallMediaRoom(
+          encrypted: encrypted,
+          devices: devices,
+        ) as LiveKitCallMediaRoom;
+        _room = made.room;
+        return made;
+      },
+    );
+    _call = call;
+    call.state.addListener(() => _emitMedia(call.state.value));
+    await call.setMicrophoneEnabled(command['microphone'] as bool? ?? true);
+    await call.setCameraEnabled(command['camera'] as bool? ?? false);
+    await call.start();
+    _emit({'event': 'done', 'op': 'follow'});
+  }
+
+  void _emitMedia(CallMediaState state) {
+    final media = jsonEncode({
+      'event': 'media',
+      'phase': state.phase.name,
+      'failure': state.failure?.name,
+      'encrypted': state.encrypted,
+      'microphoneOn': state.local.microphoneOn,
+      'cameraOn': state.local.cameraOn,
+      'participants': [
+        for (final participant in state.participants)
+          {
+            'userId': participant.member?.userId,
+            'deviceId': participant.member?.deviceId,
+            'identity': participant.identity,
+            'unverifiedDevice': participant.unverifiedDevice,
+            'audioPublished': participant.audioPublished,
+            'audioMuted': participant.audioMuted,
+            'videoPublished': participant.videoPublished,
+            'videoMuted': participant.videoMuted,
+            'hasVideoTrack': participant.video != null,
+            'undecryptable': participant.undecryptable,
+          },
+      ],
+      'videoInputs': [
+        for (final device in state.devices.videoInputs) device.deviceId,
+      ],
+      'audioInputs': [
+        for (final device in state.devices.audioInputs) device.deviceId,
+      ],
+      'audioOutputs': [
+        for (final device in state.devices.audioOutputs) device.deviceId,
+      ],
+      'chosen': {
+        for (final MapEntry(:key, :value) in state.devices.chosen.entries)
+          key.name: value.deviceId,
+      },
+    });
+    // Speaking and the like change often and say nothing the tests want.
+    if (media == _lastMedia) return;
+    _lastMedia = media;
+    _events.writeln(media);
   }
 
   Future<void> _connect(Map<String, Object?> command) async {
@@ -205,6 +351,13 @@ class _Peer {
   }
 
   Future<void> _hangUp() async {
+    final call = _call;
+    _call = null;
+    _link = null;
+    if (call != null) {
+      await call.dispose();
+      _room = null;
+    }
     await _listener?.dispose();
     await _room?.disconnect();
     await _room?.dispose();
@@ -224,4 +377,59 @@ class _Peer {
   }
 
   void _emit(Map<String, Object?> event) => _events.writeln(jsonEncode(event));
+
+  List<CallMediaKey> _keysOf(Map<String, Object?> command) => [
+    for (final key in command['keys'] as List<Object?>? ?? const [])
+      CallMediaKey.fromJson(key! as JsonMap),
+  ];
+}
+
+/// The call session as the commands tell of it.
+class _ScriptedLink implements CallSessionLink {
+  _ScriptedLink(this._session, this._emit);
+
+  CallSession _session;
+  final _joined = Completer<(CallToken, List<CallMediaKey>)>();
+  final left = Completer<void>();
+  final void Function(Map<String, Object?>) _emit;
+  final _sessions = StreamController<CallSession>.broadcast();
+  final keyEvents = StreamController<CallMediaKey>.broadcast();
+
+  void give(CallToken token, List<CallMediaKey> keys) =>
+      _joined.complete((token, keys));
+
+  void tell(CallSession session) {
+    _session = session;
+    _sessions.add(session);
+  }
+
+  @override
+  Future<CallSession> session(String roomId) async => _session;
+
+  @override
+  Stream<CallSession> get sessions => _sessions.stream;
+
+  @override
+  Future<void> join(String roomId, CallIntent intent) async =>
+      _emit({'event': 'joinCall', 'intent': intent.name});
+
+  @override
+  Future<void> leave(String roomId) async {
+    _emit({'event': 'leaveCall'});
+    await left.future;
+  }
+
+  @override
+  Future<CallToken> token(String roomId) async => (await _joined.future).$1;
+
+  @override
+  Future<List<CallMediaKey>> keys(String roomId) async =>
+      (await _joined.future).$2;
+
+  @override
+  Stream<CallMediaKey> get keyUpdates => keyEvents.stream;
+
+  @override
+  Future<void> mediaConnected(String roomId) async =>
+      _emit({'event': 'mediaConnected'});
 }

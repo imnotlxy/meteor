@@ -1,0 +1,723 @@
+// The media of one room's call: follows the call session in Rust, joins the
+// SFU with the token it yields once this device is in the call, puts in the
+// media keys, captures the microphone and camera, and tells who is there
+// with what media as Matrix members see it.
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:livekit_client/livekit_client.dart'
+    show MediaDevice, VideoTrack;
+import 'package:meteor/models/call_session.dart';
+import 'package:meteor/services/native/hub.dart';
+
+import 'call_media_devices.dart';
+import 'call_media_engine.dart';
+import 'call_media_key_feed.dart';
+import 'call_media_room.dart';
+import 'call_session_link.dart';
+import 'livekit_call_media_room.dart';
+
+enum CallMediaPhase {
+  /// This device is not in the call, or not yet.
+  idle,
+  connecting,
+  connected,
+
+  /// LiveKit lost the connection and is getting it back.
+  reconnecting,
+
+  /// See [CallMediaState.failure]; [CallMediaController.retry] tries again.
+  failed,
+}
+
+enum CallMediaFailure {
+  /// Linux without a sound server WebRTC can use.
+  noAudioService,
+
+  /// The call session gave no token for the SFU, or no media keys.
+  session,
+
+  /// The SFU could not be reached, or the connection to it was lost for
+  /// good.
+  sfuUnreachable,
+
+  /// Something took this device's place on the SFU, or removed it.
+  replaced,
+
+  /// WebRTC refused something else the media needs.
+  media,
+}
+
+/// One device in the call, as the call's members and the SFU tell of it.
+class CallMediaParticipant {
+  /// Its membership; `null` for media on the SFU that no membership claims,
+  /// which the user should be told of.
+  final CallParticipant? member;
+
+  /// Its identity on the SFU, `null` while it has no media there.
+  final String? identity;
+
+  /// Its media keys come from a device nobody can vouch for.
+  final bool unverifiedDevice;
+  final bool audioPublished;
+  final bool audioMuted;
+  final bool videoPublished;
+  final bool videoMuted;
+
+  /// The camera's track, once there is one to show.
+  final VideoTrack? video;
+  final bool speaking;
+
+  /// Its media does not decrypt, or its key is missing.
+  final bool undecryptable;
+
+  const CallMediaParticipant({
+    required this.member,
+    required this.identity,
+    required this.unverifiedDevice,
+    this.audioPublished = false,
+    this.audioMuted = false,
+    this.videoPublished = false,
+    this.videoMuted = false,
+    this.video,
+    this.speaking = false,
+    this.undecryptable = false,
+  });
+
+  bool get hasAudio => audioPublished && !audioMuted;
+  bool get hasVideo => videoPublished && !videoMuted;
+}
+
+/// What this device sends.
+class CallMediaLocal {
+  /// What the user asked for, kept across connections.
+  final bool microphoneWanted;
+  final bool cameraWanted;
+
+  /// What the SFU gets.
+  final bool microphoneOn;
+  final bool cameraOn;
+  final VideoTrack? video;
+
+  /// The last attempt to capture failed, such as for a device in use or
+  /// access the user did not allow.
+  final bool microphoneFailed;
+  final bool cameraFailed;
+
+  const CallMediaLocal({
+    this.microphoneWanted = false,
+    this.cameraWanted = false,
+    this.microphoneOn = false,
+    this.cameraOn = false,
+    this.video,
+    this.microphoneFailed = false,
+    this.cameraFailed = false,
+  });
+}
+
+class CallMediaDevices {
+  final List<MediaDevice> audioInputs;
+  final List<MediaDevice> videoInputs;
+  final List<MediaDevice> audioOutputs;
+
+  /// The devices the call uses where it chose them, by kind: the one the
+  /// user chose, or while that one is gone, the one that stands in for it.
+  /// The other kinds are the system's.
+  final Map<CallDeviceKind, MediaDevice> chosen;
+  final CallDeviceChoice choice;
+
+  const CallMediaDevices({
+    this.audioInputs = const [],
+    this.videoInputs = const [],
+    this.audioOutputs = const [],
+    this.chosen = const {},
+    required this.choice,
+  });
+}
+
+class CallMediaState {
+  final CallMediaPhase phase;
+  final CallMediaFailure? failure;
+
+  /// The room's call as Rust last told of it, `null` until it did.
+  final CallSession? session;
+
+  /// `false` while media goes to the SFU unencrypted, as in a call of an
+  /// unencrypted room, which the user should be warned of: whether the
+  /// connection made or being made encrypts, or without one, whether one
+  /// would. `null` until the session told.
+  final bool? encrypted;
+
+  /// The SFU media goes through, which learns the user's address.
+  final Uri? sfu;
+  final CallMediaLocal local;
+
+  /// The other devices in the call: members in the order they joined, then
+  /// media no member claims.
+  final List<CallMediaParticipant> participants;
+  final CallMediaDevices devices;
+
+  const CallMediaState({
+    required this.phase,
+    this.failure,
+    this.session,
+    this.encrypted,
+    this.sfu,
+    this.local = const CallMediaLocal(),
+    this.participants = const [],
+    required this.devices,
+  });
+}
+
+/// The media of the call of [roomId]. [start] it to follow the call; it
+/// connects whenever this device is in the call, also when it was before,
+/// as after a hot restart, and disconnects when it is no longer.
+class CallMediaController {
+  CallMediaController({
+    required this.roomId,
+    required this._link,
+    CallMediaEngine? engine,
+    CallMediaRoomFactory? rooms,
+    CallDeviceCatalog? devices,
+    CallDeviceChoice? choice,
+  }) : _engine = engine ?? CallMediaEngine.instance,
+       _rooms = rooms ?? createLiveKitCallMediaRoom,
+       _catalog = devices ?? const WebRtcDeviceCatalog(),
+       _state = ValueNotifier(
+         CallMediaState(
+           phase: CallMediaPhase.idle,
+           devices: CallMediaDevices(
+             choice: choice ?? CallDeviceChoice.platform,
+           ),
+         ),
+       );
+
+  final String roomId;
+  final CallSessionLink _link;
+  final CallMediaEngine _engine;
+  final CallMediaRoomFactory _rooms;
+  final CallDeviceCatalog _catalog;
+  final ValueNotifier<CallMediaState> _state;
+
+  ValueListenable<CallMediaState> get state => _state;
+
+  StreamSubscription<CallSession>? _sessions;
+  CallSession? _session;
+  var _phase = CallMediaPhase.idle;
+  CallMediaFailure? _failure;
+
+  var _microphoneWanted = true;
+  var _cameraWanted = false;
+  var _microphoneFailed = false;
+  var _cameraFailed = false;
+
+  CallMediaLease? _lease;
+  StreamSubscription<void>? _deviceChanges;
+  var _devices = const <MediaDevice>[];
+
+  /// What the user chose, by kind.
+  final _preferred = <CallDeviceKind, MediaDevice>{};
+
+  /// What the call uses for each kind in [_preferred].
+  final _inUse = <CallDeviceKind, MediaDevice>{};
+
+  CallMediaRoom? _room;
+
+  /// Whether the room made or being made encrypts, `null` without one.
+  bool? _roomEncrypted;
+  CallToken? _token;
+  StreamSubscription<CallMediaRoomEvent>? _roomEvents;
+  CallMediaKeyFeed? _keyFeed;
+  final _unverified = <String, bool>{};
+
+  /// A connection that got through may be made again once when lost; one
+  /// that did not is not tried again by itself.
+  var _mayReconnect = false;
+
+  /// Changes each time the connection being made or held is given up, so
+  /// that the steps of one still under way stop at their next await.
+  var _connection = 0;
+
+  /// [leave] was called, so that a session saying this device is still in
+  /// the call does not connect it again meanwhile.
+  var _leaving = false;
+  var _disposed = false;
+  Future<void> _queue = Future.value();
+
+  Future<void> start() async {
+    final sessions = _link.sessions
+        .where((session) => session.roomId == roomId)
+        .listen(_onSession);
+    _sessions = sessions;
+    // Changes told of while the session loads are newer than it.
+    sessions.pause();
+    try {
+      _onSession(await _link.session(roomId));
+    } finally {
+      sessions.resume();
+    }
+  }
+
+  /// Joins the call, sending what is asked for once connected. Answering a
+  /// call never turns the camera on by itself (MSC4196), so [camera] is the
+  /// caller's to decide.
+  Future<void> join(
+    CallIntent intent, {
+    bool microphone = true,
+    bool camera = false,
+  }) async {
+    _microphoneWanted = microphone;
+    _cameraWanted = camera;
+    _leaving = false;
+    _publish();
+    await _link.join(roomId, intent);
+  }
+
+  /// Leaves the call, then the SFU. Nothing more is captured or connected
+  /// from the moment this is called, but the room stays until the membership
+  /// is gone: leaving the SFU first sends the delayed leave the JWT service
+  /// holds, and Rust would publish the membership again before its own leave.
+  Future<void> leave() async {
+    _leaving = true;
+    _connection++;
+    try {
+      await _link.leave(roomId);
+    } finally {
+      await _abandon();
+      await _serialized(() async {
+        await _closeMedia();
+        _setPhase(CallMediaPhase.idle);
+      });
+    }
+  }
+
+  /// Tries again after [CallMediaPhase.failed].
+  Future<void> retry() => _serialized(() async {
+    if (_phase != CallMediaPhase.failed) return;
+    _setPhase(CallMediaPhase.idle);
+    await _follow();
+  });
+
+  Future<void> setMicrophoneEnabled(bool enabled) => _serialized(() async {
+    _microphoneWanted = enabled;
+    _microphoneFailed = false;
+    _publish();
+    final room = _connectedRoom;
+    if (room != null) await _captureMicrophone(room, _connection);
+  });
+
+  Future<void> setCameraEnabled(bool enabled) => _serialized(() async {
+    _cameraWanted = enabled;
+    _cameraFailed = false;
+    _publish();
+    final room = _connectedRoom;
+    if (room != null) await _captureCamera(room, _connection);
+  });
+
+  /// Captures from, or plays to, [device] from now on, where
+  /// [CallMediaDevices.choice] lets the call choose its kind.
+  Future<void> useDevice(MediaDevice device) => _serialized(() async {
+    final kind = CallDeviceKind.of(device);
+    if (kind == null || !_mayChoose(kind)) return;
+    _preferred[kind] = device;
+    _inUse[kind] = device;
+    _publish();
+    await _room?.useDevice(device);
+  });
+
+  bool _mayChoose(CallDeviceKind kind) {
+    final choice = _state.value.devices.choice;
+    return switch (kind) {
+      CallDeviceKind.audioInput => choice.audioInput,
+      CallDeviceKind.audioOutput => choice.audioOutput,
+      CallDeviceKind.videoInput => true,
+    };
+  }
+
+  /// Ends the media, not the membership: [leave] for that.
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    await _sessions?.cancel();
+    await _abandon();
+    await _serialized(_closeMedia);
+    _state.dispose();
+  }
+
+  CallMediaRoom? get _connectedRoom => switch (_phase) {
+    CallMediaPhase.connected || CallMediaPhase.reconnecting => _room,
+    _ => null,
+  };
+
+  bool get _inCall => !_leaving && _session?.own.state == OwnCallState.joined;
+
+  bool _current(int connection) => connection == _connection && !_disposed;
+
+  void _onSession(CallSession session) {
+    _session = session;
+    final made = _roomEncrypted;
+    // Media of a call this device left, or unencrypted media of a call that
+    // now encrypts, must not wait for the queue to stop. Leaving gives the
+    // media up itself once the membership is gone.
+    if (!_leaving &&
+        made != null &&
+        (!_inCall || made != session.mediaEncrypted)) {
+      unawaited(_abandon());
+    }
+    _publish();
+    unawaited(_serialized(_follow));
+  }
+
+  /// Gives up the connection being made or held at once: the room is
+  /// disconnected now, and the steps of a connection under way stop at their
+  /// next await. What is left to clean up is the queue's.
+  Future<void> _abandon() async {
+    _connection++;
+    await _room?.dispose();
+  }
+
+  Future<void> _follow() async {
+    if (_disposed || _leaving) return;
+    if (!_inCall) {
+      if (_lease != null || _room != null) await _closeMedia();
+      if (_phase != CallMediaPhase.idle) _setPhase(CallMediaPhase.idle);
+      return;
+    }
+    final made = _roomEncrypted;
+    if (made != null && made != _session!.mediaEncrypted) {
+      await _closeRoom();
+      _setPhase(CallMediaPhase.idle);
+    }
+    if (_phase == CallMediaPhase.idle) await _connect();
+  }
+
+  Future<void> _connect() async {
+    final connection = _connection;
+    _setPhase(CallMediaPhase.connecting);
+    _mayReconnect = false;
+    try {
+      await _connectSteps(connection);
+    } on Exception catch (error) {
+      if (!_current(connection)) {
+        if (_leaving) return;
+        await _closeRoom();
+        return _setPhase(CallMediaPhase.idle);
+      }
+      await _fail(switch (error) {
+        CallMediaUnavailable() => CallMediaFailure.noAudioService,
+        HubException() => CallMediaFailure.session,
+        CallSfuException() => CallMediaFailure.sfuUnreachable,
+        _ => CallMediaFailure.media,
+      });
+    }
+  }
+
+  /// Each step's result is kept where cleaning up finds it before checking
+  /// that the connection is still wanted.
+  Future<void> _connectSteps(int connection) async {
+    void check() {
+      if (!_current(connection)) throw const _Abandoned();
+    }
+
+    final encrypted = _session!.mediaEncrypted;
+    _roomEncrypted = encrypted;
+    if (_lease == null) {
+      _lease = await _engine.acquire();
+      check();
+      await _watchDevices();
+      check();
+    }
+    final token = await _link.token(roomId);
+    check();
+    final room = await _rooms(
+      encrypted: encrypted,
+      devices: _inUse.values.toList(),
+    );
+    _room = room;
+    check();
+    _token = token;
+    _roomEvents = room.events.listen((event) => _onRoomEvent(room, event));
+    await room.connect(token.url, token.jwt);
+    check();
+    if (encrypted) {
+      final feed = _keyFeed = await CallMediaKeyFeed.start(
+        roomId: roomId,
+        updates: _link.keyUpdates,
+        known: () => _link.keys(roomId),
+        sink: (key) {
+          final identity = key.participantIdentity;
+          if (identity != null) {
+            _unverified[identity] = key.unverifiedDevice;
+            _publish();
+          }
+          return room.putKey(key, localIdentity: token.identity);
+        },
+      );
+      check();
+      unawaited(_watchKeyFeed(feed));
+    }
+    // An encrypted room sends a track only once the own key is in.
+    await _captureMicrophone(room, connection);
+    check();
+    await _captureCamera(room, connection);
+    check();
+    _mayReconnect = true;
+    _setPhase(CallMediaPhase.connected);
+    unawaited(_tellMediaConnected());
+  }
+
+  /// A failure here leaves Rust's own delayed leave in charge, which needs
+  /// nothing from Dart.
+  Future<void> _tellMediaConnected() async {
+    try {
+      await _link.mediaConnected(roomId);
+    } on HubException {
+      return;
+    }
+  }
+
+  /// Media keys that cannot be put in leave media that cannot be encrypted
+  /// or decrypted.
+  Future<void> _watchKeyFeed(CallMediaKeyFeed feed) async {
+    try {
+      await feed.failure;
+    } on Object {
+      await _serialized(() async {
+        if (identical(feed, _keyFeed)) await _fail(CallMediaFailure.media);
+      });
+    }
+  }
+
+  /// A capture that fails for a connection given up meanwhile tells nothing
+  /// about the device.
+  Future<void> _captureMicrophone(CallMediaRoom room, int connection) async {
+    try {
+      await room.setMicrophoneEnabled(_microphoneWanted);
+    } on CallCaptureException {
+      if (_current(connection)) _microphoneFailed = true;
+    }
+    _publish();
+  }
+
+  Future<void> _captureCamera(CallMediaRoom room, int connection) async {
+    try {
+      await room.setCameraEnabled(_cameraWanted);
+    } on CallCaptureException {
+      if (_current(connection)) _cameraFailed = true;
+    }
+    _publish();
+  }
+
+  void _onRoomEvent(CallMediaRoom room, CallMediaRoomEvent event) {
+    if (!identical(room, _room)) return;
+    switch (event) {
+      case CallMediaRoomChanged():
+        _publish();
+      case CallMediaRoomReconnecting():
+        if (_phase == CallMediaPhase.connected) {
+          _setPhase(CallMediaPhase.reconnecting);
+        }
+      case CallMediaRoomReconnected():
+        if (_phase == CallMediaPhase.reconnecting) {
+          _setPhase(CallMediaPhase.connected);
+        }
+      case CallMediaRoomEnded(:final end):
+        unawaited(_serialized(() => _onRoomEnded(room, end)));
+    }
+  }
+
+  Future<void> _onRoomEnded(CallMediaRoom room, CallMediaRoomEnd end) async {
+    if (!identical(room, _room)) return;
+    if (!_inCall) {
+      await _closeMedia();
+      return _setPhase(CallMediaPhase.idle);
+    }
+    switch (end) {
+      case CallMediaRoomEnd.replaced:
+        await _fail(CallMediaFailure.replaced);
+      case CallMediaRoomEnd.lost when _mayReconnect:
+        await _closeRoom();
+        await _connect();
+      case CallMediaRoomEnd.lost:
+        await _fail(CallMediaFailure.sfuUnreachable);
+    }
+  }
+
+  Future<void> _fail(CallMediaFailure failure) async {
+    await _closeMedia();
+    _failure = failure;
+    _phase = CallMediaPhase.failed;
+    _publish();
+  }
+
+  Future<void> _closeRoom() async {
+    final room = _room;
+    _room = null;
+    _roomEncrypted = null;
+    _token = null;
+    _mayReconnect = false;
+    await _keyFeed?.stop();
+    _keyFeed = null;
+    await _roomEvents?.cancel();
+    _roomEvents = null;
+    _unverified.clear();
+    await room?.dispose();
+  }
+
+  /// The lease goes last, once the room's peer connections are closed.
+  Future<void> _closeMedia() async {
+    await _closeRoom();
+    await _deviceChanges?.cancel();
+    _deviceChanges = null;
+    final lease = _lease;
+    _lease = null;
+    await lease?.release();
+    _publish();
+  }
+
+  Future<void> _watchDevices() async {
+    _deviceChanges = _catalog.changes.listen(
+      (_) => unawaited(_serialized(_devicesChanged)),
+    );
+    _devices = await _catalog.list();
+    _publish();
+  }
+
+  /// A chosen device that went away gives way to the first one left of its
+  /// kind, which is what the system would pick, until it comes back. One
+  /// standing in that goes away too gives way the same.
+  Future<void> _devicesChanged() async {
+    if (_lease == null) return;
+    _devices = await _catalog.list();
+    for (final MapEntry(key: kind, value: preferred)
+        in _preferred.entries.toList()) {
+      final left = _ofKind(kind);
+      MediaDevice? present(MediaDevice? device) =>
+          left.where((each) => each.deviceId == device?.deviceId).firstOrNull;
+      final target =
+          present(preferred) ?? present(_inUse[kind]) ?? left.firstOrNull;
+      if (target == null) {
+        _inUse.remove(kind);
+        continue;
+      }
+      if (target.deviceId == _inUse[kind]?.deviceId) continue;
+      _inUse[kind] = target;
+      await _room?.useDevice(target);
+    }
+    _publish();
+  }
+
+  void _setPhase(CallMediaPhase phase) {
+    _phase = phase;
+    if (phase != CallMediaPhase.failed) _failure = null;
+    _publish();
+  }
+
+  void _publish() {
+    if (_disposed) return;
+    final session = _session;
+    final room = _room;
+    final local = room?.local;
+    final token = _token;
+    _state.value = CallMediaState(
+      phase: _phase,
+      failure: _failure,
+      session: session,
+      encrypted: _roomEncrypted ?? session?.mediaEncrypted,
+      sfu: token == null ? null : Uri.tryParse(token.url),
+      local: CallMediaLocal(
+        microphoneWanted: _microphoneWanted,
+        cameraWanted: _cameraWanted,
+        microphoneOn:
+            local != null && local.audioPublished && !local.audioMuted,
+        cameraOn: local != null && local.videoPublished && !local.videoMuted,
+        video: local?.video,
+        microphoneFailed: _microphoneFailed,
+        cameraFailed: _cameraFailed,
+      ),
+      participants: participantsOf(
+        session?.participants ?? const [],
+        room?.remoteParticipants ?? const [],
+        _unverified,
+      ),
+      devices: CallMediaDevices(
+        audioInputs: _ofKind(CallDeviceKind.audioInput),
+        videoInputs: _ofKind(CallDeviceKind.videoInput),
+        audioOutputs: _ofKind(CallDeviceKind.audioOutput),
+        chosen: Map.unmodifiable(_inUse),
+        choice: _state.value.devices.choice,
+      ),
+    );
+  }
+
+  List<MediaDevice> _ofKind(CallDeviceKind kind) =>
+      List.unmodifiable(_devices.where((device) => device.kind == kind.wire));
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final result = _queue.then((_) => action());
+    _queue = result.then<void>((_) {}, onError: (_) {});
+    return result;
+  }
+}
+
+class _Abandoned implements Exception {
+  const _Abandoned();
+}
+
+/// The other devices of a call: each member but this device, with the
+/// media on the SFU under one of the identities it may use, then media no
+/// member claims. [unverified] tells, by identity, whose last key came from
+/// a device nobody vouches for.
+@visibleForTesting
+List<CallMediaParticipant> participantsOf(
+  List<CallParticipant> members,
+  List<CallMediaRoomParticipant> media,
+  Map<String, bool> unverified,
+) {
+  final byIdentity = {for (final item in media) item.identity: item};
+  final claimed = <String>{};
+  CallMediaParticipant of(
+    CallParticipant? member,
+    String? identity,
+    bool unverifiedDevice,
+  ) {
+    final found = identity == null ? null : byIdentity[identity];
+    return CallMediaParticipant(
+      member: member,
+      identity: found?.identity,
+      unverifiedDevice: unverifiedDevice,
+      audioPublished: found?.audioPublished ?? false,
+      audioMuted: found?.audioMuted ?? false,
+      videoPublished: found?.videoPublished ?? false,
+      videoMuted: found?.videoMuted ?? false,
+      video: found?.video,
+      speaking: found?.speaking ?? false,
+      undecryptable: found?.undecryptable ?? false,
+    );
+  }
+
+  final participants = <CallMediaParticipant>[];
+  for (final member in members) {
+    if (member.isOwnDevice) continue;
+    final identity = member.livekitIdentities
+        .where(byIdentity.containsKey)
+        .firstOrNull;
+    if (identity != null) claimed.add(identity);
+    participants.add(
+      of(
+        member,
+        identity,
+        member.livekitIdentities.any(
+          (identity) => unverified[identity] ?? false,
+        ),
+      ),
+    );
+  }
+  for (final item in media) {
+    if (claimed.contains(item.identity)) continue;
+    participants.add(
+      of(null, item.identity, unverified[item.identity] ?? false),
+    );
+  }
+  return participants;
+}

@@ -14,34 +14,65 @@ typedef CallMediaKeySink = Future<void> Function(CallMediaKey key);
 /// [updates]. Keys told of while the known ones load are held back until
 /// those are in, so that an older key never lands after a newer one.
 class CallMediaKeyFeed {
-  CallMediaKeyFeed._(this._subscription);
+  CallMediaKeyFeed._(this._sink) {
+    // Only a feed that runs has someone to tell of a failure.
+    _failure.future.ignore();
+  }
 
-  final StreamSubscription<CallMediaKey> _subscription;
+  final CallMediaKeySink _sink;
+  late final StreamSubscription<CallMediaKey> _subscription;
+  Future<void> _queue = Future.value();
+  final _failure = Completer<void>();
+  var _stopped = false;
 
+  /// Fails with the error of the first key that could not be put in, after
+  /// which no key is. Never completes otherwise.
+  Future<void> get failure => _failure.future;
+
+  /// Throws what [known] or putting in the known keys threw, leaving no
+  /// feed behind.
   static Future<CallMediaKeyFeed> start({
     required String roomId,
     required Stream<CallMediaKey> updates,
     required Future<List<CallMediaKey>> Function() known,
     required CallMediaKeySink sink,
   }) async {
-    var queue = Future<void>.value();
-    void put(CallMediaKey key) => queue = queue.then((_) => sink(key));
-    final subscription = updates
+    final feed = CallMediaKeyFeed._(sink);
+    feed._subscription = updates
         .where((key) => key.roomId == roomId)
-        .listen(put);
-    subscription.pause();
+        .listen(feed._put);
+    feed._subscription.pause();
     try {
       for (final key in await known()) {
-        put(key);
+        feed._put(key);
       }
-    } finally {
-      subscription.resume();
+      feed._subscription.resume();
+      await feed._queue;
+      if (feed._failure.isCompleted) await feed._failure.future;
+    } on Object {
+      await feed.stop();
+      rethrow;
     }
-    await queue;
-    return CallMediaKeyFeed._(subscription);
+    return feed;
   }
 
-  Future<void> stop() => _subscription.cancel();
+  void _put(CallMediaKey key) {
+    _queue = _queue.then((_) async {
+      if (_stopped || _failure.isCompleted) return;
+      try {
+        await _sink(key);
+      } on Object catch (error, stackTrace) {
+        _failure.completeError(error, stackTrace);
+      }
+    });
+  }
+
+  /// Takes no more keys, and returns once those taken are in.
+  Future<void> stop() async {
+    _stopped = true;
+    await _subscription.cancel();
+    await _queue;
+  }
 }
 
 /// A [CallMediaKeySink] for the key provider of a LiveKit room made with
