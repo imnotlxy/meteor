@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# rtc.sh up|down|status|env|check|flutter-check: a throwaway MatrixRTC
+# rtc.sh up|down|status|env|check|flutter-check|live-tests: a throwaway MatrixRTC
 # environment on 127.0.0.1, see README.md.
 set -euo pipefail
 
@@ -419,11 +419,22 @@ case "${1:-}" in
         trap 'kill "$DISPLAY_PID" 2>/dev/null || true' EXIT
         node "$here/flutter-check.mjs" "$@"
         ;;
+    live-tests)
+        shift
+        need_up
+        build_flutter_peer
+        [ -d "$here/node_modules" ] || (cd "$here" && npm ci --silent --no-audit --no-fund)
+        start_display
+        trap 'kill "$DISPLAY_PID" 2>/dev/null || true' EXIT
+        eval "$(print_env)"
+        (cd "$here/../.." && cargo nextest run -p meteor-matrix --run-ignored only \
+            -E "test(/ops::calls_(media_)?live_tests::.*${1:-}/)")
+        ;;
     "" | -h | --help | help)
         sed -n '2,3p' "$0" | sed 's/^# \{0,1\}//'
         ;;
     *)
-        echo "usage: $0 up|down|status|env|probe <args>|check|flutter-check [matrix_2_0|compatibility|legacy...]" >&2
+        echo "usage: $0 up|down|status|env|probe <args>|check|flutter-check [matrix_2_0|compatibility|legacy...]|live-tests [filter]" >&2
         exit 64
         ;;
 esac

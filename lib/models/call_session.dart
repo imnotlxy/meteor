@@ -294,3 +294,42 @@ class IncomingCall {
     );
   }
 }
+
+/// A key to decrypt a call participant's media with, or this device's own key
+/// to encrypt with from now on. Mirrors `CallMediaKeyData`.
+class CallMediaKey {
+  final String roomId;
+
+  /// The LiveKit identity of the participant, `null` for this device's own.
+  final String? participantIdentity;
+
+  /// Where the key goes in the participant's key ring, from 0 to 255.
+  final int index;
+
+  /// Base64 of the raw key.
+  final String key;
+
+  /// The key came from a device of a user without cross-signing, which
+  /// nobody can vouch for. Never so for this device's own key.
+  final bool unverifiedDevice;
+
+  const CallMediaKey({
+    required this.roomId,
+    required this.participantIdentity,
+    required this.index,
+    required this.key,
+    this.unverifiedDevice = false,
+  });
+
+  factory CallMediaKey.fromJson(JsonMap json) => CallMediaKey(
+    roomId: json.string('roomId'),
+    participantIdentity: json.stringOrNull('participantIdentity'),
+    index: json.integer('index'),
+    key: json.string('key'),
+    unverifiedDevice: json.boolean('unverifiedDevice'),
+  );
+
+  @override
+  String toString() =>
+      'CallMediaKey($roomId, ${participantIdentity ?? 'own'}, $index)';
+}

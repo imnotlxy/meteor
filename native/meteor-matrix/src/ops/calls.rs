@@ -7,6 +7,7 @@
 //! leaves no time to.
 
 use super::calls_keeper::{Control, Keeper, Lease, left_before_joining};
+use super::calls_media::{MediaInput, MediaKeys};
 use super::calls_ringing::{RingingCalls, publish_incoming_calls, ring_others};
 use super::calls_view::{
     Capabilities, OwnStatus, RoomCall, intent_of, next_change, read_stored_call, session_data,
@@ -20,8 +21,8 @@ use crate::rtc::{
 };
 use crate::runtime::Session;
 use meteor_dto::{
-    CallIntentData, CallSessionData, CallSlotOpenedData, CallTokenData, ErrorCode, HubError,
-    OwnCallStateData,
+    CallIntentData, CallMediaKeyData, CallSessionData, CallSlotOpenedData, CallTokenData,
+    ErrorCode, HubError, OwnCallStateData,
 };
 use meteor_net::NetError;
 use ruma::{
@@ -34,7 +35,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -66,6 +67,8 @@ struct OwnCall {
     status: OwnStatus,
     /// `None` once the call's keeper is done, as after a failed join.
     control: Option<mpsc::UnboundedSender<Control>>,
+    /// The call's media keys, for as long as the keeper runs.
+    media: Option<mpsc::UnboundedSender<MediaInput>>,
 }
 
 /// What was last said of a room someone asked about, and when it reads
@@ -90,6 +93,13 @@ pub struct Calls {
     changed: mpsc::UnboundedSender<BTreeSet<OwnedRoomId>>,
     changes: Mutex<Option<mpsc::UnboundedReceiver<BTreeSet<OwnedRoomId>>>>,
     pub(super) ringing: RingingCalls,
+    /// The media keys told of each call this device is in, for whoever
+    /// comes to use them late: the latest of each participant and index,
+    /// and this device's own. They are kept under the generation of the
+    /// call's media keys, so that those of an earlier call in the room can't
+    /// touch them.
+    media_keys: Mutex<BTreeMap<OwnedRoomId, (u64, Vec<CallMediaKeyData>)>>,
+    media_generation: AtomicU64,
 }
 
 impl Default for Calls {
@@ -104,6 +114,8 @@ impl Default for Calls {
             changed,
             changes: Mutex::new(Some(changes)),
             ringing: RingingCalls::default(),
+            media_keys: Mutex::default(),
+            media_generation: AtomicU64::new(0),
         }
     }
 }
@@ -192,6 +204,7 @@ impl Calls {
                 OwnCallStateData::Failed | OwnCallStateData::Ended => {
                     if let Some(call) = own.get_mut(room_id) {
                         call.control = None;
+                        call.media = None;
                     }
                 }
                 _ => {
@@ -252,6 +265,7 @@ impl Calls {
         let Some(OwnCall {
             status,
             control: Some(control),
+            media,
         }) = own_calls.get(room_id)
         else {
             return;
@@ -266,6 +280,99 @@ impl Calls {
             present,
             may_stay: call.slot.holds_members(),
         });
+        if let (Some(media), Some(member_id)) = (media, &status.member_id) {
+            let _ = media.send(MediaInput::Members {
+                member_id: member_id.clone(),
+                members: call.members.members.clone(),
+                encrypted: call.slot.media_encrypted(call.room_encrypted),
+                room_encrypted: call.room_encrypted,
+            });
+        }
+    }
+
+    /// Hands `input` to the media keys of the call of `room_id`, if this
+    /// device is in it.
+    pub(crate) fn to_media_keys(&self, room_id: &RoomId, input: MediaInput) {
+        let own = self.own_calls();
+        if let Some(media) = own.get(room_id).and_then(|call| call.media.as_ref()) {
+            // Media keys gone means the call is ending.
+            let _ = media.send(input);
+        }
+    }
+
+    pub(super) fn media_keys(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<OwnedRoomId, (u64, Vec<CallMediaKeyData>)>> {
+        self.media_keys
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Starts the media keys of a new call in `room_id`, and returns their
+    /// generation.
+    fn begin_media_keys(&self, room_id: &RoomId) -> u64 {
+        let generation = self.media_generation.fetch_add(1, Ordering::Relaxed);
+        self.media_keys()
+            .insert(room_id.to_owned(), (generation, Vec::new()));
+        generation
+    }
+
+    /// Keeps `key` for whoever asks later, unless the call of `generation`
+    /// is over. Returns whether it still is the room's call.
+    pub(crate) fn note_media_key(
+        &self,
+        room_id: &RoomId,
+        generation: u64,
+        key: CallMediaKeyData,
+    ) -> bool {
+        let mut known = self.media_keys();
+        let Some((current, keys)) = known.get_mut(room_id) else {
+            return false;
+        };
+        if *current != generation {
+            return false;
+        }
+        keys.retain(|known| {
+            known.participant_identity != key.participant_identity
+                || (known.participant_identity.is_some() && known.index != key.index)
+        });
+        keys.push(key);
+        true
+    }
+
+    /// Puts this device in the call of `room_id` as far as its media keys go,
+    /// which then reach `media`.
+    #[cfg(test)]
+    pub(crate) fn join_for_media_keys(
+        &self,
+        room_id: &RoomId,
+        media: mpsc::UnboundedSender<MediaInput>,
+    ) -> u64 {
+        self.own_calls().insert(
+            room_id.to_owned(),
+            OwnCall {
+                status: OwnStatus {
+                    state: OwnCallStateData::Joined,
+                    intent: crate::rtc::CallIntent::Video,
+                    member_id: None,
+                    error: None,
+                    ended: None,
+                },
+                control: None,
+                media: Some(media),
+            },
+        );
+        self.begin_media_keys(room_id)
+    }
+
+    pub(crate) fn forget_media_keys(&self, room_id: &RoomId, generation: u64) {
+        let mut known = self.media_keys();
+        if known
+            .get(room_id)
+            .is_some_and(|(current, _)| *current == generation)
+        {
+            known.remove(room_id);
+        }
     }
 }
 
@@ -522,7 +629,9 @@ pub async fn join_call(
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     let mut intent = intent_of(intent);
+    let (own_user_id, device_id) = own_device(&session)?;
     let (control, mut controls) = mpsc::unbounded_channel();
+    let (media, media_inputs) = mpsc::unbounded_channel();
     {
         let mut own_calls = session.calls.own_calls();
         if let Some(OwnCall {
@@ -549,9 +658,23 @@ pub async fn join_call(
                     ended: None,
                 },
                 control: Some(control.clone()),
+                media: Some(media),
             },
         );
     }
+    // From here on, so that keys that come while joining wait for it.
+    let generation = session.calls.begin_media_keys(&room);
+    account.tasks().spawn(
+        MediaKeys {
+            account: account.clone(),
+            session: session.clone(),
+            generation,
+            room_id: room.clone(),
+            own_user_id,
+            device_id,
+        }
+        .run(media_inputs),
+    );
     let mut registration = Registration {
         session: &session,
         room_id: &room,
@@ -856,6 +979,23 @@ pub async fn call_livekit_token(
         identity: token.claims.identity,
         livekit_room: token.claims.room,
     })
+}
+
+/// The media keys of the room's call this device knows now; later ones
+/// arrive as `call_media_key` events. Empty unless this device is in the
+/// call, and in calls of unencrypted rooms.
+pub async fn call_media_keys(
+    account: &Arc<Account>,
+    room_id: &str,
+) -> Result<Vec<CallMediaKeyData>, HubError> {
+    let session = session_of(account)?;
+    let room = parse_room(room_id)?;
+    Ok(session
+        .calls
+        .media_keys()
+        .get(&room)
+        .map(|(_, keys)| keys.clone())
+        .unwrap_or_default())
 }
 
 /// The media of the room's call connected to the SFU, which can take over

@@ -9,6 +9,7 @@
 
 use super::{
     driver::{CryptoDriver, CryptoError},
+    parked::{park_call_keys, take_parked_call_keys},
     pause,
 };
 use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
@@ -240,7 +241,7 @@ impl E2eeSync {
         batch: &SyncBatch,
     ) -> Result<E2eeChanges, CryptoError> {
         let encryption = &batch.encryption;
-        let (to_device_events, room_keys) = self
+        let (received, room_keys) = self
             .driver
             .receive_sync(
                 machine,
@@ -253,6 +254,8 @@ impl E2eeSync {
                 },
             )
             .await?;
+        let mut to_device_events = take_parked_call_keys(machine).await?;
+        to_device_events.extend(received);
 
         crash_point!("crypto.sync.pos.before");
         let pos = batch.pos.clone();
@@ -287,7 +290,8 @@ impl Drop for E2eeSync {
 /// one lease: the main app can't get in between and be sent the same ones.
 ///
 /// Leaves device lists and one-time key counts to the main app, which hears
-/// of those on its own connection. A key used up here is replaced then.
+/// of those on its own connection. A key used up here is replaced then. Call
+/// media keys are kept for the app, whose calls they are for.
 pub async fn take_in_waiting_keys(driver: &CryptoDriver, net: &Net) -> Result<(), CryptoError> {
     let mut connection = Connection::push_keys(Generation::default());
     let guard = driver.guard().await?;
@@ -303,7 +307,7 @@ pub async fn take_in_waiting_keys(driver: &CryptoDriver, net: &Net) -> Result<()
             return Err(CryptoError::Outrun);
         }
         let none_left = batch.encryption.to_device_events.is_empty();
-        driver
+        let (received, _) = driver
             .receive_sync(
                 &guard,
                 EncryptionSyncChanges {
@@ -315,6 +319,7 @@ pub async fn take_in_waiting_keys(driver: &CryptoDriver, net: &Net) -> Result<()
                 },
             )
             .await?;
+        park_call_keys(&guard, &received).await?;
         connection.commit(batch.id())?;
         if none_left {
             return Ok(());

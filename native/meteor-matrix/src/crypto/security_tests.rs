@@ -123,7 +123,7 @@ impl Account {
         }
     }
 
-    async fn queried(&self, user: &str) {
+    pub(super) async fn queried(&self, user: &str) {
         let user: OwnedUserId = match user.try_into() {
             Ok(user) => user,
             Err(error) => panic!("{error}"),
@@ -1539,7 +1539,7 @@ async fn a_query_of_own_keys_gets_the_status_looked_at() {
 const ENCRYPTION_STATE: &str = "/state/m.room.encryption";
 const SENT_MESSAGE: &str = "/send/m.room.message";
 
-fn machine_messages_of(device: &TestDevice) -> Arc<dyn RoomEvents> {
+pub(super) fn machine_messages_of(device: &TestDevice) -> Arc<dyn RoomEvents> {
     Arc::new(MachineMessages::new(
         device.net.clone(),
         Arc::new(device.state.clone()),

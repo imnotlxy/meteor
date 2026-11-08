@@ -67,6 +67,7 @@ fn member(user: &str, device: &str) -> CallMember {
         intent: None,
         transports: Vec::new(),
         livekit_identities: Vec::new(),
+        encrypted_event: None,
     }
 }
 

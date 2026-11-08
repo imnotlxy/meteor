@@ -16,6 +16,7 @@ mod identity_reset;
 mod identity_warnings;
 mod key_downloads;
 mod outgoing;
+mod parked;
 pub(crate) mod pause;
 mod recovery;
 mod refresh_lock;
@@ -27,6 +28,7 @@ mod store;
 mod sync;
 #[cfg(test)]
 pub(crate) mod test_server;
+mod to_device;
 mod tracking;
 mod verification;
 mod verification_timeout;
@@ -48,6 +50,7 @@ pub use sync::{
     E2eeChanges, E2eeHost, E2eeSync, Round, SyncEnd, earliest_of, sync_failure,
     take_in_waiting_keys,
 };
+pub use to_device::{DeviceOf, KeyTrust, key_trust};
 pub use tracking::{RoomMembersChange, changes_key_recipients};
 pub use verification::RoomTimeline;
 
@@ -72,6 +75,8 @@ mod processes_tests;
 mod security_tests;
 #[cfg(test)]
 mod sync_tests;
+#[cfg(test)]
+mod to_device_tests;
 #[cfg(test)]
 mod tracking_tests;
 #[cfg(test)]

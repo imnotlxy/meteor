@@ -252,5 +252,14 @@ async fn an_encrypted_sticky_event_joins_the_map_once_its_key_comes() -> TestRes
         entry.raw.get_field::<String>("type")?.as_deref(),
         Some(MEMBER)
     );
+    // As it came, for telling which device sent it.
+    let encrypted = entry
+        .encrypted
+        .as_ref()
+        .ok_or("the encrypted event is gone")?;
+    assert_eq!(
+        encrypted.get_field::<String>("type")?.as_deref(),
+        Some("m.room.encrypted")
+    );
     Ok(())
 }

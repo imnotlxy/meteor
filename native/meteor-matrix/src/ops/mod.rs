@@ -12,6 +12,7 @@ mod account_profile;
 mod account_push;
 mod calls;
 mod calls_keeper;
+pub(crate) mod calls_media;
 mod calls_ringing;
 mod calls_view;
 mod direct;
@@ -50,8 +51,8 @@ pub use account_profile::{
 pub use account_push::{NewPusher, delete_pusher, set_pusher, set_room_notification_mode};
 pub(crate) use calls::follow_calls;
 pub use calls::{
-    Calls, call_livekit_token, call_media_connected, call_session, join_call, leave_all_calls,
-    leave_call, open_call_slot,
+    Calls, call_livekit_token, call_media_connected, call_media_keys, call_session, join_call,
+    leave_all_calls, leave_call, open_call_slot,
 };
 pub(crate) use calls_ringing::notification_rings;
 pub use calls_ringing::{decline_call, incoming_calls};
@@ -107,3 +108,6 @@ mod calls_live_process;
 
 #[cfg(test)]
 mod calls_live_tests;
+
+#[cfg(test)]
+mod calls_media_live_tests;

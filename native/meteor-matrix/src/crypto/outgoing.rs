@@ -273,7 +273,7 @@ impl OutgoingRequests {
     /// nothing certain about, however they came up: a server need not tell of
     /// keys uploaded before it had a room in common with us, and sending has
     /// to know of every device all the same.
-    async fn query_unknown_devices(
+    pub(super) async fn query_unknown_devices(
         &self,
         users: &BTreeSet<OwnedUserId>,
     ) -> Result<(), CryptoError> {

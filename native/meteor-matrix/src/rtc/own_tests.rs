@@ -58,7 +58,14 @@ fn a_sticky_membership_reads_back_as_this_device() {
     let Some(key) = event.key() else {
         panic!("no key");
     };
-    map.entries.insert(key, StickyEntry { event, raw });
+    map.entries.insert(
+        key,
+        StickyEntry {
+            event,
+            raw,
+            encrypted: None,
+        },
+    );
 
     let members = call_members(&map, &[], ts(20), |_| false).members;
 

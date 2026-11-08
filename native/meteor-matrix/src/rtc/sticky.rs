@@ -65,6 +65,9 @@ pub struct StickyEntry {
     pub event: StickyEvent,
     /// Decrypted, for an event that came encrypted.
     pub raw: Raw<AnySyncTimelineEvent>,
+    /// The event as it came, for one that came encrypted: its Megolm session
+    /// tells which device sent it.
+    pub encrypted: Option<Raw<AnySyncTimelineEvent>>,
 }
 
 /// A room's ephemeral map at one moment.
@@ -374,6 +377,10 @@ pub(crate) fn map_of(rows: Vec<StickyEventRow>, now: MilliSecondsSinceUnixEpoch)
 }
 
 fn entry_of(row: StickyEventRow) -> StickyEntry {
+    let (raw, encrypted) = match row.clear {
+        Some(clear) => (clear, Some(row.raw)),
+        None => (row.raw, None),
+    };
     StickyEntry {
         event: StickyEvent {
             event_id: row.event_id,
@@ -384,7 +391,8 @@ fn entry_of(row: StickyEventRow) -> StickyEntry {
             duration_ms: row.duration_ms,
             expires_at: row.expires_at,
         },
-        raw: row.clear.unwrap_or(row.raw),
+        raw,
+        encrypted,
     }
 }
 

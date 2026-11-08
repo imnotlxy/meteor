@@ -37,6 +37,10 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             let args: RoomArgs = parse(call.args)?;
             CommandOutput::json(&ops::call_livekit_token(call.account()?, &args.room_id).await?)
         })),
+        "call_media_keys" => Ok(Box::pin(async move {
+            let args: RoomArgs = parse(call.args)?;
+            CommandOutput::json(&ops::call_media_keys(call.account()?, &args.room_id).await?)
+        })),
         "call_media_connected" => Ok(Box::pin(async move {
             let args: RoomArgs = parse(call.args)?;
             ops::call_media_connected(call.account()?, &args.room_id).await?;

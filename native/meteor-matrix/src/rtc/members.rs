@@ -88,6 +88,10 @@ pub struct CallMember {
     /// The LiveKit identities the member's media may come from, for telling
     /// which LiveKit participant is which member.
     pub livekit_identities: Vec<String>,
+    /// The membership event as it came, Megolm-encrypted, for a sticky one
+    /// that came so: its session tells which device sent it, which is the
+    /// only device the membership can be held to.
+    pub encrypted_event: Option<String>,
 }
 
 /// The members of a room's call at one moment.
@@ -123,7 +127,16 @@ pub fn call_members(
     let mut members: Vec<CallMember> = sticky
         .entries
         .values()
-        .filter_map(|entry| sticky_member(entry.raw.deserialize_as_unchecked().ok()?))
+        .filter_map(|entry| {
+            let member = sticky_member(entry.raw.deserialize_as_unchecked().ok()?)?;
+            Some(CallMember {
+                encrypted_event: entry
+                    .encrypted
+                    .as_ref()
+                    .map(|raw| raw.json().get().to_owned()),
+                ..member
+            })
+        })
         .collect();
     let sticky_devices: BTreeSet<(OwnedUserId, String)> = members
         .iter()
@@ -256,6 +269,7 @@ fn sticky_member(event: Envelope) -> Option<CallMember> {
         intent,
         transports,
         livekit_identities: Vec::new(),
+        encrypted_event: None,
     }))
 }
 
@@ -329,6 +343,7 @@ fn state_member(
         intent,
         transports,
         livekit_identities: Vec::new(),
+        encrypted_event: None,
     });
     Some((member, expires_at))
 }

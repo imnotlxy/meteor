@@ -7,14 +7,19 @@
 //! ```
 //!
 //! Element Call runs in headless Chromium through `tool/rtc/members.mjs`,
-//! which tells what its tiles show whenever that changes. Meteor joins
-//! without media: a member shows as a tile before its media arrives.
+//! which tells what its tiles show whenever that changes, and the media keys
+//! it hands LiveKit. Meteor joins without media: a member shows as a tile
+//! before its media arrives.
 
 use super::calls_live_process::{MeteorInACall, registered_user, sign_in};
 use super::*;
 use crate::accounts::{Account, AccountManager};
+use crate::crypto::{KeyTrust, OwnVerification};
 use crate::runtime::{Session, testing::Heards};
 use crate::testing::ScratchDir;
+use matrix_sdk_common::deserialized_responses::{
+    AlgorithmInfo, EncryptionInfo, VerificationLevel, VerificationState,
+};
 use meteor_dto::{CallIntentData, JoinRuleData, NewRoomAccessData, RoomNotificationModeData};
 use ruma::{
     OwnedRoomId, RoomId,
@@ -22,15 +27,16 @@ use ruma::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     env,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Write},
     path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
     sync::Arc,
 };
 use tokio::sync::mpsc;
 
-fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
+pub(super) fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
     match result {
         Ok(value) => value,
         Err(error) => panic!("{error:?}"),
@@ -45,7 +51,7 @@ fn var(name: &str) -> String {
 }
 
 /// The homeserver of `setup`, as `tool/rtc/matrix.mjs` lists them.
-fn homeserver_of(setup: &str) -> String {
+pub(super) fn homeserver_of(setup: &str) -> String {
     match setup {
         "matrix_2_0" | "compatibility" => var("RTC_HOMESERVER"),
         "legacy" => var("LEGACY_HOMESERVER"),
@@ -54,9 +60,9 @@ fn homeserver_of(setup: &str) -> String {
 }
 
 /// A user signed in as the app signs in, in this process.
-struct Meteor {
+pub(super) struct Meteor {
     heard: Arc<Heards>,
-    account: Arc<Account>,
+    pub(super) account: Arc<Account>,
     session: Arc<Session>,
     name: String,
     password: String,
@@ -64,7 +70,7 @@ struct Meteor {
     _dir: ScratchDir,
 }
 
-async fn meteor(test: &str, homeserver: &str) -> Meteor {
+pub(super) async fn meteor(test: &str, homeserver: &str) -> Meteor {
     let (name, password) = registered_user(homeserver, "meteor").await;
     let dir = crate::testing::scratch_dir(test);
     let (manager, heard, account) = sign_in(&dir, homeserver, &name, &password).await;
@@ -85,7 +91,7 @@ async fn meteor(test: &str, homeserver: &str) -> Meteor {
 impl Meteor {
     /// A new private room with its slot open, as Meteor makes them, that
     /// `invitee` joined.
-    async fn call_room_with(&self, invitee: &ElementCallUser) -> OwnedRoomId {
+    async fn call_room_with(&self, invitee: &ElementCallUser, encrypted: bool) -> OwnedRoomId {
         let new = NewRoom {
             name: "Call".to_owned(),
             topic: None,
@@ -95,7 +101,7 @@ impl Meteor {
                 join_rule: JoinRuleData::Invite,
                 publish_in_directory: false,
             },
-            is_encrypted: false,
+            is_encrypted: encrypted,
             parent_space: None,
         };
         let created = must(create_room(&self.account, new).await);
@@ -155,7 +161,87 @@ impl Meteor {
     }
 }
 
+impl Meteor {
+    /// Waits until this device signed itself with the identity it set up.
+    async fn until_cross_signed(&self) {
+        let mut verification = self.session.crypto.own_verification();
+        must(
+            verification
+                .wait_for(|own| *own == OwnVerification::Verified)
+                .await,
+        );
+    }
+
+    /// How far this device trusts `user`'s device with keys, both ways, as
+    /// it hears of its keys from the server now.
+    async fn key_trust_in(&self, user: &ElementCallUser) -> (bool, Option<KeyTrust>) {
+        let user_id = must(ruma::OwnedUserId::try_from(user.user_id.as_str()));
+        let device_id = ruma::OwnedDeviceId::from(user.device_id.as_str());
+        let security = &self.session.security;
+        must(
+            security
+                .outgoing()
+                .query_users(std::iter::once(user_id.as_ref()))
+                .await,
+        );
+        let devices = BTreeSet::from([(user_id.clone(), device_id.clone())]);
+        let reached = must(
+            security
+                .send_encrypted_to_devices("m.dummy", &json!({}), &devices)
+                .await,
+        );
+        let machine = self.session.crypto.machine();
+        let device = must(machine.get_device(&user_id, &device_id, None).await);
+        let Some(sender_key) = device.and_then(|device| device.curve25519_key()) else {
+            panic!("{} has no keys for its device", user.user_id);
+        };
+        let info = EncryptionInfo {
+            sender: user_id,
+            sender_device: Some(device_id),
+            forwarder: None,
+            algorithm_info: AlgorithmInfo::OlmV1Curve25519AesSha2 {
+                curve25519_public_key_base64: sender_key.to_base64(),
+            },
+            verification_state: VerificationState::Unverified(VerificationLevel::UnsignedDevice),
+        };
+        let trusted = must(security.trusted_sender(&info, None).await);
+        (reached == devices, trusted.map(|(_, trust)| trust))
+    }
+
+    /// The media keys of `room_id` told of so far.
+    fn media_keys(&self, room_id: &RoomId) -> Vec<Value> {
+        let room = room_id.as_str();
+        let keys = self.heard.named("call_media_key").into_iter();
+        keys.filter(|key| key["roomId"] == room).collect()
+    }
+
+    /// Waits for a media key of `room_id` that `wanted` takes, and returns it.
+    async fn until_media_key(&self, room_id: &RoomId, wanted: impl Fn(&Value) -> bool) -> Value {
+        let room = room_id.as_str();
+        self.heard
+            .until(|heard| {
+                heard.iter().any(|heard| {
+                    heard.name == "call_media_key"
+                        && heard.data["roomId"] == room
+                        && wanted(&heard.data)
+                })
+            })
+            .await;
+        let found = self
+            .media_keys(room_id)
+            .into_iter()
+            .rfind(|key| wanted(key));
+        match found {
+            Some(key) => key,
+            None => panic!("the key is gone"),
+        }
+    }
+}
+
+const ELEMENT_CALL_PASSWORD: &str = "element-call-password";
+
 /// A user for Element Call, registered over HTTP.
+#[derive(Clone)]
 struct ElementCallUser {
     homeserver: String,
     user_id: String,
@@ -166,7 +252,7 @@ struct ElementCallUser {
 async fn element_call_user(homeserver: &str) -> ElementCallUser {
     let body = json!({
         "username": format!("ec{}", ruma::TransactionId::new()).to_lowercase(),
-        "password": "element-call-password",
+        "password": ELEMENT_CALL_PASSWORD,
         "auth": { "type": "m.login.dummy" },
     });
     let response = must(
@@ -226,10 +312,14 @@ fn urlencoding_of(value: &str) -> String {
 }
 
 /// Element Call of a setup, in the call of a room until dropped.
-struct ElementCall {
+pub(super) struct ElementCall {
     process: Child,
     stdin: Option<ChildStdin>,
     tiles: mpsc::UnboundedReceiver<Vec<String>>,
+    keys: mpsc::UnboundedReceiver<Vec<Value>>,
+    stats: mpsc::UnboundedReceiver<Value>,
+    /// The media keys last told of.
+    known_keys: Vec<Value>,
 }
 
 fn rtc_tool() -> PathBuf {
@@ -257,12 +347,23 @@ impl ElementCall {
             panic!("Element Call has no stdout");
         };
         let (shown, tiles) = mpsc::unbounded_channel();
+        let (set, keys) = mpsc::unbounded_channel();
+        let (counted, stats) = mpsc::unbounded_channel();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 let told: Value = must(serde_json::from_str(&line));
-                let texts = told["tiles"].as_array().into_iter().flatten();
-                let texts = texts.filter_map(|text| text.as_str().map(str::to_owned));
-                if shown.send(texts.collect()).is_err() {
+                let sent = match told["event"].as_str() {
+                    Some("keys") => set
+                        .send(told["keys"].as_array().cloned().unwrap_or_default())
+                        .is_ok(),
+                    Some("stats") => counted.send(told).is_ok(),
+                    _ => {
+                        let texts = told["tiles"].as_array().into_iter().flatten();
+                        let texts = texts.filter_map(|text| text.as_str().map(str::to_owned));
+                        shown.send(texts.collect()).is_ok()
+                    }
+                };
+                if !sent {
                     break;
                 }
             }
@@ -271,6 +372,9 @@ impl ElementCall {
             process,
             stdin,
             tiles,
+            keys,
+            stats,
+            known_keys: Vec::new(),
         }
     }
 
@@ -283,6 +387,38 @@ impl ElementCall {
             if tiles.iter().any(|tile| tile.contains(name)) == shown {
                 return;
             }
+        }
+    }
+}
+
+impl ElementCall {
+    /// Waits for Element Call to hand LiveKit a key that `wanted` takes, of
+    /// those `{participant, publisher, index, key}` that `members.mjs` tells
+    /// of, and returns it.
+    async fn until_key(&mut self, wanted: impl Fn(&Value) -> bool) -> Value {
+        loop {
+            if let Some(key) = self.known_keys.iter().rfind(|key| wanted(key)) {
+                return key.clone();
+            }
+            let Some(keys) = self.keys.recv().await else {
+                panic!("Element Call ended");
+            };
+            self.known_keys = keys;
+        }
+    }
+}
+
+impl ElementCall {
+    /// What Element Call's peer connections sent and received so far, as
+    /// `element-call.mjs` counts it.
+    pub(super) async fn stats(&mut self) -> Value {
+        let Some(stdin) = &mut self.stdin else {
+            panic!("Element Call is closing");
+        };
+        must(writeln!(stdin, "stats"));
+        match self.stats.recv().await {
+            Some(stats) => stats,
+            None => panic!("Element Call ended"),
         }
     }
 }
@@ -300,7 +436,7 @@ async fn both_ways(setup: &str) {
     let homeserver = homeserver_of(setup);
     let meteor = meteor(&format!("calls-live-{setup}"), &homeserver).await;
     let other = element_call_user(&homeserver).await;
-    let room_id = meteor.call_room_with(&other).await;
+    let room_id = meteor.call_room_with(&other, false).await;
     let mut element_call = ElementCall::joins(setup, &other, &room_id);
 
     meteor.until_in_call(&room_id, &other.user_id, true).await;
@@ -336,7 +472,7 @@ async fn killed(setup: &str) {
     let homeserver = homeserver_of(setup);
     let meteor = meteor(&format!("calls-live-killed-{setup}"), &homeserver).await;
     let other = element_call_user(&homeserver).await;
-    let room_id = meteor.call_room_with(&other).await;
+    let room_id = meteor.call_room_with(&other, false).await;
     let mut element_call = ElementCall::joins(setup, &other, &room_id);
     meteor.until_in_call(&room_id, &other.user_id, true).await;
 
@@ -483,7 +619,7 @@ async fn rung_and_declined(setup: &str) {
     let homeserver = homeserver_of(setup);
     let meteor = meteor(&format!("calls-live-rung-{setup}"), &homeserver).await;
     let other = element_call_user(&homeserver).await;
-    let room_id = meteor.call_room_with(&other).await;
+    let room_id = meteor.call_room_with(&other, false).await;
     meteor.notified_of_every_message(&room_id).await;
     let mut element_call = RingingElementCall::starts(setup, "ring", &other, &room_id);
     element_call.until("joined").await;
@@ -510,7 +646,7 @@ async fn told_of_in_a_room_without_ringing(setup: &str) {
     let homeserver = homeserver_of(setup);
     let meteor = meteor(&format!("calls-live-told-{setup}"), &homeserver).await;
     let other = element_call_user(&homeserver).await;
-    let room_id = meteor.call_room_with(&other).await;
+    let room_id = meteor.call_room_with(&other, false).await;
     meteor.notified_of_every_message(&room_id).await;
     let mut element_call = RingingElementCall::starts(setup, "notification", &other, &room_id);
     element_call.until("joined").await;
@@ -617,13 +753,128 @@ async fn pushed(user: &ElementCallUser) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Meteor and Element Call in the call of a new encrypted room, each with
+/// the other's media key, which went over Olm.
+pub(super) struct KeyedCall {
+    pub(super) meteor: Meteor,
+    pub(super) room_id: OwnedRoomId,
+    pub(super) element_call: ElementCall,
+    /// Meteor's own key, as it tells Dart of it.
+    pub(super) own_key: Value,
+    /// Element Call's key, as Meteor tells Dart of it.
+    pub(super) element_call_key: Value,
+}
+
+/// Element Call sets up no cross-signing, so Meteor takes its key as from a
+/// device nobody can vouch for, and tells Dart so.
+pub(super) async fn keyed_call(setup: &str, test: &str, intent: CallIntentData) -> KeyedCall {
+    let homeserver = homeserver_of(setup);
+    let meteor = meteor(&format!("{test}-{setup}"), &homeserver).await;
+    let other = element_call_user(&homeserver).await;
+    let room_id = meteor.call_room_with(&other, true).await;
+    let mut element_call = ElementCall::joins(setup, &other, &room_id);
+    meteor.until_in_call(&room_id, &other.user_id, true).await;
+
+    must(join_call(&meteor.account, room_id.as_str(), intent).await);
+
+    let own_key = meteor
+        .until_media_key(&room_id, |key| key["participantIdentity"].is_null())
+        .await;
+    let reached = element_call
+        .until_key(|key| key["publisher"] == false && key["key"] == own_key["key"])
+        .await;
+    assert_eq!(reached["index"], own_key["index"]);
+
+    let published = element_call.until_key(|key| key["publisher"] == true).await;
+    let element_call_key = meteor
+        .until_media_key(&room_id, |key| {
+            key["participantIdentity"] == published["participant"]
+        })
+        .await;
+    assert_eq!(element_call_key["key"], published["key"]);
+    assert_eq!(element_call_key["index"], published["index"]);
+    assert_eq!(element_call_key["unverifiedDevice"], true);
+    assert_eq!(own_key["unverifiedDevice"], false);
+    KeyedCall {
+        meteor,
+        room_id,
+        element_call,
+        own_key,
+        element_call_key,
+    }
+}
+
+/// Another device of `user`, signed in as the app signs in, which sets up
+/// cross-signing for `user` and signs only itself.
+async fn signer_of(user: &ElementCallUser, test: &str) -> Meteor {
+    let Some(name) = user
+        .user_id
+        .strip_prefix('@')
+        .and_then(|id| id.split(':').next())
+    else {
+        panic!("not a user ID: {}", user.user_id);
+    };
+    let dir = crate::testing::scratch_dir(test);
+    let (manager, heard, account) =
+        sign_in(&dir, &user.homeserver, name, ELEMENT_CALL_PASSWORD).await;
+    let Some(session) = account.session() else {
+        panic!("the account has ended");
+    };
+    Meteor {
+        heard,
+        account,
+        session,
+        name: name.to_owned(),
+        password: ELEMENT_CALL_PASSWORD.to_owned(),
+        _manager: manager,
+        _dir: dir,
+    }
+}
+
+/// In an encrypted room, Meteor's media key reaches Element Call and Element
+/// Call's reaches Meteor, over Olm.
+async fn media_keys(setup: &str) {
+    keyed_call(setup, "calls-live-keys", CallIntentData::Audio).await;
+}
+
+/// Once the Element Call user has cross-signing, from another login, its
+/// device that login never signed gets no keys and its keys count for
+/// nothing, while the signed one is trusted.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn a_device_its_owner_could_have_cross_signed_and_did_not_is_not_trusted_with_keys() {
+    let homeserver = homeserver_of("matrix_2_0");
+    let meteor = meteor("calls-live-unsigned", &homeserver).await;
+    let other = element_call_user(&homeserver).await;
+    let room_id = meteor.call_room_with(&other, true).await;
+    let _element_call = ElementCall::joins("matrix_2_0", &other, &room_id);
+    meteor.until_in_call(&room_id, &other.user_id, true).await;
+    assert_eq!(
+        meteor.key_trust_in(&other).await,
+        (true, Some(KeyTrust::Unverified))
+    );
+
+    let signer = signer_of(&other, "calls-live-unsigned-signer").await;
+    signer.until_cross_signed().await;
+    let signed = ElementCallUser {
+        device_id: signer.session.crypto.machine().device_id().to_string(),
+        ..other.clone()
+    };
+
+    assert_eq!(meteor.key_trust_in(&other).await, (false, None));
+    assert_eq!(
+        meteor.key_trust_in(&signed).await,
+        (true, Some(KeyTrust::CrossSigned))
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn meteor_starting_a_call_in_a_direct_chat_rings_the_other() {
     let homeserver = homeserver_of("matrix_2_0");
     let meteor = meteor("calls-live-ring", &homeserver).await;
     let other = element_call_user(&homeserver).await;
-    let room_id = meteor.call_room_with(&other).await;
+    let room_id = meteor.call_room_with(&other, false).await;
     must(set_room_direct(&meteor.account, room_id.as_str(), true).await);
 
     must(join_call(&meteor.account, room_id.as_str(), CallIntentData::Audio).await);
@@ -726,4 +977,22 @@ async fn an_ordinary_member_joins_a_call_once_an_admin_opened_an_older_room_on_a
     must(join_call(&member.account, room_id.as_str(), CallIntentData::Audio).await);
     admin.until_in_call(&room_id, &member.user_id(), true).await;
     must(leave_call(&member.account, room_id.as_str()).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_in_matrix_2_0_mode_and_meteor_get_each_others_media_keys() {
+    media_keys("matrix_2_0").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_in_compatibility_mode_and_meteor_get_each_others_media_keys() {
+    media_keys("compatibility").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_on_a_homeserver_without_matrix_rtc_and_meteor_get_each_others_media_keys() {
+    media_keys("legacy").await;
 }

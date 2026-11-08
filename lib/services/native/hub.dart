@@ -519,6 +519,12 @@ abstract base class AccountCommands {
   Future<CallToken> callLivekitToken(String roomId) =>
       _decode('call_livekit_token', {'roomId': roomId}, CallToken.fromJson);
 
+  /// The media keys of the room's call this device knows now, its own among
+  /// them; later ones arrive through [HubEvents.callMediaKey]. Empty unless
+  /// this device is in the call, and in calls of unencrypted rooms.
+  Future<List<CallMediaKey>> callMediaKeys(String roomId) =>
+      _decodeList('call_media_keys', {'roomId': roomId}, CallMediaKey.fromJson);
+
   /// The call's media is connected to the SFU, which takes over the leave
   /// that goes out when this device drops out of the call.
   Future<void> callMediaConnected(String roomId) =>
@@ -2149,6 +2155,13 @@ abstract base class AccountEventStreams {
         (item) => IncomingCall.fromJson(item as JsonMap),
       ),
     ),
+  );
+
+  /// A media key of a call this device is in: a participant's to decrypt
+  /// with, or this device's own to encrypt with from now on.
+  Stream<CallMediaKey> get callMediaKey => _on(
+    'call_media_key',
+    (payload) => CallMediaKey.fromJson(payload as JsonMap),
   );
 
   Stream<OwnMembershipChange> get ownMembershipChanged => _on(

@@ -6,6 +6,13 @@ use serde_json::{Value, json};
 
 const ALICE: &str = "@alice:localhost";
 const BOB: &str = "@bob:localhost";
+
+fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("{error:?}"),
+    }
+}
 const LIVEKIT: &str = "ws://sfu.localhost";
 
 fn ts(ms: u64) -> MilliSecondsSinceUnixEpoch {
@@ -59,7 +66,14 @@ fn map_of(events: Vec<(&str, &str, u64, Value)>) -> StickyMap {
             Ok(raw) => ruma::serde::Raw::from_json(raw),
             Err(error) => panic!("{error}"),
         };
-        map.entries.insert(key, StickyEntry { event, raw });
+        map.entries.insert(
+            key,
+            StickyEntry {
+                event,
+                raw,
+                encrypted: None,
+            },
+        );
     }
     map
 }
@@ -365,4 +379,32 @@ fn own_joins_and_leaves_of_the_call_tell_when_the_user_was_active_in_it() {
 
     activity.sort();
     assert_eq!(activity, [ts(100), ts(200), ts(500), ts(600)]);
+}
+
+#[test]
+fn a_member_that_came_encrypted_keeps_the_event_as_it_came() {
+    let mut sticky = map_of(vec![
+        ("$s", BOB, 200, sticky_content("bob-call", BOB, "BOBDEV")),
+        (
+            "$t",
+            ALICE,
+            300,
+            sticky_content("alice-call", ALICE, "ALICEDEV"),
+        ),
+    ]);
+    let wire = r#"{"type":"m.room.encrypted","sender":"@bob:localhost"}"#;
+    for entry in sticky.entries.values_mut() {
+        if entry.event.sender == BOB {
+            entry.encrypted = Some(must(ruma::serde::Raw::from_json_string(wire.to_owned())));
+        }
+    }
+
+    let members = members_of(&sticky, &[], 400, &[]);
+
+    let sealed: Vec<(&str, Option<&str>)> = members
+        .members
+        .iter()
+        .map(|member| (member.user_id.as_str(), member.encrypted_event.as_deref()))
+        .collect();
+    assert_eq!(sealed, [(BOB, Some(wire)), (ALICE, None)]);
 }

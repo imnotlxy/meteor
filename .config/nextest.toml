@@ -24,7 +24,14 @@ slow-timeout = { period = "60s", terminate-after = 3, grace-period = "0s" }
 # hash of the create event, which holds nothing else that differs.
 [test-groups]
 shared-accounts = { max-threads = 1 }
+# The Flutter peer is the app's bundle, and a second instance of the app hands
+# its command line to the first and exits.
+flutter-peer = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = 'package(headless) & test(integration::)'
 test-group = 'shared-accounts'
+
+[[profile.default.overrides]]
+filter = 'test(/calls_media_live_tests::/)'
+test-group = 'flutter-peer'

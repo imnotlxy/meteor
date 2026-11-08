@@ -184,3 +184,33 @@ pub struct IncomingCallData {
     /// When it stops ringing unless something stops it first.
     pub expires_at_millis: u64,
 }
+
+/// A key to decrypt a call participant's media with, or to encrypt this
+/// device's own with. The key stays out of `Debug`.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallMediaKeyData {
+    pub room_id: String,
+    /// The LiveKit identity of the participant whose media the key is for,
+    /// `None` for this device's own: from now on, it encrypts with it.
+    pub participant_identity: Option<String>,
+    /// Where the key goes in the participant's key ring, from 0 to 255.
+    pub index: u8,
+    /// Base64 of the raw key, which LiveKit derives the frame key from.
+    pub key: String,
+    /// The key came from a device nobody can vouch for: its user has no
+    /// cross-signing identity. Never so for this device's own key.
+    pub unverified_device: bool,
+}
+
+impl std::fmt::Debug for CallMediaKeyData {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CallMediaKeyData")
+            .field("room_id", &self.room_id)
+            .field("participant_identity", &self.participant_identity)
+            .field("index", &self.index)
+            .field("unverified_device", &self.unverified_device)
+            .finish_non_exhaustive()
+    }
+}

@@ -26,6 +26,7 @@ fn member(user: &str, device: &str, joined_at: u64) -> CallMember {
         intent: Some(CallIntent::Video),
         transports: Vec::new(),
         livekit_identities: vec![format!("{user}:{device}")],
+        encrypted_event: None,
     }
 }
 

@@ -12,6 +12,9 @@
 //       `keyIndex` if a key is given, and publishes the microphone and the
 //       camera as asked
 //   {"op": "setKey", "participant", "key", "index"}  a remote participant's key
+//   {"op": "mediaKey", "participantIdentity", "key", "index"}  a key as the
+//       hub tells of it, put in as the app puts it in: a remote
+//       participant's, or this device's own for a null identity
 //   {"op": "stats", "id"}  what arrived from the remote tracks so far
 //   {"op": "hangUp"}  disconnects and gives the lease back
 //   {"op": "restart"}  forgets the lease and the engine without giving the
@@ -31,7 +34,9 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:livekit_client/livekit_client.dart';
+import 'package:meteor/models/call_session.dart';
 import 'package:meteor/services/call/call_media_engine.dart';
+import 'package:meteor/services/call/call_media_key_feed.dart';
 import 'package:meteor/services/call/matrix_rtc_key_provider.dart';
 
 const _control = String.fromEnvironment('RTC_PEER_CONTROL');
@@ -90,6 +95,25 @@ class _Peer {
           participantId: command['participant']! as String,
           keyIndex: command['index']! as int,
         );
+      case 'mediaKey':
+        final room = _room!;
+        final identity = room.localParticipant!.identity;
+        await keyProviderSink(
+          _keys!,
+          localIdentity: identity,
+          setOwnKeyIndex: (index) async => room.e2eeManager?.setKeyIndex(
+            index,
+            participantIdentity: identity,
+          ),
+        )(
+          CallMediaKey(
+            roomId: '',
+            participantIdentity: command['participantIdentity'] as String?,
+            index: command['index']! as int,
+            key: command['key']! as String,
+          ),
+        );
+        _emit({'event': 'mediaKey', 'index': command['index']});
       case 'stats':
         _emit({
           'event': 'stats',

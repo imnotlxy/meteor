@@ -645,8 +645,10 @@ impl E2eeHost for E2eeLink<'_> {
     }
 
     async fn deliver(&self, changes: E2eeChanges) {
-        let security = &self.0.session.security;
-        security
+        let session = &self.0.session;
+        session.calls.on_to_device_events(&changes.to_device_events);
+        session
+            .security
             .on_to_device_events(&changes.to_device_events)
             .await;
         self.0.progressed(Link::E2ee, false);

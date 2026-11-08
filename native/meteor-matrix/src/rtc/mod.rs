@@ -11,6 +11,7 @@ mod livekit;
 #[cfg(test)]
 mod livekit_live_tests;
 mod livekit_requests;
+mod media_keys;
 mod members;
 mod own;
 mod power;
@@ -32,6 +33,11 @@ pub use invites::{
 };
 pub use livekit::{
     LEGACY_SLOT_ID, LiveKitClaims, legacy_livekit_identity, livekit_identity, livekit_room_name,
+};
+pub use media_keys::{
+    Deliveries, ELEMENT_ENCRYPTION_KEYS, Inbound, KeyMessage, KeySender, MEDIA_KEY_EVENT_TYPES,
+    MediaKey, MembershipSeal, Outbound, Parcel, ParticipantKey, RTC_ENCRYPTION_KEY, ReceivedKey,
+    Recipient, Rollout, Shipment, key_content, recipients, sealed_member,
 };
 pub use members::{
     CALL_MEMBER, CALL_SLOT_ID, CallIntent, CallMember, CallMembers, MembershipKind, RTC_MEMBER,
