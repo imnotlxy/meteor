@@ -6,6 +6,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_background.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/chat_backgrounds.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -29,7 +30,9 @@ void main() {
     await dataDir.delete(recursive: true);
   });
 
-  testWidgets('sender names sit right on the background', (tester) async {
+  testWidgets('sender names and system events sit right on the background', (
+    tester,
+  ) async {
     await tester.runAsync(
       () => store.setAccountBackground(
         const PresetChatBackground(ChatBackgroundPreset.primary),
@@ -46,6 +49,21 @@ void main() {
           senderName: 'Erin',
           body: 'Hello',
           timestamp: DateTime(2026, 1, 1, 10),
+        ),
+        ChatMessage(
+          id: 'joined',
+          eventId: r'$joined',
+          senderId: '@frank:localhost',
+          senderName: 'Frank',
+          body: 'Frank joined the room',
+          timestamp: DateTime(2026, 1, 1, 10, 1),
+          content: const RoomEventContent(
+            RoomEvent(
+              kind: RoomEventKind.memberJoined,
+              senderName: 'Frank',
+              targetName: 'Frank',
+            ),
+          ),
         ),
       ],
     );
@@ -66,18 +84,22 @@ void main() {
     );
     await tester.pump(const Duration(seconds: 1));
 
-    final name = find.text('Erin');
-    expect(name, findsOneWidget);
-    expect(
-      find.ancestor(
-        of: name,
-        matching: find.byType(ChatBackgroundLabelBackdrop),
-      ),
-      findsNothing,
-    );
-    expect(
-      find.ancestor(of: name, matching: find.byType(ChatBackgroundLayer)),
-      findsOneWidget,
-    );
+    for (final label in [
+      find.text('Erin'),
+      find.text('Frank joined the room', findRichText: true),
+    ]) {
+      expect(label, findsOneWidget);
+      expect(
+        find.ancestor(
+          of: label,
+          matching: find.byType(ChatBackgroundLabelBackdrop),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.ancestor(of: label, matching: find.byType(ChatBackgroundLayer)),
+        findsOneWidget,
+      );
+    }
   });
 }

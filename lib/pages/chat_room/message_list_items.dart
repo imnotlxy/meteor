@@ -204,12 +204,10 @@ class _SystemTimelineEvent extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 10),
       child: Center(
-        child: ChatBackgroundLabelBackdrop(
-          child: _MessageText(
-            text: message.displayBody(context.l10n),
-            style: textStyle,
-            textAlign: TextAlign.center,
-          ),
+        child: _MessageText(
+          text: message.displayBody(context.l10n),
+          style: textStyle,
+          textAlign: TextAlign.center,
         ),
       ),
     );
