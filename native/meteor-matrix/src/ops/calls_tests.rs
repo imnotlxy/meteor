@@ -1302,3 +1302,157 @@ async fn a_call_nobody_may_ring_alice_for_tells_of_itself_when_her_push_rules_no
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].kind, IncomingCallKindData::Notification);
 }
+
+#[tokio::test]
+async fn an_admin_opening_a_room_for_calls_lets_every_member_write_memberships() {
+    let (app, account, _heard) = in_room(
+        "calls-open-to-members",
+        vec![power_levels(json!({ ALICE: 100, BOB: 0 }))],
+        STATE_ONLY,
+        0,
+    )
+    .await;
+    let data = session(&account).await;
+    assert_eq!(
+        data.membership,
+        meteor_dto::CallMembershipData {
+            may_publish: true,
+            members_may_publish: false,
+            can_open_to_members: true,
+        }
+    );
+
+    let opened = open_call_slot(&account, ROOM).await;
+
+    assert_eq!(
+        opened.ok().map(|opened| opened.members_may_publish),
+        Some(true)
+    );
+    assert_eq!(
+        requests(&app, "/state/org.matrix.msc4143.rtc.slot/").len(),
+        1
+    );
+    let levels = requests(&app, "/state/m.room.power_levels/");
+    assert_eq!(levels.len(), 1);
+    assert_eq!(
+        levels[0].1,
+        json!({
+            "users": { ALICE: 100, BOB: 0 },
+            "state_default": 50,
+            "events": { "m.call.member": 0, CALL_MEMBER_TYPE: 0 },
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_moderator_opens_the_slot_and_is_told_members_stay_out() {
+    let mut levels = power_levels(json!({ ALICE: 50, BOB: 0 }));
+    levels["content"]["events"] = json!({ "m.room.power_levels": 100 });
+    let (app, account, _heard) = in_room("calls-open-moderator", vec![levels], STATE_ONLY, 0).await;
+    assert!(!session(&account).await.membership.can_open_to_members);
+
+    let opened = open_call_slot(&account, ROOM).await;
+
+    assert_eq!(
+        opened.ok().map(|opened| opened.members_may_publish),
+        Some(false)
+    );
+    assert_eq!(
+        requests(&app, "/state/org.matrix.msc4143.rtc.slot/").len(),
+        1
+    );
+    assert!(requests(&app, "/state/m.room.power_levels/").is_empty());
+}
+
+#[tokio::test]
+async fn an_open_room_whose_members_are_already_let_in_is_left_as_it_is() {
+    let mut levels = power_levels(json!({ ALICE: 100 }));
+    levels["content"]["events"] = json!({ CALL_MEMBER_TYPE: 0, "m.call.member": 0 });
+    let (app, account, _heard) = in_room(
+        "calls-open-already",
+        vec![
+            state_event(RTC_SLOT, "m.call#ROOM", open_slot_content(false)),
+            levels,
+        ],
+        STATE_ONLY,
+        0,
+    )
+    .await;
+    let data = session(&account).await;
+    assert!(data.membership.members_may_publish);
+    assert!(!data.membership.can_open_to_members);
+
+    let opened = open_call_slot(&account, ROOM).await;
+
+    assert_eq!(
+        opened.ok().map(|opened| opened.members_may_publish),
+        Some(true)
+    );
+    assert!(requests(&app, "/state/org.matrix.msc4143.rtc.slot/").is_empty());
+    assert!(requests(&app, "/state/m.room.power_levels/").is_empty());
+}
+
+#[tokio::test]
+async fn where_memberships_are_state_an_ordinary_member_joins_once_members_are_let_in() {
+    let restricted = power_levels(json!({ BOB: 100 }));
+    let (app, account, mut heard) = in_room(
+        "calls-member-joins",
+        vec![
+            state_event(RTC_SLOT, "m.call#ROOM", open_slot_content(false)),
+            restricted.clone(),
+        ],
+        STATE_ONLY,
+        0,
+    )
+    .await;
+    let data = session(&account).await;
+    assert!(!data.can_join);
+    assert_eq!(
+        data.membership,
+        meteor_dto::CallMembershipData {
+            may_publish: false,
+            members_may_publish: false,
+            can_open_to_members: false,
+        }
+    );
+
+    let Some(content) = restricted["content"].as_object() else {
+        panic!("no content");
+    };
+    let Some(opened) = crate::rtc::opened_to_members(content) else {
+        panic!("nothing was opened");
+    };
+    let let_in = state_event("m.room.power_levels", "", Value::Object(opened));
+    app.sync_rooms(json!({ ROOM: { "required_state": [let_in], "timeline": [] } }))
+        .await;
+
+    let data = session(&account).await;
+    assert!(data.can_join);
+    assert!(data.membership.may_publish && data.membership.members_may_publish);
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+}
+
+#[tokio::test]
+async fn the_level_of_the_type_memberships_are_sent_as_decides() {
+    let mut levels = power_levels(json!({ BOB: 100 }));
+    levels["content"]["events"] = json!({ "m.call.member": 0 });
+    let (_app, account, _heard) = in_room(
+        "calls-member-alias",
+        vec![
+            state_event(RTC_SLOT, "m.call#ROOM", open_slot_content(false)),
+            levels,
+        ],
+        STATE_ONLY,
+        0,
+    )
+    .await;
+
+    let data = session(&account).await;
+
+    assert!(!data.can_join, "the stable name is not the one sent");
+}

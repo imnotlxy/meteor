@@ -147,6 +147,16 @@ async fn ask_room_versions(session: &Session) -> Option<RoomVersionsCapability> 
     Some(versions)
 }
 
+/// The room version the server gives new rooms, asked once per session.
+pub(super) async fn default_room_version(session: &Session) -> Option<RoomVersionId> {
+    let _asking = session.room_versions.asking.lock().await;
+    let known = match session.room_versions.known() {
+        Some(known) => Some(known),
+        None => ask_room_versions(session).await,
+    };
+    known.map(|versions| versions.default)
+}
+
 async fn fresh_room_versions(session: &Session) -> Option<RoomVersionsCapability> {
     let _asking = session.room_versions.asking.lock().await;
     ask_room_versions(session).await

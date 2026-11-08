@@ -120,6 +120,42 @@ class OwnCall {
   }
 }
 
+/// Who the power levels let write call memberships, which joining needs.
+/// Mirrors `CallMembershipData`. Without [membersMayPublish] an admin has
+/// yet to let members into calls; with it, a user who still may not was
+/// kept out on purpose.
+class CallMembership {
+  final bool mayPublish;
+  final bool membersMayPublish;
+
+  /// The user may let every member in, which [Hub.openCallSlot] does.
+  final bool canOpenToMembers;
+
+  const CallMembership({
+    required this.mayPublish,
+    required this.membersMayPublish,
+    required this.canOpenToMembers,
+  });
+
+  factory CallMembership.fromJson(JsonMap json) => CallMembership(
+    mayPublish: json.boolean('mayPublish'),
+    membersMayPublish: json.boolean('membersMayPublish'),
+    canOpenToMembers: json.boolean('canOpenToMembers'),
+  );
+}
+
+/// What [Hub.openCallSlot] did. Mirrors `CallSlotOpenedData`.
+class CallSlotOpened {
+  /// `false` when the user may open the slot but not change the power
+  /// levels, so that members stay out of calls.
+  final bool membersMayPublish;
+
+  const CallSlotOpened({required this.membersMayPublish});
+
+  factory CallSlotOpened.fromJson(JsonMap json) =>
+      CallSlotOpened(membersMayPublish: json.boolean('membersMayPublish'));
+}
+
 /// What the homeserver offers calls. Without [delayedLeave], a member whose
 /// device drops out stays until its membership runs out.
 class CallCapabilities {
@@ -153,6 +189,7 @@ class CallSession {
   final List<CallParticipant> participants;
   final OwnCall own;
   final bool canJoin;
+  final CallMembership membership;
 
   /// `null` until the homeserver was asked.
   final CallCapabilities? capabilities;
@@ -164,6 +201,7 @@ class CallSession {
     required this.participants,
     required this.own,
     required this.canJoin,
+    required this.membership,
     this.capabilities,
   });
 
@@ -176,6 +214,7 @@ class CallSession {
       participants: json.list('participants', CallParticipant.fromJson),
       own: OwnCall.fromJson(json['own'] as JsonMap),
       canJoin: json.boolean('canJoin'),
+      membership: CallMembership.fromJson(json['membership'] as JsonMap),
       capabilities: capabilities == null
           ? null
           : CallCapabilities.fromJson(capabilities),

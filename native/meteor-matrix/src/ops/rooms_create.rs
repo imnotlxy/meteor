@@ -1,12 +1,13 @@
 //! Creating rooms and direct chats.
 
 use super::direct::mark_direct;
+use super::rooms_settings::default_room_version;
 use super::support::{
     StepError, complete_members, own_user, parse_user, session_of, store_failure, while_running,
 };
 use crate::accounts::{Account, AccountEvent};
 use crate::rooms::CreatedRoom;
-use crate::rtc::{CALL_SLOT_ID, RTC_SLOT, open_slot_content};
+use crate::rtc::{CALL_SLOT_ID, RTC_SLOT, creation_power_levels, open_slot_content};
 use crate::runtime::Session;
 use meteor_dto::{
     CreatedRoomData, ErrorCode, HubError, JoinRuleData, NewRoomAccessData, OwnMembershipData,
@@ -18,7 +19,10 @@ use ruma::{
     api::client::{
         room::{
             Visibility,
-            create_room::v3::{Request as CreateRoomRequest, RoomPreset},
+            create_room::{
+                RoomPowerLevelsContentOverride,
+                v3::{Request as CreateRoomRequest, RoomPreset},
+            },
         },
         state::send_state_event,
     },
@@ -143,6 +147,7 @@ pub async fn create_room(
             .initial_state
             .push(call_slot_state(new.is_encrypted)?);
     }
+    request.power_level_content_override = Some(power_levels(&session).await?);
     let room_id = send_creation(account, &session, request, "Failed to create room").await?;
     let added_to_space = match &parent_space {
         Some(space_id) => {
@@ -187,6 +192,7 @@ pub async fn create_direct_chat(account: &Arc<Account>, user_id: &str) -> Result
     request.is_direct = true;
     request.preset = Some(RoomPreset::TrustedPrivateChat);
     request.initial_state = vec![encryption_state(), call_slot_state(true)?];
+    request.power_level_content_override = Some(power_levels(&session).await?);
     let room_id = send_creation(account, &session, request, "Failed to create direct chat").await?;
 
     let marking = mark_direct(
@@ -321,6 +327,20 @@ fn call_slot_state(encrypted: bool) -> Result<Raw<AnyInitialStateEvent>, HubErro
         "content": open_slot_content(encrypted),
     });
     serde_json::value::to_raw_value(&event)
+        .map(Raw::from_json)
+        .map_err(|error| HubError::invalid(error.to_string()))
+}
+
+/// The power levels of a new room, which let every member write call
+/// memberships. Where room creators outrank admins, upgrading the room is
+/// left to them, as the server would have it.
+async fn power_levels(session: &Session) -> Result<Raw<RoomPowerLevelsContentOverride>, HubError> {
+    let creators_outrank_admins = default_room_version(session)
+        .await
+        .and_then(|version| version.rules())
+        .is_some_and(|rules| rules.authorization.explicitly_privilege_room_creators);
+    let tombstone = if creators_outrank_admins { 150 } else { 100 };
+    serde_json::value::to_raw_value(&creation_power_levels(tombstone))
         .map(Raw::from_json)
         .map_err(|error| HubError::invalid(error.to_string()))
 }

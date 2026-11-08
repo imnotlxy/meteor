@@ -944,3 +944,71 @@ fn alias_localpart_accepts_full_addresses() {
     assert_eq!(alias_localpart("#"), None);
     assert_eq!(alias_localpart("  "), None);
 }
+
+fn room_versions(default: &str) -> Route {
+    Route::ok(json!({
+        "capabilities": {
+            "m.room_versions": {
+                "default": default,
+                "available": { "10": "stable", "11": "stable", "12": "stable" },
+            },
+        },
+    }))
+}
+
+fn call_membership_levels(body: &Value) -> (Value, Value) {
+    let events = &body["power_level_content_override"]["events"];
+    (
+        events["m.call.member"].clone(),
+        events["org.matrix.msc3401.call.member"].clone(),
+    )
+}
+
+#[tokio::test]
+async fn every_new_room_lets_its_members_write_call_memberships() {
+    let (app, account) = signed_in("create-call-levels").await;
+    answer(&app, "/capabilities", room_versions("11"));
+    let public = NewRoom {
+        access: NewRoomAccessData {
+            join_rule: JoinRuleData::Public,
+            publish_in_directory: false,
+        },
+        ..new_group("Open")
+    };
+
+    assert!(create_room(&account, new_group("Private")).await.is_ok());
+    assert!(create_room(&account, public).await.is_ok());
+    assert!(create_direct_chat(&account, BOB).await.is_ok());
+
+    let created = requests(&app, "/createRoom");
+    assert_eq!(created.len(), 3);
+    for body in &created {
+        assert_eq!(call_membership_levels(body), (json!(0), json!(0)));
+        let events = &body["power_level_content_override"]["events"];
+        assert_eq!(events["m.room.power_levels"], 100, "{body}");
+        assert_eq!(events["m.room.name"], 50);
+        assert_eq!(events["m.room.tombstone"], 100);
+        assert_eq!(
+            body["power_level_content_override"]
+                .as_object()
+                .map(|o| o.len()),
+            Some(1),
+            "nothing but the event levels is overridden"
+        );
+    }
+}
+
+#[tokio::test]
+async fn where_room_creators_outrank_admins_only_they_may_upgrade_a_new_room() {
+    let (app, account) = signed_in("create-call-levels-v12").await;
+    answer(&app, "/capabilities", room_versions("12"));
+
+    assert!(create_room(&account, new_group("Private")).await.is_ok());
+
+    let body = &requests(&app, "/createRoom")[0];
+    assert_eq!(
+        body["power_level_content_override"]["events"]["m.room.tombstone"],
+        150
+    );
+    assert_eq!(call_membership_levels(body), (json!(0), json!(0)));
+}

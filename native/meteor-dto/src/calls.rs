@@ -19,8 +19,33 @@ pub struct CallSessionData {
     /// in it: the slot allows it and the power levels allow publishing the
     /// membership.
     pub can_join: bool,
+    pub membership: CallMembershipData,
     /// `None` until the server was asked what it supports.
     pub capabilities: Option<CallCapabilitiesData>,
+}
+
+/// Who the power levels let write call memberships, which joining needs, in
+/// the form the server takes them in (a state event until known otherwise).
+/// Telling these apart tells a room an admin has yet to open for calls from
+/// one whose calls the user was kept out of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallMembershipData {
+    /// This user may.
+    pub may_publish: bool,
+    /// Every member may.
+    pub members_may_publish: bool,
+    /// This user may let every member, which `open_call_slot` does.
+    pub can_open_to_members: bool,
+}
+
+/// What `open_call_slot` did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallSlotOpenedData {
+    /// Every member may write call memberships now. `false` when the user
+    /// may open the slot but not change the power levels.
+    pub members_may_publish: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

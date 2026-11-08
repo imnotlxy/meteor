@@ -18,9 +18,7 @@ use crate::testing::ScratchDir;
 use meteor_dto::{CallIntentData, JoinRuleData, NewRoomAccessData, RoomNotificationModeData};
 use ruma::{
     OwnedRoomId, RoomId,
-    api::client::state::{get_state_event_for_key, send_state_event},
-    events::{AnyStateEventContent, StateEventType},
-    serde::Raw,
+    api::client::room::create_room::v3::{Request as CreateRoomRequest, RoomPreset},
 };
 use serde_json::{Value, json};
 use std::{
@@ -31,8 +29,6 @@ use std::{
     sync::Arc,
 };
 use tokio::sync::mpsc;
-
-const CALL_MEMBER: &str = "org.matrix.msc3401.call.member";
 
 fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
     match result {
@@ -88,8 +84,7 @@ async fn meteor(test: &str, homeserver: &str) -> Meteor {
 
 impl Meteor {
     /// A new private room with its slot open, as Meteor makes them, that
-    /// `invitee` joined. It lets every member send call membership state
-    /// events, as rooms Element Call makes do.
+    /// `invitee` joined.
     async fn call_room_with(&self, invitee: &ElementCallUser) -> OwnedRoomId {
         let new = NewRoom {
             name: "Call".to_owned(),
@@ -105,7 +100,6 @@ impl Meteor {
         };
         let created = must(create_room(&self.account, new).await);
         let room_id = must(OwnedRoomId::try_from(created.room_id));
-        self.let_members_send_call_state(&room_id).await;
         invitee.joins(&room_id).await;
         room_id
     }
@@ -129,58 +123,33 @@ impl Meteor {
         room_id
     }
 
-    async fn let_members_send_call_state(&self, room_id: &RoomId) {
-        self.edit_power_levels(room_id, |levels| {
-            levels["events"][CALL_MEMBER] = json!(0);
+    /// Waits for the call of `room_id` to have `user_id` in it, or not.
+    async fn until_in_call(&self, room_id: &RoomId, user_id: &str, present: bool) {
+        self.until_call(room_id, |call| {
+            let participants = call["participants"].as_array();
+            let shown = participants
+                .into_iter()
+                .flatten()
+                .any(|participant| participant["userId"] == user_id);
+            shown == present
         })
         .await;
     }
 
-    async fn edit_power_levels(&self, room_id: &RoomId, edit: impl FnOnce(&mut Value)) {
-        let current = must(
-            self.session
-                .net
-                .send(get_state_event_for_key::v3::Request::new(
-                    room_id.to_owned(),
-                    StateEventType::RoomPowerLevels,
-                    String::new(),
-                ))
-                .await,
-        );
-        let mut levels: Value = must(serde_json::from_str(current.event_or_content.get()));
-        edit(&mut levels);
-        let content =
-            Raw::<AnyStateEventContent>::from_json(must(serde_json::value::to_raw_value(&levels)));
-        must(
-            self.session
-                .net
-                .send(send_state_event::v3::Request::new_raw(
-                    room_id.to_owned(),
-                    StateEventType::RoomPowerLevels,
-                    String::new(),
-                    content,
-                ))
-                .await,
-        );
-    }
-
-    /// Waits for the call of `room_id` to have `user_id` in it, or not.
-    async fn until_in_call(&self, room_id: &RoomId, user_id: &str, present: bool) {
-        must(call_session(&self.account, room_id.as_str()).await);
+    /// Waits for the call of `room_id` to read as `wanted` would have it,
+    /// as it does now or as a later `call_session` tells.
+    async fn until_call(&self, room_id: &RoomId, wanted: impl Fn(&Value) -> bool) {
+        let now = must(call_session(&self.account, room_id.as_str()).await);
+        if wanted(&must(serde_json::to_value(now))) {
+            return;
+        }
         let room = room_id.as_str();
         self.heard
             .until(|heard| {
-                let mut sessions = heard
+                heard
                     .iter()
-                    .filter(|heard| heard.name == "call_session" && heard.data["roomId"] == room);
-                sessions.next_back().is_some_and(|told| {
-                    let participants = told.data["participants"].as_array();
-                    let shown = participants
-                        .into_iter()
-                        .flatten()
-                        .any(|participant| participant["userId"] == user_id);
-                    shown == present
-                })
+                    .rfind(|heard| heard.name == "call_session" && heard.data["roomId"] == room)
+                    .is_some_and(|told| wanted(&told.data))
             })
             .await;
     }
@@ -676,4 +645,85 @@ async fn meteor_starting_a_call_in_a_direct_chat_rings_the_other() {
         since = Some(other.synced_after(since.as_deref()).await);
     }
     must(leave_call(&meteor.account, room_id.as_str()).await);
+}
+
+impl Meteor {
+    fn user_id(&self) -> String {
+        match self.session.net.meta() {
+            Some(meta) => meta.user_id.to_string(),
+            None => panic!("not signed in"),
+        }
+    }
+
+    /// Joins the room this user was invited to, once it is heard of.
+    async fn accepts(&self, room_id: &RoomId) {
+        self.heard.until_listed(room_id.as_str()).await;
+        must(accept_room_invite(&self.account, room_id.as_str()).await);
+    }
+
+    /// Waits for the call of `room_id` to tell whether this user may join it.
+    async fn until_may_join(&self, room_id: &RoomId, may_join: bool) {
+        self.until_call(room_id, |call| call["canJoin"] == may_join)
+            .await;
+    }
+}
+
+/// An ordinary member of a room Meteor created joins its call on a
+/// homeserver where call memberships are state events, and the one who
+/// created it sees them in it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn an_ordinary_member_joins_a_call_in_a_room_meteor_created_on_a_homeserver_without_matrix_rtc()
+ {
+    let homeserver = homeserver_of("legacy");
+    let admin = meteor("calls-live-member-admin", &homeserver).await;
+    let member = meteor("calls-live-member", &homeserver).await;
+    let new = NewRoom {
+        name: "Call".to_owned(),
+        topic: None,
+        alias: None,
+        invitees: vec![member.user_id()],
+        access: NewRoomAccessData {
+            join_rule: JoinRuleData::Invite,
+            publish_in_directory: false,
+        },
+        is_encrypted: false,
+        parent_space: None,
+    };
+    let room_id = must(OwnedRoomId::try_from(
+        must(create_room(&admin.account, new).await).room_id,
+    ));
+    member.accepts(&room_id).await;
+
+    member.until_may_join(&room_id, true).await;
+    must(join_call(&member.account, room_id.as_str(), CallIntentData::Audio).await);
+    admin.until_in_call(&room_id, &member.user_id(), true).await;
+    must(leave_call(&member.account, room_id.as_str()).await);
+}
+
+/// In a room made before Meteor let members write call memberships, an
+/// ordinary member may only join once an admin opened it for calls.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn an_ordinary_member_joins_a_call_once_an_admin_opened_an_older_room_on_a_homeserver_without_matrix_rtc()
+ {
+    let homeserver = homeserver_of("legacy");
+    let admin = meteor("calls-live-opened-admin", &homeserver).await;
+    let member = meteor("calls-live-opened", &homeserver).await;
+    let mut request = CreateRoomRequest::new();
+    request.preset = Some(RoomPreset::PrivateChat);
+    request.invite = vec![must(member.user_id().as_str().try_into())];
+    let room_id = must(admin.session.net.send(request).await).room_id;
+    member.accepts(&room_id).await;
+    member.until_may_join(&room_id, false).await;
+    let refused = join_call(&member.account, room_id.as_str(), CallIntentData::Audio).await;
+    assert!(refused.is_err(), "joined before calls were opened");
+
+    let opened = must(open_call_slot(&admin.account, room_id.as_str()).await);
+    assert!(opened.members_may_publish);
+
+    member.until_may_join(&room_id, true).await;
+    must(join_call(&member.account, room_id.as_str(), CallIntentData::Audio).await);
+    admin.until_in_call(&room_id, &member.user_id(), true).await;
+    must(leave_call(&member.account, room_id.as_str()).await);
 }

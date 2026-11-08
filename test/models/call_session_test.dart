@@ -35,6 +35,11 @@ void main() {
         'errorCode': 'forbidden',
       },
       'canJoin': true,
+      'membership': {
+        'mayPublish': true,
+        'membersMayPublish': false,
+        'canOpenToMembers': true,
+      },
       'capabilities': {
         'delayedLeave': false,
         'stickyMembership': true,
@@ -57,6 +62,9 @@ void main() {
     expect(session.own.errorCode, HubErrorCode.forbidden);
     expect(session.capabilities?.delayedLeave, isFalse);
     expect(session.capabilities?.stickyMembership, isTrue);
+    expect(session.membership.mayPublish, isTrue);
+    expect(session.membership.membersMayPublish, isFalse);
+    expect(session.membership.canOpenToMembers, isTrue);
   });
 
   test('capabilities stay unknown until the homeserver was asked', () {
@@ -67,6 +75,11 @@ void main() {
       'participants': <Object>[],
       'own': {'state': 'idle'},
       'canJoin': false,
+      'membership': {
+        'mayPublish': false,
+        'membersMayPublish': false,
+        'canOpenToMembers': false,
+      },
     });
 
     expect(session.slot.status, CallSlotStatus.absent);
@@ -83,6 +96,11 @@ void main() {
       'participants': <Object>[],
       'own': {'state': 'ended', 'intent': 'video', 'endReason': 'slotClosed'},
       'canJoin': false,
+      'membership': {
+        'mayPublish': false,
+        'membersMayPublish': false,
+        'canOpenToMembers': false,
+      },
     });
 
     expect(session.slot.status, CallSlotStatus.encryptionMissing);
@@ -131,5 +149,12 @@ void main() {
 
     expect(call.kind, IncomingCallKind.notification);
     expect(call.intent, isNull);
+  });
+
+  test('opening a slot tells whether members are let in', () {
+    expect(
+      CallSlotOpened.fromJson({'membersMayPublish': false}).membersMayPublish,
+      isFalse,
+    );
   });
 }

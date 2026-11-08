@@ -31,8 +31,7 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
         })),
         "open_call_slot" => Ok(Box::pin(async move {
             let args: RoomArgs = parse(call.args)?;
-            ops::open_call_slot(call.account()?, &args.room_id).await?;
-            unit()
+            CommandOutput::json(&ops::open_call_slot(call.account()?, &args.room_id).await?)
         })),
         "call_livekit_token" => Ok(Box::pin(async move {
             let args: RoomArgs = parse(call.args)?;

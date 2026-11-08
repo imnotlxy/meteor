@@ -509,9 +509,11 @@ abstract base class AccountCommands {
   Future<void> leaveCall(String roomId) =>
       _call('leave_call', {'roomId': roomId});
 
-  /// Opens the room for calls, as admins and moderators may by default.
-  Future<void> openCallSlot(String roomId) =>
-      _call('open_call_slot', {'roomId': roomId});
+  /// Opens the room for calls, as admins and moderators may by default,
+  /// and lets every member write call memberships where the user may change
+  /// the power levels, as admins may by default.
+  Future<CallSlotOpened> openCallSlot(String roomId) =>
+      _decode('open_call_slot', {'roomId': roomId}, CallSlotOpened.fromJson);
 
   /// A token for the SFU this device is in the room's call on.
   Future<CallToken> callLivekitToken(String roomId) =>

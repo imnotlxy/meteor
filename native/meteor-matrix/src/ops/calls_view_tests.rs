@@ -47,6 +47,10 @@ fn call(slot: Slot, members: Vec<CallMember>) -> RoomCall {
         may_open_slot: false,
         may_publish_state: true,
         may_publish_sticky: true,
+        members_may_publish_state: true,
+        members_may_publish_sticky: true,
+        may_open_to_members: false,
+        power_levels: None,
     }
 }
 
@@ -235,6 +239,53 @@ fn a_call_that_ended_without_hanging_up_says_why_and_may_be_joined_again() {
     assert_eq!(
         data.own.end_reason,
         Some(CallEndReasonData::RemovedElsewhere)
+    );
+    assert!(data.can_join);
+}
+
+#[test]
+fn the_session_tells_who_may_write_memberships() {
+    let mut restricted = call(slot(Some(open_slot_content(true))), Vec::new());
+    restricted.members_may_publish_state = false;
+    restricted.may_publish_state = false;
+    restricted.may_open_to_members = true;
+    let state = Capabilities {
+        delayed_leave: true,
+        sticky: false,
+        sfu: true,
+    };
+
+    let data = session_data(
+        room_id!("!room:localhost"),
+        &restricted,
+        own(),
+        None,
+        Some(state),
+    );
+
+    assert!(!data.can_join);
+    assert_eq!(
+        data.membership,
+        CallMembershipData {
+            may_publish: false,
+            members_may_publish: false,
+            can_open_to_members: true,
+        }
+    );
+    let sticky = Capabilities {
+        sticky: true,
+        ..state
+    };
+    let data = session_data(
+        room_id!("!room:localhost"),
+        &restricted,
+        own(),
+        None,
+        Some(sticky),
+    );
+    assert!(
+        data.membership.members_may_publish,
+        "sticky ones are messages"
     );
     assert!(data.can_join);
 }

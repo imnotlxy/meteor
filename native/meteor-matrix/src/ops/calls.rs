@@ -16,17 +16,20 @@ use super::support::{own_user, parse_room, send_state, session_of, store_failure
 use crate::accounts::{Account, AccountEvent};
 use crate::rtc::{
     CALL_SLOT_ID, DelayedEventSupport, LiveKitError, LiveKitTransport, OwnDevice, SfuRole,
-    TokenRequest, open_slot_content,
+    TokenRequest, open_slot_content, opened_to_members,
 };
 use crate::runtime::Session;
 use meteor_dto::{
-    CallIntentData, CallSessionData, CallTokenData, ErrorCode, HubError, OwnCallStateData,
+    CallIntentData, CallSessionData, CallSlotOpenedData, CallTokenData, ErrorCode, HubError,
+    OwnCallStateData,
 };
 use meteor_net::NetError;
 use ruma::{
-    MilliSecondsSinceUnixEpoch, OwnedRoomId, RoomId, api::FeatureFlag,
-    events::room::member::MembershipState,
+    MilliSecondsSinceUnixEpoch, OwnedRoomId, RoomId,
+    api::FeatureFlag,
+    events::{StateEventType, room::member::MembershipState},
 };
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
@@ -724,6 +727,11 @@ fn placeholder(room_id: &RoomId) -> CallSessionData {
             end_reason: None,
         },
         can_join: false,
+        membership: meteor_dto::CallMembershipData {
+            may_publish: false,
+            members_may_publish: false,
+            can_open_to_members: false,
+        },
         capabilities: None,
     }
 }
@@ -766,29 +774,59 @@ pub async fn leave_all_calls(session: &Session) {
     futures_util::future::join_all(rooms.iter().map(|room_id| leave(session, room_id))).await;
 }
 
-/// Opens the room for calls. Only those whose power level allows sending the
-/// slot can, by default the admins and moderators.
-pub async fn open_call_slot(account: &Arc<Account>, room_id: &str) -> Result<(), HubError> {
+/// Opens the room for calls, and lets every member write call memberships.
+/// Only those whose power level allows sending the slot can open it, by
+/// default the admins and moderators; and only those who may change the
+/// power levels let members in, by default the admins. Either is done that
+/// the user may and that the room still needs.
+pub async fn open_call_slot(
+    account: &Arc<Account>,
+    room_id: &str,
+) -> Result<CallSlotOpenedData, HubError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     let (_, _, call) = current(&session, &room).await?;
-    if !call.may_open_slot {
+    let capabilities = session.calls.capabilities();
+    let opens_slot = call.may_open_slot;
+    let opens_to_members = call.may_open_to_members;
+    let members_may_publish = call.members_may_publish(capabilities);
+    if !opens_slot && !opens_to_members && !(call.slot.allows_joining(false) && members_may_publish)
+    {
         return Err(HubError::new(
             ErrorCode::Forbidden,
             "The power levels don't allow opening this room for calls",
         ));
     }
-    send_state(
-        &session,
-        &room,
-        super::calls_view::slot_event_type(),
-        CALL_SLOT_ID,
-        open_slot_content(call.room_encrypted),
-    )
-    .await
-    .map_err(|error| error.to_hub("Failed to open the room for calls"))?;
+    if opens_slot {
+        send_state(
+            &session,
+            &room,
+            super::calls_view::slot_event_type(),
+            CALL_SLOT_ID,
+            open_slot_content(call.room_encrypted),
+        )
+        .await
+        .map_err(|error| error.to_hub("Failed to open the room for calls"))?;
+    }
+    let opened = match call.power_levels.as_ref().and_then(opened_to_members) {
+        Some(opened) if opens_to_members => {
+            send_state(
+                &session,
+                &room,
+                StateEventType::RoomPowerLevels,
+                "",
+                Value::Object(opened),
+            )
+            .await
+            .map_err(|error| error.to_hub("Failed to let members join calls"))?;
+            true
+        }
+        _ => false,
+    };
     session.calls.rooms_changed(BTreeSet::from([room]));
-    Ok(())
+    Ok(CallSlotOpenedData {
+        members_may_publish: members_may_publish || opened,
+    })
 }
 
 /// A token for the SFU this device is in the room's call on.

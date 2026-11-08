@@ -13,6 +13,7 @@ mod livekit_live_tests;
 mod livekit_requests;
 mod members;
 mod own;
+mod power;
 mod requests;
 mod sfu;
 mod slot;
@@ -39,6 +40,10 @@ pub use members::{
 pub use own::{
     DELEGATED_LEAVE_DELAY, LEAVE_DELAY, LeaveReason, MEMBERSHIP_LIFETIME, OwnDevice, PublishMode,
     state_join, state_leave, sticky_join, sticky_leave,
+};
+pub use power::{
+    MEMBERSHIP_STATE_TYPES, creation_power_levels, may_open_to_members, opened_to_members,
+    state_level,
 };
 pub use requests::DelayedAction;
 pub use sfu::{DelayedLeave, LiveKit, LiveKitError, LiveKitToken, SfuRole, TokenRequest};
