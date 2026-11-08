@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as webrtc;
 
 import 'call_media_guard_record.dart';
+import 'network_manager_connectivity.dart';
 import 'pulse_audio_probe.dart';
 
 /// Why call media cannot start on this machine.
@@ -85,6 +86,9 @@ class CallMediaEngine {
 
   /// A lease for one call, or [CallMediaUnavailable].
   Future<CallMediaLease> acquire() => _serialized(() async {
+    // livekit_client is only reached under a lease, so its network check is
+    // made safe here, before any call connects.
+    NetworkManagerTolerantConnectivity.install();
     if (_leases == 0) {
       final leftOver = _record.swap(null);
       if (leftOver != null) await _guards.close(leftOver);

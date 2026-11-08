@@ -1,6 +1,9 @@
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/services/call/call_media_engine.dart';
 import 'package:meteor/services/call/call_media_guard_record.dart';
+import 'package:meteor/services/call/network_manager_connectivity.dart';
 import 'package:meteor/services/call/pulse_audio_probe.dart';
 
 class _FakeRecord implements CallMediaGuardRecord {
@@ -49,6 +52,20 @@ class _FakeWebRtc implements AudioDeviceGuards {
 }
 
 void main() {
+  test("a lease puts connectivity_plus's NetworkManager behind a check that it is there", () async {
+    final original = ConnectivityPlatform.instance;
+    addTearDown(() => ConnectivityPlatform.instance = original);
+    ConnectivityPlatform.instance = ConnectivityPlusLinuxPlugin();
+
+    final lease = await _FakeWebRtc().engine().acquire();
+    addTearDown(lease.release);
+
+    expect(
+      ConnectivityPlatform.instance,
+      isA<NetworkManagerTolerantConnectivity>(),
+    );
+  });
+
   test(
     'without a sound server no lease is given and WebRTC stays untouched',
     () async {
