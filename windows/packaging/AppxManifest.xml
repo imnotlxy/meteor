@@ -28,6 +28,9 @@
   </Resources>
   <Capabilities>
     <rescap:Capability Name="runFullTrust"/>
+    <!-- Calls; listed so that Windows privacy settings offer Meteor. -->
+    <DeviceCapability Name="microphone"/>
+    <DeviceCapability Name="webcam"/>
   </Capabilities>
   <Applications>
     <Application Id="Meteor" Executable="meteor.exe" EntryPoint="Windows.FullTrustApplication">

@@ -13,7 +13,9 @@
 #include "single_instance.h"
 #include "system_links.h"
 #include "taskbar_badge.h"
+#include "toast_history.h"
 #include "win32_window.h"
+#include "window_attention.h"
 
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
@@ -49,6 +51,9 @@ class FlutterWindow : public Win32Window {
   SystemLinks system_links_;
 
   TaskbarBadge taskbar_badge_;
+  ToastHistory toast_history_;
+
+  WindowAttention window_attention_;
 
   // Lets Dart raise the window, as a notification click needs.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>

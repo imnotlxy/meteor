@@ -80,8 +80,8 @@ abstract interface class WindowAttention {
   Future<void> present(String? activationToken);
 }
 
-/// The window as the runner keeps it, the GTK one on Linux and the Cocoa
-/// one on macOS.
+/// The window as the runner keeps it, the GTK one on Linux, the Cocoa one
+/// on macOS and the Win32 one on Windows.
 class RunnerWindowAttention implements WindowAttention {
   const RunnerWindowAttention();
 
@@ -119,19 +119,22 @@ class CallAlertOutlets {
   final Ringtone ringtone;
   final WindowAttention attention;
 
-  /// Linux and macOS. In a Flatpak sandbox, notifications go through the
-  /// portal; elsewhere through the notification server or center the
-  /// messages use.
+  /// Linux, macOS and Windows. In a Flatpak sandbox, notifications go
+  /// through the portal; elsewhere through the notification server, center
+  /// or toasts the messages use.
   static CallAlertOutlets? forPlatform() {
     if (kIsWeb) return null;
-    if (Platform.isMacOS) {
+    if (Platform.isMacOS || Platform.isWindows) {
       const attention = RunnerWindowAttention();
       // The runner outlives a hot restart, and with it the Dock icon's
-      // bouncing for a call of the run before.
+      // bouncing or the taskbar button's flashing for a call of the run
+      // before.
       unawaited(attention.clear());
+      final service = NotificationService.instance;
       return CallAlertOutlets(
-        notifications: NotificationService.instance.darwinCallNotifications
-          ?..start().ignore(),
+        notifications: Platform.isMacOS
+            ? (service.darwinCallNotifications?..start().ignore())
+            : (service.windowsCallNotifications?..start().ignore()),
         ringtone: AssetRingtone(asset: AssetRingtone.aacAsset),
         attention: attention,
       );

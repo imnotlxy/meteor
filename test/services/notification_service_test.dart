@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -7,12 +8,14 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/services/call/call_notifications.dart';
 import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/notification_actions.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_conversation.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/notification_target.dart';
+import 'package:meteor/services/windows_call_notifications.dart';
 
 import '../support/fake_notification_server.dart';
 import '../support/room_notifications.dart';
@@ -198,6 +201,46 @@ void main() {
 
     expect(opened, ['!a:localhost']);
     expect(raised, 1);
+  });
+
+  test("a call toast's click goes to the call, not to a room", () async {
+    var raised = 0;
+    late WindowsCallNotifications calls;
+    final windows = NotificationService.forTesting(
+      plugin: plugin,
+      avatars: avatars,
+      raiseWindow: () async => raised++,
+      windowsCalls: (toasts) => calls = WindowsCallNotifications(
+        toasts: toasts,
+        accountInFront: () => null,
+      ),
+    );
+    await windows.init();
+    final answered = <String>[];
+    calls.callHandlers = CallNotificationHandlers(
+      onOpened: (_, _) {},
+      onAnswered: (callId, _) => answered.add(callId),
+      onDeclined: (_) {},
+    );
+    final opened = <String>[];
+    final subscription = windows.onNotificationTapped.listen(
+      (target) => opened.add(target.roomId),
+    );
+    addTearDown(subscription.cancel);
+
+    plugin.onResponse!(
+      NotificationResponse(
+        notificationResponseType:
+            NotificationResponseType.selectedNotificationAction,
+        payload: jsonEncode({'callAction': 'answer', 'callId': r'$ring'}),
+      ),
+    );
+    await pumpEventQueue();
+
+    expect(answered, [r'$ring']);
+    expect(opened, isEmpty);
+    expect(raised, 0, reason: 'the call raises the window when it answers');
+    expect(identical(windows.windowsCallNotifications, calls), isTrue);
   });
 
   Future<void> show(String roomId, String body) {

@@ -33,6 +33,9 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   system_links_.Attach(flutter_controller_->engine()->messenger());
   taskbar_badge_.Attach(flutter_controller_->engine()->messenger(), GetHandle());
+  toast_history_.Attach(flutter_controller_->engine()->messenger());
+  window_attention_.Attach(flutter_controller_->engine()->messenger(),
+                           GetHandle(), [this]() { Raise(); });
   window_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(), "cc.lxy.meteor/window",
@@ -67,6 +70,8 @@ void FlutterWindow::OnDestroy() {
   single_instance_.Retract();
   system_links_.Detach();
   taskbar_badge_.Detach();
+  toast_history_.Detach();
+  window_attention_.Detach();
   window_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;

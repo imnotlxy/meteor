@@ -164,5 +164,16 @@ void main() {
       expect(manifest, contains('ToastActivatorCLSID="$guid"'));
       expect(manifest, contains('<com:Class Id="$guid"'));
     });
+
+    test('lets calls ask for the microphone and the camera', () {
+      final manifest = template.readAsStringSync();
+      expect(manifest, contains('<DeviceCapability Name="microphone"/>'));
+      expect(manifest, contains('<DeviceCapability Name="webcam"/>'));
+      // The schema wants device capabilities after all others.
+      expect(
+        manifest.indexOf('<DeviceCapability'),
+        greaterThan(manifest.indexOf('<rescap:Capability')),
+      );
+    });
   });
 }

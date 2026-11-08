@@ -13,11 +13,13 @@ import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/darwin_call_notifications.dart';
 import 'package:meteor/services/darwin_platform.dart';
 import 'package:meteor/services/linux_notifications.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/notification_actions.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_conversation.dart';
 import 'package:meteor/services/notification_record.dart';
 import 'package:meteor/services/notification_target.dart';
+import 'package:meteor/services/windows_call_notifications.dart';
 
 /// Thin wrapper around [FlutterLocalNotificationsPlugin], or on Linux
 /// [LinuxNotifications], for Meteor.
@@ -43,6 +45,7 @@ class NotificationService {
     String? Function()? runningAccountId,
     _ActionRunner? runAction,
     bool? isMacOS,
+    WindowsCallNotifications Function(WindowsToasts toasts)? windowsCalls,
   }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
        _avatars = avatars ?? NotificationAvatarLoader.instance,
        _raiseWindow = raiseWindow ?? _raiseWindowsWindow,
@@ -53,6 +56,7 @@ class NotificationService {
     darwinCallNotifications = isMacOS ?? (!kIsWeb && Platform.isMacOS)
         ? DarwinCallNotifications(plugin: _plugin, ready: init)
         : null;
+    _windowsCalls = windowsCalls?.call(_PluginToasts(this));
   }
 
   @visibleForTesting
@@ -70,6 +74,7 @@ class NotificationService {
     )?
     runAction,
     bool? isMacOS,
+    WindowsCallNotifications Function(WindowsToasts toasts)? windowsCalls,
   }) : this._(
          plugin: plugin,
          avatars: avatars,
@@ -80,12 +85,20 @@ class NotificationService {
          runningAccountId: runningAccountId,
          runAction: runAction,
          isMacOS: isMacOS,
+         windowsCalls: windowsCalls,
        );
 
   static final NotificationService instance = NotificationService._(
     linux: !kIsWeb && Platform.isLinux
         ? LinuxNotifications(
             callRecord: FileNotificationRecord('call_notifications.json'),
+          )
+        : null,
+    windowsCalls: !kIsWeb && Platform.isWindows
+        ? (toasts) => WindowsCallNotifications(
+            toasts: toasts,
+            // As `CallCenter.forAccount(Hub.current)` takes it.
+            accountInFront: () => Hub.accountId,
           )
         : null,
   );
@@ -120,6 +133,11 @@ class NotificationService {
   /// The notifications of ringing calls on macOS, which go through the
   /// plugin as the messages' do.
   late final DarwinCallNotifications? darwinCallNotifications;
+
+  /// Set on Windows, where the toasts of ringing calls share the plugin and
+  /// its activator with those of messages.
+  late final WindowsCallNotifications? _windowsCalls;
+  WindowsCallNotifications? get windowsCallNotifications => _windowsCalls;
   final Future<void> Function() _raiseWindow;
   final bool _isAndroid;
   late final Future<MessagingStyleInformation?> Function(int id) _activeStyle;
@@ -1024,6 +1042,9 @@ class NotificationService {
     if (darwinCallNotifications?.handleResponse(response) ?? false) {
       return;
     }
+    if (_windowsCalls?.handleActivation(response.payload) ?? false) {
+      return;
+    }
     final target = NotificationTarget.decode(response.payload);
     if (target != null) {
       _open(target);
@@ -1132,4 +1153,59 @@ Future<void> handleNotificationActionInBackground(
         ? response.input ?? ''
         : null,
   );
+}
+
+/// The plugin's toasts, for [WindowsCallNotifications].
+class _PluginToasts implements WindowsToasts {
+  _PluginToasts(this._service);
+
+  final NotificationService _service;
+
+  FlutterLocalNotificationsWindows? get _windows => _service._plugin
+      .resolvePlatformSpecificImplementation<
+        FlutterLocalNotificationsWindows
+      >();
+
+  @override
+  Future<void> show(int id, String xml) =>
+      _run(() async => _windows?.showRawXml(id: id, xml: xml));
+
+  @override
+  Future<void> cancel(int id) => _run(() async => _windows?.cancel(id: id));
+
+  /// From the runner, as the plugin tells only the IDs of delivered toasts.
+  static const _history = MethodChannel('cc.lxy.meteor/toast_history');
+
+  @override
+  Future<List<DeliveredToast>> delivered() async {
+    final List<Object?>? toasts;
+    try {
+      toasts = await _history.invokeListMethod<Object?>('delivered');
+    } on PlatformException {
+      return const [];
+    } on MissingPluginException {
+      return const [];
+    }
+    return [
+      for (final toast in toasts ?? const <Object?>[])
+        if (toast case {'tag': final String tag, 'launch': final String? launch}
+            when int.tryParse(tag) != null)
+          (id: int.parse(tag), launch: launch),
+    ];
+  }
+
+  /// Like other desktop integration, a toast that cannot be shown or taken
+  /// back is not an error: the app's own incoming call view tells of it.
+  Future<void> _run(Future<void> Function() call) async {
+    try {
+      await _service.init();
+      await _service._serializePluginCall(call);
+    } on Exception {
+      // As thrown when Windows refuses the toast.
+    } on ArgumentError {
+      // As thrown for XML Windows cannot read.
+    } on StateError {
+      // As thrown when the plugin could not start.
+    }
+  }
 }
