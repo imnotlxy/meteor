@@ -36,6 +36,8 @@ class Actor {
 
   String get userId => _login.userId;
 
+  String get deviceId => _login.deviceId;
+
   String get password => _password(localpart);
 
   static String _password(String localpart) => '$localpart-e2e-password';
@@ -216,6 +218,37 @@ class Actor {
       'info': {'mimetype': 'image/png', 'w': width, 'h': height},
     },
   );
+
+  /// Returns the id of the sent event.
+  Future<String> sendEvent(
+    String roomId,
+    String type,
+    Map<String, Object?> content,
+  ) async {
+    final sent = await _request(
+      'PUT',
+      '${_roomPath(roomId)}/send/${Uri.encodeComponent(type)}/'
+          '${_nextTransactionId++}',
+      content,
+    );
+    return sent['event_id'] as String;
+  }
+
+  /// Returns the id of the sent event.
+  Future<String> setState(
+    String roomId,
+    String type,
+    String stateKey,
+    Map<String, Object?> content,
+  ) async {
+    final sent = await _request(
+      'PUT',
+      '${_roomPath(roomId)}/state/${Uri.encodeComponent(type)}/'
+          '${Uri.encodeComponent(stateKey)}',
+      content,
+    );
+    return sent['event_id'] as String;
+  }
 
   Future<void> setRoomAvatar(String roomId, String url) =>
       _request('PUT', '${_roomPath(roomId)}/state/m.room.avatar', {'url': url});

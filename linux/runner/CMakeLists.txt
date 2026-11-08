@@ -10,6 +10,7 @@ add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
   "system_links.cc"
+  "window_attention.cc"
   "window_frame.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )

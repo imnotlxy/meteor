@@ -4,12 +4,14 @@ import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart' show MediaDevice;
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/room_member_profile.dart';
+import 'package:meteor/services/call/call_alerts.dart';
 import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/call/call_media_controller.dart';
 import 'package:meteor/services/call/call_media_devices.dart';
 import 'package:meteor/services/call/call_session_link.dart';
 import 'package:meteor/services/call/call_system.dart';
 import 'package:meteor/services/call/ring_watch.dart';
+import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/native/hub.dart';
 
 const dm = '!dm:x';
@@ -301,9 +303,14 @@ class FakeDirectory implements CallDirectory {
       .where((change) => change.$1 == roomId)
       .map((change) => change.$2);
 
+  /// Holds [member] up until completed, as a slow profile query does.
+  Completer<void>? memberGate;
+
   @override
-  Future<RoomMemberProfile?> member(String roomId, String userId) async =>
-      members[userId];
+  Future<RoomMemberProfile?> member(String roomId, String userId) async {
+    await memberGate?.future;
+    return members[userId];
+  }
 }
 
 class FakeMicrophone implements MicrophoneAccess {
@@ -451,4 +458,86 @@ class CallHarness {
 
   /// Applied to each media as it is made.
   void Function(FakeCallMedia media)? configure;
+}
+
+/// The desktop's notifications of calls, which tests press the buttons of.
+class FakeCallNotifications implements LinuxCallNotifications {
+  FakeCallNotifications(this.log);
+
+  final List<String> log;
+
+  @override
+  LinuxCallNotificationHandlers? callHandlers;
+
+  LinuxCallNotificationLabels? lastLabels;
+
+  /// What each call's notification up says, by call.
+  final shown = <String, ({String title, String body, bool ringsHere})>{};
+
+  @override
+  Future<void> showCall({
+    required String callId,
+    required String title,
+    required String body,
+    required LinuxCallNotificationLabels labels,
+    required bool ringsHere,
+  }) async {
+    log.add('notify $callId');
+    lastLabels = labels;
+    shown[callId] = (title: title, body: body, ringsHere: ringsHere);
+  }
+
+  @override
+  Future<void> closeCall(String callId) async {
+    log.add('withdraw $callId');
+    shown.remove(callId);
+  }
+}
+
+class FakeRingtone implements Ringtone {
+  FakeRingtone(this.log);
+
+  final List<String> log;
+  var playing = false;
+
+  @override
+  Future<void> start() async {
+    log.add('ring');
+    playing = true;
+  }
+
+  @override
+  Future<void> stop() async {
+    log.add('stop ringing');
+    playing = false;
+  }
+}
+
+class FakeWindowAttention implements WindowAttention {
+  FakeWindowAttention(this.log);
+
+  final List<String> log;
+
+  @override
+  Future<void> request() async => log.add('ask attention');
+
+  @override
+  Future<void> clear() async => log.add('clear attention');
+
+  @override
+  Future<void> present(String? activationToken) async =>
+      log.add('present $activationToken');
+}
+
+/// Fake alert outlets, logging into one list.
+class AlertHarness {
+  final log = <String>[];
+  late final notifications = FakeCallNotifications(log);
+  late final ringtone = FakeRingtone(log);
+  late final attention = FakeWindowAttention(log);
+  late final outlets = CallAlertOutlets(
+    notifications: notifications,
+    ringtone: ringtone,
+    attention: attention,
+  );
 }

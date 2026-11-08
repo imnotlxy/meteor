@@ -7,6 +7,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "system_links.h"
+#include "window_attention.h"
 #include "window_frame.h"
 
 struct _MyApplication {
@@ -87,6 +88,8 @@ static void my_application_show_window(MyApplication* self) {
       fl_plugin_registry_get_registrar_for_plugin(FL_PLUGIN_REGISTRY(view),
                                                   "MeteorWindowFrame");
   window_frame_register_channel(
+      window, fl_plugin_registrar_get_messenger(window_frame_registrar));
+  window_attention_register_channel(
       window, fl_plugin_registrar_get_messenger(window_frame_registrar));
   g_autoptr(FlPluginRegistrar) system_links_registrar =
       fl_plugin_registry_get_registrar_for_plugin(FL_PLUGIN_REGISTRY(view),

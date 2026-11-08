@@ -18,6 +18,7 @@ import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/app_data_directory.dart';
+import 'package:meteor/services/call/call_alerts.dart';
 import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/call/call_system.dart';
 import 'package:meteor/services/chat_backgrounds.dart';
@@ -155,6 +156,7 @@ class _MainAppState extends State<MainApp> {
     () => appLocalizationsFor(_language),
   );
   StreamSubscription<TelecomAction>? _callSystemActions;
+  final _callAlertOutlets = CallAlertOutlets.forPlatform();
   HubException? _startupFailure;
 
   /// Counts the sessions shown, so that the next account's room list starts
@@ -549,6 +551,7 @@ class _MainAppState extends State<MainApp> {
                     center: _callCenter,
                     navigatorKey: _navigatorKey,
                     pageDepth: _pageDepthObserver.depth,
+                    alertOutlets: _callAlertOutlets,
                     child: child!,
                   ),
                 ),

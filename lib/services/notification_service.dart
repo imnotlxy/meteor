@@ -15,6 +15,7 @@ import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/notification_actions.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_conversation.dart';
+import 'package:meteor/services/notification_record.dart';
 import 'package:meteor/services/notification_target.dart';
 
 /// Thin wrapper around [FlutterLocalNotificationsPlugin], or on Linux
@@ -75,7 +76,11 @@ class NotificationService {
        );
 
   static final NotificationService instance = NotificationService._(
-    linux: !kIsWeb && Platform.isLinux ? LinuxNotifications() : null,
+    linux: !kIsWeb && Platform.isLinux
+        ? LinuxNotifications(
+            callRecord: FileNotificationRecord('call_notifications.json'),
+          )
+        : null,
   );
 
   static const _windowChannel = MethodChannel('cc.lxy.meteor/window');
@@ -100,6 +105,10 @@ class NotificationService {
 
   /// Set on Linux, where it stands in for [_plugin].
   final LinuxNotifications? _linux;
+
+  /// The notification server messages go to on Linux, which ringing calls
+  /// share.
+  LinuxNotifications? get linuxNotifications => _linux;
   final Future<void> Function() _raiseWindow;
   final bool _isAndroid;
   late final Future<MessagingStyleInformation?> Function(int id) _activeStyle;

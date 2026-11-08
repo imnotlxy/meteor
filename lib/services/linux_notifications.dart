@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:dbus/dbus.dart';
 import 'package:meteor/services/linux_session_bus.dart';
 import 'package:meteor/services/notification_avatar.dart';
+import 'package:meteor/services/notification_record.dart';
 
 /// Desktop notifications over `org.freedesktop.Notifications`, one per room,
 /// each with a button to mark the room as read and, on a server declaring
-/// `inline-reply`, a field to reply to it.
+/// `inline-reply`, a field to reply to it; and one per ringing call, with
+/// buttons to answer and decline it.
 ///
 /// Speaks D-Bus itself rather than through flutter_local_notifications, whose
 /// Linux side reports a missing session bus as an uncaught error of its signal
@@ -23,8 +25,15 @@ import 'package:meteor/services/notification_avatar.dart';
 /// a server that hangs or a bus that went away with a call on it, which the
 /// dbus package would leave unanswered forever. Only a room's next
 /// notification waits for its previous one, whose ID it replaces.
-class LinuxNotifications {
-  LinuxNotifications({DBusClient Function()? connect}) {
+///
+/// The notifications of calls, which never expire, are written down in
+/// [callRecord] while they are up, by their server and ID, and those an
+/// earlier run left are taken back on connecting to the same server.
+class LinuxNotifications implements LinuxCallNotifications {
+  LinuxNotifications({
+    DBusClient Function()? connect,
+    NotificationRecord? callRecord,
+  }) : _leftovers = LeftoverNotifications(callRecord) {
     _bus = LinuxSessionBus(
       probedName: _serverName,
       onConnected: _watchServer,
@@ -40,15 +49,24 @@ class LinuxNotifications {
   /// Both the installed desktop file's name and the themed icon's.
   static const _appId = 'cc.lxy.meteor';
   static const _category = 'im.received';
+  static const _callCategory = 'call.incoming';
   static const _openAction = 'default';
   static const _markReadAction = 'mark-read';
+  static const _answerAction = 'call-accept';
+  static const _declineAction = 'call-decline';
+  static const _criticalUrgency = 2;
+  static const _neverExpires = 0;
   static const _inlineReplyCapability = 'inline-reply';
   static const _inlineReplyAction = 'inline-reply';
   static const _closedByUser = 2;
   static const _serverDefaultTimeout = -1;
 
   late final LinuxSessionBus _bus;
+  final LeftoverNotifications _leftovers;
   LinuxNotificationHandlers _handlers = const LinuxNotificationHandlers();
+
+  @override
+  LinuxCallNotificationHandlers? callHandlers;
 
   /// The bus name of the running server, the only one whose signals count.
   String? _serverOwner;
@@ -60,17 +78,28 @@ class LinuxNotifications {
   /// What the running server declared it can do, asked once per server.
   Future<Set<String>>? _capabilities;
 
-  /// The server's ID of each room's visible notification. Lives only as long
-  /// as the process: a notification left by an earlier run is not replaced.
-  final Map<String, int> _idsByRoom = {};
+  /// The server's ID of each room's or call's visible notification. Lives
+  /// only as long as the isolate: a room's notification left by an earlier
+  /// run is not replaced, and a call's is taken back, see [_closeLeftovers].
+  final Map<_Key, int> _ids = {};
 
-  /// Each room's latest notification waiting for the connection, which nothing
-  /// here waits for: it may never come up.
-  final Map<String, _RoomNotification> _waitingByRoom = {};
+  /// The server each call's notification is up on, as [_serverOf] names it.
+  final Map<_Key, String> _callServers = {};
 
-  /// The `Notify` call each room is waiting on. A call taken out of here is
-  /// disowned, so its answer can no longer become a room's notification.
-  final Map<String, _NotifyCall> _callsByRoom = {};
+  /// The ID of the bus the connection is to, asked once per connection.
+  Future<String>? _busId;
+
+  /// Each latest notification waiting for the connection, which nothing here
+  /// waits for: it may never come up.
+  final Map<_Key, _Notification> _waiting = {};
+
+  /// The `Notify` call each notification is waiting on. A call taken out of
+  /// here is disowned, so its answer can no longer become a notification.
+  final Map<_Key, _NotifyCall> _calls = {};
+
+  /// The activation token the server handed along with the user's last click
+  /// on a notification, until the click itself arrives.
+  final Map<int, String> _activationTokens = {};
 
   /// [handlers] receive what the user does with a notification.
   ///
@@ -91,42 +120,104 @@ class LinuxNotifications {
           _forgetServer();
         },
       )
+      ..listen(_serverSignals(client, 'ActivationToken', 'us'), (signal) {
+        _activationTokens[signal.values[0].asUint32()] = signal.values[1]
+            .asString();
+      })
       ..listen(_serverSignals(client, 'ActionInvoked', 'us'), (signal) {
-        final roomId = _roomOf(signal.values[0].asUint32());
-        if (roomId == null) {
-          return;
-        }
-        switch (signal.values[1].asString()) {
-          case _openAction:
-            _handlers.onOpened?.call(roomId);
-          case _markReadAction:
-            _handlers.onMarkedRead?.call(roomId);
+        final id = signal.values[0].asUint32();
+        final token = _activationTokens.remove(id);
+        final action = signal.values[1].asString();
+        switch (_keyOf(id)) {
+          case (kind: _Kind.room, :final id):
+            switch (action) {
+              case _openAction:
+                _handlers.onOpened?.call(id);
+              case _markReadAction:
+                _handlers.onMarkedRead?.call(id);
+            }
+          case (kind: _Kind.call, :final id):
+            final handlers = callHandlers;
+            switch (action) {
+              case _openAction:
+                handlers?.onOpened(id, token);
+              case _answerAction:
+                handlers?.onAnswered(id, token);
+              case _declineAction:
+                handlers?.onDeclined(id);
+            }
+          case null:
         }
       })
       ..listen(_serverSignals(client, 'NotificationReplied', 'us'), (signal) {
-        final roomId = _roomOf(signal.values[0].asUint32());
-        if (roomId != null) {
-          _handlers.onReplied?.call(roomId, signal.values[1].asString());
+        if (_keyOf(signal.values[0].asUint32()) case (
+          kind: _Kind.room,
+          :final id,
+        )) {
+          _handlers.onReplied?.call(id, signal.values[1].asString());
         }
       })
       ..listen(_serverSignals(client, 'NotificationClosed', 'uu'), (signal) {
         final closedId = signal.values[0].asUint32();
-        final roomId = _roomOf(closedId);
-        _idsByRoom.removeWhere((_, id) => id == closedId);
-        if (roomId != null && signal.values[1].asUint32() == _closedByUser) {
-          _handlers.onDismissed?.call(roomId);
+        final key = _keyOf(closedId);
+        _ids.removeWhere((_, id) => id == closedId);
+        _activationTokens.remove(closedId);
+        if (key?.kind == _Kind.call) _saveCalls();
+        if (key case (kind: _Kind.room, :final id)
+            when signal.values[1].asUint32() == _closedByUser) {
+          _handlers.onDismissed?.call(id);
         }
       });
     _serverOwner = await client.getNameOwner(_serverName);
     _sendWaiting();
+    unawaited(_bus.runIfConnected(_closeLeftovers));
+  }
+
+  /// Takes back the notifications of calls an earlier run left up on the
+  /// server running now. Those on another are gone with it, and an ID of
+  /// theirs may now be another app's notification.
+  Future<void> _closeLeftovers(DBusClient client) async {
+    final leftovers = await _leftovers.take();
+    final server = leftovers.isEmpty ? null : await _serverOf(client);
+    for (final entry in leftovers) {
+      final separator = entry.lastIndexOf(' ');
+      final id = int.tryParse(entry.substring(separator + 1));
+      if (id != null && server != null && entry.startsWith('$server ')) {
+        unawaited(_closeNotification(id));
+      }
+    }
+    _saveCalls();
+  }
+
+  /// Names the running server so that no other bus or server shares the
+  /// name: the bus's own ID and the server's unique name on it. Null when
+  /// none is running.
+  Future<String?> _serverOf(DBusClient client) async {
+    try {
+      final busId = await (_busId ??= client.getId());
+      final owner = await client.getNameOwner(_serverName);
+      return owner == null ? null : '$busId $owner';
+    } on DBusMethodResponseException {
+      return null;
+    }
+  }
+
+  void _saveCalls() {
+    _callServers.removeWhere((key, _) => !_ids.containsKey(key));
+    unawaited(
+      _leftovers.save([
+        for (final MapEntry(:key, value: server) in _callServers.entries)
+          '$server ${_ids[key]}',
+      ]),
+    );
   }
 
   void _sendWaiting() {
-    final waiting = _waitingByRoom.entries.toList(growable: false);
-    _waitingByRoom.clear();
-    for (final MapEntry(key: roomId, value: notification) in waiting) {
+    final waiting = _waiting.entries.toList(growable: false);
+    _waiting.clear();
+    for (final MapEntry(:key, value: notification) in waiting) {
       // Whatever got through in the meantime is newer.
-      if (!_callsByRoom.containsKey(roomId)) {
+      if (!_calls.containsKey(key)) {
         unawaited(_notify(notification));
       }
     }
@@ -153,7 +244,7 @@ class LinuxNotifications {
 
   void _forgetServer() {
     _forgetIds();
-    _callsByRoom.clear();
+    _calls.clear();
   }
 
   /// A lost connection's calls end by themselves, and what is queued behind
@@ -161,12 +252,14 @@ class LinuxNotifications {
   /// one would only be out of date by the time another comes up.
   void _forgetConnection() {
     _forgetIds();
-    _waitingByRoom.clear();
+    _waiting.clear();
+    _busId = null;
   }
 
   void _forgetIds() {
     _serverGeneration++;
-    _idsByRoom.clear();
+    _ids.clear();
+    _activationTokens.clear();
     _capabilities = null;
   }
 
@@ -188,11 +281,10 @@ class LinuxNotifications {
     }();
   }
 
-  String? _roomOf(int id) {
-    for (final MapEntry(key: roomId, value: roomNotificationId)
-        in _idsByRoom.entries) {
-      if (roomNotificationId == id) {
-        return roomId;
+  _Key? _keyOf(int id) {
+    for (final MapEntry(:key, value: notificationId) in _ids.entries) {
+      if (notificationId == id) {
+        return key;
       }
     }
     return null;
@@ -207,10 +299,12 @@ class LinuxNotifications {
   /// that has gone would leave that wait unanswered, so it is asked something
   /// as well, which is what reveals the loss and ends the call.
   /// Whether the room has a notification up or on its way to the server.
-  bool shows(String roomId) =>
-      _idsByRoom.containsKey(roomId) ||
-      _callsByRoom.containsKey(roomId) ||
-      _waitingByRoom.containsKey(roomId);
+  bool shows(String roomId) {
+    final key = _roomKey(roomId);
+    return _ids.containsKey(key) ||
+        _calls.containsKey(key) ||
+        _waiting.containsKey(key);
+  }
 
   Future<void> show({
     required String roomId,
@@ -220,15 +314,37 @@ class LinuxNotifications {
     PreparedNotificationAvatar? image,
     bool silently = false,
   }) async {
-    final notification = _RoomNotification(
-      roomId: roomId,
+    await _show(
+      _Notification(
+        key: _roomKey(roomId),
+        title: title,
+        body: body,
+        roomLabels: labels,
+        image: image,
+        silently: silently,
+      ),
+    );
+  }
+
+  @override
+  Future<void> showCall({
+    required String callId,
+    required String title,
+    required String body,
+    required LinuxCallNotificationLabels labels,
+    required bool ringsHere,
+  }) => _show(
+    _Notification(
+      key: _callKey(callId),
       title: title,
       body: body,
-      labels: labels,
-      image: image,
-      silently: silently,
-    );
-    final call = _callsByRoom[roomId];
+      callLabels: labels,
+      silently: ringsHere,
+    ),
+  );
+
+  Future<void> _show(_Notification notification) async {
+    final call = _calls[notification.key];
     if (call != null) {
       call.next = notification;
       await _bus.runIfConnected((client) => client.nameHasOwner(_serverName));
@@ -237,76 +353,119 @@ class LinuxNotifications {
     }
   }
 
-  Future<void> _present(_RoomNotification notification) async {
+  Future<void> _present(_Notification notification) async {
     if (_bus.isConnected) {
       await _notify(notification);
     } else {
-      _waitingByRoom[notification.roomId] = notification;
+      _waiting[notification.key] = notification;
       unawaited(_bus.open());
     }
   }
 
-  Future<void> _notify(_RoomNotification notification) async {
-    final roomId = notification.roomId;
+  Future<void> _notify(_Notification notification) async {
+    final key = notification.key;
     final call = _NotifyCall();
-    _callsByRoom[roomId] = call;
+    _calls[key] = call;
     final reply = await _bus.run((client) async {
       // Reconnecting takes a while, and the room may be read by then.
-      if (!identical(_callsByRoom[roomId], call)) {
+      if (!identical(_calls[key], call)) {
         return null;
       }
       final capabilities = await _capabilitiesOf(client);
-      if (!identical(_callsByRoom[roomId], call)) {
+      if (!identical(_calls[key], call)) {
         return null;
       }
-      final canReply = capabilities.contains(_inlineReplyCapability);
-      final labels = notification.labels;
       // Worked out per attempt: a new connection means the old ID is void.
       call.serverGeneration = _serverGeneration;
-      return _call(client, 'Notify', [
+      final isCall = notification.callLabels != null;
+      final reply = await _call(client, 'Notify', [
         const DBusString(_appName),
-        DBusUint32(_idsByRoom[roomId] ?? 0),
+        DBusUint32(_ids[key] ?? 0),
         const DBusString(_appId),
         DBusString(notification.title),
         DBusString(notification.body),
-        DBusArray.string([
-          _openAction,
-          labels.open,
-          _markReadAction,
-          labels.markRead,
-          if (canReply) ...[_inlineReplyAction, labels.reply],
-        ]),
-        DBusDict.stringVariant({
-          'desktop-entry': const DBusString(_appId),
-          'category': const DBusString(_category),
-          if (notification.silently) 'suppress-sound': const DBusBoolean(true),
-          if (canReply) ...{
-            'x-kde-reply-placeholder-text': DBusString(labels.replyPlaceholder),
-            'x-kde-reply-submit-button-text': DBusString(labels.reply),
-          },
-          if (notification.image case final image?)
-            'image-data': _imageData(image),
-        }),
-        const DBusInt32(_serverDefaultTimeout),
+        DBusArray.string(_actionsOf(notification, capabilities)),
+        DBusDict.stringVariant(_hintsOf(notification, capabilities)),
+        // A call rings until it stops, which the app tells the server of.
+        DBusInt32(isCall ? _neverExpires : _serverDefaultTimeout),
       ], replySignature: DBusSignature('u'));
+      if (reply == null) return null;
+      // The server that answered, unless it has just gone, in which case
+      // the ID is forgotten with it.
+      final server = isCall ? await _serverOf(client) : null;
+      return (id: reply.values.first.asUint32(), server: server);
     });
 
-    if (!identical(_callsByRoom[roomId], call)) {
+    if (!identical(_calls[key], call)) {
       // Cancelled while on its way, so it must not stay up, and above all not
       // answer clicks once another account is signed in. Of a server that has
       // since gone, the ID means nothing.
       if (reply != null && call.serverGeneration == _serverGeneration) {
-        unawaited(_closeNotification(reply.values.first.asUint32()));
+        unawaited(_closeNotification(reply.id));
       }
       return;
     }
-    _callsByRoom.remove(roomId);
+    _calls.remove(key);
     if (reply != null) {
-      _idsByRoom[roomId] = reply.values.first.asUint32();
+      _ids[key] = reply.id;
+      if (reply.server case final server?) {
+        _callServers[key] = server;
+        _saveCalls();
+      }
     }
     if (call.next case final next?) {
       await _present(next);
     }
+  }
+
+  static List<String> _actionsOf(
+    _Notification notification,
+    Set<String> capabilities,
+  ) {
+    if (notification.callLabels case final labels?) {
+      // Labels on every button, as a server may show the default one too.
+      return [
+        _openAction,
+        labels.open,
+        _declineAction,
+        labels.decline,
+        _answerAction,
+        labels.answer,
+      ];
+    }
+    final labels = notification.roomLabels!;
+    return [
+      _openAction,
+      labels.open,
+      _markReadAction,
+      labels.markRead,
+      if (capabilities.contains(_inlineReplyCapability)) ...[
+        _inlineReplyAction,
+        labels.reply,
+      ],
+    ];
+  }
+
+  static Map<String, DBusValue> _hintsOf(
+    _Notification notification,
+    Set<String> capabilities,
+  ) {
+    final isCall = notification.callLabels != null;
+    final labels = notification.roomLabels;
+    final canReply =
+        labels != null && capabilities.contains(_inlineReplyCapability);
+    return {
+      'desktop-entry': const DBusString(_appId),
+      'category': DBusString(isCall ? _callCategory : _category),
+      // Critical ones stay until closed, rather than leaving for the tray.
+      if (isCall) 'urgency': const DBusByte(_criticalUrgency),
+      if (notification.silently) 'suppress-sound': const DBusBoolean(true),
+      if (canReply) ...{
+        'x-kde-reply-placeholder-text': DBusString(labels.replyPlaceholder),
+        'x-kde-reply-submit-button-text': DBusString(labels.reply),
+      },
+      if (notification.image case final image?) 'image-data': _imageData(image),
+    };
   }
 
   static DBusStruct _imageData(PreparedNotificationAvatar image) {
@@ -325,22 +484,29 @@ class LinuxNotifications {
 
   /// Takes the room's notification away, at once as far as clicks and later
   /// notifications go. The returned future only covers telling the server.
-  Future<void> close(String roomId) async {
-    _waitingByRoom.remove(roomId);
-    _callsByRoom.remove(roomId);
-    final id = _idsByRoom.remove(roomId);
+  Future<void> close(String roomId) => _close(_roomKey(roomId));
+
+  @override
+  Future<void> closeCall(String callId) => _close(_callKey(callId));
+
+  Future<void> _close(_Key key) async {
+    _waiting.remove(key);
+    _calls.remove(key);
+    final id = _ids.remove(key);
+    if (key.kind == _Kind.call) _saveCalls();
     if (id != null) {
       await _closeNotification(id);
     }
   }
 
-  /// Like [close] for every room, for when the account changes: clicks on
-  /// what is still up must not reach the next account.
+  /// Like [close] for every room and call, for when the account changes:
+  /// clicks on what is still up must not reach the next account.
   Future<void> closeAll() async {
-    final ids = _idsByRoom.values.toList(growable: false);
-    _idsByRoom.clear();
-    _waitingByRoom.clear();
-    _callsByRoom.clear();
+    final ids = _ids.values.toList(growable: false);
+    _ids.clear();
+    _waiting.clear();
+    _calls.clear();
+    _saveCalls();
     await Future.wait(ids.map(_closeNotification));
   }
 
@@ -409,21 +575,86 @@ class LinuxNotificationLabels {
   final String replyPlaceholder;
 }
 
-/// What [LinuxNotifications.show] was asked to show.
-class _RoomNotification {
-  const _RoomNotification({
-    required this.roomId,
+/// The notifications of ringing calls on the Linux desktop, one per call.
+///
+/// Like the rest of desktop integration, they are a convenience: nothing
+/// here throws when they cannot be shown, and the app's own incoming call
+/// view is what the user can rely on.
+abstract interface class LinuxCallNotifications {
+  /// What the user does with them; set by whoever shows them, as calls come
+  /// and go with the account in front.
+  LinuxCallNotificationHandlers? callHandlers;
+
+  /// Shows the notification of a call ringing, under [callId], which the
+  /// [callHandlers] are given back. [ringsHere] is for a call the app rings
+  /// for itself, which the desktop is not to add a sound to.
+  Future<void> showCall({
+    required String callId,
+    required String title,
+    required String body,
+    required LinuxCallNotificationLabels labels,
+    required bool ringsHere,
+  });
+
+  /// Takes the notification of the call away, at once as far as clicks go.
+  Future<void> closeCall(String callId);
+}
+
+/// What the user does with the notification of a ringing call, each given
+/// the call's ID and, for what brings the app forward, the activation token
+/// a server may hand along.
+class LinuxCallNotificationHandlers {
+  const LinuxCallNotificationHandlers({
+    required this.onOpened,
+    required this.onAnswered,
+    required this.onDeclined,
+  });
+
+  final void Function(String callId, String? activationToken) onOpened;
+  final void Function(String callId, String? activationToken) onAnswered;
+  final void Function(String callId) onDeclined;
+}
+
+/// The words on the notification of a call.
+class LinuxCallNotificationLabels {
+  const LinuxCallNotificationLabels({
+    required this.open,
+    required this.answer,
+    required this.decline,
+  });
+
+  final String open;
+  final String answer;
+  final String decline;
+}
+
+enum _Kind { room, call }
+
+/// Rooms and calls each have a notification of their own.
+typedef _Key = ({_Kind kind, String id});
+
+_Key _roomKey(String roomId) => (kind: _Kind.room, id: roomId);
+
+_Key _callKey(String callId) => (kind: _Kind.call, id: callId);
+
+/// What [LinuxNotifications] was asked to show: a room's, with
+/// [roomLabels], or a call's, with [callLabels].
+class _Notification {
+  const _Notification({
+    required this.key,
     required this.title,
     required this.body,
-    required this.labels,
-    required this.image,
+    this.roomLabels,
+    this.callLabels,
+    this.image,
     required this.silently,
   });
 
-  final String roomId;
+  final _Key key;
   final String title;
   final String body;
-  final LinuxNotificationLabels labels;
+  final LinuxNotificationLabels? roomLabels;
+  final LinuxCallNotificationLabels? callLabels;
   final PreparedNotificationAvatar? image;
   final bool silently;
 }
@@ -433,6 +664,6 @@ class _NotifyCall {
   /// The server the call last went to.
   int? serverGeneration;
 
-  /// The latest notification of the room waiting for this call's ID.
-  _RoomNotification? next;
+  /// The latest notification waiting for this call's ID.
+  _Notification? next;
 }

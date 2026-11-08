@@ -1,14 +1,19 @@
 // What of calls stays over every page: a ringing call, as a page of its own
 // on phones and a dialog in larger windows, and the bar back to the call
 // this device is in on pages that keep no place for it. Sits above the
-// navigator, so that it shows whichever page is open.
+// navigator, so that it shows whichever page is open. It also keeps the
+// alerts of ringing calls outside the app going, whose buttons answer and
+// decline as the app's do.
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/app_settings.dart';
 import 'package:meteor/constants/layout.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
+import 'package:meteor/services/call/call_alerts.dart';
 import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 
@@ -23,6 +28,7 @@ class CallLayer extends StatefulWidget {
     required this.center,
     required this.navigatorKey,
     this.pageDepth,
+    this.alertOutlets,
     required this.child,
   });
 
@@ -34,6 +40,9 @@ class CallLayer extends StatefulWidget {
   /// keeps a place for the call bar itself; over other pages the layer shows
   /// the bar at the bottom. Without it, the layer always does.
   final ValueListenable<int>? pageDepth;
+
+  /// Where ringing calls are told of outside the app; `null` for nowhere.
+  final CallAlertOutlets? alertOutlets;
   final Widget child;
 
   @override
@@ -43,22 +52,47 @@ class CallLayer extends StatefulWidget {
 class _CallLayerState extends State<CallLayer> {
   final _placement = CallScreenPlacement();
   StreamSubscription<void>? _screenRequests;
+  CallAlerts? _alerts;
+  AppSettingsController? _settings;
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
     _followScreenRequests();
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (_) => _reconsiderAlerts(),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final settings = AppSettingsScope.maybeRead(context);
+    if (!identical(settings, _settings)) {
+      _settings?.removeListener(_reconsiderAlerts);
+      _settings = settings?..addListener(_reconsiderAlerts);
+    }
+    _alerts ??= _makeAlerts();
   }
 
   @override
   void didUpdateWidget(CallLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.center != widget.center) _followScreenRequests();
+    if (!identical(oldWidget.center, widget.center) ||
+        !identical(oldWidget.alertOutlets, widget.alertOutlets)) {
+      _alerts?.dispose();
+      _alerts = _makeAlerts();
+    }
   }
 
   @override
   void dispose() {
     unawaited(_screenRequests?.cancel());
+    _alerts?.dispose();
+    _settings?.removeListener(_reconsiderAlerts);
+    _lifecycle.dispose();
     super.dispose();
   }
 
@@ -69,6 +103,33 @@ class _CallLayerState extends State<CallLayer> {
         (_) => _showCallScreen(),
       ),
     );
+  }
+
+  CallAlerts? _makeAlerts() {
+    final center = widget.center;
+    final outlets = widget.alertOutlets;
+    if (center == null || outlets == null) return null;
+    return CallAlerts(
+      center: center,
+      outlets: outlets,
+      localizations: () => context.l10n,
+      mayNotify: _mayNotify,
+      onAnswer: (call) => unawaited(_answer(call)),
+      onDecline: (call) => unawaited(_declineQuietly(center, call)),
+    );
+  }
+
+  void _reconsiderAlerts() => _alerts?.reconsider();
+
+  /// As for messages: the user's switch for notifications, and whether they
+  /// want them while the app is in front.
+  bool _mayNotify() {
+    final settings = _settings;
+    if (settings == null) return true;
+    final inFront =
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    return settings.notificationsEnabled &&
+        (!inFront || settings.notifyWhenAppInForeground);
   }
 
   void _showCallScreen() {
@@ -182,8 +243,8 @@ class _CallLayerState extends State<CallLayer> {
     );
   }
 
-  /// A shortcut has no button of its own to show a failure on; the call it
-  /// stands for keeps ringing, which tells the user.
+  /// A shortcut or a notification has no button of its own to show a
+  /// failure on; the call it stands for keeps ringing, which tells the user.
   Future<void> _declineQuietly(CallCenter center, IncomingCall call) async {
     try {
       await center.decline(call);

@@ -8,6 +8,7 @@ import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/notification_avatar.dart';
 
 import '../support/fake_notification_server.dart';
+import '../support/memory_notification_record.dart';
 
 const _roomA = '!a:localhost';
 const _roomB = '!b:localhost';
@@ -280,6 +281,233 @@ void main() {
 
       await notifications.closeAll();
       expect(server.closedIds, [idA, idB]);
+    });
+
+    group('of a call', () {
+      late List<String> callEvents;
+
+      setUp(() {
+        callEvents = [];
+        notifications.callHandlers = LinuxCallNotificationHandlers(
+          onOpened: (callId, token) => callEvents.add('open $callId $token'),
+          onAnswered: (callId, token) =>
+              callEvents.add('answer $callId $token'),
+          onDeclined: (callId) => callEvents.add('decline $callId'),
+        );
+      });
+
+      Future<void> showCall(String callId, {bool ringsHere = true}) =>
+          notifications.showCall(
+            callId: callId,
+            title: 'Bob',
+            body: 'Incoming voice call',
+            labels: const LinuxCallNotificationLabels(
+              open: 'Open',
+              answer: 'Answer',
+              decline: 'Decline',
+            ),
+            ringsHere: ringsHere,
+          );
+
+      /// Presses [action] of notification [id], which the server then
+      /// closes, as real servers do.
+      Future<void> press(int id, String action, {String? token}) =>
+          delivered(() async {
+            if (token != null) await server.activationToken(id, token);
+            await server.invoke(id, action);
+            await server.expire(id);
+          });
+
+      test(
+        'has labelled buttons to answer and decline, and stays up',
+        () async {
+          await showCall(r'$ring');
+
+          final sent = server.received.single;
+          expect(sent.summary, 'Bob');
+          expect(sent.body, 'Incoming voice call');
+          expect(sent.actions, [
+            'default',
+            'Open',
+            'call-decline',
+            'Decline',
+            'call-accept',
+            'Answer',
+          ]);
+          expect(sent.expireTimeout, 0);
+          expect(sent.hints, {
+            'desktop-entry': const DBusString('cc.lxy.meteor'),
+            'category': const DBusString('call.incoming'),
+            'urgency': const DBusByte(2),
+            'suppress-sound': const DBusBoolean(true),
+          });
+        },
+      );
+
+      test(
+        'leaves the sound to the server when the app does not ring',
+        () async {
+          await showCall(r'$ring', ringsHere: false);
+
+          expect(
+            server.received.single.hints,
+            isNot(contains('suppress-sound')),
+          );
+        },
+      );
+
+      test(
+        'the buttons answer and decline, with the activation token',
+        () async {
+          await showCall(r'$one');
+          await showCall(r'$two');
+          final [one, two] = server.received;
+
+          await press(two.id, 'call-accept', token: 'token-2');
+          await press(one.id, 'call-decline', token: 'token-1');
+
+          expect(callEvents, [r'answer $two token-2', r'decline $one']);
+          expect(openedRooms, isEmpty);
+        },
+      );
+
+      test('a click on the notification opens the app', () async {
+        await showCall(r'$ring');
+
+        await press(server.received.single.id, 'default');
+
+        expect(callEvents, [r'open $ring null']);
+        expect(openedRooms, isEmpty);
+      });
+
+      test('a room and a call of the same ID are told apart', () async {
+        await show(_roomA);
+        await showCall(_roomA);
+        final [room, call] = server.received;
+        expect(call.replacesId, 0);
+
+        await press(call.id, 'default');
+        await delivered(() => server.click(room.id));
+
+        expect(callEvents, ['open $_roomA null']);
+        expect(openedRooms, [_roomA]);
+      });
+
+      test('is taken back once the call stops ringing', () async {
+        await showCall(r'$ring');
+        final call = server.received.single;
+
+        final closed = server.closes.first;
+        await notifications.closeCall(r'$ring');
+        expect(await closed, call.id);
+        expect(server.closedIds, [call.id]);
+
+        await delivered(() async {
+          await server.invoke(call.id, 'call-accept');
+          await server.expire(call.id);
+        });
+        expect(callEvents, isEmpty);
+      });
+
+      test('one taken back on its way does not stay up', () async {
+        server.replyGate = Completer();
+        final showing = showCall(r'$ring');
+        await server.arrivals.first;
+
+        await notifications.closeCall(r'$ring');
+        final closed = server.closes.first;
+        server.replyGate!.complete();
+        await showing;
+
+        expect(await closed, server.received.single.id);
+      });
+    });
+  });
+
+  group('of calls left up by an earlier run', () {
+    late FakeNotificationServer server;
+    late MemoryNotificationRecord record;
+
+    setUp(() async {
+      server = await startServer();
+      record = MemoryNotificationRecord();
+    });
+
+    /// A run of the app, as a hot restart starts one: a new connection, the
+    /// same record.
+    Future<LinuxNotifications> run() async {
+      final run = LinuxNotifications(
+        connect: () => DBusClient(address),
+        callRecord: record,
+      );
+      await run.start(const LinuxNotificationHandlers());
+      return run;
+    }
+
+    Future<int> leaveCallUp(LinuxNotifications run, String callId) async {
+      final written = record.writes.firstWhere((list) => list.isNotEmpty);
+      await run.showCall(
+        callId: callId,
+        title: 'Bob',
+        body: 'Incoming voice call',
+        labels: const LinuxCallNotificationLabels(
+          open: 'Open',
+          answer: 'Answer',
+          decline: 'Decline',
+        ),
+        ringsHere: true,
+      );
+      await written;
+      return server.received.last.id;
+    }
+
+    test('are taken back by the next run', () async {
+      final left = await leaveCallUp(await run(), r'$ring');
+      expect(server.closedIds, isEmpty);
+
+      final emptied = record.writes.firstWhere((list) => list.isEmpty);
+      final closed = server.closes.first;
+      await run();
+
+      expect(await closed, left);
+      await emptied;
+    });
+
+    test('are written down only while up, and only for calls', () async {
+      final earlier = await run();
+      await earlier.show(
+        roomId: _roomA,
+        title: 'Bob',
+        body: 'hi',
+        labels: const LinuxNotificationLabels(
+          open: 'Open',
+          markRead: 'Mark as read',
+          reply: 'Reply',
+          replyPlaceholder: 'Write a reply',
+        ),
+      );
+      await leaveCallUp(earlier, r'$ring');
+      expect(record.entries, hasLength(1));
+
+      await earlier.closeCall(r'$ring');
+      expect(record.entries, isEmpty);
+
+      await run();
+      await pumpEventQueue();
+      expect(server.closedIds, [server.received.last.id]);
+    });
+
+    test('are left alone once the server they were on has gone', () async {
+      await leaveCallUp(await run(), r'$ring');
+      await server.stop();
+      server = await startServer();
+
+      final emptied = record.writes.firstWhere((list) => list.isEmpty);
+      final next = await run();
+      await emptied;
+      // Sent after any taking back, on the same connection.
+      await leaveCallUp(next, r'$next');
+      expect(server.closedIds, isEmpty);
     });
   });
 

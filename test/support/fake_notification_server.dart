@@ -83,6 +83,11 @@ class FakeNotificationServer extends DBusObject {
   Future<void> invoke(int id, String action) =>
       emitSignal(_name, 'ActionInvoked', [DBusUint32(id), DBusString(action)]);
 
+  /// Hands the token of the click on a notification along, which servers
+  /// send just before the click itself.
+  Future<void> activationToken(int id, String token) =>
+      emitSignal(_name, 'ActivationToken', [DBusUint32(id), DBusString(token)]);
+
   /// Submits the notification's reply field.
   Future<void> reply(int id, String text) => emitSignal(
     _name,

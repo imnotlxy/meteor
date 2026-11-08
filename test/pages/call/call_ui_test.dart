@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livekit_client/livekit_client.dart' show MediaDevice;
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/pages/call/call_button.dart';
@@ -13,12 +14,14 @@ import 'package:meteor/pages/call/call_scope.dart';
 import 'package:meteor/pages/call/call_widgets.dart';
 import 'package:meteor/pages/call/incoming_call.dart';
 import 'package:meteor/pages/call/call_status.dart';
+import 'package:meteor/services/call/call_alerts.dart';
 import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/call/call_media_controller.dart';
 import 'package:meteor/services/call/call_media_devices.dart';
 import 'package:meteor/services/call/call_system.dart';
 import 'package:meteor/services/native/hub.dart';
 
+import '../../support/test_settings.dart';
 import 'call_fakes.dart';
 
 const _en = Locale('en');
@@ -34,6 +37,8 @@ Future<void> pumpCallApp(
   Locale locale = _en,
   Size? size,
   ValueListenable<int>? pageDepth,
+  CallAlertOutlets? alertOutlets,
+  AppSettingsController? settings,
 }) async {
   if (size != null) {
     tester.view.physicalSize = size;
@@ -41,30 +46,32 @@ Future<void> pumpCallApp(
     addTearDown(tester.view.reset);
   }
   final navigatorKey = GlobalKey<NavigatorState>();
-  await tester.pumpWidget(
-    MaterialApp(
-      navigatorKey: navigatorKey,
-      locale: locale,
-      localizationsDelegates: appLocalizationsDelegates,
-      supportedLocales: appSupportedLocales,
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(disableAnimations: true),
-        child: CallLayer(
-          center: harness.center,
-          navigatorKey: navigatorKey,
-          pageDepth: pageDepth,
-          child: child!,
-        ),
+  final app = MaterialApp(
+    navigatorKey: navigatorKey,
+    locale: locale,
+    localizationsDelegates: appLocalizationsDelegates,
+    supportedLocales: appSupportedLocales,
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(disableAnimations: true),
+      child: CallLayer(
+        center: harness.center,
+        navigatorKey: navigatorKey,
+        pageDepth: pageDepth,
+        alertOutlets: alertOutlets,
+        child: child!,
       ),
-      home:
-          home ??
-          Scaffold(
-            appBar: AppBar(
-              title: const Text('Bob'),
-              actions: const [CallButton(roomId: dm)],
-            ),
-          ),
     ),
+    home:
+        home ??
+        Scaffold(
+          appBar: AppBar(
+            title: const Text('Bob'),
+            actions: const [CallButton(roomId: dm)],
+          ),
+        ),
+  );
+  await tester.pumpWidget(
+    settings == null ? app : AppSettingsScope(controller: settings, child: app),
   );
   await tester.pumpAndSettle();
 }
@@ -142,6 +149,38 @@ Future<void> pumpCallView(
 }
 
 void main() {
+  group('with the notification settings', () {
+    late AppSettingsController settings;
+
+    setUp(() async {
+      settings = createTestSettings();
+      await settings.setNotificationsEnabled(false);
+    });
+
+    testWidgets('a ringing call is notified of once they allow it', (
+      tester,
+    ) async {
+      final harness = CallHarness();
+      final alerts = AlertHarness();
+      await harness.center.start();
+      await pumpCallApp(
+        tester,
+        harness,
+        alertOutlets: alerts.outlets,
+        settings: settings,
+      );
+      harness.directory.ring([incoming()]);
+      await tester.pumpAndSettle();
+      expect(find.text('Incoming voice call'), findsOneWidget);
+      expect(alerts.ringtone.playing, isTrue);
+      expect(alerts.notifications.shown, isEmpty);
+
+      await tester.runAsync(() => settings.setNotificationsEnabled(true));
+      await tester.pumpAndSettle();
+      expect(alerts.notifications.shown.keys, [r'$ring']);
+    });
+  });
+
   group('ringing', () {
     testWidgets('a ringing call shows over the page and is answered', (
       tester,
@@ -228,6 +267,38 @@ void main() {
       harness.directory.ring(const []);
       await tester.pumpAndSettle();
       expect(find.text('Incoming voice call'), findsNothing);
+    });
+
+    testWidgets('the buttons of its notification answer and decline as the '
+        'app does', (tester) async {
+      final harness = CallHarness();
+      final alerts = AlertHarness();
+      await harness.center.start();
+      await pumpCallApp(tester, harness, alertOutlets: alerts.outlets);
+      harness.directory.ring([
+        incoming(),
+        incoming(roomId: '!other:x', eventId: r'$other'),
+      ]);
+      await tester.pumpAndSettle();
+      expect(alerts.notifications.shown.keys, [r'$ring', r'$other']);
+      expect(alerts.ringtone.playing, isTrue);
+
+      alerts.notifications.callHandlers!.onDeclined(r'$other');
+      await tester.pumpAndSettle();
+      expect(harness.log, contains(r'decline !other:x $other'));
+
+      alerts.notifications.callHandlers!.onAnswered(r'$ring', 'token');
+      await tester.pumpAndSettle();
+      expect(harness.log, contains('join $dm audio mic=true camera=false'));
+      expect(find.byType(CallPage), findsOneWidget);
+      expect(alerts.log, contains('present token'));
+      expect(alerts.log, contains(r'withdraw $ring'));
+
+      harness.directory.ring([]);
+      await tester.pumpAndSettle();
+      expect(alerts.notifications.shown, isEmpty);
+      expect(alerts.ringtone.playing, isFalse);
+      expect(alerts.log, contains('clear attention'));
     });
 
     testWidgets('the keyboard answers and declines', (tester) async {
