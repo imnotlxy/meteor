@@ -232,16 +232,18 @@ fn transfer_error(error: &UploadError) -> (TransferError, bool) {
             TransferError::from_net("Upload failed", error),
             error.is_transient(),
         ),
-        UploadError::Failed(failure) => (upload_failure(*failure), false),
+        UploadError::Failed(failure) => (upload_failure(failure), false),
     }
 }
 
-fn upload_failure(failure: SendFailure) -> TransferError {
+fn upload_failure(failure: &SendFailure) -> TransferError {
     let code = match failure {
         SendFailure::FileChanged => TransferFailure::FileChanged,
         SendFailure::TooLarge => TransferFailure::TooLarge,
         SendFailure::Forbidden | SendFailure::NotJoined => TransferFailure::Forbidden,
-        SendFailure::Encryption | SendFailure::Refused => TransferFailure::Unknown,
+        SendFailure::Encryption
+        | SendFailure::Refused
+        | SendFailure::VerifiedIdentityChanged(_) => TransferFailure::Unknown,
     };
     TransferError::new(code, "Upload failed")
 }
@@ -566,7 +568,7 @@ impl Media {
                 let step = Step::Fail {
                     error: match uploaded {
                         true => message_failure(),
-                        false => upload_failure(SendFailure::of(row)),
+                        false => upload_failure(&SendFailure::of(row)),
                     },
                     retries_automatically: false,
                 };

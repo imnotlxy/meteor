@@ -952,7 +952,7 @@ impl SendQueue {
                     return Ok(SendOutcome::Gone);
                 }
                 Ok(SendUpdate::Echo(echo)) if echo.transaction_id == txn_id => {
-                    (echo.state == LocalSendState::Failed).then_some(echo.room_id)
+                    matches!(echo.state, LocalSendState::Failed(_)).then_some(echo.room_id)
                 }
                 Ok(SendUpdate::Paused {
                     room_id,

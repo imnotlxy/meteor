@@ -818,15 +818,15 @@ impl Security {
             reason: error.message,
         };
         self.finish_flow(request, FlowOutcome::Cancelled(cancelled));
-        self.send_cancel(request.cancel());
+        self.send_cancel(request.other_user(), request.cancel());
     }
 
     /// The other side is owed a cancel however long the network stays away,
     /// and long after the flow is over here, so it goes out with what the
     /// machine has to send, which is offered again with every sync round.
-    fn send_cancel(&self, cancel: Option<OutgoingVerificationRequest>) {
+    fn send_cancel(&self, other_user: &UserId, cancel: Option<OutgoingVerificationRequest>) {
         match cancel {
-            Some(cancel) => self.outgoing.owe(cancel.into()),
+            Some(cancel) => self.outgoing.owe(cancel.into(), other_user.to_owned()),
             None => self.driver.wake_outgoing(),
         }
     }
@@ -1046,7 +1046,7 @@ impl Security {
             && flow.outcome.is_none()
             && !flow.request.is_cancelled()
         {
-            self.send_cancel(flow.request.cancel());
+            self.send_cancel(flow.request.other_user(), flow.request.cancel());
         }
     }
 
@@ -1084,7 +1084,10 @@ impl Security {
             .update(&flow.user_id, &flow.flow_id, |flow| {
                 flow.reported_mismatch = true;
             });
-        self.send_cancel(sas.cancel_with_code(CancelCode::MismatchedSas));
+        self.send_cancel(
+            sas.other_user_id(),
+            sas.cancel_with_code(CancelCode::MismatchedSas),
+        );
         Ok(())
     }
 

@@ -13,7 +13,7 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
     ChatMessage message,
     _UnsentMessageAction action,
   ) async {
-    final transactionId = message.transactionId;
+    final transactionId = message.unsentTransactionId;
     if (transactionId == null) {
       return;
     }

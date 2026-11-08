@@ -7,6 +7,25 @@ Widget sendStatusSlotForTesting({
 }) => _SendStatusSlot(state: state, onTapUnsent: onTapUnsent);
 
 @visibleForTesting
+Widget sendFailedCaptionForTesting({
+  required ChatSendFailure? failure,
+  required VoidCallback onTap,
+}) => _SendFailedCaption(failure: failure, onTap: onTap);
+
+@visibleForTesting
+Widget unsentMessageActionsSheetForTesting({
+  required ChatSendFailure? failure,
+  required ValueChanged<String> onSelected,
+  required ValueChanged<String> onReview,
+  bool isChange = false,
+}) => _UnsentMessageActionsSheet(
+  failure: failure,
+  isChange: isChange,
+  onSelected: (action) => onSelected(action.name),
+  onReview: onReview,
+);
+
+@visibleForTesting
 Widget uploadProgressCaptionForTesting({required String transactionId}) =>
     _UploadProgressCaption(transactionId: transactionId);
 
@@ -161,21 +180,32 @@ class _UploadProgressCaption extends StatelessWidget {
   }
 }
 
+/// Under a failed bubble: why it was held back where the user has more to do
+/// than to retry, or that it can be retried.
 class _SendFailedCaption extends StatelessWidget {
+  final ChatSendFailure? failure;
   final VoidCallback onTap;
 
-  const _SendFailedCaption({required this.onTap});
+  const _SendFailedCaption({required this.failure, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
+    final text = switch (failure) {
+      ChatSendFailureIdentityChanged(:final users) when users.length == 1 =>
+        l10n.messageHeldBackIdentityChanged(users.single.displayName),
+      ChatSendFailureIdentityChanged(:final users) =>
+        l10n.messageHeldBackIdentitiesChanged(users.length),
+      null => l10n.messageNotDeliveredTapToRetry,
+    };
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
         child: Text(
-          context.l10n.messageNotDeliveredTapToRetry,
+          text,
           style: theme.textTheme.labelSmall?.copyWith(
             color: theme.colorScheme.error,
           ),
@@ -187,21 +217,60 @@ class _SendFailedCaption extends StatelessWidget {
 
 enum _UnsentMessageAction { retry, discard }
 
+/// What the user can do about an unsent message. One held back by changed
+/// identities says so first, with a way to each of their profiles, where the
+/// verification can be withdrawn or done again.
 class _UnsentMessageActionsSheet extends StatelessWidget {
-  final ValueChanged<_UnsentMessageAction> onSelected;
+  final ChatSendFailure? failure;
 
-  const _UnsentMessageActionsSheet({required this.onSelected});
+  /// What is unsent is a change of the message, like an edit, which
+  /// discarding drops while the message stays.
+  final bool isChange;
+  final ValueChanged<_UnsentMessageAction> onSelected;
+  final ValueChanged<String> onReview;
+
+  const _UnsentMessageActionsSheet({
+    required this.failure,
+    required this.isChange,
+    required this.onSelected,
+    required this.onReview,
+  });
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final l10n = context.l10n;
+    final changed = switch (failure) {
+      ChatSendFailureIdentityChanged(:final users) => users,
+      null => const <ChangedIdentity>[],
+    };
     return SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (changed.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text(
+                l10n.messageHeldBackIdentityChangedHint,
+                style: textTheme.bodyMedium?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            for (final user in changed)
+              ListTile(
+                key: ValueKey('held-back-review-${user.userId}'),
+                leading: const Icon(Icons.gpp_maybe_outlined),
+                title: Text(l10n.messageHeldBackReview(user.displayName)),
+                onTap: () => onReview(user.userId),
+              ),
+          ],
           ListTile(
             leading: const Icon(Icons.refresh_rounded),
-            title: Text(context.l10n.retry),
+            title: Text(l10n.retry),
             onTap: () => onSelected(_UnsentMessageAction.retry),
           ),
           ListTile(
@@ -210,7 +279,7 @@ class _UnsentMessageActionsSheet extends StatelessWidget {
               color: colorScheme.error,
             ),
             title: Text(
-              context.l10n.delete,
+              isChange ? l10n.unsentChangeDiscard : l10n.delete,
               style: TextStyle(color: colorScheme.error),
             ),
             onTap: () => onSelected(_UnsentMessageAction.discard),

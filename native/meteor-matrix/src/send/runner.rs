@@ -20,8 +20,9 @@ async fn settle(
         Ok(Delivered::Event(event_id)) => queue.mark_sent(row.clone(), event_id).await?,
         Ok(Delivered::Media(fields)) => queue.mark_uploaded(row.clone(), fields).await?,
         Err(Stopped::Failed(failure)) => {
+            let may_have_left = may_have_left(&failure);
             queue.mark_failed(row.clone(), failure).await?;
-            if may_have_left(failure) {
+            if may_have_left {
                 left_elsewhere.request();
             }
         }

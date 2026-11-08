@@ -1,8 +1,8 @@
 //! What a row of the send queue holds, in the encoding only this module reads.
 
-use meteor_dto::{ErrorCode, HubError};
+use meteor_dto::{ChangedIdentityData, ChatSendFailureData, ErrorCode, HubError};
 use meteor_store::{SendKind, SendRow, SendStage};
-use ruma::{OwnedEventId, OwnedTransactionId};
+use ruma::{OwnedEventId, OwnedTransactionId, OwnedUserId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -109,8 +109,16 @@ pub fn unsent_attachment(row: &SendRow) -> Option<String> {
     request.attachment.filter(|_| !request.discarded)
 }
 
+/// A member whose verified identity was replaced, named as the room knew them
+/// when the message was held back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedIdentity {
+    pub user_id: OwnedUserId,
+    pub display_name: String,
+}
+
 /// Why a request stopped until the user does something about it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SendFailure {
     /// The server said no, usually because the user is not in the room or may
     /// not do this there.
@@ -125,22 +133,43 @@ pub enum SendFailure {
     FileChanged,
     /// Any other answer that says trying again won't help.
     Refused,
+    /// Members the user verified have a new identity, which gets no key
+    /// until the user verifies it or withdraws the verification.
+    VerifiedIdentityChanged(Vec<ChangedIdentity>),
 }
 
 impl SendFailure {
     /// `context` says what failed.
-    pub fn to_hub(self, context: &str) -> HubError {
+    pub fn to_hub(&self, context: &str) -> HubError {
         let code = match self {
             Self::Forbidden | Self::NotJoined => ErrorCode::Forbidden,
             Self::TooLarge => ErrorCode::TooLarge,
             Self::FileChanged => ErrorCode::Invalid,
-            Self::Encryption | Self::Refused => ErrorCode::Unknown,
+            Self::Encryption | Self::Refused | Self::VerifiedIdentityChanged(_) => {
+                ErrorCode::Unknown
+            }
         };
         HubError::new(code, context)
     }
 
-    pub(crate) fn encoded(self) -> Vec<u8> {
-        serde_json::to_vec(&self).unwrap_or_default()
+    pub(crate) fn encoded(&self) -> Vec<u8> {
+        serde_json::to_vec(self).unwrap_or_default()
+    }
+
+    /// What the timeline says about it beyond that it failed.
+    pub(super) fn shown(self) -> Option<ChatSendFailureData> {
+        match self {
+            Self::VerifiedIdentityChanged(changed) => {
+                let users = changed.into_iter().map(|changed| ChangedIdentityData {
+                    user_id: changed.user_id.to_string(),
+                    display_name: changed.display_name,
+                });
+                Some(ChatSendFailureData::VerifiedIdentityChanged {
+                    users: users.collect(),
+                })
+            }
+            _ => None,
+        }
     }
 
     /// Rows that fail to read as a failure failed for all that is known.

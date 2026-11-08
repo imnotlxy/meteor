@@ -6,7 +6,7 @@ use super::{driver::CryptoError, outgoing::OutgoingRequests};
 use futures_util::future::BoxFuture;
 use matrix_sdk_crypto::types::requests::RoomMessageRequest;
 use ruma::{
-    OwnedEventId, OwnedTransactionId, RoomId, TransactionId,
+    OwnedEventId, OwnedTransactionId, RoomId, TransactionId, UserId,
     api::client::message::send_message_event,
     events::{
         AnyMessageLikeEventContent, MessageLikeEventContent,
@@ -16,10 +16,12 @@ use ruma::{
 };
 
 /// Puts an event into its room, encrypted if the room is, under `txn_id`.
+/// The events are steps of verifications, with `verifying` where known.
 pub trait RoomEvents: Send + Sync {
     fn send<'a>(
         &'a self,
         outgoing: &'a OutgoingRequests,
+        verifying: Option<&'a UserId>,
         room_id: &'a RoomId,
         event_type: &'a str,
         content: Raw<AnyMessageLikeEventContent>,
@@ -32,11 +34,13 @@ impl dyn RoomEvents {
         &self,
         outgoing: &OutgoingRequests,
         request: &RoomMessageRequest,
+        verifying: Option<&UserId>,
     ) -> Result<send_message_event::v3::Response, CryptoError> {
         let event_type = request.content.event_type().to_string();
         let content = serde_json::to_string(&request.content).and_then(Raw::from_json_string)?;
         self.send(
             outgoing,
+            verifying,
             &request.room_id,
             &event_type,
             content,
@@ -58,6 +62,7 @@ impl dyn RoomEvents {
         let sent = self
             .send(
                 outgoing,
+                None,
                 room_id,
                 &event_type,
                 content,

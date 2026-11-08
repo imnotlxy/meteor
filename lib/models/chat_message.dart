@@ -587,6 +587,61 @@ enum ChatMessageSendState {
       enumFromJsonOrNull(values, value);
 }
 
+/// Why a failed local echo is held back, where the user has more to do about
+/// it than to retry or delete it.
+sealed class ChatSendFailure {
+  const ChatSendFailure();
+
+  static ChatSendFailure? fromJson(JsonMap? json) {
+    if (json == null) return null;
+    return switch (json.string('kind')) {
+      'verifiedIdentityChanged' => ChatSendFailureIdentityChanged(
+        json.list('users', ChangedIdentity.fromJson),
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// Members the user had verified have a new identity, which gets no key for
+/// the message until the user verifies it again or withdraws the
+/// verification.
+final class ChatSendFailureIdentityChanged extends ChatSendFailure {
+  final List<ChangedIdentity> users;
+
+  const ChatSendFailureIdentityChanged(this.users);
+}
+
+/// A change of a message, like an edit, that failed to send. It has no bubble
+/// of its own, so the message it changes offers to retry or discard it.
+class ChatFailedChange {
+  final String transactionId;
+  final ChatSendFailure? failure;
+
+  const ChatFailedChange({required this.transactionId, this.failure});
+
+  static ChatFailedChange? fromJson(JsonMap? json) {
+    if (json == null) return null;
+    return ChatFailedChange(
+      transactionId: json.string('transactionId'),
+      failure: ChatSendFailure.fromJson(json.mapOrNull('failure')),
+    );
+  }
+}
+
+/// A member as the room named them when their identity held a message back.
+class ChangedIdentity {
+  final String userId;
+  final String displayName;
+
+  const ChangedIdentity({required this.userId, required this.displayName});
+
+  factory ChangedIdentity.fromJson(JsonMap json) => ChangedIdentity(
+    userId: json.string('userId'),
+    displayName: json.string('displayName'),
+  );
+}
+
 enum ChatReplyStatus {
   /// Not fetched yet; `NativeTimeline.fetchReplyDetails` fetches it.
   unavailable,
@@ -667,7 +722,11 @@ class ChatMessage {
   /// Set on thread roots in the room's main timeline.
   final ChatThreadSummary? threadSummary;
   final ChatMessageSendState? sendState;
+
+  /// Set on some failed local echoes, see [ChatSendFailure].
+  final ChatSendFailure? sendFailure;
   final String? transactionId;
+  final ChatFailedChange? failedChange;
 
   /// System messages tell of the room rather than say something.
   bool get isSystem => switch (content) {
@@ -719,6 +778,20 @@ class ChatMessage {
   /// Waiting and failed local echoes can be retried or discarded.
   bool get hasUnsentActions =>
       sendState == ChatMessageSendState.waiting || isSendFailed;
+
+  /// Whether the bubble says that it, or a change of it, was not sent.
+  bool get showsSendFailure => isSendFailed || failedChange != null;
+
+  /// The send queue row that retrying or discarding acts on: the message
+  /// itself while it is unsent, else a change of it that failed.
+  String? get unsentTransactionId =>
+      hasUnsentActions ? transactionId : failedChange?.transactionId;
+
+  ChatSendFailure? get unsentFailure =>
+      hasUnsentActions ? sendFailure : failedChange?.failure;
+
+  /// Discarding drops a failed change and keeps the message as it was.
+  bool get unsentIsChange => !hasUnsentActions && failedChange != null;
 
   /// The picture a preview may show: none while it is a spoiler the user has
   /// not [revealed], so every preview masks spoilers the same way.
@@ -851,7 +924,9 @@ class ChatMessage {
     this.replyDetails,
     this.threadSummary,
     this.sendState,
+    this.sendFailure,
     this.transactionId,
+    this.failedChange,
   });
 
   /// Decodes `ChatMessageData` from `native/meteor-dto/src/messages.rs`.
@@ -889,7 +964,9 @@ class ChatMessage {
           ? null
           : ChatThreadSummary.fromJson(threadSummary),
       sendState: ChatMessageSendState.fromJson(json.stringOrNull('sendState')),
+      sendFailure: ChatSendFailure.fromJson(json.mapOrNull('sendFailure')),
       transactionId: json.stringOrNull('transactionId'),
+      failedChange: ChatFailedChange.fromJson(json.mapOrNull('failedChange')),
     );
   }
 }

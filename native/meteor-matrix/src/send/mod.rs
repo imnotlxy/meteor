@@ -40,16 +40,18 @@ pub use limits::RoomGates;
 pub use machine_messages::MachineMessages;
 pub use pipeline::{MediaUploader, NoUploader, RoomMessages, UploadError};
 pub use queue::{SendOutcome, SendQueue};
+pub use request::{ChangedIdentity, SendFailure, unsent_attachment};
 pub(crate) use request::{QueuedRequest, Target};
-pub use request::{SendFailure, unsent_attachment};
 pub use runner::run;
 
 #[cfg(all(test, unix))]
 mod crash_tests;
 #[cfg(test)]
-pub(crate) mod live_tests;
+mod identity_tests;
 #[cfg(test)]
 mod limits_tests;
+#[cfg(test)]
+pub(crate) mod live_tests;
 #[cfg(test)]
 mod machine_tests;
 #[cfg(test)]

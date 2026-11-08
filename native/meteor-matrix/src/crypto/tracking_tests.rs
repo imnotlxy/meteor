@@ -1,5 +1,5 @@
 use super::{
-    RoomMembersChange, changes_key_recipients,
+    HoldBack, RoomMembersChange, changes_key_recipients,
     test_server::{ALICE, BOB, TestDevice, TestServer, owned_user},
 };
 use matrix_sdk_crypto::EncryptionSettings;
@@ -67,6 +67,7 @@ async fn encrypted_for(device: &TestDevice, names: &[&str]) {
             room(),
             &users(names),
             EncryptionSettings::default(),
+            HoldBack::EveryChangedIdentity,
             "m.room.message",
             &content.cast_unchecked(),
         )

@@ -231,6 +231,8 @@ class _UserProfilePageState extends State<UserProfilePage> {
       _isAcceptingIdentity = true;
       _identityError = null;
     });
+    final withdraws =
+        _verificationStatus == UserVerificationStatus.verificationViolation;
     HubException? failure;
     try {
       await Hub.acknowledgeIdentityChange(widget.userId);
@@ -243,7 +245,9 @@ class _UserProfilePageState extends State<UserProfilePage> {
       if (failure != null) {
         _identityError = hubErrorMessage(
           context.l10n,
-          context.l10n.identityWarningAcknowledgeFailed,
+          withdraws
+              ? context.l10n.userProfileWithdrawVerificationFailed
+              : context.l10n.identityWarningAcknowledgeFailed,
           failure,
         );
       }
@@ -816,8 +820,9 @@ class _ProfileActionRow extends StatelessWidget {
 }
 
 /// Explains that the user's identity changed since it was trusted, with the
-/// same choices as the chat's identity warning.
-class _IdentityChangedNotice extends StatelessWidget {
+/// same choices as the chat's identity warning. A verification is only
+/// withdrawn after the card asked again, as that can't be taken back.
+class _IdentityChangedNotice extends StatefulWidget {
   final String name;
   final UserVerificationStatus status;
   final bool isAccepting;
@@ -837,11 +842,34 @@ class _IdentityChangedNotice extends StatelessWidget {
   });
 
   @override
+  State<_IdentityChangedNotice> createState() => _IdentityChangedNoticeState();
+}
+
+class _IdentityChangedNoticeState extends State<_IdentityChangedNotice> {
+  bool _isConfirmingWithdrawal = false;
+
+  bool get _wasVerified =>
+      widget.status == UserVerificationStatus.verificationViolation;
+
+  @override
+  void didUpdateWidget(_IdentityChangedNotice oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_wasVerified) {
+      _isConfirmingWithdrawal = false;
+    }
+  }
+
+  void _withdraw() {
+    setState(() => _isConfirmingWithdrawal = false);
+    widget.onAccept();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final l10n = context.l10n;
-    final wasVerified = status == UserVerificationStatus.verificationViolation;
+    final wasVerified = _wasVerified;
     final background = wasVerified
         ? colorScheme.errorContainer
         : colorScheme.tertiaryContainer;
@@ -849,7 +877,8 @@ class _IdentityChangedNotice extends StatelessWidget {
         ? colorScheme.onErrorContainer
         : colorScheme.onTertiaryContainer;
     final buttonStyle = TextButton.styleFrom(foregroundColor: foreground);
-    final isBusy = isAccepting || isStartingVerification;
+    final isBusy = widget.isAccepting || widget.isStartingVerification;
+    final confirming = wasVerified && _isConfirmingWithdrawal;
 
     return Card.filled(
       key: const ValueKey('profile-identity-changed'),
@@ -875,18 +904,22 @@ class _IdentityChangedNotice extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        l10n.identityWarningChanged(name),
+                        l10n.identityWarningChanged(widget.name),
                         style: textTheme.titleSmall?.copyWith(
                           color: foreground,
                         ),
                       ),
                       Text(
-                        wasVerified
+                        confirming
+                            ? l10n.userProfileWithdrawVerificationConfirm(
+                                widget.name,
+                              )
+                            : wasVerified
                             ? l10n.identityWarningVerifiedHint
                             : l10n.identityWarningPinnedHint,
                         style: textTheme.bodySmall?.copyWith(color: foreground),
                       ),
-                      if (error case final error?)
+                      if (widget.error case final error?)
                         Padding(
                           padding: const EdgeInsets.only(top: 6),
                           child: InlineError(error),
@@ -900,17 +933,43 @@ class _IdentityChangedNotice extends StatelessWidget {
               alignment: MainAxisAlignment.end,
               spacing: 4,
               children: [
-                if (wasVerified)
+                if (confirming) ...[
                   TextButton(
                     style: buttonStyle,
-                    onPressed: isBusy ? null : onVerifyAgain,
+                    onPressed: () =>
+                        setState(() => _isConfirmingWithdrawal = false),
+                    child: Text(l10n.cancel),
+                  ),
+                  TextButton(
+                    key: const ValueKey(
+                      'profile-withdraw-verification-confirm',
+                    ),
+                    style: buttonStyle,
+                    onPressed: isBusy ? null : _withdraw,
+                    child: Text(
+                      l10n.userProfileWithdrawVerificationConfirmAction,
+                    ),
+                  ),
+                ] else if (wasVerified) ...[
+                  TextButton(
+                    style: buttonStyle,
+                    onPressed: isBusy ? null : widget.onVerifyAgain,
                     child: Text(l10n.identityWarningVerifyAgain),
                   ),
-                TextButton(
-                  style: buttonStyle,
-                  onPressed: isBusy ? null : onAccept,
-                  child: Text(l10n.identityWarningAcknowledge),
-                ),
+                  TextButton(
+                    key: const ValueKey('profile-withdraw-verification'),
+                    style: buttonStyle,
+                    onPressed: isBusy
+                        ? null
+                        : () => setState(() => _isConfirmingWithdrawal = true),
+                    child: Text(l10n.userProfileWithdrawVerification),
+                  ),
+                ] else
+                  TextButton(
+                    style: buttonStyle,
+                    onPressed: isBusy ? null : widget.onAccept,
+                    child: Text(l10n.identityWarningAcknowledge),
+                  ),
               ],
             ),
           ],

@@ -3,7 +3,7 @@
 //! wrote to disk, which threads sharing a machine could not show.
 
 use super::{
-    CryptoDriver, CryptoError, Holder, OutgoingRequests, RoomMembersChange, pause,
+    CryptoDriver, CryptoError, HoldBack, Holder, OutgoingRequests, RoomMembersChange, pause,
     test_server::{ALICE, BOB, NoRooms, TestDevice, TestServer, net_at},
 };
 use crate::testing::scratch_dir;
@@ -276,6 +276,7 @@ async fn share_with_bob(outgoing: &OutgoingRequests) -> Result<(), CryptoError> 
             room_id!("!room:localhost"),
             &users,
             settings,
+            HoldBack::EveryChangedIdentity,
             "m.room.message",
             &content,
         )
@@ -884,7 +885,14 @@ async fn a_rate_limited_key_share_leaves_the_store_to_other_processes() {
         let settings = EncryptionSettings::default();
         let outgoing = &sharing.outgoing;
         let users = users.collect();
-        let shared = outgoing.encrypt_for(room, &users, settings, "m.room.message", &content);
+        let shared = outgoing.encrypt_for(
+            room,
+            &users,
+            settings,
+            HoldBack::EveryChangedIdentity,
+            "m.room.message",
+            &content,
+        );
         shared.await.map(|_| ())
     });
     while server.requests.count("/sendToDevice/") == 0 {

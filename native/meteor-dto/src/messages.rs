@@ -210,6 +210,12 @@ pub struct ChatMessageData {
     pub thread_summary: Option<ChatThreadSummaryData>,
     /// `None` once the server has acknowledged the event.
     pub send_state: Option<ChatMessageSendState>,
+    /// Why a failed local echo is held back, where the user has more to do
+    /// about it than to retry or delete.
+    pub send_failure: Option<ChatSendFailureData>,
+    /// A change of this message, like an edit, that failed to send and
+    /// waits for the user to retry or delete it.
+    pub failed_change: Option<ChatFailedChangeData>,
     /// Identifies a local echo for retry/discard until the remote echo arrives.
     pub transaction_id: Option<String>,
     /// The room list preview when this is the room's last message; Dart
@@ -478,6 +484,29 @@ pub enum ChatMessageSendState {
     Failed,
 }
 
+/// Why a local echo is held back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ChatSendFailureData {
+    /// Members the user verified have a new identity, and get no key for it.
+    VerifiedIdentityChanged { users: Vec<ChangedIdentityData> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatFailedChangeData {
+    /// The send queue row to retry or discard.
+    pub transaction_id: String,
+    pub failure: Option<ChatSendFailureData>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedIdentityData {
+    pub user_id: String,
+    pub display_name: String,
+}
+
 #[derive(Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatPollData {
@@ -719,6 +748,8 @@ pub fn plain_chat_message(
         reply_details: None,
         thread_summary: None,
         send_state: None,
+        send_failure: None,
+        failed_change: None,
         transaction_id: None,
         preview: MessagePreviewData::Message,
         is_highlighted: false,

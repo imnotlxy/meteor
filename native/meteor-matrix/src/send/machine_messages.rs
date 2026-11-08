@@ -14,7 +14,7 @@
 
 use super::limits::{LimitScope, RoomGates, crypto_net_error, plain_net_error};
 use crate::{
-    crypto::{CryptoError, OutgoingRequests, RoomEvents},
+    crypto::{CryptoError, HoldBack, OutgoingRequests, RoomEvents},
     rooms::is_known_encrypted,
 };
 use futures_util::future::BoxFuture;
@@ -22,7 +22,7 @@ use matrix_sdk_crypto::{CollectStrategy, EncryptionSettings};
 use meteor_net::{AuthInput, EndpointFailure, Net, NetError, PathInput};
 use meteor_store::Store;
 use ruma::{
-    OwnedTransactionId, OwnedUserId, RoomId,
+    OwnedTransactionId, OwnedUserId, RoomId, UserId,
     api::{
         OutgoingRequest,
         client::{
@@ -57,6 +57,7 @@ impl RoomEvents for MachineMessages {
     fn send<'a>(
         &'a self,
         outgoing: &'a OutgoingRequests,
+        verifying: Option<&'a UserId>,
         room_id: &'a RoomId,
         event_type: &'a str,
         content: Raw<AnyMessageLikeEventContent>,
@@ -64,8 +65,9 @@ impl RoomEvents for MachineMessages {
     ) -> BoxFuture<'a, Result<send_message_event::v3::Response, CryptoError>> {
         Box::pin(async move {
             let _turn = self.sending.lock().await;
+            let hold_back = HoldBack::AllButTheVerified(verifying.map(ToOwned::to_owned));
             let (event_type, content) = self
-                .prepared(outgoing, room_id, event_type, content)
+                .prepared(outgoing, room_id, hold_back, event_type, content)
                 .await?;
             let request = send_message_event::v3::Request::new_raw(
                 room_id.to_owned(),
@@ -112,8 +114,9 @@ impl MachineMessages {
         R::PathBuilder: PathInput,
         R::EndpointError: EndpointFailure,
     {
+        let hold_back = HoldBack::EveryChangedIdentity;
         let (event_type, content) = self
-            .prepared(outgoing, room_id, event_type, content)
+            .prepared(outgoing, room_id, hold_back, event_type, content)
             .await?;
         let request = request(event_type, content);
         let sent = self
@@ -145,6 +148,7 @@ impl MachineMessages {
         &self,
         outgoing: &OutgoingRequests,
         room_id: &RoomId,
+        hold_back: HoldBack,
         event_type: &str,
         content: Raw<AnyMessageLikeEventContent>,
     ) -> Result<(MessageLikeEventType, Raw<AnyMessageLikeEventContent>), CryptoError> {
@@ -166,7 +170,14 @@ impl MachineMessages {
         let encrypted = self
             .gates
             .past_limits(LimitScope::ToDevice, crypto_net_error, || {
-                outgoing.encrypt_for(room_id, &users, settings.clone(), event_type, &content)
+                outgoing.encrypt_for(
+                    room_id,
+                    &users,
+                    settings.clone(),
+                    hold_back.clone(),
+                    event_type,
+                    &content,
+                )
             })
             .await?;
         Ok((

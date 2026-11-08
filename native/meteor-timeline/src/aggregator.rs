@@ -18,10 +18,11 @@ use crate::{
     calls::{CallFact, CallHistory, is_call_type},
     event::{Encryption, EventKey, Header, StoredEvent, read_event},
     item::{
-        CallItem, DirtySet, ItemContent, ItemId, ItemModel, LocalSendState, ReactionGroup,
-        ReactionSender,
+        CallItem, DirtySet, FailedChange, ItemContent, ItemId, ItemModel, LocalSendState,
+        ReactionGroup, ReactionSender,
     },
 };
+use meteor_dto::ChatSendFailureData;
 use meteor_rules::{
     content::reply_to_event_id,
     edits::{EditCandidate, EditEvent, check_replacement, valid_edits_latest_first},
@@ -179,6 +180,8 @@ pub struct Aggregator {
     pending_ends: HashMap<OwnedEventId, BTreeSet<OwnedEventId>>,
     local_events: BTreeMap<OwnedTransactionId, LocalEntry>,
     local_aggregations: HashMap<ItemId, Vec<(OwnedTransactionId, LocalAggregation)>>,
+    /// The local aggregations the send queue holds back, with why.
+    failed_aggregations: HashMap<OwnedTransactionId, Option<ChatSendFailureData>>,
     /// The events sends became, so that an update of the send queue running
     /// behind the log cannot bring back a local echo.
     echoes: HashMap<OwnedTransactionId, OwnedEventId>,
@@ -484,8 +487,12 @@ impl Aggregator {
 
     /// Drops a row of the send queue, e.g. when its sending was cancelled.
     pub fn remove_local_event(&mut self, transaction_id: &OwnedTransactionId) -> DirtySet {
-        self.local_aggregations
+        let aggregations = self
+            .local_aggregations
             .remove(&ItemId::Local(transaction_id.clone()));
+        for (aggregation, _) in aggregations.into_iter().flatten() {
+            self.failed_aggregations.remove(&aggregation);
+        }
         match self.local_events.remove(transaction_id) {
             Some(_) => DirtySet::from([ItemId::Local(transaction_id.clone())]),
             None => DirtySet::new(),
@@ -513,7 +520,49 @@ impl Aggregator {
         dirty
     }
 
+    /// Tells how far the send of the local aggregation `transaction_id` has
+    /// come: a failed one shows on its target.
+    pub fn mark_local_aggregation(
+        &mut self,
+        transaction_id: &OwnedTransactionId,
+        state: &LocalSendState,
+    ) -> DirtySet {
+        if self.is_settled(transaction_id) {
+            return DirtySet::new();
+        }
+        let changed = match state {
+            LocalSendState::Failed(failure) => {
+                let before = self
+                    .failed_aggregations
+                    .insert(transaction_id.clone(), failure.clone());
+                before.as_ref() != Some(failure)
+            }
+            LocalSendState::Queued | LocalSendState::Sent(_) => {
+                self.failed_aggregations.remove(transaction_id).is_some()
+            }
+        };
+        let mut dirty = DirtySet::new();
+        if !changed {
+            return dirty;
+        }
+        let targets: Vec<_> = self
+            .local_aggregations
+            .iter()
+            .filter(|(_, aggregations)| {
+                aggregations
+                    .iter()
+                    .any(|(known, _)| known == transaction_id)
+            })
+            .map(|(target, _)| target.clone())
+            .collect();
+        for target in &targets {
+            self.mark_with_dependents(target, &mut dirty);
+        }
+        dirty
+    }
+
     pub fn remove_local_aggregation(&mut self, transaction_id: &OwnedTransactionId) -> DirtySet {
+        self.failed_aggregations.remove(transaction_id);
         let mut targets = Vec::new();
         self.local_aggregations.retain(|target, aggregations| {
             let before = aggregations.len();
@@ -665,6 +714,7 @@ impl Aggregator {
             reactions,
             is_highlighted,
             send_state: send_state.filter(|state| !matches!(state, LocalSendState::Sent(_))),
+            failed_change: self.failed_change(id),
         })
     }
 
@@ -805,6 +855,17 @@ impl Aggregator {
             .into_iter()
             .flatten()
             .filter_map(|(_, event_id)| self.events.get(event_id))
+    }
+
+    fn failed_change(&self, id: &ItemId) -> Option<FailedChange> {
+        let aggregations = self.local_aggregations.get(id)?;
+        aggregations.iter().find_map(|(transaction_id, _)| {
+            let failure = self.failed_aggregations.get(transaction_id)?;
+            Some(FailedChange {
+                transaction_id: transaction_id.clone(),
+                failure: failure.clone(),
+            })
+        })
     }
 
     fn local(&self, id: &ItemId) -> impl DoubleEndedIterator<Item = &LocalAggregation> {

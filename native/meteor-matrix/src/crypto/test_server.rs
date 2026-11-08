@@ -20,7 +20,7 @@ use meteor_sync::{
     ALL_ROOMS_LIST, Generation, PUSH_KEY_NEWS_CONNECTION, PUSH_ROOM_CONNECTION, ROOMS_CONNECTION,
 };
 use ruma::{
-    OwnedDeviceId, OwnedUserId, RoomId,
+    OwnedDeviceId, OwnedUserId, RoomId, UserId,
     api::client::{message::send_message_event, to_device::send_event_to_device},
 };
 use serde_json::{Map, Value, json};
@@ -1079,6 +1079,7 @@ impl OutgoingHost for NoRooms {
     fn send_room_message<'a>(
         &'a self,
         _request: &'a RoomMessageRequest,
+        _verifying: Option<&'a UserId>,
     ) -> BoxFuture<'a, Result<send_message_event::v3::Response, CryptoError>> {
         Box::pin(async { Err(CryptoError::NoRoomMessages) })
     }

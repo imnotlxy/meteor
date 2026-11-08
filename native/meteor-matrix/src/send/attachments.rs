@@ -215,7 +215,7 @@ impl RoomMessages {
                 media.upload_taken_back(&transaction_id, false);
             }
             SendUpdate::Echo(echo) => match echo.state {
-                LocalSendState::Failed => media.upload_message_failed(&echo.transaction_id),
+                LocalSendState::Failed(_) => media.upload_message_failed(&echo.transaction_id),
                 LocalSendState::Queued => media.upload_message_queued(&echo.transaction_id),
                 LocalSendState::Sent(_) => {}
             },

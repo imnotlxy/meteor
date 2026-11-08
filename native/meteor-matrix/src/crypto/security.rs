@@ -66,11 +66,14 @@ impl OutgoingHost for Host {
     fn send_room_message<'a>(
         &'a self,
         request: &'a RoomMessageRequest,
+        verifying: Option<&'a UserId>,
     ) -> BoxFuture<'a, Result<send_message_event::v3::Response, CryptoError>> {
         Box::pin(async move {
             let host = self.this.upgrade().ok_or(CryptoError::Closed)?;
             let outgoing = OutgoingRequests::new(self.driver.clone(), self.net.clone(), host);
-            self.room_events.send_request(&outgoing, request).await
+            self.room_events
+                .send_request(&outgoing, request, verifying)
+                .await
         })
     }
 

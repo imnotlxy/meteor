@@ -3502,6 +3502,28 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageNotDeliveredTapToRetry => 'Not delivered · Tap to retry';
 
   @override
+  String messageHeldBackIdentityChanged(String name) {
+    return 'Not sent: $name\'s identity has changed';
+  }
+
+  @override
+  String messageHeldBackIdentitiesChanged(int count) {
+    return 'Not sent: $count members\' identities have changed';
+  }
+
+  @override
+  String get messageHeldBackIdentityChangedHint =>
+      'You had verified them, and their new identity gets no keys from you. Once you verify them again or withdraw your verification on their profile, you can send it again.';
+
+  @override
+  String get unsentChangeDiscard => 'Discard change';
+
+  @override
+  String messageHeldBackReview(String name) {
+    return 'Review $name';
+  }
+
+  @override
   String messageDeleteTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -5336,6 +5358,21 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get identityWarningAcknowledgeFailed =>
       'Could not accept the new identity';
+
+  @override
+  String get userProfileWithdrawVerification => 'Withdraw verification';
+
+  @override
+  String userProfileWithdrawVerificationConfirm(String name) {
+    return 'Withdraw your verification of $name? Their new identity will be treated as unverified, and messages held back for it can be sent again.';
+  }
+
+  @override
+  String get userProfileWithdrawVerificationConfirmAction => 'Withdraw';
+
+  @override
+  String get userProfileWithdrawVerificationFailed =>
+      'Could not withdraw the verification';
 
   @override
   String get memberIdentityVerified => 'Verified';
@@ -9458,6 +9495,28 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get messageNotDeliveredTapToRetry => '发送失败 · 点按重试';
 
   @override
+  String messageHeldBackIdentityChanged(String name) {
+    return '未发送：$name 的身份已变更';
+  }
+
+  @override
+  String messageHeldBackIdentitiesChanged(int count) {
+    return '未发送：$count 位成员的身份已变更';
+  }
+
+  @override
+  String get messageHeldBackIdentityChangedHint =>
+      '你曾验证过 TA，新身份不会收到你的密钥。在资料页重新验证或撤销验证后，可以重新发送。';
+
+  @override
+  String get unsentChangeDiscard => '放弃这次更改';
+
+  @override
+  String messageHeldBackReview(String name) {
+    return '查看 $name';
+  }
+
+  @override
   String messageDeleteTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -11227,6 +11286,20 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get identityWarningAcknowledgeFailed => '无法接受新身份';
+
+  @override
+  String get userProfileWithdrawVerification => '撤销验证';
+
+  @override
+  String userProfileWithdrawVerificationConfirm(String name) {
+    return '撤销对 $name 的验证？TA 的新身份将视为未验证，因此被拦下的消息可以重新发送。';
+  }
+
+  @override
+  String get userProfileWithdrawVerificationConfirmAction => '撤销';
+
+  @override
+  String get userProfileWithdrawVerificationFailed => '无法撤销验证';
 
   @override
   String get memberIdentityVerified => '已验证';

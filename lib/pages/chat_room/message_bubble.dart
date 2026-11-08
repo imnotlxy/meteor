@@ -623,7 +623,7 @@ class _MessageBubble extends StatelessWidget {
                                   }
                                 },
                                 child: GestureDetector(
-                                  onTap: message.hasUnsentActions
+                                  onTap: message.unsentTransactionId != null
                                       ? () => _showUnsentMessageActions(context)
                                       : null,
                                   onLongPressStart: (details) =>
@@ -674,10 +674,11 @@ class _MessageBubble extends StatelessWidget {
                       transactionId: message.transactionId!,
                     ),
                   ),
-                if (message.isSendFailed)
+                if (message.showsSendFailure)
                   Padding(
                     padding: const EdgeInsets.only(top: 4, right: 2),
                     child: _SendFailedCaption(
+                      failure: message.unsentFailure,
                       onTap: () => _showUnsentMessageActions(context),
                     ),
                   ),
@@ -736,17 +737,26 @@ class _MessageBubble extends StatelessWidget {
   }
 
   Future<void> _showUnsentMessageActions(BuildContext context) async {
-    if (message.transactionId == null) {
+    if (message.unsentTransactionId == null) {
       return;
     }
+    String? reviewed;
     final action = await showModalBottomSheet<_UnsentMessageAction>(
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => _UnsentMessageActionsSheet(
+        failure: message.unsentFailure,
+        isChange: message.unsentIsChange,
         onSelected: (action) => Navigator.of(sheetContext).pop(action),
+        onReview: (userId) {
+          reviewed = userId;
+          Navigator.of(sheetContext).pop();
+        },
       ),
     );
-    if (action != null) {
+    if (reviewed case final userId?) {
+      actions.openUserProfileByUserId(userId);
+    } else if (action != null) {
       await actions.resolveUnsentMessage(message, action);
     }
   }

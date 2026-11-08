@@ -4,15 +4,17 @@
 use super::{
     limits::{LimitScope, crypto_net_error, plain_net_error},
     queue::SendQueue,
-    request::{QueuedRequest, SendFailure},
+    request::{ChangedIdentity, QueuedRequest, SendFailure},
 };
 use crate::{
-    crypto::{CryptoError, pause},
+    crypto::{CryptoError, HoldBack, pause},
     rooms::{is_known_encrypted, stored_encryption},
     runtime::{MembersError, Session, reload_members_in_key_turn, settle_room_encryption},
 };
 use futures_util::future::BoxFuture;
-use matrix_sdk_crypto::{CollectStrategy, EncryptionSettings};
+use matrix_sdk_crypto::{
+    CollectStrategy, EncryptionSettings, OlmError, SessionRecipientCollectionError,
+};
 use meteor_faults::crash_point;
 use meteor_net::{NetError, SendOptions, SessionValidity};
 use meteor_store::{ReadTx, RoomEncryption, SendKind, SendRow, StoreError};
@@ -379,13 +381,52 @@ impl RoomMessages {
         let outgoing = self.session.security.outgoing();
         let encrypted = gates
             .past_limits(LimitScope::ToDevice, crypto_net_error, || {
-                outgoing.encrypt_for(room_id, &users, settings.clone(), event_type, &content)
+                outgoing.encrypt_for(
+                    room_id,
+                    &users,
+                    settings.clone(),
+                    HoldBack::EveryChangedIdentity,
+                    event_type,
+                    &content,
+                )
             })
-            .await?;
+            .await;
+        let encrypted = match encrypted {
+            Err(CryptoError::Olm(OlmError::SessionRecipientCollectionError(
+                SessionRecipientCollectionError::VerifiedUserChangedIdentity(changed),
+            ))) => return Err(self.held_back_for(room_id, changed).await),
+            encrypted => encrypted?,
+        };
         Ok((
             MessageLikeEventType::RoomEncrypted,
             encrypted.cast_unchecked(),
         ))
+    }
+
+    /// The names the user knows `changed` by in the room, for telling why the
+    /// message waits.
+    async fn held_back_for(&self, room_id: &RoomId, changed: Vec<OwnedUserId>) -> Stopped {
+        let read_room = room_id.to_owned();
+        let members = self
+            .session
+            .store
+            .read(move |tx| {
+                let named = changed.into_iter().map(|user_id| {
+                    let member = tx.member(&read_room, &user_id)?;
+                    let display_name = member.and_then(|member| member.display_name);
+                    Ok(ChangedIdentity {
+                        display_name: display_name
+                            .unwrap_or_else(|| user_id.localpart().to_owned()),
+                        user_id,
+                    })
+                });
+                named.collect::<Result<Vec<_>, StoreError>>()
+            })
+            .await;
+        match members {
+            Ok(members) => Stopped::Failed(SendFailure::VerifiedIdentityChanged(members)),
+            Err(error) => error.into(),
+        }
     }
 
     async fn put(
@@ -486,6 +527,6 @@ impl RoomMessages {
 
 /// A room may have gone from under a failure like this, which only the server
 /// can tell.
-pub(super) fn may_have_left(failure: SendFailure) -> bool {
+pub(super) fn may_have_left(failure: &SendFailure) -> bool {
     matches!(failure, SendFailure::Forbidden | SendFailure::NotJoined)
 }

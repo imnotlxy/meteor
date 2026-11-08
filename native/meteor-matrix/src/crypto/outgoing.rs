@@ -11,7 +11,7 @@ use super::{
 };
 use futures_util::{StreamExt, TryStreamExt, future::BoxFuture, stream};
 use matrix_sdk_crypto::{
-    EncryptionSettings,
+    EncryptionSettings, OlmError, OlmMachine, SessionRecipientCollectionError,
     types::{
         events::room::encrypted::RoomEncryptedEventContent as SdkEncryptedContent,
         requests::{AnyOutgoingRequest, OutgoingRequest, RoomMessageRequest, ToDeviceRequest},
@@ -46,9 +46,12 @@ pub(super) const MAX_CONCURRENT_REQUESTS: usize = 20;
 pub trait OutgoingHost: Send + Sync {
     /// Sends a verification message to its room, which encrypts it if the room
     /// is encrypted, under the transaction ID of `request`.
+    /// `verifying` is the user of the verification the message is a step
+    /// of, when the one who asked for it knows.
     fn send_room_message<'a>(
         &'a self,
         request: &'a RoomMessageRequest,
+        verifying: Option<&'a UserId>,
     ) -> BoxFuture<'a, Result<send_message_event::v3::Response, CryptoError>>;
 
     /// New device keys are in the machine.
@@ -153,7 +156,7 @@ pub struct OutgoingRequests {
     driver: CryptoDriver,
     net: Net,
     host: Arc<dyn OutgoingHost>,
-    owed: Arc<StdMutex<Vec<OutgoingRequest>>>,
+    owed: Arc<StdMutex<Vec<(OutgoingRequest, OwnedUserId)>>>,
 }
 
 impl OutgoingRequests {
@@ -167,13 +170,14 @@ impl OutgoingRequests {
     }
 
     /// Has a request the machine handed over go out with those it keeps, so
-    /// that it is offered again until it is through, as they are.
-    pub(super) fn owe(&self, request: OutgoingRequest) {
-        self.owed_requests().push(request);
+    /// that it is offered again until it is through, as they are. The flow
+    /// with `verifying` it belongs to may be gone from the machine by then.
+    pub(super) fn owe(&self, request: OutgoingRequest, verifying: OwnedUserId) {
+        self.owed_requests().push((request, verifying));
         self.driver.wake_outgoing();
     }
 
-    fn owed_requests(&self) -> MutexGuard<'_, Vec<OutgoingRequest>> {
+    fn owed_requests(&self) -> MutexGuard<'_, Vec<(OutgoingRequest, OwnedUserId)>> {
         self.owed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -230,18 +234,25 @@ impl OutgoingRequests {
         // answer then leaves its users to be queried once more. There is no
         // asking for to-device messages alone, and a wake has to get these out
         // however long a query takes, so that second query is the price.
-        let mut requests = guard.outgoing_requests().await?;
+        let mut requests: Vec<_> = (guard.outgoing_requests().await?)
+            .into_iter()
+            .map(|outgoing| (outgoing, None))
+            .collect();
         drop(guard);
-        requests.extend(self.owed_requests().iter().cloned());
-        requests.retain(|outgoing| !in_flight.has(outgoing));
-        for outgoing in requests {
+        let owed = self.owed_requests().clone();
+        requests.extend(
+            owed.into_iter()
+                .map(|(outgoing, with)| (outgoing, Some(with))),
+        );
+        requests.retain(|(outgoing, _)| !in_flight.has(outgoing));
+        for (outgoing, verifying) in requests {
             let id = outgoing.request_id().to_owned();
             let kind = Kind::of(&outgoing);
             let this = self.clone();
             in_flight.start(id.clone(), kind, async move {
-                this.send(outgoing).await?;
+                this.send_verifying(outgoing, verifying.as_deref()).await?;
                 this.owed_requests()
-                    .retain(|owed| *owed.request_id() != *id);
+                    .retain(|(owed, _)| *owed.request_id() != *id);
                 Ok(())
             });
         }
@@ -332,11 +343,12 @@ impl OutgoingRequests {
         room_id: &RoomId,
         users: &BTreeSet<OwnedUserId>,
         settings: EncryptionSettings,
+        hold_back: HoldBack,
         event_type: &str,
         content: &Raw<AnyMessageLikeEventContent>,
     ) -> Result<Raw<SdkEncryptedContent>, CryptoError> {
         let encrypted = self
-            .encrypt_in_one_turn(room_id, users, settings, event_type, content)
+            .encrypt_in_one_turn(room_id, users, settings, hold_back, event_type, content)
             .await;
         encrypted.map_err(|error| match self.driver.lost_turn() {
             true => CryptoError::Outrun,
@@ -349,6 +361,7 @@ impl OutgoingRequests {
         room_id: &RoomId,
         users: &BTreeSet<OwnedUserId>,
         settings: EncryptionSettings,
+        hold_back: HoldBack,
         event_type: &str,
         content: &Raw<AnyMessageLikeEventContent>,
     ) -> Result<Raw<SdkEncryptedContent>, CryptoError> {
@@ -356,9 +369,24 @@ impl OutgoingRequests {
         self.establish_sessions(users.iter().map(AsRef::as_ref))
             .await?;
         let guard = self.driver.guard().await?;
+        let settled = self.driver.identities_settled().await;
+        let mut changed = changed_verified_identities(&guard, users).await?;
+        if let HoldBack::AllButTheVerified(verifying) = &hold_back
+            && let Some(verified) = verified_by(&guard, &changed, verifying.as_deref(), content)
+        {
+            changed.retain(|user| *user != verified);
+        }
+        if !changed.is_empty() {
+            return Err(OlmError::SessionRecipientCollectionError(
+                SessionRecipientCollectionError::VerifiedUserChangedIdentity(changed),
+            )
+            .into());
+        }
+        pause::at("crypto.key_share.recipients_checked").await;
         let shared = guard
             .share_room_key(room_id, users.iter().map(AsRef::as_ref), settings)
             .await;
+        drop(settled);
         crash_point!("send.key_share.after");
         let delivered = match shared {
             Ok(requests) => self.deliver_room_key(&guard, requests).await,
@@ -433,6 +461,14 @@ impl OutgoingRequests {
     }
 
     pub(super) async fn send(&self, outgoing: OutgoingRequest) -> Result<(), CryptoError> {
+        self.send_verifying(outgoing, None).await
+    }
+
+    async fn send_verifying(
+        &self,
+        outgoing: OutgoingRequest,
+        verifying: Option<&UserId>,
+    ) -> Result<(), CryptoError> {
         let id = outgoing.request_id();
         let persistent = SendOptions::until_cancelled();
         match outgoing.request() {
@@ -456,7 +492,7 @@ impl OutgoingRequests {
                 guard.mark_request_as_sent(id, &response).await?;
             }
             AnyOutgoingRequest::RoomMessage(request) => {
-                let response = self.host.send_room_message(request).await?;
+                let response = self.host.send_room_message(request, verifying).await?;
                 let guard = self.driver.guard().await?;
                 guard.mark_request_as_sent(id, &response).await?;
             }
@@ -479,7 +515,9 @@ pub(super) async fn query_keys(
         .send_with(request, SendOptions::until_cancelled())
         .await?;
     let guard = driver.guard().await?;
+    let changing = driver.identities_changing().await;
     guard.mark_request_as_sent(request_id, &response).await?;
+    drop(changing);
 
     if response.device_keys.contains_key(guard.user_id()) {
         driver.update_own_verification().await;
@@ -488,4 +526,63 @@ pub(super) async fn query_keys(
         host.keys_queried(&response);
     }
     Ok(response)
+}
+
+/// Whom a replaced verified identity keeps a room key from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HoldBack {
+    /// Everyone in the room with one: what the user writes.
+    EveryChangedIdentity,
+    /// All of them but the user a verification step is with. Verifying them
+    /// is one way out, and their new identity gets nothing through this but
+    /// the steps: the key goes to them at its current index, and every
+    /// message after goes through the check again. The user is given when
+    /// known: a cancel can go out after its flow is gone from the machine.
+    AllButTheVerified(Option<OwnedUserId>),
+}
+
+/// The user of `changed` that `content`, a step of a verification in a room,
+/// is with: `verifying`, the one a request is to, or the one the flow it
+/// goes on is with.
+fn verified_by(
+    machine: &OlmMachine,
+    changed: &[OwnedUserId],
+    verifying: Option<&UserId>,
+    content: &Raw<AnyMessageLikeEventContent>,
+) -> Option<OwnedUserId> {
+    if let Some(verifying) = verifying {
+        return changed.iter().find(|user| *user == verifying).cloned();
+    }
+    let content = content
+        .deserialize_as_unchecked::<serde_json::Value>()
+        .ok()?;
+    if content["msgtype"] == "m.key.verification.request" {
+        let to = content["to"].as_str()?;
+        return changed.iter().find(|user| *user == to).cloned();
+    }
+    let flow_id = content["m.relates_to"]["event_id"].as_str()?;
+    changed
+        .iter()
+        .find(|user| machine.get_verification_request(user, flow_id).is_some())
+        .cloned()
+}
+
+/// Members of `users` other than this account's own user whose verified
+/// identity was replaced. Checked under the lease that shares the key, and
+/// with keys of others held off until it is shared, so nothing changes in
+/// between. The strategies of the machine that refuse these also refuse
+/// unsigned devices of verified users, or users without cross-signing, which
+/// this client goes on sharing with.
+async fn changed_verified_identities(
+    machine: &OlmMachine,
+    users: &BTreeSet<OwnedUserId>,
+) -> Result<Vec<OwnedUserId>, CryptoError> {
+    let mut changed = Vec::new();
+    for user_id in users.iter().filter(|user| *user != machine.user_id()) {
+        let identity = machine.get_identity(user_id, None).await?;
+        if identity.is_some_and(|identity| identity.has_verification_violation()) {
+            changed.push(user_id.clone());
+        }
+    }
+    Ok(changed)
 }

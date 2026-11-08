@@ -5,9 +5,10 @@ use crate::runtime::testing::state_event;
 use crate::send::{
     LocalEcho, OutgoingMentions, OutgoingText, RoomMessages, SendTarget, SendUpdate,
 };
+use meteor_dto::{ChangedIdentityData, ChatSendFailureData};
 use meteor_net::testing::Route;
 use meteor_store::SendKind;
-use meteor_timeline::item::LocalSendState;
+use meteor_timeline::item::{ItemId, LocalSendState};
 use ruma::OwnedTransactionId;
 use ruma::{MilliSecondsSinceUnixEpoch, TransactionId, UInt, owned_event_id};
 use serde_json::{Value, json};
@@ -217,7 +218,7 @@ async fn a_message_behind_a_failed_one_shows_as_waiting_until_that_one_is_dealt_
     };
 
     timelines
-        .take_send_update(failed(SendKind::Message, LocalSendState::Failed))
+        .take_send_update(failed(SendKind::Message, LocalSendState::Failed(None)))
         .await;
     assert_eq!(
         hello_state(&chat.shown(&target_view)),
@@ -233,7 +234,7 @@ async fn a_message_behind_a_failed_one_shows_as_waiting_until_that_one_is_dealt_
     );
 
     timelines
-        .take_send_update(failed(SendKind::Message, LocalSendState::Failed))
+        .take_send_update(failed(SendKind::Message, LocalSendState::Failed(None)))
         .await;
     timelines
         .take_send_update(SendUpdate::Gone {
@@ -259,7 +260,7 @@ async fn a_failed_reaction_holds_no_message_back() {
         .take_send_update(SendUpdate::Echo(LocalEcho {
             transaction_id: "reaction".into(),
             kind: SendKind::Reaction,
-            state: LocalSendState::Failed,
+            state: LocalSendState::Failed(None),
             place_in_line: None,
             ..local_echo_of_hello()
         }))
@@ -280,7 +281,7 @@ async fn a_failed_large_file_holds_no_text_back() {
     timelines
         .take_send_update(SendUpdate::Echo(LocalEcho {
             transaction_id: "large".into(),
-            state: LocalSendState::Failed,
+            state: LocalSendState::Failed(None),
             content: json!({ "msgtype": "m.file", "body": "large.bin" }),
             place_in_line: None,
             ..local_echo_of_hello()
@@ -311,7 +312,7 @@ async fn a_large_file_goes_on_uploading_behind_a_failed_text() {
     timelines
         .take_send_update(SendUpdate::Echo(LocalEcho {
             transaction_id: "refused".into(),
-            state: LocalSendState::Failed,
+            state: LocalSendState::Failed(None),
             content: json!({ "msgtype": "m.text", "body": "refused" }),
             place_in_line: Some(1),
             ..local_echo_of_hello()
@@ -335,7 +336,7 @@ async fn a_failure_holds_back_only_what_stands_behind_it() {
     timelines
         .take_send_update(SendUpdate::Echo(LocalEcho {
             transaction_id: "refused".into(),
-            state: LocalSendState::Failed,
+            state: LocalSendState::Failed(None),
             content: json!({ "msgtype": "m.text", "body": "refused" }),
             place_in_line: Some(3),
             ..local_echo_of_hello()
@@ -530,4 +531,62 @@ async fn an_image_reaction_keeps_its_name_from_the_echo_to_its_event() {
         party_shortcode(&chat.shown(&target_view)),
         Some(&json!(":party:")),
     );
+}
+
+fn failed_change_of_first(shown: &[Value]) -> Option<&Value> {
+    let message = shown.iter().find(|message| message["eventId"] == "$1")?;
+    message
+        .get("failedChange")
+        .filter(|change| !change.is_null())
+}
+
+#[tokio::test]
+async fn a_failed_edit_shows_on_its_message_until_it_is_retried() {
+    let chat = Chat::start("timeline-send-failed-edit", false).await;
+    chat.say(vec![text("$1", "before", 1)]).await;
+    let target_view = chat.open().await;
+    chat.all_taken().await;
+    let timelines = &chat.session.timelines;
+    let edit = |state| {
+        SendUpdate::Echo(LocalEcho {
+            transaction_id: "edit".into(),
+            kind: SendKind::Edit,
+            content: json!({
+                "msgtype": "m.text",
+                "body": "* after",
+                "m.new_content": { "msgtype": "m.text", "body": "after" },
+                "m.relates_to": { "rel_type": "m.replace", "event_id": "$1" },
+            }),
+            state,
+            target: Some(ItemId::Event(owned_event_id!("$1"))),
+            ..local_echo_of_hello()
+        })
+    };
+    let failure = ChatSendFailureData::VerifiedIdentityChanged {
+        users: vec![ChangedIdentityData {
+            user_id: "@bob:localhost".to_owned(),
+            display_name: "Bob".to_owned(),
+        }],
+    };
+
+    timelines
+        .take_send_update(edit(LocalSendState::Failed(Some(failure))))
+        .await;
+    let shown = chat.shown(&target_view);
+    assert_eq!(
+        failed_change_of_first(&shown),
+        Some(&json!({
+            "transactionId": "edit",
+            "failure": {
+                "kind": "verifiedIdentityChanged",
+                "users": [{ "userId": "@bob:localhost", "displayName": "Bob" }],
+            },
+        })),
+        "{shown:?}"
+    );
+
+    timelines
+        .take_send_update(edit(LocalSendState::Queued))
+        .await;
+    assert_eq!(failed_change_of_first(&chat.shown(&target_view)), None);
 }

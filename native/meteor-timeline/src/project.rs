@@ -8,7 +8,7 @@ use crate::{
 };
 use meteor_dto::{
     CallIntentData, ChatAudioData, ChatCallData, ChatCallOutcomeData, ChatCallParticipantData,
-    ChatFileData, ChatImageData, ChatMessageData, ChatMessageReactionData,
+    ChatFailedChangeData, ChatFileData, ChatImageData, ChatMessageData, ChatMessageReactionData,
     ChatMessageReactionSenderData, ChatMessageSendState, ChatPollAnswerData, ChatPollData,
     ChatPollVoterData, ChatReadReceiptData, ChatReplyDetailsData, ChatSpoilerData,
     ChatThreadSummaryData, ChatVideoData, MessageContent, MessageContentKind, MessagePreviewData,
@@ -138,6 +138,17 @@ pub fn project(item: &ItemModel, ctx: &ProjectionContext<'_>) -> ChatMessageData
             .send_state
             .as_ref()
             .and_then(|state| chat_message_send_state(state, ctx.send_queue_paused)),
+        send_failure: match &item.send_state {
+            Some(LocalSendState::Failed(failure)) => failure.clone(),
+            _ => None,
+        },
+        failed_change: item
+            .failed_change
+            .as_ref()
+            .map(|change| ChatFailedChangeData {
+                transaction_id: change.transaction_id.to_string(),
+                failure: change.failure.clone(),
+            }),
         reactions: item
             .reactions
             .iter()
@@ -378,7 +389,7 @@ fn chat_message_send_state(
 ) -> Option<ChatMessageSendState> {
     match state {
         LocalSendState::Sent(_) => None,
-        LocalSendState::Failed => Some(ChatMessageSendState::Failed),
+        LocalSendState::Failed(_) => Some(ChatMessageSendState::Failed),
         LocalSendState::Queued if send_queue_paused => Some(ChatMessageSendState::Waiting),
         LocalSendState::Queued => Some(ChatMessageSendState::Sending),
     }

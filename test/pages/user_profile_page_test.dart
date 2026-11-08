@@ -22,6 +22,8 @@ class _FakeNative extends MeteorNative {
   /// the status as it was when it was queried.
   final statusAnswers = <Completer<void>>[];
 
+  final acknowledged = <String>[];
+
   List<String> ignoredUsers = [];
   final setIgnoredRequests = <bool>[];
 
@@ -53,6 +55,15 @@ class _FakeNative extends MeteorNative {
           ok: true,
           error: null,
           json: answer,
+          bytes: null,
+        );
+      case 'acknowledge_identity_change':
+        acknowledged.add(args['userId']! as String);
+        status = 'unverified';
+        return const NativeCommandResult(
+          ok: true,
+          error: null,
+          json: 'null',
           bytes: null,
         );
       case 'ignored_users':
@@ -176,6 +187,47 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(_changedNotice, findsNothing);
+  });
+
+  testWidgets('withdraws a verification only once the card asked again', (
+    tester,
+  ) async {
+    native.status = 'verificationViolation';
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+    expect(find.text('Got it'), findsNothing);
+
+    await tester.tap(find.text('Withdraw verification'));
+    await tester.pumpAndSettle();
+    expect(native.acknowledged, isEmpty);
+    expect(find.textContaining('Withdraw your verification of Bob?'), findsOne);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(native.acknowledged, isEmpty);
+    expect(find.text('Withdraw verification'), findsOne);
+
+    await tester.tap(find.text('Withdraw verification'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Withdraw'));
+    await tester.pumpAndSettle();
+
+    expect(native.acknowledged, [_bobId]);
+    expect(_changedNotice, findsNothing);
+  });
+
+  testWidgets('a changed identity never verified is accepted at once', (
+    tester,
+  ) async {
+    native.status = 'pinViolation';
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+    expect(find.text('Withdraw verification'), findsNothing);
+
+    await tester.tap(find.text('Got it'));
+    await tester.pumpAndSettle();
+
+    expect(native.acknowledged, [_bobId]);
   });
 
   testWidgets('ignores identity changes of other users', (tester) async {

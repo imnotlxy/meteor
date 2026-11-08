@@ -5811,6 +5811,36 @@ abstract class AppLocalizations {
   /// **'Not delivered · Tap to retry'**
   String get messageNotDeliveredTapToRetry;
 
+  /// No description provided for @messageHeldBackIdentityChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent: {name}\'s identity has changed'**
+  String messageHeldBackIdentityChanged(String name);
+
+  /// No description provided for @messageHeldBackIdentitiesChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent: {count} members\' identities have changed'**
+  String messageHeldBackIdentitiesChanged(int count);
+
+  /// No description provided for @messageHeldBackIdentityChangedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'You had verified them, and their new identity gets no keys from you. Once you verify them again or withdraw your verification on their profile, you can send it again.'**
+  String get messageHeldBackIdentityChangedHint;
+
+  /// Drops an edit or other change of a message that failed to send; the message stays as it was.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard change'**
+  String get unsentChangeDiscard;
+
+  /// No description provided for @messageHeldBackReview.
+  ///
+  /// In en, this message translates to:
+  /// **'Review {name}'**
+  String messageHeldBackReview(String name);
+
   /// No description provided for @messageDeleteTitle.
   ///
   /// In en, this message translates to:
@@ -8486,6 +8516,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not accept the new identity'**
   String get identityWarningAcknowledgeFailed;
+
+  /// No description provided for @userProfileWithdrawVerification.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdraw verification'**
+  String get userProfileWithdrawVerification;
+
+  /// No description provided for @userProfileWithdrawVerificationConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdraw your verification of {name}? Their new identity will be treated as unverified, and messages held back for it can be sent again.'**
+  String userProfileWithdrawVerificationConfirm(String name);
+
+  /// No description provided for @userProfileWithdrawVerificationConfirmAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdraw'**
+  String get userProfileWithdrawVerificationConfirmAction;
+
+  /// No description provided for @userProfileWithdrawVerificationFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not withdraw the verification'**
+  String get userProfileWithdrawVerificationFailed;
 
   /// No description provided for @memberIdentityVerified.
   ///

@@ -221,6 +221,11 @@ pub(super) struct Inner {
     /// lease does not do this, everyone in this process shares it, and the
     /// machine would start a second SAS next to a start it is taking in.
     pub(super) flow_steps: Mutex<()>,
+    /// Read while a room key's recipients are checked and picked, written
+    /// while keys of other users go into the machine. The lease keeps other
+    /// processes out of that time, not tasks of this one, and the machine
+    /// itself reads devices and identities piecemeal while it picks.
+    identities: tokio::sync::RwLock<()>,
     pub(super) verification: watch::Sender<OwnVerification>,
     pub(super) own_trust: watch::Sender<Option<bool>>,
     pub(super) own_reads: Mutex<()>,
@@ -350,6 +355,7 @@ impl CryptoStoreAccess {
                 wake: Notify::new(),
                 key_claim: Arc::default(),
                 flow_steps: Mutex::default(),
+                identities: tokio::sync::RwLock::default(),
                 verification: watch::Sender::new(OwnVerification::Unknown),
                 own_trust: watch::Sender::new(None),
                 own_reads: Mutex::default(),
@@ -499,6 +505,22 @@ impl CryptoDriver {
         if let Err(error) = inner.store.close().await {
             eprintln!("meteor: closing the crypto store failed: {error}");
         }
+    }
+
+    /// Holds off keys of other users while a room key's recipients are
+    /// checked and picked under a guard.
+    pub(super) async fn identities_settled(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
+        self.inner.identities.read().await
+    }
+
+    /// Waits for a room key's recipients to be picked, so that keys of other
+    /// users go in before or after, never in between.
+    pub(super) async fn identities_changing(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
+        if let Ok(changing) = self.inner.identities.try_write() {
+            return changing;
+        }
+        pause::at("crypto.identities.update_waits").await;
+        self.inner.identities.write().await
     }
 
     /// Whether the store moved on from this process's turn, in which case

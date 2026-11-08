@@ -932,7 +932,7 @@ async fn an_event_for_the_machine_goes_out_under_its_transaction_id() {
     let security = &chat.session.security;
     let sent = security
         .room_events
-        .send_request(security.outgoing(), &request)
+        .send_request(security.outgoing(), &request, None)
         .await;
 
     assert!(sent.is_ok(), "{sent:?}");

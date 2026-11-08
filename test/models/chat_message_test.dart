@@ -35,6 +35,78 @@ void main() {
     });
   });
 
+  test('decodes who held back a failed local echo', () {
+    final message = ChatMessage.fromJson({
+      'id': 'local',
+      'content': {'kind': 'text'},
+      'senderId': '@me:localhost',
+      'senderName': 'me',
+      'body': 'secret',
+      'timestampMillis': 0,
+      'isMe': true,
+      'isHighlighted': false,
+      'canDelete': false,
+      'canEdit': false,
+      'canForward': false,
+      'isPinned': false,
+      'canPin': false,
+      'isEdited': false,
+      'reactions': <Object>[],
+      'readReceipts': <Object>[],
+      'sendState': 'failed',
+      'sendFailure': {
+        'kind': 'verifiedIdentityChanged',
+        'users': [
+          {'userId': '@bob:localhost', 'displayName': 'Bob'},
+        ],
+      },
+    });
+
+    final failure = message.sendFailure;
+    expect(message.isSendFailed, isTrue);
+    expect(failure, isA<ChatSendFailureIdentityChanged>());
+    final users = (failure! as ChatSendFailureIdentityChanged).users;
+    expect(users.single.userId, '@bob:localhost');
+    expect(users.single.displayName, 'Bob');
+  });
+
+  test('decodes a held back edit of a sent message as what to act on', () {
+    final message = ChatMessage.fromJson({
+      'id': r'$sent',
+      'eventId': r'$sent',
+      'content': {'kind': 'text'},
+      'senderId': '@me:localhost',
+      'senderName': 'me',
+      'body': 'after',
+      'timestampMillis': 0,
+      'isMe': true,
+      'isHighlighted': false,
+      'canDelete': true,
+      'canEdit': true,
+      'canForward': true,
+      'isPinned': false,
+      'canPin': true,
+      'isEdited': true,
+      'reactions': <Object>[],
+      'readReceipts': <Object>[],
+      'failedChange': {
+        'transactionId': 'edit',
+        'failure': {
+          'kind': 'verifiedIdentityChanged',
+          'users': [
+            {'userId': '@bob:localhost', 'displayName': 'Bob'},
+          ],
+        },
+      },
+    });
+
+    expect(message.isSendFailed, isFalse);
+    expect(message.showsSendFailure, isTrue);
+    expect(message.unsentTransactionId, 'edit');
+    expect(message.unsentIsChange, isTrue);
+    expect(message.unsentFailure, isA<ChatSendFailureIdentityChanged>());
+  });
+
   test('decodes the reply target of a pending local echo', () {
     final message = ChatMessage.fromJson({
       'id': 'local',

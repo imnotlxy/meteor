@@ -1,6 +1,6 @@
 //! What the send queue tells about its rows, and what the timeline shows of it.
 
-use super::request::{Lane, QueuedRequest, Target};
+use super::request::{Lane, QueuedRequest, SendFailure, Target};
 use meteor_store::{SendKind, SendRow, SendStage};
 use meteor_timeline::{
     aggregator::{Aggregator, LocalAggregation, LocalEvent},
@@ -36,7 +36,7 @@ impl LocalEcho {
             return None;
         }
         let state = match (row.stage, request.sent_as) {
-            (SendStage::Failed, _) => LocalSendState::Failed,
+            (SendStage::Failed, _) => LocalSendState::Failed(SendFailure::of(row).shown()),
             (SendStage::Sent, Some(event_id)) => LocalSendState::Sent(event_id),
             _ => LocalSendState::Queued,
         };
@@ -108,7 +108,11 @@ pub fn apply_to_aggregator(
     match update {
         SendUpdate::Echo(echo) => match echo.aggregation() {
             Some((target, aggregation)) => {
-                aggregator.set_local_aggregation(target, echo.transaction_id, aggregation)
+                let transaction_id = echo.transaction_id;
+                let mut dirty =
+                    aggregator.set_local_aggregation(target, transaction_id.clone(), aggregation);
+                dirty.extend(aggregator.mark_local_aggregation(&transaction_id, &echo.state));
+                dirty
             }
             None if echo.target.is_some() && echo.kind != SendKind::Message => DirtySet::new(),
             None => aggregator.set_local_event(LocalEvent {

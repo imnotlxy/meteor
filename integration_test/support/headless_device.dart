@@ -8,18 +8,26 @@ import 'e2e_environment.dart';
 /// Another device of an [Actor]'s account with real encryption keys, which
 /// the actor's plain HTTP cannot play: a `meteor-headless` process, spoken to
 /// as `native/headless/PROTOCOL.md` describes. It accepts every verification
-/// of its own account and confirms the emoji.
+/// of its own account, and those of other users if asked to, and confirms the
+/// emoji.
 class HeadlessDevice {
-  HeadlessDevice._(this._process);
+  HeadlessDevice._(this._process, this._acceptsOtherUsers);
 
   final Process _process;
+  final bool _acceptsOtherUsers;
   final _answers = <int, Completer<Object?>>{};
   final _events = StreamController<Map<String, Object?>>.broadcast();
   final _flowsTakenCareOf = <String>{};
   var _nextCommand = 1;
 
   /// Logs [actor] in on a new device, which also sets up cross-signing.
-  static Future<HeadlessDevice> logIn(Uri homeserver, Actor actor) async {
+  /// [acceptsOtherUsers] has it accept other users' requests to verify
+  /// [actor] as well.
+  static Future<HeadlessDevice> logIn(
+    Uri homeserver,
+    Actor actor, {
+    bool acceptsOtherUsers = false,
+  }) async {
     final process = await Process.start(
       E2eEnvironment.headlessBinary,
       const [],
@@ -27,7 +35,7 @@ class HeadlessDevice {
     final log = File('${E2eEnvironment.outputDir.path}/headless-device.log')
         .openWrite();
     process.stderr.listen(log.add);
-    final device = HeadlessDevice._(process);
+    final device = HeadlessDevice._(process, acceptsOtherUsers);
     final ready = device._nextEvent('ready');
     process.stdout
         .transform(utf8.decoder)
@@ -84,7 +92,7 @@ class HeadlessDevice {
     for (final flow in flows.cast<Map<String, Object?>>()) {
       final step = switch (flow['state']) {
         'requested'
-            when flow['isSelfVerification'] == true &&
+            when (flow['isSelfVerification'] == true || _acceptsOtherUsers) &&
                 flow['weStarted'] == false =>
           'accept_sas_verification',
         'readyToCompare' => 'confirm_sas_verification',

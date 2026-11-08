@@ -11,7 +11,10 @@ use crate::{
         reaction, redaction, stored_as, text, user, vote,
     },
 };
-use meteor_dto::{ChatMessageSendState, ChatPollData, MessageContent};
+use meteor_dto::{
+    ChangedIdentityData, ChatFailedChangeData, ChatMessageSendState, ChatPollData,
+    ChatSendFailureData, MessageContent,
+};
 use ruma::{MilliSecondsSinceUnixEpoch, OwnedTransactionId, UInt};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -1138,7 +1141,7 @@ fn a_sent_local_echo_can_be_acted_on_like_its_event() {
 fn a_failed_row_reads_as_failed_and_goes_when_removed() {
     let mut room = Room::new();
     room.aggregator.set_local_event(LocalEvent {
-        send_state: LocalSendState::Failed,
+        send_state: LocalSendState::Failed(None),
         ..local_text("t1", "hi")
     });
     assert_eq!(
@@ -1149,6 +1152,30 @@ fn a_failed_row_reads_as_failed_and_goes_when_removed() {
     let dirty = room.aggregator.remove_local_event(&txn("t1"));
     assert!(dirty.contains(&local_id("t1")));
     assert!(room.item(&local_id("t1")).is_none());
+}
+
+#[test]
+fn a_failed_row_says_why_it_was_held_back() {
+    let failure = ChatSendFailureData::VerifiedIdentityChanged {
+        users: vec![ChangedIdentityData {
+            user_id: "@bob:localhost".to_owned(),
+            display_name: "Bob".to_owned(),
+        }],
+    };
+    let mut room = Room::new();
+    room.aggregator.set_local_event(LocalEvent {
+        send_state: LocalSendState::Failed(Some(failure.clone())),
+        ..local_text("t1", "hi")
+    });
+    let Some(failed) = room.projected(&local_id("t1")) else {
+        panic!("the row shows");
+    };
+    assert_eq!(failed.send_state, Some(ChatMessageSendState::Failed));
+    assert_eq!(failed.send_failure, Some(failure));
+
+    room.aggregator.set_local_event(local_text("t1", "hi"));
+    let queued = room.projected(&local_id("t1"));
+    assert_eq!(queued.and_then(|message| message.send_failure), None);
 }
 
 #[test]
@@ -1194,6 +1221,50 @@ fn a_local_edit_shows_at_once_and_its_echo_takes_over() {
         room.message("$m").latest_edit_event_id.as_deref(),
         Some("$e")
     );
+}
+
+#[test]
+fn a_failed_local_edit_shows_on_its_message_until_it_goes_out_again() {
+    let failure = ChatSendFailureData::VerifiedIdentityChanged {
+        users: vec![ChangedIdentityData {
+            user_id: "@bob:localhost".to_owned(),
+            display_name: "Bob".to_owned(),
+        }],
+    };
+    let mut room = Room::with(&[text("$m", ME, 1, "original")]);
+    room.aggregator.set_local_aggregation(
+        item_id("$m"),
+        txn("t1"),
+        LocalAggregation::Edit {
+            new_content: json!({ "msgtype": "m.text", "body": "edited" }),
+            timestamp: ts(2),
+        },
+    );
+    assert_eq!(room.message("$m").failed_change, None);
+
+    let failed = LocalSendState::Failed(Some(failure.clone()));
+    let dirty = room.aggregator.mark_local_aggregation(&txn("t1"), &failed);
+    assert!(dirty.contains(&item_id("$m")));
+    let shown = room.message("$m");
+    assert_eq!(
+        shown.failed_change,
+        Some(ChatFailedChangeData {
+            transaction_id: "t1".to_owned(),
+            failure: Some(failure),
+        })
+    );
+    assert_eq!(shown.send_state, None);
+
+    let dirty = room
+        .aggregator
+        .mark_local_aggregation(&txn("t1"), &LocalSendState::Queued);
+    assert!(dirty.contains(&item_id("$m")));
+    assert_eq!(room.message("$m").failed_change, None);
+
+    room.aggregator.mark_local_aggregation(&txn("t1"), &failed);
+    room.aggregator.remove_local_aggregation(&txn("t1"));
+    assert_eq!(room.message("$m").failed_change, None);
+    assert_eq!(room.message("$m").body, "original");
 }
 
 #[test]

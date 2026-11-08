@@ -784,7 +784,7 @@ impl RoomCore {
                 );
                 match echo
                     .place_in_line
-                    .filter(|_| echo.state == LocalSendState::Failed)
+                    .filter(|_| matches!(echo.state, LocalSendState::Failed(_)))
                 {
                     Some(place) => self
                         .failed_in_line

@@ -83,8 +83,10 @@ impl RoomQueue {
             seq: self.next_seq,
             kind,
             payload,
-            stage: failure.map_or(SendStage::Queued, |_| SendStage::Failed),
-            error: failure.map(SendFailure::encoded),
+            stage: failure
+                .as_ref()
+                .map_or(SendStage::Queued, |_| SendStage::Failed),
+            error: failure.as_ref().map(SendFailure::encoded),
             queued_at: queued_at(created_at),
         });
     }
@@ -334,13 +336,13 @@ async fn import_attachment(
         .with_attachment(recipe.folder().to_owned());
     let at = finish.created_at;
     let upload_txn = TransactionId::new();
-    let failure = upload.failure;
+    let failure = upload.failure.clone();
     queue.push(
         room_id,
         upload_txn.clone(),
         SendKind::Upload,
         &upload_request,
-        failure,
+        failure.clone(),
         at,
     );
     queue.push(

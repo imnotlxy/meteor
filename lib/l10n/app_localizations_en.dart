@@ -3502,6 +3502,28 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageNotDeliveredTapToRetry => 'Not delivered · Tap to retry';
 
   @override
+  String messageHeldBackIdentityChanged(String name) {
+    return 'Not sent: $name\'s identity has changed';
+  }
+
+  @override
+  String messageHeldBackIdentitiesChanged(int count) {
+    return 'Not sent: $count members\' identities have changed';
+  }
+
+  @override
+  String get messageHeldBackIdentityChangedHint =>
+      'You had verified them, and their new identity gets no keys from you. Once you verify them again or withdraw your verification on their profile, you can send it again.';
+
+  @override
+  String get unsentChangeDiscard => 'Discard change';
+
+  @override
+  String messageHeldBackReview(String name) {
+    return 'Review $name';
+  }
+
+  @override
   String messageDeleteTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -5336,6 +5358,21 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get identityWarningAcknowledgeFailed =>
       'Could not accept the new identity';
+
+  @override
+  String get userProfileWithdrawVerification => 'Withdraw verification';
+
+  @override
+  String userProfileWithdrawVerificationConfirm(String name) {
+    return 'Withdraw your verification of $name? Their new identity will be treated as unverified, and messages held back for it can be sent again.';
+  }
+
+  @override
+  String get userProfileWithdrawVerificationConfirmAction => 'Withdraw';
+
+  @override
+  String get userProfileWithdrawVerificationFailed =>
+      'Could not withdraw the verification';
 
   @override
   String get memberIdentityVerified => 'Verified';
