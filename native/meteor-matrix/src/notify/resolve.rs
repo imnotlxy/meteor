@@ -2,10 +2,12 @@
 //! Both ways of getting at the event end here, so that they can't disagree.
 
 use super::preview::{PreviewDraft, describe};
+use crate::ops::notification_rings;
 use crate::rooms::{
     RoomsModel,
     event_log::{effective_raw, is_undecrypted, stored_event},
 };
+use crate::rtc::is_notification_type;
 use meteor_dto::{MessagePreviewData, PushNotificationData, PushNotificationStatus};
 use meteor_net::{Net, NetError};
 use meteor_store::{Store, StoredEvent};
@@ -13,6 +15,7 @@ use ruma::{
     EventId, OwnedEventId, OwnedRoomId, RoomId,
     api::{client::room::get_room_event, error::ErrorKind},
     events::AnySyncTimelineEvent,
+    serde::Raw,
 };
 
 /// What a push is about.
@@ -98,6 +101,14 @@ pub(super) async fn present_event(
     if facts.sender_is_ignored || !facts.verdict.notifies {
         return Ok(pushed.empty(PushNotificationStatus::FilteredOut));
     }
+    if is_call_notification(&raw) && !is_undecrypted(event) {
+        let rings = notification_rings(rooms.store(), &pushed.room_id, rooms.own_user_id(), &raw)
+            .await
+            .map_err(|error| error.to_string())?;
+        if !rings {
+            return Ok(pushed.empty(PushNotificationStatus::FilteredOut));
+        }
+    }
     let draft = if is_undecrypted(event) {
         Some(PreviewDraft::Ready(MessagePreviewData::Encrypted))
     } else {
@@ -131,6 +142,13 @@ pub(super) async fn present_event(
         awaiting_key: false,
         error: None,
     })
+}
+
+fn is_call_notification(raw: &Raw<AnySyncTimelineEvent>) -> bool {
+    raw.get_field::<String>("type")
+        .ok()
+        .flatten()
+        .is_some_and(|event_type| is_notification_type(&event_type))
 }
 
 /// `None` unless the user is invited to the room, whose events the server

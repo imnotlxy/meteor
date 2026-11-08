@@ -19,6 +19,8 @@ use tokio::sync::{
 pub(super) struct SyncedChanges {
     pub(super) state: BTreeSet<OwnedRoomId>,
     pub(super) account_data: BTreeSet<OwnedRoomId>,
+    /// Rooms whose timeline may have rung, or stopped ringing.
+    pub(super) calls: BTreeSet<OwnedRoomId>,
 }
 
 /// Where the rooms connection tells of a round.
@@ -42,6 +44,7 @@ impl RoomChanges {
 #[derive(Default)]
 struct Pending {
     state: BTreeSet<OwnedRoomId>,
+    calls: BTreeSet<OwnedRoomId>,
     touched: BTreeSet<OwnedRoomId>,
     removed: bool,
     lagged: bool,
@@ -52,6 +55,7 @@ impl Pending {
         self.touched.extend(changes.state.iter().cloned());
         self.touched.extend(changes.account_data);
         self.state.extend(changes.state);
+        self.calls.extend(changes.calls);
     }
 
     fn add_row_change(&mut self, change: RoomListChange) {
@@ -106,7 +110,7 @@ async fn tell(account: &Account, session: &Session, mut pending: Pending) {
     }
     session.calls.rooms_changed(match pending.lagged {
         true => pending.touched.clone(),
-        false => pending.state.clone(),
+        false => pending.state.union(&pending.calls).cloned().collect(),
     });
     tell_details(account, session, pending.state).await;
     let spaces = session.rooms.any_space(pending.touched.clone()).await;

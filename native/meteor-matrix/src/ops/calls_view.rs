@@ -4,7 +4,7 @@
 use crate::rooms::state;
 use crate::rtc::{
     CALL_MEMBER, CallIntent, CallMember, CallMembers, OwnDevice, RTC_MEMBER, RTC_SLOT, SLOT_PLACES,
-    Slot, SlotAccess, StateMembership, StickyMap, call_members, may_open_slot,
+    Slot, SlotAccess, StateMembership, StickyMap, call_members, may_open_slot, own_activity,
 };
 use meteor_dto::{
     CallCapabilitiesData, CallEndReasonData, CallIntentData, CallParticipantData, CallSessionData,
@@ -125,6 +125,33 @@ pub(crate) fn read_stored_call(
 }
 
 impl StoredCall {
+    fn memberships(&self) -> Vec<StateMembership<'_>> {
+        self.state
+            .iter()
+            .map(|(state_key, event_id, event)| StateMembership {
+                state_key,
+                event_id,
+                event,
+            })
+            .collect()
+    }
+
+    /// When `own_user_id`'s devices joined or left the call, as far as the
+    /// room still tells.
+    pub(crate) fn own_activity(
+        &self,
+        sticky: &StickyMap,
+        own_user_id: &UserId,
+    ) -> Vec<MilliSecondsSinceUnixEpoch> {
+        own_activity(sticky, &self.memberships(), own_user_id)
+    }
+
+    /// Whether `user_id` may mention the whole room.
+    pub(crate) fn may_notify_room(&self, user_id: &UserId) -> bool {
+        self.power_levels
+            .user_can_trigger_room_notification(user_id)
+    }
+
     /// The room's call at `now`, with the members of `sticky` and what
     /// `own_user_id` may do in it.
     pub(crate) fn at(
@@ -133,15 +160,7 @@ impl StoredCall {
         now: MilliSecondsSinceUnixEpoch,
         own_user_id: &UserId,
     ) -> RoomCall {
-        let state: Vec<StateMembership<'_>> = self
-            .state
-            .iter()
-            .map(|(state_key, event_id, event)| StateMembership {
-                state_key,
-                event_id,
-                event,
-            })
-            .collect();
+        let state = self.memberships();
         let slot = self.slot.access(self.room_encrypted);
         let members = match slot.holds_members() {
             true => call_members(sticky, &state, now, |user| self.gone.contains(user)),

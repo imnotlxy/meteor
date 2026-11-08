@@ -522,6 +522,16 @@ abstract base class AccountCommands {
   Future<void> callMediaConnected(String roomId) =>
       _call('call_media_connected', {'roomId': roomId});
 
+  /// The calls ringing for the account now; changes arrive through
+  /// [HubEvents.incomingCalls].
+  Future<List<IncomingCall>> incomingCalls() =>
+      _decodeList('incoming_calls', const {}, IncomingCall.fromJson);
+
+  /// Declines the call [eventId] rang in the room with, on every device of
+  /// the account and for the caller. Answering is [joinCall].
+  Future<void> declineCall(String roomId, String eventId) =>
+      _call('decline_call', {'roomId': roomId, 'eventId': eventId});
+
   Future<RoomSecuritySettings> roomSecuritySettings(String roomId) => _decode(
     'room_security_settings',
     {'roomId': roomId},
@@ -2126,6 +2136,17 @@ abstract base class AccountEventStreams {
   Stream<CallSession> get callSession => _on(
     'call_session',
     (payload) => CallSession.fromJson(payload as JsonMap),
+  );
+
+  /// The calls ringing for the account across its rooms, all of them, each
+  /// time that changes.
+  Stream<List<IncomingCall>> get incomingCalls => _on(
+    'incoming_calls',
+    (payload) => List.unmodifiable(
+      (payload as List<Object?>).map(
+        (item) => IncomingCall.fromJson(item as JsonMap),
+      ),
+    ),
   );
 
   Stream<OwnMembershipChange> get ownMembershipChanged => _on(

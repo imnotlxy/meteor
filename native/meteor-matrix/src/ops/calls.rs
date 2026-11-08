@@ -7,6 +7,7 @@
 //! leaves no time to.
 
 use super::calls_keeper::{Control, Keeper, Lease, left_before_joining};
+use super::calls_ringing::{RingingCalls, publish_incoming_calls, ring_others};
 use super::calls_view::{
     Capabilities, OwnStatus, RoomCall, intent_of, next_change, read_stored_call, session_data,
     sticky_senders,
@@ -85,6 +86,7 @@ pub struct Calls {
     sticky_refused: AtomicBool,
     changed: mpsc::UnboundedSender<BTreeSet<OwnedRoomId>>,
     changes: Mutex<Option<mpsc::UnboundedReceiver<BTreeSet<OwnedRoomId>>>>,
+    pub(super) ringing: RingingCalls,
 }
 
 impl Default for Calls {
@@ -98,6 +100,7 @@ impl Default for Calls {
             sticky_refused: AtomicBool::new(false),
             changed,
             changes: Mutex::new(Some(changes)),
+            ringing: RingingCalls::default(),
         }
     }
 }
@@ -233,7 +236,7 @@ impl Calls {
         *self.offer.lock().unwrap_or_else(PoisonError::into_inner) = Some(offer);
     }
 
-    fn capabilities(&self) -> Option<Capabilities> {
+    pub(super) fn capabilities(&self) -> Option<Capabilities> {
         let mut capabilities = self.known_offer()?.capabilities();
         capabilities.sticky &= !self.sticky_refused();
         Some(capabilities)
@@ -413,17 +416,31 @@ pub(crate) async fn follow_calls(account: Arc<Account>, session: Arc<Session>) {
     };
     let mut sticky = session.rtc.sticky.changes();
     let mut recoveries = session.sync.subscribe_to_recoveries();
+    let mut decrypted = session.security.events_decrypted();
+    tell_incoming_calls(&account, &session, None).await;
     loop {
-        let next_change = {
+        let next_session_change = {
             let watched = session.calls.watched.lock().await;
             watched
                 .values()
                 .filter_map(|watched| watched.next_change)
                 .min()
         };
+        let next_ringing_change = session.calls.ringing.next_change().await;
+        let next_change = next_session_change
+            .into_iter()
+            .chain(next_ringing_change)
+            .min();
         let mut rooms = BTreeSet::new();
         let mut all = false;
         tokio::select! {
+            decrypted = decrypted.recv() => match decrypted {
+                Ok(decrypted) => {
+                    rooms.insert(decrypted.room_id);
+                }
+                Err(RecvError::Lagged(_)) => all = true,
+                Err(RecvError::Closed) => return,
+            },
             changed = changes.recv() => match changed {
                 Some(changed) => rooms.extend(changed),
                 None => return,
@@ -435,7 +452,10 @@ pub(crate) async fn follow_calls(account: Arc<Account>, session: Arc<Session>) {
                 Err(RecvError::Lagged(_)) => all = true,
                 Err(RecvError::Closed) => return,
             },
-            () = until(next_change) => all = true,
+            () = until(next_change) => {
+                all = next_session_change == next_change;
+                rooms.extend(session.calls.ringing.ringing_rooms().await);
+            }
             recovered = recoveries.changed() => match recovered {
                 Ok(()) => all = true,
                 Err(_) => return,
@@ -454,6 +474,17 @@ pub(crate) async fn follow_calls(account: Arc<Account>, session: Arc<Session>) {
             }
         }
         publish_call_sessions(&account, &session, (!all).then_some(&rooms)).await;
+        tell_incoming_calls(&account, &session, (!all).then_some(&rooms)).await;
+    }
+}
+
+async fn tell_incoming_calls(
+    account: &Account,
+    session: &Session,
+    rooms: Option<&BTreeSet<OwnedRoomId>>,
+) {
+    if let Err(error) = publish_incoming_calls(account, session, rooms).await {
+        eprintln!("meteor: following incoming calls failed: {}", error.message);
     }
 }
 
@@ -555,6 +586,7 @@ pub async fn join_call(
         transport,
         own_user_id,
         device_id,
+        starting,
     } = prepared?;
     let (joined, joined_rx) = oneshot::channel();
     let keeper = Keeper {
@@ -570,12 +602,25 @@ pub async fn join_call(
     account.tasks().spawn(keeper.run(controls, joined));
     registration.handed_over = true;
     drop(registration);
-    joined_rx.await.unwrap_or_else(|_| {
+    let membership = joined_rx.await.unwrap_or_else(|_| {
         Err(HubError::new(
             ErrorCode::SessionEnded,
             "The account has ended",
         ))
-    })
+    })?;
+    if starting {
+        let session = session.clone();
+        let room = room.clone();
+        account.tasks().spawn(async move {
+            if let Err(error) = ring_others(&session, &room, intent, &membership).await {
+                eprintln!(
+                    "meteor: ringing the others into the call failed: {}",
+                    error.message
+                );
+            }
+        });
+    }
+    Ok(())
 }
 
 /// A join that hasn't reached its keeper yet, which is forgotten if it
@@ -601,6 +646,8 @@ struct Prepared {
     transport: LiveKitTransport,
     own_user_id: ruma::OwnedUserId,
     device_id: String,
+    /// Nobody else is in the call, so joining starts it.
+    starting: bool,
 }
 
 async fn prepare(session: &Arc<Session>, room: &RoomId) -> Result<Prepared, HubError> {
@@ -627,7 +674,8 @@ async fn prepare(session: &Arc<Session>, room: &RoomId) -> Result<Prepared, HubE
         user_id: &own_user_id,
         device_id: &device_id,
     };
-    if !call.slot.allows_joining(call.is_ongoing(own)) {
+    let starting = !call.is_ongoing(own);
+    if !call.slot.allows_joining(!starting) {
         return Err(HubError::new(
             ErrorCode::Forbidden,
             "The room is not open for calls",
@@ -650,6 +698,7 @@ async fn prepare(session: &Arc<Session>, room: &RoomId) -> Result<Prepared, HubE
             next_change: None,
         });
     Ok(Prepared {
+        starting,
         offer,
         transport,
         own_user_id,

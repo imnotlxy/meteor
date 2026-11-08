@@ -1,6 +1,7 @@
 //! The account-wide inputs of a room's row: push rules, ignored users and
 //! direct chats, read once per pass over the rooms.
 
+use super::call_rules::with_call_rules;
 use meteor_store::{ReadTx, StoreError};
 use ruma::{
     OwnedRoomId, OwnedUserId, RoomId, UserId,
@@ -28,7 +29,10 @@ fn content_of<T, C: DeserializeOwned>(raw: &Raw<T>) -> Option<C> {
 
 pub(crate) struct AccountView {
     pub(crate) user_id: OwnedUserId,
+    /// The rules as the server has them, which changing them starts from.
     pub(crate) ruleset: Ruleset,
+    /// The rules events are judged by here.
+    pub(crate) evaluated: Ruleset,
     pub(crate) ignored: BTreeSet<OwnedUserId>,
     direct_targets: BTreeMap<OwnedRoomId, BTreeSet<OwnedUserId>>,
     /// Rooms `m.direct` also lists under something else than a user, such as
@@ -66,6 +70,7 @@ impl AccountView {
         }
         Ok(Self {
             user_id: user_id.to_owned(),
+            evaluated: with_call_rules(ruleset.clone(), user_id),
             ruleset,
             ignored,
             direct_targets,

@@ -14,6 +14,7 @@ mod accepted;
 pub(crate) mod account;
 mod apply;
 mod backfill;
+mod call_rules;
 mod created;
 pub(crate) mod event_log;
 mod knocks;

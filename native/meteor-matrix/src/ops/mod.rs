@@ -12,6 +12,7 @@ mod account_profile;
 mod account_push;
 mod calls;
 mod calls_keeper;
+mod calls_ringing;
 mod calls_view;
 mod direct;
 mod locks;
@@ -52,6 +53,8 @@ pub use calls::{
     Calls, call_livekit_token, call_media_connected, call_session, join_call, leave_all_calls,
     leave_call, open_call_slot,
 };
+pub(crate) use calls_ringing::notification_rings;
+pub use calls_ringing::{decline_call, incoming_calls};
 pub use direct::{DirectChatLocks, set_room_direct};
 pub use locks::KeyedLocks;
 pub use rooms_create::{NewRoom, create_direct_chat, create_room};

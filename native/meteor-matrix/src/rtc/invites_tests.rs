@@ -1,0 +1,526 @@
+use super::*;
+use crate::rtc::members::{CallMember, MembershipKind};
+use ruma::{owned_event_id, owned_user_id, user_id};
+
+const ALICE: &str = "@alice:localhost";
+const BOB: &str = "@bob:localhost";
+
+fn ts(ms: u64) -> MilliSecondsSinceUnixEpoch {
+    MilliSecondsSinceUnixEpoch(UInt::new_saturating(ms))
+}
+
+fn raw(value: Value) -> Raw<AnySyncTimelineEvent> {
+    match serde_json::value::to_raw_value(&value) {
+        Ok(raw) => Raw::from_json(raw),
+        Err(error) => panic!("{error}"),
+    }
+}
+
+fn ring_content(sender_ts: u64) -> Value {
+    json!({
+        "slot_id": "m.call#ROOM",
+        "msc4354_sticky_key": "m.call#ROOM",
+        "notification_type": "ring",
+        "m.mentions": { "user_ids": [], "room": true },
+        "m.relates_to": { "rel_type": "m.reference", "event_id": "$member" },
+        "sender_ts": sender_ts,
+        "lifetime": 90_000,
+        "m.call.intent": "video",
+    })
+}
+
+fn event(event_id: &str, sender: &str, origin: u64, content: Value) -> Raw<AnySyncTimelineEvent> {
+    event_of_type(RTC_NOTIFICATION, event_id, sender, origin, content)
+}
+
+fn event_of_type(
+    event_type: &str,
+    event_id: &str,
+    sender: &str,
+    origin: u64,
+    content: Value,
+) -> Raw<AnySyncTimelineEvent> {
+    raw(json!({
+        "type": event_type, "event_id": event_id, "sender": sender,
+        "origin_server_ts": origin, "content": content,
+    }))
+}
+
+fn notification(event_id: &str, sender: &str, origin: u64, content: Value) -> NotificationEvent {
+    match NotificationEvent::parse(&event(event_id, sender, origin, content)) {
+        Some(notification) => notification,
+        None => panic!("not a notification"),
+    }
+}
+
+fn member(user: &str, device: &str) -> CallMember {
+    CallMember {
+        user_id: match UserId::parse(user) {
+            Ok(user) => user,
+            Err(error) => panic!("{error}"),
+        },
+        device_id: Some(device.to_owned()),
+        member_id: format!("{user}:{device}"),
+        kind: MembershipKind::Sticky,
+        event_id: owned_event_id!("$member"),
+        joined_at: ts(0),
+        intent: None,
+        transports: Vec::new(),
+        livekit_identities: Vec::new(),
+    }
+}
+
+fn members(of: &[(&str, &str)]) -> CallMembers {
+    CallMembers {
+        members: of
+            .iter()
+            .map(|(user, device)| member(user, device))
+            .collect(),
+        next_expiry: None,
+    }
+}
+
+struct Room {
+    notifications: Vec<NotificationEvent>,
+    declined: BTreeSet<OwnedEventId>,
+    push_notified: BTreeSet<OwnedEventId>,
+    members: CallMembers,
+    unreadable: BTreeSet<OwnedUserId>,
+    own_activity: Vec<MilliSecondsSinceUnixEpoch>,
+    room_notifiers: BTreeSet<OwnedUserId>,
+    direct: bool,
+    first_seen: BTreeMap<OwnedEventId, MilliSecondsSinceUnixEpoch>,
+    answering: bool,
+}
+
+impl Room {
+    /// Alice, who may notify the room, rang Bob in their direct chat at
+    /// 1000 and is in the call.
+    fn rung() -> Self {
+        Self {
+            notifications: vec![notification("$ring", ALICE, 1_000, ring_content(1_000))],
+            declined: BTreeSet::new(),
+            push_notified: BTreeSet::new(),
+            members: members(&[(ALICE, "ALICEDEVICE")]),
+            unreadable: BTreeSet::new(),
+            own_activity: Vec::new(),
+            room_notifiers: BTreeSet::from([owned_user_id!("@alice:localhost")]),
+            direct: true,
+            first_seen: BTreeMap::new(),
+            answering: false,
+        }
+    }
+
+    fn rung_for<'a>(&'a self, user: &'a UserId, now: u64) -> Rung<'a> {
+        Rung {
+            notifications: &self.notifications,
+            declined: &self.declined,
+            push_notified: &self.push_notified,
+            members: &self.members,
+            unreadable: &self.unreadable,
+            own_activity: &self.own_activity,
+            own_user_id: user,
+            room_notifiers: &self.room_notifiers,
+            direct: self.direct,
+            first_seen: &self.first_seen,
+            answering: self.answering,
+            now: ts(now),
+        }
+    }
+
+    fn for_bob_at(&self, now: u64) -> Option<Ringing> {
+        self.rung_for(user_id!("@bob:localhost"), now).ringing()
+    }
+}
+
+fn alices_ring(expires_at: u64) -> Option<Ringing> {
+    Some(Ringing {
+        event_id: owned_event_id!("$ring"),
+        sender: owned_user_id!("@alice:localhost"),
+        kind: NotificationKind::Ring,
+        intent: Some(CallIntent::Video),
+        expires_at: ts(expires_at),
+    })
+}
+
+#[test]
+fn the_lifetime_counts_from_the_senders_clock_up_to_the_slack_ahead() {
+    assert_eq!(expires_at(1_000, ts(1_000), 90_000), ts(91_000));
+    assert_eq!(expires_at(41_000, ts(21_000), 90_000), ts(131_000));
+}
+
+#[test]
+fn the_lifetime_counts_from_the_servers_clock_when_the_sender_is_ahead_beyond_the_slack() {
+    assert_eq!(expires_at(41_002, ts(21_001), 90_000), ts(111_001));
+    assert_eq!(expires_at(u64::MAX, ts(21_001), 90_000), ts(111_001));
+}
+
+#[test]
+fn a_sender_clock_behind_the_server_only_shortens_the_lifetime() {
+    assert_eq!(expires_at(1_000, ts(21_001), 90_000), ts(91_000));
+    assert_eq!(expires_at(0, ts(1_000_000), 90_000), ts(90_000));
+}
+
+#[test]
+fn no_notification_rings_longer_than_two_minutes() {
+    assert_eq!(expires_at(1_000, ts(1_000), 3_600_000), ts(121_000));
+    assert_eq!(expires_at(1_000, ts(1_000), 120_000), ts(121_000));
+}
+
+#[test]
+fn nothing_rings_longer_than_two_minutes_after_it_arrived() {
+    let mut room = Room::rung();
+    room.notifications = vec![notification(
+        "$ring",
+        ALICE,
+        1_000_000,
+        ring_content(1_000_000),
+    )];
+    room.first_seen
+        .insert(owned_event_id!("$ring"), ts(500_000));
+    assert_eq!(room.for_bob_at(500_000), alices_ring(620_000));
+    assert_eq!(room.for_bob_at(619_999), alices_ring(620_000));
+    assert_eq!(room.for_bob_at(620_000), None);
+    room.first_seen.clear();
+    assert_eq!(room.for_bob_at(619_999), alices_ring(739_999));
+}
+
+#[test]
+fn a_notification_of_element_call_is_read_with_its_kind_and_intent() {
+    let read = notification("$ring", ALICE, 1_500, ring_content(1_000));
+    assert_eq!(
+        read,
+        NotificationEvent {
+            event_id: owned_event_id!("$ring"),
+            sender: owned_user_id!("@alice:localhost"),
+            origin_server_ts: ts(1_500),
+            key: Some("m.call#ROOM".to_owned()),
+            invite: Some(Invite {
+                kind: Some(NotificationKind::Ring),
+                intent: Some(CallIntent::Video),
+                mentions: Mentions {
+                    user_ids: BTreeSet::new(),
+                    room: true,
+                },
+                expires_at: ts(91_000),
+            }),
+        }
+    );
+    let mut content = ring_content(1_000);
+    content["notification_type"] = json!("notification");
+    content["m.call.intent"] = json!("audio");
+    let read = notification("$ring", ALICE, 1_000, content);
+    assert_eq!(
+        read.invite.map(|invite| (invite.kind, invite.intent)),
+        Some((
+            Some(NotificationKind::Notification),
+            Some(CallIntent::Audio)
+        ))
+    );
+}
+
+#[test]
+fn the_stable_invite_is_read_without_the_fields_of_element_call() {
+    let content = json!({
+        "slot_id": "m.call#room",
+        "sticky_key": "m.call#room",
+        "m.mentions": { "user_ids": ["@bob:localhost"] },
+        "sender_ts": 1_000,
+        "lifetime": 90_000,
+    });
+    let raw = event_of_type("m.rtc.invite", "$ring", ALICE, 1_000, content);
+    let read = NotificationEvent::parse(&raw);
+    assert_eq!(
+        read.and_then(|read| Some((read.key?, read.invite?))),
+        Some((
+            "m.call#room".to_owned(),
+            Invite {
+                kind: None,
+                intent: None,
+                mentions: Mentions {
+                    user_ids: BTreeSet::from([owned_user_id!("@bob:localhost")]),
+                    room: false,
+                },
+                expires_at: ts(91_000),
+            }
+        ))
+    );
+}
+
+#[test]
+fn without_a_kind_a_notification_rings_in_a_direct_chat_and_notifies_elsewhere() {
+    let mut content = ring_content(1_000);
+    content["notification_type"] = json!("unknown");
+    let mut room = Room::rung();
+    room.notifications = vec![notification("$ring", ALICE, 1_000, content)];
+    assert_eq!(
+        room.for_bob_at(2_000).map(|ringing| ringing.kind),
+        Some(NotificationKind::Ring)
+    );
+    room.direct = false;
+    assert_eq!(
+        room.for_bob_at(2_000).map(|ringing| ringing.kind),
+        Some(NotificationKind::Notification)
+    );
+}
+
+#[test]
+fn a_notification_without_its_fields_or_of_another_slot_rings_nobody() {
+    let revoked = notification(
+        "$revoke",
+        ALICE,
+        1_000,
+        json!({ "msc4354_sticky_key": "m.call#ROOM" }),
+    );
+    assert_eq!(revoked.key.as_deref(), Some("m.call#ROOM"));
+    assert_eq!(revoked.invite, None);
+    for field in ["sender_ts", "lifetime", "m.mentions"] {
+        let mut content = ring_content(1_000);
+        content[field] = json!("unknown");
+        assert_eq!(notification("$ring", ALICE, 1_000, content).invite, None);
+    }
+    let mut content = ring_content(1_000);
+    content["m.mentions"] = json!({ "user_ids": [], "room": false });
+    assert_eq!(notification("$ring", ALICE, 1_000, content).invite, None);
+    let mut content = ring_content(1_000);
+    content["slot_id"] = json!("m.other#ROOM");
+    content["msc4354_sticky_key"] = json!("m.other#ROOM");
+    assert_eq!(notification("$ring", ALICE, 1_000, content).invite, None);
+}
+
+#[test]
+fn other_events_are_neither_notifications_nor_declines() {
+    let message = event_of_type(
+        "m.room.message",
+        "$message",
+        ALICE,
+        1_000,
+        ring_content(1_000),
+    );
+    assert_eq!(NotificationEvent::parse(&message), None);
+    assert_eq!(decline_of(&message), None);
+}
+
+#[test]
+fn a_decline_references_the_notification() {
+    let decline = event_of_type(
+        RTC_DECLINE,
+        "$decline",
+        BOB,
+        2_000,
+        decline_content(&owned_event_id!("$ring")),
+    );
+    assert_eq!(
+        decline_of(&decline),
+        Some((owned_user_id!("@bob:localhost"), owned_event_id!("$ring")))
+    );
+    let stable = event_of_type(
+        "m.rtc.decline",
+        "$decline",
+        BOB,
+        2_000,
+        decline_content(&owned_event_id!("$ring")),
+    );
+    assert!(decline_of(&stable).is_some());
+    let annotation = event_of_type(
+        RTC_DECLINE,
+        "$decline",
+        BOB,
+        2_000,
+        json!({ "m.relates_to": { "rel_type": "m.annotation", "event_id": "$ring" } }),
+    );
+    assert_eq!(decline_of(&annotation), None);
+}
+
+#[test]
+fn a_decline_is_keyed_by_the_notification_as_the_msc_and_element_call_have_it() {
+    assert_eq!(
+        decline_content(&owned_event_id!("$ring")),
+        json!({
+            "m.relates_to": { "rel_type": "m.reference", "event_id": "$ring" },
+            "msc4354_sticky_key": "$ring",
+        })
+    );
+}
+
+#[test]
+fn a_notification_carries_what_element_call_sends() {
+    let content = notification_content(
+        NotificationKind::Ring,
+        CallIntent::Audio,
+        &owned_event_id!("$member"),
+        &[owned_user_id!("@bob:localhost")],
+        ts(1_000),
+    );
+    assert_eq!(
+        content,
+        json!({
+            "slot_id": "m.call#ROOM",
+            "msc4354_sticky_key": "m.call#ROOM",
+            "notification_type": "ring",
+            "m.mentions": { "user_ids": ["@bob:localhost"], "room": true },
+            "m.relates_to": { "rel_type": "m.reference", "event_id": "$member" },
+            "sender_ts": 1_000,
+            "lifetime": 90_000,
+            "m.call.intent": "audio",
+        })
+    );
+    let read = notification("$ring", ALICE, 1_000, content);
+    assert_eq!(
+        read.invite.map(|invite| invite.expires_at),
+        Some(ts(91_000))
+    );
+}
+
+#[test]
+fn a_live_notification_of_a_caller_in_the_call_rings_until_it_expires() {
+    let room = Room::rung();
+    assert_eq!(room.for_bob_at(1_000), alices_ring(91_000));
+    assert_eq!(room.for_bob_at(90_999), alices_ring(91_000));
+    assert_eq!(room.for_bob_at(91_000), None);
+}
+
+#[test]
+fn only_a_mention_of_the_user_or_one_of_the_room_by_whoever_may_notify_it_rings() {
+    let mut room = Room::rung();
+    room.room_notifiers.clear();
+    assert_eq!(room.for_bob_at(2_000), None);
+    let mut content = ring_content(1_000);
+    content["m.mentions"] = json!({ "user_ids": ["@carol:localhost"] });
+    room.room_notifiers = BTreeSet::from([owned_user_id!("@alice:localhost")]);
+    room.notifications = vec![notification("$ring", ALICE, 1_000, content)];
+    assert_eq!(room.for_bob_at(2_000), None);
+    let mut content = ring_content(1_000);
+    content["m.mentions"] = json!({ "user_ids": [BOB] });
+    room.room_notifiers.clear();
+    room.notifications = vec![notification("$ring", ALICE, 1_000, content)];
+    assert_eq!(room.for_bob_at(2_000), alices_ring(91_000));
+}
+
+#[test]
+fn a_notification_not_meant_to_ring_the_user_tells_of_the_call_when_the_push_rules_notify() {
+    let mut room = Room::rung();
+    room.room_notifiers.clear();
+    room.push_notified.insert(owned_event_id!("$ring"));
+    let told = alices_ring(91_000).map(|ringing| Ringing {
+        kind: NotificationKind::Notification,
+        ..ringing
+    });
+    assert_eq!(room.for_bob_at(2_000), told);
+    room.declined.insert(owned_event_id!("$ring"));
+    assert_eq!(room.for_bob_at(2_000), None);
+    room.declined.clear();
+    room.room_notifiers = BTreeSet::from([owned_user_id!("@alice:localhost")]);
+    assert_eq!(room.for_bob_at(2_000), alices_ring(91_000));
+}
+
+#[test]
+fn own_notifications_never_ring() {
+    let mut room = Room::rung();
+    room.members = members(&[]);
+    room.unreadable = BTreeSet::from([owned_user_id!("@alice:localhost")]);
+    assert!(
+        room.rung_for(user_id!("@bob:localhost"), 2_000)
+            .rings(&owned_event_id!("$ring"))
+    );
+    let ringing = room.rung_for(user_id!("@alice:localhost"), 2_000).ringing();
+    assert_eq!(ringing, None);
+}
+
+#[test]
+fn a_caller_whose_membership_is_not_decrypted_yet_may_be_in_the_call() {
+    let mut room = Room::rung();
+    room.members = members(&[]);
+    assert_eq!(room.for_bob_at(2_000), None);
+    room.unreadable = BTreeSet::from([owned_user_id!("@alice:localhost")]);
+    assert_eq!(room.for_bob_at(2_000), alices_ring(91_000));
+}
+
+#[test]
+fn a_notification_the_user_joined_or_left_the_call_after_does_not_ring_again() {
+    let mut room = Room::rung();
+    room.own_activity = vec![ts(999)];
+    assert_eq!(room.for_bob_at(2_000), alices_ring(91_000));
+    room.own_activity.push(ts(1_000));
+    assert_eq!(room.for_bob_at(2_000), None);
+}
+
+#[test]
+fn a_declined_notification_stops_ringing() {
+    let mut room = Room::rung();
+    room.declined.insert(owned_event_id!("$ring"));
+    assert_eq!(room.for_bob_at(2_000), None);
+}
+
+#[test]
+fn ringing_stops_once_the_caller_left_or_the_call_ended() {
+    let mut room = Room::rung();
+    room.members = members(&[(BOB, "OTHER"), ("@carol:localhost", "CAROL")]);
+    room.members.members.retain(|member| member.user_id != BOB);
+    assert_eq!(room.for_bob_at(2_000), None);
+    room.members = members(&[]);
+    assert_eq!(room.for_bob_at(2_000), None);
+}
+
+#[test]
+fn ringing_stops_once_another_device_of_the_user_is_in_the_call() {
+    let mut room = Room::rung();
+    room.members = members(&[(ALICE, "ALICEDEVICE"), (BOB, "BOBSPHONE")]);
+    assert_eq!(room.for_bob_at(2_000), None);
+}
+
+#[test]
+fn ringing_stops_once_this_device_answers() {
+    let mut room = Room::rung();
+    room.answering = true;
+    assert_eq!(room.for_bob_at(2_000), None);
+}
+
+#[test]
+fn a_later_notification_of_the_same_key_takes_the_earlier_back() {
+    let mut room = Room::rung();
+    room.notifications.push(notification(
+        "$revoke",
+        ALICE,
+        2_000,
+        json!({ "msc4354_sticky_key": "m.call#ROOM" }),
+    ));
+    assert_eq!(room.for_bob_at(3_000), None);
+}
+
+#[test]
+fn a_notification_of_another_sender_or_key_takes_nothing_back() {
+    let mut room = Room::rung();
+    room.notifications.push(notification(
+        "$other-sender",
+        "@carol:localhost",
+        2_000,
+        json!({ "msc4354_sticky_key": "m.call#ROOM" }),
+    ));
+    room.notifications.push(notification(
+        "$other-key",
+        ALICE,
+        2_000,
+        json!({ "msc4354_sticky_key": "elsewhere" }),
+    ));
+    assert_eq!(
+        room.for_bob_at(3_000).map(|ringing| ringing.event_id),
+        Some(owned_event_id!("$ring"))
+    );
+}
+
+#[test]
+fn the_newest_of_several_ringing_notifications_rings() {
+    let mut room = Room::rung();
+    room.members = members(&[(ALICE, "ALICEDEVICE"), ("@carol:localhost", "CAROL")]);
+    let mut carols = ring_content(5_000);
+    carols["msc4354_sticky_key"] = json!("m.call#ROOM");
+    room.notifications
+        .push(notification("$carol", "@carol:localhost", 5_000, carols));
+    room.room_notifiers
+        .insert(owned_user_id!("@carol:localhost"));
+    assert_eq!(
+        room.for_bob_at(6_000).map(|ringing| ringing.event_id),
+        Some(owned_event_id!("$carol"))
+    );
+}

@@ -54,7 +54,7 @@ impl CallIntent {
         }
     }
 
-    fn parse(name: &str) -> Option<Self> {
+    pub(crate) fn parse(name: &str) -> Option<Self> {
         match name {
             "audio" | "m.audio" => Some(Self::Audio),
             "video" | "m.video" => Some(Self::Video),
@@ -165,6 +165,30 @@ pub fn call_members(
         members,
         next_expiry,
     }
+}
+
+/// When `own_user_id`'s devices joined or left the room's call, as far as
+/// the sticky map and the `call.member` state events still tell.
+pub fn own_activity(
+    sticky: &StickyMap,
+    state: &[StateMembership<'_>],
+    own_user_id: &UserId,
+) -> Vec<MilliSecondsSinceUnixEpoch> {
+    let sticky = sticky.entries.values().filter_map(|entry| {
+        let event: Envelope = entry.raw.deserialize_as_unchecked().ok()?;
+        let of_call = (event.event_type == RTC_MEMBER || event.event_type == STABLE_RTC_MEMBER)
+            && is_call_slot(event.content.get("slot_id")?.as_str()?);
+        (of_call && event.sender == own_user_id).then_some(event.origin_server_ts)
+    });
+    let state = state.iter().filter_map(|membership| {
+        let event: Envelope =
+            serde_json::from_value(Value::Object(membership.event.clone())).ok()?;
+        // A left membership is empty: the room has one call to leave.
+        let of_call = event.content.is_empty()
+            || event.content.get("application")?.as_str()? == CALL_APPLICATION;
+        (of_call && event.sender == own_user_id).then_some(event.origin_server_ts)
+    });
+    sticky.chain(state).collect()
 }
 
 /// Whether `slot_id` is the slot of the room's call.

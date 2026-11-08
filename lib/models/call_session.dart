@@ -204,3 +204,54 @@ class CallToken {
     livekitRoom: json.string('livekitRoom'),
   );
 }
+
+/// How an incoming call asks to be told of. Mirrors `IncomingCallKindData`.
+enum IncomingCallKind {
+  /// Audibly, as in a direct chat.
+  ring,
+
+  /// Visibly only, as in a group room.
+  notification,
+}
+
+/// A call someone started and rang the account into: its caller is in the
+/// call, and none of the account's devices answered or declined it yet.
+/// Answering is joining the room's call. Mirrors `IncomingCallData`.
+class IncomingCall {
+  final String roomId;
+
+  /// The notification, which declining names.
+  final String eventId;
+  final String caller;
+  final IncomingCallKind kind;
+
+  /// What the caller came for; answering never turns the camera on by
+  /// itself.
+  final CallIntent? intent;
+
+  /// When it stops ringing unless something stops it first.
+  final DateTime expiresAt;
+
+  const IncomingCall({
+    required this.roomId,
+    required this.eventId,
+    required this.caller,
+    required this.kind,
+    required this.intent,
+    required this.expiresAt,
+  });
+
+  factory IncomingCall.fromJson(JsonMap json) {
+    final intent = json.stringOrNull('intent');
+    return IncomingCall(
+      roomId: json.string('roomId'),
+      eventId: json.string('eventId'),
+      caller: json.string('caller'),
+      kind: enumFromJson(IncomingCallKind.values, json.string('kind')),
+      intent: intent == null ? null : enumFromJson(CallIntent.values, intent),
+      expiresAt: DateTime.fromMillisecondsSinceEpoch(
+        json.integer('expiresAtMillis'),
+      ),
+    );
+  }
+}

@@ -132,3 +132,30 @@ pub struct CallTokenData {
     pub identity: String,
     pub livekit_room: String,
 }
+
+/// How an incoming call asks to be told of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IncomingCallKindData {
+    /// Audibly, as in a direct chat.
+    Ring,
+    /// Visibly only, as in a group room.
+    Notification,
+}
+
+/// A call someone started and rang this account into: its caller is in the
+/// call, and none of the account's devices answered or declined it yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IncomingCallData {
+    pub room_id: String,
+    /// The notification, which declining names.
+    pub event_id: String,
+    pub caller: String,
+    pub kind: IncomingCallKindData,
+    /// What the caller came for. Answering never turns the camera on by
+    /// itself.
+    pub intent: Option<CallIntentData>,
+    /// When it stops ringing unless something stops it first.
+    pub expires_at_millis: u64,
+}

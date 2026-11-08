@@ -97,10 +97,12 @@ pub(crate) fn rooms_extensions() -> v5::request::Extensions {
     extensions
 }
 
-/// Push rules and direct chats are what a look at one room needs of these.
+/// Push rules and direct chats are what a look at one room needs of these,
+/// and the sticky events tell whether a call's notification still rings.
 pub(crate) fn push_room_extensions() -> v5::request::Extensions {
     let mut extensions = v5::request::Extensions::default();
     extensions.account_data.enabled = Some(true);
+    extensions.sticky_events.enabled = Some(true);
     extensions
 }
 

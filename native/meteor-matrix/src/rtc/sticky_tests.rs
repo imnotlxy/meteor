@@ -205,6 +205,7 @@ async fn an_encrypted_sticky_event_joins_the_map_once_its_key_comes() -> TestRes
     let received_at = MilliSecondsSinceUnixEpoch::now();
     let parsed = StickyEvent::parse(&raw(event.clone()), received_at, Arrival::StickyEvents)
         .ok_or("not sticky")?;
+    let row_sender = parsed.sender.clone();
     let row = StickyEventRow {
         room_id: room_id!("!room:localhost").to_owned(),
         event_id: parsed.event_id,
@@ -232,6 +233,10 @@ async fn an_encrypted_sticky_event_joins_the_map_once_its_key_comes() -> TestRes
 
     assert!(before.is_empty());
     assert_eq!(undecrypted.undecrypted, 1);
+    assert_eq!(
+        undecrypted.undecrypted_senders.iter().collect::<Vec<_>>(),
+        [&row_sender]
+    );
     assert!(undecrypted.entries.is_empty());
     assert_eq!(after, BTreeSet::from([room.to_owned()]));
     assert_eq!(decrypted.undecrypted, 0);

@@ -116,8 +116,9 @@ async function mediaStats(page) {
  * Opens Element Call of `setup` as `session` and joins the call of `roomId`.
  * In an encrypted room, Element Call encrypts per participant; `mediaKeys`
  * then gives the keys it uses and `setMediaKey` hands it another one.
+ * `params` are URL parameters to add, the way Element Web embeds it.
  */
-export async function joinCall(browser, { setup, session, roomId }) {
+export async function joinCall(browser, { setup, session, roomId, params = {} }) {
   if (!setups[setup]) throw new Error(`unknown setup ${setup}`);
   const { mode, elementCall: origin } = setups[setup];
   const context = await browser.newContext({ permissions: ['microphone', 'camera'] });
@@ -136,7 +137,8 @@ export async function joinCall(browser, { setup, session, roomId }) {
     [{ user_id: session.userId, device_id: session.deviceId, access_token: session.accessToken, passwordlessUser: false }, mode],
   );
   // Element Call decides on encryption by the room's encryption state.
-  await page.goto(`${origin}/room/#?roomId=${encodeURIComponent(roomId)}`);
+  const query = new URLSearchParams({ roomId, ...params });
+  await page.goto(`${origin}/room/#?${query}`);
   await page.getByTestId('lobby_joinCall').click({ timeout: 60_000 });
   return {
     page,

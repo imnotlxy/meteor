@@ -12,6 +12,7 @@ use super::{
 use crate::crypto::RoomTimeline;
 use crate::ops::publish_account_changes;
 use crate::rooms::{ApplyOutcome, RoomCountWatch, RowHolds};
+use crate::rtc::{is_decline_type, is_notification_type};
 use crate::timelines::Commit;
 use meteor_dto::{OwnMembershipData, SpaceRoomMembershipData};
 use meteor_net::SendOptions;
@@ -320,6 +321,13 @@ fn synced_changes(batch: &SyncBatch) -> SyncedChanges {
         if !room.account_data.is_empty() {
             changes.account_data.insert(room_id.clone());
         }
+        if room
+            .room
+            .as_ref()
+            .is_some_and(|room| room.timeline.iter().any(may_ring))
+        {
+            changes.calls.insert(room_id.clone());
+        }
     }
     changes
 }
@@ -335,6 +343,18 @@ fn may_change_room_state(event: &Raw<AnySyncTimelineEvent>) -> bool {
             event.get_field::<String>("type"),
             Ok(Some(event_type)) if event_type == "m.room.redaction"
         )
+}
+
+/// Notifications and declines, and what may hide one: an encrypted event,
+/// or a redaction that takes one back.
+fn may_ring(event: &Raw<AnySyncTimelineEvent>) -> bool {
+    matches!(
+        event.get_field::<String>("type"),
+        Ok(Some(event_type)) if is_notification_type(&event_type)
+            || is_decline_type(&event_type)
+            || event_type == "m.room.encrypted"
+            || event_type == "m.room.redaction"
+    )
 }
 
 fn membership_data(membership: &MembershipState) -> SpaceRoomMembershipData {

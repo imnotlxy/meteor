@@ -20,7 +20,7 @@ use meteor_sync::sticky::{
     sticky_key_of,
 };
 use ruma::{
-    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, RoomId, TransactionId,
+    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, TransactionId,
     api::client::{message::send_message_event, room::get_room_event},
     events::{AnyMessageLikeEventContent, AnySyncTimelineEvent},
     serde::Raw,
@@ -76,6 +76,8 @@ pub struct StickyMap {
     /// Encrypted sticky events whose key is missing yet, any of which may
     /// change the map once it comes.
     pub undecrypted: usize,
+    /// Who sent those.
+    pub undecrypted_senders: BTreeSet<OwnedUserId>,
 }
 
 /// The rooms' sticky events of an account.
@@ -301,6 +303,35 @@ impl StickyEvents {
         self.confirm_sticky(room_id, event_id).await
     }
 
+    /// Sends an event that isn't sticky, encrypted in an encrypted room, as
+    /// what would be sticky goes out where the server doesn't make events so.
+    pub async fn send_plain(
+        &self,
+        room_id: &RoomId,
+        event_type: &str,
+        content: Raw<AnyMessageLikeEventContent>,
+    ) -> Result<OwnedEventId, StickyError> {
+        let txn_id = TransactionId::new();
+        let sent = self
+            .machine
+            .send_through(
+                self.security.outgoing(),
+                room_id,
+                event_type,
+                content,
+                |event_type, content| {
+                    send_message_event::v3::Request::new_raw(
+                        room_id.to_owned(),
+                        txn_id,
+                        event_type,
+                        content,
+                    )
+                },
+            )
+            .await?;
+        Ok(sent.event_id)
+    }
+
     async fn confirm_sticky(
         &self,
         room_id: &RoomId,
@@ -316,11 +347,12 @@ impl StickyEvents {
     }
 }
 
-pub(super) fn map_of(rows: Vec<StickyEventRow>, now: MilliSecondsSinceUnixEpoch) -> StickyMap {
-    let undecrypted = rows
+pub(crate) fn map_of(rows: Vec<StickyEventRow>, now: MilliSecondsSinceUnixEpoch) -> StickyMap {
+    let undecrypted_rows = rows
         .iter()
-        .filter(|row| row.event_type == ENCRYPTED && row.clear.is_none())
-        .count();
+        .filter(|row| row.event_type == ENCRYPTED && row.clear.is_none());
+    let undecrypted = undecrypted_rows.clone().count();
+    let undecrypted_senders = undecrypted_rows.map(|row| row.sender.clone()).collect();
     let entries: Vec<StickyEntry> = rows.into_iter().map(entry_of).collect();
     let events: Vec<&StickyEvent> = entries.iter().map(|entry| &entry.event).collect();
     let winners: BTreeSet<OwnedEventId> = ephemeral_map(events.iter().copied(), now)
@@ -337,6 +369,7 @@ pub(super) fn map_of(rows: Vec<StickyEventRow>, now: MilliSecondsSinceUnixEpoch)
         entries,
         next_expiry,
         undecrypted,
+        undecrypted_senders,
     }
 }
 

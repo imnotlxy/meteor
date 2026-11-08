@@ -36,7 +36,7 @@ use crate::rtc::{
 use crate::runtime::Session;
 use meteor_dto::{CallEndReasonData, ErrorCode, HubError, OwnCallStateData};
 use ruma::{
-    MilliSecondsSinceUnixEpoch, OwnedRoomId, OwnedUserId, TransactionId, UInt,
+    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, TransactionId, UInt,
     events::{AnyMessageLikeEventContent, AnyStateEventContent, StateEventType},
     serde::Raw,
 };
@@ -136,6 +136,8 @@ struct Delay {
 /// A membership that is out.
 struct Publication {
     mode: PublishMode,
+    /// What the notification ringing others into the call refers to.
+    event_id: OwnedEventId,
     member_id: String,
     delay: Option<Delay>,
     /// When a state membership began, which it keeps when renewed.
@@ -184,7 +186,7 @@ fn later(after: Duration) -> Instant {
     Instant::now() + after
 }
 
-fn message(content: Value) -> Result<Raw<AnyMessageLikeEventContent>, HubError> {
+pub(super) fn message(content: Value) -> Result<Raw<AnyMessageLikeEventContent>, HubError> {
     serde_json::value::to_raw_value(&content)
         .map(Raw::from_json)
         .map_err(|error| HubError::invalid(error.to_string()))
@@ -262,7 +264,7 @@ impl Keeper {
     pub(crate) async fn run(
         mut self,
         mut controls: mpsc::UnboundedReceiver<Control>,
-        joined: oneshot::Sender<Result<(), HubError>>,
+        joined: oneshot::Sender<Result<OwnedEventId, HubError>>,
     ) {
         if let Some(asked_to_leave) = self.leaves_before_publishing(&mut controls) {
             self.session.calls.keeper_done(&self.room_id, &self.control);
@@ -290,7 +292,7 @@ impl Keeper {
             status.state = OwnCallStateData::Joined;
             status.member_id = Some(member_id);
         });
-        let _ = joined.send(Ok(()));
+        let _ = joined.send(Ok(publication.event_id.clone()));
         let mut standing = Standing::Out(publication);
         let mut seen = false;
         let mut media_connected = false;
@@ -597,8 +599,9 @@ impl Keeper {
             .send(&self.room_id, RTC_MEMBER, join, MEMBERSHIP_LIFETIME)
             .await;
         match sent {
-            Ok(_) => Ok(Publication {
+            Ok(event_id) => Ok(Publication {
                 mode: PublishMode::Sticky,
+                event_id,
                 member_id,
                 delay,
                 created: now(),
@@ -620,30 +623,33 @@ impl Keeper {
         let created = previous
             .filter(|previous| previous.mode == PublishMode::State)
             .map_or_else(now, |previous| previous.created);
-        let publication = Publication {
-            mode: PublishMode::State,
-            member_id,
-            delay,
-            created,
-            renew_at: later(MEMBERSHIP_LIFETIME / 2),
-        };
-        match self.send_state_membership(&publication).await {
-            Ok(()) => Ok(publication),
+        match self.send_state_membership(created).await {
+            Ok(event_id) => Ok(Publication {
+                mode: PublishMode::State,
+                event_id,
+                member_id,
+                delay,
+                created,
+                renew_at: later(MEMBERSHIP_LIFETIME / 2),
+            }),
             Err(error) => {
-                self.cancel(publication.delay).await;
+                self.cancel(delay).await;
                 Err(error)
             }
         }
     }
 
-    async fn send_state_membership(&self, publication: &Publication) -> Result<(), HubError> {
+    async fn send_state_membership(
+        &self,
+        created: MilliSecondsSinceUnixEpoch,
+    ) -> Result<OwnedEventId, HubError> {
         let lasts_until = u64::from(now().0)
             .saturating_add(u64::try_from(MEMBERSHIP_LIFETIME.as_millis()).unwrap_or(u64::MAX));
         let content = state_join(
             self.device(),
             self.intent,
             &self.transport.json,
-            publication.created,
+            created,
             MilliSecondsSinceUnixEpoch(UInt::new_saturating(lasts_until)),
         );
         send_state(
@@ -654,7 +660,6 @@ impl Keeper {
             content,
         )
         .await
-        .map(|_| ())
         .map_err(|error| error.to_hub("Failed to join the call"))
     }
 
@@ -711,7 +716,10 @@ impl Keeper {
                     Err(error) => Err(sticky_failure(error)),
                 }
             }
-            PublishMode::State => self.send_state_membership(publication).await,
+            PublishMode::State => self
+                .send_state_membership(publication.created)
+                .await
+                .map(|_| ()),
         };
         if let Err(error) = renewed {
             eprintln!(

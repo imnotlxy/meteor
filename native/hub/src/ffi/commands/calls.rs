@@ -43,6 +43,14 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             ops::call_media_connected(call.account()?, &args.room_id).await?;
             unit()
         })),
+        "incoming_calls" => Ok(Box::pin(async move {
+            CommandOutput::json(&ops::incoming_calls(call.account()?).await?)
+        })),
+        "decline_call" => Ok(Box::pin(async move {
+            let args: DeclineCallArgs = parse(call.args)?;
+            ops::decline_call(call.account()?, &args.room_id, &args.event_id).await?;
+            unit()
+        })),
         _ => Err(call),
     }
 }
@@ -58,4 +66,11 @@ struct RoomArgs {
 struct JoinCallArgs {
     room_id: String,
     intent: CallIntentData,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeclineCallArgs {
+    room_id: String,
+    event_id: String,
 }

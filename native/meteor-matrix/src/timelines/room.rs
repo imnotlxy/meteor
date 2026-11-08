@@ -326,7 +326,7 @@ impl RoomCore {
             );
             context.power_levels = Some(power_levels.into());
             PushEvaluator {
-                ruleset: account.ruleset,
+                ruleset: account.evaluated,
                 room: context,
             }
         });

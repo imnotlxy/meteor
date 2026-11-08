@@ -1,5 +1,6 @@
 //! The line a notification shows of an event, matching the room list's.
 
+use crate::rtc::is_notification_type;
 use meteor_dto::MessagePreviewData;
 use meteor_rules::{
     content::{MediaPreviewHints, poll_start_question, room_preview_from_msgtype, sticker_preview},
@@ -67,9 +68,16 @@ pub(super) fn describe(
         AnySyncMessageLikeEvent::CallInvite(_) | AnySyncMessageLikeEvent::CallNotify(_) => {
             MessagePreviewData::IncomingCall
         }
+        other if is_notification_type(other.event_type().to_string().as_str()) => {
+            MessagePreviewData::IncomingCall
+        }
         other => MessagePreviewData::Poll {
             question: poll_start_question(other)?,
         },
     };
     Some(PreviewDraft::Ready(preview))
 }
+
+#[cfg(test)]
+#[path = "preview_tests.rs"]
+mod tests;

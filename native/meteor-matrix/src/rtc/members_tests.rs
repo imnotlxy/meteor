@@ -322,3 +322,47 @@ fn a_state_membership_without_an_id_has_the_one_of_its_device() {
 
     assert_eq!(members.members[0].member_id, format!("{ALICE}:DEV"));
 }
+
+#[test]
+fn own_joins_and_leaves_of_the_call_tell_when_the_user_was_active_in_it() {
+    let mut left = sticky_content("left", BOB, "LEFT");
+    left["member"] = json!({ "id": "left", "membership": "leave" });
+    let mut other_slot = sticky_content("other", BOB, "OTHER");
+    other_slot["slot_id"] = json!("m.call#other");
+    let sticky = map_of(vec![
+        ("$joined", BOB, 100, sticky_content("joined", BOB, "JOINED")),
+        ("$left", BOB, 200, left),
+        ("$other", BOB, 300, other_slot),
+        (
+            "$alice",
+            ALICE,
+            400,
+            sticky_content("alice", ALICE, "ALICE"),
+        ),
+    ]);
+    let state = [
+        state_event(
+            BOB,
+            "STATE",
+            500,
+            state_content(BOB, "STATE", json!({ "type": "livekit", "url": LIVEKIT })),
+        ),
+        state_event(BOB, "GONE", 600, json!({})),
+        state_event(BOB, "ELSE", 700, json!({ "application": "m.other" })),
+        state_event(ALICE, "ALICE", 800, json!({})),
+    ];
+    let event_id = owned_event_id!("$state");
+    let memberships: Vec<StateMembership<'_>> = state
+        .iter()
+        .map(|(state_key, event)| StateMembership {
+            state_key,
+            event_id: &event_id,
+            event,
+        })
+        .collect();
+
+    let mut activity = own_activity(&sticky, &memberships, user_id!("@bob:localhost"));
+
+    activity.sort();
+    assert_eq!(activity, [ts(100), ts(200), ts(500), ts(600)]);
+}

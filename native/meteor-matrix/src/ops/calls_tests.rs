@@ -3,8 +3,12 @@
 
 use super::*;
 use crate::crypto::test_server::ALICE;
+use crate::ops::calls_ringing::publish_incoming_calls;
+use crate::ops::support::session_of;
+use crate::ops::{decline_call, incoming_calls};
 use crate::rtc::RTC_SLOT;
-use crate::runtime::testing::{App, member, new_room, state_event};
+use crate::runtime::testing::{App, Heard as Told, member, new_room, state_event};
+use meteor_dto::{IncomingCallData, IncomingCallKindData};
 use meteor_net::testing::Route;
 use serde_json::{Value, json};
 use std::sync::atomic::AtomicUsize;
@@ -63,6 +67,8 @@ fn is_call_request(line: &str) -> bool {
         || line.contains("/state/org.matrix.msc3401.call.member/")
         || line.contains("/send/org.matrix.msc4143.rtc.member/")
         || line.contains("/logout")
+        || line.contains("/send/org.matrix.msc4075.rtc.notification/")
+        || line.contains("/send/org.matrix.msc4310.rtc.decline/")
         || line.contains("/delegate_delayed_leave")
 }
 
@@ -955,4 +961,344 @@ async fn a_hot_restart_tells_the_calls_again() {
         Err(error) => panic!("{error}"),
     };
     assert_eq!(again.last(), Some(&told));
+}
+
+fn bobs_membership() -> Value {
+    let content = json!({
+        "application": "m.call", "call_id": "", "scope": "m.room", "device_id": "BOBDEV",
+        "membershipID": format!("{BOB}:BOBDEV"), "expires": 14_400_000,
+        "created_ts": MilliSecondsSinceUnixEpoch::now(),
+        "focus_active": { "type": "livekit", "focus_selection": "multi_sfu" },
+        "foci_preferred": [{ "type": "livekit", "livekit_service_url": SERVICE }],
+    });
+    let mut event = state_event(CALL_MEMBER_TYPE, &format!("_{BOB}_BOBDEV_m.call"), content);
+    event["sender"] = json!(BOB);
+    event
+}
+
+fn bob_left() -> Value {
+    let mut event = state_event(
+        CALL_MEMBER_TYPE,
+        &format!("_{BOB}_BOBDEV_m.call"),
+        json!({}),
+    );
+    event["sender"] = json!(BOB);
+    event
+}
+
+/// Bob's notification of the call he just started, as Element Call sends it.
+fn bobs_notification(event_id: &str, notification_type: &str) -> Value {
+    let now = MilliSecondsSinceUnixEpoch::now();
+    json!({
+        "type": "org.matrix.msc4075.rtc.notification",
+        "event_id": event_id,
+        "sender": BOB,
+        "origin_server_ts": now,
+        "content": {
+            "slot_id": "m.call#ROOM",
+            "msc4354_sticky_key": "m.call#ROOM",
+            "m.mentions": { "user_ids": [ALICE], "room": true },
+            "notification_type": notification_type,
+            "m.relates_to": { "rel_type": "m.reference", "event_id": "$bobs-membership" },
+            "sender_ts": now,
+            "lifetime": 90_000,
+            "m.call.intent": "audio",
+        },
+    })
+}
+
+/// Bob's notification that mentions the room alone.
+fn bobs_room_notification() -> Value {
+    let mut notification = bobs_notification("$ring", "notification");
+    notification["content"]["m.mentions"] = json!({ "user_ids": [], "room": true });
+    notification
+}
+
+/// Alice's device `device` joining or leaving the call with `content` at
+/// `at`.
+fn alices_membership(device: &str, content: Value, at: &Value) -> Value {
+    let mut event = state_event(
+        CALL_MEMBER_TYPE,
+        &format!("_{ALICE}_{device}_m.call"),
+        content,
+    );
+    event["origin_server_ts"] = at.clone();
+    event
+}
+
+/// The calls ringing as worked out right now.
+async fn ringing_now(account: &Account) -> Vec<IncomingCallData> {
+    let session = match session_of(account) {
+        Ok(session) => session,
+        Err(error) => panic!("{}", error.message),
+    };
+    match publish_incoming_calls(account, &session, None).await {
+        Ok(calls) => calls,
+        Err(error) => panic!("{}", error.message),
+    }
+}
+
+fn direct_with_bob() -> Value {
+    json!({ "account_data": { "global": [{
+        "type": "m.direct",
+        "content": { BOB: [ROOM] },
+    }] } })
+}
+
+async fn ringing(app: &App, ringing: bool) -> Value {
+    let last_told = |heard: &[Told]| {
+        heard
+            .iter()
+            .rev()
+            .find(|heard| heard.name == "incoming_calls")
+            .map(|heard| heard.data.clone())
+    };
+    app.heard
+        .until(|heard| {
+            last_told(heard).is_some_and(|calls| {
+                calls
+                    .as_array()
+                    .is_some_and(|calls| calls.is_empty() != ringing)
+            })
+        })
+        .await;
+    let Some(last) = last_told(&app.heard.all()) else {
+        panic!("never told of incoming calls");
+    };
+    last
+}
+
+#[tokio::test]
+async fn starting_a_call_in_a_direct_chat_rings_the_other() {
+    let (app, account, mut heard) = in_room("calls-ring-dm", open_slot(), STATE_ONLY, 0).await;
+    app.sync_response(json!({}), direct_with_bob()).await;
+
+    let joined = join_call(&account, ROOM, CallIntentData::Video).await;
+
+    assert!(joined.is_ok(), "{joined:?}");
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+    heard
+        .next("/send/org.matrix.msc4075.rtc.notification/")
+        .await;
+    let (line, content) = &requests(&app, "/send/org.matrix.msc4075.rtc.notification/")[0];
+    assert!(!line.contains("sticky_duration"), "{line}");
+    let sender_ts = content["sender_ts"].as_u64().unwrap_or_default();
+    assert!(sender_ts > 0);
+    assert_eq!(
+        content,
+        &json!({
+            "slot_id": "m.call#ROOM",
+            "msc4354_sticky_key": "m.call#ROOM",
+            "notification_type": "ring",
+            "m.mentions": { "user_ids": [BOB], "room": true },
+            "m.relates_to": { "rel_type": "m.reference", "event_id": "$state" },
+            "sender_ts": sender_ts,
+            "lifetime": 90_000,
+            "m.call.intent": "video",
+        })
+    );
+}
+
+#[tokio::test]
+async fn starting_a_call_in_a_group_room_notifies_the_others_stickily() {
+    let (app, account, mut heard) = in_room("calls-ring-group", open_slot(), STICKY, 0).await;
+
+    let joined = join_call(&account, ROOM, CallIntentData::Audio).await;
+
+    assert!(joined.is_ok(), "{joined:?}");
+    heard
+        .next("/send/org.matrix.msc4075.rtc.notification/")
+        .await;
+    let (line, content) = &requests(&app, "/send/org.matrix.msc4075.rtc.notification/")[0];
+    assert!(line.contains("sticky_duration_ms=110000"), "{line}");
+    assert_eq!(content["notification_type"], "notification");
+    assert_eq!(
+        content["m.mentions"],
+        json!({ "user_ids": [], "room": true })
+    );
+    assert_eq!(content["m.relates_to"]["event_id"], "$sticky0");
+    assert_eq!(content["m.call.intent"], "audio");
+}
+
+#[tokio::test]
+async fn joining_a_call_going_on_rings_nobody() {
+    let mut state = open_slot();
+    state.push(bobs_membership());
+    let (app, account, mut heard) = in_room("calls-ring-ongoing", state, STATE_ONLY, 0).await;
+    app.sync_response(json!({}), direct_with_bob()).await;
+
+    let joined = join_call(&account, ROOM, CallIntentData::Video).await;
+
+    assert!(joined.is_ok(), "{joined:?}");
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+    assert!(leave_call(&account, ROOM).await.is_ok());
+    heard.next("/delayed_events/").await;
+    assert!(requests(&app, "/send/org.matrix.msc4075.rtc.notification/").is_empty());
+}
+
+#[tokio::test]
+async fn a_call_rings_until_declined_and_the_decline_references_it() {
+    let mut state = open_slot();
+    state.push(bobs_membership());
+    let (app, account, _heard) = in_room("calls-ring-decline", state, STATE_ONLY, 0).await;
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+
+    let calls = ringing(&app, true).await;
+
+    assert_eq!(calls[0]["roomId"], ROOM);
+    assert_eq!(calls[0]["eventId"], "$ring");
+    assert_eq!(calls[0]["caller"], BOB);
+    assert_eq!(calls[0]["kind"], "ring");
+    assert_eq!(calls[0]["intent"], "audio");
+    assert!(
+        calls[0]["expiresAtMillis"]
+            .as_u64()
+            .is_some_and(|at| at > 90_000)
+    );
+    let listed = incoming_calls(&account).await.map(|calls| calls.len());
+    assert_eq!(listed.ok(), Some(1));
+
+    let declined = decline_call(&account, ROOM, "$ring").await;
+
+    assert!(declined.is_ok(), "{declined:?}");
+    ringing(&app, false).await;
+    let (_, content) = &requests(&app, "/send/org.matrix.msc4310.rtc.decline/")[0];
+    assert_eq!(
+        content,
+        &json!({
+            "m.relates_to": { "rel_type": "m.reference", "event_id": "$ring" },
+            "msc4354_sticky_key": "$ring",
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_call_stops_ringing_once_its_caller_hangs_up() {
+    let mut state = open_slot();
+    state.push(bobs_membership());
+    let (app, _account, _heard) = in_room("calls-ring-hangup", state, STATE_ONLY, 0).await;
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "notification")] } }))
+        .await;
+    assert_eq!(ringing(&app, true).await[0]["kind"], "notification");
+
+    app.sync_rooms(json!({ ROOM: { "required_state": [bob_left()], "timeline": [] } }))
+        .await;
+
+    ringing(&app, false).await;
+}
+
+#[tokio::test]
+async fn a_redacted_notification_stops_ringing() {
+    let mut state = open_slot();
+    state.push(bobs_membership());
+    let (app, _account, _heard) = in_room("calls-ring-redacted", state, STATE_ONLY, 0).await;
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+    ringing(&app, true).await;
+
+    let redaction = json!({
+        "type": "m.room.redaction",
+        "event_id": "$redaction",
+        "sender": BOB,
+        "origin_server_ts": MilliSecondsSinceUnixEpoch::now(),
+        "redacts": "$ring",
+        "content": { "redacts": "$ring" },
+    });
+    app.sync_rooms(json!({ ROOM: { "timeline": [redaction] } }))
+        .await;
+
+    ringing(&app, false).await;
+}
+
+#[tokio::test]
+async fn answering_stops_the_ringing_for_good() {
+    let mut state = open_slot();
+    state.push(bobs_membership());
+    let (app, account, mut heard) = in_room("calls-ring-answer", state, STATE_ONLY, 0).await;
+    let ring = bobs_notification("$ring", "ring");
+    let sent = ring["origin_server_ts"].clone();
+    app.sync_rooms(json!({ ROOM: { "timeline": [ring] } }))
+        .await;
+    ringing(&app, true).await;
+
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Audio)
+            .await
+            .is_ok()
+    );
+    ringing(&app, false).await;
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+    sync_published_membership(&app, &account).await;
+    assert!(leave_call(&account, ROOM).await.is_ok());
+    let device = device_of(&account);
+    let left = alices_membership(&device, json!({}), &sent);
+    app.sync_rooms(json!({ ROOM: { "required_state": [left], "timeline": [] } }))
+        .await;
+
+    assert!(ringing_now(&account).await.is_empty());
+    assert!(requests(&app, "/send/org.matrix.msc4075.rtc.notification/").is_empty());
+}
+
+#[tokio::test]
+async fn a_call_answered_on_another_device_before_this_one_came_does_not_ring() {
+    let ring = bobs_notification("$ring", "ring");
+    let sent = ring["origin_server_ts"].clone();
+    let mut state = open_slot();
+    state.push(bobs_membership());
+    let (app, account, _heard) = in_room("calls-ring-elsewhere", state, STATE_ONLY, 0).await;
+    let earlier = alices_membership("PHONE", json!({}), &json!(1));
+    app.sync_rooms(json!({ ROOM: { "required_state": [earlier], "timeline": [ring] } }))
+        .await;
+    assert_eq!(ringing_now(&account).await.len(), 1);
+
+    let left = alices_membership("PHONE", json!({}), &sent);
+    app.sync_rooms(json!({ ROOM: { "required_state": [left], "timeline": [] } }))
+        .await;
+
+    assert!(ringing_now(&account).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_room_mention_rings_only_from_whoever_may_notify_the_room() {
+    let mut state = open_slot();
+    state.push(bobs_membership());
+    let (app, account, _heard) = in_room("calls-ring-room", state, STATE_ONLY, 0).await;
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_room_notification()] } }))
+        .await;
+    assert!(ringing_now(&account).await.is_empty());
+
+    let may_notify = power_levels(json!({ ALICE: 100, BOB: 50 }));
+    app.sync_rooms(json!({ ROOM: { "required_state": [may_notify], "timeline": [] } }))
+        .await;
+
+    let calls = ringing_now(&account).await;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].kind, IncomingCallKindData::Notification);
+}
+
+/// Element Call mentions the room for every call, so in a room Bob may not
+/// notify only the push rules can tell Alice of it, as the server does.
+#[tokio::test]
+async fn a_call_nobody_may_ring_alice_for_tells_of_itself_when_her_push_rules_notify() {
+    let mut state = open_slot();
+    state.push(bobs_membership());
+    let (app, account, _heard) = in_room("calls-ring-push", state, STATE_ONLY, 0).await;
+    let mut ring = bobs_room_notification();
+    ring["content"]["notification_type"] = json!("ring");
+    app.sync_rooms(json!({ ROOM: { "timeline": [ring] } }))
+        .await;
+    assert!(ringing_now(&account).await.is_empty());
+
+    let every_message = json!({ "account_data": { "global": [{
+        "type": "m.push_rules",
+        "content": { "global": { "room": [{
+            "rule_id": ROOM, "default": false, "enabled": true, "actions": ["notify"],
+        }] } },
+    }] } });
+    app.sync_response(json!({}), every_message).await;
+
+    let calls = ringing_now(&account).await;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].kind, IncomingCallKindData::Notification);
 }

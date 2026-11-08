@@ -100,4 +100,36 @@ void main() {
       containsAll(['encryptionMissing', 'unknownEncryption']),
     );
   });
+
+  test('an incoming call reads as IncomingCallData writes it', () {
+    final call = IncomingCall.fromJson({
+      'roomId': '!room:localhost',
+      'eventId': r'$ring',
+      'caller': '@bob:localhost',
+      'kind': 'ring',
+      'intent': 'audio',
+      'expiresAtMillis': 91000,
+    });
+
+    expect(call.roomId, '!room:localhost');
+    expect(call.eventId, r'$ring');
+    expect(call.caller, '@bob:localhost');
+    expect(call.kind, IncomingCallKind.ring);
+    expect(call.intent, CallIntent.audio);
+    expect(call.expiresAt, DateTime.fromMillisecondsSinceEpoch(91000));
+  });
+
+  test('a group call notifies without saying what it is for', () {
+    final call = IncomingCall.fromJson({
+      'roomId': '!room:localhost',
+      'eventId': r'$notify',
+      'caller': '@bob:localhost',
+      'kind': 'notification',
+      'intent': null,
+      'expiresAtMillis': 1,
+    });
+
+    expect(call.kind, IncomingCallKind.notification);
+    expect(call.intent, isNull);
+  });
 }

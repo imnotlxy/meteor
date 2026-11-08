@@ -15,7 +15,7 @@ use super::*;
 use crate::accounts::{Account, AccountManager};
 use crate::runtime::{Session, testing::Heards};
 use crate::testing::ScratchDir;
-use meteor_dto::{CallIntentData, JoinRuleData, NewRoomAccessData};
+use meteor_dto::{CallIntentData, JoinRuleData, NewRoomAccessData, RoomNotificationModeData};
 use ruma::{
     OwnedRoomId, RoomId,
     api::client::state::{get_state_event_for_key, send_state_event},
@@ -110,7 +110,33 @@ impl Meteor {
         room_id
     }
 
+    async fn notified_of_every_message(&self, room_id: &RoomId) {
+        must(
+            set_room_notification_mode(
+                &self.account,
+                room_id.as_str(),
+                RoomNotificationModeData::AllMessages,
+            )
+            .await,
+        );
+    }
+
+    /// A direct chat as Meteor creates it, which Element Call takes for one.
+    async fn direct_chat_with(&self, invitee: &ElementCallUser) -> OwnedRoomId {
+        let created = must(create_direct_chat(&self.account, &invitee.user_id).await);
+        let room_id = must(OwnedRoomId::try_from(created));
+        invitee.joins(&room_id).await;
+        room_id
+    }
+
     async fn let_members_send_call_state(&self, room_id: &RoomId) {
+        self.edit_power_levels(room_id, |levels| {
+            levels["events"][CALL_MEMBER] = json!(0);
+        })
+        .await;
+    }
+
+    async fn edit_power_levels(&self, room_id: &RoomId, edit: impl FnOnce(&mut Value)) {
         let current = must(
             self.session
                 .net
@@ -122,7 +148,7 @@ impl Meteor {
                 .await,
         );
         let mut levels: Value = must(serde_json::from_str(current.event_or_content.get()));
-        levels["events"][CALL_MEMBER] = json!(0);
+        edit(&mut levels);
         let content =
             Raw::<AnyStateEventContent>::from_json(must(serde_json::value::to_raw_value(&levels)));
         must(
@@ -361,4 +387,293 @@ async fn element_call_in_matrix_2_0_mode_sees_a_killed_meteor_leave() {
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_in_compatibility_mode_sees_a_killed_meteor_leave() {
     killed("compatibility").await;
+}
+
+/// Element Call starting a call that rings the others, through
+/// `tool/rtc/ring.mjs`, until dropped.
+struct RingingElementCall {
+    process: Child,
+    stdin: Option<ChildStdin>,
+    told: mpsc::UnboundedReceiver<String>,
+}
+
+impl RingingElementCall {
+    fn starts(setup: &str, kind: &str, user: &ElementCallUser, room_id: &RoomId) -> Self {
+        let mut process = must(
+            Command::new("node")
+                .arg(rtc_tool().join("ring.mjs"))
+                .args([
+                    setup,
+                    kind,
+                    &user.user_id,
+                    &user.device_id,
+                    &user.access_token,
+                    room_id.as_str(),
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn(),
+        );
+        let stdin = process.stdin.take();
+        let Some(stdout) = process.stdout.take() else {
+            panic!("Element Call has no stdout");
+        };
+        let (tell, told) = mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                let line: Value = must(serde_json::from_str(&line));
+                let event = line["event"].as_str().unwrap_or_default().to_owned();
+                if tell.send(event).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            process,
+            stdin,
+            told,
+        }
+    }
+
+    async fn until(&mut self, event: &str) {
+        loop {
+            match self.told.recv().await {
+                Some(told) if told == event => return,
+                Some(_) => {}
+                None => panic!("Element Call ended before {event}"),
+            }
+        }
+    }
+}
+
+impl Drop for RingingElementCall {
+    fn drop(&mut self) {
+        drop(self.stdin.take());
+        let _ = self.process.wait();
+    }
+}
+
+impl Meteor {
+    /// Waits for a call of `caller` to ring in `room_id`, or for none to,
+    /// and returns the incoming call last told of.
+    async fn until_rung(&self, room_id: &RoomId, caller: &str, ringing: bool) -> Option<Value> {
+        let room = room_id.as_str();
+        let rung = |heard: &[crate::runtime::testing::Heard]| {
+            heard
+                .iter()
+                .rfind(|heard| heard.name == "incoming_calls")
+                .and_then(|told| {
+                    told.data
+                        .as_array()?
+                        .iter()
+                        .find(|call| call["roomId"] == room && call["caller"] == caller)
+                        .cloned()
+                })
+        };
+        self.heard
+            .until(|heard| rung(heard).is_some() == ringing)
+            .await;
+        rung(&self.heard.all())
+    }
+}
+
+/// Declines the incoming call `call` told of.
+async fn decline(meteor: &Meteor, room_id: &RoomId, call: Option<Value>) {
+    let Some(notification) = call.as_ref().and_then(|call| call["eventId"].as_str()) else {
+        panic!("rang without a notification: {call:?}");
+    };
+    must(decline_call(&meteor.account, room_id.as_str(), notification).await);
+}
+
+/// Element Call rings Meteor in a direct chat as Meteor creates it, where
+/// its user may mention the room; declining stops the ringing. Element Call
+/// on its own page only reads declines it needn't decrypt, so whether it
+/// sees this one is for [`rung_and_declined`] to tell.
+async fn rung_in_a_direct_chat(setup: &str) {
+    let homeserver = homeserver_of(setup);
+    let meteor = meteor(&format!("calls-live-direct-{setup}"), &homeserver).await;
+    let other = element_call_user(&homeserver).await;
+    let room_id = meteor.direct_chat_with(&other).await;
+    let mut element_call = RingingElementCall::starts(setup, "ring", &other, &room_id);
+    element_call.until("joined").await;
+
+    let call = meteor.until_rung(&room_id, &other.user_id, true).await;
+    assert_eq!(
+        call.as_ref().map(|call| &call["kind"]),
+        Some(&json!("ring"))
+    );
+    decline(&meteor, &room_id, call).await;
+    meteor.until_rung(&room_id, &other.user_id, false).await;
+}
+
+/// Element Call rings Meteor in a room its user may not notify, which tells
+/// of the call without ringing as Meteor's push rules notify of every
+/// message there; Meteor declines, which Element Call takes as the end of
+/// the call well before the notification would have run out.
+async fn rung_and_declined(setup: &str) {
+    let homeserver = homeserver_of(setup);
+    let meteor = meteor(&format!("calls-live-rung-{setup}"), &homeserver).await;
+    let other = element_call_user(&homeserver).await;
+    let room_id = meteor.call_room_with(&other).await;
+    meteor.notified_of_every_message(&room_id).await;
+    let mut element_call = RingingElementCall::starts(setup, "ring", &other, &room_id);
+    element_call.until("joined").await;
+
+    let call = meteor.until_rung(&room_id, &other.user_id, true).await;
+    assert_eq!(
+        call.as_ref().map(|call| &call["kind"]),
+        Some(&json!("notification"))
+    );
+    let declined = std::time::Instant::now();
+    decline(&meteor, &room_id, call).await;
+
+    element_call.until("ended").await;
+    assert!(
+        declined.elapsed() < crate::rtc::NOTIFICATION_LIFETIME,
+        "Element Call only gave up when the notification ran out"
+    );
+    meteor.until_rung(&room_id, &other.user_id, false).await;
+}
+
+/// Element Call mentions the room for a call of any room, which an
+/// ordinary member may not notify, so only Meteor's push rules decide.
+async fn told_of_in_a_room_without_ringing(setup: &str) {
+    let homeserver = homeserver_of(setup);
+    let meteor = meteor(&format!("calls-live-told-{setup}"), &homeserver).await;
+    let other = element_call_user(&homeserver).await;
+    let room_id = meteor.call_room_with(&other).await;
+    meteor.notified_of_every_message(&room_id).await;
+    let mut element_call = RingingElementCall::starts(setup, "notification", &other, &room_id);
+    element_call.until("joined").await;
+
+    let call = meteor.until_rung(&room_id, &other.user_id, true).await;
+    assert_eq!(
+        call.as_ref().map(|call| &call["kind"]),
+        Some(&json!("notification"))
+    );
+    decline(&meteor, &room_id, call).await;
+    meteor.until_rung(&room_id, &other.user_id, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_of_an_ordinary_member_tells_meteor_of_a_call_without_ringing() {
+    told_of_in_a_room_without_ringing("matrix_2_0").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_on_a_homeserver_without_matrix_rtc_tells_meteor_of_a_call_without_ringing() {
+    told_of_in_a_room_without_ringing("legacy").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_in_matrix_2_0_mode_rings_meteor_in_a_direct_chat() {
+    rung_in_a_direct_chat("matrix_2_0").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_in_compatibility_mode_rings_meteor_in_a_direct_chat() {
+    rung_in_a_direct_chat("compatibility").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_on_a_homeserver_without_matrix_rtc_rings_meteor_in_a_direct_chat() {
+    rung_in_a_direct_chat("legacy").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_in_matrix_2_0_mode_rings_meteor_and_sees_it_decline() {
+    rung_and_declined("matrix_2_0").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_in_compatibility_mode_rings_meteor_and_sees_it_decline() {
+    rung_and_declined("compatibility").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_on_a_homeserver_without_matrix_rtc_rings_meteor_and_sees_it_decline() {
+    rung_and_declined("legacy").await;
+}
+
+impl ElementCallUser {
+    /// Returns once the homeserver has anything new for the user since
+    /// `since`, with where that leaves off.
+    async fn synced_after(&self, since: Option<&str>) -> String {
+        let url = match since {
+            Some(since) => format!(
+                "{}/_matrix/client/v3/sync?timeout=30000&since={since}",
+                self.homeserver
+            ),
+            None => format!("{}/_matrix/client/v3/sync", self.homeserver),
+        };
+        let response = must(
+            reqwest::Client::new()
+                .get(url)
+                .bearer_auth(&self.access_token)
+                .send()
+                .await,
+        );
+        let answer: Value = must(serde_json::from_str(&must(response.text().await)));
+        match answer["next_batch"].as_str() {
+            Some(next_batch) => next_batch.to_owned(),
+            None => panic!("syncing answered {answer}"),
+        }
+    }
+}
+
+/// What the homeserver of `user` would push to them of its notifications.
+async fn pushed(user: &ElementCallUser) -> Vec<Value> {
+    let response = must(
+        reqwest::Client::new()
+            .get(format!(
+                "{}/_matrix/client/v3/notifications",
+                user.homeserver
+            ))
+            .bearer_auth(&user.access_token)
+            .send()
+            .await,
+    );
+    let answer: Value = must(serde_json::from_str(&must(response.text().await)));
+    answer["notifications"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn meteor_starting_a_call_in_a_direct_chat_rings_the_other() {
+    let homeserver = homeserver_of("matrix_2_0");
+    let meteor = meteor("calls-live-ring", &homeserver).await;
+    let other = element_call_user(&homeserver).await;
+    let room_id = meteor.call_room_with(&other).await;
+    must(set_room_direct(&meteor.account, room_id.as_str(), true).await);
+
+    must(join_call(&meteor.account, room_id.as_str(), CallIntentData::Audio).await);
+
+    let mut since = None;
+    loop {
+        let rung = pushed(&other).await.into_iter().find(|pushed| {
+            pushed["event"]["type"] == crate::rtc::RTC_NOTIFICATION
+                && pushed["room_id"] == room_id.as_str()
+        });
+        if let Some(rung) = rung {
+            assert_eq!(rung["event"]["content"]["notification_type"], "ring");
+            assert_eq!(
+                rung["actions"],
+                json!(["notify", { "set_tweak": "sound", "value": "ring" }])
+            );
+            break;
+        }
+        since = Some(other.synced_after(since.as_deref()).await);
+    }
+    must(leave_call(&meteor.account, room_id.as_str()).await);
 }

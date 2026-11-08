@@ -103,7 +103,7 @@ impl<'a> RoomPush<'a> {
         );
         context.power_levels = Some(state::power_levels(tx, room_id)?.into());
         Ok(Self {
-            ruleset: &account.ruleset,
+            ruleset: &account.evaluated,
             context,
         })
     }

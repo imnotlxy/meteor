@@ -1,8 +1,10 @@
 //! What MatrixRTC calls are built on: the sticky events that say who is in a
 //! call, the delayed events that take a member out once its device stops
-//! being heard from, and the LiveKit SFUs the media goes through.
+//! being heard from, the LiveKit SFUs the media goes through, and the
+//! notifications that ring others into a call.
 
 mod delayed;
+mod invites;
 #[cfg(test)]
 mod live_tests;
 mod livekit;
@@ -22,12 +24,17 @@ mod transports;
 pub use delayed::{
     DelayedEvent, DelayedEventError, DelayedEventSupport, DelayedEvents, DelayedStateEvent,
 };
+pub use invites::{
+    DECLINE_STICKY_DURATION, Invite, Mentions, NOTIFICATION_LIFETIME, NOTIFICATION_STICKY_DURATION,
+    NotificationEvent, NotificationKind, RINGING_HORIZON, RTC_DECLINE, RTC_NOTIFICATION, Ringing,
+    Rung, decline_content, decline_of, is_decline_type, is_notification_type, notification_content,
+};
 pub use livekit::{
     LEGACY_SLOT_ID, LiveKitClaims, legacy_livekit_identity, livekit_identity, livekit_room_name,
 };
 pub use members::{
     CALL_MEMBER, CALL_SLOT_ID, CallIntent, CallMember, CallMembers, MembershipKind, RTC_MEMBER,
-    StateMembership, call_members,
+    StateMembership, call_members, own_activity,
 };
 pub use own::{
     DELEGATED_LEAVE_DELAY, LEAVE_DELAY, LeaveReason, MEMBERSHIP_LIFETIME, OwnDevice, PublishMode,
@@ -39,6 +46,7 @@ pub use slot::{
     RTC_SLOT, SLOT_PLACES, Slot, SlotAccess, SlotEncryption, SlotStatus, may_open_slot,
     open_slot_content,
 };
+pub(crate) use sticky::map_of;
 pub use sticky::{StickyEntry, StickyError, StickyEvents, StickyMap};
 pub use transports::{LiveKitAccess, LiveKitTransport};
 
