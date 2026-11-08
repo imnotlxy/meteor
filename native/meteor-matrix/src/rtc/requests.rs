@@ -391,6 +391,12 @@ impl OutgoingRequest for LegacyUpdate {
 
 pub(super) struct JsonBody(Vec<u8>);
 
+impl JsonBody {
+    pub(super) fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
+
 impl OutgoingBody for JsonBody {
     type Error = std::convert::Infallible;
 
@@ -403,7 +409,7 @@ impl OutgoingBody for JsonBody {
     }
 }
 
-fn json_request(
+pub(super) fn json_request(
     method: http::Method,
     url: &str,
     body: &impl Serialize,

@@ -427,3 +427,35 @@ async fn an_older_server_takes_a_sticky_delayed_message_as_parameters_of_send() 
     );
     Ok(())
 }
+
+/// A server rolled back to the unstable paths is asked there again rather
+/// than taken to have no delayed events.
+#[tokio::test]
+async fn remembered_paths_the_server_no_longer_knows_are_found_again() -> TestResult {
+    let fixture = Fixture::new().await;
+    stable_server(&fixture);
+    let delay_id = fixture.rtc.delayed.schedule(leave()).await?;
+    fixture
+        .rtc
+        .delayed
+        .update(&delay_id, DelayedAction::Restart)
+        .await?;
+    assert_eq!(delay_id, "stable");
+
+    unstable_server(&fixture);
+    for _ in 0..2 {
+        let delay_id = fixture.rtc.delayed.schedule(leave()).await?;
+        fixture
+            .rtc
+            .delayed
+            .update(&delay_id, DelayedAction::Restart)
+            .await?;
+        assert_eq!(delay_id, "syd_abc");
+    }
+
+    assert_eq!(fixture.lines(STABLE_SCHEDULE).len(), 2);
+    assert_eq!(fixture.lines(UNSTABLE_SCHEDULE).len(), 3);
+    assert_eq!(fixture.lines(STABLE_UPDATE).len(), 2);
+    assert_eq!(fixture.lines(UNSTABLE_UPDATE).len(), 3);
+    Ok(())
+}

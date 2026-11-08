@@ -1,6 +1,6 @@
 //! What goes over the wire for a request.
 
-use super::{Net, is_secure_upgrade};
+use super::{Net, follows_confined, is_secure_upgrade};
 use crate::{
     error::{NetError, TransportErrorKind},
     file_lock::FileRefreshLock,
@@ -953,4 +953,113 @@ async fn a_request_without_a_body_follows_redirects() {
 
     assert!(sent.is_ok(), "{sent:?}");
     assert_eq!(followed.count("/whoami"), 1);
+}
+
+fn url(address: &str) -> Url {
+    match Url::parse(address) {
+        Ok(url) => url,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[test]
+fn secrets_go_only_over_https_or_to_this_machine() {
+    for secure in [
+        "https://example.org/",
+        "http://127.0.0.1:8008/",
+        "http://127.3.2.1/",
+        "http://[::1]:8008/",
+        "http://localhost:8008/",
+        "http://LOCALHOST/",
+    ] {
+        assert!(Net::is_secure_address(&url(secure)), "{secure}");
+    }
+    for insecure in [
+        "http://example.org/",
+        "http://10.0.0.1/",
+        "http://[::2]/",
+        "http://localhost.example.org/",
+        "ftp://localhost/",
+    ] {
+        assert!(!Net::is_secure_address(&url(insecure)), "{insecure}");
+    }
+}
+
+#[test]
+fn a_confined_redirect_stays_on_the_named_host_and_never_downgrades() {
+    let named = url("https://example.org/.well-known/matrix/client");
+    let follows = |from: &str, target: &str| follows_confined(&named, &url(from), &url(target));
+
+    assert!(follows(named.as_str(), "https://example.org/elsewhere"));
+    assert!(follows(
+        named.as_str(),
+        "https://example.org:8443/elsewhere"
+    ));
+    assert!(!follows(named.as_str(), "http://example.org/elsewhere"));
+    assert!(!follows(
+        named.as_str(),
+        "https://www.example.org/elsewhere"
+    ));
+    assert!(!follows(named.as_str(), "https://attacker.example/"));
+
+    let loopback = url("http://127.0.0.1:8008/");
+    let follows = |from: &str, target: &str| follows_confined(&loopback, &url(from), &url(target));
+    assert!(follows(
+        "http://127.0.0.1:8008/",
+        "http://127.0.0.1:9009/moved"
+    ));
+    assert!(follows(
+        "http://127.0.0.1:8008/",
+        "https://127.0.0.1:8448/moved"
+    ));
+    assert!(!follows(
+        "https://127.0.0.1:8448/",
+        "http://127.0.0.1:8008/"
+    ));
+    assert!(!follows("http://127.0.0.1:8008/", "http://localhost:8008/"));
+}
+
+/// The same server under another name is another host to a confined [`Net`],
+/// which it follows only to the one it was named by.
+#[tokio::test]
+async fn a_confined_request_follows_redirects_only_on_the_named_host() {
+    let own = Arc::new(std::sync::OnceLock::<String>::new());
+    let address = own.clone();
+    let (server, requests) = scripted_server(move |line, _, _| {
+        let own = address.get().cloned().unwrap_or_default();
+        if line.contains("/versions") {
+            versions()
+        } else if line.contains("/moved") {
+            whoami_answer()
+        } else if line.contains("/same/") {
+            Route::redirect_to(&format!("{own}/moved/same"))
+        } else {
+            let renamed = own.replacen("127.0.0.1", "localhost", 1);
+            Route::redirect_to(&format!("{renamed}/moved/renamed"))
+        }
+    })
+    .await;
+    let _ = own.set(server.clone());
+
+    let confined = match Net::anonymous_confined(url(&format!("{server}/same/"))) {
+        Ok(net) => net,
+        Err(error) => panic!("{error}"),
+    };
+    let followed = sent_whoami(&confined, SendOptions::default()).await;
+    assert!(followed.is_ok(), "{followed:?}");
+    assert_eq!(requests.count("/moved/same"), 1);
+
+    let confined = match Net::anonymous_confined(url(&server)) {
+        Ok(net) => net,
+        Err(error) => panic!("{error}"),
+    };
+    let stopped = sent_whoami(&confined, SendOptions::default()).await;
+    assert!(stopped.is_err(), "{stopped:?}");
+    assert_eq!(requests.count("/moved/renamed"), 0);
+    assert!(
+        sent_whoami(&net_at(&server), SendOptions::default())
+            .await
+            .is_ok()
+    );
+    assert_eq!(requests.count("/moved/renamed"), 1);
 }

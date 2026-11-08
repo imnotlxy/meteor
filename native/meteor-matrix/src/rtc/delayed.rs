@@ -350,7 +350,9 @@ impl DelayedEvents {
     }
 
     /// Runs `attempt` with the form `answered_at` remembers, or else with each
-    /// of `order` until the server knows one, which is remembered then.
+    /// of `order` until the server knows one, which is remembered then. A
+    /// form the server no longer knows, as after an upgrade or a downgrade,
+    /// is forgotten and the others are asked.
     async fn first_answering<'a, T>(
         &self,
         answered_at: &Mutex<Option<Paths>>,
@@ -359,16 +361,20 @@ impl DelayedEvents {
     ) -> Result<T, DelayedEventError> {
         let known = *answered_at.lock().unwrap_or_else(PoisonError::into_inner);
         let known = known.filter(|paths| order.contains(paths));
-        let order = match &known {
-            Some(paths) => std::slice::from_ref(paths),
-            None => order,
-        };
+        let order = known
+            .into_iter()
+            .chain(order.iter().copied().filter(|paths| Some(*paths) != known));
         for paths in order {
-            match attempt(*paths).await {
-                Err(CryptoError::Net(error)) if is_unrecognized(&error) => continue,
+            match attempt(paths).await {
+                Err(CryptoError::Net(error)) if is_unrecognized(&error) => {
+                    let mut remembered = answered_at.lock().unwrap_or_else(PoisonError::into_inner);
+                    if *remembered == Some(paths) {
+                        *remembered = None;
+                    }
+                }
                 answer => {
                     if answer.is_ok() {
-                        *answered_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(*paths);
+                        *answered_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(paths);
                     }
                     return answer.map_err(DelayedEventError::from_crypto);
                 }
@@ -406,7 +412,7 @@ struct Capability {
 /// What a server answers for paths it doesn't have. A 404 with a Matrix
 /// error of another kind, like `M_NOT_FOUND` for an unknown delay ID, comes
 /// from the endpoint.
-fn is_unrecognized(error: &NetError) -> bool {
+pub(super) fn is_unrecognized(error: &NetError) -> bool {
     match error.api_kind() {
         Some(ErrorKind::Unrecognized) => true,
         Some(_) => false,

@@ -24,7 +24,7 @@ use ruma::api::{
 };
 use std::{borrow::Cow, future::Future, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, broadcast, watch};
-use url::Url;
+use url::{Host, Url};
 
 /// The default for a request without a timeout of its own.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -117,7 +117,38 @@ struct Inner {
 impl Net {
     /// For what comes before a session: discovery and logins.
     pub fn anonymous(homeserver: Url) -> Result<Self, NetError> {
-        Self::build(homeserver, None)
+        Self::build(homeserver, None, redirect::Policy::default())
+    }
+
+    /// For a server that is handed a secret, or names one that is: it follows
+    /// a redirect only on the host it was named by, and never down to an
+    /// address that [`Net::is_secure_address`] refuses.
+    pub fn anonymous_confined(server: Url) -> Result<Self, NetError> {
+        let confined = redirect::Policy::custom(|attempt| {
+            let (Some(named), Some(from)) = (attempt.previous().first(), attempt.previous().last())
+            else {
+                return attempt.stop();
+            };
+            if attempt.previous().len() > MAX_CONFINED_REDIRECTS
+                || !follows_confined(named, from, attempt.url())
+            {
+                return attempt.stop();
+            }
+            attempt.follow()
+        });
+        Self::build(server, None, confined)
+    }
+
+    /// Whether what is sent to `url` stays between the two ends: HTTPS, or
+    /// plain HTTP that never leaves the machine.
+    pub fn is_secure_address(url: &Url) -> bool {
+        match (url.scheme(), url.host()) {
+            ("https", Some(_)) => true,
+            ("http", Some(Host::Ipv4(address))) => address.is_loopback(),
+            ("http", Some(Host::Ipv6(address))) => address.is_loopback(),
+            ("http", Some(Host::Domain(domain))) => domain.eq_ignore_ascii_case("localhost"),
+            _ => false,
+        }
     }
 
     /// Takes up a stored session. `role` decides who may refresh it, see
@@ -134,13 +165,21 @@ impl Net {
         let homeserver =
             Url::parse(&stored.homeserver_url).map_err(|_| NetError::InvalidServerAddress)?;
         let session = ActiveSession::new(stored, store, role, lock, tasks);
-        Self::build(homeserver, Some(Arc::new(session)))
+        Self::build(
+            homeserver,
+            Some(Arc::new(session)),
+            redirect::Policy::default(),
+        )
     }
 
-    fn build(homeserver: Url, session: Option<Arc<ActiveSession>>) -> Result<Self, NetError> {
+    fn build(
+        homeserver: Url,
+        session: Option<Arc<ActiveSession>>,
+        redirects: redirect::Policy,
+    ) -> Result<Self, NetError> {
         Ok(Self {
             inner: Arc::new(Inner {
-                http: http_client(redirect::Policy::default())?,
+                http: http_client(redirects)?,
                 undirected_http: http_client(redirect::Policy::none())?,
                 homeserver,
                 versions: Mutex::new(None),
@@ -701,6 +740,16 @@ fn is_secure_upgrade(from: &Url, target: &Url) -> bool {
         && same_service
         && target.username().is_empty()
         && target.password().is_none()
+}
+
+/// As many as reqwest's own policy follows.
+const MAX_CONFINED_REDIRECTS: usize = 10;
+
+/// Whether a confined [`Net`] named by `named` follows a redirect from `from`
+/// to `target`.
+fn follows_confined(named: &Url, from: &Url, target: &Url) -> bool {
+    let downgrades = from.scheme() == "https" && target.scheme() != "https";
+    target.host() == named.host() && !downgrades && Net::is_secure_address(target)
 }
 
 fn http_client(redirects: redirect::Policy) -> Result<reqwest::Client, NetError> {

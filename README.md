@@ -205,6 +205,8 @@ The building blocks can also be used on their own:
 - `tool/rtc/element-call.mjs` drives Element Call in headless Chromium with fake camera and microphone: `joinCall` and `stats` for scripts, or `node tool/rtc/element-call.mjs <setup> <user id> <device id> <token> <room id>`, which prints the RTP packets it sent and received once a second until it is stopped.
 - `tool/rtc/matrix.mjs` lists the setups and registers users and makes rooms on their homeservers.
 
+The Rust side of calls has tests against the environment too, which are ignored unless asked for: `eval "$(just rtc env)"` and then `cargo nextest run -p meteor-matrix --run-ignored only -E 'test(/rtc::livekit_live_tests/)'` finds the transport of each homeserver, gets tokens the way of its setup, has LiveKit check them, and hands delayed leaves over where the homeserver takes them.
+
 ## Building the MSIX
 
 MSIX is the only supported way to install Meteor on Windows, version 1903 or later. On Windows, `just msix` builds a signed package for the host's architecture into `build/windows`; without `METEOR_MSIX_PFX` and `METEOR_MSIX_PFX_PASSWORD` naming a real certificate it signs with a generated test certificate, which a test machine trusts after `Import-Certificate -FilePath meteor-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople` in an administrator PowerShell (the command prints the certificate's path). Signing needs network access: the signature gets an RFC 3161 timestamp from `http://timestamp.digicert.com`, or the server `METEOR_MSIX_TIMESTAMP_URL` names, and the build fails without one. The package version is `major.minor.patch.0`, as the Microsoft Store requires, so a new package only upgrades an installed one after a `patch` bump.
