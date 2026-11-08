@@ -5,7 +5,7 @@ use super::support::{UnitResultExt, optional_bytes, parse, unit};
 use super::{Call, CommandResult, Routed};
 use crate::ffi::accounts::browser_logins;
 use crate::ffi::runtime::CommandOutput;
-use meteor_dto::{BrowserLoginPage, ErrorCode, HubError, LoginResponse, SyncState, SyncStatusData};
+use meteor_dto::{BrowserLoginPage, SyncState, SyncStatusData};
 use meteor_matrix::accounts::{AppEvent, PasswordLogin, events::LoginCompleted};
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -15,13 +15,8 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
         "configure_storage" => Ok(Box::pin(configure_storage(call))),
         "probe_login_types" => Ok(Box::pin(async move {
             let a: ServerArgs = parse(call.args)?;
-            let response = meteor_net::probe_login_types(&a.server_name_or_url).await;
-            match response.success {
-                true => CommandOutput::json(&response),
-                false => Err(response.error.unwrap_or_else(|| {
-                    HubError::new(ErrorCode::Unknown, "Failed to probe server")
-                })),
-            }
+            let response = meteor_net::probe_login_types(&a.server_name_or_url).await?;
+            CommandOutput::json(&response)
         })),
         "login" => Ok(Box::pin(login(call))),
         "logout" => Ok(Box::pin(async move {
@@ -130,11 +125,7 @@ async fn login(call: Call<'_>) -> CommandResult {
     call.manager.password_login(&call.issued, login).await?;
     // A browser left open on another login must not take over from here.
     browser_logins().discard_all();
-    let response = LoginResponse {
-        success: true,
-        error: None,
-    };
-    let completed = LoginCompleted::new(response, None);
+    let completed = LoginCompleted::new(Ok(()), None);
     call.manager.emit_app(AppEvent::LoginCompleted(completed));
     unit()
 }

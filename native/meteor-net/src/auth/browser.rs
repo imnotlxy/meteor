@@ -19,9 +19,7 @@ use super::{
     sso::invalid_redirect,
 };
 use crate::error::NetError;
-use meteor_dto::{
-    BrowserLoginPage, BrowserLoginUrl, ErrorCode, HubError, HubResult, LoginResponse,
-};
+use meteor_dto::{BrowserLoginPage, BrowserLoginUrl, ErrorCode, HubError, HubResult};
 use oauth2::CsrfToken;
 use ruma::OwnedMxcUri;
 use std::{
@@ -62,7 +60,7 @@ pub trait BrowserLoginHost: Send + Sync + 'static {
     ) -> Installing<'_>;
 
     /// How `attempt` ended.
-    fn report(&self, attempt: u64, response: LoginResponse);
+    fn report(&self, attempt: u64, result: HubResult<()>);
 }
 
 enum Flow {
@@ -410,13 +408,7 @@ impl BrowserLogins {
     }
 
     fn report(&self, attempt: u64, result: HubResult<()>) {
-        self.host.report(
-            attempt,
-            LoginResponse {
-                success: result.is_ok(),
-                error: result.err(),
-            },
-        );
+        self.host.report(attempt, result);
     }
 }
 

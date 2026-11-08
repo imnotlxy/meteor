@@ -71,7 +71,7 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
         image: ImagePackImage(
           shortcode: _shortcodeSuggestion(message.body),
           url: url,
-          body: message.body.trim().isEmpty ? null : message.body.trim(),
+          body: message.body.trimmedOrNull,
           width: image.width,
           height: image.height,
           mimeType: image.mimeType,

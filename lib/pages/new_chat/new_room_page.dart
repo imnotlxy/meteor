@@ -8,6 +8,7 @@ import 'package:meteor/models/created_room.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/room_security.dart';
 import 'package:meteor/models/space.dart';
+import 'package:meteor/models/trimmed_text.dart';
 import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/directory_search_error.dart';
@@ -134,8 +135,8 @@ class _NewRoomPageState extends State<NewRoomPage> {
     try {
       room = await Hub.createRoom(
         name: name,
-        topic: _optionalText(_topicController),
-        roomAliasName: _optionalText(_aliasController),
+        topic: _topicController.text.trimmedOrNull,
+        roomAliasName: _aliasController.text.trimmedOrNull,
         inviteUserIds: _invitees.map((invitee) => invitee.mxid).toList(),
         joinRule: _joinRule,
         publishInDirectory: _publishInDirectory,
@@ -170,11 +171,6 @@ class _NewRoomPageState extends State<NewRoomPage> {
       );
     }
     Navigator.of(context).pop(room.roomId);
-  }
-
-  String? _optionalText(TextEditingController controller) {
-    final text = controller.text.trim();
-    return text.isEmpty ? null : text;
   }
 
   @override

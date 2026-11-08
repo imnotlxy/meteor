@@ -8,8 +8,8 @@
 use crate::rooms::RoomListSnapshot;
 use futures_util::future::BoxFuture;
 use meteor_dto::{
-    AccountId, AccountUnreadData, CallMediaKeyData, CallSessionData, ErrorCode, IncomingCallData,
-    KnockRequestsData, LoginResponse, OwnMembershipData, PinnedMessagesData,
+    AccountId, AccountUnreadData, CallMediaKeyData, CallSessionData, ErrorCode, HubResult,
+    IncomingCallData, KnockRequestsData, OwnMembershipData, PinnedMessagesData,
     RoomIdentityWarningsData, RoomKeyDownloadData, RoomListChangedData, SearchIndexCoverageData,
     SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData,
     UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
@@ -206,24 +206,27 @@ pub struct TimelineHistoryGap {
     pub reached_start: bool,
 }
 
+/// The fields are private so that only [`LoginCompleted::new`] fills them,
+/// which keeps `success` and the error from contradicting each other.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginCompleted {
     /// The browser login this finishes; `None` for a password login.
-    pub attempt: Option<u64>,
-    pub success: bool,
-    pub error: Option<String>,
-    pub error_code: Option<ErrorCode>,
+    attempt: Option<u64>,
+    success: bool,
+    error: Option<String>,
+    error_code: Option<ErrorCode>,
 }
 
 impl LoginCompleted {
-    pub fn new(response: LoginResponse, attempt: Option<u64>) -> Self {
-        let (error, error_code) = response.error.map_or((None, None), |error| {
-            (Some(error.message), Some(error.code))
-        });
+    pub fn new(result: HubResult<()>, attempt: Option<u64>) -> Self {
+        let (error, error_code) = match result {
+            Ok(()) => (None, None),
+            Err(error) => (Some(error.message), Some(error.code)),
+        };
         Self {
             attempt,
-            success: response.success,
+            success: error_code.is_none(),
             error,
             error_code,
         }
@@ -253,7 +256,7 @@ mod tests {
         AccountEvent, AccountSwitching, AppEvent, LoginCompleted, MediaFileProgress, RoomListNews,
         RoomListSnapshot, TimelineChanged, TimelineHistoryGap,
     };
-    use meteor_dto::{AccountId, ErrorCode, HubError, LoginResponse, RoomListChangedData};
+    use meteor_dto::{AccountId, ErrorCode, HubError, RoomListChangedData};
     use serde_json::{Value, json};
 
     const PROTOCOL: &str = include_str!("../../../headless/PROTOCOL.md");
@@ -329,11 +332,8 @@ mod tests {
 
     #[test]
     fn a_failed_login_tells_why_in_words_and_as_a_code() {
-        let response = LoginResponse {
-            success: false,
-            error: Some(HubError::new(ErrorCode::IncorrectPassword, "No")),
-        };
-        let event = AppEvent::LoginCompleted(LoginCompleted::new(response, Some(4)));
+        let result = Err(HubError::new(ErrorCode::IncorrectPassword, "No"));
+        let event = AppEvent::LoginCompleted(LoginCompleted::new(result, Some(4)));
         assert_eq!(
             payload(event.to_json()),
             Some(json!({
@@ -341,6 +341,20 @@ mod tests {
                 "success": false,
                 "error": "No",
                 "errorCode": "incorrectPassword",
+            }))
+        );
+    }
+
+    #[test]
+    fn a_login_that_went_through_carries_no_error() {
+        let event = AppEvent::LoginCompleted(LoginCompleted::new(Ok(()), None));
+        assert_eq!(
+            payload(event.to_json()),
+            Some(json!({
+                "attempt": null,
+                "success": true,
+                "error": null,
+                "errorCode": null,
             }))
         );
     }

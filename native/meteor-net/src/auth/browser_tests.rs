@@ -8,9 +8,7 @@ use crate::{
     session::StoredAuthSession,
     testing::{HeldAnswers, Requests, Route, plain_http_server, scripted_server},
 };
-use meteor_dto::{
-    BrowserLoginPage, BrowserLoginUrl, ErrorCode, HubError, HubResult, LoginResponse,
-};
+use meteor_dto::{BrowserLoginPage, BrowserLoginUrl, ErrorCode, HubError, HubResult};
 use serde_json::{Value, json};
 use std::sync::{
     Arc, Mutex, MutexGuard, OnceLock,
@@ -37,7 +35,7 @@ fn page() -> BrowserLoginPage {
 struct Host {
     finishing: Mutex<Vec<u64>>,
     installed: Mutex<Vec<(LoggedIn, Option<String>)>>,
-    reports: Mutex<Vec<(u64, LoginResponse)>>,
+    reports: Mutex<Vec<(u64, HubResult<()>)>>,
     session_replaced: AtomicBool,
     refuses_logins: AtomicBool,
     /// The session logins are accepted from.
@@ -76,8 +74,8 @@ impl BrowserLoginHost for Host {
         Box::pin(async { Ok(()) })
     }
 
-    fn report(&self, attempt: u64, response: LoginResponse) {
-        locked(&self.reports).push((attempt, response));
+    fn report(&self, attempt: u64, result: HubResult<()>) {
+        locked(&self.reports).push((attempt, result));
     }
 }
 
@@ -303,7 +301,7 @@ async fn a_finished_oauth_login_is_installed_as_what_it_is() {
         Some(json!(crate::auth::device_display_name()))
     );
     let reports = locked(&host.reports);
-    assert!(matches!(reports.as_slice(), [(_, response)] if response.success));
+    assert!(matches!(reports.as_slice(), [(_, Ok(()))]));
 }
 
 /// RFC 8252 §7.3: the port of a loopback redirect is no part of what a client
@@ -582,11 +580,11 @@ async fn a_session_replaced_during_the_exchange_gets_no_login_on_top() {
     assert!(locked(&host.installed).is_empty());
     assert!(requests.has("/oauth2/revoke"), "{:?}", requests.lines());
     let reports = locked(&host.reports);
-    let [(_, response)] = reports.as_slice() else {
+    let [(_, result)] = reports.as_slice() else {
         panic!("{} reports", reports.len());
     };
     assert_eq!(
-        response.error.as_ref().map(|error| error.code),
+        result.as_ref().err().map(|error| error.code),
         Some(ErrorCode::LoginCancelled)
     );
 }
@@ -690,10 +688,10 @@ fn token_login(requests: &Requests) -> Option<Value> {
 }
 
 #[tokio::test]
-async fn the_probe_tells_a_server_with_only_legacy_sso_from_one_with_oauth() {
+async fn the_probe_tells_a_server_with_only_legacy_sso_from_one_with_oauth() -> HubResult<()> {
     let (legacy, _) = legacy_sso_server(Route::ok(json!({}))).await;
 
-    let probed = crate::probe_login_types(&legacy).await;
+    let probed = crate::probe_login_types(&legacy).await?;
 
     assert!(probed.supports_sso);
     assert!(!probed.supports_oauth);
@@ -706,6 +704,7 @@ async fn the_probe_tells_a_server_with_only_legacy_sso_from_one_with_oauth() {
         providers,
         [("rocket", Some("mxc://localhost/rocket")), ("probe", None)]
     );
+    Ok(())
 }
 
 #[tokio::test]

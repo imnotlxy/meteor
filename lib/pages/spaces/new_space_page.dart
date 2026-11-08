@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/space.dart';
+import 'package:meteor/models/trimmed_text.dart';
 import 'package:meteor/services/avatar_image_picker.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -91,13 +92,13 @@ class _NewSpacePageState extends State<NewSpacePage> {
     }
 
     setState(() => _isCreating = true);
-    final topic = _optionalText(_topicController);
+    final topic = _topicController.text.trimmedOrNull;
     try {
       final avatar = _avatar;
       final spaceId = await Hub.createSpace(
         name: name,
         topic: topic,
-        aliasLocalpart: _isPublic ? _optionalText(_aliasController) : null,
+        aliasLocalpart: _isPublic ? _aliasController.text.trimmedOrNull : null,
         isPublic: _isPublic,
         avatarContentType: avatar?.contentType,
         avatarBytes: avatar?.bytes,
@@ -132,11 +133,6 @@ class _NewSpacePageState extends State<NewSpacePage> {
         kind: ErrorVisibility.essential,
       );
     }
-  }
-
-  String? _optionalText(TextEditingController controller) {
-    final text = controller.text.trim();
-    return text.isEmpty ? null : text;
   }
 
   @override

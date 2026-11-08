@@ -1,7 +1,7 @@
 //! The app's one [`AccountManager`].
 
 use super::events::DartEvents;
-use meteor_dto::{AccountId, LoginResponse};
+use meteor_dto::{AccountId, HubResult};
 use meteor_matrix::accounts::{AccountManager, AppEvent, SyncPolicy, events::LoginCompleted};
 use meteor_matrix::runtime::MatrixRuntime;
 use meteor_net::{BrowserLoginHost, BrowserLogins, Installing, LoggedIn};
@@ -72,9 +72,9 @@ impl BrowserLoginHost for AppLogins {
         Box::pin(manager().take_up_browser_login(login, expected_user_id, started_in))
     }
 
-    fn report(&self, attempt: u64, response: LoginResponse) {
+    fn report(&self, attempt: u64, result: HubResult<()>) {
         manager().emit_app(AppEvent::LoginCompleted(LoginCompleted::new(
-            response,
+            result,
             Some(attempt),
         )));
     }

@@ -44,6 +44,7 @@ import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/transfer.dart';
+import 'package:meteor/models/trimmed_text.dart';
 import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/pages/chat_background_page.dart';
 import 'package:meteor/pages/chat_room/composer_key_handler.dart';

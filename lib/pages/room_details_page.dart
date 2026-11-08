@@ -6,6 +6,7 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_details.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/models/trimmed_text.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/edit_room_profile_dialog.dart';
 import 'package:meteor/pages/invite_users_page.dart';
@@ -577,10 +578,7 @@ class _MyNicknameFieldState extends State<_MyNicknameField> {
       ? widget.details.myRoomNickname
       : null;
 
-  String? get _enteredNickname {
-    final text = _controller.text.trim();
-    return text.isEmpty ? null : text;
-  }
+  String? get _enteredNickname => _controller.text.trimmedOrNull;
 
   bool get _hasChanges => _enteredNickname != _savedNickname;
 

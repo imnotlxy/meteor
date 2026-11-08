@@ -1,10 +1,5 @@
-use crate::error::{ErrorCode, HubError};
+use crate::error::ErrorCode;
 use serde::{Deserialize, Serialize};
-
-pub struct LoginResponse {
-    pub success: bool,
-    pub error: Option<HubError>,
-}
 
 /// Coarse state of the sliding sync service, shown in the room list header.
 ///
@@ -54,7 +49,6 @@ impl SyncStatusData {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProbeLoginTypesResponse {
-    pub success: bool,
     pub homeserver_url: String,
     pub supports_password: bool,
     pub supports_sso: bool,
@@ -64,9 +58,6 @@ pub struct ProbeLoginTypesResponse {
     /// suppress the password form even if the server also supports it.
     pub sso_oauth_aware_preferred: bool,
     pub sso_identity_providers: Vec<SsoIdentityProvider>,
-    /// Returned to Dart as the command error instead.
-    #[serde(skip)]
-    pub error: Option<HubError>,
 }
 
 #[derive(Serialize)]

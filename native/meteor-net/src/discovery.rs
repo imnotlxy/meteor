@@ -99,30 +99,12 @@ async fn host_resolves(input: &str) -> bool {
     tokio::net::lookup_host((domain, port)).await.is_ok()
 }
 
-fn failed_probe(homeserver_url: String, error: HubError) -> ProbeLoginTypesResponse {
-    ProbeLoginTypesResponse {
-        success: false,
-        homeserver_url,
-        supports_password: false,
-        supports_sso: false,
-        supports_oauth: false,
-        sso_oauth_aware_preferred: false,
-        sso_identity_providers: vec![],
-        error: Some(error),
-    }
-}
-
 /// How the server at what the user entered can be signed in to.
-pub async fn probe_login_types(server_name_or_url: &str) -> ProbeLoginTypesResponse {
-    let flow = match crate::AuthFlow::discover(server_name_or_url).await {
-        Ok(flow) => flow,
-        Err(error) => return failed_probe(String::new(), error),
-    };
+pub async fn probe_login_types(server_name_or_url: &str) -> HubResult<ProbeLoginTypesResponse> {
+    let flow = crate::AuthFlow::discover(server_name_or_url).await?;
+    flow.ensure_sliding_sync_supported().await?;
     let net = flow.net();
     let homeserver_url = net.homeserver().to_string();
-    if let Err(error) = flow.ensure_sliding_sync_supported().await {
-        return failed_probe(homeserver_url, error);
-    }
 
     let supports_oauth = oauth::server_metadata(net).await.is_ok();
 
@@ -132,20 +114,16 @@ pub async fn probe_login_types(server_name_or_url: &str) -> ProbeLoginTypesRespo
         // Servers that delegate authentication entirely to OAuth 2.0 may
         // not serve the legacy `/login` endpoint at all.
         Err(_) if supports_oauth => {
-            return ProbeLoginTypesResponse {
-                success: true,
+            return Ok(ProbeLoginTypesResponse {
                 homeserver_url,
                 supports_password: false,
                 supports_sso: true,
                 supports_oauth: true,
                 sso_oauth_aware_preferred: true,
                 sso_identity_providers: vec![],
-                error: None,
-            };
+            });
         }
-        Err(error) => {
-            return failed_probe(homeserver_url, error.to_hub("Failed to get login types"));
-        }
+        Err(error) => return Err(error.to_hub("Failed to get login types")),
     };
 
     let mut supports_password = false;
@@ -173,16 +151,14 @@ pub async fn probe_login_types(server_name_or_url: &str) -> ProbeLoginTypesRespo
         }
     }
 
-    ProbeLoginTypesResponse {
-        success: true,
+    Ok(ProbeLoginTypesResponse {
         homeserver_url,
         supports_password,
         supports_sso,
         supports_oauth,
         sso_oauth_aware_preferred,
         sso_identity_providers,
-        error: None,
-    }
+    })
 }
 
 #[cfg(test)]

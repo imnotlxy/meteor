@@ -6,9 +6,10 @@ use meteor_dto::ErrorCode;
 use serde_json::json;
 
 async fn probe_error(address: &str) -> Option<ErrorCode> {
-    let response = probe_login_types(address).await;
-    assert!(!response.success, "{address} passed the probe");
-    response.error.map(|error| error.code)
+    match probe_login_types(address).await {
+        Ok(_) => panic!("{address} passed the probe"),
+        Err(error) => Some(error.code),
+    }
 }
 
 const WEB_PAGE: &str = "<html><body>Welcome</body></html>";
@@ -170,9 +171,11 @@ async fn a_well_known_file_names_the_homeserver() {
     })
     .await;
 
-    let probed = probe_login_types(&named).await;
+    let probed = match probe_login_types(&named).await {
+        Ok(probed) => probed,
+        Err(error) => panic!("{error:?}"),
+    };
 
-    assert!(probed.success, "{:?}", probed.error);
     assert_eq!(probed.homeserver_url, format!("{real}/"));
     assert!(probed.supports_password);
     assert!(!probed.supports_sso);
@@ -185,10 +188,8 @@ async fn a_server_without_sliding_sync_is_turned_away_by_name() {
 
     let probed = probe_login_types(&homeserver).await;
 
-    assert!(!probed.success);
-    assert_eq!(probed.homeserver_url, format!("{homeserver}/"));
     assert_eq!(
-        probed.error.map(|error| error.code),
+        probed.err().map(|error| error.code),
         Some(ErrorCode::Unsupported)
     );
 }
@@ -223,9 +224,11 @@ async fn a_server_only_speaking_oauth_needs_no_login_endpoint() {
     })
     .await;
 
-    let probed = probe_login_types(&homeserver).await;
+    let probed = match probe_login_types(&homeserver).await {
+        Ok(probed) => probed,
+        Err(error) => panic!("{error:?}"),
+    };
 
-    assert!(probed.success, "{:?}", probed.error);
     assert!(probed.supports_oauth && probed.supports_sso);
     assert!(probed.sso_oauth_aware_preferred);
     assert!(!probed.supports_password);

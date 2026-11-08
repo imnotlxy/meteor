@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:meteor/models/trimmed_text.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 
 /// An emoji the user keeps in "My emoji", such as a flag the picker leaves
@@ -8,6 +9,8 @@ class CustomEmoji {
   const CustomEmoji(this.emoji, {this.label});
 
   final String emoji;
+
+  /// Never blank, so a blank name falls back to searching the CLDR name.
   final String? label;
 
   /// `null` for entries that are not a single emoji, so a hand-edited
@@ -26,17 +29,11 @@ class CustomEmoji {
     final label = json['label'];
     return CustomEmoji(
       emoji,
-      label: normalizeLabel(label is String ? label : null),
+      label: label is String ? label.trimmedOrNull : null,
     );
   }
 
   Map<String, Object?> toJson() => {'emoji': emoji, 'label': ?label};
-
-  /// Blank labels mean "no label", so the CLDR name is searched instead.
-  static String? normalizeLabel(String? label) {
-    final trimmed = label?.trim();
-    return trimmed == null || trimmed.isEmpty ? null : trimmed;
-  }
 
   /// The user's label, else the CLDR name in the UI language.
   String? displayName({required bool chinese}) =>
@@ -137,10 +134,7 @@ class CustomEmojiController extends ChangeNotifier
     if (index < 0) {
       return;
     }
-    final renamed = CustomEmoji(
-      emoji,
-      label: CustomEmoji.normalizeLabel(label),
-    );
+    final renamed = CustomEmoji(emoji, label: label?.trimmedOrNull);
     if (renamed == _items[index]) {
       return;
     }

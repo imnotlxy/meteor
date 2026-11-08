@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/custom_emoji.dart';
+import 'package:meteor/models/trimmed_text.dart';
 import 'package:meteor/services/emoji_preferences.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/theme/app_fonts.dart';
@@ -1409,10 +1410,7 @@ class _AddCustomEmojiDialogState extends State<_AddCustomEmojiDialog> {
                   final label = single == null ? null : _labelController.text;
                   final added = widget.controller.add([
                     for (final emoji in addable)
-                      CustomEmoji(
-                        emoji,
-                        label: CustomEmoji.normalizeLabel(label),
-                      ),
+                      CustomEmoji(emoji, label: label?.trimmedOrNull),
                   ]);
                   Navigator.of(context).pop(added);
                 },
