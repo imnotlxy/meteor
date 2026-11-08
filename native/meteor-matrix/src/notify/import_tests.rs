@@ -12,7 +12,7 @@ use crate::runtime::{
     testing::{App, SessionEnder, member, new_room},
 };
 use crate::send::draft_wording;
-use crate::testing::{ScratchDir, scratch_dir};
+use crate::testing::{ScratchDir, copy_tree, scratch_dir};
 use crate::uninterrupted::AccountLease;
 use meteor_dto::{MessagePreviewData, PushNotificationStatus};
 use meteor_net::testing::Route;
@@ -42,20 +42,6 @@ fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
     match result {
         Ok(value) => value,
         Err(error) => panic!("{error:?}"),
-    }
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    must(fs::create_dir_all(to));
-    for entry in must(fs::read_dir(from)) {
-        let entry = must(entry);
-        let target = to.join(entry.file_name());
-        match must(entry.file_type()).is_dir() {
-            true => copy_tree(&entry.path(), &target),
-            false => {
-                must(fs::copy(entry.path(), target));
-            }
-        }
     }
 }
 

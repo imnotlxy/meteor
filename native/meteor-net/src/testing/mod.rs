@@ -5,6 +5,8 @@ mod scratch;
 #[cfg(test)]
 mod scratch_tests;
 mod server;
+#[cfg(test)]
+mod server_tests;
 
 pub use scratch::{ScratchDir, scratch_dir, scratch_dir_in};
 pub use server::{HeldAnswers, Requests, Route, plain_http_server, read_request, scripted_server};

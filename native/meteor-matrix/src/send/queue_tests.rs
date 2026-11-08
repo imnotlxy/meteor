@@ -8,11 +8,13 @@ use super::{
     request::{Lane, QueuedRequest, SendFailure, Target},
 };
 use crate::{
-    rooms::{RoomRules, RoomsModel},
+    rooms::{RoomRules, RoomsModel, new_room},
     testing::{ScratchDir, scratch_dir},
 };
 use meteor_store::{SendKind, SendRow, SendStage, Store};
-use ruma::{OwnedEventId, OwnedTransactionId, RoomId, owned_event_id, owned_user_id, room_id};
+use ruma::{
+    OwnedEventId, OwnedTransactionId, RoomId, owned_event_id, owned_room_id, owned_user_id, room_id,
+};
 use serde_json::{Value, json};
 use std::sync::{Arc, mpsc};
 
@@ -486,4 +488,34 @@ async fn taking_back_a_sent_row_keeps_the_row_if_its_redaction_cant_be_written()
     }
     assert!(must(fixture.queue.discard(&txn_id).await));
     assert!(fixture.row(&txn_id).await.is_none());
+}
+
+/// The room's row says it was replaced, which its state doesn't, so the
+/// refresh writes the row anew and then looks for the rooms that replaced it,
+/// where it finds one it can't read. The message is queued all the same, and
+/// the row is left as it was rather than half done.
+#[tokio::test]
+async fn a_room_row_that_fails_to_refresh_stays_as_it_was_and_the_message_still_queues() {
+    let fixture = Fixture::new("send-queue-row-fails").await;
+    let mut row = new_room(room().to_owned());
+    row.successor = Some(owned_room_id!("!replacement:localhost"));
+    let stored = row.clone();
+    must(
+        fixture
+            .store
+            .write_replayable(move |tx| tx.put_room(&stored))
+            .await,
+    );
+    fixture.change_schema(
+        "CREATE TEMP TABLE unreadable AS SELECT * FROM rooms WHERE room_id = '!room:localhost';
+         UPDATE unreadable SET room_id = 'no room id', successor = '!room:localhost';
+         INSERT INTO rooms SELECT * FROM unreadable;",
+    );
+
+    let txn_id = fixture.message("hello").await;
+
+    let queued = must(fixture.store.read(move |tx| tx.queued_send(&txn_id)).await);
+    assert!(queued.is_some(), "the message isn't queued");
+    let now = must(fixture.store.read(|tx| tx.room(room())).await);
+    assert_eq!(now, Some(row));
 }

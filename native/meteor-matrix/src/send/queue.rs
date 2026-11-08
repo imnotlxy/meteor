@@ -7,10 +7,11 @@ use super::{
     pipeline::MediaUploader,
     request::{QueuedRequest, SendFailure, Target, ready_rows},
 };
-use crate::rooms::RoomsModel;
+use crate::rooms::{RoomsModel, RowRefresh};
 use meteor_faults::crash_point;
 use meteor_store::{
-    DurableTx, ReadTx, SendDependencyKind, SendKind, SendRow, SendStage, Store, StoreError,
+    DurableTx, ReadTx, ReplayableTx, SendDependencyKind, SendKind, SendRow, SendStage, Store,
+    StoreError,
 };
 use meteor_sync::SyncBatch;
 use meteor_timeline::item::LocalSendState;
@@ -143,6 +144,54 @@ fn merge_fields(content: &mut Value, fields: &Value) {
             _ => {
                 content.insert(key.clone(), value.clone());
             }
+        }
+    }
+}
+
+/// Marks the row failed, or takes it out if nobody wants it any more. Tells
+/// the rows that failed and those that went.
+fn fail_row(
+    tx: &mut DurableTx<'_>,
+    txn_id: &TransactionId,
+    failure: &SendFailure,
+) -> Result<(Vec<Option<SendRow>>, Vec<OwnedTransactionId>), StoreError> {
+    let Some(row) = tx.queued_send(txn_id)? else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let dependents = tx.send_dependents(txn_id)?;
+    // A reaction wanted back behind its redaction never left.
+    let undone = dependents
+        .iter()
+        .any(|(_, kind)| *kind == SendDependencyKind::After);
+    if undone || QueuedRequest::of(&row).map_err(encoding_failure)?.discarded {
+        return Ok((Vec::new(), remove_with_dependents(tx, txn_id)?));
+    }
+    let error = failure.encoded();
+    tx.set_send_stage(txn_id, SendStage::Failed, Some(&error))?;
+    let mut failed = vec![tx.queued_send(txn_id)?];
+    // Nothing shows an upload, so its message says what happened.
+    if row.kind == SendKind::Upload {
+        for (child, _) in tx.send_dependents(txn_id)? {
+            tx.set_send_stage(&child, SendStage::Failed, Some(&error))?;
+            failed.push(tx.queued_send(&child)?);
+        }
+    }
+    Ok((failed, Vec::new()))
+}
+
+/// The rows of the room list `room_id` has a hand in, worked out again in the
+/// write that changed its queue. A row that fails to come out right stays as
+/// it was: what the user sent matters more than how the list shows it.
+fn refreshed_rows(
+    refresh: &RowRefresh,
+    tx: &mut ReplayableTx<'_>,
+    room_id: &RoomId,
+) -> BTreeSet<OwnedRoomId> {
+    match tx.all_or_nothing(|tx| refresh.run(tx, BTreeSet::from([room_id.to_owned()]))) {
+        Ok(touched) => touched,
+        Err(error) => {
+            eprintln!("meteor: updating a room after its queue changed failed: {error}");
+            BTreeSet::new()
         }
     }
 }
@@ -290,25 +339,26 @@ impl SendQueue {
         let queued_at = MilliSecondsSinceUnixEpoch::now();
         let (write_room, write_txn, kind) = (room_id.to_owned(), txn_id.clone(), new.kind);
         let waited_before = self.waiting_rows();
-        let row = self
+        let refresh = self.rooms.row_refresh();
+        let (row, touched) = self
             .store
             .write_durable(move |tx| {
-                if tx.queued_send(&write_txn)?.is_some() {
-                    return tx.queued_send(&write_txn);
+                if tx.queued_send(&write_txn)?.is_none() {
+                    tx.enqueue_send(&write_txn, &write_room, kind, &payload, queued_at)?;
+                    if let Some(parent) = parent {
+                        let kind = SendDependencyKind::Event;
+                        tx.add_send_dependency(&parent, &write_txn, kind)?;
+                    }
                 }
-                tx.enqueue_send(&write_txn, &write_room, kind, &payload, queued_at)?;
-                if let Some(parent) = parent {
-                    let kind = SendDependencyKind::Event;
-                    tx.add_send_dependency(&parent, &write_txn, kind)?;
-                }
-                tx.queued_send(&write_txn)
+                let touched = refreshed_rows(&refresh, tx, &write_room);
+                Ok((tx.queued_send(&write_txn)?, touched))
             })
             .await?;
         crash_point!("send.enqueue.after");
         if let Some(echo) = row.as_ref().and_then(LocalEcho::of) {
             self.publish(SendUpdate::Echo(echo));
         }
-        self.refresh_room(room_id).await;
+        self.publish_rows(touched).await;
         self.wake(&waited_before);
         self.work_arrived();
         Ok(txn_id)
@@ -328,7 +378,8 @@ impl SendQueue {
         let message = message.encoded().map_err(encoding_failure)?;
         let queued_at = MilliSecondsSinceUnixEpoch::now();
         let (write_room, write_txn) = (room_id.to_owned(), message_txn.to_owned());
-        let row = self
+        let refresh = self.rooms.row_refresh();
+        let (row, touched) = self
             .store
             .write_durable(move |tx| {
                 tx.enqueue_send(
@@ -346,22 +397,23 @@ impl SendQueue {
                     queued_at,
                 )?;
                 tx.add_send_dependency(&upload_txn, &write_txn, SendDependencyKind::Upload)?;
-                tx.queued_send(&write_txn)
+                let touched = refreshed_rows(&refresh, tx, &write_room);
+                Ok((tx.queued_send(&write_txn)?, touched))
             })
             .await?;
         crash_point!("send.enqueue.after");
         if let Some(echo) = row.as_ref().and_then(LocalEcho::of) {
             self.publish(SendUpdate::Echo(echo));
         }
-        self.refresh_room(room_id).await;
+        self.publish_rows(touched).await;
         self.work_arrived();
         Ok(())
     }
 
-    /// The room list shows what is on its way.
-    async fn refresh_room(&self, room_id: &RoomId) {
-        let rooms = BTreeSet::from([room_id.to_owned()]);
-        if let Err(error) = self.rooms.refresh(rooms).await {
+    /// The room list shows what is on its way, out of the rows that
+    /// [`refreshed_rows`] worked out in the write that changed the queue.
+    async fn publish_rows(&self, touched: BTreeSet<OwnedRoomId>) {
+        if let Err(error) = self.rooms.publish_refreshed(touched).await {
             eprintln!("meteor: updating a room after its queue changed failed: {error}");
         }
     }
@@ -479,8 +531,9 @@ impl SendQueue {
         let txn_id = row.txn_id.clone();
         let room_id = row.room_id.clone();
         let write_event = event_id.clone();
+        let refresh = self.rooms.row_refresh();
         crash_point!("send.sent.before");
-        let (children, discarded) = self
+        let (children, discarded, touched) = self
             .store
             .write_durable(move |tx| {
                 let mut children = Vec::new();
@@ -491,19 +544,21 @@ impl SendQueue {
                 // The user may have discarded it since the attempt started.
                 let row = tx.queued_send(&row.txn_id)?.unwrap_or(row);
                 let mut request = QueuedRequest::of(&row).map_err(encoding_failure)?;
+                let room_id = row.room_id.clone();
                 if request.discarded {
                     tx.remove_send(&row.txn_id)?;
-                    return Ok((children, true));
+                } else {
+                    request.sent_as = Some(write_event);
+                    let payload = request.encoded().map_err(encoding_failure)?;
+                    tx.put_send(&SendRow {
+                        payload,
+                        stage: SendStage::Sent,
+                        error: None,
+                        ..row
+                    })?;
                 }
-                request.sent_as = Some(write_event);
-                let payload = request.encoded().map_err(encoding_failure)?;
-                tx.put_send(&SendRow {
-                    payload,
-                    stage: SendStage::Sent,
-                    error: None,
-                    ..row
-                })?;
-                Ok((children, false))
+                let touched = refreshed_rows(&refresh, tx, &room_id);
+                Ok((children, request.discarded, touched))
             })
             .await?;
         crash_point!("send.sent.after");
@@ -523,7 +578,7 @@ impl SendQueue {
         for echo in children.iter().filter_map(LocalEcho::of) {
             self.publish(SendUpdate::Echo(echo));
         }
-        self.refresh_room(&room_id).await;
+        self.publish_rows(touched).await;
         self.work_arrived();
         Ok(())
     }
@@ -536,9 +591,10 @@ impl SendQueue {
         fields: Value,
     ) -> Result<(), StoreError> {
         let txn_id = row.txn_id.clone();
-        let room_id = row.room_id.clone();
+        let write_room = row.room_id.clone();
         let write_txn = txn_id.clone();
-        let children = self
+        let refresh = self.rooms.row_refresh();
+        let (children, touched) = self
             .store
             .write_durable(move |tx| {
                 let mut children = Vec::new();
@@ -554,7 +610,8 @@ impl SendQueue {
                     children.push(row);
                 }
                 tx.remove_send(&write_txn)?;
-                Ok(children)
+                let touched = refreshed_rows(&refresh, tx, &write_room);
+                Ok((children, touched))
             })
             .await?;
         self.release(&txn_id).await;
@@ -562,7 +619,7 @@ impl SendQueue {
         for echo in children.iter().filter_map(LocalEcho::of) {
             self.publish(SendUpdate::Echo(echo));
         }
-        self.refresh_room(&room_id).await;
+        self.publish_rows(touched).await;
         self.work_arrived();
         Ok(())
     }
@@ -576,31 +633,14 @@ impl SendQueue {
         let txn_id = row.txn_id.clone();
         let room_id = row.room_id.clone();
         let write_txn = txn_id.clone();
-        let (failed, removed) = self
+        let write_room = room_id.clone();
+        let refresh = self.rooms.row_refresh();
+        let (failed, removed, touched) = self
             .store
             .write_durable(move |tx| {
-                let Some(row) = tx.queued_send(&write_txn)? else {
-                    return Ok((Vec::new(), Vec::new()));
-                };
-                let dependents = tx.send_dependents(&write_txn)?;
-                // A reaction wanted back behind its redaction never left.
-                let undone = dependents
-                    .iter()
-                    .any(|(_, kind)| *kind == SendDependencyKind::After);
-                if undone || QueuedRequest::of(&row).map_err(encoding_failure)?.discarded {
-                    return Ok((Vec::new(), remove_with_dependents(tx, &write_txn)?));
-                }
-                let error = failure.encoded();
-                tx.set_send_stage(&write_txn, SendStage::Failed, Some(&error))?;
-                let mut failed = vec![tx.queued_send(&write_txn)?];
-                // Nothing shows an upload, so its message says what happened.
-                if row.kind == SendKind::Upload {
-                    for (child, _) in tx.send_dependents(&write_txn)? {
-                        tx.set_send_stage(&child, SendStage::Failed, Some(&error))?;
-                        failed.push(tx.queued_send(&child)?);
-                    }
-                }
-                Ok((failed, Vec::new()))
+                let (failed, removed) = fail_row(tx, &write_txn, &failure)?;
+                let touched = refreshed_rows(&refresh, tx, &write_room);
+                Ok((failed, removed, touched))
             })
             .await?;
         self.release(&txn_id).await;
@@ -614,7 +654,7 @@ impl SendQueue {
                 transaction_id,
             });
         }
-        self.refresh_room(&room_id).await;
+        self.publish_rows(touched).await;
         Ok(())
     }
 
@@ -623,6 +663,7 @@ impl SendQueue {
     pub(super) async fn retry(&self, txn_id: &TransactionId) -> Result<bool, StoreError> {
         let write_txn = txn_id.to_owned();
         let waited_before = self.waiting_rows();
+        let refresh = self.rooms.row_refresh();
         let row = self
             .store
             .write_durable(move |tx| {
@@ -636,16 +677,20 @@ impl SendQueue {
                 for upload in upload_parents(tx, &write_txn)? {
                     tx.set_send_stage(&upload, SendStage::Queued, None)?;
                 }
-                tx.queued_send(&write_txn)
+                let Some(row) = tx.queued_send(&write_txn)? else {
+                    return Ok(None);
+                };
+                let touched = refreshed_rows(&refresh, tx, &row.room_id);
+                Ok(Some((row, touched)))
             })
             .await?;
-        let Some(row) = row else {
+        let Some((row, touched)) = row else {
             return Ok(false);
         };
         if let Some(echo) = LocalEcho::of(&row) {
             self.publish(SendUpdate::Echo(echo));
         }
-        self.refresh_room(&row.room_id).await;
+        self.publish_rows(touched).await;
         self.got_through();
         self.wake(&waited_before);
         self.work_arrived();
@@ -672,6 +717,7 @@ impl SendQueue {
         let in_flight = self.in_flight.lock().await;
         let sending = in_flight.contains(txn_id);
         let write_txn = txn_id.to_owned();
+        let refresh = self.rooms.row_refresh();
         let discarded = self
             .store
             .write_durable(move |tx| {
@@ -720,12 +766,13 @@ impl SendQueue {
                         tx.add_send_dependency(&parent, &redaction_txn, kind)?;
                     }
                 }
-                Ok(Some((row.room_id, removed, may_be_sent)))
+                let touched = refreshed_rows(&refresh, tx, &row.room_id);
+                Ok(Some((row.room_id, removed, may_be_sent, touched)))
             })
             .await?;
         drop(in_flight);
         crash_point!("send.discard.after");
-        let Some((room_id, removed, may_be_sent)) = discarded else {
+        let Some((room_id, removed, may_be_sent, touched)) = discarded else {
             return Ok(None);
         };
         self.stop_waiting(&removed);
@@ -735,7 +782,7 @@ impl SendQueue {
                 transaction_id,
             });
         }
-        self.refresh_room(&room_id).await;
+        self.publish_rows(touched).await;
         self.work_arrived();
         Ok(Some(may_be_sent))
     }
@@ -758,20 +805,26 @@ impl SendQueue {
         let write_txn = txn_id.clone();
         let payload = reaction.request.encoded().map_err(encoding_failure)?;
         let kind = reaction.kind;
-        let (added, removed) = self
+        let refresh = self.rooms.row_refresh();
+        let (added, removed, touched) = self
             .store
             .write_durable(move |tx| {
                 let stage = tx.queued_send(&parent)?.map(|row| row.stage);
                 let on_its_way = sending || !tx.send_parents(&parent)?.is_empty();
-                if stage.is_some_and(|stage| stage != SendStage::Sent) && !on_its_way {
-                    return Ok((None, remove_with_dependents(tx, &parent)?));
-                }
-                let now = MilliSecondsSinceUnixEpoch::now();
-                tx.enqueue_send(&write_txn, &write_room, kind, &payload, now)?;
-                if stage.is_some_and(|stage| stage != SendStage::Sent) {
-                    tx.add_send_dependency(&parent, &write_txn, SendDependencyKind::After)?;
-                }
-                Ok((tx.queued_send(&write_txn)?, Vec::new()))
+                let (added, removed) =
+                    if stage.is_some_and(|stage| stage != SendStage::Sent) && !on_its_way {
+                        (None, remove_with_dependents(tx, &parent)?)
+                    } else {
+                        let now = MilliSecondsSinceUnixEpoch::now();
+                        tx.enqueue_send(&write_txn, &write_room, kind, &payload, now)?;
+                        if stage.is_some_and(|stage| stage != SendStage::Sent) {
+                            let after = SendDependencyKind::After;
+                            tx.add_send_dependency(&parent, &write_txn, after)?;
+                        }
+                        (tx.queued_send(&write_txn)?, Vec::new())
+                    };
+                let touched = refreshed_rows(&refresh, tx, &write_room);
+                Ok((added, removed, touched))
             })
             .await?;
         drop(in_flight);
@@ -785,7 +838,7 @@ impl SendQueue {
         if let Some(echo) = added.as_ref().and_then(LocalEcho::of) {
             self.publish(SendUpdate::Echo(echo));
         }
-        self.refresh_room(room_id).await;
+        self.publish_rows(touched).await;
         self.work_arrived();
         Ok(())
     }

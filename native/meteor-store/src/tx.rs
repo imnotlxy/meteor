@@ -72,6 +72,28 @@ impl DerefMut for DurableTx<'_> {
     }
 }
 
+impl ReplayableTx<'_> {
+    /// Runs `work` as a part of this transaction that stays whole or not at
+    /// all: when it fails, what it wrote is taken back and the rest of the
+    /// transaction goes on without it. It is a savepoint, issued by hand as
+    /// the transaction only borrows its connection.
+    pub fn all_or_nothing<T>(
+        &mut self,
+        work: impl FnOnce(&mut Self) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        self.read
+            .connection
+            .execute_batch("SAVEPOINT all_or_nothing")?;
+        let done = work(self);
+        let end = match done {
+            Ok(_) => "RELEASE all_or_nothing",
+            Err(_) => "ROLLBACK TO all_or_nothing; RELEASE all_or_nothing",
+        };
+        self.read.connection.execute_batch(end)?;
+        done
+    }
+}
+
 /// Every write of the app passes here, so these two points cover every commit
 /// without anyone instrumenting a call site.
 fn commit(transaction: Transaction<'_>) -> Result<(), StoreError> {

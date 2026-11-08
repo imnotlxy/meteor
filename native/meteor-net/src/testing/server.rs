@@ -4,14 +4,20 @@
 
 use serde_json::Value;
 use std::{
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::watch,
+    sync::{oneshot, watch},
+    task::JoinHandle,
 };
+
+type Answer = dyn Fn(&str, Option<&str>, &[u8]) -> Route + Send + Sync;
 
 /// The answer to one request.
 #[derive(Clone)]
@@ -86,6 +92,20 @@ impl Route {
 pub struct Requests {
     received: Arc<Mutex<Vec<RecordedRequest>>>,
     held: Arc<Mutex<Vec<(String, HeldAnswers)>>>,
+    /// Counts the listeners, see [`Self::start_over`]: only connections the
+    /// latest one took get answers.
+    generation: Arc<AtomicU64>,
+    /// Held to read while a request is answered, and to write while starting
+    /// over, so that no answer straddles the two.
+    answering: Arc<RwLock<()>>,
+    listening: Arc<Mutex<Option<Listening>>>,
+}
+
+/// The listener taking connections now.
+struct Listening {
+    answer: Arc<Answer>,
+    stop: oneshot::Sender<()>,
+    accepting: JoinHandle<()>,
 }
 
 /// Answers kept from the client until a test releases them, which also shows
@@ -215,6 +235,79 @@ impl Requests {
             .map(|request| String::from_utf8_lossy(&request.body).into_owned())
     }
 
+    /// How many requests came in so far.
+    pub fn received(&self) -> usize {
+        locked(&self.received).len()
+    }
+
+    /// Goes back to when [`Self::received`] was `kept`: the requests since are
+    /// forgotten, and the server moves to a new listener, whose URL this
+    /// returns. Clients of what came before can't reach it: the old listener
+    /// is closed by the time this returns, which drops the connections it
+    /// hadn't taken yet, and those it took get no more answers.
+    pub async fn start_over(&self, kept: usize) -> String {
+        let (listener, url) = bound_listener().await;
+        let previous = {
+            let _no_answers = self
+                .answering
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            locked(&self.received).truncate(kept);
+            self.generation.fetch_add(1, Ordering::SeqCst);
+            let Some(previous) = locked(&self.listening).take() else {
+                panic!("the server isn't listening");
+            };
+            self.listen_on(listener, previous.answer.clone());
+            previous
+        };
+        let _ = previous.stop.send(());
+        if let Err(error) = previous.accepting.await {
+            panic!("the old listener failed: {error}");
+        }
+        url
+    }
+
+    fn listen_on(&self, listener: TcpListener, answer: Arc<Answer>) {
+        let (stop, stopped) = oneshot::channel();
+        let accepting = tokio::spawn(accept(
+            listener,
+            stopped,
+            self.clone(),
+            answer.clone(),
+            self.generation.load(Ordering::SeqCst),
+        ));
+        *locked(&self.listening) = Some(Listening {
+            answer,
+            stop,
+            accepting,
+        });
+    }
+
+    /// `answer`'s route for a request on a connection of the listener of
+    /// `generation`, recorded, or `None` for a listener before
+    /// [`Self::start_over`].
+    fn answer_on(
+        &self,
+        generation: u64,
+        request: Request,
+        answer: &Answer,
+    ) -> Option<(Route, String)> {
+        let _answering = self
+            .answering
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if generation != self.generation.load(Ordering::SeqCst) {
+            return None;
+        }
+        let route = answer(
+            &request.line,
+            request.access_token.as_deref(),
+            &request.body,
+        );
+        self.record(&request.line, request.body);
+        Some((route, request.line))
+    }
+
     fn record(&self, line: &str, body: Vec<u8>) {
         locked(&self.received).push(RecordedRequest {
             line: line.to_owned(),
@@ -242,50 +335,61 @@ pub async fn scripted_server(
 ) -> (String, Requests) {
     let (listener, url) = bound_listener().await;
     let requests = Requests::default();
-    let recorded = requests.clone();
-    let answer = Arc::new(answer);
-    tokio::spawn(async move {
-        while let Ok((mut stream, _)) = listener.accept().await {
-            let recorded = recorded.clone();
-            let answer = answer.clone();
-            tokio::spawn(async move {
-                let mut buffer = Vec::new();
-                while let Some(request) = read_request_with_token(&mut stream, &mut buffer).await {
-                    let route = answer(
-                        &request.line,
-                        request.access_token.as_deref(),
-                        &request.body,
-                    );
-                    recorded.record(&request.line, request.body);
-                    let held = route.held.clone().or(recorded.held(&request.line));
-                    if let Some(held) = held
-                        && !held.wait(&stream).await
-                    {
-                        return;
-                    }
-                    tokio::time::sleep(route.delay).await;
-                    if route.hangs_up {
-                        return;
-                    }
-                    let headers: String = route
-                        .headers
-                        .iter()
-                        .map(|(name, value)| format!("{name}: {value}\r\n"))
-                        .collect();
-                    let response = format!(
-                        "HTTP/1.1 {}\r\ncontent-type: application/json\r\n{headers}content-length: {}\r\n\r\n{}",
-                        route.status,
-                        route.body.len(),
-                        route.body
-                    );
-                    if stream.write_all(response.as_bytes()).await.is_err() {
-                        return;
-                    }
-                }
-            });
-        }
-    });
+    requests.listen_on(listener, Arc::new(answer));
     (url, requests)
+}
+
+/// Takes `listener`'s connections until `stopped`, and closes it then.
+async fn accept(
+    listener: TcpListener,
+    mut stopped: oneshot::Receiver<()>,
+    recorded: Requests,
+    answer: Arc<Answer>,
+    generation: u64,
+) {
+    loop {
+        let mut stream = tokio::select! {
+            _ = &mut stopped => return,
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => stream,
+                Err(_) => return,
+            },
+        };
+        let recorded = recorded.clone();
+        let answer = answer.clone();
+        tokio::spawn(async move {
+            let mut buffer = Vec::new();
+            while let Some(request) = read_request_with_token(&mut stream, &mut buffer).await {
+                let Some((route, line)) = recorded.answer_on(generation, request, &*answer) else {
+                    return;
+                };
+                let held = route.held.clone().or(recorded.held(&line));
+                if let Some(held) = held
+                    && !held.wait(&stream).await
+                {
+                    return;
+                }
+                tokio::time::sleep(route.delay).await;
+                if route.hangs_up {
+                    return;
+                }
+                let headers: String = route
+                    .headers
+                    .iter()
+                    .map(|(name, value)| format!("{name}: {value}\r\n"))
+                    .collect();
+                let response = format!(
+                    "HTTP/1.1 {}\r\ncontent-type: application/json\r\n{headers}content-length: {}\r\n\r\n{}",
+                    route.status,
+                    route.body.len(),
+                    route.body
+                );
+                if stream.write_all(response.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+        });
+    }
 }
 
 /// A web server that knows nothing of Matrix: `answer` gets each request line

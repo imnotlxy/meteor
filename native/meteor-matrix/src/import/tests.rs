@@ -11,7 +11,7 @@ use crate::{
     crypto::{CryptoDriver, Holder},
     rooms::{RoomRules, event_log::is_undecrypted},
     send::draft_wording,
-    testing::{ScratchDir, scratch_dir},
+    testing::{ScratchDir, copy_tree, scratch_dir},
     uninterrupted::AccountLease,
 };
 use meteor_store::{DraftKind, MetaKey, SendKind, SendRow, SendStage, Store, StoredEvent};
@@ -39,19 +39,6 @@ pub(super) fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sdk-0.18")
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    must(fs::create_dir_all(to));
-    for entry in must(fs::read_dir(from)) {
-        let entry = must(entry);
-        let target = to.join(entry.file_name());
-        if must(entry.file_type()).is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            must(fs::copy(entry.path(), target));
-        }
-    }
 }
 
 /// One account of the fixture, in a place of its own.

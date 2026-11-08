@@ -455,19 +455,28 @@ impl RoomsModel {
     /// an event decrypted, a draft saved, a message queued or sent, a setting
     /// of what shows flipped.
     pub async fn refresh(&self, rooms: BTreeSet<OwnedRoomId>) -> Result<(), StoreError> {
-        let user_id = self.user_id.clone();
-        let rules = self.rules.clone();
+        let refresh = self.row_refresh();
         let touched = self
             .store
-            .write_replayable(move |tx| {
-                let account = AccountView::read(tx, &user_id)?;
-                let work = rooms
-                    .into_iter()
-                    .map(|room_id| (room_id, RowWork::everything()))
-                    .collect();
-                row::refresh_rooms(tx, work, BTreeSet::new(), rules.as_ref(), &account)
-            })
+            .write_replayable(move |tx| refresh.run(tx, rooms))
             .await?;
+        self.publish_refreshed(touched).await
+    }
+
+    /// [`Self::refresh`] for a write of someone else's to run before it
+    /// commits, so that the rows commit together with what changed them.
+    pub(crate) fn row_refresh(&self) -> RowRefresh {
+        RowRefresh {
+            user_id: self.user_id.clone(),
+            rules: self.rules.clone(),
+        }
+    }
+
+    /// Hands out the rows a [`RowRefresh`] touched, once its write committed.
+    pub(crate) async fn publish_refreshed(
+        &self,
+        touched: BTreeSet<OwnedRoomId>,
+    ) -> Result<(), StoreError> {
         self.publish(touched.into_iter().collect()).await
     }
 
@@ -874,4 +883,27 @@ fn encode_rows(
         encoded.push((room_id, row));
     }
     Ok(encoded)
+}
+
+/// What [`RoomsModel::refresh`] does to the rows, without a write of its own.
+#[derive(Clone)]
+pub(crate) struct RowRefresh {
+    user_id: OwnedUserId,
+    rules: Arc<RoomRules>,
+}
+
+impl RowRefresh {
+    /// Works `rooms` out again and tells which rows to publish.
+    pub(crate) fn run(
+        &self,
+        tx: &mut ReplayableTx<'_>,
+        rooms: BTreeSet<OwnedRoomId>,
+    ) -> Result<BTreeSet<OwnedRoomId>, StoreError> {
+        let account = AccountView::read(tx, &self.user_id)?;
+        let work = rooms
+            .into_iter()
+            .map(|room_id| (room_id, RowWork::everything()))
+            .collect();
+        row::refresh_rooms(tx, work, BTreeSet::new(), self.rules.as_ref(), &account)
+    }
 }

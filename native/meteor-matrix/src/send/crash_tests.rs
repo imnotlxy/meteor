@@ -9,15 +9,15 @@ use super::{
 use crate::{
     accounts::{AccountManager, PasswordLogin, SyncPolicy},
     crypto::{
-        Round,
-        test_server::{ALICE, BOB, RoomEvent, TestDevice, TestServer},
+        Holder, Round,
+        test_server::{ALICE, BOB, RoomEvent, ServerSnapshot, TestDevice, TestServer},
     },
     ops::mark_room_as_read,
     runtime::{
         MatrixRuntime,
         testing::{Heards, SessionEnder, member, new_room},
     },
-    testing::scratch_dir,
+    testing::{ScratchDir, copy_tree, move_server, scratch_dir},
 };
 use matrix_sdk_crypto::{
     DecryptionSettings, TrustRequirement, types::events::room::encrypted::EncryptedEvent,
@@ -459,22 +459,62 @@ fn live_reactions(server: &TestServer, key: &str) -> usize {
         .count()
 }
 
+/// Where each run of a change of mind starts: Bob's device and the server
+/// with his keys, and Alice's account as signing in left it, if it did. Every
+/// run starts from copies of these, the same moment for the dry run and each
+/// kill, instead of setting up anew, which would only repeat the same.
+struct Start {
+    server: TestServer,
+    snapshot: ServerSnapshot,
+    bob: ScratchDir,
+    alice: ScratchDir,
+}
+
+impl Start {
+    async fn new(after_setup: bool) -> Self {
+        let server = TestServer::start().await;
+        server.state().sync_waits = true;
+        let bob = scratch_dir("send-crash-mind-bob");
+        let device = TestDevice::at(&bob, &server.url, BOB, "BOB", Holder::MainApp).await;
+        must(device.outgoing.send_pending().await);
+        device.close().await;
+        let alice = scratch_dir("send-crash-mind-alice");
+        if after_setup {
+            room_arrives(&server);
+            let status = finished(child(&alice, &server.url, SETUP)).await;
+            assert!(status.success(), "{status}");
+        }
+        let snapshot = server.snapshot();
+        Self {
+            server,
+            snapshot,
+            bob,
+            alice,
+        }
+    }
+
+    /// The server back at the start, with copies of Bob's device and of
+    /// Alice's account in `dir`.
+    async fn again(&mut self, dir: &Path) -> (&TestServer, TestDevice, ScratchDir) {
+        self.server.restore(&self.snapshot).await;
+        copy_tree(&self.alice, dir);
+        move_server(dir, &self.snapshot.url, &self.server.url);
+        let bob = scratch_dir("send-crash-mind-bob");
+        copy_tree(&self.bob, &bob);
+        move_server(&bob, &self.snapshot.url, &self.server.url);
+        let device = TestDevice::at(&bob, &self.server.url, BOB, "BOB", Holder::MainApp).await;
+        (&self.server, device, bob)
+    }
+}
+
 /// Whatever gets killed: nothing asked for is lost, and nothing taken back is
 /// left behind. A child that finishes before its `kill` is fine: how often a
 /// point is passed depends on what sync does.
-async fn changing_its_mind_survives(kill: Option<&str>, trace: Option<&Path>, after_setup: bool) {
-    let server = TestServer::start().await;
-    server.state().sync_waits = true;
+async fn changing_its_mind_survives(start: &mut Start, kill: Option<&str>, trace: Option<&Path>) {
     let dir = scratch_dir("send-crash-mind");
-    let bob = TestDevice::new(&server, BOB, "BOB").await;
-    must(bob.outgoing.send_pending().await);
+    let (server, bob, _bob_dir) = start.again(&dir).await;
 
-    if after_setup {
-        room_arrives(&server);
-        let status = finished(child(&dir, &server.url, SETUP)).await;
-        assert!(status.success(), "{status}");
-    }
-    room_arrives(&server);
+    room_arrives(server);
     let mut working = child(&dir, &server.url, CHANGING_ITS_MIND);
     if let Some(trace) = trace {
         working.env("METEOR_CRASH_TRACE", trace);
@@ -488,7 +528,7 @@ async fn changing_its_mind_survives(kill: Option<&str>, trace: Option<&Path>, af
         "{kill:?}: {status}"
     );
 
-    room_arrives(&server);
+    room_arrives(server);
     let status = finished(child(&dir, &server.url, DRAIN)).await;
     assert!(status.success(), "after {kill:?}: {status}");
 
@@ -497,7 +537,7 @@ async fn changing_its_mind_survives(kill: Option<&str>, trace: Option<&Path>, af
         panic!("the round failed");
     };
     let log = fs::read_to_string(dir.join(ACCEPTED)).unwrap_or_default();
-    let bodies: Vec<String> = messages_on_server(&server, &bob)
+    let bodies: Vec<String> = messages_on_server(server, &bob)
         .await
         .into_iter()
         .map(|(body, _)| body)
@@ -527,25 +567,27 @@ async fn changing_its_mind_survives(kill: Option<&str>, trace: Option<&Path>, af
             .all(|(read, wanted)| read.as_str() == **wanted),
         "{kill:?}: {bodies:?}"
     );
-    assert_taken_back(&server, &bob, &dir, TAKEN_BACK, kill).await;
-    assert_taken_back(&server, &bob, &dir, CANCELLED, kill).await;
-    assert_taken_back(&server, &bob, &dir, MESSAGES[1], kill).await;
+    assert_taken_back(server, &bob, &dir, TAKEN_BACK, kill).await;
+    assert_taken_back(server, &bob, &dir, CANCELLED, kill).await;
+    assert_taken_back(server, &bob, &dir, MESSAGES[1], kill).await;
     if log.lines().any(|line| line == WANTED_AGAIN) {
-        assert_eq!(live_reactions(&server, TOGGLED), 1, "{kill:?}");
+        assert_eq!(live_reactions(server, TOGGLED), 1, "{kill:?}");
     }
-    assert!(live_reactions(&server, TOGGLED) <= 1, "{kill:?}");
+    assert!(live_reactions(server, TOGGLED) <= 1, "{kill:?}");
+    bob.close().await;
 }
 
 /// Every passing of `point`, with the account signed in or signing in.
 async fn every_kill_of_a_change_of_mind(point: &str, after_setup: bool) {
+    let mut start = Start::new(after_setup).await;
     let dir = scratch_dir("send-crash-mind-trace");
     let trace = dir.join("trace");
-    changing_its_mind_survives(None, Some(&trace), after_setup).await;
+    changing_its_mind_survives(&mut start, None, Some(&trace)).await;
     let count = passings(&trace, point);
     assert!(count > 0, "the workload must reach {point}");
     for passing in 1..=count {
         let kill = format!("{point}:{passing}");
-        changing_its_mind_survives(Some(&kill), None, after_setup).await;
+        changing_its_mind_survives(&mut start, Some(&kill), None).await;
     }
 }
 

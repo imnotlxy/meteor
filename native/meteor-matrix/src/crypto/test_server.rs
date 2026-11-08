@@ -36,7 +36,7 @@ pub(crate) const ALICE: &str = "@alice:localhost";
 pub(crate) const BOB: &str = "@bob:localhost";
 const QUIET_SYNC_WAIT: Duration = Duration::from_millis(20);
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Device {
     keys: Option<Value>,
     one_time_keys: BTreeMap<String, Value>,
@@ -158,6 +158,57 @@ pub(crate) struct ServerState {
     pub(crate) account_data: BTreeMap<String, Value>,
     /// The tags the server holds, by room and name.
     pub(crate) tags: BTreeMap<String, Map<String, Value>>,
+}
+
+impl ServerState {
+    /// A copy to go back to, see [`TestServer::restore`]. A server answering
+    /// through [`Self::rooms_api`] has nothing it could copy that from.
+    fn duplicate(&self) -> Self {
+        assert!(
+            self.rooms_api.is_none(),
+            "a server scripted through rooms_api can't be copied"
+        );
+        Self {
+            devices: self.devices.clone(),
+            signing_keys: self.signing_keys.clone(),
+            seen_transactions: self.seen_transactions.clone(),
+            positions: self.positions.clone(),
+            failing_positions: self.failing_positions.clone(),
+            last_pos: self.last_pos,
+            last_device_change: self.last_device_change,
+            syncs: self.syncs.clone(),
+            key_conflicts: self.key_conflicts.clone(),
+            backup: self.backup.clone(),
+            to_device_limit: self.to_device_limit,
+            requires_auth_for_signing_keys: self.requires_auth_for_signing_keys,
+            requires_auth_for_profiles: self.requires_auth_for_profiles,
+            failures: self.failures.clone(),
+            rooms_api: None,
+            outages: self.outages.clone(),
+            uploads: self.uploads.clone(),
+            sync_waits: self.sync_waits,
+            e2ee_long_polls: self.e2ee_long_polls.clone(),
+            room_responses: self.room_responses.clone(),
+            push_room_responses: self.push_room_responses.clone(),
+            listed_rooms: self.listed_rooms,
+            pack_responses: self.pack_responses.clone(),
+            pack_requests: self.pack_requests.clone(),
+            room_response_unconfirmed: self.room_response_unconfirmed.clone(),
+            members: self.members.clone(),
+            room_events: self.room_events.clone(),
+            room_state: self.room_state.clone(),
+            answers_lost: self.answers_lost,
+            reports: self.reports.clone(),
+            logins: self.logins,
+            logouts: self.logouts.clone(),
+            connections: self.connections.clone(),
+            requests: self.requests.clone(),
+            rooms_created: self.rooms_created,
+            next_room_id: self.next_room_id.clone(),
+            account_data: self.account_data.clone(),
+            tags: self.tags.clone(),
+        }
+    }
 }
 
 /// The room a `POST /rooms/{room}/join` and the like is about.
@@ -940,6 +991,33 @@ impl TestServer {
     pub(crate) fn state(&self) -> MutexGuard<'_, ServerState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// What the server has taken in by now, for [`Self::restore`]. Nobody
+    /// may be talking to it while this is taken.
+    pub(crate) fn snapshot(&self) -> ServerSnapshot {
+        let state = self.state();
+        ServerSnapshot {
+            state: state.duplicate(),
+            received: self.requests.received(),
+            url: self.url.clone(),
+        }
+    }
+
+    /// Takes the server back to `snapshot`, as if nothing came in since, at a
+    /// new [`Self::url`]. Clients of what came after the snapshot get no more
+    /// answers: they only know the old one.
+    pub(crate) async fn restore(&mut self, snapshot: &ServerSnapshot) {
+        self.url = self.requests.start_over(snapshot.received).await;
+        *self.state() = snapshot.state.duplicate();
+    }
+}
+
+/// A moment of a [`TestServer`] to go back to.
+pub(crate) struct ServerSnapshot {
+    state: ServerState,
+    received: usize,
+    /// Where the server was, which what its clients stored names.
+    pub(crate) url: String,
 }
 
 pub(crate) fn access_token(user: &str, device: &str) -> String {
@@ -1059,6 +1137,14 @@ impl TestDevice {
             state,
             dir: dir.to_owned(),
             _dir: None,
+        }
+    }
+
+    /// Lets go of the stores, so that their files can be copied.
+    pub(crate) async fn close(self) {
+        self.driver.close().await;
+        if let Err(error) = self.state.close().await {
+            panic!("closing the state store failed: {error}");
         }
     }
 

@@ -10,9 +10,9 @@
 
 use super::{
     E2eeChanges, Holder, Round,
-    test_server::{ALICE, BOB, TestDevice, TestServer},
+    test_server::{ALICE, BOB, ServerSnapshot, TestDevice, TestServer},
 };
-use crate::testing::scratch_dir;
+use crate::testing::{ScratchDir, copy_tree, move_server, scratch_dir};
 use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
 use meteor_faults::POINTS;
 use ruma::RoomId;
@@ -185,16 +185,59 @@ async fn run_stage(dir: &Path, url: &str, stage: Stage, kill: Option<&Kill>, tra
     assert!(status.success(), "{stage:?} after {kill:?}: {status}");
 }
 
-/// One device's life from its first upload to having all of Bob's room keys.
-async fn scenario(kill: Option<&Kill>, traces: Option<(&Path, &Path)>) {
-    let context = format!("{kill:?}");
-    let server = TestServer::start().await;
-    let dir = scratch_dir("crypto-crash");
-    let bob = TestDevice::new(&server, BOB, "BOB").await;
-    must(bob.outgoing.send_pending().await);
+/// Where each run starts: Bob's device with its keys on the server, and for
+/// kills while syncing, Alice's device as its upload left it. Every run starts
+/// from copies of these, the same moment for the dry run and each kill,
+/// instead of setting up anew, which would only repeat the same.
+struct Start {
+    server: TestServer,
+    snapshot: ServerSnapshot,
+    bob: ScratchDir,
+    alice: ScratchDir,
+    uploaded: bool,
+}
 
-    let upload_trace = traces.map(|(upload, _)| upload);
-    run_stage(&dir, &server.url, Stage::Upload, kill, upload_trace).await;
+impl Start {
+    async fn new(stage: Stage, upload_trace: Option<&Path>) -> Self {
+        let server = TestServer::start().await;
+        let bob = scratch_dir("crypto-crash-bob");
+        let device = TestDevice::at(&bob, &server.url, BOB, "BOB", Holder::MainApp).await;
+        must(device.outgoing.send_pending().await);
+        device.close().await;
+        let alice = scratch_dir("crypto-crash-alice");
+        let uploaded = stage == Stage::Sync;
+        if uploaded {
+            upload(&server, &alice, None, upload_trace).await;
+        }
+        let snapshot = server.snapshot();
+        Self {
+            server,
+            snapshot,
+            bob,
+            alice,
+            uploaded,
+        }
+    }
+
+    /// The server back at the start, with copies of Bob's device and of
+    /// Alice's in `dir`.
+    async fn again(&mut self, dir: &Path) -> (&TestServer, TestDevice, ScratchDir) {
+        self.server.restore(&self.snapshot).await;
+        copy_tree(&self.alice, dir);
+        move_server(dir, &self.snapshot.url, &self.server.url);
+        let bob = scratch_dir("crypto-crash-bob");
+        copy_tree(&self.bob, &bob);
+        move_server(&bob, &self.snapshot.url, &self.server.url);
+        let device = TestDevice::at(&bob, &self.server.url, BOB, "BOB", Holder::MainApp).await;
+        (&self.server, device, bob)
+    }
+}
+
+/// A new device putting its keys on the server, through the kill if there is
+/// one: nothing of it may be lost or put there twice.
+async fn upload(server: &TestServer, dir: &Path, kill: Option<&Kill>, trace: Option<&Path>) {
+    let context = format!("{kill:?}");
+    run_stage(dir, &server.url, Stage::Upload, kill, trace).await;
     assert_eq!(
         server.state().key_conflicts,
         Vec::<String>::new(),
@@ -206,13 +249,30 @@ async fn scenario(kill: Option<&Kill>, traces: Option<(&Path, &Path)>) {
         1,
         "{context}"
     );
+}
+
+/// One device's life from its first upload to having all of Bob's room keys.
+async fn scenario(start: &mut Start, kill: Option<&Kill>, traces: (Option<&Path>, Option<&Path>)) {
+    let context = format!("{kill:?}");
+    let (upload_trace, sync_trace) = traces;
+    let dir = scratch_dir("crypto-crash");
+    let uploaded = start.uploaded;
+    let (server, bob, _bob_dir) = start.again(&dir).await;
+
+    if uploaded {
+        assert!(
+            kill.is_none_or(|kill| kill.stage == Stage::Sync),
+            "{context}"
+        );
+    } else {
+        upload(server, &dir, kill, upload_trace).await;
+    }
 
     server.state().to_device_limit = Some(1);
     for room in 0..EVENTS {
         let room = must(RoomId::parse(format!("!room{room}:localhost")));
         bob.send_room_key(ALICE, &room).await;
     }
-    let sync_trace = traces.map(|(_, sync)| sync);
     run_stage(&dir, &server.url, Stage::Sync, kill, sync_trace).await;
 
     let log = fs::read_to_string(dir.join(LOG)).unwrap_or_default();
@@ -231,16 +291,20 @@ async fn scenario(kill: Option<&Kill>, traces: Option<(&Path, &Path)>) {
         assert_eq!(alice.room_key_count().await, EVENTS, "{context}");
     }
 
-    let state = server.state();
-    assert_eq!(state.unacknowledged(ALICE, "ALICE"), 0, "{context}");
-    assert_eq!(state.key_conflicts, Vec::<String>::new(), "{context}");
-    if kill.is_some_and(Kill::leaves_the_position_behind_the_token) {
-        let same_pos_new_token = state
-            .syncs
-            .windows(2)
-            .any(|seen| seen[0].pos == seen[1].pos && seen[0].since != seen[1].since);
-        assert!(same_pos_new_token, "{context}: {:?}", state.syncs);
+    {
+        let state = server.state();
+        assert_eq!(state.unacknowledged(ALICE, "ALICE"), 0, "{context}");
+        assert_eq!(state.key_conflicts, Vec::<String>::new(), "{context}");
+        if kill.is_some_and(Kill::leaves_the_position_behind_the_token) {
+            let same_pos_new_token = state
+                .syncs
+                .windows(2)
+                .any(|seen| seen[0].pos == seen[1].pos && seen[0].since != seen[1].since);
+            assert!(same_pos_new_token, "{context}: {:?}", state.syncs);
+        }
     }
+    alice.close().await;
+    bob.close().await;
 }
 
 fn passings(trace: &Path) -> BTreeMap<String, u32> {
@@ -254,12 +318,13 @@ fn passings(trace: &Path) -> BTreeMap<String, u32> {
 }
 
 /// A dry run's passings of `stage`, having checked that between them the two
-/// stages reach every crypto point.
-async fn dry_run(stage: Stage) -> BTreeMap<String, u32> {
+/// stages reach every crypto point, and where each kill of it starts.
+async fn dry_run(stage: Stage) -> (BTreeMap<String, u32>, Start) {
     let dir = scratch_dir("crypto-crash-trace");
     let upload = dir.join("upload");
     let sync = dir.join("sync");
-    scenario(None, Some((&upload, &sync))).await;
+    let mut start = Start::new(stage, Some(&upload)).await;
+    scenario(&mut start, None, (Some(&upload), Some(&sync))).await;
     let upload = passings(&upload);
     let sync = passings(&sync);
 
@@ -281,21 +346,23 @@ async fn dry_run(stage: Stage) -> BTreeMap<String, u32> {
         "the workload must reach every crypto point"
     );
 
-    match stage {
+    let passed = match stage {
         Stage::Upload => upload,
         Stage::Sync => sync,
-    }
+    };
+    (passed, start)
 }
 
 async fn every_kill_of(stage: Stage) {
-    for (point, count) in dry_run(stage).await {
+    let (passed, mut start) = dry_run(stage).await;
+    for (point, count) in passed {
         for passing in 1..=count {
             let kill = Kill {
                 stage,
                 point: point.clone(),
                 passing,
             };
-            scenario(Some(&kill), None).await;
+            scenario(&mut start, Some(&kill), (None, None)).await;
         }
     }
 }
