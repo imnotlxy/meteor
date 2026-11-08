@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use ruma::{RoomId, api::error::RetryAfter};
 use std::{
     path::Path,
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -166,6 +166,27 @@ async fn history_this_device_never_saw_can_be_searched() {
         progress.and_then(|progress| progress.oldest_indexed),
         Some(10)
     );
+}
+
+/// A page the source put in the timeline's order is no sign of the walk
+/// having arrived at what the store held in order: the walk goes on from the
+/// page's end without reading the room again.
+#[tokio::test]
+async fn pages_the_source_puts_in_order_carry_the_walk_on() {
+    let source = FakeSource::of_three_pages();
+    source.places_pages.store(true, Ordering::Relaxed);
+    let dir = scratch_dir("backfill");
+    let index = shared_index(&dir, &source);
+
+    let mut running = Running::start(&index, SyncState::Idle);
+    running.until_complete().await;
+    running.stop().await;
+
+    assert_eq!(source.fetched(), ["p0", "p1", "p2"]);
+    assert_eq!(hits(&index.index, ROOM_ID, "oldest"), ["$p2"]);
+    // The first read only: below the latest message to the gap, and below
+    // the gap to nothing.
+    assert_eq!(source.reads_below.load(Ordering::Relaxed), 2);
 }
 
 #[tokio::test]

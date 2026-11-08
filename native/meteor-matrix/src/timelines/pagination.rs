@@ -436,7 +436,7 @@ impl Timelines {
             .map_err(store_error)
     }
 
-    async fn reload_main_view(&self, room_id: &RoomId) -> HubResult<()> {
+    pub(super) async fn reload_main_view(&self, room_id: &RoomId) -> HubResult<()> {
         let Some(core) = self.existing_core(room_id) else {
             return Ok(());
         };

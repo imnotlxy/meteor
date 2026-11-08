@@ -335,8 +335,31 @@ async fn a_message_is_found_once_its_key_arrives() {
     until_found(&chat, "secret", &["secret words"]).await;
 }
 
+/// The events the store holds in the timeline's order, oldest first.
+async fn in_order(chat: &Chat) -> Vec<String> {
+    let held = chat.session.store.read(|tx| {
+        let mut held = Vec::new();
+        let mut chunk = tx.last_chunk(room())?;
+        while let Some(row) = chunk {
+            let events = tx.chunk_events_newest_first(room(), row.chunk_id, None, u32::MAX)?;
+            held.extend(
+                events
+                    .into_iter()
+                    .map(|(_, event)| event.event_id.to_string()),
+            );
+            chunk = match row.prev {
+                Some(prev) => tx.chunk(room(), prev)?,
+                None => None,
+            };
+        }
+        held.reverse();
+        Ok(held)
+    });
+    must(held.await)
+}
+
 #[tokio::test]
-async fn history_this_device_never_saw_is_found_and_stays_out_of_the_timeline() {
+async fn history_this_device_never_saw_is_found_and_takes_its_place_out_of_view() {
     let chat = with_history(
         "index-history",
         vec![
@@ -354,14 +377,120 @@ async fn history_this_device_never_saw_is_found_and_stays_out_of_the_timeline() 
     assert_eq!(found(&chat, "latest").await, ["latest message"]);
     chat.all_taken().await;
     assert_eq!(chat.bodies(&target), ["latest message"]);
-    let in_order = chat.session.store.read(|tx| {
-        let mut held = Vec::new();
-        for chunk in tx.chunks(room())? {
-            held.extend(tx.chunk_events(room(), chunk.chunk_id)?);
+    assert_eq!(in_order(&chat).await, ["$p1", "$p0", "$latest"]);
+}
+
+#[tokio::test]
+async fn paging_back_through_history_the_backfill_fetched_asks_the_server_nothing() {
+    let chat = with_history(
+        "index-history-paging",
+        vec![
+            vec![text("$p0", "newer page", 30)],
+            vec![text("$p1", "older page", 20)],
+        ],
+    )
+    .await;
+    let target = chat.open().await;
+    until_history_complete(&chat).await;
+    let fetched = chat.requests_with("/messages").len();
+
+    let at_start = must(chat.session.timelines.load_previous(&target, 20).await);
+
+    assert!(at_start);
+    assert_eq!(
+        chat.bodies(&target),
+        ["older page", "newer page", "latest message"]
+    );
+    assert_eq!(chat.requests_with("/messages").len(), fetched);
+}
+
+/// The timeline went back a short way while the backfill's page from the
+/// same gap was under way: that page still fits, behind what the timeline
+/// placed, and the timeline goes on from where it ends.
+#[tokio::test]
+async fn a_page_of_the_backfill_fits_behind_what_the_timeline_placed_meanwhile() {
+    let held = HeldAnswers::default();
+    let chat = signed_in("index-history-overlap").await;
+    let _backfill_waits = chat.session.timelines.foreground_work();
+    let holding = held.clone();
+    chat.answer(move |line, _| {
+        if !line.contains("/messages") {
+            return None;
         }
-        Ok(held)
+        if line.contains("from=t1") && line.contains("limit=100") {
+            let events = vec![
+                text("$p0", "newest of history", 30),
+                text("$p1", "older", 20),
+                text("$p2", "oldest", 10),
+            ];
+            return Some(page(events, None).held_by(&holding));
+        }
+        if line.contains("from=t1") {
+            return Some(page(vec![text("$p0", "newest of history", 30)], Some("u2")));
+        }
+        Some(page(vec![text("$p9", "fetched again", 5)], None))
     });
-    assert_eq!(must(in_order.await).len(), 1);
+    join_with_gap(&chat).await;
+    let target = chat.open().await;
+    must(chat.session.timelines.load_previous(&target, 1).await);
+    assert_eq!(
+        chat.bodies(&target),
+        ["newest of history", "latest message"]
+    );
+    let source = chat.session.timelines.clone();
+    let backfill = tokio::spawn(async move { source.history_page(room(), Some("t1"), 100).await });
+    held.until_arrived().await;
+    held.release();
+    assert!(must(backfill.await).is_ok());
+    let fetched = chat.requests_with("/messages").len();
+
+    let at_start = must(chat.session.timelines.load_previous(&target, 20).await);
+
+    assert!(at_start);
+    assert_eq!(
+        chat.bodies(&target),
+        ["oldest", "older", "newest of history", "latest message"]
+    );
+    assert_eq!(chat.requests_with("/messages").len(), fetched);
+}
+
+/// A limited sync left a gap inside what an open timeline shows, and closing
+/// it failed for now; the backfill's page from the same token fills it, and
+/// the timeline shows what it put there without anyone asking again.
+#[tokio::test]
+async fn a_gap_the_backfill_fills_inside_an_open_timeline_shows_what_filled_it() {
+    let chat = Chat::start("index-fills-open-gap", false).await;
+    let (asking, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    chat.answer(move |line, _| {
+        if !line.contains("/messages") || !line.contains("from=before-e&") {
+            return None;
+        }
+        if line.contains("limit=7 ") {
+            return Some(page(vec![text("$d", "d", 4)], None));
+        }
+        let _ = asking.send(());
+        Some(Route::with_status("500 Internal Server Error", json!({})))
+    });
+    chat.say(vec![text("$c", "c", 3)]).await;
+    let target = chat.open().await;
+    chat.until_bodies(&target, &["c"]).await;
+    chat.deliver(json!({
+        "timeline": [text("$e", "e", 5)],
+        "prev_batch": "before-e",
+        "limited": true,
+    }))
+    .await;
+    must(asked.recv().await.ok_or("nothing was asked"));
+    chat.until_bodies(&target, &["c", "e"]).await;
+
+    let filled = chat
+        .session
+        .timelines
+        .history_page(room(), Some("before-e"), 7)
+        .await;
+
+    assert!(filled.is_ok(), "{filled:?}");
+    assert_eq!(chat.bodies(&target), ["c", "d", "e"]);
 }
 
 #[tokio::test]

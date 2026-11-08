@@ -38,6 +38,10 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         connection.execute_batch(include_str!("schema/v6.sql"))?;
         Ok(())
     },
+    |connection| {
+        connection.execute_batch(include_str!("schema/v7.sql"))?;
+        Ok(())
+    },
 ];
 
 pub(crate) fn current_version() -> u32 {

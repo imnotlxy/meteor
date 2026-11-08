@@ -95,6 +95,9 @@ pub struct SourcePage {
     pub events: Vec<SourceEvent>,
     /// Leads further back; `None` at the start of the room.
     pub end: Option<String>,
+    /// Events the page put in the timeline's order, which says nothing of
+    /// whether it arrived at what the store held in order before.
+    pub placed: Vec<OwnedEventId>,
 }
 
 /// See the module's introduction.
@@ -147,8 +150,8 @@ pub trait IndexSource: Send + Sync + 'static {
     ) -> Result<Vec<(OwnedEventId, MessageState)>, SourceError>;
 
     /// Fetches the page of history that `from` leads to, the latest messages
-    /// without it, and keeps it out of the timeline. Dropping the future
-    /// abandons the request.
+    /// without it, and stores it, in the timeline's order where it fits there.
+    /// Dropping the future abandons the request.
     async fn history_page(
         &self,
         room_id: &RoomId,

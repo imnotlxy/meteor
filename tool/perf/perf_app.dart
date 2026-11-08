@@ -208,14 +208,15 @@ Future<void> waitUntil(
 Future<void> waitFor(Finder finder, {required String what}) =>
     waitUntil(() => finder.evaluate().isNotEmpty, what: what);
 
-/// Waits until the room list shows "Perf room". The rooms arrive with the
-/// first sync, and with the rooms from `seed.py --mem-rooms` it is not among
-/// the first tiles, so it may only be found after the list has filled up.
-Future<void> waitForRoomList() async {
+/// Waits until the room list shows `room`, "Perf room" unless named. The
+/// rooms arrive with the first sync, and with the rooms from
+/// `seed.py --mem-rooms` it is not among the first tiles, so it may only be
+/// found after the list has filled up.
+Future<void> waitForRoomList({String room = mixedRoom}) async {
   await waitFor(find.byType(RoomListPage), what: 'the room list');
   for (var attempt = 0; ; attempt++) {
     try {
-      await revealRoom(mixedRoom);
+      await revealRoom(room);
       return;
     } on StateError {
       if (attempt == 120) {

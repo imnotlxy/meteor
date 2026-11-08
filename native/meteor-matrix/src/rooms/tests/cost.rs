@@ -2,13 +2,17 @@
 //! the same on every machine. Each test compares the same step under little
 //! and under a lot of data: what doesn't grow doesn't depend on it.
 
-use super::{BOB, Fixture, ME, ROOM, TestResult, joined_room, member, room_id, text, update};
+use super::{
+    BOB, Fixture, ME, ROOM, TestResult, joined_room, me, member, room_id, text, update,
+};
+use crate::rooms::event_log::place_history_page;
 use meteor_store::{ReceiptRow, query_stats};
 use ruma::{
     UserId,
     events::receipt::{ReceiptThread, ReceiptType},
     owned_event_id,
 };
+use ruma::serde::Raw;
 use serde_json::{Map, json};
 use std::collections::BTreeSet;
 
@@ -189,5 +193,56 @@ async fn the_cost_of_a_recount_ends_at_the_read_marker() -> TestResult {
     let cost_short = cost_of!(short.model.refresh(rooms.clone()).await?);
     let cost_long = cost_of!(long.model.refresh(rooms.clone()).await?);
     assert_eq!(cost_short, cost_long);
+    Ok(())
+}
+
+/// A room whose history before `$latest` the search index has fetched page
+/// by page, `pages` of them, each placed behind the last.
+async fn with_history_pages(
+    name: &str,
+    pages: usize,
+) -> Result<Fixture, Box<dyn std::error::Error>> {
+    let fixture = Fixture::new(name).await?;
+    let mut joined = joined_room(vec![text("$latest", "latest")]);
+    joined["limited"] = json!(true);
+    joined["prev_batch"] = json!("t0");
+    fixture.sync(json!({ "rooms": { ROOM: joined } })).await?;
+    for page in 0..pages {
+        place_page(&fixture, page).await?;
+    }
+    Ok(fixture)
+}
+
+async fn place_page(fixture: &Fixture, page: usize) -> Result<(), Box<dyn std::error::Error>> {
+    let events = vec![Raw::from_json(serde_json::value::to_raw_value(&text(
+        &format!("$history{page}"),
+        "old",
+    ))?)];
+    let placed = fixture
+        .store
+        .write_replayable(move |tx| {
+            place_history_page(
+                tx,
+                &room_id(ROOM),
+                Some(&format!("t{page}")),
+                &events,
+                Some(&format!("t{}", page + 1)),
+                &me(),
+            )
+        })
+        .await?;
+    assert_eq!(placed.len(), 1);
+    Ok(())
+}
+
+/// The backfill of a long history goes on from its oldest gap, which it
+/// finds by token, without reading the chunks it placed before.
+#[tokio::test]
+async fn a_page_of_history_costs_the_same_however_much_came_before() -> TestResult {
+    let few = with_history_pages("few-history-pages", 2).await?;
+    let many = with_history_pages("many-history-pages", 300).await?;
+    let after_few = cost_of!(place_page(&few, 2).await?);
+    let after_many = cost_of!(place_page(&many, 300).await?);
+    assert_eq!(after_few, after_many);
     Ok(())
 }

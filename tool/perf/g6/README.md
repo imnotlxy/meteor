@@ -48,6 +48,14 @@ data before a measured block. Results go to `$G6_WORK/out-g6` and `$G6_WORK/out-
 | `backfill_stages.sh` | Backfill per stage; needs `stage_timers.py` applied to `G6_MAIN_REPO_TIMED` and `G6_NEXT_REPO_TIMED` |
 | `backfill_profile.sh` | One backfill under strace and perf, on those same checkouts |
 
+`g6_open_test.dart` opens "Perf text" unless `--dart-define=G6_ROOM_NAME=<name>` and
+`--dart-define=G6_ROOM_ID=<id>` name another room, and `--dart-define=G6_TAP_MARK=<file>`
+has it write when it taps the room, to tell the requests of opening it from those before.
+It taps the room as soon as the room list shows it, with what follows signing in still under
+way. `firstMessageMs` and `screenFullMs` count the messages `NativeTimeline` reads, the first
+and the twentieth; `firstBubbleMs` is when the first bubble is on screen, which can be later
+than both.
+
 `fsync_switch.py` and `stage_timers.py` change the product, so use throwaway
 checkouts and don't commit the result.
 

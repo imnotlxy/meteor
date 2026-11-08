@@ -14,7 +14,14 @@ import 'package:meteor/services/native/native_timeline.dart';
 import '../perf_app.dart';
 
 const _mode = String.fromEnvironment('G6_MODE');
-const _roomId = String.fromEnvironment('PERF_ROOM_TEXT');
+const _roomId = String.fromEnvironment(
+  'G6_ROOM_ID',
+  defaultValue: String.fromEnvironment('PERF_ROOM_TEXT'),
+);
+const _roomName = String.fromEnvironment(
+  'G6_ROOM_NAME',
+  defaultValue: textRoom,
+);
 const _screen = 20;
 const _jump = bool.fromEnvironment('G6_JUMP');
 const _direct = bool.fromEnvironment('G6_DIRECT');
@@ -32,6 +39,7 @@ void main() {
 
   testWidgets('g6 open', (tester) async {
     final metrics = <String, Object>{};
+    final sinceStart = Stopwatch()..start();
     await prepareDataDirectory();
     unawaited(app.main());
     await wait(500);
@@ -44,14 +52,22 @@ void main() {
         password: perfPassword,
       );
     }
-    await waitForRoomList();
-    await wait(3000);
-    await revealRoom(textRoom);
+    // Opened as soon as it is listed, so that what runs in the background
+    // after signing in, such as fetching history for search, is still under
+    // way as it would be for someone who opens a room right away.
+    await waitForRoomList(room: _roomName);
     final timeline = NativeTimeline(_roomId);
     int count() => timeline.readMessages()?.length ?? 0;
     final series = <List<int>>[];
+    const tapMark = String.fromEnvironment('G6_TAP_MARK');
+    if (tapMark.isNotEmpty) {
+      File(tapMark).writeAsStringSync(
+        jsonEncode({'at': DateTime.now().microsecondsSinceEpoch / 1e6}),
+      );
+    }
+    metrics['tapAfterStartMs'] = sinceStart.elapsedMilliseconds;
     final clock = Stopwatch()..start();
-    await tester.tap(roomTile(textRoom).first, warnIfMissed: false);
+    await tester.tap(roomTile(_roomName).first, warnIfMissed: false);
     var last = (-1, -1);
     int? firstMessage, firstBubble, screenFull, bubblesAtFull;
     while (clock.elapsedMilliseconds < 20000) {

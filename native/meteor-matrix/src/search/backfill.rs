@@ -1,9 +1,11 @@
 //! Fetches the history of encrypted rooms that this device never saw, so that
 //! a search finds it too.
 //!
-//! The pages stay out of the timeline and out of memory: they only go to the
-//! store as events without a place in the room's order, which is where late
-//! keys find them. A gap in the timeline stays until pagination gets there.
+//! The pages stay out of memory: they go to the store, which is where late
+//! keys find them. A page that continues the history behind one of the
+//! timeline's gaps takes its place there, so that paginating there later
+//! needs no request of its own; the others are stored without a place in the
+//! room's order, and their gap stays until pagination gets there.
 //!
 //! A room's history is walked gap by gap: each gap in the store is a token to
 //! start from, and a walk ends where it arrives at events the store holds in

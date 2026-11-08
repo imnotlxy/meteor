@@ -595,6 +595,7 @@ impl AccountSearchIndex {
             .events
             .iter()
             .map(|event| event.event_id.clone())
+            .filter(|event_id| !page.placed.contains(event_id))
             .collect();
         let joins_the_store = from.is_some() && self.source.any_in_order(room_id, ids).await?;
         let new = self.without_indexed_messages(room_id, page.events).await?;

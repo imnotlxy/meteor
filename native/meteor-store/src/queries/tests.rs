@@ -1,7 +1,7 @@
 //! Every table reads back what was written, and the rules the queries promise.
 
 use super::{
-    chunks::{EVENT_POSITION_SQL, last_chunk_sql},
+    chunks::{EVENT_POSITION_SQL, gap_with_token_sql, last_chunk_sql},
     events::{events_missing_session_sql, related_events_sql, thread_events_sql},
     rooms::{ROOMS_NEEDING_BACKFILL_SQL, ROOMS_UPGRADED_FROM_SQL, ROOMS_UPGRADED_TO_SQL},
 };
@@ -1424,6 +1424,7 @@ async fn the_hot_lookups_use_their_index() -> TestResult {
         (thread_events_sql(), "events_thread"),
         (EVENT_POSITION_SQL.to_owned(), "chunk_events_event"),
         (last_chunk_sql(), "chunks_tail"),
+        (gap_with_token_sql(), "chunks_gap"),
         (
             ROOMS_NEEDING_BACKFILL_SQL.to_owned(),
             "rooms_preview_backfill",

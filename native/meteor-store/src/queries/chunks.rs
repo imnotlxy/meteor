@@ -39,6 +39,13 @@ pub(crate) fn last_chunk_sql() -> String {
     )
 }
 
+pub(crate) fn gap_with_token_sql() -> String {
+    format!(
+        "SELECT {CHUNK_COLUMNS} FROM chunks INDEXED BY chunks_gap
+         WHERE room_id = ?1 AND gap_token = ?2"
+    )
+}
+
 fn chunk_row(row: &Row<'_>) -> rusqlite::Result<ChunkRow> {
     Ok(ChunkRow {
         room_id: row.get::<_, Parsed<_>>(0)?.0,
@@ -57,6 +64,17 @@ impl ReadTx<'_> {
         Ok(statement
             .query_row(params![room_id.as_str(), chunk_id], chunk_row)
             .optional()?)
+    }
+
+    /// The gaps history is fetched from `token` for.
+    pub fn gaps_with_token(
+        &self,
+        room_id: &RoomId,
+        token: &str,
+    ) -> Result<Vec<ChunkRow>, StoreError> {
+        let mut statement = self.connection.prepare_cached(&gap_with_token_sql())?;
+        let rows = statement.query_map(params![room_id.as_str(), token], chunk_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// The chain's newest chunk, the one nothing follows.

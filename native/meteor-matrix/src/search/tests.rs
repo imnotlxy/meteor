@@ -21,7 +21,10 @@ use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId, room_id};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::Path,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
 };
 use tokio::sync::{Notify, oneshot, watch};
 
@@ -118,6 +121,11 @@ struct FakeSource {
     next_read_held: Mutex<Option<ReadHold>>,
     /// Stops a read as it goes on below this chunk.
     read_held_below: Mutex<Option<(u64, ReadHold)>>,
+    /// Puts each page in place of the gap it was fetched from, as the
+    /// timelines do with a page that fits there.
+    places_pages: AtomicBool,
+    /// How often a read went on below a chunk.
+    reads_below: AtomicUsize,
 }
 
 /// How a held read tells that it is under way, and learns to go on.
@@ -384,6 +392,7 @@ impl IndexSource for FakeSource {
         room_id: &RoomId,
         chunk: u64,
     ) -> Result<Option<SourceChunk>, SourceError> {
+        self.reads_below.fetch_add(1, Ordering::Relaxed);
         let hold = {
             let mut held = self.read_held_below.lock();
             held.take_if(|(below, _)| *below == chunk)
@@ -496,10 +505,31 @@ impl IndexSource for FakeSource {
             return Ok(SourcePage::default());
         };
         let mut rooms = self.rooms.lock();
+        let mut placed = Vec::new();
         if let Some(fake) = rooms.get_mut(room_id) {
             for event in &page.events {
                 fake.events
                     .insert(event.event.event_id.clone(), event.clone());
+            }
+            if self.places_pages.load(Ordering::Relaxed)
+                && fake.chunks[0].content == ChunkContent::Gap(token.clone())
+            {
+                let id = fake.chunks.iter().map(|chunk| chunk.id + 1).max();
+                let newer = fake.chunks.split_off(1);
+                match &page.next {
+                    Some(next) => fake.chunks[0].content = ChunkContent::Gap(next.clone()),
+                    None => fake.chunks.clear(),
+                }
+                fake.push_chunk(page.events.clone());
+                if let Some(pushed) = fake.chunks.last_mut() {
+                    pushed.id = id.unwrap_or_default();
+                }
+                fake.chunks.extend(newer);
+                placed = page
+                    .events
+                    .iter()
+                    .map(|event| event.event.event_id.clone())
+                    .collect();
             }
         }
         Ok(SourcePage {
@@ -510,6 +540,7 @@ impl IndexSource for FakeSource {
                 .map(|event| event.event.clone())
                 .collect(),
             end: page.next.clone(),
+            placed,
         })
     }
 }

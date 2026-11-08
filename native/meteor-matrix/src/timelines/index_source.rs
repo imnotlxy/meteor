@@ -2,7 +2,9 @@
 //! keep it, and pages of history that go straight there.
 
 use super::Timelines;
-use crate::rooms::event_log::{effective_raw, effective_type, is_undecrypted, redaction_target};
+use crate::rooms::event_log::{
+    effective_raw, effective_type, is_undecrypted, place_history_page, redaction_target,
+};
 use crate::rooms::{RoomRules, is_known_encrypted};
 use crate::search::{
     ChunkContent, EncryptedRoom, EventEffect, IndexSource, MessageState, SourceChunk, SourceError,
@@ -304,11 +306,54 @@ impl IndexSource for Timelines {
         self.store_history(room_id, &page.events)
             .await
             .map_err(|error| SourceError::Local(error.message))?;
+        let placed = self
+            .place_history(room_id, from, page.events.clone(), page.end.clone())
+            .await?;
         let mut ids = super::pagination::ids_of(room_id, &page.events);
         ids.reverse();
         Ok(SourcePage {
             events: self.events(room_id, ids).await?,
             end: page.end,
+            placed,
         })
+    }
+}
+
+impl Timelines {
+    /// Puts a page the backfill fetched where the timeline would have put it,
+    /// if it fits there, so that the timeline doesn't fetch it again. An open
+    /// timeline reads its window anew, as after closing a gap itself: the gap
+    /// may have been inside it, and whoever was to close that finds it gone.
+    async fn place_history(
+        &self,
+        room_id: &RoomId,
+        from: Option<&str>,
+        events: Vec<Raw<AnySyncTimelineEvent>>,
+        end: Option<String>,
+    ) -> Result<Vec<OwnedEventId>, SourceError> {
+        let room_id = room_id.to_owned();
+        let from = from.map(str::to_owned);
+        let own_user = self.inner.own_user_id.clone();
+        let placing_room = room_id.clone();
+        let placed = self
+            .inner
+            .store
+            .write_replayable(move |tx| {
+                place_history_page(
+                    tx,
+                    &placing_room,
+                    from.as_deref(),
+                    &events,
+                    end.as_deref(),
+                    &own_user,
+                )
+            })
+            .await?;
+        if !placed.is_empty() {
+            self.reload_main_view(&room_id)
+                .await
+                .map_err(|error| SourceError::Local(error.message))?;
+        }
+        Ok(placed)
     }
 }

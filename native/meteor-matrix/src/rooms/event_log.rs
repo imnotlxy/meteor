@@ -695,6 +695,90 @@ pub(crate) fn gap_of_empty_log(
     Ok(gap)
 }
 
+/// Puts a page of history that was fetched for some other reason than
+/// closing a gap where the timeline would have put it, so that paginating
+/// there later costs no request. The page fits behind a gap that it was
+/// fetched `from`, or behind one whose next event the page holds: `/messages`
+/// hands out an unbroken run of history, so what follows that event in the
+/// page is what lies behind the gap. A page that fits nowhere stays unplaced.
+///
+/// Returns the events the page added to the timeline.
+pub(crate) fn place_history_page(
+    tx: &mut ReplayableTx<'_>,
+    room_id: &RoomId,
+    from: Option<&str>,
+    newest_first: &[Raw<AnySyncTimelineEvent>],
+    end: Option<&str>,
+    own_user: &UserId,
+) -> Result<Vec<OwnedEventId>, StoreError> {
+    let Some((gap, behind)) = gap_the_page_fits(tx, room_id, from, newest_first)? else {
+        return Ok(Vec::new());
+    };
+    let behind_gap = &newest_first[behind..];
+    if behind_gap.is_empty()
+        && let Some(end) = end
+    {
+        // Nothing new to place, but the gap now leads on from where the page
+        // ended, which is where whoever fetched it goes on from.
+        tx.put_chunk(&ChunkRow {
+            gap_token: Some(end.to_owned()),
+            ..gap
+        })?;
+        return Ok(Vec::new());
+    }
+    Ok(fill_gap(tx, &gap, behind_gap, end, own_user)?.placed)
+}
+
+/// The gap a page fits behind, and where in the page that begins.
+fn gap_the_page_fits(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    from: Option<&str>,
+    newest_first: &[Raw<AnySyncTimelineEvent>],
+) -> Result<Option<(ChunkRow, usize)>, StoreError> {
+    let is_open_gap = |chunk: &ChunkRow| -> Result<bool, StoreError> {
+        Ok(chunk
+            .gap_token
+            .as_deref()
+            .is_some_and(|token| !token.is_empty())
+            && !tx.is_old_history_gap(chunk)?)
+    };
+    if let Some(from) = from.filter(|from| !from.is_empty()) {
+        for chunk in tx.gaps_with_token(room_id, from)? {
+            if is_open_gap(&chunk)? {
+                return Ok(Some((chunk, 0)));
+            }
+        }
+    }
+    for (index, raw) in newest_first.iter().enumerate() {
+        let Some(event) = stored_event(room_id, raw) else {
+            continue;
+        };
+        let Some(placed) = tx.event_position(room_id, &event.event_id)? else {
+            continue;
+        };
+        let is_oldest_of_chunk = tx
+            .chunk_events_newest_first(room_id, placed.chunk_id, Some(placed.position), 1)?
+            .is_empty();
+        if !is_oldest_of_chunk {
+            continue;
+        }
+        let gap = match tx
+            .chunk(room_id, placed.chunk_id)?
+            .and_then(|chunk| chunk.prev)
+        {
+            Some(prev) => tx.chunk(room_id, prev)?,
+            None => None,
+        };
+        if let Some(gap) = gap
+            && is_open_gap(&gap)?
+        {
+            return Ok(Some((gap, index + 1)));
+        }
+    }
+    Ok(None)
+}
+
 /// Where in the page the chunks before `gap` begin.
 fn first_of_older_chunks(
     tx: &ReadTx<'_>,
@@ -702,27 +786,33 @@ fn first_of_older_chunks(
     newest_first: &[Raw<AnySyncTimelineEvent>],
 ) -> Result<Option<usize>, StoreError> {
     let room_id = gap.room_id.as_ref();
-    let chunks: BTreeMap<i64, ChunkRow> = tx
-        .chunks(room_id)?
-        .into_iter()
-        .map(|chunk| (chunk.chunk_id, chunk))
-        .collect();
-    let mut older = BTreeSet::new();
-    let mut next = gap.prev;
-    while let Some(chunk) = next.and_then(|prev| chunks.get(&prev)) {
-        older.insert(chunk.chunk_id);
-        next = chunk.prev;
-    }
+    let mut placed_in = BTreeMap::new();
     for (index, raw) in newest_first.iter().enumerate() {
         let Some(event) = stored_event(room_id, raw) else {
             continue;
         };
-        let placed = tx.event_position(room_id, &event.event_id)?;
-        if placed.is_some_and(|placed| older.contains(&placed.chunk_id)) {
-            return Ok(Some(index));
+        if let Some(placed) = tx.event_position(room_id, &event.event_id)? {
+            placed_in.entry(placed.chunk_id).or_insert(index);
         }
     }
-    Ok(None)
+    // The chain before the gap is walked only as far as the page needs, so
+    // backfilling a long history from its oldest gap reads none of it.
+    let mut reached: Option<usize> = None;
+    let mut next = gap.prev;
+    while let Some(prev) = next {
+        let still_earlier = placed_in.values().min();
+        if still_earlier.is_none_or(|earlier| reached.is_some_and(|found| found <= *earlier)) {
+            break;
+        }
+        let Some(chunk) = tx.chunk(room_id, prev)? else {
+            break;
+        };
+        if let Some(index) = placed_in.remove(&chunk.chunk_id) {
+            reached = Some(reached.map_or(index, |found| found.min(index)));
+        }
+        next = chunk.prev;
+    }
+    Ok(reached)
 }
 
 /// Whether the log still is as it was when `gap` was read from it, `None`
