@@ -5,7 +5,9 @@ use super::*;
 use crate::crypto::pause;
 use crate::notify::STANDALONE_TURNS;
 use crate::testing::ScratchDir;
-use meteor_sync::PUSH_KEY_NEWS_CONNECTION;
+use meteor_sync::{
+    PUSH_KEY_NEWS_CONNECTION, PUSH_KEYS_CONNECTION, PUSH_ROOM_CONNECTION, ROOMS_CONNECTION,
+};
 use tokio::task::JoinHandle;
 
 fn until_decrypted(cancel: &CancellationToken) -> Resolving {
@@ -34,6 +36,44 @@ async fn pushed_without_its_key(test: &str) -> (Stopped, OwnedDeviceId) {
 fn start_waiting(gone: &Stopped, cancel: &CancellationToken) -> JoinHandle<PushNotificationData> {
     let (scope, resolving) = (gone.scope(), until_decrypted(cancel));
     tokio::spawn(async move { fetch(scope, ROOM, EVENT, resolving, &|_| None).await })
+}
+
+/// An app that synced its rooms before it went, which a push that keeps off
+/// the server must not be mistaken for.
+async fn synced_and_gone(test: &str) -> Stopped {
+    let app = App::start(test).await;
+    let account = app.login("alice").await;
+    let dir = account.dir().clone();
+    drop(account);
+    while !app
+        .server
+        .state()
+        .connections
+        .iter()
+        .any(|name| name == ROOMS_CONNECTION)
+    {
+        tokio::task::yield_now().await;
+    }
+    let (server, app_dir) = app.stop().await;
+    Stopped {
+        server,
+        dir: app_dir,
+        account: dir,
+    }
+}
+
+fn push_syncs(server: &TestServer) -> Vec<String> {
+    let pushes = [
+        PUSH_KEYS_CONNECTION,
+        PUSH_ROOM_CONNECTION,
+        PUSH_KEY_NEWS_CONNECTION,
+    ];
+    let state = server.state();
+    let connections = state.connections.iter();
+    connections
+        .filter(|name| pushes.contains(&name.as_str()))
+        .cloned()
+        .collect()
 }
 
 fn news_requests(server: &TestServer) -> usize {
@@ -172,7 +212,7 @@ async fn a_second_step_does_not_count_the_push_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_platform_ends_the_wait_for_another_push_of_the_account() {
-    let gone = signed_in_and_gone("notify-turn-cancel").await;
+    let gone = synced_and_gone("notify-turn-cancel").await;
     let turns = STANDALONE_TURNS.of(gone.account.path());
     let turn = turns.lock().await;
     let waiting = pause::arm("notify.turn");
@@ -184,7 +224,7 @@ async fn the_platform_ends_the_wait_for_another_push_of_the_account() {
     cancel.cancel();
 
     assert_status(&finished(fetching.await), PushNotificationStatus::Failed);
-    assert_eq!(gone.server.requests.count("/sync"), 0);
+    assert_eq!(push_syncs(&gone.server), Vec::<String>::new());
     drop(turn);
 }
 
