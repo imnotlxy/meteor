@@ -11,7 +11,7 @@
 //! server is. Servers differ in what they report of a member who joins, so
 //! the test of that means something on Synapse and on Continuwuity alike.
 
-use super::{OutgoingText, RoomMessages, SendOutcome, SendTarget};
+use super::{OutgoingMentions, OutgoingText, RoomMessages, SendOutcome, SendTarget};
 use crate::{
     accounts::{AccountManager, PasswordLogin, SyncPolicy},
     crypto::{
@@ -67,7 +67,7 @@ pub(crate) fn text(body: &str) -> OutgoingText {
     OutgoingText {
         body: body.to_owned(),
         formatted_body: None,
-        mentions: Vec::new(),
+        mentions: OutgoingMentions::default(),
         is_emote: false,
     }
 }

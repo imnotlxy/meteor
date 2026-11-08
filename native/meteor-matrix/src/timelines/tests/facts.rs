@@ -184,6 +184,36 @@ mod highlights {
     }
 
     #[tokio::test]
+    async fn a_room_mention_highlights_only_from_whoever_may_notify_the_room() {
+        let chat = Chat::start("room_mention_highlights", false).await;
+        let power = levels(json!({ "users": { BOB: 50 }, "notifications": { "room": 50 } }));
+        chat.deliver(json!({ "required_state": [power] })).await;
+        let room_mention = |id: &str, sender: &str, ts: u64| {
+            let mut message = text(id, "@room lunch", ts);
+            message["sender"] = json!(sender);
+            message["content"]["m.mentions"] = json!({ "room": true });
+            message
+        };
+        chat.say(vec![
+            room_mention("$bob", BOB, 1),
+            room_mention("$mallory", MALLORY, 2),
+            text("$plain", "@room without the mention", 3),
+        ])
+        .await;
+
+        let target = chat.open().await;
+        chat.until_shown(&target, |shown| shown.len() == 3).await;
+
+        let senders: Vec<_> = chat
+            .shown(&target)
+            .iter()
+            .filter(|message| message["isHighlighted"] == true)
+            .map(|message| message["senderId"].as_str().unwrap_or_default().to_owned())
+            .collect();
+        assert_eq!(senders, [BOB]);
+    }
+
+    #[tokio::test]
     async fn a_new_keyword_rule_highlights_loaded_messages() {
         let chat = Chat::start("keyword", false).await;
         chat.say(vec![text("$a", "a needle here", 1), text("$b", "hay", 2)])

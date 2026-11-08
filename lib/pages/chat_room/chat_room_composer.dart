@@ -44,9 +44,10 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   final List<MentionTarget> _mentionEntries = [];
   final Map<String, ImagePackImage> _emoticonsByShortcode = {};
 
-  /// The `@` being typed, at `start`, and the members it suggests.
-  late final ComposerCompletion<({int start, String query}), RoomMember>
-  _mentions = ComposerCompletion(_suggestMembers);
+  /// The `@` being typed, at `start`, and the members it suggests, after
+  /// `@room` when the user may notify the whole room.
+  late final ComposerCompletion<({int start, String query}), MentionSuggestion>
+  _mentions = ComposerCompletion(_suggestMentions);
 
   /// The `:shortcode` being typed and the emoji it suggests, computed as the
   /// text changes rather than while building.
@@ -88,6 +89,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   ChatTimelineSource? get _focusedTimeline;
   List<RoomMember> get _roomMembers;
   bool get _roomMembersLoaded;
+  bool get _canNotifyRoom;
   Future<void> _requestRoomMembers();
   Future<void> _runRoomCommand(
     Future<void> Function() command,
@@ -235,6 +237,12 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     _mentionEntries.clear();
     for (final mention in content.mentions) {
       _addMentionEntry(mention.userId, mention.displayName);
+    }
+    // HTML gives `@room` no markup of its own; where it stands as a mention,
+    // it was one when the draft or the edited message was written.
+    const room = MentionTarget.room();
+    if (findMentionTokens(content.text.text, const [room]).isNotEmpty) {
+      _addMentionTarget(room);
     }
     _emoticonsByShortcode.clear();
     _rememberEmoticonsIn(formattedBody);
@@ -408,19 +416,26 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     }
   }
 
-  List<RoomMember> _suggestMembers(({int start, String query}) mention) {
+  List<MentionSuggestion> _suggestMentions(
+    ({int start, String query}) mention,
+  ) {
     if (!_roomMembersLoaded) {
       return const [];
     }
     final lowerQuery = mention.query.toLowerCase();
-    return _roomMembers
+    final members = _roomMembers
         .where((member) {
           if (member.isCurrentUser) return false;
           return member.displayName.toLowerCase().contains(lowerQuery) ||
               member.userId.toLowerCase().contains(lowerQuery);
         })
         .take(5)
-        .toList();
+        .map(MemberMentionSuggestion.new);
+    return [
+      if (_canNotifyRoom && roomMentionKeyword.startsWith(lowerQuery))
+        const RoomMentionSuggestion(),
+      ...members,
+    ];
   }
 
   /// The room members were loaded under an open @mention.
@@ -430,7 +445,16 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     }
   }
 
-  void _selectMention(RoomMember member) {
+  void _selectMention(MentionSuggestion suggestion) {
+    final target = switch (suggestion) {
+      RoomMentionSuggestion() => const MentionTarget.room(),
+      MemberMentionSuggestion(:final member) => MentionTarget(
+        userId: member.userId,
+        displayName: member.displayName.isNotEmpty
+            ? member.displayName
+            : member.userId,
+      ),
+    };
     final text = _textController.text;
     final selection = _textController.selection;
     if (!selection.isValid || !selection.isCollapsed) {
@@ -442,17 +466,14 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     if (atIndex < 0) {
       return;
     }
-    final displayName = member.displayName.isNotEmpty
-        ? member.displayName
-        : member.userId;
-    final replacement = '@$displayName ';
+    final replacement = '@${target.displayName} ';
     final newText =
         text.substring(0, atIndex) + replacement + text.substring(cursor);
     _textController.text = newText;
     _textController.selection = TextSelection.collapsed(
       offset: atIndex + replacement.length,
     );
-    _addMentionEntry(member.userId, displayName);
+    _addMentionTarget(target);
     _setMentionQuery(null);
     _inputFocusNode.requestFocus();
   }
@@ -481,15 +502,17 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     _inputFocusNode.requestFocus();
   }
 
-  void _addMentionEntry(String userId, String displayName) {
+  void _addMentionEntry(String userId, String displayName) => _addMentionTarget(
+    MentionTarget(userId: userId, displayName: displayName),
+  );
+
+  void _addMentionTarget(MentionTarget target) {
     for (final entry in _mentionEntries) {
-      if (entry.userId == userId) {
+      if (entry.userId == target.userId && entry.isRoom == target.isRoom) {
         return;
       }
     }
-    _mentionEntries.add(
-      MentionTarget(userId: userId, displayName: displayName),
-    );
+    _mentionEntries.add(target);
     _reportComposerChange();
   }
 
@@ -512,8 +535,8 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
         _selectCommand(command);
       case final EmojiSuggestion emoji:
         _selectEmoji(emoji);
-      case final RoomMember member:
-        _selectMention(member);
+      case final MentionSuggestion mention:
+        _selectMention(mention);
     }
   }
 
@@ -873,6 +896,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
           body: processed.body,
           formattedBody: processed.formattedBody,
           mentions: processed.mentionUserIds,
+          mentionsRoom: processed.mentionsRoom,
           replyToEventId: replyToEventId,
           isEmote: command.isEmote,
         );
@@ -906,6 +930,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
             body: processed.body,
             formattedBody: processed.formattedBody,
             mentions: processed.mentionUserIds,
+            mentionsRoom: processed.mentionsRoom,
           );
         }, context.l10n.chatRoomEditMessageFailed),
       );

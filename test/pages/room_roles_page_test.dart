@@ -79,6 +79,7 @@ class _FakeNative extends MeteorNative {
     'canChangePowerLevels': canChange,
     'maxGrantablePowerLevel': ownLevel,
     'defaultPowerLevel': 0,
+    'canNotifyRoom': false,
   };
 
   Map<String, Object?> _member(

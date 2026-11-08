@@ -86,6 +86,7 @@ void main() {
       'canChangePowerLevels': true,
       'maxGrantablePowerLevel': 75,
       'defaultPowerLevel': 0,
+      'canNotifyRoom': false,
     });
 
     expect(members.members, hasLength(1));

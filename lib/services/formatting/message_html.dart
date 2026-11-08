@@ -31,27 +31,47 @@ class InlineToken {
   final bool isLink;
 }
 
-/// A room member that the composer may mention as `@displayName`.
+/// A room member that the composer may mention as `@displayName`, or with
+/// [MentionTarget.room] everyone in the room as `@room`.
 @immutable
 class MentionTarget {
-  const MentionTarget({required this.userId, required this.displayName});
+  const MentionTarget({required this.userId, required this.displayName})
+    : isRoom = false;
+
+  const MentionTarget.room()
+    : userId = '',
+      displayName = roomMentionKeyword,
+      isRoom = true;
 
   final String userId;
   final String displayName;
+  final bool isRoom;
 
   @override
   bool operator ==(Object other) =>
       other is MentionTarget &&
       other.userId == userId &&
-      other.displayName == displayName;
+      other.displayName == displayName &&
+      other.isRoom == isRoom;
 
   @override
-  int get hashCode => Object.hash(userId, displayName);
+  int get hashCode => Object.hash(userId, displayName, isRoom);
 }
 
+/// What follows the `@` of a mention of the whole room.
+const String roomMentionKeyword = 'room';
+
 /// A mention as sent on the wire: a matrix.to pill whose plain text drops the
-/// leading `@`.
+/// leading `@`. The spec gives `@room` no link; both bodies just say `@room`.
 InlineToken mentionToken(int start, int end, MentionTarget target) {
+  if (target.isRoom) {
+    return InlineToken(
+      start: start,
+      end: end,
+      plainText: '@$roomMentionKeyword',
+      html: '@$roomMentionKeyword',
+    );
+  }
   return InlineToken(
     start: start,
     end: end,
@@ -64,12 +84,16 @@ InlineToken mentionToken(int start, int end, MentionTarget target) {
 }
 
 /// Finds `@displayName` occurrences that start a word, longest name first so
-/// that `@Ann Lee` wins over `@Ann`.
+/// that `@Ann Lee` wins over `@Ann`. `@room` must end a word as well, so that
+/// `@roommate` notifies nobody.
 List<({InlineToken token, MentionTarget target})> findMentionTokens(
   String text,
   Iterable<MentionTarget> targets,
 ) {
   final uniqueTargets = <String, MentionTarget>{};
+  for (final target in targets.where((target) => target.isRoom)) {
+    uniqueTargets[target.displayName] = target;
+  }
   for (final target in targets) {
     uniqueTargets.putIfAbsent(target.displayName, () => target);
   }
@@ -88,7 +112,11 @@ List<({InlineToken token, MentionTarget target})> findMentionTokens(
       final end = index + marker.length;
       final startsWord =
           index == 0 || const {' ', '\n', '\t'}.contains(text[index - 1]);
-      if (startsWord && !overlapsFound(index, end)) {
+      final endsWord =
+          !target.isRoom ||
+          end == text.length ||
+          !_wordCharacter.hasMatch(text[end]);
+      if (startsWord && endsWord && !overlapsFound(index, end)) {
         found.add((token: mentionToken(index, end, target), target: target));
       }
       from = end;
@@ -97,6 +125,8 @@ List<({InlineToken token, MentionTarget target})> findMentionTokens(
   found.sort((a, b) => a.token.start.compareTo(b.token.start));
   return found;
 }
+
+final RegExp _wordCharacter = RegExp(r'[\p{L}\p{N}_]', unicode: true);
 
 /// A custom emoticon as sent on the wire: an inline `<img data-mx-emoticon>`
 /// whose plain text keeps the `:shortcode:`.

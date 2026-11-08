@@ -74,6 +74,7 @@ Future<void> _openRoom(
         'canChangePowerLevels': false,
         'maxGrantablePowerLevel': 0,
         'defaultPowerLevel': 0,
+        'canNotifyRoom': false,
       },
     },
   );

@@ -194,6 +194,7 @@ pub async fn room_members(
             .user_can_send_state(&own_user_id, StateEventType::RoomPowerLevels),
         max_grantable_power_level: power_level_data(power_levels.for_user(&own_user_id)),
         default_power_level: power_levels.users_default.into(),
+        can_notify_room: power_levels.user_can_trigger_room_notification(&own_user_id),
     })
 }
 

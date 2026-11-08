@@ -2,7 +2,9 @@
 
 use super::{Chat, event, must, room, text, thread_of};
 use crate::runtime::testing::state_event;
-use crate::send::{LocalEcho, OutgoingText, RoomMessages, SendTarget, SendUpdate};
+use crate::send::{
+    LocalEcho, OutgoingMentions, OutgoingText, RoomMessages, SendTarget, SendUpdate,
+};
 use meteor_net::testing::Route;
 use meteor_store::SendKind;
 use meteor_timeline::item::LocalSendState;
@@ -21,7 +23,7 @@ fn hello() -> OutgoingText {
     OutgoingText {
         body: "hello".to_owned(),
         formatted_body: None,
-        mentions: Vec::new(),
+        mentions: OutgoingMentions::default(),
         is_emote: false,
     }
 }

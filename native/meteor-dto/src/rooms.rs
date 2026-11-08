@@ -200,6 +200,9 @@ pub struct RoomMembersData {
     pub max_grantable_power_level: Option<i64>,
     /// The level of everyone the power levels do not list.
     pub default_power_level: i64,
+    /// Whether the current user's power level lets them notify the whole
+    /// room with `@room`.
+    pub can_notify_room: bool,
 }
 
 /// Room-level metadata shown on the room details page.

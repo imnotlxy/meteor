@@ -269,6 +269,7 @@
   "chatRoomScrollToBottom": "滚动到底部",
   "chatRoomNewMessageCount": "{count, plural, other{{count} 条新消息}}",
   "chatRoomJumpBack": "回到跳转前的位置",
+  "chatRoomMentionRoomDescription": "通知房间内所有人",
   "chatRoomNextUnreadMention": "下一条未读提及",
   "chatRoomUnreadMentionCount": "{count, plural, other{{count} 条未读提及}}",
   "chatRoomJumpToDate": "跳转到日期",

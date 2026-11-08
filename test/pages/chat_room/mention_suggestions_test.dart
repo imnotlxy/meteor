@@ -43,6 +43,7 @@ class _FakeNative extends FakeNative {
             'canChangePowerLevels': false,
             'maxGrantablePowerLevel': 0,
             'defaultPowerLevel': 0,
+            'canNotifyRoom': false,
           },
         },
       );

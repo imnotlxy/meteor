@@ -9,7 +9,9 @@ use crate::ops::{
 };
 use crate::runtime::testing::{App, member, new_room, state_event};
 use futures_util::poll;
-use meteor_dto::{ErrorCode, HubError, PowerLevelActionData as Action, RoomMemberData};
+use meteor_dto::{
+    ErrorCode, HubError, HubResult, PowerLevelActionData as Action, RoomMemberData, RoomMembersData,
+};
 use meteor_net::testing::Route;
 use ruma::{
     UserId,
@@ -137,6 +139,25 @@ async fn the_member_list_carries_each_members_actions() {
     let spammer = find(&data.members, SPAMMER);
     assert!(spammer.can_unban && !spammer.can_ban);
     drop(app);
+}
+
+#[tokio::test]
+async fn the_room_notification_level_decides_who_may_mention_the_room() {
+    let can_notify_room = |data: HubResult<RoomMembersData>| match data {
+        Ok(data) => data.can_notify_room,
+        Err(error) => panic!("{error:?}"),
+    };
+    let (_app, account) = moderation_room("room_mention_default_level", 49).await;
+    assert!(!can_notify_room(room_members(&account, ROOM).await));
+    let (app, account) = moderation_room("room_mention_level", 50).await;
+    assert!(can_notify_room(room_members(&account, ROOM).await));
+
+    let mut raised = levels(50);
+    raised["notifications"] = json!({ "room": 51 });
+    let raised = state_event("m.room.power_levels", "", raised);
+    app.sync_rooms(json!({ ROOM: { "required_state": [raised] } }))
+        .await;
+    assert!(!can_notify_room(room_members(&account, ROOM).await));
 }
 
 #[tokio::test]

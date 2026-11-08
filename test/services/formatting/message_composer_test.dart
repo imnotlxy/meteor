@@ -162,6 +162,46 @@ void main() {
       expect(message.mentionUserIds, isEmpty);
     });
 
+    test('@room mentions the room with @room in both bodies', () {
+      for (final markdown in [false, true]) {
+        final message = composeMessage(
+          FormattedText('@room lunch with @Bob'),
+          mentions: const [MentionTarget.room(), bob],
+          markdown: markdown,
+        );
+        expect(message.body, '@room lunch with Bob');
+        expect(
+          message.formattedBody,
+          '@room lunch with '
+          '<a href="https://matrix.to/#/@bob:localhost">Bob</a>',
+        );
+        expect(message.mentionsRoom, isTrue);
+        expect(message.mentionUserIds, ['@bob:localhost']);
+      }
+    });
+
+    test('@room mentions the room only as a word of its own', () {
+      for (final text in ['my @roommate', 'x@room', '`@room`']) {
+        final message = composeMessage(
+          FormattedText(text),
+          mentions: const [MentionTarget.room()],
+          markdown: true,
+        );
+        expect(message.mentionsRoom, isFalse, reason: text);
+      }
+      final ended = composeMessage(
+        FormattedText('@room: lunch'),
+        mentions: const [MentionTarget.room()],
+      );
+      expect(ended.mentionsRoom, isTrue);
+    });
+
+    test('@room without its target is plain text', () {
+      final message = composeMessage(FormattedText('@room lunch'));
+      expect(message.mentionsRoom, isFalse);
+      expect(message.formattedBody, isNull);
+    });
+
     test('the longest matching display name wins', () {
       final matches = findMentionTokens('@Ann Lee and @Ann', const [
         MentionTarget(userId: '@ann:x', displayName: 'Ann'),

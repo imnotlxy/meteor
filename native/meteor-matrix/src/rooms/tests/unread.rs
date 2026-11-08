@@ -482,6 +482,39 @@ async fn new_push_rules_reach_messages_stored_earlier() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_room_mention_counts_as_one_only_from_whoever_may_notify_the_room() -> TestResult {
+    let fixture = Fixture::new("room-mention").await?;
+    let mut room = joined_room(Vec::new());
+    if let Some(state) = room["required_state"].as_array_mut() {
+        state.push(state_event(
+            "m.room.power_levels",
+            "",
+            json!({ "users": { BOB: 50 }, "notifications": { "room": 50 } }),
+        ));
+    }
+    fixture.sync_room(ROOM, room).await?;
+    let room_mention = |sender: &str, id: &str| {
+        event(
+            sender,
+            id,
+            "m.room.message",
+            json!({ "msgtype": "m.text", "body": "@room lunch", "m.mentions": { "room": true } }),
+        )
+    };
+    fixture
+        .sync_room(
+            ROOM,
+            update(vec![
+                room_mention(BOB, "$bob"),
+                room_mention("@member:localhost", "$other"),
+            ]),
+        )
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (2, 1));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_late_decryption_counts_the_mention_it_reveals() -> TestResult {
     let fixture = Fixture::new("late-mention").await?;
     fixture

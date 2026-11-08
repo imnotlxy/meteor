@@ -1033,6 +1033,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatRoomJumpBack => 'Back to where you were';
 
   @override
+  String get chatRoomMentionRoomDescription => 'Notify everyone in this room';
+
+  @override
   String get chatRoomNextUnreadMention => 'Next unread mention';
 
   @override

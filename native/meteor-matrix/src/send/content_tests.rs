@@ -1,6 +1,6 @@
 use super::{
-    OutgoingText, Placement, PollDraft, edited_message, edited_poll, message_content, new_poll,
-    placed_message, thread_relation,
+    OutgoingMentions, OutgoingText, Placement, PollDraft, edited_message, edited_poll,
+    message_content, new_poll, placed_message, thread_relation,
 };
 use meteor_dto::HubError;
 use ruma::{
@@ -24,7 +24,7 @@ fn plain(body: &str) -> OutgoingText {
     OutgoingText {
         body: body.to_owned(),
         formatted_body: None,
-        mentions: Vec::new(),
+        mentions: OutgoingMentions::default(),
         is_emote: false,
     }
 }
@@ -43,6 +43,13 @@ fn as_json(content: RoomMessageEventContent) -> Value {
     }
 }
 
+fn of_users(user_ids: &[String]) -> OutgoingMentions {
+    OutgoingMentions {
+        user_ids: user_ids.to_vec(),
+        room: false,
+    }
+}
+
 /// The event a text edit puts on the wire.
 fn sent_edit(
     original: RoomMessageEventContent,
@@ -55,7 +62,7 @@ fn sent_edit(
         original,
         body,
         formatted_body,
-        mentions,
+        &of_users(mentions),
     );
     match edit {
         Ok(edit) => as_json(edit),
@@ -70,7 +77,7 @@ fn emotes_go_out_as_m_emote_with_their_html_and_mentions() {
         formatted_body: Some(
             "waves at <a href=\"https://matrix.to/#/@bob:localhost\">Bob</a>".to_owned(),
         ),
-        mentions: vec![BOB.to_owned()],
+        mentions: of_users(&[BOB.to_owned()]),
         is_emote: true,
     });
     let MessageType::Emote(emote) = &content.msgtype else {
@@ -97,6 +104,47 @@ fn emotes_go_out_as_m_emote_with_their_html_and_mentions() {
 }
 
 #[test]
+fn a_room_mention_goes_out_as_m_mentions_room() {
+    let content = message_content(OutgoingText {
+        mentions: OutgoingMentions {
+            user_ids: vec![BOB.to_owned()],
+            room: true,
+        },
+        ..plain("@room lunch")
+    });
+
+    assert_eq!(
+        as_json(content)["m.mentions"],
+        json!({ "user_ids": [BOB], "room": true })
+    );
+}
+
+#[test]
+fn an_edit_that_adds_a_room_mention_notifies_the_room() {
+    let mentions = OutgoingMentions {
+        user_ids: vec![ALICE.to_owned()],
+        room: true,
+    };
+    let edit = edited_message(
+        event_id!("$original"),
+        mentioning_alice(),
+        "new",
+        None,
+        &mentions,
+    );
+    let event = match edit {
+        Ok(edit) => as_json(edit),
+        Err(error) => panic!("{error:?}"),
+    };
+
+    assert_eq!(event["m.mentions"], json!({ "room": true }));
+    assert_eq!(
+        event["m.new_content"]["m.mentions"],
+        json!({ "user_ids": [ALICE], "room": true })
+    );
+}
+
+#[test]
 fn messages_without_mentions_say_so() {
     for is_emote in [false, true] {
         let content = message_content(OutgoingText {
@@ -111,7 +159,7 @@ fn messages_without_mentions_say_so() {
 #[test]
 fn unparsable_mentions_leave_the_mentions_empty() {
     let content = message_content(OutgoingText {
-        mentions: vec!["not a user id".to_owned()],
+        mentions: of_users(&["not a user id".to_owned()]),
         ..plain("hi")
     });
 
@@ -246,7 +294,13 @@ fn empty_media_caption_removes_it() {
 fn empty_text_edit_is_rejected() {
     let original = RoomMessageEventContent::text_plain("old");
 
-    let edit = edited_message(event_id!("$original"), original, "", None, &[]);
+    let edit = edited_message(
+        event_id!("$original"),
+        original,
+        "",
+        None,
+        &OutgoingMentions::default(),
+    );
 
     assert!(edit.is_err());
 }
@@ -260,7 +314,13 @@ fn voice_messages_are_not_editable() {
     voice.voice = Some(UnstableVoiceContentBlock::new());
     let original = RoomMessageEventContent::new(MessageType::Audio(voice));
 
-    let edit = edited_message(event_id!("$original"), original, "new", None, &[]);
+    let edit = edited_message(
+        event_id!("$original"),
+        original,
+        "new",
+        None,
+        &OutgoingMentions::default(),
+    );
 
     assert!(edit.is_err());
 }

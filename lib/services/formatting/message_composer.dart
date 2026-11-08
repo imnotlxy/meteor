@@ -25,6 +25,7 @@ class ComposedMessage {
     required this.body,
     required this.formattedBody,
     required this.mentionUserIds,
+    this.mentionsRoom = false,
   });
 
   final String body;
@@ -32,6 +33,9 @@ class ComposedMessage {
   /// Null when the message has no formatting worth sending as HTML.
   final String? formattedBody;
   final List<String> mentionUserIds;
+
+  /// Whether the message notifies everyone in the room with `@room`.
+  final bool mentionsRoom;
 }
 
 ComposedMessage composeMessage(
@@ -82,8 +86,11 @@ ComposedMessage composeMessage(
   return ComposedMessage(
     body: body,
     formattedBody: formattedBody,
-    mentionUserIds: {for (final match in mentionMatches) match.target.userId}
-        .toList(),
+    mentionUserIds: {
+      for (final match in mentionMatches)
+        if (!match.target.isRoom) match.target.userId,
+    }.toList(),
+    mentionsRoom: mentionMatches.any((match) => match.target.isRoom),
   );
 }
 

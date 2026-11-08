@@ -4,7 +4,8 @@
 //! run, so a new point is covered once a run reaches it.
 
 use super::{
-    OutgoingText, RoomMessages, SendOutcome, SendTarget, queue::SendQueue, request::QueuedRequest,
+    OutgoingMentions, OutgoingText, RoomMessages, SendOutcome, SendTarget, queue::SendQueue,
+    request::QueuedRequest,
 };
 use crate::{
     accounts::{AccountManager, PasswordLogin, SyncPolicy},
@@ -76,7 +77,7 @@ fn text(body: &str) -> OutgoingText {
     OutgoingText {
         body: body.to_owned(),
         formatted_body: None,
-        mentions: Vec::new(),
+        mentions: OutgoingMentions::default(),
         is_emote: false,
     }
 }

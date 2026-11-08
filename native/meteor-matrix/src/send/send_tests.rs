@@ -3,7 +3,8 @@
 
 use super::events::known_event;
 use super::{
-    OutgoingText, PollDraft, RoomMessages, SendFailure, SendOutcome, SendTarget, SendUpdate,
+    OutgoingMentions, OutgoingText, PollDraft, RoomMessages, SendFailure, SendOutcome, SendTarget,
+    SendUpdate,
 };
 use crate::{
     crypto::{
@@ -51,7 +52,7 @@ pub(super) fn text(body: &str) -> OutgoingText {
     OutgoingText {
         body: body.to_owned(),
         formatted_body: None,
-        mentions: Vec::new(),
+        mentions: OutgoingMentions::default(),
         is_emote: false,
     }
 }
@@ -1501,7 +1502,10 @@ async fn a_forward_is_a_new_message_that_pings_nobody() {
     let mut updates = chat.session.send.subscribe();
     let question = chat.sent("question").await;
     let mentioning = OutgoingText {
-        mentions: vec![BOB.to_owned()],
+        mentions: OutgoingMentions {
+            user_ids: vec![BOB.to_owned()],
+            room: false,
+        },
         ..text("answer for bob")
     };
     let reply = chat

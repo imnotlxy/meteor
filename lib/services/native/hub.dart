@@ -1012,6 +1012,7 @@ abstract base class AccountCommands {
     required String body,
     String? formattedBody,
     List<String> mentions = const [],
+    bool mentionsRoom = false,
     String? replyToEventId,
     bool isEmote = false,
   }) => _call('send_message', {
@@ -1020,6 +1021,7 @@ abstract base class AccountCommands {
     'body': body,
     'formattedBody': formattedBody,
     'mentions': mentions,
+    'mentionsRoom': mentionsRoom,
     'replyToEventId': replyToEventId,
     'isEmote': isEmote,
   });
@@ -1135,6 +1137,7 @@ abstract base class AccountCommands {
     required String body,
     String? formattedBody,
     List<String> mentions = const [],
+    bool mentionsRoom = false,
   }) => _call('edit_message', {
     'roomId': roomId,
     'threadRootEventId': threadRootEventId,
@@ -1143,6 +1146,7 @@ abstract base class AccountCommands {
     'body': body,
     'formattedBody': formattedBody,
     'mentions': mentions,
+    'mentionsRoom': mentionsRoom,
   });
 
   Future<void> deleteMessage(

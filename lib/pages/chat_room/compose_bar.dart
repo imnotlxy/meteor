@@ -13,8 +13,8 @@ class _ComposeBar extends StatelessWidget {
   final ChatMessage? editingMessage;
   final String hintText;
   final double chatFontScale;
-  final ComposerCompletion<Object, RoomMember> mentions;
-  final ValueChanged<RoomMember> onSelectMention;
+  final ComposerCompletion<Object, MentionSuggestion> mentions;
+  final ValueChanged<MentionSuggestion> onSelectMention;
   final ComposerCompletion<Object, EmojiSuggestion> emoji;
   final ValueChanged<EmojiSuggestion> onSelectEmoji;
   final ComposerCompletion<Object, SlashCommand> commands;
@@ -107,12 +107,19 @@ class _ComposeBar extends StatelessWidget {
               ] else if (mentions.isShown) ...[
                 _ComposerSuggestionList(
                   completion: mentions,
-                  itemBuilder: (context, member, isHighlighted) =>
-                      _MentionSuggestionItem(
-                        member: member,
-                        isHighlighted: isHighlighted,
-                        onTap: () => onSelectMention(member),
-                      ),
+                  itemBuilder: (context, suggestion, isHighlighted) =>
+                      switch (suggestion) {
+                        RoomMentionSuggestion() => _RoomMentionSuggestionItem(
+                          isHighlighted: isHighlighted,
+                          onTap: () => onSelectMention(suggestion),
+                        ),
+                        MemberMentionSuggestion(:final member) =>
+                          _MentionSuggestionItem(
+                            member: member,
+                            isHighlighted: isHighlighted,
+                            onTap: () => onSelectMention(suggestion),
+                          ),
+                      },
                 ),
                 const SizedBox(height: 8),
               ],
@@ -1439,6 +1446,34 @@ class _MentionSuggestionItem extends StatelessWidget {
       ),
       title: displayName,
       subtitle: member.userId,
+      isHighlighted: isHighlighted,
+      onTap: onTap,
+    );
+  }
+}
+
+/// `@room`, which notifies everyone in the room.
+class _RoomMentionSuggestionItem extends StatelessWidget {
+  final bool isHighlighted;
+  final VoidCallback onTap;
+
+  const _RoomMentionSuggestionItem({
+    required this.isHighlighted,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return _ComposerSuggestionItem(
+      leading: CircleAvatar(
+        radius: 16,
+        backgroundColor: colorScheme.tertiaryContainer,
+        foregroundColor: colorScheme.onTertiaryContainer,
+        child: const Icon(Icons.campaign_outlined, size: 18),
+      ),
+      title: '@$roomMentionKeyword',
+      subtitle: context.l10n.chatRoomMentionRoomDescription,
       isHighlighted: isHighlighted,
       onTap: onTap,
     );

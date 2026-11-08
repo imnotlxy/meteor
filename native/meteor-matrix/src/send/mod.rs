@@ -32,7 +32,7 @@ mod runner;
 
 pub use actions::SendTarget;
 pub use attachments::follow_uploads;
-pub use content::{OutgoingText, PollDraft};
+pub use content::{OutgoingMentions, OutgoingText, PollDraft};
 pub use drafts::draft_wording;
 pub(crate) use drafts::imported_draft;
 pub use echo::{LocalEcho, SendUpdate, apply_to_aggregator};

@@ -19,7 +19,7 @@ use crate::import;
 use crate::ops::read_up_to;
 use crate::rooms::{CheckOutcome, LeftElsewhereChecks};
 use crate::runtime::{STATE_DATABASE, Session, SessionRole};
-use crate::send::{self, OutgoingText, RoomMessages, SendOutcome, SendTarget};
+use crate::send::{self, OutgoingMentions, OutgoingText, RoomMessages, SendOutcome, SendTarget};
 use meteor_dto::ErrorCode;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -66,7 +66,7 @@ pub(super) async fn take_in(
         let text = OutgoingText {
             body: body.clone(),
             formatted_body: None,
-            mentions: Vec::new(),
+            mentions: OutgoingMentions::default(),
             is_emote: false,
         };
         let target = SendTarget::room(entry.room_id.clone());

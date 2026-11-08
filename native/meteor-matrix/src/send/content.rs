@@ -38,8 +38,16 @@ const MAX_POLL_ANSWERS: usize = 20;
 pub struct OutgoingText {
     pub body: String,
     pub formatted_body: Option<String>,
-    pub mentions: Vec<String>,
+    pub mentions: OutgoingMentions,
     pub is_emote: bool,
+}
+
+/// Whom a message the composer sends mentions: the users picked by name and,
+/// with `room`, everyone in the room through `@room`.
+#[derive(Default)]
+pub struct OutgoingMentions {
+    pub user_ids: Vec<String>,
+    pub room: bool,
 }
 
 pub(super) fn message_content(text: OutgoingText) -> RoomMessageEventContent {
@@ -60,12 +68,15 @@ pub(super) fn message_content(text: OutgoingText) -> RoomMessageEventContent {
 
 /// Empty rather than absent without mentions: receivers fall back to matching
 /// display names in the body when an event has no `m.mentions` at all.
-fn mentions_of(user_ids: &[String]) -> Mentions {
-    Mentions::with_user_ids(
-        user_ids
+fn mentions_of(mentions: &OutgoingMentions) -> Mentions {
+    let mut of = Mentions::with_user_ids(
+        mentions
+            .user_ids
             .iter()
             .filter_map(|id| UserId::parse(id.as_str()).ok()),
-    )
+    );
+    of.room = mentions.room;
+    of
 }
 
 /// What a reply has to know of the event it answers.
@@ -165,7 +176,7 @@ pub(super) fn edited_message(
     original: RoomMessageEventContent,
     body: &str,
     formatted_body: Option<String>,
-    mentions: &[String],
+    mentions: &OutgoingMentions,
 ) -> Result<RoomMessageEventContent, HubError> {
     let msgtype = &original.msgtype;
     if !message_type_supports_edit(msgtype) {

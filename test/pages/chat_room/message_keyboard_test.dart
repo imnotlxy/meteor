@@ -69,6 +69,7 @@ const _members = {
   'canChangePowerLevels': false,
   'maxGrantablePowerLevel': 0,
   'defaultPowerLevel': 0,
+  'canNotifyRoom': false,
 };
 
 /// Runs the real chat room under the app's shortcut bindings.

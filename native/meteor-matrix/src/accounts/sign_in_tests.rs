@@ -8,7 +8,7 @@ use crate::crypto::test_server::{
 use crate::runtime::MatrixRuntime;
 use crate::runtime::testing::{App, SessionEnder};
 use crate::search::OPENING_THE_INDEX;
-use crate::send::{OutgoingText, RoomMessages, SendTarget};
+use crate::send::{OutgoingMentions, OutgoingText, RoomMessages, SendTarget};
 use futures_util::future::BoxFuture;
 use meteor_dto::{ErrorCode, HubError, HubResult};
 use meteor_net::{
@@ -318,7 +318,7 @@ fn text(body: &str) -> OutgoingText {
     OutgoingText {
         body: body.to_owned(),
         formatted_body: None,
-        mentions: Vec::new(),
+        mentions: OutgoingMentions::default(),
         is_emote: false,
     }
 }

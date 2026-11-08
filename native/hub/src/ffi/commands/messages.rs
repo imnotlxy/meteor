@@ -13,7 +13,7 @@ use meteor_matrix::{
         AttachmentBytes, FileAttachment, ImageAttachment, VideoAttachment, VideoThumbnailFile,
         VoiceAttachment,
     },
-    send::{OutgoingText, PollDraft, RoomMessages, SendOutcome, SendTarget},
+    send::{OutgoingMentions, OutgoingText, PollDraft, RoomMessages, SendOutcome, SendTarget},
 };
 use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId, TransactionId};
 use serde::Deserialize;
@@ -44,6 +44,9 @@ struct SendMessageArgs {
     body: String,
     formatted_body: Option<String>,
     mentions: Vec<String>,
+    /// Mentions everyone in the room, as `@room` does.
+    #[serde(default)]
+    mentions_room: bool,
     reply_to_event_id: Option<String>,
     /// Sends an `m.emote`, which the composer's `/me` asks for.
     #[serde(default)]
@@ -55,7 +58,10 @@ impl SendMessageArgs {
         OutgoingText {
             body: self.body,
             formatted_body: self.formatted_body,
-            mentions: self.mentions,
+            mentions: OutgoingMentions {
+                user_ids: self.mentions,
+                room: self.mentions_room,
+            },
             is_emote: self.is_emote,
         }
     }
@@ -150,6 +156,8 @@ struct EditMessageArgs {
     body: String,
     formatted_body: Option<String>,
     mentions: Vec<String>,
+    #[serde(default)]
+    mentions_room: bool,
 }
 
 #[derive(Deserialize)]
@@ -440,7 +448,10 @@ async fn run(messages: RoomMessages, name: &str, args: &str, payload: Vec<u8>) -
             let text = OutgoingText {
                 body: a.body,
                 formatted_body: a.formatted_body,
-                mentions: a.mentions,
+                mentions: OutgoingMentions {
+                    user_ids: a.mentions,
+                    room: a.mentions_room,
+                },
                 is_emote: false,
             };
             messages

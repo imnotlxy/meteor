@@ -57,6 +57,7 @@ import 'package:meteor/pages/chat_room/history_slots.dart';
 import 'package:meteor/pages/chat_room/identity_warning_banner.dart';
 import 'package:meteor/pages/chat_room/image_mosaic.dart';
 import 'package:meteor/pages/chat_room/key_download_banner.dart';
+import 'package:meteor/pages/chat_room/mention_suggestion.dart';
 import 'package:meteor/pages/chat_room/message_menu_actions.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
@@ -479,6 +480,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   late final StreamSubscription<SyncStatus> _syncStatusSubscription;
 
   late final StreamSubscription<TypingUsers> _typingUsersSubscription;
+  late final StreamSubscription<String> _roomStateSubscription;
   late StreamSubscription<RoomSummary> _roomUpdatesSubscription;
   late final OwnMembershipNotifier _ownMembership;
 
@@ -573,6 +575,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   @override
   bool _roomMembersLoaded = false;
 
+  /// Set when sync changed the room's state after [_roomMembers] were
+  /// loaded, so the next request for them loads them again.
+  bool _roomMembersStale = false;
+
+  @override
+  bool _canNotifyRoom = false;
+
   @override
   void initState() {
     super.initState();
@@ -616,6 +625,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         setState(() => _typingUsers = typing.displayNames);
       }
     });
+    _roomStateSubscription = HubEvents.roomDetailsChanged.listen(
+      _onRoomStateChanged,
+    );
     _listenToRoomUpdates();
     _ownMembership = OwnMembershipNotifier(widget.roomId)
       ..addListener(_onOwnMembershipChanged);
@@ -724,6 +736,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _syncStatusSubscription.cancel();
     unawaited(_imagePackChanges.cancel());
     _typingUsersSubscription.cancel();
+    unawaited(_roomStateSubscription.cancel());
     unawaited(_roomUpdatesSubscription.cancel());
     _ownMembership.dispose();
     _typingNotices.stop();
@@ -776,30 +789,52 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   Future<void> _requestRoomMembers() async {
-    if (_roomMembersLoaded) {
+    if (_roomMembersLoaded && !_roomMembersStale) {
       return;
     }
     return _roomMembersLoad ??= _loadRoomMembers();
   }
 
+  /// Members and power levels are room state; an open @mention list follows
+  /// them at once, anything else when it next asks for the members.
+  void _onRoomStateChanged(String roomId) {
+    if (roomId != widget.roomId || !_roomMembersLoaded) {
+      return;
+    }
+    _roomMembersStale = true;
+    if (_mentions.query != null) {
+      unawaited(_requestRoomMembers());
+    }
+  }
+
   Future<void> _loadRoomMembers() async {
+    _roomMembersStale = false;
+    final RoomMembers roomMembers;
     try {
-      final members = (await Hub.roomMembers(widget.roomId)).members;
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _roomMembers = members;
-        _roomMembersLoaded = true;
-        _roomMembersRevision++;
-      });
-      _refreshMentionSuggestions();
-      _memberProfiles.addMembers(members);
+      roomMembers = await Hub.roomMembers(widget.roomId);
     } on HubException {
       // Read receipts and mentions degrade gracefully without members; the
       // next request for them tries again.
+      _roomMembersStale = _roomMembersLoaded;
+      return;
     } finally {
       _roomMembersLoad = null;
+    }
+    if (!mounted) {
+      return;
+    }
+    final members = roomMembers.members;
+    setState(() {
+      _roomMembers = members;
+      _canNotifyRoom = roomMembers.canNotifyRoom;
+      _roomMembersLoaded = true;
+      _roomMembersRevision++;
+    });
+    _refreshMentionSuggestions();
+    _memberProfiles.addMembers(members);
+    // The state changed again while this load was under way.
+    if (_roomMembersStale && _mentions.query != null) {
+      unawaited(_requestRoomMembers());
     }
   }
 

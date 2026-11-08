@@ -1033,6 +1033,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatRoomJumpBack => 'Back to where you were';
 
   @override
+  String get chatRoomMentionRoomDescription => 'Notify everyone in this room';
+
+  @override
   String get chatRoomNextUnreadMention => 'Next unread mention';
 
   @override
@@ -6998,6 +7001,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get chatRoomJumpBack => '回到跳转前的位置';
+
+  @override
+  String get chatRoomMentionRoomDescription => '通知房间内所有人';
 
   @override
   String get chatRoomNextUnreadMention => '下一条未读提及';

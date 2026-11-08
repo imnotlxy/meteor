@@ -66,6 +66,7 @@ class _FakeNative extends FakeNative {
             'canChangePowerLevels': false,
             'maxGrantablePowerLevel': 0,
             'defaultPowerLevel': 0,
+            'canNotifyRoom': false,
           },
           'image_packs': [
             _packJson('user', 'My pack', ['blobcat']),

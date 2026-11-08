@@ -780,6 +780,10 @@
   "@chatRoomJumpBack": {
     "description": "Tooltip of the button shown above the scroll to bottom button after jumping to a message (reply quote, link, pinned message, search result, date): it leads back to where the user was before the jump."
   },
+  "chatRoomMentionRoomDescription": "Notify everyone in this room",
+  "@chatRoomMentionRoomDescription": {
+    "description": "Subtitle of the @room entry at the top of the mention suggestions above the composer: picking it notifies every member of the room."
+  },
   "chatRoomNextUnreadMention": "Next unread mention",
   "@chatRoomNextUnreadMention": {
     "description": "Tooltip of the button above the scroll to bottom button that jumps to the oldest unread message mentioning the user."

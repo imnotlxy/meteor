@@ -1707,6 +1707,12 @@ abstract class AppLocalizations {
   /// **'Back to where you were'**
   String get chatRoomJumpBack;
 
+  /// Subtitle of the @room entry at the top of the mention suggestions above the composer: picking it notifies every member of the room.
+  ///
+  /// In en, this message translates to:
+  /// **'Notify everyone in this room'**
+  String get chatRoomMentionRoomDescription;
+
   /// Tooltip of the button above the scroll to bottom button that jumps to the oldest unread message mentioning the user.
   ///
   /// In en, this message translates to:

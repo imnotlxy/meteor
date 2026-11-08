@@ -86,11 +86,16 @@ class RoomMembers {
   /// The level of everyone the power levels do not list.
   final int defaultPowerLevel;
 
+  /// Whether the current user's power level lets them notify the whole room
+  /// with `@room`.
+  final bool canNotifyRoom;
+
   const RoomMembers({
     required this.members,
     this.canChangePowerLevels = false,
     this.maxGrantablePowerLevel,
     this.defaultPowerLevel = 0,
+    this.canNotifyRoom = false,
   });
 
   /// Decodes `RoomMembersData` from `native/meteor-dto/src/rooms.rs`.
@@ -100,6 +105,7 @@ class RoomMembers {
       canChangePowerLevels: json.boolean('canChangePowerLevels'),
       maxGrantablePowerLevel: json.integerOrNull('maxGrantablePowerLevel'),
       defaultPowerLevel: json.integer('defaultPowerLevel'),
+      canNotifyRoom: json.boolean('canNotifyRoom'),
     );
   }
 }

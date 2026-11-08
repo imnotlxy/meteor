@@ -114,6 +114,7 @@ class _FakeNative extends MeteorNative {
         'canChangePowerLevels': true,
         'maxGrantablePowerLevel': maxGrantablePowerLevel,
         'defaultPowerLevel': 0,
+        'canNotifyRoom': false,
       }),
       'user_presences' => '[]',
       _ => null,

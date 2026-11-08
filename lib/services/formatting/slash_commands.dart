@@ -152,6 +152,7 @@ ComposedMessage applySlashCommand(
       body: shrugEmoticon,
       formattedBody: null,
       mentionUserIds: composed.mentionUserIds,
+      mentionsRoom: composed.mentionsRoom,
     );
   }
   final html = composed.formattedBody;
@@ -166,5 +167,6 @@ ComposedMessage applySlashCommand(
       _ => '$shrugHtml $html',
     },
     mentionUserIds: composed.mentionUserIds,
+    mentionsRoom: composed.mentionsRoom,
   );
 }
