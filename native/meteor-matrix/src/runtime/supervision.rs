@@ -177,11 +177,6 @@ impl SyncControl {
         self.recoveries.subscribe()
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_state(&self, state: SyncState) {
-        self.states.send_replace(state);
-    }
-
     /// Tells whether it is worth asking the server for what can wait.
     pub fn subscribe_to_states(&self) -> watch::Receiver<SyncState> {
         self.states.subscribe()

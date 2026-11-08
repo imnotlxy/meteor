@@ -396,12 +396,17 @@ async fn bridging_asks_for_nothing_until_sync_is_up_to_date() {
     let user_waits = turns.foreground_work();
     chat.deliver(limited_at("$z", "z", 26, "before-z")).await;
     turns.until_in_line(1).await;
-    sync.set_state(SyncState::Connecting);
+    // Only a stopped sync stays behind: a running one says it is up to date
+    // again with every round.
+    sync.stop_syncing().await;
+    // The stop shows only after `stop_syncing` returns.
+    let mut behind = sync.subscribe_to_states();
+    let _ = behind.wait_for(|state| *state != SyncState::Idle).await;
     drop(user_waits);
     turns.until_in_line(0).await;
     assert!(chat.requests_with("from=before-z&").is_empty());
 
-    sync.set_state(SyncState::Idle);
+    sync.start_syncing();
     chat.until_bodies(&target, &["a", "x", "y", "z"]).await;
     assert_eq!(*must(asked_while.lock()), [SyncState::Idle; 2]);
 }
