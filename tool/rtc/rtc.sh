@@ -563,13 +563,31 @@ CONF
 
 # A session bus of the Flutter peer's own: on the user's, it would hand itself
 # over to any other Meteor running there, such as another environment's peer,
-# and quit. Only the peer gets it, as podman needs the user's.
+# and quit. Only the peer gets it, as podman needs the user's. The bus is a
+# child of this script, so that stop_peer_surroundings can reap it.
 start_peer_bus() {
-    local address
-    { read -r address && read -r PEER_BUS_PID; } < <(dbus-daemon --session --fork --nopidfile --address="unix:tmpdir=$RTC_WORK" --print-address=1 --print-pid=1)
-    [ -n "$PEER_BUS_PID" ] || { echo "the Flutter peer's session bus did not start" >&2; return 1; }
-    RTC_PEER_BUS=$address
+    local address_pipe="$RTC_WORK/peer-bus-address"
+    rm -f "$address_pipe"
+    mkfifo "$address_pipe"
+    dbus-daemon --session --nofork --nopidfile --address="unix:tmpdir=$RTC_WORK" --print-address=1 >"$address_pipe" &
+    PEER_BUS_PID=$!
+    if ! read -r RTC_PEER_BUS <"$address_pipe"; then
+        rm -f "$address_pipe"
+        echo "the Flutter peer's session bus did not start" >&2
+        return 1
+    fi
+    rm -f "$address_pipe"
     export RTC_PEER_BUS
+}
+
+# Stops the display and the session bus the Flutter peer had, and waits for
+# them to be gone.
+stop_peer_surroundings() {
+    local pid
+    for pid in ${DISPLAY_PID:-} ${PEER_BUS_PID:-}; do
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    done
 }
 
 print_env() {
@@ -619,9 +637,9 @@ case "${1:-}" in
         build_probe
         build_flutter_peer
         [ -d "$here/node_modules" ] || (cd "$here" && npm ci --silent --no-audit --no-fund)
+        trap stop_peer_surroundings EXIT
         start_display
         start_peer_bus
-        trap 'kill "$DISPLAY_PID" "$PEER_BUS_PID" 2>/dev/null || true' EXIT
         node "$here/flutter-check.mjs" "$@"
         ;;
     live-tests)
@@ -629,8 +647,9 @@ case "${1:-}" in
         need_up
         build_flutter_peer
         [ -d "$here/node_modules" ] || (cd "$here" && npm ci --silent --no-audit --no-fund)
+        trap stop_peer_surroundings EXIT
         start_display
-        trap 'kill "$DISPLAY_PID" 2>/dev/null || true' EXIT
+        start_peer_bus
         eval "$(print_env)"
         (cd "$here/../.." && cargo nextest run -p meteor-matrix --run-ignored only \
             -E "test(/ops::calls_(media_)?live_tests::.*${1:-}/)")

@@ -15,6 +15,7 @@ use meteor_dto::CallIntentData;
 use serde_json::{Value, json};
 use std::{
     env,
+    fs::{File, OpenOptions},
     io::{BufRead, BufReader, Write},
     process::{Child, ChildStdin, Command, Stdio},
     time::Duration,
@@ -30,6 +31,9 @@ const STATS_EVERY: Duration = Duration::from_millis(250);
 /// The Flutter peer, until dropped.
 struct FlutterPeer {
     process: Child,
+    /// Held until the peer is gone, as `Drop` waits for it before the fields
+    /// go.
+    _camera: File,
     stdin: Option<ChildStdin>,
     events: mpsc::UnboundedReceiver<Value>,
 }
@@ -40,8 +44,16 @@ impl FlutterPeer {
             Ok(binary) => binary,
             Err(_) => panic!("set RTC_FLUTTER_PEER, as `just rtc live-tests` does"),
         };
+        // On the user's session bus the peer would hand itself over to any
+        // other Meteor there, such as another worktree's peer, and quit.
+        let bus = match env::var("RTC_PEER_BUS") {
+            Ok(bus) => bus,
+            Err(_) => panic!("set RTC_PEER_BUS, as `just rtc live-tests` does"),
+        };
+        let camera = camera_lock();
         let mut process = must(
             Command::new(binary)
+                .env("DBUS_SESSION_BUS_ADDRESS", bus)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -65,6 +77,7 @@ impl FlutterPeer {
         });
         Self {
             process,
+            _camera: camera,
             stdin,
             events,
         }
@@ -98,6 +111,18 @@ impl FlutterPeer {
             .await;
         stats["tracks"].as_array().cloned().unwrap_or_default()
     }
+}
+
+/// The host's one camera, which every environment's peer captures from and
+/// only one can at a time, locked as `tool/rtc/env.sh` names it.
+fn camera_lock() -> File {
+    let path = match env::var("RTC_CAMERA_LOCK") {
+        Ok(path) => path,
+        Err(_) => panic!("set RTC_CAMERA_LOCK, as `just rtc live-tests` does"),
+    };
+    let lock = must(OpenOptions::new().create(true).append(true).open(path));
+    must(lock.lock());
+    lock
 }
 
 impl Drop for FlutterPeer {

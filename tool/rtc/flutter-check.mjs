@@ -190,7 +190,13 @@ function jsonLines(name, child, stdout, stdin) {
 
 function startPeer(env) {
   if (peerLaunch) return remotePeer();
-  return jsonChild('the Flutter peer', peerBinary, [], { DBUS_SESSION_BUS_ADDRESS: process.env.RTC_PEER_BUS, ...env });
+  // The host's one camera can only be captured by one peer at a time, so the
+  // peer holds RTC_CAMERA_LOCK while it lives. flock execs it, keeping its
+  // process ID the peer's.
+  return jsonChild('the Flutter peer', 'flock', ['--no-fork', process.env.RTC_CAMERA_LOCK, peerBinary], {
+    DBUS_SESSION_BUS_ADDRESS: process.env.RTC_PEER_BUS,
+    ...env,
+  });
 }
 
 async function until(what, deadline, condition, next, describe = async () => '') {
