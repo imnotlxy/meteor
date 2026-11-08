@@ -1,0 +1,7 @@
+# A sound server without hardware: what is played goes to a null sink, and
+# what is recorded is a steady tone, so a call has audio to send.
+load-module module-native-protocol-unix socket=/run/pulse/native auth-anonymous=1
+load-module module-null-sink sink_name=speaker sink_properties=device.description=Speaker
+load-module module-sine-source source_name=microphone frequency=440
+set-default-sink speaker
+set-default-source microphone

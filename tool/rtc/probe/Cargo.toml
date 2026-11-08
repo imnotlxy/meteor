@@ -1,0 +1,19 @@
+# A test peer only: never a member of the Meteor workspace, so that neither the
+# app nor `cargo nextest run --workspace` builds or links the livekit crate and
+# its WebRTC.
+[package]
+name = "meteor-rtc-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+futures-util = "0.3"
+livekit = { version = "=0.10.1", features = ["rustls-tls-webpki-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time"] }
+uuid = { version = "1", features = ["v4"] }
+
+[workspace]

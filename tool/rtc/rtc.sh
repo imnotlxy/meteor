@@ -1,0 +1,385 @@
+#!/usr/bin/env bash
+# rtc.sh up|down|status|env|check: a throwaway MatrixRTC environment on
+# 127.0.0.1, see README.md.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+source "$here/env.sh"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+
+SERVICES="pulse rtc-synapse legacy-synapse livekit lk-jwt element-call"
+PULSE_IMAGE="localhost/meteor-rtc-pulse:${PULSE_BASE_IMAGE##*:}"
+
+ours() {
+    podman ps -a --filter "label=$RTC_LABEL" --format '{{.Names}}'
+}
+
+running() {
+    podman ps --filter "label=$RTC_LABEL" --filter status=running --format '{{.Names}}' | sort
+}
+
+all_up() {
+    [ "$(running)" = "$(for s in $SERVICES; do echo "$RTC_PREFIX-$s"; done | sort)" ]
+}
+
+need_up() {
+    all_up || { echo "the environment is not up; start it with: just rtc up" >&2; exit 1; }
+}
+
+down() {
+    local names
+    names=$(ours)
+    if [ -n "$names" ]; then
+        # shellcheck disable=SC2086
+        podman rm -f -t 0 $names >/dev/null
+    fi
+    if [ -e "$RTC_WORK" ]; then
+        # Containers wrote some of it under user namespace ids.
+        podman unshare rm -rf "$RTC_WORK"
+    fi
+}
+
+run() {
+    local name=$1
+    shift
+    podman run -d --name "$RTC_PREFIX-$name" --label "$RTC_LABEL" --network host "$@" >/dev/null
+}
+
+# Runs a readiness check until it passes, failing at once when the container
+# stops or the check fails with any other status than the one that means
+# nothing answers yet: an answer that is an error means a broken service. The
+# container is watched while each check runs, so a check that hangs ends with
+# the container too.
+wait_for() {
+    local what=$1 container=$RTC_PREFIX-$2 not_yet=$3 watcher attempt finished status
+    shift 3
+    podman wait "$container" >/dev/null 2>&1 &
+    watcher=$!
+    for (( ; ; )); do
+        "$@" >/dev/null 2>&1 &
+        attempt=$!
+        status=0
+        wait -n -p finished "$watcher" "$attempt" || status=$?
+        if [ "$finished" = "$watcher" ]; then
+            stop "$attempt"
+            echo "$what stopped; its log:" >&2
+            podman logs --tail 40 "$container" >&2 || true
+            return 1
+        fi
+        case $status in
+            0)
+                stop "$watcher"
+                return 0
+                ;;
+            "$not_yet") ;;
+            *)
+                stop "$watcher"
+                echo "$what is unhealthy: $* failed with $status; its log:" >&2
+                podman logs --tail 40 "$container" >&2 || true
+                return 1
+                ;;
+        esac
+        sleep 0.2
+    done
+}
+
+# SIGKILL, as a check killed before it has run its command is still a copy of
+# this shell, which would run up's traps on any other signal.
+stop() {
+    kill -KILL "$1" 2>/dev/null || true
+    wait "$1" 2>/dev/null || true
+}
+
+# The status of curl when the connection is refused, and of pactl when it
+# cannot connect, for a service that has not opened its port or socket yet.
+REFUSED=7
+NO_SOUND_SERVER=1
+
+# With "not yet" statuses the checks wait for the services to come up; without
+# them, for an environment found running, no answer means it is not up.
+ready() {
+    local refused=$REFUSED no_sound_server=$NO_SOUND_SERVER
+    if [ "${1:-}" = already ]; then
+        refused=none no_sound_server=none
+    fi
+    wait_for "the sound server" pulse "$no_sound_server" env PULSE_SERVER="unix:$PULSE_SOCKET" pactl info &&
+        wait_for Synapse rtc-synapse "$refused" curl -sf -o /dev/null "$RTC_HOMESERVER/health" &&
+        wait_for Synapse legacy-synapse "$refused" curl -sf -o /dev/null "$LEGACY_HOMESERVER/health" &&
+        wait_for LiveKit livekit "$refused" curl -sf -o /dev/null "http://127.0.0.1:$LIVEKIT_PORT/" &&
+        wait_for lk-jwt-service lk-jwt "$refused" curl -sf -o /dev/null "$LK_JWT_URL/healthz" &&
+        wait_for "Element Call" element-call "$refused" curl -sf -o /dev/null "$EC_MATRIX_2_0/config.json" &&
+        wait_for "Element Call" element-call "$refused" curl -sf -o /dev/null "$EC_COMPATIBILITY/config.json" &&
+        wait_for "Element Call" element-call "$refused" curl -sf -o /dev/null "$EC_LEGACY/config.json"
+}
+
+tcp_port_taken() {
+    ss -Hltn "sport = :$1" | grep -q .
+}
+
+udp_port_taken() {
+    ss -Hlun "sport = :$1" | grep -q .
+}
+
+# The settings both homeservers share: open registration and no rate limits,
+# for scripts that make users and rooms as they go.
+synapse_common() {
+    cat <<YAML
+enable_registration: true
+enable_registration_without_verification: true
+report_stats: false
+trusted_key_servers: []
+suppress_key_server_warning: true
+rc_message: {per_second: 1000, burst_count: 1000}
+rc_room_creation: {per_second: 1000, burst_count: 1000}
+rc_registration: {per_second: 1000, burst_count: 1000}
+rc_login: {address: {per_second: 1000, burst_count: 1000}, account: {per_second: 1000, burst_count: 1000}, failed_attempts: {per_second: 1000, burst_count: 1000}}
+rc_joins: {local: {per_second: 1000, burst_count: 1000}}
+rc_delayed_event_mgmt: {per_second: 1000, burst_count: 1000}
+YAML
+}
+
+write_configs() {
+    mkdir -p "$RTC_WORK"/{rtc-synapse,legacy-synapse,livekit,element-call,pulse}
+    local lk_key=meteor lk_secret as_token hs_token
+    lk_secret=$(openssl rand -hex 24)
+    as_token=$(openssl rand -hex 16)
+    hs_token=$(openssl rand -hex 16)
+
+    cat > "$RTC_WORK/rtc-synapse/lk-jwt.yaml" <<YAML
+id: lk-jwt
+as_token: "$as_token"
+hs_token: "$hs_token"
+sender_localpart: _lk_jwt_service
+namespaces: {users: [{exclusive: false, regex: ".*"}]}
+url: null
+io.element.msc4502.scopes: ["urn:matrix:client:io.element.msc4502:rooms:is_joined"]
+io.element.msc4512.proxy_prefix: rtc/livekit
+io.element.msc4512.proxy_url: "$LK_JWT_URL"
+YAML
+    {
+        synapse_common
+        cat <<YAML
+listeners:
+  - {port: $RTC_SYNAPSE_PORT, bind_addresses: [127.0.0.1], type: http, tls: false, resources: [{names: [client, federation]}]}
+federation_domain_whitelist: []
+max_event_delay_duration: 24h
+app_service_config_files: [/data/lk-jwt.yaml]
+experimental_features:
+  msc3266_enabled: true
+  msc4075_enabled: true
+  msc4143_enabled: true
+  msc4186_enabled: true
+  msc4222_enabled: true
+  msc4354_enabled: true
+  msc4502_enabled: true
+  msc4512_enabled: true
+matrix_rtc:
+  transports:
+    - {type: m.livekit, url: "$LIVEKIT_URL"}
+    - {type: livekit, url: "$LIVEKIT_URL"}
+YAML
+    } > "$RTC_WORK/rtc-synapse/meteor-rtc.yaml"
+
+    openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost \
+        -keyout "$RTC_WORK/legacy-synapse/tls.key" -out "$RTC_WORK/legacy-synapse/tls.crt" 2>/dev/null
+    {
+        synapse_common
+        cat <<YAML
+listeners:
+  - {port: $LEGACY_SYNAPSE_PORT, bind_addresses: [127.0.0.1], type: http, tls: false, resources: [{names: [client]}]}
+  - {port: $LEGACY_FEDERATION_PORT, bind_addresses: [127.0.0.1], type: http, tls: true, resources: [{names: [federation]}]}
+tls_certificate_path: /data/tls.crt
+tls_private_key_path: /data/tls.key
+federation_domain_whitelist: []
+public_baseurl: "$LEGACY_HOMESERVER/"
+extra_well_known_client_content:
+  org.matrix.msc4143.rtc_foci: [{type: livekit, livekit_service_url: "$LK_JWT_URL"}]
+YAML
+    } > "$RTC_WORK/legacy-synapse/meteor-rtc.yaml"
+
+    cat > "$RTC_WORK/livekit/livekit.yaml" <<YAML
+port: $LIVEKIT_PORT
+bind_addresses: [127.0.0.1]
+rtc:
+  # No ICE over TCP: LiveKit gives that listener no address, so it would take
+  # every one. The UDP mux binds each address that passes these filters, so
+  # only the loopback one.
+  tcp_port: 0
+  udp_port: $LIVEKIT_UDP_PORT
+  interfaces: {includes: [lo]}
+  ips: {includes: [127.0.0.1/32]}
+  use_external_ip: false
+  node_ip: 127.0.0.1
+  enable_loopback_candidate: true
+room: {auto_create: false}
+keys: {$lk_key: $lk_secret}
+webhook: {api_key: $lk_key, urls: ["$LK_JWT_URL/sfu_webhook"]}
+logging: {level: info}
+YAML
+
+    cat > "$RTC_WORK/lk-jwt.env" <<ENV
+LIVEKIT_URL=$LIVEKIT_URL
+LIVEKIT_KEY=$lk_key
+LIVEKIT_SECRET=$lk_secret
+LIVEKIT_JWT_BIND=127.0.0.1:$LK_JWT_PORT
+LIVEKIT_FULL_ACCESS_HOMESERVERS=$RTC_SERVER_NAME,$LEGACY_SERVER_NAME
+LIVEKIT_HS_SERVER_NAME=$RTC_SERVER_NAME
+LIVEKIT_AS_TOKEN=$as_token
+LIVEKIT_HS_TOKEN=$hs_token
+LIVEKIT_CS_API_URL_OVERRIDES=$RTC_SERVER_NAME=$RTC_HOMESERVER
+LIVEKIT_INSECURE_SKIP_VERIFY_TLS=YES_I_KNOW_WHAT_I_AM_DOING
+ENV
+
+    local name mode homeserver server_name extra port blocks=""
+    for name in matrix_2_0 compatibility legacy; do
+        mode=$name homeserver=$RTC_HOMESERVER server_name=$RTC_SERVER_NAME extra=""
+        case $name in
+            matrix_2_0) port=$EC_MATRIX_2_0_PORT ;;
+            compatibility) port=$EC_COMPATIBILITY_PORT ;;
+            legacy)
+                port=$EC_LEGACY_PORT mode=compatibility homeserver=$LEGACY_HOMESERVER server_name=$LEGACY_SERVER_NAME
+                extra=",\"livekit\":{\"livekit_service_url\":\"$LK_JWT_URL\"}"
+                ;;
+        esac
+        echo "{\"default_server_config\":{\"m.homeserver\":{\"base_url\":\"$homeserver\",\"server_name\":\"$server_name\"}},\"matrix_rtc_mode\":\"$mode\"$extra}" \
+            > "$RTC_WORK/element-call/$name.json"
+        blocks+="server {
+    listen 127.0.0.1:$port;
+    root /app;
+    location / { try_files \$uri \$uri/ /index.html; }
+    location = /config.json { alias /config/$name.json; default_type application/json; }
+}
+"
+    done
+    echo "$blocks" > "$RTC_WORK/element-call/default.conf"
+    # Element Call's nginx runs as an unprivileged user of the container.
+    chmod 755 "$RTC_WORK" "$RTC_WORK/element-call"
+    chmod 644 "$RTC_WORK"/element-call/*
+}
+
+synapse() {
+    local name=$1
+    podman run --rm -v "$RTC_WORK/$name:/data:Z" -e SYNAPSE_SERVER_NAME="$2" \
+        -e SYNAPSE_REPORT_STATS=no "$SYNAPSE_IMAGE" generate >/dev/null
+    run "$name" -v "$RTC_WORK/$name:/data:Z" --entrypoint python "$SYNAPSE_IMAGE" \
+        -m synapse.app.homeserver --config-path=/data/homeserver.yaml --config-path=/data/meteor-rtc.yaml
+}
+
+preflight() {
+    local tool port
+    for tool in openssl ss curl pactl; do
+        command -v "$tool" >/dev/null || { echo "up needs $tool" >&2; return 1; }
+    done
+    for port in $RTC_TCP_PORTS; do
+        if tcp_port_taken "$port"; then
+            echo "TCP port $port is taken; choose other ports with RTC_PORT_BASE" >&2
+            return 1
+        fi
+    done
+    if udp_port_taken "$LIVEKIT_UDP_PORT"; then
+        echo "UDP port $LIVEKIT_UDP_PORT is taken; choose other ports with RTC_PORT_BASE" >&2
+        return 1
+    fi
+}
+
+# Takes down whatever a failed or interrupted start left, keeping its status.
+roll_back() {
+    local status=$?
+    trap - EXIT INT TERM
+    echo "up did not finish; removing what it started" >&2
+    down || true
+    exit "$status"
+}
+
+start() {
+    if ! podman image exists "$PULSE_IMAGE"; then
+        podman build -q --build-arg "BASE=$PULSE_BASE_IMAGE" -t "$PULSE_IMAGE" "$here/pulse" >/dev/null
+    fi
+    write_configs
+
+    run pulse --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp \
+        -v "$RTC_WORK/pulse:/run/pulse:Z" -v "$here/pulse/rtc.pa:/etc/pulse/rtc.pa:ro,Z" \
+        "$PULSE_IMAGE" pulseaudio --daemonize=no --exit-idle-time=-1 --disallow-exit \
+        --log-target=stderr -n -F /etc/pulse/rtc.pa
+
+    synapse rtc-synapse "$RTC_SERVER_NAME"
+    synapse legacy-synapse "$LEGACY_SERVER_NAME"
+
+    run livekit -v "$RTC_WORK/livekit:/config:ro,Z" "$LIVEKIT_IMAGE" --config /config/livekit.yaml
+    run lk-jwt --env-file "$RTC_WORK/lk-jwt.env" "$LK_JWT_IMAGE"
+    run element-call -v "$RTC_WORK/element-call:/config:ro,Z" \
+        -v "$RTC_WORK/element-call/default.conf:/etc/nginx/conf.d/default.conf:ro,Z" "$ELEMENT_CALL_IMAGE"
+
+    ready
+}
+
+up() {
+    # Running containers are only up once they answer, and an earlier start
+    # may have been cut short before they did.
+    if all_up && [ -d "$RTC_WORK" ]; then
+        if ready already; then
+            echo "already up"
+            return
+        fi
+        echo "starting anew" >&2
+    fi
+    down
+    preflight
+    trap roll_back EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    start
+    trap - EXIT INT TERM
+    echo up
+}
+
+# Outside the Cargo workspace on purpose, see probe/Cargo.toml.
+RTC_PROBE="$here/../../build/rtc-probe/release/meteor-rtc-probe"
+export RTC_PROBE
+build_probe() {
+    cargo build --quiet --release --manifest-path "$here/probe/Cargo.toml" --target-dir "$here/../../build/rtc-probe"
+}
+
+print_env() {
+    cat <<ENV
+export RTC_HOMESERVER=$RTC_HOMESERVER
+export RTC_SERVER_NAME=$RTC_SERVER_NAME
+export LEGACY_HOMESERVER=$LEGACY_HOMESERVER
+export LEGACY_SERVER_NAME=$LEGACY_SERVER_NAME
+export LIVEKIT_URL=$LIVEKIT_URL
+export LK_JWT_URL=$LK_JWT_URL
+export EC_MATRIX_2_0=$EC_MATRIX_2_0
+export EC_COMPATIBILITY=$EC_COMPATIBILITY
+export EC_LEGACY=$EC_LEGACY
+export PULSE_SERVER=unix:$PULSE_SOCKET
+ENV
+}
+
+case "${1:-}" in
+    up) up ;;
+    down) down ;;
+    status)
+        names=$(running)
+        echo "${names:-down}"
+        ;;
+    env) print_env ;;
+    probe)
+        shift
+        build_probe
+        exec "$RTC_PROBE" "$@"
+        ;;
+    check)
+        shift
+        need_up
+        build_probe
+        [ -d "$here/node_modules" ] || (cd "$here" && npm ci --silent --no-audit --no-fund)
+        exec node "$here/check.mjs" "$@"
+        ;;
+    "" | -h | --help | help)
+        sed -n '2,3p' "$0" | sed 's/^# \{0,1\}//'
+        ;;
+    *)
+        echo "usage: $0 up|down|status|env|probe <args>|check [matrix_2_0|compatibility|legacy...]" >&2
+        exit 64
+        ;;
+esac

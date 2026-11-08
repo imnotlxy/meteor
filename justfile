@@ -79,3 +79,7 @@ stress filter count='20':
 # Run the end-to-end scenarios against throwaway homeservers, e.g. `just e2e search`
 e2e filter="":
     tool/e2e/run.sh {{ filter }}
+
+# The throwaway MatrixRTC environment, see "Call testing" in README.md: `just rtc up|down|status|env|check|probe`
+rtc *args:
+    tool/rtc/rtc.sh {{ args }}

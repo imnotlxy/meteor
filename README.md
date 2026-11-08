@@ -165,6 +165,46 @@ void main() {
 - `MeteorApp` (`support/meteor_app.dart`) drives the app by text, tooltip, Key or semantics label. `waitFor` and `waitUntil` pump frames until the condition holds. Never add sleeps, and do not use `pumpAndSettle`, which never returns while a progress indicator spins. The limit in `MeteorApp.scenarioLimit` only guards against hangs.
 - `homeserver.requests` is the log of the proxy in front of the server. To assert that a request did not happen, first wait for something in the app that proves the moment for it has passed.
 
+## Call testing
+
+`tool/rtc/` is a throwaway MatrixRTC environment for working on calls: everything listens on 127.0.0.1 only, and nothing in it talks to a public server.
+
+```sh
+just rtc up       # start it, or report that it is already up
+just rtc env      # the URLs and PULSE_SERVER, as shell exports
+just rtc check    # Element Call and the probe call each other in every setup
+just rtc down     # remove the containers and everything under RTC_WORK
+```
+
+It needs podman, `openssl`, `ss`, `curl`, `pactl`, Node, Cargo, and Playwright's Chromium: `npx playwright-core install chromium` in `tool/rtc` if `~/.cache/ms-playwright` lacks the build `playwright-core` 1.56.1 expects (`CHROMIUM` names another one). The first `up` pulls the images and builds a small PulseAudio image on Alpine. Both `up` and `down` can run any number of times. `down` leaves no containers, processes or files behind, since `RTC_WORK` (by default `/tmp/meteor-rtc-<base port>`) holds all their state.
+
+| Service | Port (base 28700) | Role |
+|---|---|---|
+| Synapse "rtc", `localhost:28700` | 28700 | MatrixRTC experimental features, transports at `/rtc/transports`, `get_token` proxied to lk-jwt-service as an application service |
+| Synapse "legacy", `localhost:28702` | 28701 client, 28702 federation over TLS | No MatrixRTC features; `.well-known` names lk-jwt-service, whose `/sfu/get` checks OpenID tokens through the federation listener |
+| LiveKit | 28703, RTC on 28705 UDP | The SFU. Without ICE over TCP, whose listener LiveKit cannot keep to 127.0.0.1 |
+| lk-jwt-service | 28706 | Tokens for LiveKit. AGPL-3.0, so it is only pulled as an image, never vendored |
+| Element Call | 28707, 28708, 28709 | The three setups below |
+| PulseAudio | `$RTC_WORK/pulse/native` | A null sink `speaker` and a 440 Hz tone as the default source `microphone`, for processes on the host: `PULSE_SERVER=unix:$RTC_WORK/pulse/native` |
+
+`RTC_PORT_BASE` moves all ports, and the rest of `tool/rtc/env.sh` can be overridden as well. The ports stay below the kernel's ephemeral range and clear of 8008 and the 8100–8199 range of the template homeservers. `up` stops if one of them is taken, and a start that fails or is interrupted removes what it started.
+
+The setups are the ways Element Call v0.28 can be in a call, and Meteor has to work with each of them:
+
+| Setup | Homeserver | Membership | Token |
+|---|---|---|---|
+| `matrix_2_0` | rtc | sticky `org.matrix.msc4143.rtc.member` events | `get_token` from the homeserver |
+| `compatibility` (Element Call's default) | rtc | `org.matrix.msc3401.call.member` state events | `get_token` from the homeserver |
+| `legacy` | legacy | `org.matrix.msc3401.call.member` state events | `/sfu/get` with an OpenID token |
+
+`just rtc check [setup...]` registers two users per setup, puts them into a new unencrypted room, joins one through Element Call and the other through the probe, and checks that each side receives the other's audio and video and that Element Call shows the probe as a member. Media flows over LiveKit whether or not the membership event is right, so only the last check shows that the probe's membership is understood. The test rooms let every member send call state events, as rooms Element Call creates do.
+
+The building blocks can also be used on their own:
+
+- `tool/rtc/probe` is a MatrixRTC peer written with the Rust `livekit` crate (`just rtc probe --homeserver <url> --user <id> --device <id> --token <token> --room <id> --mode <matrix_2_0|compatibility>`). It finds the transport the way Element Call does, sends the membership of the mode, publishes a tone and a moving picture, prints JSON lines as audio and video arrive, and leaves when stdin closes or on SIGTERM. It has its own `[workspace]` and builds into `build/rtc-probe`, so neither the app nor `cargo nextest run --workspace` builds or links it.
+- `tool/rtc/element-call.mjs` drives Element Call in headless Chromium with fake camera and microphone: `joinCall` and `stats` for scripts, or `node tool/rtc/element-call.mjs <setup> <user id> <device id> <token> <room id>`, which prints the RTP packets it sent and received once a second until it is stopped.
+- `tool/rtc/matrix.mjs` lists the setups and registers users and makes rooms on their homeservers.
+
 ## Building the MSIX
 
 MSIX is the only supported way to install Meteor on Windows, version 1903 or later. On Windows, `just msix` builds a signed package for the host's architecture into `build/windows`; without `METEOR_MSIX_PFX` and `METEOR_MSIX_PFX_PASSWORD` naming a real certificate it signs with a generated test certificate, which a test machine trusts after `Import-Certificate -FilePath meteor-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople` in an administrator PowerShell (the command prints the certificate's path). Signing needs network access: the signature gets an RFC 3161 timestamp from `http://timestamp.digicert.com`, or the server `METEOR_MSIX_TIMESTAMP_URL` names, and the build fails without one. The package version is `major.minor.patch.0`, as the Microsoft Store requires, so a new package only upgrades an installed one after a `patch` bump.
