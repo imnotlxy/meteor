@@ -1,9 +1,14 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/call/call_media_controller.dart';
+import 'package:meteor/services/call/call_media_devices.dart';
+
+import 'call_media_select.dart';
+import 'call_stage_model.dart';
 
 /// Who a call is with, as the call screens name and show them.
 class CallPeer {
@@ -15,7 +20,8 @@ class CallPeer {
 
 /// Builds with the state of [call] and its media, and whom it is with: the
 /// room in a direct chat, else the first other participant, whose profile is
-/// looked up once per user.
+/// looked up once per user. It builds again only when [CallScreenSummary]
+/// changes, so what follows who speaks has to listen to the media itself.
 class CallPeerBuilder extends StatefulWidget {
   const CallPeerBuilder({
     super.key,
@@ -71,24 +77,92 @@ class _CallPeerBuilderState extends State<CallPeerBuilder> {
   Widget build(BuildContext context) {
     final call = widget.call;
     return ListenableBuilder(
-      listenable: Listenable.merge([call, call.media.state]),
-      builder: (context, _) {
-        final media = call.media.state.value;
-        final session = media.session;
-        final userId = session == null
-            ? null
-            : othersIn(session).firstOrNull?.userId;
-        _lookUp(userId);
-        final room = call.room;
-        final profile = userId == null ? null : _profile;
-        final peer = room != null && room.isDirect
-            ? CallPeer(name: room.name, avatarUrl: room.avatarUrl)
-            : CallPeer(
-                name: profile?.displayName ?? userId ?? room?.name ?? '',
-                avatarUrl: profile?.avatarUrl ?? room?.avatarUrl,
-              );
-        return widget.builder(context, peer, media);
-      },
+      listenable: call,
+      builder: (context, _) => CallMediaSelect<CallScreenSummary>(
+        media: call.media.state,
+        select: CallScreenSummary.new,
+        builder: (context, summary) => _build(context, summary.state),
+      ),
     );
   }
+
+  Widget _build(BuildContext context, CallMediaState media) {
+    final call = widget.call;
+    final session = media.session;
+    final userId = session == null
+        ? null
+        : othersIn(session).firstOrNull?.userId;
+    _lookUp(userId);
+    final room = call.room;
+    final profile = userId == null ? null : _profile;
+    final peer = room != null && room.isDirect
+        ? CallPeer(name: room.name, avatarUrl: room.avatarUrl)
+        : CallPeer(
+            name: profile?.displayName ?? userId ?? room?.name ?? '',
+            avatarUrl: profile?.avatarUrl ?? room?.avatarUrl,
+          );
+    return widget.builder(context, peer, media);
+  }
+}
+
+/// What the call screens show of the media, `==` while they would look the
+/// same but for what tiles and speaking rings follow by themselves: who
+/// speaks, mutes and video frames.
+class CallScreenSummary {
+  CallScreenSummary(this.state);
+
+  final CallMediaState state;
+
+  static List<Object> _participants(CallMediaState state) => [
+    for (final p in state.participants)
+      (
+        CallTileId.of(p),
+        p.member?.userId,
+        p.identity != null,
+        p.hasVideo,
+        p.unverifiedDevice,
+        p.undecryptable,
+      ),
+  ];
+
+  static List<Object> _local(CallMediaLocal local) => [
+    local.microphoneWanted,
+    local.cameraWanted,
+    local.microphoneOn,
+    local.cameraOn,
+    local.microphoneFailed,
+    local.cameraFailed,
+  ];
+
+  static List<Object?> _devices(CallMediaDevices devices) => [
+    for (final list in [
+      devices.audioInputs,
+      devices.videoInputs,
+      devices.audioOutputs,
+    ]) ...[
+      list.length,
+      for (final device in list) (device.deviceId, device.label),
+    ],
+    for (final kind in CallDeviceKind.values) devices.chosen[kind]?.deviceId,
+    devices.choice.audioInput,
+    devices.choice.audioOutput,
+  ];
+
+  @override
+  bool operator ==(Object other) {
+    if (other is! CallScreenSummary) return false;
+    final a = state;
+    final b = other.state;
+    return a.phase == b.phase &&
+        a.failure == b.failure &&
+        identical(a.session, b.session) &&
+        a.encrypted == b.encrypted &&
+        a.sfu == b.sfu &&
+        listEquals(_local(a.local), _local(b.local)) &&
+        listEquals(_devices(a.devices), _devices(b.devices)) &&
+        listEquals(_participants(a), _participants(b));
+  }
+
+  @override
+  int get hashCode => Object.hash(state.phase, state.session);
 }

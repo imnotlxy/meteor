@@ -25,6 +25,10 @@ Future<CallMediaRoom> createLiveKitCallMediaRoom({
   String? deviceOf(String kind) =>
       devices.where((device) => device.kind == kind).firstOrNull?.deviceId;
   final options = RoomOptions(
+    // Video comes only for tiles on screen, at their size, and is sent
+    // only in the layers someone receives.
+    adaptiveStream: true,
+    dynacast: true,
     // Tells livekit_client to publish tracks as encrypted; the encrypting
     // itself is CallFrameEncryption's.
     e2eeOptions: keys == null ? null : E2EEOptions(keyProvider: keys),

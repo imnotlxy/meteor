@@ -88,6 +88,69 @@ void main() {
     expect(harness.log.last, 'join $dm audio mic=true camera=false');
   });
 
+  group('trying again joins as the user last left the call', () {
+    void failJoins() => harness.configure = (media) =>
+        media.joinError = const HubException('no', code: HubErrorCode.network);
+
+    Future<void> retryJoin() async {
+      final media = harness.media.single;
+      media.joinError = null;
+      media.tell(mediaState(session: callSession(own: OwnCallState.failed)));
+      await harness.center.retry();
+    }
+
+    test('with the camera they turned off after starting with it', () async {
+      failJoins();
+      await harness.center.call(dm, video: true);
+      expect(harness.log.last, 'join $dm video mic=true camera=true');
+      await harness.center.setCameraEnabled(false);
+      await retryJoin();
+      expect(harness.log.last, 'join $dm audio mic=true camera=false');
+    });
+
+    test('with the camera they turned on in a voice call', () async {
+      failJoins();
+      await harness.center.call(dm);
+      await harness.center.setCameraEnabled(true);
+      await retryJoin();
+      expect(harness.log.last, 'join $dm video mic=true camera=true');
+    });
+
+    test('muted, once they muted', () async {
+      failJoins();
+      await harness.center.call(dm);
+      await harness.center.setMicrophoneEnabled(false);
+      await retryJoin();
+      expect(harness.log.last, 'join $dm audio mic=false camera=false');
+    });
+
+    test('muted and without the camera, once taken over', () async {
+      harness.directory.own = [
+        callSession(own: OwnCallState.joined, others: [bob]),
+      ];
+      await harness.center.start();
+      await retryJoin();
+      expect(harness.log.last, 'join $dm audio mic=false camera=false');
+    });
+
+    test('anew, when the session never loaded', () async {
+      await harness.center.call(dm, video: true);
+      await harness.center.setCameraEnabled(false);
+      await harness.center.retry();
+      expect(harness.media, hasLength(2));
+      expect(harness.log.last, 'join $dm audio mic=true camera=false');
+    });
+
+    test('anew with the camera turned on and muted', () async {
+      await harness.center.call(dm);
+      await harness.center.setCameraEnabled(true);
+      await harness.center.setMicrophoneEnabled(false);
+      await harness.center.retry();
+      expect(harness.media, hasLength(2));
+      expect(harness.log.last, 'join $dm video mic=false camera=true');
+    });
+  });
+
   test('trying again after the media failed connects it again', () async {
     await harness.center.call(dm);
     harness.media.single.tell(

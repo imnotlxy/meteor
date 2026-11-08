@@ -268,6 +268,54 @@ void main() {
     expect(callConnectedSince(callSession(own: OwnCallState.joined)), isNull);
   });
 
+  test('a group call counts on when someone joins or rejoins', () {
+    final first = DateTime(2026, 11, 8, 12);
+    final own = DateTime(2026, 11, 8, 12, 2);
+    final rejoined = DateTime(2026, 11, 8, 12, 9);
+    final session = CallSession(
+      roomId: dm,
+      slot: const CallSlot(status: CallSlotStatus.open, canOpen: false),
+      mediaEncrypted: true,
+      participants: [
+        participant(me, own: true, joinedAt: own),
+        participant(bob, joinedAt: rejoined),
+        participant('@carol:x', joinedAt: first),
+      ],
+      own: const OwnCall(state: OwnCallState.joined),
+      canJoin: true,
+      membership: const CallMembership(
+        mayPublish: true,
+        membersMayPublish: true,
+        canOpenToMembers: false,
+      ),
+    );
+    expect(callConnectedSince(session), own);
+  });
+
+  test('a membership this device left behind does not count', () {
+    final stale = DateTime(2026, 11, 8, 11);
+    final other = DateTime(2026, 11, 8, 11, 30);
+    final now = DateTime(2026, 11, 8, 12);
+    final session = CallSession(
+      roomId: dm,
+      slot: const CallSlot(status: CallSlotStatus.open, canOpen: false),
+      mediaEncrypted: true,
+      participants: [
+        participant(me, own: true, joinedAt: stale),
+        participant(bob, joinedAt: other),
+        participant(me, own: true, joinedAt: now),
+      ],
+      own: const OwnCall(state: OwnCallState.joined),
+      canJoin: true,
+      membership: const CallMembership(
+        mayPublish: true,
+        membersMayPublish: true,
+        canOpenToMembers: false,
+      ),
+    );
+    expect(callConnectedSince(session), now);
+  });
+
   test('durations and SFUs read as people say them', () {
     expect(formatCallDuration(const Duration(seconds: 7)), '0:07');
     expect(

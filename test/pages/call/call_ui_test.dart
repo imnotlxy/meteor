@@ -126,6 +126,7 @@ Future<void> pumpCallView(
         onRetry: () => calls.add('retry'),
         onAllowMicrophone: () => calls.add('allow microphone'),
         onSetMicrophone: (enabled) => calls.add('microphone $enabled'),
+        onSetCamera: (enabled) => calls.add('camera $enabled'),
         onUseDevice: (device) => calls.add('use ${device.deviceId}'),
       ),
     ),
@@ -876,8 +877,14 @@ void main() {
       final actions = tester
           .widgetList<RoundCallAction>(find.byType(RoundCallAction))
           .toList();
-      expect(actions.map((a) => a.label), ['Mute', 'Audio devices', 'Hang up']);
+      expect(actions.map((a) => a.label), [
+        'Mute',
+        'Turn on camera',
+        'Audio devices',
+        'Hang up',
+      ]);
       expect(actions.map((a) => a.background), [
+        colorScheme.secondaryContainer,
         colorScheme.secondaryContainer,
         colorScheme.secondaryContainer,
         colorScheme.error,

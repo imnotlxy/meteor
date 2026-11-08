@@ -1,6 +1,6 @@
-// The call button of a room's header: starts or joins the room's call, goes
-// back to it, or tells why there is no calling here, and lets admins and
-// moderators open the room for calls.
+// The call buttons of a room's header: start or join the room's call with
+// or without the camera, go back to it, or tell why there is no calling
+// here, and let admins and moderators open the room for calls.
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -79,14 +79,14 @@ class _CallButtonState extends State<CallButton> {
     setState(() => _session = session);
   }
 
-  Future<void> _press(CallEntry entry) async {
+  Future<void> _press(CallEntry entry, {bool video = false}) async {
     final scope = _scope;
     if (scope == null) return;
     final center = scope.center;
     final roomId = widget.roomId;
     switch (entry) {
       case CallEntry.start || CallEntry.join || CallEntry.inCall:
-        unawaited(center.call(roomId));
+        unawaited(center.call(roomId, video: video));
         scope.showCallScreen();
       case CallEntry.openSlot:
         final opened = await showDialog<bool>(
@@ -95,7 +95,7 @@ class _CallButtonState extends State<CallButton> {
               _OpenCallSlotDialog(open: () => center.openSlot(roomId)),
         );
         if (opened != true || !mounted) return;
-        unawaited(center.call(roomId));
+        unawaited(center.call(roomId, video: video));
         scope.showCallScreen();
       case CallEntry.notOpened ||
           CallEntry.keptOut ||
@@ -133,10 +133,28 @@ class _CallButtonState extends State<CallButton> {
         colorScheme.onSurfaceVariant,
       ),
     };
-    return IconButton(
+    final voice = IconButton(
       icon: Icon(icon, color: color),
       tooltip: tooltip,
       onPressed: () => unawaited(_press(entry)),
+    );
+    final video = switch (entry) {
+      CallEntry.start ||
+      CallEntry.openSlot => (Icons.videocam_outlined, l10n.callStartVideo),
+      CallEntry.join => (Icons.videocam_outlined, l10n.callJoinVideo),
+      _ => null,
+    };
+    if (video == null) return voice;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          icon: Icon(video.$1),
+          tooltip: video.$2,
+          onPressed: () => unawaited(_press(entry, video: true)),
+        ),
+        voice,
+      ],
     );
   }
 }

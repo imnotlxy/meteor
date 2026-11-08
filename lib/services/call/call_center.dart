@@ -138,11 +138,22 @@ class ActiveCall extends ChangeNotifier {
     required this.roomId,
     required this.direction,
     required this.media,
-  });
+    required bool camera,
+    this._muted = false,
+  }) : _cameraWanted = camera;
 
   final String roomId;
   final CallDirection direction;
   final CallMediaController media;
+
+  /// The camera as the user last asked for it: on if they started or
+  /// joined with it, then as they last turned it on or off in the call.
+  /// Joining again after a failure follows this, never the first choice.
+  bool get cameraWanted => _cameraWanted;
+  bool _cameraWanted;
+
+  /// The user turned the microphone off, which joining again keeps.
+  bool _muted;
 
   CallRoomInfo? get room => _room;
   CallRoomInfo? _room;
@@ -295,6 +306,10 @@ class CallCenter extends ChangeNotifier {
           ? CallDirection.incoming
           : CallDirection.outgoing,
       media: media,
+      // Like the microphone, the camera stays off until the user turns it
+      // on again.
+      camera: false,
+      muted: true,
     );
     _active = call;
     media.state.addListener(() => _follow(call));
@@ -324,12 +339,18 @@ class CallCenter extends ChangeNotifier {
   }
 
   /// Starts the call of [roomId], which rings the others, or joins the one
-  /// going on there.
-  Future<void> call(String roomId) => _enter(roomId, CallDirection.outgoing);
+  /// going on there; with the camera on only if the user asked for [video].
+  Future<void> call(String roomId, {bool video = false}) =>
+      _enter(roomId, CallDirection.outgoing, video: video);
 
-  /// Answers [call] with the microphone only, whatever the caller came for.
-  Future<void> answer(IncomingCall call) =>
-      _enter(call.roomId, CallDirection.incoming, answering: call);
+  /// Answers [call] with the microphone only, whatever the caller came for:
+  /// the camera comes on only when the user turns it on (MSC4196).
+  Future<void> answer(IncomingCall call) => _enter(
+    call.roomId,
+    CallDirection.incoming,
+    video: false,
+    answering: call,
+  );
 
   /// The call stops ringing once Rust tells that it was declined.
   Future<void> decline(IncomingCall call) =>
@@ -357,6 +378,8 @@ class CallCenter extends ChangeNotifier {
   Future<void> _enter(
     String roomId,
     CallDirection direction, {
+    required bool video,
+    bool muted = false,
     IncomingCall? answering,
   }) async {
     final previous = _active;
@@ -370,6 +393,8 @@ class CallCenter extends ChangeNotifier {
       roomId: roomId,
       direction: direction,
       media: media,
+      camera: video,
+      muted: muted,
     );
     _active = call;
     media.state.addListener(() => _follow(call));
@@ -403,8 +428,9 @@ class CallCenter extends ChangeNotifier {
     call._set(() => call._joinError = null);
     try {
       await call.media.join(
-        CallIntent.audio,
-        microphone: !call.microphoneDenied,
+        call.cameraWanted ? CallIntent.video : CallIntent.audio,
+        microphone: !call.microphoneDenied && !call._muted,
+        camera: call.cameraWanted,
       );
     } on HubException catch (error) {
       if (_active == call) call._set(() => call._joinError = error.code);
@@ -450,7 +476,12 @@ class CallCenter extends ChangeNotifier {
       // The session never loaded, so the media follows nothing yet.
       _active = null;
       await _close(call);
-      return _enter(call.roomId, call.direction);
+      return _enter(
+        call.roomId,
+        call.direction,
+        video: call.cameraWanted,
+        muted: call._muted,
+      );
     }
     if (call.joinError != null ||
         call.media.state.value.session?.own.state == OwnCallState.failed) {
@@ -468,13 +499,24 @@ class CallCenter extends ChangeNotifier {
     final allowed = await _microphone.request();
     if (_active != call) return;
     call._set(() => call._microphoneDenied = !allowed);
-    if (allowed) await call.media.setMicrophoneEnabled(true);
+    if (!allowed) return;
+    call._muted = false;
+    await call.media.setMicrophoneEnabled(true);
   }
 
   Future<void> setMicrophoneEnabled(bool enabled) async {
     final call = _active;
     if (call == null || (enabled && call.microphoneDenied)) return;
+    call._muted = !enabled;
     await call.media.setMicrophoneEnabled(enabled);
+  }
+
+  /// Only ever on the user's say: nothing else turns the camera on.
+  Future<void> setCameraEnabled(bool enabled) async {
+    final call = _active;
+    if (call == null) return;
+    call._cameraWanted = enabled;
+    await call.media.setCameraEnabled(enabled);
   }
 
   /// Leaves the call and forgets it.

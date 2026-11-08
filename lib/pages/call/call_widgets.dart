@@ -148,6 +148,7 @@ class RoundCallAction extends StatelessWidget {
     required this.onPressed,
     this.size = 64,
     this.tooltip = true,
+    this.labelled = true,
   });
 
   final IconData icon;
@@ -160,23 +161,28 @@ class RoundCallAction extends StatelessWidget {
   /// Off where no overlay is above the button to show one in.
   final bool tooltip;
 
+  /// Off where there is no room for the label; the tooltip still tells it.
+  final bool labelled;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final button = IconButton.filled(
+      iconSize: size * 0.44,
+      style: IconButton.styleFrom(
+        fixedSize: Size.square(size),
+        backgroundColor: background,
+        foregroundColor: foreground,
+      ),
+      tooltip: tooltip ? label : null,
+      onPressed: onPressed,
+      icon: Icon(icon, semanticLabel: tooltip ? null : label),
+    );
+    if (!labelled) return button;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton.filled(
-          iconSize: size * 0.44,
-          style: IconButton.styleFrom(
-            fixedSize: Size.square(size),
-            backgroundColor: background,
-            foregroundColor: foreground,
-          ),
-          tooltip: tooltip ? label : null,
-          onPressed: onPressed,
-          icon: Icon(icon, semanticLabel: tooltip ? null : label),
-        ),
+        button,
         const SizedBox(height: 8),
         ExcludeSemantics(
           child: GestureDetector(
@@ -197,16 +203,35 @@ class RoundCallAction extends StatelessWidget {
 }
 
 /// The rounded block at the bottom of the call screens that holds the
-/// controls.
+/// controls, or at their end side where [side] leaves the height to what is
+/// above them, as on a phone turned sideways.
 class CallConsole extends StatelessWidget {
-  const CallConsole({super.key, required this.child});
+  const CallConsole({super.key, required this.child, this.side = false});
 
   final Widget child;
+  final bool side;
 
   @override
   Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.surfaceContainer;
+    if (side) {
+      return Material(
+        color: color,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadiusDirectional.horizontal(
+            start: Radius.circular(28),
+          ),
+        ),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Center(child: child),
+          ),
+        ),
+      );
+    }
     return Material(
-      color: Theme.of(context).colorScheme.surfaceContainer,
+      color: color,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),

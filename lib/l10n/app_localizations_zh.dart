@@ -4229,6 +4229,80 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get callStartVideo => 'Start video call';
+
+  @override
+  String get callJoinVideo => 'Join with video';
+
+  @override
+  String get callSelf => 'You';
+
+  @override
+  String get callUnknownParticipant => 'Unknown participant';
+
+  @override
+  String get callUnknownParticipantDetails => 'Not a member of this call';
+
+  @override
+  String callUnknownParticipants(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count unknown participants are in the call',
+      one: '1 unknown participant is in the call',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get callUnknownParticipantsDetails =>
+      'The call server has media from them, but no member of this room claims it, so who sends it is unknown.';
+
+  @override
+  String get callTileNoMedia => 'Connecting media…';
+
+  @override
+  String get callTileSpeaking => 'Speaking';
+
+  @override
+  String get callTileUndecryptable => 'Cannot decrypt media';
+
+  @override
+  String get callTilePin => 'Show large';
+
+  @override
+  String get callTileUnpin => 'Show everyone';
+
+  @override
+  String get callEndEveryoneLeft => 'Everyone else left';
+
+  @override
+  String get callCameraFailed => 'The camera could not be used.';
+
+  @override
+  String get callCameraOn => 'Turn on camera';
+
+  @override
+  String get callCameraOff => 'Turn off camera';
+
+  @override
+  String get callSwitchCamera => 'Switch camera';
+
+  @override
+  String get callDevices => 'Devices';
+
+  @override
+  String get callCamera => 'Camera';
+
+  @override
+  String callInRoom(String room) {
+    return 'Call in $room';
+  }
+
+  @override
+  String get shortcutsToggleCamera => 'Turn the camera on or off in a call';
+
+  @override
   String get shortcutsCallsSection => 'Calls';
 
   @override
@@ -10494,6 +10568,79 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String callWith(String name) {
     return '与 $name 通话中';
   }
+
+  @override
+  String get callStartVideo => '发起视频通话';
+
+  @override
+  String get callJoinVideo => '开启摄像头加入';
+
+  @override
+  String get callSelf => '你';
+
+  @override
+  String get callUnknownParticipant => '未知参与者';
+
+  @override
+  String get callUnknownParticipantDetails => '不是这次通话的成员';
+
+  @override
+  String callUnknownParticipants(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '通话中有 $count 位未知参与者',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get callUnknownParticipantsDetails =>
+      '通话服务器上有他们的媒体，但本房间没有成员认领，所以不知道是谁发送的。';
+
+  @override
+  String get callTileNoMedia => '正在连接媒体…';
+
+  @override
+  String get callTileSpeaking => '正在说话';
+
+  @override
+  String get callTileUndecryptable => '无法解密媒体';
+
+  @override
+  String get callTilePin => '放大显示';
+
+  @override
+  String get callTileUnpin => '显示所有人';
+
+  @override
+  String get callEndEveryoneLeft => '其他人都已离开';
+
+  @override
+  String get callCameraFailed => '无法使用摄像头。';
+
+  @override
+  String get callCameraOn => '开启摄像头';
+
+  @override
+  String get callCameraOff => '关闭摄像头';
+
+  @override
+  String get callSwitchCamera => '切换摄像头';
+
+  @override
+  String get callDevices => '设备';
+
+  @override
+  String get callCamera => '摄像头';
+
+  @override
+  String callInRoom(String room) {
+    return '$room 的通话';
+  }
+
+  @override
+  String get shortcutsToggleCamera => '在通话中开启或关闭摄像头';
 
   @override
   String get shortcutsCallsSection => '通话';

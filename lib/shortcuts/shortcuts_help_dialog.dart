@@ -111,6 +111,10 @@ class _ShortcutsHelpDialog extends StatelessWidget {
             primaryShortcutLabel('D', platform),
             l10n.shortcutsToggleMute,
           ),
+          _ShortcutEntry(
+            primaryShortcutLabel('E', platform),
+            l10n.shortcutsToggleCamera,
+          ),
         ],
       ),
       (

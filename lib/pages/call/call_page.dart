@@ -1,10 +1,12 @@
 // The screen of the call this device is in: an app bar to minimize it or go
-// to the room's chat, banners for what to watch out for, the person on one
-// axis with where the call is at, and the controls in a console at the
-// bottom. It closes itself once the call is gone, and the minimized call bar
-// brings it back while it is not up.
+// to the room's chat, banners for what to watch out for, and the controls in
+// a console at the bottom. Between them, a call with one other device and no
+// video shows the person on one axis with where the call is at; one with
+// video or more people shows tiles. It closes itself once the call is gone,
+// and the minimized call bar brings it back while it is not up.
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:livekit_client/livekit_client.dart' show MediaDevice;
 import 'package:material_ui/material_ui.dart';
@@ -17,9 +19,13 @@ import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 
+import 'call_media_select.dart';
 import 'call_peer.dart';
 import 'call_scope.dart';
+import 'call_stage_model.dart';
 import 'call_status.dart';
+import 'call_tile.dart';
+import 'call_video_stage.dart';
 import 'call_widgets.dart';
 
 class CallPage extends StatefulWidget {
@@ -37,7 +43,12 @@ class CallPage extends StatefulWidget {
 class _CallPageState extends State<CallPage> {
   CallCenter? _center;
   ActiveCall? _call;
+  CallProfiles? _profiles;
   var _closing = false;
+
+  CallProfiles _profilesOf(ActiveCall call) => _profiles ??= CallProfiles(
+    (userId) async => _center?.directory.member(call.roomId, userId),
+  );
 
   @override
   void didChangeDependencies() {
@@ -55,6 +66,7 @@ class _CallPageState extends State<CallPage> {
     final center = _center;
     final call = _call;
     center?.removeListener(_onCenterChanged);
+    _profiles?.dispose();
     // The tree is locked now, and the call layer listens to the center.
     if (center != null) {
       scheduleMicrotask(() {
@@ -73,7 +85,11 @@ class _CallPageState extends State<CallPage> {
     if (active == _call || _closing) return;
     if (active != null) {
       // Answering another call hangs this one up and goes on with that.
-      setState(() => _call = active);
+      _profiles?.dispose();
+      setState(() {
+        _call = active;
+        _profiles = null;
+      });
       return;
     }
     _closing = true;
@@ -88,6 +104,8 @@ class _CallPageState extends State<CallPage> {
     final center = _center;
     final call = _call;
     if (center == null || call == null) return const SizedBox.shrink();
+    final profiles = _profilesOf(call);
+    final room = call.room;
     return CallPeerBuilder(
       call: call,
       directory: center.directory,
@@ -99,7 +117,10 @@ class _CallPageState extends State<CallPage> {
           end: call.end,
         ),
         media: media,
-        roomName: call.room?.name ?? peer.name,
+        live: call.media.state,
+        profileOf: profiles.of,
+        roomName: room?.name ?? peer.name,
+        isGroup: room != null && !room.isDirect,
         peerName: peer.name,
         peerAvatarUrl: peer.avatarUrl,
         microphoneDenied: call.microphoneDenied,
@@ -113,6 +134,7 @@ class _CallPageState extends State<CallPage> {
         onAllowMicrophone: () => unawaited(center.allowMicrophone()),
         onSetMicrophone: (enabled) =>
             unawaited(center.setMicrophoneEnabled(enabled)),
+        onSetCamera: (enabled) => unawaited(center.setCameraEnabled(enabled)),
         onUseDevice: (device) => unawaited(call.media.useDevice(device)),
       ),
     );
@@ -120,14 +142,17 @@ class _CallPageState extends State<CallPage> {
 }
 
 /// The call screen's content, for whatever state the call is in.
-class CallView extends StatelessWidget {
+class CallView extends StatefulWidget {
   const CallView({
     super.key,
     required this.status,
     required this.media,
+    this.live,
+    this.profileOf = noCallProfile,
     required this.roomName,
     required this.peerName,
     this.peerAvatarUrl,
+    this.isGroup = false,
     this.microphoneDenied = false,
     required this.onMinimize,
     required this.onOpenChat,
@@ -136,14 +161,23 @@ class CallView extends StatelessWidget {
     required this.onRetry,
     required this.onAllowMicrophone,
     required this.onSetMicrophone,
+    required this.onSetCamera,
     required this.onUseDevice,
   });
 
   final CallStatus status;
+
+  /// The media as the screen shows it; [live] for what tiles and the
+  /// speaking ring follow by themselves, [media] by default.
   final CallMediaState media;
+  final ValueListenable<CallMediaState>? live;
+  final CallProfileOf profileOf;
   final String roomName;
   final String peerName;
   final String? peerAvatarUrl;
+
+  /// The room is not a direct chat.
+  final bool isGroup;
   final bool microphoneDenied;
   final VoidCallback onMinimize;
   final VoidCallback onOpenChat;
@@ -152,29 +186,125 @@ class CallView extends StatelessWidget {
   final VoidCallback onRetry;
   final VoidCallback onAllowMicrophone;
   final ValueChanged<bool> onSetMicrophone;
+
+  /// Only ever called for the user turning the camera on or off.
+  final ValueChanged<bool> onSetCamera;
   final ValueChanged<MediaDevice> onUseDevice;
+
+  @override
+  State<CallView> createState() => _CallViewState();
+}
+
+/// Below this height, as on a phone turned sideways, the console goes to the
+/// side to leave the height to the tiles.
+const _sideConsoleHeight = 500.0;
+
+class _CallViewState extends State<CallView> {
+  CallTileId? _pinned;
 
   /// The other device, if it has a membership.
   CallMediaParticipant? get _peer =>
-      media.participants.where((p) => p.member != null).firstOrNull;
+      widget.media.participants.where((p) => p.member != null).firstOrNull;
 
-  bool get _microphoneOn => media.local.microphoneWanted && !microphoneDenied;
+  bool get _microphoneOn =>
+      widget.media.local.microphoneWanted && !widget.microphoneDenied;
+
+  bool get _cameraOn => widget.media.local.cameraWanted;
+
+  void _togglePin(CallTileId id) =>
+      setState(() => _pinned = _pinned == id ? null : id);
 
   @override
   Widget build(BuildContext context) {
+    final widget = this.widget;
     final l10n = context.l10n;
-    final colorScheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final media = widget.media;
+    final live = widget.live ?? FixedCallMedia(media);
+    final status = widget.status;
     final ended = status.stage == CallStage.ended;
     final session = media.session;
+    final since = session == null ? null : callConnectedSince(session);
+    final model = callStageOf(
+      participants: media.participants,
+      selfVideo: media.local.cameraOn,
+      pinned: _pinned,
+    );
+    final tiles = !ended && model.layout != CallLayout.voice;
+    final size = MediaQuery.sizeOf(context);
+    final sideConsole =
+        tiles && size.height < _sideConsoleHeight && size.width > size.height;
+    final banners = _CallBanners(
+      status: status,
+      media: media,
+      // Each tile tells of its own device.
+      peer: tiles ? null : _peer,
+      peerName: widget.peerName,
+      microphoneDenied: widget.microphoneDenied,
+      onRetry: widget.onRetry,
+      onAllowMicrophone: widget.onAllowMicrophone,
+      onRetryMicrophone: () => widget.onSetMicrophone(true),
+      onRetryCamera: () => widget.onSetCamera(true),
+    );
+    final controls = _CallControls(
+      microphoneOn: _microphoneOn,
+      cameraOn: _cameraOn,
+      devices: media.devices,
+      compact: sideConsole,
+      onSetMicrophone: widget.onSetMicrophone,
+      onSetCamera: widget.onSetCamera,
+      onUseDevice: widget.onUseDevice,
+      onHangUp: widget.onHangUp,
+    );
+    final console = CallConsole(
+      side: sideConsole,
+      child: ended
+          ? Center(
+              child: FilledButton.tonal(
+                autofocus: true,
+                onPressed: widget.onClose,
+                child: Text(l10n.callClose),
+              ),
+            )
+          : controls,
+    );
+    final content = tiles
+        ? _TilesBody(
+            banners: banners,
+            sfu: status.failure == null ? media.sfu : null,
+            stage: CallVideoStage(
+              model: model,
+              media: live,
+              profileOf: widget.profileOf,
+              onTogglePin: _togglePin,
+            ),
+          )
+        : _AxisBody(
+            banners: banners,
+            stage: _CallStage(
+              name: widget.peerName,
+              avatarUrl: widget.peerAvatarUrl,
+              status: status,
+              peer: _peer,
+              live: live,
+              peerName: widget.isGroup && media.participants.isEmpty
+                  ? null
+                  : widget.peerName,
+              sfu: media.sfu,
+              since: since,
+            ),
+          );
 
+    final platform = theme.platform;
     return CallbackShortcuts(
       bindings: {
-        if (!ended)
-          primaryShortcut(
-            LogicalKeyboardKey.keyD,
-            Theme.of(context).platform,
-          ): () =>
-              onSetMicrophone(!_microphoneOn),
+        if (!ended) ...{
+          primaryShortcut(LogicalKeyboardKey.keyD, platform): () =>
+              widget.onSetMicrophone(!_microphoneOn),
+          primaryShortcut(LogicalKeyboardKey.keyE, platform): () =>
+              widget.onSetCamera(!_cameraOn),
+        },
       },
       // Takes focus for the shortcuts without highlighting a button.
       child: Focus(
@@ -189,81 +319,165 @@ class CallView extends StatelessWidget {
             leading: IconButton(
               tooltip: l10n.callMinimize,
               icon: const Icon(Icons.keyboard_arrow_down),
-              onPressed: onMinimize,
+              onPressed: widget.onMinimize,
             ),
-            title: Text(roomName, maxLines: 1, overflow: TextOverflow.ellipsis),
+            title: tiles
+                ? _TitleWithStatus(
+                    title: widget.roomName,
+                    status: status,
+                    since: since,
+                  )
+                : Text(
+                    widget.roomName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
             actions: [
               IconButton(
                 tooltip: l10n.callOpenChat,
                 icon: const Icon(Icons.chat_outlined),
-                onPressed: onOpenChat,
+                onPressed: widget.onOpenChat,
               ),
               const SizedBox(width: 4),
             ],
           ),
-          body: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: CustomScrollView(
-                  slivers: [
-                    SliverToBoxAdapter(
-                      child: _CallBanners(
-                        status: status,
-                        media: media,
-                        peer: _peer,
-                        peerName: peerName,
-                        microphoneDenied: microphoneDenied,
-                        onRetry: onRetry,
-                        onAllowMicrophone: onAllowMicrophone,
-                        onRetryMicrophone: () => onSetMicrophone(true),
-                      ),
-                    ),
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 24,
-                          vertical: 32,
-                        ),
-                        child: Center(
-                          child: _CallStage(
-                            name: peerName,
-                            avatarUrl: peerAvatarUrl,
-                            status: status,
-                            peer: _peer,
-                            peerName: peerName,
-                            sfu: media.sfu,
-                            since: session == null
-                                ? null
-                                : callConnectedSince(session),
-                          ),
-                        ),
-                      ),
-                    ),
+          body: sideConsole
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: content),
+                    console,
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: content),
+                    console,
                   ],
                 ),
-              ),
-              CallConsole(
-                child: ended
-                    ? Center(
-                        child: FilledButton.tonal(
-                          autofocus: true,
-                          onPressed: onClose,
-                          child: Text(l10n.callClose),
-                        ),
-                      )
-                    : _CallControls(
-                        microphoneOn: _microphoneOn,
-                        devices: media.devices,
-                        onSetMicrophone: onSetMicrophone,
-                        onUseDevice: onUseDevice,
-                        onHangUp: onHangUp,
-                      ),
-              ),
-            ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The banners, then the person on one axis.
+class _AxisBody extends StatelessWidget {
+  const _AxisBody({required this.banners, required this.stage});
+
+  final Widget banners;
+  final Widget stage;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(child: banners),
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+            child: Center(child: stage),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// The banners, kept from taking the tiles' height, then the tiles, and the
+/// SFU under them as the person's axis has it.
+class _TilesBody extends StatelessWidget {
+  const _TilesBody({
+    required this.banners,
+    required this.sfu,
+    required this.stage,
+  });
+
+  final Widget banners;
+  final Uri? sfu;
+  final Widget stage;
+
+  @override
+  Widget build(BuildContext context) {
+    final sfu = this.sfu;
+    return LayoutBuilder(
+      builder: (context, constraints) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.3),
+            child: SingleChildScrollView(child: banners),
+          ),
+          Expanded(
+            child: Padding(padding: const EdgeInsets.all(8), child: stage),
+          ),
+          if (sfu != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Center(child: _SfuChip(sfu: sfu)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The call's name, and where the call is at under it, for when there is no
+/// axis to show the latter on.
+class _TitleWithStatus extends StatelessWidget {
+  const _TitleWithStatus({
+    required this.title,
+    required this.status,
+    required this.since,
+  });
+
+  final String title;
+  final CallStatus status;
+  final DateTime? since;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final small = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final since = this.since;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        if (status.stage == CallStage.inCall && since != null)
+          CallDurationText(since: since, style: small)
+        else
+          Text(
+            callStageText(context.l10n, status.stage),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: small,
+          ),
+      ],
+    );
+  }
+}
+
+/// The SFU the call goes through, which explains itself when tapped.
+class _SfuChip extends StatelessWidget {
+  const _SfuChip({required this.sfu});
+
+  final Uri sfu;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return ActionChip(
+      avatar: const Icon(Icons.dns_outlined),
+      label: Text(sfuLabel(sfu), overflow: TextOverflow.ellipsis),
+      tooltip: l10n.callSfu(sfuLabel(sfu)),
+      onPressed: () => unawaited(
+        _explain(context, l10n.callSfu(sfuLabel(sfu)), l10n.callSfuExplanation),
       ),
     );
   }
@@ -277,6 +491,7 @@ class _CallStage extends StatelessWidget {
     required this.avatarUrl,
     required this.status,
     required this.peer,
+    required this.live,
     required this.peerName,
     required this.sfu,
     required this.since,
@@ -286,29 +501,52 @@ class _CallStage extends StatelessWidget {
   final String? avatarUrl;
   final CallStatus status;
   final CallMediaParticipant? peer;
-  final String peerName;
+
+  /// What the speaking ring and the muted line follow.
+  final ValueListenable<CallMediaState> live;
+
+  /// `null` for a group call everyone else left.
+  final String? peerName;
   final Uri? sfu;
   final DateTime? since;
 
   @override
   Widget build(BuildContext context) {
+    final peer = this.peer;
+    final inCall = status.stage == CallStage.inCall;
+    final peerTile = peer == null ? null : CallTileId.of(peer);
+    return CallMediaSelect<(bool, bool)>(
+      media: live,
+      select: (state) {
+        final view = peerTile == null || !inCall
+            ? null
+            : callTileViewOf(state, peerTile);
+        return (view?.speaking ?? false, view?.muted ?? false);
+      },
+      builder: (context, speakingAndMuted) => _buildAxis(
+        context,
+        speaking: speakingAndMuted.$1,
+        muted: speakingAndMuted.$2,
+      ),
+    );
+  }
+
+  Widget _buildAxis(
+    BuildContext context, {
+    required bool speaking,
+    required bool muted,
+  }) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final peer = this.peer;
     final stage = status.stage;
-    final speaking = stage == CallStage.inCall && (peer?.speaking ?? false);
-    final muted =
-        stage == CallStage.inCall &&
-        peer != null &&
-        peer.identity != null &&
-        !peer.hasAudio;
     final secondary = theme.textTheme.bodyLarge?.copyWith(
       color: colorScheme.onSurfaceVariant,
     );
     final since = this.since;
     final end = status.end;
     final sfu = this.sfu;
+    final peerName = this.peerName ?? '';
     // Who relays the audio matters once there is audio to relay.
     final showsSfu =
         sfu != null &&
@@ -350,6 +588,8 @@ class _CallStage extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             switch (end) {
+              CallEnd.othersLeft when this.peerName == null =>
+                l10n.callEndEveryoneLeft,
               CallEnd.othersLeft => l10n.callEndOthersLeft(peerName),
               CallEnd.removedElsewhere => l10n.callEndRemovedElsewhere,
               CallEnd.slotClosed => l10n.callEndSlotClosed,
@@ -382,21 +622,7 @@ class _CallStage extends StatelessWidget {
             ],
           ),
         ],
-        if (showsSfu) ...[
-          const SizedBox(height: 16),
-          ActionChip(
-            avatar: const Icon(Icons.dns_outlined),
-            label: Text(sfuLabel(sfu), overflow: TextOverflow.ellipsis),
-            tooltip: l10n.callSfu(sfuLabel(sfu)),
-            onPressed: () => unawaited(
-              _explain(
-                context,
-                l10n.callSfu(sfuLabel(sfu)),
-                l10n.callSfuExplanation,
-              ),
-            ),
-          ),
-        ],
+        if (showsSfu) ...[const SizedBox(height: 16), _SfuChip(sfu: sfu)],
       ],
     );
   }
@@ -432,16 +658,21 @@ class _CallBanners extends StatelessWidget {
     required this.onRetry,
     required this.onAllowMicrophone,
     required this.onRetryMicrophone,
+    required this.onRetryCamera,
   });
 
   final CallStatus status;
   final CallMediaState media;
+
+  /// The one other device, whose warnings show here unless it has a tile
+  /// to show them on.
   final CallMediaParticipant? peer;
   final String peerName;
   final bool microphoneDenied;
   final VoidCallback onRetry;
   final VoidCallback onAllowMicrophone;
   final VoidCallback onRetryMicrophone;
+  final VoidCallback onRetryCamera;
 
   @override
   Widget build(BuildContext context) {
@@ -449,6 +680,7 @@ class _CallBanners extends StatelessWidget {
     final ended = status.stage == CallStage.ended;
     final failure = status.failure;
     final peer = this.peer;
+    final unknown = media.participants.where((p) => p.member == null).length;
     final banners = <Widget>[
       if (failure != null)
         _CallBanner(
@@ -468,6 +700,12 @@ class _CallBanners extends StatelessWidget {
           title: l10n.callMicrophoneFailed,
           action: (l10n.callRetry, onRetryMicrophone),
         ),
+      if (!ended && media.local.cameraFailed)
+        _CallBanner(
+          icon: Icons.videocam_off_outlined,
+          title: l10n.callCameraFailed,
+          action: (l10n.callRetry, onRetryCamera),
+        ),
       if (!ended && media.encrypted == false)
         _CallBanner(
           icon: Icons.no_encryption_outlined,
@@ -484,6 +722,12 @@ class _CallBanners extends StatelessWidget {
           icon: Icons.gpp_maybe_outlined,
           title: l10n.callPeerUnverified,
           details: l10n.callPeerUnverifiedDetails,
+        ),
+      if (!ended && unknown > 0)
+        _CallBanner(
+          icon: Icons.help_outline,
+          title: l10n.callUnknownParticipants(unknown),
+          details: l10n.callUnknownParticipantsDetails,
         ),
     ];
     if (banners.isEmpty) return const SizedBox.shrink();
@@ -602,15 +846,23 @@ class _CallBanner extends StatelessWidget {
 class _CallControls extends StatelessWidget {
   const _CallControls({
     required this.microphoneOn,
+    required this.cameraOn,
     required this.devices,
+    required this.compact,
     required this.onSetMicrophone,
+    required this.onSetCamera,
     required this.onUseDevice,
     required this.onHangUp,
   });
 
   final bool microphoneOn;
+  final bool cameraOn;
   final CallMediaDevices devices;
+
+  /// In a column at the side, without labels.
+  final bool compact;
   final ValueChanged<bool> onSetMicrophone;
+  final ValueChanged<bool> onSetCamera;
   final ValueChanged<MediaDevice> onUseDevice;
   final VoidCallback onHangUp;
 
@@ -618,48 +870,113 @@ class _CallControls extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final colorScheme = Theme.of(context).colorScheme;
-    final hasDevices =
+    final mobile = switch (Theme.of(context).platform) {
+      TargetPlatform.android || TargetPlatform.iOS => true,
+      _ => false,
+    };
+    // Phones turn between their front and back camera; desktops choose
+    // from the menu, with the other devices.
+    final cameraInMenu = !mobile && devices.videoInputs.isNotEmpty;
+    final nextCamera = mobile && cameraOn && devices.videoInputs.length > 1
+        ? nextCameraOf(devices)
+        : null;
+    final hasAudioDevices =
         (devices.choice.audioOutput && devices.audioOutputs.isNotEmpty) ||
         (devices.choice.audioInput && devices.audioInputs.isNotEmpty);
+    final size = compact ? 48.0 : 64.0;
+    RoundCallAction tonal(
+      IconData icon,
+      String label,
+      VoidCallback onPressed,
+    ) => RoundCallAction(
+      icon: icon,
+      label: label,
+      background: colorScheme.secondaryContainer,
+      foreground: colorScheme.onSecondaryContainer,
+      size: size,
+      labelled: !compact,
+      onPressed: onPressed,
+    );
 
+    final actions = <Widget>[
+      tonal(
+        microphoneOn ? Icons.mic : Icons.mic_off,
+        microphoneOn ? l10n.callMute : l10n.callUnmute,
+        () => onSetMicrophone(!microphoneOn),
+      ),
+      tonal(
+        cameraOn ? Icons.videocam : Icons.videocam_off,
+        cameraOn ? l10n.callCameraOff : l10n.callCameraOn,
+        () => onSetCamera(!cameraOn),
+      ),
+      if (nextCamera != null)
+        tonal(
+          Icons.flip_camera_android,
+          l10n.callSwitchCamera,
+          () => onUseDevice(nextCamera),
+        ),
+      if (hasAudioDevices || cameraInMenu)
+        _DeviceMenu(
+          devices: devices,
+          withCameras: cameraInMenu,
+          onUseDevice: onUseDevice,
+          button: (icon, label, onPressed) => tonal(icon, label, onPressed),
+        ),
+      RoundCallAction(
+        icon: Icons.call_end,
+        label: l10n.callHangUp,
+        background: colorScheme.error,
+        foreground: colorScheme.onError,
+        size: size,
+        labelled: !compact,
+        onPressed: onHangUp,
+      ),
+    ];
+    if (compact) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final (index, action) in actions.indexed) ...[
+            if (index > 0) const SizedBox(height: 8),
+            action,
+          ],
+        ],
+      );
+    }
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceAround,
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: RoundCallAction(
-            icon: microphoneOn ? Icons.mic : Icons.mic_off,
-            label: microphoneOn ? l10n.callMute : l10n.callUnmute,
-            background: colorScheme.secondaryContainer,
-            foreground: colorScheme.onSecondaryContainer,
-            onPressed: () => onSetMicrophone(!microphoneOn),
-          ),
-        ),
-        if (hasDevices)
-          Expanded(
-            child: _AudioDeviceMenu(devices: devices, onUseDevice: onUseDevice),
-          ),
-        Expanded(
-          child: RoundCallAction(
-            icon: Icons.call_end,
-            label: l10n.callHangUp,
-            background: colorScheme.error,
-            foreground: colorScheme.onError,
-            onPressed: onHangUp,
-          ),
-        ),
-      ],
+      children: [for (final action in actions) Expanded(child: action)],
     );
   }
 }
 
-/// Where the call's audio plays and which microphone it takes, for the kinds
-/// the platform lets the call choose.
-class _AudioDeviceMenu extends StatelessWidget {
-  const _AudioDeviceMenu({required this.devices, required this.onUseDevice});
+/// The camera after the one in use, in the order the platform lists them,
+/// as a phone's button for turning from the front camera to the back.
+@visibleForTesting
+MediaDevice? nextCameraOf(CallMediaDevices devices) {
+  final cameras = devices.videoInputs;
+  if (cameras.isEmpty) return null;
+  final current = devices.chosen[CallDeviceKind.videoInput]?.deviceId;
+  final index = cameras.indexWhere((camera) => camera.deviceId == current);
+  return cameras[(index + 1) % cameras.length];
+}
+
+/// Where the call's audio plays, which microphone it takes and, on
+/// desktops, which camera, for the kinds the platform lets the call choose.
+class _DeviceMenu extends StatelessWidget {
+  const _DeviceMenu({
+    required this.devices,
+    required this.withCameras,
+    required this.onUseDevice,
+    required this.button,
+  });
 
   final CallMediaDevices devices;
+  final bool withCameras;
   final ValueChanged<MediaDevice> onUseDevice;
+  final Widget Function(IconData icon, String label, VoidCallback onPressed)
+  button;
 
   @override
   Widget build(BuildContext context) {
@@ -710,14 +1027,17 @@ class _AudioDeviceMenu extends StatelessWidget {
             CallDeviceKind.audioInput,
             devices.audioInputs,
           ),
+        if (withCameras)
+          ...section(
+            l10n.callCamera,
+            CallDeviceKind.videoInput,
+            devices.videoInputs,
+          ),
       ],
-      builder: (context, controller, _) => RoundCallAction(
-        icon: Icons.volume_up,
-        label: l10n.callAudioDevices,
-        background: colorScheme.secondaryContainer,
-        foreground: colorScheme.onSecondaryContainer,
-        onPressed: () =>
-            controller.isOpen ? controller.close() : controller.open(),
+      builder: (context, controller, _) => button(
+        withCameras ? Icons.tune : Icons.volume_up,
+        withCameras ? l10n.callDevices : l10n.callAudioDevices,
+        () => controller.isOpen ? controller.close() : controller.open(),
       ),
     );
   }

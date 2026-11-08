@@ -77,15 +77,27 @@ CallMediaParticipant peerMedia({
   bool unverified = false,
   bool undecryptable = false,
   bool speaking = false,
+  bool video = false,
 }) => CallMediaParticipant(
   member: participant(userId),
   identity: '$userId-identity',
   unverifiedDevice: unverified,
   audioPublished: audioPublished,
   audioMuted: audioMuted,
+  videoPublished: video,
   speaking: speaking,
   undecryptable: undecryptable,
 );
+
+/// Media on the SFU that no membership of the call claims.
+CallMediaParticipant unknownMedia(String identity, {bool video = false}) =>
+    CallMediaParticipant(
+      member: null,
+      identity: identity,
+      unverifiedDevice: false,
+      audioPublished: true,
+      videoPublished: video,
+    );
 
 CallMediaState mediaState({
   CallSession? session,
@@ -95,6 +107,8 @@ CallMediaState mediaState({
   Uri? sfu,
   bool microphoneWanted = true,
   bool microphoneFailed = false,
+  bool cameraWanted = false,
+  bool cameraFailed = false,
   CallMediaDevices devices = const CallMediaDevices(
     choice: CallDeviceChoice(audioInput: true, audioOutput: true),
   ),
@@ -108,6 +122,9 @@ CallMediaState mediaState({
     microphoneWanted: microphoneWanted,
     microphoneOn: microphoneWanted,
     microphoneFailed: microphoneFailed,
+    cameraWanted: cameraWanted,
+    cameraOn: cameraWanted && !cameraFailed,
+    cameraFailed: cameraFailed,
   ),
   participants: participants,
   devices: devices,

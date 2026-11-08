@@ -2837,6 +2837,100 @@
       }
     }
   },
+  "callStartVideo": "Start video call",
+  "@callStartVideo": {
+    "description": "Header button that starts the room's call with the camera on."
+  },
+  "callJoinVideo": "Join with video",
+  "@callJoinVideo": {
+    "description": "Header button that joins the room's ongoing call with the camera on."
+  },
+  "callSelf": "You",
+  "@callSelf": {
+    "description": "Name on the tile of the user's own camera in a call."
+  },
+  "callUnknownParticipant": "Unknown participant",
+  "@callUnknownParticipant": {
+    "description": "Name on the tile of call media that no member of the room's call claims."
+  },
+  "callUnknownParticipantDetails": "Not a member of this call",
+  "@callUnknownParticipantDetails": {
+    "description": "Tooltip on the tile of call media that no member of the room's call claims."
+  },
+  "callUnknownParticipants": "{count, plural, =1{1 unknown participant is in the call} other{{count} unknown participants are in the call}}",
+  "@callUnknownParticipants": {
+    "description": "Notice for call media on the server that no member of the room's call claims.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "callUnknownParticipantsDetails": "The call server has media from them, but no member of this room claims it, so who sends it is unknown.",
+  "@callUnknownParticipantsDetails": {
+    "description": "Details of callUnknownParticipants."
+  },
+  "callTileNoMedia": "Connecting media…",
+  "@callTileNoMedia": {
+    "description": "State of a call tile whose device has not reached the call server yet."
+  },
+  "callTileSpeaking": "Speaking",
+  "@callTileSpeaking": {
+    "description": "State of a call tile, for screen readers."
+  },
+  "callTileUndecryptable": "Cannot decrypt media",
+  "@callTileUndecryptable": {
+    "description": "Indicator on a call tile whose media does not decrypt."
+  },
+  "callTilePin": "Show large",
+  "@callTilePin": {
+    "description": "Action on a call tile that puts it in the spotlight."
+  },
+  "callTileUnpin": "Show everyone",
+  "@callTileUnpin": {
+    "description": "Action on the call tile in the spotlight that goes back to the grid."
+  },
+  "callEndEveryoneLeft": "Everyone else left",
+  "@callEndEveryoneLeft": {
+    "description": "Why a group call ended."
+  },
+  "callCameraFailed": "The camera could not be used.",
+  "@callCameraFailed": {
+    "description": "Notice in a call when capturing the camera failed."
+  },
+  "callCameraOn": "Turn on camera",
+  "@callCameraOn": {
+    "description": "Call control."
+  },
+  "callCameraOff": "Turn off camera",
+  "@callCameraOff": {
+    "description": "Call control."
+  },
+  "callSwitchCamera": "Switch camera",
+  "@callSwitchCamera": {
+    "description": "Call control on phones: front or back camera."
+  },
+  "callDevices": "Devices",
+  "@callDevices": {
+    "description": "Call control: menu of microphones, speakers and cameras."
+  },
+  "callCamera": "Camera",
+  "@callCamera": {
+    "description": "Section of the call's device menu."
+  },
+  "callInRoom": "Call in {room}",
+  "@callInRoom": {
+    "description": "Ongoing call bar of a group call while the call screen is closed.",
+    "placeholders": {
+      "room": {
+        "type": "String"
+      }
+    }
+  },
+  "shortcutsToggleCamera": "Turn the camera on or off in a call",
+  "@shortcutsToggleCamera": {
+    "description": "Keyboard shortcut help."
+  },
   "shortcutsCallsSection": "Calls",
   "shortcutsAnswerCall": "Answer the ringing call",
   "shortcutsDeclineCall": "Decline the ringing call",

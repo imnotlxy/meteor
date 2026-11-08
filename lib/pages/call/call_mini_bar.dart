@@ -1,13 +1,18 @@
 // The call this device is in while its screen is not up: a small dark bar
 // floating at the bottom of the list, or of the page, with who the call is
-// with, how long it has gone on, and buttons to mute and hang up. Tapping it
-// brings the call screen back.
+// with, or the camera of whoever speaks, how long it has gone on, and
+// buttons to mute and hang up. Tapping it brings the call screen back.
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:livekit_client/livekit_client.dart'
+    show VideoTrack, VideoTrackRenderer, VideoViewFit;
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/call/call_center.dart';
+import 'package:meteor/services/call/call_media_controller.dart';
 
+import 'call_media_select.dart';
 import 'call_peer.dart';
 import 'call_scope.dart';
 import 'call_status.dart';
@@ -95,9 +100,13 @@ class CallMiniBar extends StatelessWidget {
         final ended = status.stage == CallStage.ended;
         final session = media.session;
         final since = session == null ? null : callConnectedSince(session);
-        final speaking =
-            status.stage == CallStage.inCall &&
-            media.participants.any((p) => p.member != null && p.speaking);
+        final inCall = status.stage == CallStage.inCall;
+        final room = call.room;
+        final others = session == null ? 0 : othersIn(session).length;
+        // A group call goes by its room, unless it is down to one other.
+        final name = room != null && !room.isDirect && others != 1
+            ? l10n.callInRoom(room.name)
+            : peer.name;
         final microphoneOn =
             media.local.microphoneWanted && !call.microphoneDenied;
         final statusStyle = theme.textTheme.bodySmall?.copyWith(
@@ -107,7 +116,7 @@ class CallMiniBar extends StatelessWidget {
         return Semantics(
           container: true,
           button: true,
-          label: l10n.callWith(peer.name),
+          label: l10n.callWith(name),
           child: Material(
             color: colorScheme.inverseSurface,
             elevation: 3,
@@ -121,12 +130,16 @@ class CallMiniBar extends StatelessWidget {
                 child: Row(
                   children: [
                     ExcludeSemantics(
-                      child: CallAvatar(
-                        name: peer.name,
-                        avatarUrl: peer.avatarUrl,
-                        radius: 20,
-                        speaking: speaking,
-                        speakingColor: colorScheme.inversePrimary,
+                      child: _BarPicture(
+                        media: call.media.state,
+                        inCall: inCall,
+                        avatar: (speaking) => CallAvatar(
+                          name: peer.name,
+                          avatarUrl: peer.avatarUrl,
+                          radius: 20,
+                          speaking: speaking,
+                          speakingColor: colorScheme.inversePrimary,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -137,7 +150,7 @@ class CallMiniBar extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              peer.name,
+                              name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.titleSmall?.copyWith(
@@ -208,6 +221,54 @@ class CallMiniBar extends StatelessWidget {
                 ),
               ),
             ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The camera of whoever speaks, or else of the first who sends video; the
+/// avatar, with its ring while someone speaks, as long as nobody does.
+class _BarPicture extends StatelessWidget {
+  const _BarPicture({
+    required this.media,
+    required this.inCall,
+    required this.avatar,
+  });
+
+  final ValueListenable<CallMediaState> media;
+  final bool inCall;
+  final Widget Function(bool speaking) avatar;
+
+  static (VideoTrack?, bool) _pictureOf(CallMediaState state) {
+    final sending = state.participants.where(
+      (p) => p.hasVideo && p.video != null,
+    );
+    final video =
+        (sending.where((p) => p.speaking).firstOrNull ?? sending.firstOrNull)
+            ?.video;
+    final speaking = state.participants.any(
+      (p) => p.member != null && p.speaking,
+    );
+    // The ring only shows without video, so who speaks matters no further.
+    return (video, video == null && speaking);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CallMediaSelect<(VideoTrack?, bool)>(
+      media: media,
+      select: _pictureOf,
+      builder: (context, picture) {
+        final video = picture.$1;
+        if (video == null) return avatar(inCall && picture.$2);
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: SizedBox(
+            width: 64,
+            height: 44,
+            child: VideoTrackRenderer(video, fit: VideoViewFit.cover),
           ),
         );
       },

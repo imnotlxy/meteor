@@ -6999,6 +6999,132 @@ abstract class AppLocalizations {
   /// **'Call with {name}'**
   String callWith(String name);
 
+  /// Header button that starts the room's call with the camera on.
+  ///
+  /// In en, this message translates to:
+  /// **'Start video call'**
+  String get callStartVideo;
+
+  /// Header button that joins the room's ongoing call with the camera on.
+  ///
+  /// In en, this message translates to:
+  /// **'Join with video'**
+  String get callJoinVideo;
+
+  /// Name on the tile of the user's own camera in a call.
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get callSelf;
+
+  /// Name on the tile of call media that no member of the room's call claims.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown participant'**
+  String get callUnknownParticipant;
+
+  /// Tooltip on the tile of call media that no member of the room's call claims.
+  ///
+  /// In en, this message translates to:
+  /// **'Not a member of this call'**
+  String get callUnknownParticipantDetails;
+
+  /// Notice for call media on the server that no member of the room's call claims.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 unknown participant is in the call} other{{count} unknown participants are in the call}}'**
+  String callUnknownParticipants(int count);
+
+  /// Details of callUnknownParticipants.
+  ///
+  /// In en, this message translates to:
+  /// **'The call server has media from them, but no member of this room claims it, so who sends it is unknown.'**
+  String get callUnknownParticipantsDetails;
+
+  /// State of a call tile whose device has not reached the call server yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting media…'**
+  String get callTileNoMedia;
+
+  /// State of a call tile, for screen readers.
+  ///
+  /// In en, this message translates to:
+  /// **'Speaking'**
+  String get callTileSpeaking;
+
+  /// Indicator on a call tile whose media does not decrypt.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot decrypt media'**
+  String get callTileUndecryptable;
+
+  /// Action on a call tile that puts it in the spotlight.
+  ///
+  /// In en, this message translates to:
+  /// **'Show large'**
+  String get callTilePin;
+
+  /// Action on the call tile in the spotlight that goes back to the grid.
+  ///
+  /// In en, this message translates to:
+  /// **'Show everyone'**
+  String get callTileUnpin;
+
+  /// Why a group call ended.
+  ///
+  /// In en, this message translates to:
+  /// **'Everyone else left'**
+  String get callEndEveryoneLeft;
+
+  /// Notice in a call when capturing the camera failed.
+  ///
+  /// In en, this message translates to:
+  /// **'The camera could not be used.'**
+  String get callCameraFailed;
+
+  /// Call control.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on camera'**
+  String get callCameraOn;
+
+  /// Call control.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn off camera'**
+  String get callCameraOff;
+
+  /// Call control on phones: front or back camera.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch camera'**
+  String get callSwitchCamera;
+
+  /// Call control: menu of microphones, speakers and cameras.
+  ///
+  /// In en, this message translates to:
+  /// **'Devices'**
+  String get callDevices;
+
+  /// Section of the call's device menu.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera'**
+  String get callCamera;
+
+  /// Ongoing call bar of a group call while the call screen is closed.
+  ///
+  /// In en, this message translates to:
+  /// **'Call in {room}'**
+  String callInRoom(String room);
+
+  /// Keyboard shortcut help.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn the camera on or off in a call'**
+  String get shortcutsToggleCamera;
+
   /// No description provided for @shortcutsCallsSection.
   ///
   /// In en, this message translates to:

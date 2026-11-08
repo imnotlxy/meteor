@@ -88,13 +88,21 @@ CallStatus callStatusOf({
   };
 }
 
-/// Since when this device and the first other one have both been in the
-/// call, which its duration counts from; `null` while nobody else is.
+/// Since when this device and someone else have both been in the call,
+/// which its duration counts from; `null` while nobody else is. In a group,
+/// the one who has been there longest counts, so that someone joining or
+/// rejoining does not start it over. A membership this device left behind,
+/// such as one of a process that was killed, is older than the one it
+/// joined with now, so the newest counts.
 DateTime? callConnectedSince(CallSession session) {
-  final own = session.participants.where((p) => p.isOwnDevice).firstOrNull;
-  final other = othersIn(session).firstOrNull;
-  if (own == null || other == null) return null;
-  return own.joinedAt.isAfter(other.joinedAt) ? own.joinedAt : other.joinedAt;
+  final own = session.participants
+      .where((p) => p.isOwnDevice)
+      .map((p) => p.joinedAt);
+  final others = othersIn(session).map((p) => p.joinedAt);
+  if (own.isEmpty || others.isEmpty) return null;
+  final joined = own.reduce((a, b) => a.isAfter(b) ? a : b);
+  final first = others.reduce((a, b) => a.isBefore(b) ? a : b);
+  return joined.isAfter(first) ? joined : first;
 }
 
 /// What a room's call button does.
