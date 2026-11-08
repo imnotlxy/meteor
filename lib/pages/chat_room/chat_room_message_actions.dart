@@ -55,7 +55,25 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
           .add(reactionKey);
       _messageInteractionRevision++;
     });
+    // Taking a reaction back is the lesser gesture, so it gets the softer
+    // tick; adding one gets the light tap the voice message send uses too.
+    unawaited(
+      _hasOwnReaction(eventId, reactionKey)
+          ? HapticFeedback.selectionClick()
+          : HapticFeedback.lightImpact(),
+    );
     unawaited(_toggleReactionOnHub(eventId, reactionKey, shortcode));
+  }
+
+  bool _hasOwnReaction(String eventId, String key) {
+    for (final message in _messages) {
+      if (message.eventId == eventId) {
+        return message.reactions.any(
+          (reaction) => reaction.isMe && reaction.key == key,
+        );
+      }
+    }
+    return false;
   }
 
   Future<void> _toggleReactionOnHub(
