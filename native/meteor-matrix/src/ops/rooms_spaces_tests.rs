@@ -716,3 +716,43 @@ async fn an_unknown_space_is_not_left() {
 
     assert_eq!(left.map_err(|error| error.code), Err(ErrorCode::NotFound));
 }
+
+/// `/hierarchy` names the avatar of an invite the store holds back when the
+/// user's settings hide invite avatars.
+#[test]
+fn an_invite_takes_the_avatar_the_store_has_for_it() {
+    let listed = SpaceRoomData {
+        room_id: ROOM.to_owned(),
+        name: "Room".to_owned(),
+        canonical_alias: None,
+        topic: None,
+        avatar_url: Some("mxc://localhost/avatar".to_owned()),
+        is_space: false,
+        joined_members_count: 2,
+        children_count: 0,
+        membership: SpaceRoomMembershipData::None,
+        join_rule: SpaceJoinRuleData::Invite,
+        join_action: join_action(SpaceJoinRuleData::Invite),
+        suggested: false,
+        via: Vec::new(),
+    };
+    let known = |membership: MembershipState| KnownRoom {
+        room_id: RoomId::parse(ROOM).unwrap_or_else(|error| panic!("{error}")),
+        display_name: "Room".to_owned(),
+        canonical_alias: None,
+        topic: None,
+        avatar: None,
+        is_space: false,
+        joined_count: 2,
+        children_count: 0,
+        membership,
+        join_rule: None,
+        is_outdated_version: false,
+    };
+
+    let invited = with_known(listed.clone(), Some(&known(MembershipState::Invite)));
+    let joined = with_known(listed, Some(&known(MembershipState::Join)));
+
+    assert_eq!(invited.avatar_url, None);
+    assert_eq!(joined.avatar_url.as_deref(), Some("mxc://localhost/avatar"));
+}

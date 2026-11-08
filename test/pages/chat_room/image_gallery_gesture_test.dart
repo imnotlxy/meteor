@@ -9,6 +9,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/message_image_repository.dart';
 
+import '../../support/media_previews.dart';
 import '../../support/silent_native.dart';
 
 final Uint8List _transparentPng = Uint8List.fromList(const [
@@ -21,6 +22,7 @@ final Uint8List _transparentPng = Uint8List.fromList(const [
 ]);
 
 void main() {
+  showMediaPreviews();
   useSilentNative();
   Future<void> pumpGallery(WidgetTester tester) async {
     tester.view.physicalSize = const Size(720, 1280);

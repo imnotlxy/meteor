@@ -18,6 +18,7 @@ import 'package:meteor/models/json.dart';
 import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/models/login_types.dart';
 import 'package:meteor/models/media_file.dart';
+import 'package:meteor/models/media_preview_config.dart';
 import 'package:meteor/models/message_edit_history.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/notification_defaults.dart';
@@ -1308,6 +1309,20 @@ abstract base class AccountCommands {
   /// The account's recently used emoji, most used first.
   Future<List<String>> recentEmoji() => _stringList('recent_emoji');
 
+  /// What sync last stored, with Element's defaults for what is not set.
+  Future<MediaPreviewConfig> mediaPreviewConfig() =>
+      _decode('media_preview_config', {}, MediaPreviewConfig.fromJson);
+
+  /// Changes what is given and keeps the rest; the change comes back through
+  /// [HubEvents.mediaPreviewConfig] once sync brings it.
+  Future<void> setMediaPreviewConfig({
+    MediaPreviewMode? mediaPreviews,
+    bool? hidesInviteAvatars,
+  }) => _call('set_media_preview_config', {
+    'mediaPreviews': ?mediaPreviews?.name,
+    'hidesInviteAvatars': ?hidesInviteAvatars,
+  });
+
   /// Counts one use of each of [emoji]; Rust writes them in the background
   /// and reports the new list through [HubEvents.recentEmoji].
   Future<void> recordRecentEmoji(Iterable<String> emoji) =>
@@ -2148,6 +2163,11 @@ abstract base class AccountEventStreams {
   Stream<List<String>> get recentEmoji => _on(
     'recent_emoji',
     (payload) => List.unmodifiable((payload as List<Object?>).cast<String>()),
+  );
+
+  Stream<MediaPreviewConfig> get mediaPreviewConfig => _on(
+    'media_preview_config',
+    (payload) => MediaPreviewConfig.fromJson(payload as JsonMap),
   );
 
   Stream<VerificationStatus> get verificationStatus => _on(

@@ -6152,6 +6152,60 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get notificationRulesSaveFailed =>
       'Could not change the notification rules';
+
+  @override
+  String get mediaPreviewShowImage => 'Show image';
+
+  @override
+  String get mediaPreviewShowVideo => 'Show video';
+
+  @override
+  String get mediaPreviewHidden => 'Media hidden';
+
+  @override
+  String get mediaPreviewSettingsTitle => 'Media previews';
+
+  @override
+  String get mediaPreviewShowGroup => 'Show images and videos';
+
+  @override
+  String get mediaPreviewAlways => 'Always';
+
+  @override
+  String get mediaPreviewAlwaysHelp => 'In every room';
+
+  @override
+  String get mediaPreviewPrivate => 'In private rooms';
+
+  @override
+  String get mediaPreviewPrivateHelp =>
+      'In direct chats and rooms people join by invite or request. Elsewhere, tap to show.';
+
+  @override
+  String get mediaPreviewNever => 'Never';
+
+  @override
+  String get mediaPreviewNeverHelp => 'Tap an image or video to show it.';
+
+  @override
+  String get mediaPreviewOwnNote =>
+      'Your own images and videos always show. These settings are kept in your account, so other apps you sign in to follow them too.';
+
+  @override
+  String get mediaPreviewInvitesGroup => 'Invites';
+
+  @override
+  String get mediaPreviewHideInviteAvatars => 'Hide avatars in invites';
+
+  @override
+  String get mediaPreviewHideInviteAvatarsHelp =>
+      'Don\'t show the avatars of rooms and people that invite you';
+
+  @override
+  String get mediaPreviewSaveFailed => 'Could not change media previews';
+
+  @override
+  String get mediaPreviewLoadFailed => 'Could not load media preview settings';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -12016,4 +12070,56 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get notificationRulesSaveFailed => '无法修改通知规则';
+
+  @override
+  String get mediaPreviewShowImage => '显示图片';
+
+  @override
+  String get mediaPreviewShowVideo => '显示视频';
+
+  @override
+  String get mediaPreviewHidden => '媒体已隐藏';
+
+  @override
+  String get mediaPreviewSettingsTitle => '媒体预览';
+
+  @override
+  String get mediaPreviewShowGroup => '显示图片和视频';
+
+  @override
+  String get mediaPreviewAlways => '总是显示';
+
+  @override
+  String get mediaPreviewAlwaysHelp => '在所有房间中';
+
+  @override
+  String get mediaPreviewPrivate => '仅在私密房间显示';
+
+  @override
+  String get mediaPreviewPrivateHelp => '私聊和需要邀请或申请才能加入的房间。其他房间中点按才显示。';
+
+  @override
+  String get mediaPreviewNever => '从不显示';
+
+  @override
+  String get mediaPreviewNeverHelp => '点按图片或视频才显示。';
+
+  @override
+  String get mediaPreviewOwnNote =>
+      '你自己发送的图片和视频总是显示。这些设置保存在你的账号中，你登录的其他应用也会遵循。';
+
+  @override
+  String get mediaPreviewInvitesGroup => '邀请';
+
+  @override
+  String get mediaPreviewHideInviteAvatars => '隐藏邀请中的头像';
+
+  @override
+  String get mediaPreviewHideInviteAvatarsHelp => '不显示邀请你的房间和用户的头像';
+
+  @override
+  String get mediaPreviewSaveFailed => '无法更改媒体预览设置';
+
+  @override
+  String get mediaPreviewLoadFailed => '无法加载媒体预览设置';
 }

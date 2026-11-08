@@ -6152,4 +6152,58 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get notificationRulesSaveFailed =>
       'Could not change the notification rules';
+
+  @override
+  String get mediaPreviewShowImage => 'Show image';
+
+  @override
+  String get mediaPreviewShowVideo => 'Show video';
+
+  @override
+  String get mediaPreviewHidden => 'Media hidden';
+
+  @override
+  String get mediaPreviewSettingsTitle => 'Media previews';
+
+  @override
+  String get mediaPreviewShowGroup => 'Show images and videos';
+
+  @override
+  String get mediaPreviewAlways => 'Always';
+
+  @override
+  String get mediaPreviewAlwaysHelp => 'In every room';
+
+  @override
+  String get mediaPreviewPrivate => 'In private rooms';
+
+  @override
+  String get mediaPreviewPrivateHelp =>
+      'In direct chats and rooms people join by invite or request. Elsewhere, tap to show.';
+
+  @override
+  String get mediaPreviewNever => 'Never';
+
+  @override
+  String get mediaPreviewNeverHelp => 'Tap an image or video to show it.';
+
+  @override
+  String get mediaPreviewOwnNote =>
+      'Your own images and videos always show. These settings are kept in your account, so other apps you sign in to follow them too.';
+
+  @override
+  String get mediaPreviewInvitesGroup => 'Invites';
+
+  @override
+  String get mediaPreviewHideInviteAvatars => 'Hide avatars in invites';
+
+  @override
+  String get mediaPreviewHideInviteAvatarsHelp =>
+      'Don\'t show the avatars of rooms and people that invite you';
+
+  @override
+  String get mediaPreviewSaveFailed => 'Could not change media previews';
+
+  @override
+  String get mediaPreviewLoadFailed => 'Could not load media preview settings';
 }

@@ -2,7 +2,7 @@
 
 use super::{
     account::AccountView,
-    name, preview,
+    media_previews, name, preview,
     push::{self, RoomPush},
     row::active_members,
     rules::RoomRules,
@@ -10,7 +10,10 @@ use super::{
     tags::{FAVOURITE_TAG, USER_TAG_PREFIX, stored_tags},
     upgrades,
 };
-use meteor_dto::{AccountUnreadData, InviterData, RoomNotificationModeData, RoomSummaryData};
+use meteor_dto::{
+    AccountUnreadData, InviterData, MessagePreviewData, RoomMessageBriefData,
+    RoomNotificationModeData, RoomSummaryData,
+};
 use meteor_store::{DraftKind, MemberRow, ReadTx, RoomRow as StoredRoom, StoreError};
 use ruma::{OwnedUserId, events::room::member::MembershipState};
 use serde_json::Value;
@@ -77,10 +80,13 @@ pub(crate) fn summary(
     } else {
         None
     };
+    let hides_avatar =
+        is_invited && media_previews::hides_invite_avatar(tx, room_id, account.media_previews)?;
     let avatar_url = direct_member
         .as_ref()
         .and_then(|member| member.avatar.as_ref())
         .or(room.avatar.as_ref())
+        .filter(|_| !hides_avatar)
         .map(ToString::to_string);
     let direct_user_id = direct_member
         .map(|member| member.user_id)
@@ -131,6 +137,13 @@ pub(crate) fn summary(
         None
     };
 
+    let shows_media_previews =
+        media_previews::shows_media_previews(tx, room_id, account.media_previews)?;
+    let mut last_message = preview::brief(tx, room, rules, &push, account)?;
+    if !shows_media_previews {
+        last_message.iter_mut().for_each(hide_others_thumbnail);
+    }
+
     Ok(Some(RoomSummaryData {
         id: room_id.to_string(),
         name: room.name.clone().unwrap_or_else(|| room_id.to_string()),
@@ -144,7 +157,7 @@ pub(crate) fn summary(
         is_space: room.is_space,
         active_members_count: u32::try_from(active_members(room)).unwrap_or(u32::MAX),
         joined_members_count: u32::try_from(room.joined_count).unwrap_or(u32::MAX),
-        last_message: preview::brief(tx, room, rules, &push, account)?,
+        last_message,
         unread_count: u32::try_from(room.notification_count).unwrap_or(u32::MAX),
         unread_mentions_count: u32::try_from(room.highlight_count).unwrap_or(u32::MAX),
         is_marked_unread: !is_invited && room.marked_unread,
@@ -162,7 +175,21 @@ pub(crate) fn summary(
         successor: links.successor,
         predecessor: links.predecessor,
         is_outdated_version: links.is_outdated_version,
+        shows_media_previews,
     }))
+}
+
+/// The room list would otherwise download what the timeline holds back.
+fn hide_others_thumbnail(brief: &mut RoomMessageBriefData) {
+    if brief.is_own_message {
+        return;
+    }
+    match &mut brief.preview {
+        MessagePreviewData::Image { thumbnail, .. }
+        | MessagePreviewData::Video { thumbnail, .. }
+        | MessagePreviewData::Sticker { thumbnail, .. } => *thumbnail = None,
+        _ => {}
+    }
 }
 
 /// What a room adds to its account's total: what is unread and would notify.

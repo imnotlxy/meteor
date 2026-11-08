@@ -9824,6 +9824,108 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not change the notification rules'**
   String get notificationRulesSaveFailed;
+
+  /// No description provided for @mediaPreviewShowImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Show image'**
+  String get mediaPreviewShowImage;
+
+  /// No description provided for @mediaPreviewShowVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Show video'**
+  String get mediaPreviewShowVideo;
+
+  /// No description provided for @mediaPreviewHidden.
+  ///
+  /// In en, this message translates to:
+  /// **'Media hidden'**
+  String get mediaPreviewHidden;
+
+  /// No description provided for @mediaPreviewSettingsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Media previews'**
+  String get mediaPreviewSettingsTitle;
+
+  /// No description provided for @mediaPreviewShowGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Show images and videos'**
+  String get mediaPreviewShowGroup;
+
+  /// No description provided for @mediaPreviewAlways.
+  ///
+  /// In en, this message translates to:
+  /// **'Always'**
+  String get mediaPreviewAlways;
+
+  /// No description provided for @mediaPreviewAlwaysHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'In every room'**
+  String get mediaPreviewAlwaysHelp;
+
+  /// No description provided for @mediaPreviewPrivate.
+  ///
+  /// In en, this message translates to:
+  /// **'In private rooms'**
+  String get mediaPreviewPrivate;
+
+  /// No description provided for @mediaPreviewPrivateHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'In direct chats and rooms people join by invite or request. Elsewhere, tap to show.'**
+  String get mediaPreviewPrivateHelp;
+
+  /// No description provided for @mediaPreviewNever.
+  ///
+  /// In en, this message translates to:
+  /// **'Never'**
+  String get mediaPreviewNever;
+
+  /// No description provided for @mediaPreviewNeverHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap an image or video to show it.'**
+  String get mediaPreviewNeverHelp;
+
+  /// No description provided for @mediaPreviewOwnNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Your own images and videos always show. These settings are kept in your account, so other apps you sign in to follow them too.'**
+  String get mediaPreviewOwnNote;
+
+  /// No description provided for @mediaPreviewInvitesGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Invites'**
+  String get mediaPreviewInvitesGroup;
+
+  /// No description provided for @mediaPreviewHideInviteAvatars.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide avatars in invites'**
+  String get mediaPreviewHideInviteAvatars;
+
+  /// No description provided for @mediaPreviewHideInviteAvatarsHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Don\'t show the avatars of rooms and people that invite you'**
+  String get mediaPreviewHideInviteAvatarsHelp;
+
+  /// No description provided for @mediaPreviewSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change media previews'**
+  String get mediaPreviewSaveFailed;
+
+  /// No description provided for @mediaPreviewLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load media preview settings'**
+  String get mediaPreviewLoadFailed;
 }
 
 class _AppLocalizationsDelegate

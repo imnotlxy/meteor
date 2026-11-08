@@ -130,17 +130,19 @@ class Actor {
     {'avatar_url': avatarUrl},
   );
 
-  /// Creates an unencrypted private room and returns its id. [aliasLocalPart]
-  /// also gives it the address made of that and the name of the server.
+  /// Creates an unencrypted private room, or with [isPublic] one anybody may
+  /// join, and returns its id. [aliasLocalPart] also gives it the address
+  /// made of that and the name of the server.
   Future<String> createRoom(
     String name, {
     List<Actor> invite = const [],
     String? aliasLocalPart,
     bool isDirect = false,
+    bool isPublic = false,
   }) async {
     final room = await _request('POST', '$_clientApi/createRoom', {
       'name': name,
-      'preset': 'private_chat',
+      'preset': isPublic ? 'public_chat' : 'private_chat',
       'invite': [for (final actor in invite) actor.userId],
       'room_alias_name': ?aliasLocalPart,
       if (isDirect) 'is_direct': true,
@@ -313,6 +315,22 @@ class Actor {
   Future<String> keyBackupVersion() async {
     final backup = await _request('GET', '$_clientApi/room_keys/version');
     return backup['version'] as String;
+  }
+
+  /// This user's account data of the given [type]; null when there is none.
+  Future<Map<String, Object?>?> accountData(String type) async {
+    try {
+      return await _request(
+        'GET',
+        '$_clientApi/user/${Uri.encodeComponent(userId)}/account_data/'
+            '${Uri.encodeComponent(type)}',
+      );
+    } on ActorRequestFailed catch (failure) {
+      if (failure.status == HttpStatus.notFound) {
+        return null;
+      }
+      rethrow;
+    }
   }
 
   /// Publishes [content] as this user's account data of the given [type].

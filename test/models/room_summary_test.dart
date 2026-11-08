@@ -24,6 +24,7 @@ void main() {
     'unreadMentionsCount': 0,
     'isMarkedUnread': isMarkedUnread,
     'isOutdatedVersion': false,
+    'showsMediaPreviews': true,
     'directUserId': null,
     'aliases': <String>[],
     'folders': <String>[],
@@ -96,6 +97,7 @@ void main() {
         'via': ['example.org'],
       },
       'isOutdatedVersion': true,
+      'showsMediaPreviews': true,
     });
     expect(room.successor, const RoomSuccessor(roomId: '!new:localhost'));
     expect(

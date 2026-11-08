@@ -290,6 +290,7 @@ void main() {
       'imageSource': '{"url":"mxc://localhost/i"}',
       'timestampMillis': 0,
       'isSpoiler': true,
+      'isMe': false,
     });
     expect(item.isSpoiler, isTrue);
   });

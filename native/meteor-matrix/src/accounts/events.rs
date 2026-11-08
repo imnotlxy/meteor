@@ -9,10 +9,11 @@ use crate::rooms::RoomListSnapshot;
 use futures_util::future::BoxFuture;
 use meteor_dto::{
     AccountId, AccountUnreadData, CallMediaKeyData, CallSessionData, ErrorCode, HubResult,
-    IncomingCallData, KnockRequestsData, NotificationDefaultsData, OwnMembershipData,
-    PinnedMessagesData, RoomIdentityWarningsData, RoomKeyDownloadData, RoomListChangedData,
-    SearchIndexCoverageData, SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData,
-    TypingUsersData, UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
+    IncomingCallData, KnockRequestsData, MediaPreviewConfigData, NotificationDefaultsData,
+    OwnMembershipData, PinnedMessagesData, RoomIdentityWarningsData, RoomKeyDownloadData,
+    RoomListChangedData, SearchIndexCoverageData, SpaceRoomData, SpaceRoomListData, SyncStatusData,
+    TransferData, TypingUsersData, UserIdentitiesChangedData, UserPresenceData,
+    VerificationStatusResponse,
 };
 use serde::Serialize;
 
@@ -110,6 +111,8 @@ events! {
         NotificationDefaults(NotificationDefaultsData) = "notification_defaults",
         /// The account's recently used emoji, most used first.
         RecentEmoji(Vec<String>) = "recent_emoji",
+        /// The account's MSC4278 settings changed, here or elsewhere.
+        MediaPreviewConfig(MediaPreviewConfigData) = "media_preview_config",
         VerificationStatus(VerificationStatusResponse) = "verification_status",
         TimelineChanged(TimelineChanged) = "timeline_changed",
         TimelineHistoryGap(TimelineHistoryGap) = "timeline_history_gap",
@@ -274,7 +277,7 @@ mod tests {
         for name in names {
             assert!(PROTOCOL.contains(&format!("`{name}`")), "{name}");
         }
-        assert_eq!(AccountEvent::NAMES.len(), 27);
+        assert_eq!(AccountEvent::NAMES.len(), 28);
         assert_eq!(AppEvent::NAMES.len(), 8);
     }
 

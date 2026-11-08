@@ -12,6 +12,8 @@ import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 
+import '../../support/media_previews.dart';
+
 const _roomId = '!room:localhost';
 
 ChatMessage _image(String id, {String mimeType = 'image/gif'}) => ChatMessage(
@@ -32,6 +34,7 @@ ChatMessage _image(String id, {String mimeType = 'image/gif'}) => ChatMessage(
 );
 
 void main() {
+  showMediaPreviews();
   final repository = MessageImageRepository.instance;
   final originalFetcher = repository.fetcher;
   late List<({bool original, bool animated})> fetches;

@@ -14,7 +14,7 @@ use meteor_rules::{
 };
 use meteor_timeline::event::read_event;
 use ruma::{
-    RoomId, UInt,
+    RoomId, UInt, UserId,
     api::{
         Direction,
         client::{filter::RoomEventFilter, message::get_message_events},
@@ -57,9 +57,10 @@ impl Media {
                 .send_with(request, SendOptions::waiting_out_rate_limits())
                 .await
                 .map_err(|error| error.to_hub("Failed to load room media"))?;
+            let own_user = crypto.machine().user_id().to_owned();
             for event in &messages.chunk {
                 let plain = readable(crypto, room_id, event).await;
-                items.extend(plain.and_then(|event| room_media_item(&event)));
+                items.extend(plain.and_then(|event| room_media_item(&event, &own_user)));
             }
             // Some servers answer the last page with an unchanged token
             // instead of omitting it, which would otherwise page forever.
@@ -110,7 +111,10 @@ fn media_event_filter() -> RoomEventFilter {
 /// Redacted and undecryptable events, edits and other message types yield
 /// `None`. Stickers are left out like in the image gallery: they are reactions
 /// more than shared media.
-fn room_media_item(raw: &Raw<AnySyncTimelineEvent>) -> Option<RoomMediaHistoryItemData> {
+fn room_media_item(
+    raw: &Raw<AnySyncTimelineEvent>,
+    own_user: &UserId,
+) -> Option<RoomMediaHistoryItemData> {
     let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
         SyncMessageLikeEvent::Original(event),
     ))) = read_event(raw)
@@ -137,6 +141,7 @@ fn room_media_item(raw: &Raw<AnySyncTimelineEvent>) -> Option<RoomMediaHistoryIt
         size: media.size,
         is_spoiler: spoiler.is_some(),
         spoiler_reason: spoiler.and_then(|spoiler| spoiler.reason),
+        is_me: event.sender == own_user,
         timestamp_millis: event.origin_server_ts.get().into(),
     })
 }

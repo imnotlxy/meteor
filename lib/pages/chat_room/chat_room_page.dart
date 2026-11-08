@@ -26,6 +26,8 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/constants/layout.dart';
+import 'package:meteor/services/media_preview_policy.dart';
+import 'package:meteor/widgets/media_preview_gate.dart';
 import 'package:meteor/widgets/chat_background.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/chat_call.dart';

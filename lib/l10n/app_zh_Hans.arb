@@ -1612,5 +1612,22 @@
   "notificationRulesCalls": "通话",
   "notificationRulesCallsDescription": "有人呼叫你时通知",
   "notificationRulesLoadFailed": "无法加载通知规则",
-  "notificationRulesSaveFailed": "无法修改通知规则"
+  "notificationRulesSaveFailed": "无法修改通知规则",
+  "mediaPreviewShowImage": "显示图片",
+  "mediaPreviewShowVideo": "显示视频",
+  "mediaPreviewHidden": "媒体已隐藏",
+  "mediaPreviewSettingsTitle": "媒体预览",
+  "mediaPreviewShowGroup": "显示图片和视频",
+  "mediaPreviewAlways": "总是显示",
+  "mediaPreviewAlwaysHelp": "在所有房间中",
+  "mediaPreviewPrivate": "仅在私密房间显示",
+  "mediaPreviewPrivateHelp": "私聊和需要邀请或申请才能加入的房间。其他房间中点按才显示。",
+  "mediaPreviewNever": "从不显示",
+  "mediaPreviewNeverHelp": "点按图片或视频才显示。",
+  "mediaPreviewOwnNote": "你自己发送的图片和视频总是显示。这些设置保存在你的账号中，你登录的其他应用也会遵循。",
+  "mediaPreviewInvitesGroup": "邀请",
+  "mediaPreviewHideInviteAvatars": "隐藏邀请中的头像",
+  "mediaPreviewHideInviteAvatarsHelp": "不显示邀请你的房间和用户的头像",
+  "mediaPreviewSaveFailed": "无法更改媒体预览设置",
+  "mediaPreviewLoadFailed": "无法加载媒体预览设置"
 }

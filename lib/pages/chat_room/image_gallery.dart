@@ -33,6 +33,7 @@ class _GalleryImageItem {
   final int? imageHeight;
   final DateTime timestamp;
   final bool isSpoiler;
+  final bool isOwn;
 
   const _GalleryImageItem({
     required this.messageId,
@@ -43,6 +44,7 @@ class _GalleryImageItem {
     required this.imageHeight,
     required this.timestamp,
     this.isSpoiler = false,
+    this.isOwn = false,
   });
 
   factory _GalleryImageItem.ofImage(
@@ -59,6 +61,7 @@ class _GalleryImageItem {
       imageHeight: image.height,
       timestamp: message.timestamp,
       isSpoiler: isSpoiler,
+      isOwn: message.isMe,
     );
   }
 
@@ -72,6 +75,7 @@ class _GalleryImageItem {
       imageHeight: data.imageHeight,
       timestamp: data.timestamp,
       isSpoiler: data.isSpoiler,
+      isOwn: data.isMe,
     );
   }
 }
@@ -362,6 +366,11 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
             messageId: image.messageId,
             isSpoiler: image.isSpoiler,
           ) &&
+          !_isMediaPreviewHidden(
+            roomId: widget.roomId,
+            messageId: image.messageId,
+            isOwn: image.isOwn,
+          ) &&
           existingIds.add(image.messageId),
     );
   }
@@ -376,10 +385,23 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     });
   }
 
+  bool get _isCurrentHidden {
+    if (_currentIndex < 0 || _currentIndex >= _images.length) {
+      return false;
+    }
+    final image = _images[_currentIndex];
+    return _isMediaPreviewHidden(
+      roomId: widget.roomId,
+      messageId: image.messageId,
+      isOwn: image.isOwn,
+    );
+  }
+
   Future<void> _openCurrentImageEditor() async {
     if (_images.isEmpty ||
         _currentIndex < 0 ||
-        _currentIndex >= _images.length) {
+        _currentIndex >= _images.length ||
+        _isCurrentHidden) {
       return;
     }
 
@@ -458,24 +480,39 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
                 ),
                 itemCount: _images.length,
                 onPageChanged: _handlePageChanged,
-                itemBuilder: (context, index) => _GalleryImageView(
-                  roomId: widget.roomId,
-                  image: _images[index],
-                  targetWidth: targetWidth,
-                  targetHeight: targetHeight,
-                  onPageDragUpdate: _handlePageDragUpdate,
-                  onPageDragEnd: _handlePageDragEnd,
+                // Settings that change while the gallery is open hide what
+                // they now hide, before it is fetched.
+                itemBuilder: (context, index) => LayoutBuilder(
+                  builder: (context, constraints) => MediaPreviewGate(
+                    roomId: widget.roomId,
+                    messageId: _images[index].messageId,
+                    isOwn: _images[index].isOwn,
+                    kind: HiddenMediaKind.image,
+                    width: constraints.maxWidth,
+                    height: constraints.maxHeight,
+                    builder: (context) => _GalleryImageView(
+                      roomId: widget.roomId,
+                      image: _images[index],
+                      targetWidth: targetWidth,
+                      targetHeight: targetHeight,
+                      onPageDragUpdate: _handlePageDragUpdate,
+                      onPageDragEnd: _handlePageDragEnd,
+                    ),
+                  ),
                 ),
               ),
               PositionedDirectional(
                 top: 0,
                 start: 0,
                 end: 0,
-                child: _GalleryToolbar(
-                  currentIndex: _currentIndex,
-                  imageCount: _images.length,
-                  onBack: () => Navigator.of(context).maybePop(),
-                  onEdit: _openCurrentImageEditor,
+                child: ListenableBuilder(
+                  listenable: MediaPreviewPolicy.instance,
+                  builder: (context, _) => _GalleryToolbar(
+                    currentIndex: _currentIndex,
+                    imageCount: _images.length,
+                    onBack: () => Navigator.of(context).maybePop(),
+                    onEdit: _isCurrentHidden ? null : _openCurrentImageEditor,
+                  ),
                 ),
               ),
               if (_oldest.isLoading || _newest.isLoading)
@@ -519,7 +556,9 @@ class _GalleryToolbar extends StatelessWidget {
   final int currentIndex;
   final int imageCount;
   final VoidCallback onBack;
-  final VoidCallback onEdit;
+
+  /// Null while the current image is hidden, as editing fetches it whole.
+  final VoidCallback? onEdit;
 
   const _GalleryToolbar({
     required this.currentIndex,

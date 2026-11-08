@@ -1,7 +1,7 @@
 //! Spaces as the store knows them: which rooms are the top of the tree, and
 //! what is below a space.
 
-use super::{RoomsModel, name, state};
+use super::{RoomsModel, media_previews, name, state};
 use meteor_store::{ReadTx, StoreError};
 use ruma::{
     Int, OwnedMxcUri, OwnedRoomAliasId, OwnedRoomId, OwnedUserId, RoomId, UserId,
@@ -206,6 +206,8 @@ fn known_room(
         None => None,
     };
     let links = super::upgrades::links(&view, &room.membership, successor_membership.as_ref());
+    let hides_avatar = room.membership == MembershipState::Invite
+        && media_previews::hides_invite_avatar(tx, room_id, media_previews::global(tx)?)?;
     Ok(Some(KnownRoom {
         display_name: name::display_name(tx, &room, &view, own_user)?,
         canonical_alias: view
@@ -213,7 +215,7 @@ fn known_room(
             .as_ref()
             .and_then(|content| content.alias.clone()),
         topic: topic.map(|content| content.topic),
-        avatar: room.avatar.clone(),
+        avatar: room.avatar.clone().filter(|_| !hides_avatar),
         is_space: view
             .create
             .as_ref()

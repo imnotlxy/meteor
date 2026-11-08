@@ -94,23 +94,29 @@ class _ImageMessageContent extends StatelessWidget {
       children: [
         ClipRRect(
           borderRadius: imageBorderRadius,
-          child: _MediaSpoilerCover(
+          child: MediaPreviewGate(
+            roomId: roomId,
             messageId: message.id,
-            isSpoiler: message.spoiler != null,
-            reason: message.spoiler?.reason,
-            child: switch (copy) {
-              TimelineImageCopy.thumbnail || TimelineImageCopy.none => preview(
-                playsAnimation: message.isSticker,
-                onTap: openImage,
-              ),
-              TimelineImageCopy.original ||
-              TimelineImageCopy.animatedThumbnail => _AnimationAutoplay(
-                builder: (context, plays, playOnTap) => preview(
-                  playsAnimation: plays,
-                  onTap: playOnTap ?? openImage,
+            isOwn: message.isMe,
+            kind: HiddenMediaKind.image,
+            width: imageSize.width,
+            height: imageSize.height,
+            builder: (context) => _MediaSpoilerCover(
+              messageId: message.id,
+              isSpoiler: message.spoiler != null,
+              reason: message.spoiler?.reason,
+              child: switch (copy) {
+                TimelineImageCopy.thumbnail || TimelineImageCopy.none =>
+                  preview(playsAnimation: message.isSticker, onTap: openImage),
+                TimelineImageCopy.original ||
+                TimelineImageCopy.animatedThumbnail => _AnimationAutoplay(
+                  builder: (context, plays, playOnTap) => preview(
+                    playsAnimation: plays,
+                    onTap: playOnTap ?? openImage,
+                  ),
                 ),
-              ),
-            },
+              },
+            ),
           ),
         ),
         if (message.body.isNotEmpty && !message.isSticker) ...[
@@ -176,6 +182,8 @@ class _VideoMessageContent extends StatelessWidget {
   }
 
   void _open(BuildContext context) {
+    // Opening it is asking for it, so settings that tighten later leave it.
+    MediaPreviewPolicy.instance.reveal(message.id);
     final playable = _playable;
     _MessageAudioPlaybackController.instance.stop();
     unawaited(
@@ -212,75 +220,83 @@ class _VideoMessageContent extends StatelessWidget {
       children: [
         ClipRRect(
           borderRadius: borderRadius,
-          child: _MediaSpoilerCover(
+          child: MediaPreviewGate(
+            roomId: roomId,
             messageId: message.id,
-            isSpoiler: spoiler != null,
-            reason: spoiler?.reason,
-            child: SizedBox(
-              width: size.width,
-              height: size.height,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (loopsInline)
-                    ViewportVisibilityBuilder(
-                      builder: (context, isVisible) => InlineLoopingVideo(
-                        video: _playable,
-                        plays: isVisible && autoplays,
-                        still: still,
-                      ),
-                    )
-                  else
-                    still,
-                  Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
-                      onTap: () => _open(context),
-                      child: Semantics(
-                        button: true,
-                        label: context.l10n.messageVideoPlay(fileName),
-                        child: loopsInline && autoplays
-                            ? const SizedBox.expand()
-                            : Center(
-                                child: _PlayBadge(
-                                  foreground: overlayForeground,
-                                  background: overlayBackground,
+            isOwn: message.isMe,
+            kind: HiddenMediaKind.video,
+            width: size.width,
+            height: size.height,
+            builder: (context) => _MediaSpoilerCover(
+              messageId: message.id,
+              isSpoiler: spoiler != null,
+              reason: spoiler?.reason,
+              child: SizedBox(
+                width: size.width,
+                height: size.height,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (loopsInline)
+                      ViewportVisibilityBuilder(
+                        builder: (context, isVisible) => InlineLoopingVideo(
+                          video: _playable,
+                          plays: isVisible && autoplays,
+                          still: still,
+                        ),
+                      )
+                    else
+                      still,
+                    Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        onTap: () => _open(context),
+                        child: Semantics(
+                          button: true,
+                          label: context.l10n.messageVideoPlay(fileName),
+                          child: loopsInline && autoplays
+                              ? const SizedBox.expand()
+                              : Center(
+                                  child: _PlayBadge(
+                                    foreground: overlayForeground,
+                                    background: overlayBackground,
+                                  ),
                                 ),
-                              ),
-                      ),
-                    ),
-                  ),
-                  if (video.duration case final duration?)
-                    PositionedDirectional(
-                      start: 8,
-                      bottom: 8,
-                      child: IgnorePointer(
-                        child: _VideoDurationLabel(
-                          duration: duration,
-                          foreground: overlayForeground,
-                          background: overlayBackground,
                         ),
                       ),
                     ),
-                  PositionedDirectional(
-                    top: 4,
-                    end: 4,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: overlayBackground,
-                        shape: BoxShape.circle,
+                    if (video.duration case final duration?)
+                      PositionedDirectional(
+                        start: 8,
+                        bottom: 8,
+                        child: IgnorePointer(
+                          child: _VideoDurationLabel(
+                            duration: duration,
+                            foreground: overlayForeground,
+                            background: overlayBackground,
+                          ),
+                        ),
                       ),
-                      child: _MediaDownloadButton(
-                        roomId: roomId,
-                        source: file.source,
-                        fileName: file.name,
-                        mimeType: file.mimeType,
-                        size: file.size,
-                        color: overlayForeground,
+                    PositionedDirectional(
+                      top: 4,
+                      end: 4,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: overlayBackground,
+                          shape: BoxShape.circle,
+                        ),
+                        child: _MediaDownloadButton(
+                          roomId: roomId,
+                          source: file.source,
+                          fileName: file.name,
+                          mimeType: file.mimeType,
+                          size: file.size,
+                          color: overlayForeground,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

@@ -16,6 +16,9 @@ class RoomMediaItem {
   /// MSC4193 spoiler; such images stay out of the gallery until revealed.
   final bool isSpoiler;
 
+  /// Sent by the user, whose own media always shows.
+  final bool isMe;
+
   const RoomMediaItem({
     required this.messageId,
     required this.imageSource,
@@ -25,6 +28,7 @@ class RoomMediaItem {
     this.imageHeight,
     required this.timestamp,
     this.isSpoiler = false,
+    this.isMe = false,
   });
 
   factory RoomMediaItem.fromJson(JsonMap json) {
@@ -39,6 +43,7 @@ class RoomMediaItem {
         json.integer('timestampMillis'),
       ),
       isSpoiler: json.boolean('isSpoiler'),
+      isMe: json.boolean('isMe'),
     );
   }
 }
@@ -80,6 +85,9 @@ class RoomMediaHistoryItem {
   final int? size;
   final bool isSpoiler;
   final String? spoilerReason;
+
+  /// Sent by the user, whose own media always shows.
+  final bool isMe;
   final DateTime timestamp;
 
   const RoomMediaHistoryItem({
@@ -96,6 +104,7 @@ class RoomMediaHistoryItem {
     this.size,
     this.isSpoiler = false,
     this.spoilerReason,
+    this.isMe = false,
     required this.timestamp,
   });
 
@@ -117,6 +126,7 @@ class RoomMediaHistoryItem {
       size: json.integerOrNull('size'),
       isSpoiler: json.boolean('isSpoiler'),
       spoilerReason: json.stringOrNull('spoilerReason'),
+      isMe: json.boolean('isMe'),
       timestamp: DateTime.fromMillisecondsSinceEpoch(
         json.integer('timestampMillis'),
       ),
@@ -134,6 +144,7 @@ class RoomMediaHistoryItem {
       imageHeight: height,
       timestamp: timestamp,
       isSpoiler: isSpoiler,
+      isMe: isMe,
     );
   }
 }

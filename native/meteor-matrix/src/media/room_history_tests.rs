@@ -1,9 +1,24 @@
-use super::room_media_item;
-use meteor_dto::RoomMediaKind;
-use ruma::serde::Raw;
+use meteor_dto::{RoomMediaHistoryItemData, RoomMediaKind};
+use ruma::{UserId, serde::Raw, user_id};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+const SENDER: &str = "@alice:example.org";
+
+/// As someone else than the sender reads it.
+fn room_media_item(
+    raw: &Raw<ruma::events::AnySyncTimelineEvent>,
+) -> Option<RoomMediaHistoryItemData> {
+    room_media_item_of(raw, user_id!("@bob:example.org"))
+}
+
+fn room_media_item_of(
+    raw: &Raw<ruma::events::AnySyncTimelineEvent>,
+    own_user: &UserId,
+) -> Option<RoomMediaHistoryItemData> {
+    super::room_media_item(raw, own_user)
+}
 
 fn raw_event(
     event_type: &str,
@@ -12,7 +27,7 @@ fn raw_event(
     Raw::new(&json!({
         "type": event_type,
         "event_id": "$event",
-        "sender": "@alice:example.org",
+        "sender": SENDER,
         "origin_server_ts": 1_700_000_000_000_u64,
         "content": content,
     }))
@@ -183,5 +198,20 @@ fn page_serializes_with_the_keys_dart_reads() -> TestResult {
     assert_eq!(item["timestampMillis"], 1_700_000_000_000_i64);
     assert!(item["thumbnailSource"].is_null());
     assert_eq!(item["isSpoiler"], false);
+    Ok(())
+}
+
+#[test]
+fn the_users_own_media_says_so() -> TestResult {
+    let image = raw_event(
+        "m.room.message",
+        json!({"msgtype": "m.image", "body": "cat.png", "url": "mxc://example.org/cat"}),
+    )?;
+
+    let own = room_media_item_of(&image, UserId::parse(SENDER)?.as_ref()).ok_or("own item")?;
+    let others = room_media_item(&image).ok_or("item")?;
+
+    assert!(own.is_me);
+    assert!(!others.is_me);
     Ok(())
 }

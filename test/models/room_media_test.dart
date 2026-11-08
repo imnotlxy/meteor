@@ -30,6 +30,7 @@ void main() {
             'size': 4096,
             'isSpoiler': true,
             'spoilerReason': 'plot',
+            'isMe': true,
             'timestampMillis': 1700000000000,
           },
           {
@@ -46,6 +47,7 @@ void main() {
             'size': null,
             'isSpoiler': false,
             'spoilerReason': null,
+            'isMe': false,
             'timestampMillis': 1690000000000,
           },
         ],
@@ -63,6 +65,7 @@ void main() {
       expect(video.size, 4096);
       expect(video.isSpoiler, isTrue);
       expect(video.spoilerReason, 'plot');
+      expect(video.isMe, isTrue);
       expect(
         video.timestamp,
         DateTime.fromMillisecondsSinceEpoch(1700000000000),
@@ -71,6 +74,7 @@ void main() {
       expect(image.duration, isNull);
       expect(image.thumbnailSource, isNull);
       expect(image.isSpoiler, isFalse);
+      expect(image.isMe, isFalse);
     });
 
     test('a missing next token marks the start of the room', () {

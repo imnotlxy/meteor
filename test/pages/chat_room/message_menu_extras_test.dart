@@ -20,6 +20,7 @@ import 'package:meteor_files/meteor_files.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
+import '../../support/media_previews.dart';
 
 const _roomId = '!group:localhost';
 const _directRoomId = '!direct:localhost';
@@ -100,6 +101,7 @@ ChatMessage _message({
 final _desktop = TargetPlatformVariant.only(TargetPlatform.linux);
 
 void main() {
+  showMediaPreviews();
   late Directory dataDir;
   late _FakeNative native;
   late _LinkRecorder links;

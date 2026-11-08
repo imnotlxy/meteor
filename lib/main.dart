@@ -10,6 +10,7 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart'
     show bindVoicePlaybackSettings;
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
+import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/notification_coordinator.dart'
     show NotificationCoordinator, NotificationCoordinatorScope;
 import 'package:meteor/models/sync_state.dart';
@@ -171,6 +172,7 @@ class _MainAppState extends State<MainApp> {
     PresenceStore.instance.start();
     TypingStore.instance.start();
     EmojiPreferences.instance.start();
+    MediaPreviewPolicy.instance.start();
     TransferStore.instance.start();
     MediaByteCache.instance.start();
     _themeMode = _settings.themeMode;
@@ -464,6 +466,7 @@ class _MainAppState extends State<MainApp> {
     PresenceStore.instance.reload();
     unawaited(TypingStore.instance.reload());
     unawaited(EmojiPreferences.instance.reload());
+    unawaited(MediaPreviewPolicy.instance.reload());
     unawaited(ChatBackgroundStore.instance.reload());
   }
 

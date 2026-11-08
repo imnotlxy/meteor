@@ -21,6 +21,7 @@ mod knocks;
 mod left_elsewhere;
 mod list;
 mod marks;
+pub(crate) mod media_previews;
 mod members;
 mod membership;
 mod name;

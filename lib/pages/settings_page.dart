@@ -13,6 +13,7 @@ import 'package:meteor/pages/chat_room/emoji_picker.dart';
 import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/ignored_users_page.dart';
+import 'package:meteor/pages/media_preview_settings_page.dart';
 import 'package:meteor/pages/notification_rules_group.dart';
 import 'package:meteor/pages/profile_settings_page.dart';
 import 'package:meteor/pages/qr_scanner_debug_page.dart';
@@ -219,6 +220,17 @@ class _SettingsPageState extends State<SettingsPage> {
             onTap: () {
               Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const ChatBackgroundPage()),
+              );
+            },
+          ),
+          _SettingsTile(
+            icon: Icons.image_outlined,
+            title: l10n.mediaPreviewSettingsTitle,
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const MediaPreviewSettingsPage(),
+                ),
               );
             },
           ),

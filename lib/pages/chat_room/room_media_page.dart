@@ -171,10 +171,17 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
         !_isMediaSpoilerHidden(
           messageId: item.eventId,
           isSpoiler: item.isSpoiler,
+        ) &&
+        !_isMediaPreviewHidden(
+          roomId: widget.roomId,
+          messageId: item.eventId,
+          isOwn: item.isMe,
         );
   }
 
   void _openItem(RoomMediaHistoryItem item) {
+    // Opening it is asking for it, so settings that tighten later leave it.
+    MediaPreviewPolicy.instance.reveal(item.eventId);
     switch (item.kind) {
       case RoomMediaKind.image:
         _openGallery(item);
@@ -436,42 +443,52 @@ class _RoomMediaTile extends StatelessWidget {
     final l10n = context.l10n;
     final isVideo = item.kind == RoomMediaKind.video;
 
-    return _MediaSpoilerCover(
-      messageId: item.eventId,
-      isSpoiler: item.isSpoiler,
-      reason: item.spoilerReason,
-      child: Semantics(
-        button: true,
-        label: isVideo
-            ? l10n.roomMediaVideoLabel(item.fileName)
-            : l10n.roomMediaImageLabel(item.fileName),
-        excludeSemantics: true,
-        child: LayoutBuilder(
-          builder: (context, constraints) => Stack(
-            fit: StackFit.expand,
-            children: [
-              _RoomMediaPicture(
-                roomId: roomId,
-                item: item,
-                extent: constraints.biggest.shortestSide,
+    return LayoutBuilder(
+      builder: (context, constraints) => MediaPreviewGate(
+        roomId: roomId,
+        messageId: item.eventId,
+        isOwn: item.isMe,
+        kind: isVideo ? HiddenMediaKind.video : HiddenMediaKind.image,
+        width: constraints.maxWidth,
+        height: constraints.maxHeight,
+        builder: (context) => _MediaSpoilerCover(
+          messageId: item.eventId,
+          isSpoiler: item.isSpoiler,
+          reason: item.spoilerReason,
+          child: Semantics(
+            button: true,
+            label: isVideo
+                ? l10n.roomMediaVideoLabel(item.fileName)
+                : l10n.roomMediaImageLabel(item.fileName),
+            excludeSemantics: true,
+            child: LayoutBuilder(
+              builder: (context, constraints) => Stack(
+                fit: StackFit.expand,
+                children: [
+                  _RoomMediaPicture(
+                    roomId: roomId,
+                    item: item,
+                    extent: constraints.biggest.shortestSide,
+                  ),
+                  if (isVideo)
+                    PositionedDirectional(
+                      end: 4,
+                      bottom: 4,
+                      child: VideoBadge(duration: item.duration),
+                    ),
+                  Positioned.fill(
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(onTap: onTap),
+                    ),
+                  ),
+                  if (download case final download?)
+                    Positioned.fill(
+                      child: _RoomMediaDownloadOverlay(download: download),
+                    ),
+                ],
               ),
-              if (isVideo)
-                PositionedDirectional(
-                  end: 4,
-                  bottom: 4,
-                  child: VideoBadge(duration: item.duration),
-                ),
-              Positioned.fill(
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(onTap: onTap),
-                ),
-              ),
-              if (download case final download?)
-                Positioned.fill(
-                  child: _RoomMediaDownloadOverlay(download: download),
-                ),
-            ],
+            ),
           ),
         ),
       ),

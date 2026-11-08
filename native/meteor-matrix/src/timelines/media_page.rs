@@ -23,6 +23,8 @@ const MAX_BATCHES: u8 = 12;
 #[serde(rename_all = "camelCase")]
 struct ShownItem {
     content: ShownContent,
+    #[serde(default)]
+    is_me: bool,
     timestamp_millis: i64,
 }
 
@@ -61,6 +63,7 @@ fn media_item(item: &SnapshotItem) -> Option<RoomMediaItemData> {
         image_width: image.width,
         image_height: image.height,
         is_spoiler: spoiler.is_some(),
+        is_me: shown.is_me,
         timestamp_millis: shown.timestamp_millis,
     })
 }

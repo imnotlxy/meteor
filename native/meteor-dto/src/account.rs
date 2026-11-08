@@ -54,3 +54,24 @@ pub struct AccountSummaryData {
 pub struct AccountsData {
     pub accounts: Vec<AccountSummaryData>,
 }
+
+/// MSC4278: where the timeline shows images and videos before the user asks
+/// for them. Element writes the same values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaPreviewsData {
+    #[default]
+    On,
+    /// Only in rooms whose join rule keeps strangers out.
+    Private,
+    Off,
+}
+
+/// The account's media preview settings as they apply, with the defaults
+/// filled in for what the account data leaves out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaPreviewConfigData {
+    pub media_previews: MediaPreviewsData,
+    pub hides_invite_avatars: bool,
+}

@@ -66,6 +66,9 @@ pub struct RoomSummaryData {
     /// Whether the user has moved on to the successor, which then stands in
     /// for this room in the room list.
     pub is_outdated_version: bool,
+    /// MSC4278: whether the timeline shows others' images and videos here
+    /// before the user asks for each of them.
+    pub shows_media_previews: bool,
 }
 
 /// A favourite room's new place in the favourites, written to the `order`

@@ -7,6 +7,7 @@ mod backfill;
 mod cost;
 mod left_elsewhere;
 mod list;
+mod media_previews;
 mod preview;
 mod publish;
 mod redacted_copies;

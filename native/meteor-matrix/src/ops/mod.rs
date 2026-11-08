@@ -5,6 +5,7 @@ mod account_data;
 mod account_devices;
 mod account_emoji;
 mod account_ignored;
+mod account_media_previews;
 mod account_pack_requests;
 mod account_packs;
 mod account_presence;
@@ -38,6 +39,7 @@ pub use account_data::AccountOps;
 pub use account_devices::{delete_device, list_devices, rename_device};
 pub use account_emoji::{recent_emoji, record_recent_emoji};
 pub use account_ignored::{ignored_users, set_user_ignored};
+pub use account_media_previews::{media_preview_config, set_media_preview_config};
 pub use account_packs::{
     add_image_to_user_pack, image_packs, remove_image_from_user_pack,
     set_image_pack_enabled_globally, upload_image_to_user_pack,

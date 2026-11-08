@@ -17,6 +17,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/highlighted_item_reveal.dart';
+import 'package:meteor/widgets/media_preview_gate.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/video_thumbnail.dart';
 
@@ -1209,6 +1210,21 @@ class _ResultThumbnail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return MediaPreviewGate(
+      roomId: roomId,
+      messageId: message.id,
+      isOwn: message.isMe,
+      kind: message.content is VideoContent
+          ? HiddenMediaKind.video
+          : HiddenMediaKind.image,
+      width: _extent,
+      height: _extent,
+      revealsOnTap: false,
+      builder: _thumbnail,
+    );
+  }
+
+  Widget _thumbnail(BuildContext context) {
     return switch (message.content) {
       ImageContent(:final image) => MessageImagePreview(
         roomId: roomId,

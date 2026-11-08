@@ -15,6 +15,7 @@ import 'package:meteor/services/playback_problem.dart';
 
 import '../../support/fake_audio.dart';
 import '../../support/fake_timeline.dart';
+import '../../support/media_previews.dart';
 
 const _roomId = '!room:localhost';
 
@@ -136,6 +137,7 @@ class _MediaCacheNative extends MeteorNative {
 }
 
 void main() {
+  showMediaPreviews();
   late FakeAudioPlatform audio;
 
   setUpAll(() {

@@ -11,8 +11,10 @@ import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
 
 import '../../support/silent_native.dart';
+import '../../support/media_previews.dart';
 
 void main() {
+  showMediaPreviews();
   useSilentNative();
   const roomId = '!gallery-paging:test';
 

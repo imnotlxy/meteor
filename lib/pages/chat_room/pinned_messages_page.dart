@@ -214,6 +214,20 @@ class _PinnedPicturePreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: MediaPreviewPolicy.instance,
+      builder: (context, _) =>
+          _isMediaPreviewHidden(
+            roomId: roomId,
+            messageId: message.id,
+            isOwn: message.isMe,
+          )
+          ? textBuilder(fallbackText)
+          : _picture(context),
+    );
+  }
+
+  Widget _picture(BuildContext context) {
     return MessageImageFailureBuilder(
       roomId: roomId,
       imageSource: imageSource,

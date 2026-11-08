@@ -15,6 +15,7 @@ import 'package:meteor/widgets/message_image_preview.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
+import '../../support/media_previews.dart';
 
 const _roomId = '!secondary:localhost';
 
@@ -40,6 +41,7 @@ ChatMessage _message({
 final _desktop = TargetPlatformVariant.only(TargetPlatform.linux);
 
 void main() {
+  showMediaPreviews();
   late Directory dataDir;
 
   setUp(() async {

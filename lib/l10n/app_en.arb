@@ -4328,5 +4328,22 @@
   "notificationRulesSaveFailed": "Could not change the notification rules",
   "@notificationRulesSaveFailed": {
     "description": "Shown when a change of the notification rules failed"
-  }
+  },
+  "mediaPreviewShowImage": "Show image",
+  "mediaPreviewShowVideo": "Show video",
+  "mediaPreviewHidden": "Media hidden",
+  "mediaPreviewSettingsTitle": "Media previews",
+  "mediaPreviewShowGroup": "Show images and videos",
+  "mediaPreviewAlways": "Always",
+  "mediaPreviewAlwaysHelp": "In every room",
+  "mediaPreviewPrivate": "In private rooms",
+  "mediaPreviewPrivateHelp": "In direct chats and rooms people join by invite or request. Elsewhere, tap to show.",
+  "mediaPreviewNever": "Never",
+  "mediaPreviewNeverHelp": "Tap an image or video to show it.",
+  "mediaPreviewOwnNote": "Your own images and videos always show. These settings are kept in your account, so other apps you sign in to follow them too.",
+  "mediaPreviewInvitesGroup": "Invites",
+  "mediaPreviewHideInviteAvatars": "Hide avatars in invites",
+  "mediaPreviewHideInviteAvatarsHelp": "Don't show the avatars of rooms and people that invite you",
+  "mediaPreviewSaveFailed": "Could not change media previews",
+  "mediaPreviewLoadFailed": "Could not load media preview settings"
 }

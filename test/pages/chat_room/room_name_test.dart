@@ -29,6 +29,7 @@ Map<String, Object?> _summary(
   'unreadMentionsCount': 0,
   'isMarkedUnread': false,
   'isOutdatedVersion': false,
+  'showsMediaPreviews': true,
   'aliases': <String>[],
   'folders': <String>[],
   'heroNames': <String>[],

@@ -10,6 +10,7 @@ import 'package:meteor/widgets/message_image_preview.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/media_previews.dart';
 
 const _roomId = '!pins:localhost';
 
@@ -79,6 +80,7 @@ Future<void> _openRoom(WidgetTester tester) async {
 }
 
 void main() {
+  showMediaPreviews();
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   testWidgets('a pinned spoiler image stays hidden in the banner and page', (

@@ -6,8 +6,8 @@ use super::{
 };
 use crate::ffi::runtime::CommandOutput;
 use meteor_dto::{
-    ChatKindData, DefaultNotificationModeData, ImagePackImageData, NotificationSwitchData,
-    RoomNotificationModeData,
+    ChatKindData, DefaultNotificationModeData, ImagePackImageData, MediaPreviewsData,
+    NotificationSwitchData, RoomNotificationModeData,
 };
 use meteor_matrix::ops::{self, AvatarChange, NewPusher};
 use serde::Deserialize;
@@ -141,6 +141,16 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             CommandOutput::json(&outcome)
         })),
 
+        "media_preview_config" => Ok(Box::pin(async move {
+            CommandOutput::json(&ops::media_preview_config(call.account()?).await?)
+        })),
+        "set_media_preview_config" => Ok(Box::pin(async move {
+            let a: SetMediaPreviewConfigArgs = parse(call.args)?;
+            ops::set_media_preview_config(call.account()?, a.media_previews, a.hides_invite_avatars)
+                .await
+                .unit()
+        })),
+
         "recent_emoji" => Ok(Box::pin(async move {
             CommandOutput::json(&ops::recent_emoji(call.account()?).await?)
         })),
@@ -244,6 +254,14 @@ struct DeactivateAccountArgs {
 struct SetUserIgnoredArgs {
     user_id: String,
     ignored: bool,
+}
+
+/// What is left out stays as it is.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetMediaPreviewConfigArgs {
+    media_previews: Option<MediaPreviewsData>,
+    hides_invite_avatars: Option<bool>,
 }
 
 #[derive(Deserialize)]

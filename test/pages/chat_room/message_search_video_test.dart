@@ -15,6 +15,7 @@ import 'package:meteor/widgets/video_thumbnail.dart';
 
 import '../../support/silent_native.dart';
 import '../../support/test_settings.dart';
+import '../../support/media_previews.dart';
 
 const _roomId = '!search:test';
 const _stillSource = '{"url":"mxc://test/still"}';
@@ -52,6 +53,7 @@ Finder _resultTile(String text) => find.ancestor(
 );
 
 void main() {
+  showMediaPreviews();
   useSilentNative();
   late List<(String, String?)> imageRequests;
   late Future<Uint8List?> Function({

@@ -198,6 +198,7 @@ Map<String, Object?> _room({
     'unreadMentionsCount': mentions,
     'isMarkedUnread': false,
     'isOutdatedVersion': isOutdatedVersion,
+    'showsMediaPreviews': true,
     'directUserId': null,
     'aliases': <String>[],
     'folders': <String>[],
@@ -407,6 +408,7 @@ void main() {
       await receive({
         ..._room(id: other, unread: 3, mentions: 0),
         'isOutdatedVersion': true,
+        'showsMediaPreviews': true,
       });
       expect(badge.counts.last, 2);
     });

@@ -42,6 +42,18 @@ bool _isMediaSpoilerHidden({
       !_SpoilerReveals.instance.isRevealed(_mediaSpoilerKey(messageId));
 }
 
+/// Media that [MediaPreviewPolicy] keeps behind a placeholder; the gallery
+/// leaves it out like a hidden spoiler.
+bool _isMediaPreviewHidden({
+  required String roomId,
+  required String messageId,
+  required bool isOwn,
+}) => !MediaPreviewPolicy.instance.shows(
+  roomId: roomId,
+  messageId: messageId,
+  isOwn: isOwn,
+);
+
 String _spoilerSemanticsLabel(
   AppLocalizations l10n,
   String? reason, {

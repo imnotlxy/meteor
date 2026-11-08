@@ -29,6 +29,8 @@ pub struct RoomMediaItemData {
     pub image_width: Option<u32>,
     pub image_height: Option<u32>,
     pub is_spoiler: bool,
+    /// Sent by the user, whose own media always shows.
+    pub is_me: bool,
     pub timestamp_millis: i64,
 }
 
@@ -68,6 +70,8 @@ pub struct RoomMediaHistoryItemData {
     pub size: Option<u64>,
     pub is_spoiler: bool,
     pub spoiler_reason: Option<String>,
+    /// Sent by the user, whose own media always shows.
+    pub is_me: bool,
     pub timestamp_millis: i64,
 }
 

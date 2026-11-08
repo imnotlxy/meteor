@@ -6,6 +6,7 @@ use super::{
     accepted::AcceptedWrites,
     account::AccountView,
     event_log::{self, redaction_target},
+    media_previews,
     packs::{PackRevisions, apply_timeline_packs},
     row::{RowWork, new_room, refresh_rooms},
     rules::RoomRules,
@@ -160,10 +161,23 @@ pub fn apply_batch(
                 .or_insert_with(RowWork::default)
                 .reach_everything();
         }
+    } else if outcome
+        .changed_account_data
+        .iter()
+        .any(is_media_preview_config)
+    {
+        // Nothing stored reads differently, but every row is read anew.
+        for room in tx.rooms()? {
+            work.entry(room.room_id).or_insert_with(RowWork::default);
+        }
     }
     let moved = outcome.membership_changes.keys().cloned().collect();
     outcome.changed_rooms = refresh_rooms(tx, work, moved, context.rules, &account)?;
     Ok(outcome)
+}
+
+fn is_media_preview_config(event_type: &GlobalAccountDataEventType) -> bool {
+    media_previews::MEDIA_PREVIEW_CONFIG_TYPES.contains(&event_type.to_string().as_str())
 }
 
 /// Whether a change shows in every room's row.

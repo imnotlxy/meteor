@@ -22,6 +22,7 @@ Map<String, Object?> _room(String id, [String? name]) => {
   'heroNames': <Object?>[],
   'notificationMode': 'allMessages',
   'isOutdatedVersion': false,
+  'showsMediaPreviews': true,
 };
 
 void main() {

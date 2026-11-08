@@ -1,7 +1,8 @@
-//! The account-wide inputs of a room's row: push rules, ignored users and
-//! direct chats, read once per pass over the rooms.
+//! The account-wide inputs of a room's row: push rules, ignored users,
+//! direct chats and media preview settings, read once per pass over the rooms.
 
 use super::call_rules::with_call_rules;
+use super::media_previews::{self, MediaPreviewConfig};
 use meteor_store::{ReadTx, StoreError};
 use ruma::{
     OwnedRoomId, OwnedUserId, RoomId, UserId,
@@ -38,6 +39,8 @@ pub(crate) struct AccountView {
     /// Rooms `m.direct` also lists under something else than a user, such as
     /// the address of an email invite.
     shared_beyond_users: BTreeSet<OwnedRoomId>,
+    /// MSC4278 settings of the account, before any room overrides them.
+    pub(crate) media_previews: MediaPreviewConfig,
 }
 
 impl AccountView {
@@ -75,6 +78,7 @@ impl AccountView {
             ignored,
             direct_targets,
             shared_beyond_users,
+            media_previews: media_previews::global(tx)?,
         })
     }
 

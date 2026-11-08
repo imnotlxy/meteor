@@ -313,6 +313,11 @@ fn listed_room(
 fn with_known(mut room: SpaceRoomData, known: Option<&KnownRoom>) -> SpaceRoomData {
     if let Some(known) = known {
         room.membership = membership_data(Some(&known.membership));
+        // What `/hierarchy` tells of an invite would show the avatar the
+        // user's settings hide; the store already left it out.
+        if known.membership == MembershipState::Invite {
+            room.avatar_url = known.avatar.as_ref().map(ToString::to_string);
+        }
         if room.name == EMPTY_ROOM_NAME {
             room.name = known.display_name.clone();
         }

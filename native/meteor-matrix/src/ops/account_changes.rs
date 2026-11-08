@@ -5,13 +5,14 @@ use super::{
     account_data::stored_account_data,
     account_emoji::{LEGACY_RECENT_EMOJI, RECENT_EMOJI, stored_recent_emoji},
     account_ignored::{IGNORED_USER_LIST, ignored_in},
+    account_media_previews::stored_media_preview_config,
     account_packs::{
         EMOTE_ROOMS, USER_EMOTES, publish_all_packs_changed, publish_room_pack_changes,
     },
     account_push_defaults::publish_notification_defaults,
 };
 use crate::accounts::{Account, AccountEvent};
-use crate::rooms::ApplyOutcome;
+use crate::rooms::{ApplyOutcome, media_previews::MEDIA_PREVIEW_CONFIG_TYPES};
 use crate::runtime::Session;
 use meteor_sync::SyncBatch;
 
@@ -36,6 +37,10 @@ pub(crate) async fn publish_account_changes(
     }
     if changed(PUSH_RULES) {
         publish_notification_defaults(account, session).await;
+    }
+    if MEDIA_PREVIEW_CONFIG_TYPES.into_iter().any(changed) {
+        let config = stored_media_preview_config(session).await;
+        account.emit(AccountEvent::MediaPreviewConfig(config));
     }
     if changed(RECENT_EMOJI) || changed(LEGACY_RECENT_EMOJI) {
         let recent = stored_recent_emoji(session).await;

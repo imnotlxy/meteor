@@ -390,13 +390,20 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
   }
 
   void _openImageGallery(ChatMessage message) {
+    // Opening it is asking for it, so settings that tighten later leave it.
+    MediaPreviewPolicy.instance.reveal(message.id);
     final images = [
       for (final message in _messages)
         if (message.content case ImageContent(:final image, :final spoiler)
             when !_isMediaSpoilerHidden(
-              messageId: message.id,
-              isSpoiler: spoiler != null,
-            ))
+                  messageId: message.id,
+                  isSpoiler: spoiler != null,
+                ) &&
+                !_isMediaPreviewHidden(
+                  roomId: widget.roomId,
+                  messageId: message.id,
+                  isOwn: message.isMe,
+                ))
           _GalleryImageItem.ofImage(message, image, isSpoiler: spoiler != null),
     ];
     if (images.isEmpty) {

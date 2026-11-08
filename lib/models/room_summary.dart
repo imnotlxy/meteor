@@ -67,6 +67,10 @@ class RoomSummary {
   /// this room in the room list.
   final bool isOutdatedVersion;
 
+  /// MSC4278: whether others' images and videos show in the timeline before
+  /// the user asks for each of them.
+  final bool showsMediaPreviews;
+
   const RoomSummary({
     required this.id,
     required this.name,
@@ -93,6 +97,7 @@ class RoomSummary {
     this.successor,
     this.predecessor,
     this.isOutdatedVersion = false,
+    this.showsMediaPreviews = true,
   });
 
   /// Decodes `RoomSummaryData` from `native/meteor-dto/src/rooms.rs`.
@@ -134,6 +139,7 @@ class RoomSummary {
           ? null
           : RoomPredecessor.fromJson(predecessor),
       isOutdatedVersion: json.boolean('isOutdatedVersion'),
+      showsMediaPreviews: json.boolean('showsMediaPreviews'),
     );
   }
 
@@ -188,6 +194,7 @@ class RoomSummary {
     RoomSuccessor? successor,
     RoomPredecessor? predecessor,
     bool? isOutdatedVersion,
+    bool? showsMediaPreviews,
   }) {
     return RoomSummary(
       id: id ?? this.id,
@@ -215,6 +222,7 @@ class RoomSummary {
       successor: successor ?? this.successor,
       predecessor: predecessor ?? this.predecessor,
       isOutdatedVersion: isOutdatedVersion ?? this.isOutdatedVersion,
+      showsMediaPreviews: showsMediaPreviews ?? this.showsMediaPreviews,
     );
   }
 }

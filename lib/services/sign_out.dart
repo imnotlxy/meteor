@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/chat_backgrounds.dart';
 import 'package:meteor/services/composer_drafts.dart';
@@ -129,6 +130,7 @@ void resetAccountScopedCaches() {
   PresenceStore.instance.clear();
   TypingStore.instance.clear();
   EmojiPreferences.instance.clear();
+  MediaPreviewPolicy.instance.clear();
   ChatBackgroundStore.instance.clear();
   MediaByteCache.instance.clear();
   clearChatRoomCaches();

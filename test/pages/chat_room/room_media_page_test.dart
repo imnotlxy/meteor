@@ -4,12 +4,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/media_preview_config.dart';
 import 'package:meteor/models/room_media.dart';
+import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
 
 import '../../support/silent_native.dart';
+import '../../support/media_previews.dart';
 
 final Uint8List _transparentPng = Uint8List.fromList(const [
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, //
@@ -101,6 +105,7 @@ class _ScriptedHistory {
 }
 
 void main() {
+  showMediaPreviews();
   useSilentNative();
   final repository = MessageImageRepository.instance;
   late final Future<Uint8List?> Function({
@@ -311,6 +316,28 @@ void main() {
     expect(find.text('1:23'), findsOneWidget);
     expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
     expect(find.byIcon(Icons.movie_outlined), findsOneWidget);
+  });
+
+  testWidgets('the image the gallery opened on stays when the settings '
+      'tighten, and the others hide', (tester) async {
+    final history = _FakeHistory(total: 3);
+    await pumpPage(tester, history.call);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.bySemanticsLabel('Image image0.png'));
+    await tester.pumpAndSettle();
+    MediaPreviewPolicy.instance.config.value = const MediaPreviewConfig(
+      mediaPreviews: MediaPreviewMode.off,
+    );
+    MediaPreviewPolicy.instance.takeRooms(const [
+      RoomSummary(id: _roomId, name: 'Media', showsMediaPreviews: false),
+    ]);
+    await tester.pump();
+    expect(find.text('Show image'), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.chevron_left));
+    await tester.pumpAndSettle();
+    expect(find.text('Show image'), findsOneWidget);
   });
 
   testWidgets('the gallery opened from the grid pages into older media', (
