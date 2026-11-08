@@ -126,14 +126,7 @@ type ReadOutcome = Result<Option<MediaEncryptionInfo>, ReadFailure>;
 fn send_chunks(reader: &mut impl Read, chunks: &ChunkSender) -> Result<(), ReadFailure> {
     loop {
         let mut chunk = vec![0; CHUNK_SIZE];
-        let read = match reader.read(&mut chunk) {
-            Ok(read) => read,
-            Err(error) => {
-                let failure = io::Error::new(error.kind(), error.to_string());
-                let _ = chunks.blocking_send(Err(failure));
-                return Err(ReadFailure::Failed(error));
-            }
-        };
+        let read = reader.read(&mut chunk).map_err(ReadFailure::Failed)?;
         if read == 0 {
             return Ok(());
         }
@@ -154,8 +147,25 @@ struct UploadBody {
     mime_type: String,
 }
 
-/// Reads the file into `chunks`, encrypting it if asked to. Blocks whenever
-/// the network falls behind, and stops once `chunks` is closed.
+/// Reads the file into `chunks` for one attempt, encrypting it if asked to,
+/// and hands `outcome` what came of it. A failed read ends the body with an
+/// error only after `outcome` holds why, so the request it fails finds that.
+fn read_attempt(
+    body: &UploadBody,
+    encrypt: bool,
+    chunks: &ChunkSender,
+    outcome: oneshot::Sender<ReadOutcome>,
+) {
+    let read = read_file(body, encrypt, chunks);
+    let failed = matches!(read, Err(ReadFailure::Failed(_)));
+    let _ = outcome.send(read);
+    if failed {
+        let _ = chunks.blocking_send(Err(io::Error::other("the file cannot be read")));
+    }
+}
+
+/// Blocks whenever the network falls behind, and stops once `chunks` is
+/// closed.
 fn read_file(body: &UploadBody, encrypt: bool, chunks: &ChunkSender) -> ReadOutcome {
     let opened = File::open(&body.path).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => changed(),
@@ -163,17 +173,13 @@ fn read_file(body: &UploadBody, encrypt: bool, chunks: &ChunkSender) -> ReadOutc
     });
     let file = match opened {
         Ok(file) => file,
-        Err(error) => {
-            let _ = chunks.blocking_send(Err(io::Error::other("the file cannot be read")));
-            return Err(ReadFailure::Failed(error));
-        }
+        Err(error) => return Err(ReadFailure::Failed(error)),
     };
     let unchanged = match &body.source {
         Some(source) => source.is_unchanged(&file, body.size),
         None => Ok(true),
     };
     if !unchanged.map_err(ReadFailure::Failed)? {
-        let _ = chunks.blocking_send(Err(changed()));
         return Err(ReadFailure::Failed(changed()));
     }
     let mut reader = ExactFile {
@@ -334,7 +340,7 @@ impl Media {
                 *last_read.lock().unwrap_or_else(PoisonError::into_inner) = Some(read);
                 let read_body = body.clone();
                 tokio::task::spawn_blocking(move || {
-                    let _ = outcome.send(read_file(&read_body, encrypt, &chunks));
+                    read_attempt(&read_body, encrypt, &chunks, outcome);
                 });
                 let report = report.clone();
                 report(0);
@@ -364,7 +370,8 @@ impl Media {
         let read = take_last_read(&last_read);
         let response = match answer {
             Ok(response) => response,
-            // The request only failed because reading the file did.
+            // A read that failed told why before it failed the body, so an
+            // outcome missing here means the request failed on its own.
             Err(error) => {
                 return Err(match read.map(|mut read| read.try_recv()) {
                     Some(Ok(Err(ReadFailure::Failed(failure)))) => read_failure(&failure),

@@ -371,13 +371,16 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     }
     final isTooShort = !exists || size == 0 || duration < _shortestVoiceSegment;
     if (isTooShort || _isDiscardingVoiceRecording) {
-      unawaited(_deleteFileIfExists(path));
       if (continued == null && !_isDiscardingVoiceRecording) {
         showErrorSnackBar(
           context,
           context.l10n.chatRoomRecordingTooShort,
           kind: ErrorVisibility.essential,
         );
+      }
+      await _deleteFileIfExists(path);
+      if (!mounted) {
+        return;
       }
       await _concludeVoiceRecording(continued);
       return;
@@ -438,6 +441,8 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
   /// Keeps what was there before when the segment cannot be joined on, which
   /// takes the recording changing format under way, such as a headset with
   /// another sample rate.
+  /// Returns once the files it replaced are gone, so that the composer never
+  /// shows a recording while what it replaced is still on disk.
   Future<_PendingVoiceRecording> _joinVoiceSegment(
     _PendingVoiceRecording continued,
     _PendingVoiceRecording segment,
@@ -456,8 +461,10 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
         ),
       );
     } on Exception catch (error) {
-      unawaited(_deleteFileIfExists(output));
-      unawaited(_deleteFileIfExists(segment.path));
+      await Future.wait([
+        _deleteFileIfExists(output),
+        _deleteFileIfExists(segment.path),
+      ]);
       if (mounted) {
         showErrorSnackBar(
           context,
@@ -469,8 +476,10 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
       return continued;
     }
     await voiceJoinGateForTesting;
-    unawaited(_deleteFileIfExists(continued.path));
-    unawaited(_deleteFileIfExists(segment.path));
+    await Future.wait([
+      _deleteFileIfExists(continued.path),
+      _deleteFileIfExists(segment.path),
+    ]);
     return _PendingVoiceRecording(
       path: output,
       fileName: output.split(Platform.pathSeparator).last,

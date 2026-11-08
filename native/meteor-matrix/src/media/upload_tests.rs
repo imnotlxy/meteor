@@ -243,8 +243,13 @@ async fn a_file_changed_before_it_is_read_fails_as_changed() {
 
 fn read_all(body: &UploadBody) -> (ReadOutcome, Vec<io::Result<Vec<u8>>>) {
     let (chunks, mut received) = mpsc::channel(64);
-    let outcome = read_file(body, false, &chunks);
+    let (outcome, mut read) = oneshot::channel();
+    read_attempt(body, false, &chunks, outcome);
     drop(chunks);
+    let outcome = match read.try_recv() {
+        Ok(outcome) => outcome,
+        Err(error) => panic!("{error}"),
+    };
     let mut heard = Vec::new();
     while let Ok(chunk) = received.try_recv() {
         heard.push(chunk);

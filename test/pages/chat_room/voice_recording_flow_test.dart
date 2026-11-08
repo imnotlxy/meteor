@@ -441,9 +441,6 @@ void main() {
     await recorder.waitFor(_resumeButton);
 
     expect(find.text('Recording was too short.'), findsNothing);
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
     expect(recorder.files, [paused]);
   });
 
