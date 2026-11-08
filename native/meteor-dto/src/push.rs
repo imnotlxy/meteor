@@ -1,5 +1,5 @@
 use super::MessagePreviewData;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Resolved content of a push notification received as `event_id_only`.
 ///
@@ -247,4 +247,45 @@ mod tests {
         assert_eq!(serde_json::to_value(samples())?, golden);
         Ok(())
     }
+}
+
+/// The account's notification defaults, as kept in its server-side push
+/// rules and read the way Element X reads them, so that both show the same.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationDefaultsData {
+    pub direct_chats: DefaultNotificationModeData,
+    pub group_chats: DefaultNotificationModeData,
+    /// Whether `@room` notifies; absent where the server has no such rule.
+    pub room_mentions: Option<bool>,
+    pub invites: Option<bool>,
+    pub calls: Option<bool>,
+}
+
+/// What a kind of chat notifies for when the room has no rule of its own.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum DefaultNotificationModeData {
+    AllMessages,
+    MentionsOnly,
+    /// The rules for the encrypted and the unencrypted chats of the kind
+    /// disagree. Only ever read, never set.
+    Mismatched,
+}
+
+/// The chats a default is for.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ChatKindData {
+    Direct,
+    Group,
+}
+
+/// The kinds of notification that have a switch of their own.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum NotificationSwitchData {
+    RoomMentions,
+    Invites,
+    Calls,
 }

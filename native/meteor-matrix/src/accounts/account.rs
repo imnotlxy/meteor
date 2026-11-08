@@ -5,6 +5,7 @@ use super::{
     events::{AccountEvent, AppEvent, EventSink, MediaFileProgress},
     layout::{self, AccountCard, AccountDir, AccountLockError},
 };
+use crate::ops::IssueOrder;
 use crate::runtime::{Session, room_list_changed};
 use crate::search::BackfillTurns;
 use crate::uninterrupted::AccountLease;
@@ -42,6 +43,9 @@ pub struct Account {
     /// last: [`Self::stop_work`] leaves them to whoever tells the server.
     session_tasks: AccountTasks,
     timelines: Arc<SnapshotStore>,
+    /// The writes of the account's notification defaults, in the order the
+    /// user made them.
+    push_rule_writes: IssueOrder,
     /// What hot restart tells a new Dart isolate.
     sync_state: Mutex<Option<SyncStatusData>>,
     /// `None` until the room list was first looked at.
@@ -180,6 +184,7 @@ impl Account {
             tasks: AccountTasks::new(),
             session_tasks: AccountTasks::new(),
             timelines: Arc::default(),
+            push_rule_writes: IssueOrder::default(),
             sync_state: Mutex::new(None),
             unread: Mutex::new(None),
             session: Mutex::new(None),
@@ -219,6 +224,10 @@ impl Account {
 
     pub fn timelines(&self) -> &Arc<SnapshotStore> {
         &self.timelines
+    }
+
+    pub fn push_rule_writes(&self) -> &IssueOrder {
+        &self.push_rule_writes
     }
 
     /// What a restore made of the account, until it ends.

@@ -8,11 +8,14 @@ use super::{
     account_packs::{
         EMOTE_ROOMS, USER_EMOTES, publish_all_packs_changed, publish_room_pack_changes,
     },
+    account_push_defaults::publish_notification_defaults,
 };
 use crate::accounts::{Account, AccountEvent};
 use crate::rooms::ApplyOutcome;
 use crate::runtime::Session;
 use meteor_sync::SyncBatch;
+
+const PUSH_RULES: &str = "m.push_rules";
 
 /// The store has what `batch` brought by now, so that is what gets read.
 pub(crate) async fn publish_account_changes(
@@ -30,6 +33,9 @@ pub(crate) async fn publish_account_changes(
     if changed(IGNORED_USER_LIST) {
         let content = stored_account_data(session, IGNORED_USER_LIST).await;
         account.emit(AccountEvent::IgnoredUsers(ignored_in(&content)));
+    }
+    if changed(PUSH_RULES) {
+        publish_notification_defaults(account, session).await;
     }
     if changed(RECENT_EMOJI) || changed(LEGACY_RECENT_EMOJI) {
         let recent = stored_recent_emoji(session).await;

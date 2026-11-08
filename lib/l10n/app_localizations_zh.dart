@@ -1803,11 +1803,11 @@ class AppLocalizationsZh extends AppLocalizations {
       'Also notify for rooms you are not currently viewing';
 
   @override
-  String get settingsMentionsOnly => 'Mentions only';
+  String get settingsMentionsOnly => 'Mentions only on this device';
 
   @override
   String get settingsMentionsOnlyDescription =>
-      'Only notify for messages that mention you';
+      'This device notifies only for messages that mention you, whatever the rules above say';
 
   @override
   String get settingsPushProviderDisabledDescription =>
@@ -4736,7 +4736,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get roomNotificationModeGloballyMentionsOnly =>
-      'Mentions only is on in Settings, so rooms set to all messages also notify only for mentions.';
+      'Mentions only on this device is on in Settings, so rooms set to all messages also notify only for mentions here.';
 
   @override
   String get roomTileMuted => 'Muted';
@@ -6066,6 +6066,55 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get qrScannerDebugScanAgain => 'Scan again';
+
+  @override
+  String get notificationRulesTitle => 'Rules for this account';
+
+  @override
+  String get notificationRulesDescription =>
+      'Saved on your homeserver, so they apply on all your devices and in other Matrix apps. A room\'s own setting comes first.';
+
+  @override
+  String get notificationRulesDirectChats => 'Direct chats';
+
+  @override
+  String get notificationRulesGroupChats => 'Group chats';
+
+  @override
+  String get notificationRulesMismatched =>
+      'Encrypted and unencrypted chats differ. Tap to fix';
+
+  @override
+  String get notificationRulesMismatchedDescription =>
+      'Encrypted and unencrypted chats are set differently, perhaps by another app. Choose one setting for both.';
+
+  @override
+  String get notificationRulesRoomMentions => '@room';
+
+  @override
+  String get notificationRulesRoomMentionsDescription =>
+      'When someone notifies the whole room';
+
+  @override
+  String get notificationRulesInvites => 'Invitations';
+
+  @override
+  String get notificationRulesInvitesDescription =>
+      'When someone invites you to a room';
+
+  @override
+  String get notificationRulesCalls => 'Calls';
+
+  @override
+  String get notificationRulesCallsDescription => 'When someone calls you';
+
+  @override
+  String get notificationRulesLoadFailed =>
+      'Could not load the notification rules';
+
+  @override
+  String get notificationRulesSaveFailed =>
+      'Could not change the notification rules';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -7792,10 +7841,10 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get settingsNotifyInForegroundDescription => '对当前未查看的房间也发送通知';
 
   @override
-  String get settingsMentionsOnly => '仅提及';
+  String get settingsMentionsOnly => '此设备仅通知提及';
 
   @override
-  String get settingsMentionsOnlyDescription => '仅在消息提及你时通知';
+  String get settingsMentionsOnlyDescription => '无论上面的规则如何，此设备只在消息提及你时通知';
 
   @override
   String get settingsPushProviderDisabledDescription => '仅在 Meteor 运行时通知';
@@ -10605,7 +10654,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomNotificationModeGloballyMentionsOnly =>
-      '设置中已开启“仅提及”，设为所有消息的房间也只在提及你时通知。';
+      '设置中已开启“此设备仅通知提及”，设为所有消息的房间在此设备上也只在提及你时通知。';
 
   @override
   String get roomTileMuted => '已静音';
@@ -11850,4 +11899,48 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get qrScannerDebugScanAgain => '再扫一次';
+
+  @override
+  String get notificationRulesTitle => '此账户的规则';
+
+  @override
+  String get notificationRulesDescription =>
+      '保存在服务器上，在你的所有设备和其他 Matrix 客户端中都生效。房间自己的设置优先。';
+
+  @override
+  String get notificationRulesDirectChats => '私聊';
+
+  @override
+  String get notificationRulesGroupChats => '群聊';
+
+  @override
+  String get notificationRulesMismatched => '加密和未加密的聊天设置不一致，点按修复';
+
+  @override
+  String get notificationRulesMismatchedDescription =>
+      '加密和未加密的聊天设置不一致，可能是其他客户端改的。请为两者选择同一个设置。';
+
+  @override
+  String get notificationRulesRoomMentions => '@room';
+
+  @override
+  String get notificationRulesRoomMentionsDescription => '有人提醒整个房间时通知';
+
+  @override
+  String get notificationRulesInvites => '邀请';
+
+  @override
+  String get notificationRulesInvitesDescription => '有人邀请你加入房间时通知';
+
+  @override
+  String get notificationRulesCalls => '通话';
+
+  @override
+  String get notificationRulesCallsDescription => '有人呼叫你时通知';
+
+  @override
+  String get notificationRulesLoadFailed => '无法加载通知规则';
+
+  @override
+  String get notificationRulesSaveFailed => '无法修改通知规则';
 }

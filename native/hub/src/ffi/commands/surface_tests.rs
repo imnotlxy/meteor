@@ -47,6 +47,7 @@ fn without_a_route(commands: &[String]) -> Vec<&str> {
             manager: manager(),
             issued: manager().issue(None),
             retries: RetryWatch::default(),
+            push_rule_turn: None,
         };
         route(call).is_err()
     };

@@ -696,6 +696,23 @@ impl RoomsModel {
         room_id: OwnedRoomId,
         write: impl FnOnce(&mut ReplayableTx<'_>) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, StoreError> {
+        self.write_and_refresh(Some(room_id), write).await
+    }
+
+    /// Runs `write` and refreshes every room in the same transaction.
+    pub(crate) async fn write_and_publish_all<T: Send + 'static>(
+        &self,
+        write: impl FnOnce(&mut ReplayableTx<'_>) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        self.write_and_refresh(None, write).await
+    }
+
+    /// Refreshes `room_id`, or every room for `None`.
+    async fn write_and_refresh<T: Send + 'static>(
+        &self,
+        room_id: Option<OwnedRoomId>,
+        write: impl FnOnce(&mut ReplayableTx<'_>) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
         let user_id = self.user_id.clone();
         let rules = self.rules.clone();
         let (written, touched) = self
@@ -703,7 +720,14 @@ impl RoomsModel {
             .write_replayable(move |tx| {
                 let written = write(tx)?;
                 let account = AccountView::read(tx, &user_id)?;
-                let work = BTreeMap::from([(room_id, RowWork::everything())]);
+                let rooms = match room_id {
+                    Some(room_id) => vec![room_id],
+                    None => tx.rooms()?.into_iter().map(|room| room.room_id).collect(),
+                };
+                let work = rooms
+                    .into_iter()
+                    .map(|room_id| (room_id, RowWork::everything()))
+                    .collect();
                 let touched =
                     row::refresh_rooms(tx, work, BTreeSet::new(), rules.as_ref(), &account)?;
                 Ok((written, touched))

@@ -291,6 +291,12 @@ class Actor {
     },
   );
 
+  /// The account's push rule [ruleId] of [kind], as the server keeps it.
+  Future<Map<String, Object?>> pushRule(String kind, String ruleId) => _request(
+    'GET',
+    '$_clientApi/pushrules/global/$kind/${Uri.encodeComponent(ruleId)}',
+  );
+
   /// Creates the account's key backup, as another device of this user would,
   /// and returns its version.
   Future<String> createKeyBackup() async {

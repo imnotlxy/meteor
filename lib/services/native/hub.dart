@@ -20,6 +20,7 @@ import 'package:meteor/models/login_types.dart';
 import 'package:meteor/models/media_file.dart';
 import 'package:meteor/models/message_edit_history.dart';
 import 'package:meteor/models/message_search_filter.dart';
+import 'package:meteor/models/notification_defaults.dart';
 import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_details.dart';
 import 'package:meteor/models/room_media.dart';
@@ -325,6 +326,28 @@ abstract base class AccountCommands {
   ) => _call('set_room_notification_mode', {
     'roomId': roomId,
     'mode': mode.name,
+  });
+
+  /// The account's notification defaults as its stored push rules say.
+  Future<NotificationDefaults> notificationDefaults() =>
+      _decode('notification_defaults', {}, NotificationDefaults.fromJson);
+
+  /// Writes the push rules of [chats], encrypted and not, to [mode]; the
+  /// change comes back through [HubEvents.notificationDefaults].
+  Future<void> setDefaultNotificationMode(
+    ChatKind chats,
+    DefaultNotificationMode mode,
+  ) => _call('set_default_notification_mode', {
+    'chats': chats.name,
+    'mode': mode.name,
+  });
+
+  Future<void> setNotificationSwitch(
+    NotificationSwitch notificationSwitch,
+    bool enabled,
+  ) => _call('set_notification_switch', {
+    'switch': notificationSwitch.name,
+    'enabled': enabled,
   });
 
   Future<void> setRoomMarkedUnread(String roomId, bool unread) =>
@@ -2113,6 +2136,13 @@ abstract base class AccountEventStreams {
   Stream<List<String>> get ignoredUsers => _on(
     'ignored_users',
     (payload) => List.unmodifiable((payload as List<Object?>).cast<String>()),
+  );
+
+  /// The account's notification defaults after its push rules changed, here
+  /// or on another device.
+  Stream<NotificationDefaults> get notificationDefaults => _on(
+    'notification_defaults',
+    (payload) => NotificationDefaults.fromJson(payload as JsonMap),
   );
 
   Stream<List<String>> get recentEmoji => _on(

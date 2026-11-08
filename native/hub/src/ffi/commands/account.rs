@@ -5,7 +5,10 @@ use super::{
     support::{BytesResultExt, UnitResultExt, parse},
 };
 use crate::ffi::runtime::CommandOutput;
-use meteor_dto::{ImagePackImageData, RoomNotificationModeData};
+use meteor_dto::{
+    ChatKindData, DefaultNotificationModeData, ImagePackImageData, NotificationSwitchData,
+    RoomNotificationModeData,
+};
 use meteor_matrix::ops::{self, AvatarChange, NewPusher};
 use serde::Deserialize;
 
@@ -100,6 +103,25 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
         "set_room_notification_mode" => Ok(Box::pin(async move {
             let a: SetRoomNotificationModeArgs = parse(call.args)?;
             ops::set_room_notification_mode(call.account()?, &a.room_id, a.mode)
+                .await
+                .unit()
+        })),
+        "notification_defaults" => Ok(Box::pin(async move {
+            CommandOutput::json(&ops::notification_defaults(call.account()?).await?)
+        })),
+        "set_default_notification_mode" => Ok(Box::pin(async move {
+            let mut call = call;
+            let a: SetDefaultNotificationModeArgs = parse(call.args)?;
+            let turn = call.push_rule_turn()?;
+            ops::set_default_notification_mode(call.account()?, turn, a.chats, a.mode)
+                .await
+                .unit()
+        })),
+        "set_notification_switch" => Ok(Box::pin(async move {
+            let mut call = call;
+            let a: SetNotificationSwitchArgs = parse(call.args)?;
+            let turn = call.push_rule_turn()?;
+            ops::set_notification_switch(call.account()?, turn, a.switch, a.enabled)
                 .await
                 .unit()
         })),
@@ -265,6 +287,20 @@ struct DeletePusherArgs {
 struct SetRoomNotificationModeArgs {
     room_id: String,
     mode: RoomNotificationModeData,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetDefaultNotificationModeArgs {
+    chats: ChatKindData,
+    mode: DefaultNotificationModeData,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetNotificationSwitchArgs {
+    switch: NotificationSwitchData,
+    enabled: bool,
 }
 
 #[derive(Deserialize)]

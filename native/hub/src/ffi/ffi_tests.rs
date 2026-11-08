@@ -12,8 +12,10 @@ use super::{
     meteor_snapshot_read_marker_index, meteor_snapshot_release, meteor_snapshot_revision,
     meteor_work_cancel, meteor_work_free, meteor_work_new, test_fixture::two_accounts,
 };
+use futures_util::FutureExt;
 use meteor_dto::{AccountId, ErrorCode, plain_chat_message};
 use meteor_matrix::accounts::{Account, AccountManager, SyncPolicy};
+use meteor_matrix::ops::notification_defaults_turn;
 use meteor_net::RetryWatch;
 use meteor_timeline::snapshot::{SnapshotItems, TimelineSnapshot};
 
@@ -304,6 +306,43 @@ async fn a_command_that_names_no_account_never_reaches_the_one_in_front() {
 
     let code = issued.await.err().map(|error| error.code);
     assert_eq!(code, Some(ErrorCode::SessionEnded));
+}
+
+/// Commands run in the order their futures are first polled, which need not
+/// be the order the user made the changes in.
+#[tokio::test]
+async fn a_write_of_the_notification_defaults_takes_its_turn_when_issued() {
+    let fixture = two_accounts("push-rule-turn", SyncPolicy::ForegroundOnly);
+    let manager = &fixture.manager;
+    manager.configure(fixture.app_dir.to_path_buf()).await;
+    let Some(account) = manager.account(&AccountId::new("a")) else {
+        panic!("the account in front runs");
+    };
+    let issue = |name: &str, args: &str| {
+        issued_command(
+            manager,
+            Some(AccountId::new("a")),
+            name.to_owned(),
+            args.to_owned(),
+            Vec::new(),
+            RetryWatch::default(),
+        )
+    };
+
+    let read = issue("notification_defaults", "");
+    let unhindered = notification_defaults_turn(&account);
+    assert!(unhindered.wait().now_or_never().is_some());
+    drop(unhindered);
+    drop(read);
+
+    let write = issue(
+        "set_notification_switch",
+        r#"{"switch":"calls","enabled":false}"#,
+    );
+    let later = notification_defaults_turn(&account);
+    assert!(later.wait().now_or_never().is_none());
+    drop(write);
+    assert!(later.wait().now_or_never().is_some());
 }
 
 #[test]

@@ -98,7 +98,7 @@ Event names and payloads are those of `native/hub/src/ffi/events.rs`, decoded in
 | Scope | Events |
 |---|---|
 | App (`accountId` null) | `foreground_account`, `session_restored`, `login_completed`, `browser_login_finishing`, `logged_out`, `account_switching`, `accounts_changed`, `media_file_progress` |
-| Account | `sync_state`, `search_index_coverage`, `room_list_changed`, `room_details_changed`, `image_packs_changed`, `space_list`, `space_room_list`, `presence_changed`, `ignored_users`, `recent_emoji`, `verification_status`, `timeline_changed`, `timeline_history_gap`, `typing_users`, `room_identity_warnings`, `user_identities_changed`, `knock_requests`, `call_session`, `incoming_calls`, `call_media_key`, `own_membership_changed`, `pinned_messages`, `room_key_download`, `transfer_updated`, `transfer_removed`, `account_unread` |
+| Account | `sync_state`, `search_index_coverage`, `room_list_changed`, `room_details_changed`, `image_packs_changed`, `space_list`, `space_room_list`, `presence_changed`, `ignored_users`, `notification_defaults`, `recent_emoji`, `verification_status`, `timeline_changed`, `timeline_history_gap`, `typing_users`, `room_identity_warnings`, `user_identities_changed`, `knock_requests`, `call_session`, `incoming_calls`, `call_media_key`, `own_membership_changed`, `pinned_messages`, `room_key_download`, `transfer_updated`, `transfer_removed`, `account_unread` |
 
 The one event of this protocol alone is `ready`, see [Startup](#startup).
 

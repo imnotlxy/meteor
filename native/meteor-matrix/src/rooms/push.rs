@@ -3,9 +3,9 @@
 use super::{RoomsModel, account::AccountView, row::active_members, state};
 use futures_util::FutureExt;
 use meteor_dto::RoomNotificationModeData;
-use meteor_store::{ReadTx, RoomRow as StoredRoom, StoreError, StoredEvent};
+use meteor_store::{ReadTx, ReplayableTx, RoomRow as StoredRoom, StoreError, StoredEvent};
 use ruma::{
-    OwnedRoomId, RoomId, UInt,
+    OwnedRoomId, RoomId, UInt, UserId,
     events::{AnySyncTimelineEvent, GlobalAccountDataEventType},
     push::{
         Action, PredefinedUnderrideRuleId, PushCondition, PushConditionRoomCtx, RuleKind, Ruleset,
@@ -30,20 +30,37 @@ impl RoomsModel {
         change: impl FnOnce(Ruleset) -> Ruleset + Send + 'static,
     ) -> Result<(), StoreError> {
         let user_id = self.user_id.clone();
-        self.write_and_publish(room_id, move |tx| {
-            let ruleset = change(AccountView::read(tx, &user_id)?.ruleset);
-            let event_type = GlobalAccountDataEventType::PushRules;
-            let event = json!({
-                "type": event_type.to_string(),
-                "content": { "global": ruleset },
-            });
-            // What `to_string` wrote always parses.
-            match Raw::from_json_string(event.to_string()) {
-                Ok(raw) => tx.put_account_data(&event_type, &raw),
-                Err(_) => Ok(()),
-            }
-        })
-        .await
+        self.write_and_publish(room_id, move |tx| put_ruleset(tx, &user_id, change))
+            .await
+    }
+
+    /// Takes in a change of the account's default rules that the server
+    /// accepted, which every room shows.
+    pub(crate) async fn accept_account_ruleset(
+        &self,
+        change: impl FnOnce(Ruleset) -> Ruleset + Send + 'static,
+    ) -> Result<(), StoreError> {
+        let user_id = self.user_id.clone();
+        self.write_and_publish_all(move |tx| put_ruleset(tx, &user_id, change))
+            .await
+    }
+}
+
+fn put_ruleset(
+    tx: &mut ReplayableTx<'_>,
+    user_id: &UserId,
+    change: impl FnOnce(Ruleset) -> Ruleset,
+) -> Result<(), StoreError> {
+    let ruleset = change(AccountView::read(tx, user_id)?.ruleset);
+    let event_type = GlobalAccountDataEventType::PushRules;
+    let event = json!({
+        "type": event_type.to_string(),
+        "content": { "global": ruleset },
+    });
+    // What `to_string` wrote always parses.
+    match Raw::from_json_string(event.to_string()) {
+        Ok(raw) => tx.put_account_data(&event_type, &raw),
+        Err(_) => Ok(()),
     }
 }
 

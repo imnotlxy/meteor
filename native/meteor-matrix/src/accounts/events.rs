@@ -9,10 +9,10 @@ use crate::rooms::RoomListSnapshot;
 use futures_util::future::BoxFuture;
 use meteor_dto::{
     AccountId, AccountUnreadData, CallMediaKeyData, CallSessionData, ErrorCode, HubResult,
-    IncomingCallData, KnockRequestsData, OwnMembershipData, PinnedMessagesData,
-    RoomIdentityWarningsData, RoomKeyDownloadData, RoomListChangedData, SearchIndexCoverageData,
-    SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData,
-    UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
+    IncomingCallData, KnockRequestsData, NotificationDefaultsData, OwnMembershipData,
+    PinnedMessagesData, RoomIdentityWarningsData, RoomKeyDownloadData, RoomListChangedData,
+    SearchIndexCoverageData, SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData,
+    TypingUsersData, UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
 };
 use serde::Serialize;
 
@@ -105,6 +105,9 @@ events! {
         /// carrying many presence updates reaches Dart as one event.
         PresenceChanged(Vec<UserPresenceData>) = "presence_changed",
         IgnoredUsers(Vec<String>) = "ignored_users",
+        /// The account's notification defaults, after a change of its push
+        /// rules from here or elsewhere.
+        NotificationDefaults(NotificationDefaultsData) = "notification_defaults",
         /// The account's recently used emoji, most used first.
         RecentEmoji(Vec<String>) = "recent_emoji",
         VerificationStatus(VerificationStatusResponse) = "verification_status",
@@ -271,7 +274,7 @@ mod tests {
         for name in names {
             assert!(PROTOCOL.contains(&format!("`{name}`")), "{name}");
         }
-        assert_eq!(AccountEvent::NAMES.len(), 26);
+        assert_eq!(AccountEvent::NAMES.len(), 27);
         assert_eq!(AppEvent::NAMES.len(), 8);
     }
 

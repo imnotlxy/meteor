@@ -13,6 +13,7 @@ import 'package:meteor/pages/chat_room/emoji_picker.dart';
 import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/ignored_users_page.dart';
+import 'package:meteor/pages/notification_rules_group.dart';
 import 'package:meteor/pages/profile_settings_page.dart';
 import 'package:meteor/pages/qr_scanner_debug_page.dart';
 import 'package:meteor/services/accounts.dart';
@@ -427,6 +428,7 @@ class _NotificationSettingsPage extends StatelessWidget {
               ),
             ],
           ),
+          const NotificationRulesGroup(),
           SettingsGroup(
             title: l10n.settingsWhenToNotify,
             children: [
@@ -1539,3 +1541,7 @@ class _LogoutButton extends StatelessWidget {
 
 @visibleForTesting
 Widget generalSettingsPageForTesting() => const _GeneralSettingsPage();
+
+@visibleForTesting
+Widget notificationSettingsPageForTesting() =>
+    const _NotificationSettingsPage();

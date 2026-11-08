@@ -1387,8 +1387,8 @@
   "settingsWhenToNotify": "When to notify",
   "settingsNotifyInForeground": "Notify while using the app",
   "settingsNotifyInForegroundDescription": "Also notify for rooms you are not currently viewing",
-  "settingsMentionsOnly": "Mentions only",
-  "settingsMentionsOnlyDescription": "Only notify for messages that mention you",
+  "settingsMentionsOnly": "Mentions only on this device",
+  "settingsMentionsOnlyDescription": "This device notifies only for messages that mention you, whatever the rules above say",
   "settingsPushProviderDisabledDescription": "Notifications only while Meteor is running",
   "settingsPushProviderFcmDescription": "Deliver notifications through Google/Apple push services while Meteor is closed",
   "settingsPushService": "Push service",
@@ -3364,7 +3364,7 @@
   "@roomNotificationModeGloballyOff": {
     "description": "Hint in the room notification picker while notifications are disabled globally."
   },
-  "roomNotificationModeGloballyMentionsOnly": "Mentions only is on in Settings, so rooms set to all messages also notify only for mentions.",
+  "roomNotificationModeGloballyMentionsOnly": "Mentions only on this device is on in Settings, so rooms set to all messages also notify only for mentions here.",
   "@roomNotificationModeGloballyMentionsOnly": {
     "description": "Hint in the room notification picker while the global mentions-only setting is on."
   },
@@ -4232,5 +4232,61 @@
   "qrScannerFailed": "The camera stopped working",
   "qrScannerFailedHint": "Try again, or use another camera.",
   "qrScannerDebugTitle": "QR scanner (debug)",
-  "qrScannerDebugScanAgain": "Scan again"
+  "qrScannerDebugScanAgain": "Scan again",
+  "notificationRulesTitle": "Rules for this account",
+  "@notificationRulesTitle": {
+    "description": "Heading of the notification settings that are the account's push rules on the server"
+  },
+  "notificationRulesDescription": "Saved on your homeserver, so they apply on all your devices and in other Matrix apps. A room's own setting comes first.",
+  "@notificationRulesDescription": {
+    "description": "Note under the account notification rules heading"
+  },
+  "notificationRulesDirectChats": "Direct chats",
+  "@notificationRulesDirectChats": {
+    "description": "Default notification setting for chats with one other person"
+  },
+  "notificationRulesGroupChats": "Group chats",
+  "@notificationRulesGroupChats": {
+    "description": "Default notification setting for rooms with more people"
+  },
+  "notificationRulesMismatched": "Encrypted and unencrypted chats differ. Tap to fix",
+  "@notificationRulesMismatched": {
+    "description": "Shown when the rules for encrypted and unencrypted chats of a kind disagree"
+  },
+  "notificationRulesMismatchedDescription": "Encrypted and unencrypted chats are set differently, perhaps by another app. Choose one setting for both.",
+  "@notificationRulesMismatchedDescription": {
+    "description": "Explanation in the picker when the encrypted and unencrypted rules disagree"
+  },
+  "notificationRulesRoomMentions": "@room",
+  "@notificationRulesRoomMentions": {
+    "description": "Switch for notifications when someone mentions the whole room"
+  },
+  "notificationRulesRoomMentionsDescription": "When someone notifies the whole room",
+  "@notificationRulesRoomMentionsDescription": {
+    "description": "Description of the @room switch"
+  },
+  "notificationRulesInvites": "Invitations",
+  "@notificationRulesInvites": {
+    "description": "Switch for notifications about invitations"
+  },
+  "notificationRulesInvitesDescription": "When someone invites you to a room",
+  "@notificationRulesInvitesDescription": {
+    "description": "Description of the invitations switch"
+  },
+  "notificationRulesCalls": "Calls",
+  "@notificationRulesCalls": {
+    "description": "Switch for notifications about calls"
+  },
+  "notificationRulesCallsDescription": "When someone calls you",
+  "@notificationRulesCallsDescription": {
+    "description": "Description of the calls switch"
+  },
+  "notificationRulesLoadFailed": "Could not load the notification rules",
+  "@notificationRulesLoadFailed": {
+    "description": "Shown when the account's notification rules could not be read"
+  },
+  "notificationRulesSaveFailed": "Could not change the notification rules",
+  "@notificationRulesSaveFailed": {
+    "description": "Shown when a change of the notification rules failed"
+  }
 }

@@ -32,6 +32,7 @@ use super::runtime::CommandOutput;
 use futures_util::future::BoxFuture;
 use meteor_dto::{ErrorCode, HubError};
 use meteor_matrix::accounts::{Account, AccountManager, Issued};
+use meteor_matrix::ops::Turn;
 use meteor_net::RetryWatch;
 use std::sync::Arc;
 
@@ -50,6 +51,23 @@ pub(super) struct Call<'a> {
     pub(super) issued: Issued,
     /// How the caller follows the command's requests.
     pub(super) retries: RetryWatch,
+    /// The place of a change of the notification defaults among the
+    /// account's others, taken as it was issued.
+    pub(super) push_rule_turn: Option<Turn>,
+}
+
+/// Commands whose writes must land in the order the user issued them, which
+/// the order their futures first run in need not be.
+const WRITE_PUSH_RULES: [&str; 2] = ["set_default_notification_mode", "set_notification_switch"];
+
+/// Takes the command's turn among the account's writes of its push rules
+/// while it is being issued.
+pub(super) fn push_rule_turn(name: &str, issued: &Issued) -> Option<Turn> {
+    if !WRITE_PUSH_RULES.contains(&name) {
+        return None;
+    }
+    let account = issued.account().ok()?;
+    Some(meteor_matrix::ops::notification_defaults_turn(account))
 }
 
 /// Commands that go on for as long as the server fails, until the page they
@@ -73,6 +91,17 @@ impl Call<'_> {
     /// the time it runs: this fails once that account has ended.
     fn account(&self) -> Result<&Arc<Account>, HubError> {
         self.issued.account()
+    }
+
+    /// The turn taken when the command was issued, or one taken now for a
+    /// command that came another way.
+    fn push_rule_turn(&mut self) -> Result<Turn, HubError> {
+        match self.push_rule_turn.take() {
+            Some(turn) => Ok(turn),
+            None => Ok(meteor_matrix::ops::notification_defaults_turn(
+                self.account()?,
+            )),
+        }
     }
 }
 
@@ -146,6 +175,7 @@ mod tests {
                 manager: manager(),
                 issued: manager().issue(None),
                 retries: RetryWatch::default(),
+                push_rule_turn: None,
             };
             assert!(route(call).is_ok(), "{name}");
         }
@@ -160,6 +190,7 @@ mod tests {
             manager: manager(),
             issued: manager().issue(None),
             retries: RetryWatch::default(),
+            push_rule_turn: None,
         };
         let code = dispatch(call).await.err().map(|error| error.code);
         assert_eq!(code, Some(ErrorCode::NotPorted));

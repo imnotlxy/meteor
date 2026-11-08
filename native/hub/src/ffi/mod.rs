@@ -164,6 +164,7 @@ fn issued_command(
         Some(account) => manager.issue(Some(account)),
         None => manager.issue_without_account(),
     };
+    let push_rule_turn = commands::push_rule_turn(&name, &issued);
     runtime::run_in_port_generation(port, async move {
         let call = commands::Call {
             name: &name,
@@ -172,6 +173,7 @@ fn issued_command(
             manager,
             issued,
             retries,
+            push_rule_turn,
         };
         commands::dispatch(call).await
     })

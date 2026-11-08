@@ -24,6 +24,7 @@ async fn run(
         manager,
         issued: manager.issue(account.as_ref()),
         retries: RetryWatch::default(),
+        push_rule_turn: None,
     };
     dispatch(call).await
 }
@@ -106,6 +107,7 @@ async fn a_command_issued_before_a_switch_fails_instead_of_acting_on_the_next_ac
         manager,
         issued: manager.issue(None),
         retries: RetryWatch::default(),
+        push_rule_turn: None,
     };
 
     let switched = run(manager, None, "switch_account", json!({"accountId": "b"})).await;

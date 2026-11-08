@@ -2904,13 +2904,13 @@ abstract class AppLocalizations {
   /// No description provided for @settingsMentionsOnly.
   ///
   /// In en, this message translates to:
-  /// **'Mentions only'**
+  /// **'Mentions only on this device'**
   String get settingsMentionsOnly;
 
   /// No description provided for @settingsMentionsOnlyDescription.
   ///
   /// In en, this message translates to:
-  /// **'Only notify for messages that mention you'**
+  /// **'This device notifies only for messages that mention you, whatever the rules above say'**
   String get settingsMentionsOnlyDescription;
 
   /// No description provided for @settingsPushProviderDisabledDescription.
@@ -7470,7 +7470,7 @@ abstract class AppLocalizations {
   /// Hint in the room notification picker while the global mentions-only setting is on.
   ///
   /// In en, this message translates to:
-  /// **'Mentions only is on in Settings, so rooms set to all messages also notify only for mentions.'**
+  /// **'Mentions only on this device is on in Settings, so rooms set to all messages also notify only for mentions here.'**
   String get roomNotificationModeGloballyMentionsOnly;
 
   /// Accessibility label of the room list's muted room marker.
@@ -9686,6 +9686,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Scan again'**
   String get qrScannerDebugScanAgain;
+
+  /// Heading of the notification settings that are the account's push rules on the server
+  ///
+  /// In en, this message translates to:
+  /// **'Rules for this account'**
+  String get notificationRulesTitle;
+
+  /// Note under the account notification rules heading
+  ///
+  /// In en, this message translates to:
+  /// **'Saved on your homeserver, so they apply on all your devices and in other Matrix apps. A room\'s own setting comes first.'**
+  String get notificationRulesDescription;
+
+  /// Default notification setting for chats with one other person
+  ///
+  /// In en, this message translates to:
+  /// **'Direct chats'**
+  String get notificationRulesDirectChats;
+
+  /// Default notification setting for rooms with more people
+  ///
+  /// In en, this message translates to:
+  /// **'Group chats'**
+  String get notificationRulesGroupChats;
+
+  /// Shown when the rules for encrypted and unencrypted chats of a kind disagree
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted and unencrypted chats differ. Tap to fix'**
+  String get notificationRulesMismatched;
+
+  /// Explanation in the picker when the encrypted and unencrypted rules disagree
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted and unencrypted chats are set differently, perhaps by another app. Choose one setting for both.'**
+  String get notificationRulesMismatchedDescription;
+
+  /// Switch for notifications when someone mentions the whole room
+  ///
+  /// In en, this message translates to:
+  /// **'@room'**
+  String get notificationRulesRoomMentions;
+
+  /// Description of the @room switch
+  ///
+  /// In en, this message translates to:
+  /// **'When someone notifies the whole room'**
+  String get notificationRulesRoomMentionsDescription;
+
+  /// Switch for notifications about invitations
+  ///
+  /// In en, this message translates to:
+  /// **'Invitations'**
+  String get notificationRulesInvites;
+
+  /// Description of the invitations switch
+  ///
+  /// In en, this message translates to:
+  /// **'When someone invites you to a room'**
+  String get notificationRulesInvitesDescription;
+
+  /// Switch for notifications about calls
+  ///
+  /// In en, this message translates to:
+  /// **'Calls'**
+  String get notificationRulesCalls;
+
+  /// Description of the calls switch
+  ///
+  /// In en, this message translates to:
+  /// **'When someone calls you'**
+  String get notificationRulesCallsDescription;
+
+  /// Shown when the account's notification rules could not be read
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the notification rules'**
+  String get notificationRulesLoadFailed;
+
+  /// Shown when a change of the notification rules failed
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change the notification rules'**
+  String get notificationRulesSaveFailed;
 }
 
 class _AppLocalizationsDelegate

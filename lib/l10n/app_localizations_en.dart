@@ -1803,11 +1803,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Also notify for rooms you are not currently viewing';
 
   @override
-  String get settingsMentionsOnly => 'Mentions only';
+  String get settingsMentionsOnly => 'Mentions only on this device';
 
   @override
   String get settingsMentionsOnlyDescription =>
-      'Only notify for messages that mention you';
+      'This device notifies only for messages that mention you, whatever the rules above say';
 
   @override
   String get settingsPushProviderDisabledDescription =>
@@ -4736,7 +4736,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get roomNotificationModeGloballyMentionsOnly =>
-      'Mentions only is on in Settings, so rooms set to all messages also notify only for mentions.';
+      'Mentions only on this device is on in Settings, so rooms set to all messages also notify only for mentions here.';
 
   @override
   String get roomTileMuted => 'Muted';
@@ -6066,4 +6066,53 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get qrScannerDebugScanAgain => 'Scan again';
+
+  @override
+  String get notificationRulesTitle => 'Rules for this account';
+
+  @override
+  String get notificationRulesDescription =>
+      'Saved on your homeserver, so they apply on all your devices and in other Matrix apps. A room\'s own setting comes first.';
+
+  @override
+  String get notificationRulesDirectChats => 'Direct chats';
+
+  @override
+  String get notificationRulesGroupChats => 'Group chats';
+
+  @override
+  String get notificationRulesMismatched =>
+      'Encrypted and unencrypted chats differ. Tap to fix';
+
+  @override
+  String get notificationRulesMismatchedDescription =>
+      'Encrypted and unencrypted chats are set differently, perhaps by another app. Choose one setting for both.';
+
+  @override
+  String get notificationRulesRoomMentions => '@room';
+
+  @override
+  String get notificationRulesRoomMentionsDescription =>
+      'When someone notifies the whole room';
+
+  @override
+  String get notificationRulesInvites => 'Invitations';
+
+  @override
+  String get notificationRulesInvitesDescription =>
+      'When someone invites you to a room';
+
+  @override
+  String get notificationRulesCalls => 'Calls';
+
+  @override
+  String get notificationRulesCallsDescription => 'When someone calls you';
+
+  @override
+  String get notificationRulesLoadFailed =>
+      'Could not load the notification rules';
+
+  @override
+  String get notificationRulesSaveFailed =>
+      'Could not change the notification rules';
 }
