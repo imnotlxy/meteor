@@ -14,6 +14,8 @@
 //! that has not heard of a switch yet act on the account that replaced its own.
 
 mod accounts;
+#[cfg(target_os = "android")]
+mod android;
 mod commands;
 mod events;
 #[cfg(feature = "headless")]

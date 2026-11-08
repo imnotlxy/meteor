@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Decides which CAs Meteor's TLS trusts: PlatformTrust asks the platform's
+     default trust manager, which follows this config. CAs the user installed
+     count as well as the system's, since trusting a server is the user's call.
+     Cleartext is left at the platform default. -->
+<network-security-config>
+    <base-config>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

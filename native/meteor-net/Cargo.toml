@@ -28,8 +28,7 @@ tokio-util = { version = "0.7", features = ["rt"] }
 url = "2.5.8"
 
 [target.'cfg(target_os = "android")'.dependencies]
-rustls-native-certs = "0.8.3"
-webpki-roots = "1.0.6"
+jni = "0.22.4"
 
 [dev-dependencies]
 meteor-faults = { path = "../meteor-faults", features = ["crash-points"] }

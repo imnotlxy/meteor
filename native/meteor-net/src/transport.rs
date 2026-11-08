@@ -766,23 +766,8 @@ fn with_platform_tls(builder: reqwest::ClientBuilder) -> Result<reqwest::ClientB
     Ok(builder)
 }
 
-/// The platform verifier reports some valid certificates on Android as
-/// revoked, so the roots are given here instead.
 #[cfg(target_os = "android")]
-fn with_platform_tls(builder: reqwest::ClientBuilder) -> Result<reqwest::ClientBuilder, NetError> {
-    use rustls::{ClientConfig, RootCertStore, client::WebPkiServerVerifier};
-
-    let mut roots = RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-    let verifier = WebPkiServerVerifier::builder(Arc::new(roots))
-        .build()
-        .map_err(|error| NetError::from(std::io::Error::other(error)))?;
-    let config = ClientConfig::builder()
-        .with_webpki_verifier(verifier)
-        .with_no_client_auth();
-    Ok(builder.tls_backend_preconfigured(config))
-}
+use crate::platform_tls::with_platform_tls;
 
 #[cfg(test)]
 #[path = "transport_tests.rs"]

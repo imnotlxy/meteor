@@ -14,6 +14,8 @@ mod error;
 #[cfg(not(target_os = "ios"))]
 mod file_lock;
 pub mod legacy_password_refresh;
+#[cfg(any(target_os = "android", test))]
+pub mod platform_tls;
 pub mod refresh;
 mod retry;
 mod session;
