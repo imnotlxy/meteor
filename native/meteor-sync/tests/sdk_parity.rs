@@ -31,10 +31,11 @@ fn golden() -> Result<Vec<Golden>, Box<dyn std::error::Error>> {
         .collect())
 }
 
-/// The differences meant to be there: our connection and list names, and the
-/// user named instead of `$ME`.
+/// The differences meant to be there: our connection and list names, the
+/// user named instead of `$ME`, and sticky events, which 0.19.1 never asked for.
 fn as_meteor_rooms_request(mut body: Value, user: &str) -> Value {
     body["conn_id"] = json!(ROOMS_CONNECTION);
+    body["extensions"]["org.matrix.msc4354.sticky_events"] = json!({ "enabled": true });
     if let Some(lists) = body["lists"].as_object_mut()
         && let Some(list) = lists.remove("all_rooms")
     {

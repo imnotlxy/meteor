@@ -11,6 +11,7 @@ use crate::ops::{
     WatchedKnocks,
 };
 use crate::rooms::{RoomRules, RoomsModel};
+use crate::rtc::Rtc;
 use crate::search::{IndexInbox, Search};
 use crate::send::{MachineMessages, RoomGates, SendQueue, draft_wording};
 use crate::timelines::{TimelineParts, Timelines};
@@ -72,6 +73,7 @@ pub struct Session {
     pub reads: ReadReceipts,
     pub folders: FolderEdits,
     pub room_versions: RoomVersions,
+    pub rtc: Rtc,
     tasks: AccountTasks,
 }
 
@@ -198,16 +200,24 @@ impl Session {
         }
         let (net, store, rooms) = opened?;
         let gates = Arc::<RoomGates>::default();
+        let machine_messages = Arc::new(MachineMessages::new(
+            net.clone(),
+            store.clone(),
+            gates.clone(),
+        ));
         let security = Security::new(
             crypto.clone(),
             net.clone(),
             store.clone(),
             account.tasks().clone(),
-            Arc::new(MachineMessages::new(
-                net.clone(),
-                store.clone(),
-                gates.clone(),
-            )),
+            machine_messages.clone(),
+        );
+        let rtc = Rtc::new(
+            net.clone(),
+            store.clone(),
+            crypto.clone(),
+            security.clone(),
+            machine_messages,
         );
         let media = Media::open(
             account,
@@ -260,6 +270,7 @@ impl Session {
             reads: ReadReceipts::default(),
             room_versions: RoomVersions::default(),
             folders: FolderEdits::default(),
+            rtc,
         })
     }
 

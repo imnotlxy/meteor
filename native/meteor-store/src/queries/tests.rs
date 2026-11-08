@@ -8,8 +8,8 @@ use super::{
 use crate::{
     ChunkEventPosition, ChunkRow, DraftKind, DraftRow, HeroRow, MemberRow, MetaKey,
     PendingReadProgressRow, PendingReadRow, PreviewStatus, ReceiptRow, RoomEncryption, RoomRow,
-    SendDependencyKind, SendKind, SendRow, SendStage, StateRow, Store, StoreError, StoredEvent,
-    StrippedStateRow, SyncConnection,
+    SendDependencyKind, SendKind, SendRow, SendStage, StateRow, StickyEventRow, Store, StoreError,
+    StoredEvent, StrippedStateRow, SyncConnection,
 };
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedRoomId, OwnedTransactionId, RoomId, TransactionId, UInt,
@@ -1106,6 +1106,7 @@ async fn removing_a_room_leaves_nothing_of_it_and_nothing_else_goes() -> TestRes
                 tx.enqueue_send(&parent, room_id, SendKind::Message, b"", queued_time())?;
                 tx.enqueue_send(&child, room_id, SendKind::Edit, b"", queued_time())?;
                 tx.add_send_dependency(&parent, &child, SendDependencyKind::Event)?;
+                tx.put_sticky_event(&sticky(room_id, "$sticky", 1_000))?;
             }
             Ok(())
         })
@@ -1130,6 +1131,7 @@ async fn removing_a_room_leaves_nothing_of_it_and_nothing_else_goes() -> TestRes
         "chunk_events",
         "send_queue",
         "drafts",
+        "sticky_events",
     ];
     for table in tables {
         let rows_left = |room: &RoomId| -> rusqlite::Result<i64> {
@@ -1655,5 +1657,180 @@ async fn the_oldest_message_on_its_way_comes_from_the_queue() -> TestResult {
         .read(|tx| tx.oldest_unsent_message(room_id!("!room:server")))
         .await?;
     assert_eq!(oldest, Some(at(4)));
+    Ok(())
+}
+
+fn at(ms: u32) -> MilliSecondsSinceUnixEpoch {
+    MilliSecondsSinceUnixEpoch(UInt::from(ms))
+}
+
+fn sticky(room_id: &RoomId, event_id: &str, expires_at: u32) -> StickyEventRow {
+    let event_id = match ruma::EventId::parse(event_id) {
+        Ok(event_id) => event_id,
+        Err(error) => panic!("{error}"),
+    };
+    StickyEventRow {
+        room_id: room_id.to_owned(),
+        event_id,
+        sender: owned_user_id!("@a:server"),
+        event_type: "m.room.encrypted".to_owned(),
+        sticky_key: None,
+        origin_server_ts: at(1),
+        duration_ms: 3_600_000,
+        expires_at: at(expires_at),
+        raw: match raw(r#"{"type":"m.room.encrypted"}"#) {
+            Ok(raw) => raw,
+            Err(error) => panic!("{error}"),
+        },
+        clear: None,
+    }
+}
+
+#[tokio::test]
+async fn sticky_events_read_back_while_they_are_sticky() -> TestResult {
+    let fixture = fixture().await?;
+    let room_id = room_id!("!room:server");
+    let short = sticky(room_id, "$short", 2_000);
+    let long = sticky(room_id, "$long", 5_000);
+    let elsewhere = sticky(room_id!("!other:server"), "$elsewhere", 5_000);
+    let rows = [short.clone(), long.clone(), elsewhere];
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            for row in &rows {
+                tx.put_sticky_event(row)?;
+            }
+            Ok(())
+        })
+        .await?;
+
+    let (before, after) = fixture
+        .store
+        .read(move |tx| {
+            Ok((
+                tx.sticky_events(room_id, at(1_999))?,
+                tx.sticky_events(room_id, at(2_000))?,
+            ))
+        })
+        .await?;
+
+    let ids =
+        |rows: Vec<StickyEventRow>| rows.into_iter().map(|row| row.event_id).collect::<Vec<_>>();
+    assert_eq!(ids(before), vec![long.event_id.clone(), short.event_id]);
+    assert_eq!(ids(after), vec![long.event_id]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sticky_event_keeps_its_decryption_when_it_comes_again() -> TestResult {
+    let fixture = fixture().await?;
+    let room_id = room_id!("!room:server");
+    let first = sticky(room_id, "$event", 5_000);
+    let again = StickyEventRow {
+        expires_at: at(9_000),
+        ..first.clone()
+    };
+    let clear = raw(r#"{"type":"m.rtc.member"}"#)?;
+    let stored_clear = clear.clone();
+    let news = fixture
+        .store
+        .write_replayable(move |tx| {
+            let new = tx.put_sticky_event(&first)?;
+            tx.put_clear_sticky_event(
+                room_id,
+                event_id!("$event"),
+                "m.rtc.member",
+                Some("device"),
+                &stored_clear,
+            )?;
+            let new_again = tx.put_sticky_event(&again)?;
+            Ok((new, new_again))
+        })
+        .await?;
+    assert_eq!(news, (true, false));
+
+    let rows = fixture
+        .store
+        .read(move |tx| tx.sticky_events(room_id, at(1)))
+        .await?;
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].event_type, "m.rtc.member");
+    assert_eq!(rows[0].sticky_key.as_deref(), Some("device"));
+    assert_eq!(rows[0].expires_at, at(5_000));
+    assert_eq!(
+        rows[0].clear.as_ref().map(|clear| clear.json().get()),
+        Some(clear.json().get())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn redacted_and_expired_sticky_events_go() -> TestResult {
+    let fixture = fixture().await?;
+    let room_id = room_id!("!room:server");
+    let rows = [
+        sticky(room_id, "$redacted", 9_000),
+        sticky(room_id, "$expired", 2_000),
+        sticky(room_id, "$kept", 9_000),
+    ];
+    let removed = fixture
+        .store
+        .write_replayable(move |tx| {
+            for row in &rows {
+                tx.put_sticky_event(row)?;
+            }
+            let removed = tx.remove_sticky_event(room_id, event_id!("$redacted"))?;
+            let again = tx.remove_sticky_event(room_id, event_id!("$redacted"))?;
+            tx.remove_expired_sticky_events(at(2_000))?;
+            Ok((removed, again))
+        })
+        .await?;
+
+    let left = fixture
+        .store
+        .read(move |tx| tx.sticky_events(room_id, at(0)))
+        .await?;
+
+    assert_eq!(removed, (true, false));
+    let ids: Vec<_> = left.into_iter().map(|row| row.event_id).collect();
+    assert_eq!(ids, vec![owned_event_id!("$kept")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_sticky_events_still_encrypted_wait_for_decryption() -> TestResult {
+    let fixture = fixture().await?;
+    let decrypted = sticky(room_id!("!a:server"), "$decrypted", 5_000);
+    let expired = sticky(room_id!("!a:server"), "$expired", 1_000);
+    let plain = StickyEventRow {
+        event_type: "m.rtc.member".to_owned(),
+        ..sticky(room_id!("!a:server"), "$plain", 5_000)
+    };
+    let waiting = sticky(room_id!("!b:server"), "$waiting", 5_000);
+    let clear = raw(r#"{"type":"m.rtc.member"}"#)?;
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            for row in [&decrypted, &expired, &plain, &waiting] {
+                tx.put_sticky_event(row)?;
+            }
+            tx.put_clear_sticky_event(
+                room_id!("!a:server"),
+                event_id!("$decrypted"),
+                "m.rtc.member",
+                None,
+                &clear,
+            )
+        })
+        .await?;
+
+    let undecrypted = fixture
+        .store
+        .read(|tx| tx.undecrypted_sticky_events(at(2_000)))
+        .await?;
+
+    let ids: Vec<_> = undecrypted.into_iter().map(|row| row.event_id).collect();
+    assert_eq!(ids, vec![event_id!("$waiting").to_owned()]);
     Ok(())
 }

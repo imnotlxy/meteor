@@ -11,6 +11,7 @@ mod preview;
 mod publish;
 mod redacted_copies;
 mod state;
+mod sticky;
 mod tape;
 mod unread;
 

@@ -30,6 +30,7 @@ mod batch;
 mod config;
 mod connection;
 mod failure;
+pub mod sticky;
 mod subscriptions;
 pub mod tape;
 mod window;

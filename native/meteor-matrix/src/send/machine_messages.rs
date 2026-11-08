@@ -8,6 +8,9 @@
 //! Only a handful of these go out per verification, so everything is asked
 //! of the server each time rather than taken from what sync stored: a room
 //! this device just created isn't there yet.
+//!
+//! The sticky and delayed events of calls go out the same way, through
+//! requests of their own: see [`MachineMessages::send_through`].
 
 use super::limits::{LimitScope, RoomGates, crypto_net_error, plain_net_error};
 use crate::{
@@ -16,11 +19,12 @@ use crate::{
 };
 use futures_util::future::BoxFuture;
 use matrix_sdk_crypto::{CollectStrategy, EncryptionSettings};
-use meteor_net::{Net, NetError};
+use meteor_net::{AuthInput, EndpointFailure, Net, NetError, PathInput};
 use meteor_store::Store;
 use ruma::{
     OwnedTransactionId, OwnedUserId, RoomId,
     api::{
+        OutgoingRequest,
         client::{
             membership::get_member_events, message::send_message_event,
             state::get_state_event_for_key,
@@ -88,6 +92,53 @@ impl MachineMessages {
             gates,
             sending: Mutex::default(),
         }
+    }
+
+    /// Sends `content` through the request `request` makes of the type and
+    /// content to send, which are those of an encrypted event in an encrypted
+    /// room. Unlike [`RoomEvents::send`], it doesn't wait for another to go
+    /// first.
+    pub(crate) async fn send_through<R>(
+        &self,
+        outgoing: &OutgoingRequests,
+        room_id: &RoomId,
+        event_type: &str,
+        content: Raw<AnyMessageLikeEventContent>,
+        request: impl FnOnce(MessageLikeEventType, Raw<AnyMessageLikeEventContent>) -> R,
+    ) -> Result<R::IncomingResponse, CryptoError>
+    where
+        R: OutgoingRequest + Clone,
+        R::Authentication: AuthInput,
+        R::PathBuilder: PathInput,
+        R::EndpointError: EndpointFailure,
+    {
+        let (event_type, content) = self
+            .prepared(outgoing, room_id, event_type, content)
+            .await?;
+        let request = request(event_type, content);
+        let sent = self
+            .gates
+            .past_limits(LimitScope::Events, plain_net_error, || {
+                self.net.send(request.clone())
+            })
+            .await?;
+        Ok(sent)
+    }
+
+    /// Sends `request`, which carries nothing to encrypt, like a state event,
+    /// past the same rate limits as the messages.
+    pub(crate) async fn send_plain<R>(&self, request: R) -> Result<R::IncomingResponse, NetError>
+    where
+        R: OutgoingRequest + Clone,
+        R::Authentication: AuthInput,
+        R::PathBuilder: PathInput,
+        R::EndpointError: EndpointFailure,
+    {
+        self.gates
+            .past_limits(LimitScope::Events, plain_net_error, || {
+                self.net.send(request.clone())
+            })
+            .await
     }
 
     async fn prepared(

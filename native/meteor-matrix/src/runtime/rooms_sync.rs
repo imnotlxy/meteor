@@ -252,6 +252,8 @@ fn after_commit(
     holds: RowHolds,
     count_watch: &mut RoomCountWatch,
 ) {
+    let sticky_rooms = std::mem::take(&mut outcome.sticky_rooms);
+    running.session.rtc.sticky.synced(sticky_rooms);
     running
         .session
         .timelines

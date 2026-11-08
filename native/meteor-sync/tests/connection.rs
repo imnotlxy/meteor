@@ -727,6 +727,34 @@ fn a_batch_gathers_a_room_from_all_over_the_response() -> TestResult {
 }
 
 #[test]
+fn sticky_events_from_their_extension_go_with_their_room() -> TestResult {
+    let mut response = answer("1", 1);
+    let sticky = json!({
+        "type": "org.matrix.msc4143.rtc.member", "event_id": "$m", "sender": "@other:localhost",
+        "origin_server_ts": 1, "msc4354_sticky": { "duration_ms": 3_600_000 },
+        "content": { "msc4354_sticky_key": "device" },
+    });
+    let mut room_events = v5::response::StickyEventsRoom::default();
+    room_events.events = vec![Raw::new(&sticky)?.cast_unchecked()];
+    response
+        .extensions
+        .sticky_events
+        .rooms
+        .insert(room(1), room_events);
+
+    let (outgoing, batch) = turn(&mut rooms_connection(None), response)?;
+
+    assert_eq!(
+        outgoing.request.extensions.sticky_events.enabled,
+        Some(true)
+    );
+    let room = &batch.rooms[&room(1)];
+    assert!(room.room.is_none());
+    assert_eq!(room.sticky_events.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn a_batch_carries_the_input_of_the_olm_machine() -> TestResult {
     let mut response = v5::Response::new("1".to_owned());
     let mut to_device = v5::response::ToDevice::default();

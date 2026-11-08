@@ -11,6 +11,7 @@ use super::{
     rules::RoomRules,
     settings::stored_encryption,
     state::{self, is_stripped},
+    sticky::apply_sticky_events,
     unread::is_main_timeline_receipt,
 };
 use crate::crypto::changes_key_recipients;
@@ -56,6 +57,8 @@ pub struct ApplyOutcome {
     /// Who reads differently in each room. Servers repeat the member events of
     /// senders with their messages, so that one came says nothing yet.
     pub changed_members: BTreeMap<OwnedRoomId, BTreeSet<OwnedUserId>>,
+    /// Rooms that got sticky events or lost some to redactions.
+    pub sticky_rooms: BTreeSet<OwnedRoomId>,
 }
 
 impl ApplyOutcome {
@@ -133,6 +136,7 @@ pub fn apply_batch(
     };
     let account_changed = outcome.changed_account_data.iter().any(reaches_rooms);
     let account = AccountView::read(tx, context.user_id)?;
+    tx.remove_expired_sticky_events(context.received_at)?;
 
     let mut work = BTreeMap::new();
     for (room_id, room_batch) in &batch.rooms {
@@ -199,6 +203,9 @@ fn apply_room(
     };
     if apply_receipts(tx, room_id, batch, context.user_id)? {
         work.recount();
+    }
+    if apply_sticky_events(tx, room_id, batch, context.received_at)? {
+        outcome.sticky_rooms.insert(room_id.to_owned());
     }
     // An entry from the extensions alone says nothing of the room itself: it
     // may well be one the user is not in.

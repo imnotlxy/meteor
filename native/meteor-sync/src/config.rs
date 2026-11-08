@@ -1,6 +1,7 @@
 //! What Meteor asks of the server: the sliding sync settings of both
 //! connections, field for field those of the builds on matrix-sdk-ui, which
-//! `tests/sdk_parity.rs` compares, except for naming the user instead of `$ME`.
+//! `tests/sdk_parity.rs` compares, except for naming the user instead of `$ME`
+//! and asking for sticky events.
 
 use ruma::{UserId, api::client::sync::sync_events::v5, events::StateEventType};
 use std::time::Duration;
@@ -84,6 +85,9 @@ pub(crate) fn rooms_extensions() -> v5::request::Extensions {
     extensions.receipts.rooms = Some(vec![v5::request::ExtensionRoomConfig::AllSubscribed]);
     extensions.typing.enabled = Some(true);
     extensions.profiles.enabled = Some(true);
+    // Sticky events older than a room's timeline only come this way, and
+    // calls are made of them.
+    extensions.sticky_events.enabled = Some(true);
     extensions
 }
 

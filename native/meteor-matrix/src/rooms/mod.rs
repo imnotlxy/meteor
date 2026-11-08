@@ -35,6 +35,7 @@ mod rules;
 mod settings;
 mod spaces;
 pub(crate) mod state;
+mod sticky;
 mod tags;
 pub(crate) mod unread;
 mod upgrades;

@@ -5,8 +5,8 @@ use ruma::{
     OneTimeKeyAlgorithm, OwnedRoomId, OwnedUserId, RoomId, UInt,
     api::client::sync::sync_events::{DeviceLists, v5},
     events::{
-        AnyGlobalAccountDataEvent, AnyRoomAccountDataEvent, AnyToDeviceEvent, StateEventType,
-        receipt::SyncReceiptEvent, typing::SyncTypingEvent,
+        AnyGlobalAccountDataEvent, AnyRoomAccountDataEvent, AnySyncTimelineEvent, AnyToDeviceEvent,
+        StateEventType, receipt::SyncReceiptEvent, typing::SyncTypingEvent,
     },
     profile::UserProfileUpdate,
     serde::Raw,
@@ -140,6 +140,9 @@ pub struct RoomBatch {
     pub account_data: Vec<Raw<AnyRoomAccountDataEvent>>,
     pub receipts: Option<Raw<SyncReceiptEvent>>,
     pub typing: Option<Raw<SyncTypingEvent>>,
+    /// Sticky events from before the timeline of [`room`](Self::room), which
+    /// may hold sticky events of its own. See [`crate::sticky`].
+    pub sticky_events: Vec<Raw<AnySyncTimelineEvent>>,
 }
 
 /// The input of `OlmMachine::receive_sync_changes_msc4186`.
@@ -174,6 +177,7 @@ impl SyncBatch {
             receipts,
             typing,
             profiles,
+            sticky_events,
             ..
         } = extensions;
 
@@ -198,6 +202,9 @@ impl SyncBatch {
         }
         for (room_id, event) in typing.rooms {
             merged.entry(room_id).or_default().typing = Some(event);
+        }
+        for (room_id, room) in sticky_events.rooms {
+            merged.entry(room_id).or_default().sticky_events = room.events;
         }
 
         let (to_device_next_batch, to_device_events) = to_device

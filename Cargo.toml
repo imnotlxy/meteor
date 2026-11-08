@@ -57,6 +57,7 @@ ruma = { version = "0.17.0", features = [
     "unstable-msc4310",
     "unstable-msc4385",
     "unstable-msc4388",
+    "unstable-msc4480",
 ] }
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }

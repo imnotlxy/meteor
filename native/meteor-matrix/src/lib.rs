@@ -8,6 +8,7 @@ pub mod media;
 pub mod notify;
 pub mod ops;
 pub mod rooms;
+pub mod rtc;
 pub mod runtime;
 pub mod search;
 pub mod send;
