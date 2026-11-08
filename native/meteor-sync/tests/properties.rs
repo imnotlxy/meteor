@@ -154,6 +154,7 @@ impl Walk {
                 SyncFailure::UnknownPos,
                 SyncFailure::Transport,
                 SyncFailure::Unavailable { status: 503 },
+                SyncFailure::Unavailable { status: 500 },
                 SyncFailure::Rejected {
                     status: 400,
                     errcode: None,
@@ -167,12 +168,15 @@ impl Walk {
                 },
             ];
             let failure = failures[random.below(failures.len())].clone();
-            let gives_up_position = failure == SyncFailure::UnknownPos;
+            let failed_at_e2ee_position = !self.is_rooms
+                && self.stored_pos.is_some()
+                && failure == (SyncFailure::Unavailable { status: 500 });
+            let gives_up_position = failure == SyncFailure::UnknownPos || failed_at_e2ee_position;
             let recovery = self.connection.on_failure(token, failure)?;
             assert_eq!(
                 recovery == Recovery::ResetConnection,
                 gives_up_position,
-                "only an unknown position resets, and it always does"
+                "only an unknown position or a 500 at the e2ee position resets, and they always do"
             );
             self.stale_tokens.push(token);
             self.recovered(recovery);

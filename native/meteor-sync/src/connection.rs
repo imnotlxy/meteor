@@ -136,6 +136,7 @@ enum Exchange {
 struct Sent {
     requested_end: Option<u32>,
     subscribed: BTreeSet<OwnedRoomId>,
+    carried_pos: bool,
 }
 
 /// The part of a connection that only the rooms connection has.
@@ -366,6 +367,7 @@ impl Connection {
             }
         };
         let subscribed = request.room_subscriptions.keys().cloned().collect();
+        let carried_pos = request.pos.is_some();
 
         self.serial += 1;
         let token = RequestToken(ExchangeId {
@@ -378,6 +380,7 @@ impl Connection {
             sent: Sent {
                 requested_end,
                 subscribed,
+                carried_pos,
             },
         };
         Ok(Outgoing {
@@ -461,14 +464,15 @@ impl Connection {
     }
 
     /// Takes in the failure of the request `token`. Only
-    /// [`SyncFailure::UnknownPos`] touches the position, however often and
-    /// however long anything else goes wrong.
+    /// [`SyncFailure::UnknownPos`], and a 500 to the e2ee connection's
+    /// position, touch the position, however often and however long anything
+    /// else goes wrong.
     pub fn on_failure(
         &mut self,
         token: RequestToken,
         failure: SyncFailure,
     ) -> Result<Recovery, Stale> {
-        self.take_answered(token)?;
+        let sent = self.take_answered(token)?;
         if let Some(rooms) = &mut self.rooms {
             rooms.back_to_priming();
         }
@@ -476,6 +480,16 @@ impl Connection {
         self.failures.last = Some(failure.clone());
         Ok(match failure {
             SyncFailure::UnknownPos => self.reset(),
+            // Continuwuity fails every request at a position that falls between
+            // a room's create event and the next one with a 500 and never with
+            // M_UNKNOWN_POS, and the position outlives restarts here. A new
+            // e2ee session loses nothing, as the to-device token is the crypto
+            // store's and device lists are queried again for a new session.
+            SyncFailure::Unavailable { status: 500 }
+                if sent.carried_pos && self.conn_id == E2EE_CONNECTION =>
+            {
+                self.reset()
+            }
             SyncFailure::InvalidSession => Recovery::SessionInvalid,
             SyncFailure::RateLimited { retry_after } => Recovery::Retry(self.backoff(retry_after)),
             SyncFailure::Transport | SyncFailure::Malformed { .. } => {

@@ -18,7 +18,8 @@
 //! engine keep the to-device token, which belongs to the crypto store so that
 //! it moves atomically with the Olm state; see [`RequestInput`].
 //!
-//! The position only goes away on `M_UNKNOWN_POS`. Whatever else fails leaves it
+//! The position only goes away on `M_UNKNOWN_POS`, and on the e2ee connection
+//! also on a 500 to a request that carried it. Whatever else fails leaves it
 //! alone, however often, and comes with [`Connection::last_failure`] for the
 //! runtime to report.
 //!

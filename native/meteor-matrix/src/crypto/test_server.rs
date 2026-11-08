@@ -93,6 +93,9 @@ pub(crate) struct ServerState {
     seen_transactions: HashSet<String>,
     /// Each position given out, with the last device change it covers.
     positions: HashMap<String, u64>,
+    /// Positions every request at which fails with a 500, as Continuwuity's
+    /// does at a position between a room's create event and the next one.
+    pub(crate) failing_positions: HashSet<String>,
     last_pos: u64,
     last_device_change: u64,
     pub(crate) syncs: Vec<SyncSeen>,
@@ -786,6 +789,15 @@ impl ServerState {
                 .unwrap_or_else(|| Route::ok(json!({ "pos": "1", "rooms": {} })));
         }
         self.connections.push(connection.clone());
+        if pos
+            .as_ref()
+            .is_some_and(|pos| self.failing_positions.contains(pos))
+        {
+            return Route::with_status(
+                "500 Internal Server Error",
+                json!({ "errcode": "M_UNKNOWN", "error": "Internal server error occurred" }),
+            );
+        }
         if pos
             .as_ref()
             .is_some_and(|pos| !self.positions.contains_key(pos))

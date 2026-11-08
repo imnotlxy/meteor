@@ -12,8 +12,7 @@ const BACKOFF_MAX: Duration = Duration::from_secs(10);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SyncFailure {
-    /// `M_UNKNOWN_POS`: the server dropped this connection's position. The
-    /// only failure that says anything about the position.
+    /// `M_UNKNOWN_POS`: the server dropped this connection's position.
     UnknownPos,
     /// The access token is gone for good; a refresh already failed.
     InvalidSession,

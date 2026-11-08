@@ -131,6 +131,43 @@ async fn a_rejected_position_starts_over_with_dirty_users() {
 }
 
 #[tokio::test]
+async fn a_stored_position_the_server_keeps_failing_at_is_given_up_after_a_restart() {
+    let server = TestServer::start().await;
+    let (alice, _bob) = two_devices(&server).await;
+    tracking_bob_up_to_date(&alice).await;
+    applied(alice.e2ee_sync().await.round().await).await;
+    let sent = alice.outgoing.send_pending().await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let Some(stuck) = stored_pos(&alice).await else {
+        panic!("no position stored");
+    };
+    server.state().failing_positions.insert(stuck.clone());
+    let queries = server.requests.count("/keys/query");
+
+    let mut restarted = alice.e2ee_sync().await;
+    let failed = restarted.round().await;
+    assert!(
+        matches!(failed, Ok(Round::Failed(Recovery::ResetConnection))),
+        "{failed:?}"
+    );
+    assert_eq!(stored_pos(&alice).await, None);
+    applied(restarted.round().await).await;
+    let sent = alice.outgoing.send_pending().await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+    let syncs = server.state().syncs.clone();
+    let [.., at_stuck, new_session] = syncs.as_slice() else {
+        panic!("fewer than two syncs: {syncs:?}");
+    };
+    assert_eq!(at_stuck.pos.as_deref(), Some(stuck.as_str()));
+    assert_eq!(new_session.pos, None);
+    assert!(at_stuck.since.is_some());
+    assert_eq!(new_session.since, at_stuck.since);
+    assert!(stored_pos(&alice).await.is_some_and(|pos| pos != stuck));
+    assert_eq!(server.requests.count("/keys/query"), queries + 1);
+}
+
+#[tokio::test]
 async fn a_changed_device_list_is_fetched() {
     let server = TestServer::start().await;
     let (alice, _bob) = two_devices(&server).await;

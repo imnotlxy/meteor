@@ -252,7 +252,7 @@ fn every_failure_but_the_unknown_position() -> Vec<SyncFailure> {
 }
 
 #[test]
-fn nothing_but_an_unknown_position_gives_the_position_up() -> TestResult {
+fn no_other_failure_gives_the_position_up() -> TestResult {
     for failure in every_failure_but_the_unknown_position() {
         let mut connection = e2ee_connection(Some("pos"));
         for _ in 0..50 {
@@ -264,6 +264,77 @@ fn nothing_but_an_unknown_position_gives_the_position_up() -> TestResult {
         let next = connection.next_request(RequestInput::default())?;
         assert_eq!(next.request.pos.as_deref(), Some("pos"), "{failure:?}");
     }
+    Ok(())
+}
+
+const INTERNAL_ERROR: SyncFailure = SyncFailure::Unavailable { status: 500 };
+
+#[test]
+fn an_internal_error_at_the_e2ee_position_starts_a_new_session() -> TestResult {
+    let mut connection = e2ee_connection(Some("pos"));
+    let failed = connection.next_request(e2ee_input("token"))?;
+
+    let recovery = connection.on_failure(failed.token, INTERNAL_ERROR)?;
+
+    assert_eq!(recovery, Recovery::ResetConnection);
+    assert_eq!(connection.pos(), None);
+    let restarted = connection.next_request(e2ee_input("token"))?;
+    assert!(restarted.starts_new_session());
+    assert_eq!(
+        restarted.request.extensions.to_device.since.as_deref(),
+        Some("token")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_gateway_or_overload_error_keeps_the_e2ee_position() -> TestResult {
+    for status in [502, 503, 504] {
+        let failure = SyncFailure::Unavailable { status };
+        let mut connection = e2ee_connection(Some("pos"));
+        for _ in 0..5 {
+            let recovery = refused(&mut connection, failure.clone())?;
+            assert!(
+                matches!(recovery, Recovery::Retry(_)),
+                "{status}: {recovery:?}"
+            );
+            assert_eq!(connection.pos(), Some("pos"), "{status}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn an_internal_error_keeps_the_room_list_position() -> TestResult {
+    let mut connection = rooms_connection(Some("pos"));
+    for _ in 0..5 {
+        let recovery = refused(&mut connection, INTERNAL_ERROR)?;
+        assert!(matches!(recovery, Recovery::Retry(_)), "{recovery:?}");
+        assert_eq!(connection.pos(), Some("pos"));
+    }
+    let next = connection.next_request(RequestInput::default())?;
+    assert_eq!(next.request.pos.as_deref(), Some("pos"));
+    Ok(())
+}
+
+#[test]
+fn an_internal_error_to_a_new_e2ee_session_is_retried_rather_than_reset() -> TestResult {
+    let mut connection = e2ee_connection(Some("pos"));
+    assert_eq!(
+        refused(&mut connection, INTERNAL_ERROR)?,
+        Recovery::ResetConnection
+    );
+
+    let mut delays = Vec::new();
+    for _ in 0..3 {
+        match refused(&mut connection, INTERNAL_ERROR)? {
+            Recovery::Retry(backoff) => delays.push(backoff.delay.as_secs()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    assert_eq!(delays, [1, 2, 4]);
+    assert!(connection.keeps_failing());
     Ok(())
 }
 
