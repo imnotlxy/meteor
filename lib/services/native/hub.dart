@@ -37,6 +37,7 @@ import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/models/user_presence.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/native/room_list_reader.dart';
 
 /// Ends a command once its answer no longer matters. A search that the server
 /// keeps failing goes on until then, so whoever starts one has to cancel it.
@@ -200,8 +201,9 @@ abstract base class AccountCommands {
 
   // Rooms
 
-  Future<List<RoomSummary>> roomList() =>
-      _decodeList('room_list', const {}, RoomSummary.fromJson);
+  /// The room list as it is now, read without waiting; `null` while there
+  /// is no account to read it of.
+  List<RoomSummary>? roomList() => RoomListReader.of(accountId).read();
 
   Future<Uint8List?> roomAvatar({
     required String roomId,
@@ -1993,7 +1995,10 @@ abstract base class AccountEventStreams {
 
   bool _carries(NativeEvent event);
 
-  Stream<T> _on<T>(String name, T Function(Object? payload) decode) {
+  Stream<T> _on<T>(String name, T Function(Object? payload) decode) =>
+      _onEvent(name, (event) => decode(event.payload));
+
+  Stream<T> _onEvent<T>(String name, T Function(NativeEvent event) decode) {
     final decoded = _decodedByName[name] ??= Expando<Object>(name);
     return MeteorNative.instance.events
         .where((event) => event.name == name && _carries(event))
@@ -2002,7 +2007,7 @@ abstract base class AccountEventStreams {
           if (cached != null) {
             return cached as T;
           }
-          final value = decode(event.payload);
+          final value = decode(event);
           if (value != null) {
             decoded[event] = value;
           }
@@ -2031,19 +2036,24 @@ abstract base class AccountEventStreams {
     );
   });
 
-  Stream<List<RoomSummary>> get roomList => _on(
-    'room_list',
-    (payload) => List.unmodifiable(
-      (payload as List<Object?>).map(
-        (item) => RoomSummary.fromJson(item as JsonMap),
-      ),
-    ),
+  /// Each new revision of the room list, read from its snapshot once for
+  /// every listener.
+  Stream<RoomListChange> get _roomListChanges => _onEvent(
+    'room_list_changed',
+    (event) => RoomListReader.of(event.accountId)
+        .announce(wholeList: (event.payload as JsonMap).boolean('wholeList')),
   );
 
-  Stream<RoomSummary> get roomSummary => _on(
-    'room_summary',
-    (payload) => RoomSummary.fromJson(payload as JsonMap),
-  );
+  /// Every room, whenever a room comes or goes, or a listener may have
+  /// missed what came before; [roomSummary] tells of the other changes.
+  Stream<List<RoomSummary>> get roomList => _roomListChanges
+      .where((change) => change.isWholeList)
+      .map((change) => change.rooms);
+
+  /// A room that reads differently, in a list that kept its rooms.
+  Stream<RoomSummary> get roomSummary => _roomListChanges
+      .where((change) => !change.isWholeList)
+      .expand((change) => change.changed);
 
   /// [roomId]'s summary each time the hub re-emits it, alone or within the
   /// whole room list.

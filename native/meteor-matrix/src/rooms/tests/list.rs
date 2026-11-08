@@ -5,7 +5,9 @@ use super::{
     BOB, Fixture, ME, ROOM, TestResult, joined_room, member, next_change, room_id, state_event,
     text, update,
 };
-use crate::rooms::{MarkRequests, MarkWrite, UnreadMarkWrites, mark_requests};
+use crate::rooms::{
+    CHANGE_BACKLOG, MarkRequests, MarkWrite, RoomListDelta, UnreadMarkWrites, mark_requests,
+};
 use serde_json::json;
 use std::{
     collections::BTreeSet,
@@ -51,6 +53,101 @@ async fn a_new_room_has_a_row_and_an_update_touches_only_its_own() -> TestResult
         revision_of(&after, "!other:localhost"),
         revision_of(&before, "!other:localhost")
     );
+    Ok(())
+}
+
+/// The app keeps the rows it decoded by their revision alone.
+#[tokio::test]
+async fn rows_that_change_together_each_have_a_revision_of_their_own() -> TestResult {
+    let fixture = Fixture::new("own-revisions").await?;
+    let mut changes = fixture.model.subscribe();
+    fixture
+        .sync(json!({ "rooms": {
+            ROOM: joined_room(vec![text("$a", "one")]),
+            "!other:localhost": joined_room(vec![text("$b", "two")]),
+        } }))
+        .await?;
+    let change = next_change(&mut changes).await?;
+    assert_eq!(change.changed.len(), 2);
+    let snapshot = fixture.model.snapshot();
+    let revisions: BTreeSet<_> = snapshot.rows.iter().map(|row| row.revision).collect();
+    assert_eq!(revisions.len(), 2);
+    assert!(!revisions.contains(&snapshot.revision));
+    Ok(())
+}
+
+/// The app reads only the rows that changed since the revision it holds.
+#[tokio::test]
+async fn a_reader_learns_which_rows_changed_and_which_left_since_its_revision() -> TestResult {
+    let fixture = Fixture::new("read-since").await?;
+    fixture.joined(ROOM, vec![text("$a", "one")]).await?;
+    fixture
+        .joined("!other:localhost", vec![text("$b", "two")])
+        .await?;
+    let held = fixture.model.snapshot().revision;
+    assert_eq!(
+        fixture.model.read_since(held).since,
+        Some(RoomListDelta::default())
+    );
+
+    fixture
+        .sync_room("!other:localhost", update(vec![text("$c", "three")]))
+        .await?;
+    let read = fixture.model.read_since(held);
+    let Some(other) = read
+        .snapshot
+        .rows
+        .iter()
+        .position(|row| row.room_id == "!other:localhost")
+    else {
+        panic!("the other room is listed");
+    };
+    let only_other = RoomListDelta {
+        changed: vec![other as u32],
+        removed: Vec::new(),
+    };
+    assert_eq!(read.since, Some(only_other.clone()));
+
+    fixture
+        .sync_room(
+            ROOM,
+            json!({ "required_state": [member(ME, "leave", None)] }),
+        )
+        .await?;
+    let read = fixture.model.read_since(held);
+    assert_eq!(read.snapshot.rows.len(), 1);
+    assert_eq!(
+        read.since,
+        Some(RoomListDelta {
+            changed: vec![0],
+            removed: vec![room_id(ROOM)],
+        })
+    );
+    Ok(())
+}
+
+/// A reader at a revision this list never had, or whose changes it no
+/// longer keeps, may hold anything, so it reads the whole list.
+#[tokio::test]
+async fn a_revision_the_list_does_not_know_reads_the_whole_list() -> TestResult {
+    let fixture = Fixture::new("read-whole").await?;
+    fixture.joined(ROOM, vec![text("$a", "one")]).await?;
+    let held = fixture.model.snapshot().revision;
+    assert_eq!(fixture.model.read_since(0).since, None);
+    assert_eq!(fixture.model.read_since(held + 1_000_000).since, None);
+
+    for n in 0..CHANGE_BACKLOG {
+        let id = format!("$n{n}");
+        fixture
+            .sync_room(ROOM, update(vec![text(&id, &id)]))
+            .await?;
+    }
+    assert!(fixture.model.read_since(held).since.is_some());
+
+    fixture
+        .sync_room(ROOM, update(vec![text("$last", "last")]))
+        .await?;
+    assert_eq!(fixture.model.read_since(held).since, None);
     Ok(())
 }
 

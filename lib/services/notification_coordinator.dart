@@ -162,23 +162,16 @@ class NotificationCoordinator {
       unawaited(_notifications.cancelRoom(openRoomId));
     }
     if (cameBack && _isAuthenticated && _appIconBadge.isSetByPushes) {
-      unawaited(_reclaimBadge());
+      _reclaimBadge();
     }
   }
 
   /// Takes the icon back from the pushes that set it while the app was away.
-  /// Asks for the room list because sync sends none when nothing has changed.
-  Future<void> _reclaimBadge() async {
+  /// Reads the room list because sync tells nothing when nothing has changed.
+  void _reclaimBadge() {
     _unreadBadge.distrustIcon();
-    final session = _session;
-    final List<RoomSummary> rooms;
-    try {
-      rooms = await Hub.roomList();
-    } on HubException {
-      // Sync's next room list does the same.
-      return;
-    }
-    if (session == _session && _unreadBadge.awaitsRooms) {
+    final rooms = Hub.roomList();
+    if (rooms != null && _unreadBadge.awaitsRooms) {
       _unreadBadge.setRooms(rooms.where(_isListed));
     }
   }

@@ -94,6 +94,19 @@ pub fn timeline_snapshot(
     }))
 }
 
+/// The JSON of each `RoomSummaryData` in the account's room list, in the
+/// order of the room IDs, as the app reads it through
+/// `meteor_room_list_snapshot`; none while the account has no session.
+pub fn room_list(account: Option<String>) -> Result<Vec<Arc<[u8]>>, HubError> {
+    let issued = manager().issue(account.map(AccountId::new).as_ref());
+    let rows = issued
+        .account()?
+        .session()
+        .map(|session| session.rooms.snapshot().rows)
+        .unwrap_or_default();
+    Ok(rows.iter().map(|row| row.encoded.clone()).collect())
+}
+
 /// The account's access token. Never log it.
 pub fn access_token(account: Option<String>) -> Result<String, HubError> {
     let issued = manager().issue(account.map(AccountId::new).as_ref());

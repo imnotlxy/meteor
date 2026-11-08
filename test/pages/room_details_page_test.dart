@@ -9,6 +9,9 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/edit_room_profile_dialog.dart';
 import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+
+import '../support/fake_native.dart';
+
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -16,7 +19,7 @@ import 'package:meteor/widgets/room_notification_mode_dialog.dart';
 
 const _roomId = '!room:localhost';
 
-class _FakeNative extends MeteorNative {
+class _FakeNative extends MeteorNative with FakeRoomLists {
   _FakeNative() : super.forTesting();
 
   final StreamController<NativeEvent> _events = StreamController.broadcast();
@@ -72,7 +75,8 @@ class _FakeNative extends MeteorNative {
   @override
   Stream<NativeEvent> get events => _events.stream;
 
-  void emit(String name, Object? payload) {
+  @override
+  void emit(String name, [Object? payload, String? accountId]) {
     _events.add(NativeEvent(name: name, payload: payload));
   }
 
@@ -276,7 +280,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('All messages'), findsOneWidget);
 
-    native.emit('room_summary', _summary('mute'));
+    native.emitRoom(_summary('mute'));
     await tester.pumpAndSettle();
     expect(find.text('Mute'), findsOneWidget);
     expect(find.text('All messages'), findsNothing);

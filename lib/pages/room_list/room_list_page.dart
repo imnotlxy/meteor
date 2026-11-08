@@ -24,7 +24,6 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
-import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/pages/room_list/favourite_order.dart';
 import 'package:meteor/pages/room_list/optimistic_room_field.dart';
 import 'package:meteor/pages/room_list/room_folder_editor_page.dart';
@@ -166,11 +165,6 @@ class _RoomListPageState extends State<RoomListPage>
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounceTimer;
   String _searchQuery = '';
-  final RequestGeneration _roomListRequests = RequestGeneration();
-
-  /// Summaries pushed since the latest room list request began, which its
-  /// answer predates.
-  final Map<String, RoomSummary> _summariesSinceRoomListRequest = {};
   RoomListFilter _filter = RoomListFilter.all;
 
   /// The custom folder chosen as the filter instead of [_filter].
@@ -210,18 +204,21 @@ class _RoomListPageState extends State<RoomListPage>
     _roomListScrollController = ScrollController();
     widget.pendingNotificationTarget?.addListener(_handlePendingOpenRoom);
     _searchController.addListener(_onSearchTextChanged);
-    _roomListSubscription = HubEvents.roomList.listen(_applyPushedRoomList);
+    _roomListSubscription = HubEvents.roomList.listen(_applyServerRooms);
     _roomSummaryUpdateSubscription = HubEvents.roomSummary.listen((room) {
       if (!mounted) {
         return;
       }
-      _summariesSinceRoomListRequest[room.id] = room;
       _applyRoomSummaryUpdate(room);
     });
     _ownMembershipSubscription = HubEvents.ownMembershipChanged.listen(
       _onOwnMembershipChanged,
     );
-    unawaited(_refreshRoomList());
+    final rooms = Hub.roomList();
+    if (rooms != null) {
+      _takeServerRooms(rooms);
+      _handlePendingOpenRoomAfterFrame();
+    }
     // Links waiting for a session open once the page can navigate.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -230,33 +227,13 @@ class _RoomListPageState extends State<RoomListPage>
     });
   }
 
-  /// A pushed room list is newer than any answer still in flight, and a
-  /// pushed summary newer than that room in it.
-  Future<void> _refreshRoomList() async {
-    final request = _roomListRequests.begin();
-    _summariesSinceRoomListRequest.clear();
-    final List<RoomSummary> rooms;
-    try {
-      rooms = await Hub.roomList();
-    } on HubException {
-      // Sync keeps pushing `room_list` events; nothing to do here.
-      return;
+  /// Takes the room list as it is now, which the room list events may not
+  /// have told of yet.
+  void _refreshRoomList() {
+    final rooms = Hub.roomList();
+    if (rooms != null) {
+      _applyServerRooms(rooms);
     }
-    if (!request.isCurrent) {
-      return;
-    }
-    final answeredIds = {for (final room in rooms) room.id};
-    _applyServerRooms([
-      for (final room in rooms) _summariesSinceRoomListRequest[room.id] ?? room,
-      for (final room in _summariesSinceRoomListRequest.values)
-        if (!answeredIds.contains(room.id)) room,
-    ]);
-  }
-
-  void _applyPushedRoomList(List<RoomSummary> rooms) {
-    _roomListRequests.invalidate();
-    _summariesSinceRoomListRequest.clear();
-    _applyServerRooms(rooms);
   }
 
   void _applyServerRooms(List<RoomSummary> serverRooms) {
@@ -264,20 +241,22 @@ class _RoomListPageState extends State<RoomListPage>
       return;
     }
 
-    setState(() {
-      _isLoading = false;
-      _serverRooms = serverRooms;
-      _removeSyncedOverrides(serverRooms);
-      _reapplyRoomOverrides();
-      if (_selectedRoomId != null &&
-          _selectedRoomNoLongerJoined?.id != _selectedRoomId &&
-          !_rooms.any((room) => room.id == _selectedRoomId)) {
-        _selectedRoomId = null;
-        _showSelectedRoomInlineInSinglePane = false;
-        _notificationCoordinator?.setActiveRoom(null);
-      }
-    });
+    setState(() => _takeServerRooms(serverRooms));
     _handlePendingOpenRoomAfterFrame();
+  }
+
+  void _takeServerRooms(List<RoomSummary> serverRooms) {
+    _isLoading = false;
+    _serverRooms = serverRooms;
+    _removeSyncedOverrides(serverRooms);
+    _reapplyRoomOverrides();
+    if (_selectedRoomId != null &&
+        _selectedRoomNoLongerJoined?.id != _selectedRoomId &&
+        !_rooms.any((room) => room.id == _selectedRoomId)) {
+      _selectedRoomId = null;
+      _showSelectedRoomInlineInSinglePane = false;
+      _notificationCoordinator?.setActiveRoom(null);
+    }
   }
 
   void _handlePendingOpenRoomAfterFrame() {
@@ -1084,10 +1063,7 @@ class _RoomListPageState extends State<RoomListPage>
     final roomId = spaceRoom.roomId;
     var room = _findRoom(roomId);
     if (room == null) {
-      await _refreshRoomList();
-      if (!mounted) {
-        return;
-      }
+      _refreshRoomList();
       room = _findRoom(roomId);
     }
     if (room == null || room.name == roomId) {
@@ -1125,10 +1101,7 @@ class _RoomListPageState extends State<RoomListPage>
     if (known == null) {
       // The room may have been joined just now, e.g. a room's upgraded
       // successor, before the room list caught up.
-      await _refreshRoomList();
-      if (!mounted) {
-        return;
-      }
+      _refreshRoomList();
       known = _joinedRoomFor(link.roomIdOrAlias);
     }
     if (known != null) {
@@ -1157,10 +1130,7 @@ class _RoomListPageState extends State<RoomListPage>
     }
     var room = _findRoom(joined.roomId);
     if (room == null) {
-      await _refreshRoomList();
-      if (!mounted) {
-        return;
-      }
+      _refreshRoomList();
       room = _findRoom(joined.roomId);
     }
     _showLinkedRoom(
@@ -1678,10 +1648,7 @@ class _RoomListPageState extends State<RoomListPage>
   /// Opens a room the user has just created or joined, which the room list
   /// may not have heard of yet.
   Future<void> _openJoinedRoom(String roomId) async {
-    await _refreshRoomList();
-    if (!mounted) {
-      return;
-    }
+    _refreshRoomList();
     final room = _findRoom(roomId);
     if (room == null) {
       return;

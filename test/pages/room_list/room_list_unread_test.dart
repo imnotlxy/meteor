@@ -56,11 +56,8 @@ final _initialRooms = [
 class _FakeNative extends FakeNative {
   _FakeNative()
     : super(
-        responses: {
-          ...chatRoomResponses,
-          'room_list': _initialRooms,
-          'space_list': <Object>[],
-        },
+        rooms: _initialRooms,
+        responses: {...chatRoomResponses, 'space_list': <Object>[]},
       );
 
   final _serverRooms = {
@@ -86,7 +83,7 @@ class _FakeNative extends FakeNative {
 
   void emitSummary(Map<String, Object?> room) {
     _serverRooms[room['id']! as String] = room;
-    emit('room_summary', room);
+    emitRoom(room);
   }
 
   @override
@@ -171,8 +168,8 @@ void main() {
     await pumpPage(tester);
     final other = _room('Other account');
 
-    native.emit('room_list', [other], 'b');
-    native.emit('room_summary', {..._room('General'), 'name': 'Leaked'}, 'b');
+    native.emitRooms([other], accountId: 'b');
+    native.emitRoom({..._room('General'), 'name': 'Leaked'}, 'b');
     await tester.pumpAndSettle();
 
     expect(find.text('General'), findsOneWidget);
@@ -180,7 +177,7 @@ void main() {
     expect(find.text('Leaked'), findsNothing);
 
     native.emit('foreground_account', 'b');
-    native.emit('room_list', [other], 'b');
+    native.emitRooms([other], accountId: 'b');
     await tester.pumpAndSettle();
 
     expect(find.text('Other account'), findsOneWidget);

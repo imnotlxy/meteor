@@ -2,16 +2,20 @@
 //! running: real logins, real tasks and real connections.
 
 use super::MatrixRuntime;
+use crate::accounts::events::RoomListNews;
 use crate::accounts::{
     Account, AccountEvent, AccountManager, AccountRuntime, AppEvent, EventSink, Issued,
     PasswordLogin, SyncPolicy,
 };
 use crate::crypto::test_server::{ALICE, TestServer};
+use crate::rooms::RoomListRow;
 use crate::testing::{ScratchDir, scratch_dir};
 use meteor_dto::{AccountId, HubResult};
+use ruma::OwnedRoomId;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{
-    Arc, OnceLock, Weak,
+    Arc, Mutex, OnceLock, PoisonError, Weak,
     atomic::{AtomicU64, Ordering},
 };
 use tokio::sync::watch;
@@ -26,11 +30,20 @@ pub(crate) struct Heard {
 }
 
 /// What the app told so far, to wait for a condition on.
-pub(crate) struct Heards(watch::Sender<Vec<Heard>>);
+///
+/// A room list change is heard as the app reads it: a `room_list` with every
+/// row when a room is new or gone or the event says to take the whole list,
+/// otherwise a `room_summary` for each row of a revision not heard before.
+pub(crate) struct Heards(
+    watch::Sender<Vec<Heard>>,
+    Mutex<HashMap<AccountId, RowRevisions>>,
+);
+
+type RowRevisions = BTreeMap<OwnedRoomId, u64>;
 
 impl Default for Heards {
     fn default() -> Self {
-        Self(watch::Sender::new(Vec::new()))
+        Self(watch::Sender::new(Vec::new()), Mutex::default())
     }
 }
 
@@ -44,6 +57,45 @@ impl Heards {
                 account,
             });
         });
+    }
+
+    fn add_value(&self, name: &'static str, data: Value, account: &AccountId) {
+        self.0.send_modify(|heard| {
+            heard.push(Heard {
+                name,
+                data,
+                account: Some(account.clone()),
+            });
+        });
+    }
+
+    fn hear_rows(&self, account: &AccountId, news: &RoomListNews) {
+        let rows = &news.snapshot.rows;
+        let now: RowRevisions = rows
+            .iter()
+            .map(|row| (row.room_id.clone(), row.revision))
+            .collect();
+        let before = {
+            let mut announced = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+            announced
+                .insert(account.clone(), now.clone())
+                .unwrap_or_default()
+        };
+        let decoded =
+            |row: &RoomListRow| serde_json::from_slice(&row.encoded).unwrap_or(Value::Null);
+        let whole_list = news.data.whole_list
+            || now.len() != before.len()
+            || now.keys().any(|room| !before.contains_key(room));
+        if whole_list {
+            let all = rows.iter().map(|row| decoded(row)).collect();
+            self.add_value("room_list", Value::Array(all), account);
+            return;
+        }
+        for row in rows.iter() {
+            if before.get(&row.room_id) != Some(&row.revision) {
+                self.add_value("room_summary", decoded(row), account);
+            }
+        }
     }
 
     pub(crate) fn all(&self) -> Vec<Heard> {
@@ -108,6 +160,9 @@ impl EventSink for Heards {
     fn emit(&self, account: &AccountId, event: AccountEvent) {
         let json = event.to_json().unwrap_or_default();
         self.add(event.name(), &json, Some(account.clone()));
+        if let AccountEvent::RoomListChanged(news) = &event {
+            self.hear_rows(account, news);
+        }
     }
 
     fn emit_app(&self, event: AppEvent) {

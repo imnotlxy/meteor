@@ -121,7 +121,7 @@ void main() {
     expect(banner, findsNothing);
     expect(composer.hitTestable(), findsOneWidget);
 
-    native.emit('room_summary', _summary(successor: {'roomId': _successorId}));
+    native.emitRoom(_summary(successor: {'roomId': _successorId}));
     await tester.pumpAndSettle();
 
     expect(banner, findsOneWidget);

@@ -8,7 +8,7 @@
 //!
 //! The encoded rows are kept in memory for a [`RoomListSnapshot`], which
 //! costs the reader nothing, and only rows that read differently get a new
-//! revision.
+//! revision. The app reads the snapshot through `meteor_room_list_snapshot`.
 
 mod accepted;
 pub(crate) mod account;
@@ -92,7 +92,7 @@ use ruma::{
     serde::Raw,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     fmt,
     sync::{
         Arc, Mutex, PoisonError,
@@ -105,7 +105,8 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, broadcast, watch};
 #[derive(Debug)]
 pub struct RoomListRow {
     pub room_id: OwnedRoomId,
-    /// The list revision that last changed this row.
+    /// Drawn for this row when it last changed. No other row, of any room or
+    /// account, has it, so the app keeps the rows it decoded by it alone.
     pub revision: u64,
     /// The encoded `RoomSummaryData`.
     pub encoded: Arc<[u8]>,
@@ -132,12 +133,42 @@ pub struct RoomListChange {
 
 const CHANGE_BACKLOG: usize = 64;
 
+/// The room list as of now, with what changed since a revision the reader
+/// holds, so that it reads only those rows.
+#[derive(Clone, Debug, Default)]
+pub struct RoomListRead {
+    pub snapshot: RoomListSnapshot,
+    /// `None` when the reader is to take the whole list: it holds no
+    /// revision of this list, or one older than the changes kept.
+    pub since: Option<RoomListDelta>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoomListDelta {
+    /// Indices into the snapshot's rows, in order.
+    pub changed: Vec<u32>,
+    pub removed: Vec<OwnedRoomId>,
+}
+
+/// Revisions of rows and of lists are drawn for the whole process rather than
+/// per list, so that a row revision names one content even across accounts
+/// and a sign out and in again.
+static LAST_REVISION: AtomicU64 = AtomicU64::new(0);
+
+fn next_revision() -> u64 {
+    LAST_REVISION.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 #[derive(Default)]
 struct Rows {
-    revision: u64,
     by_room: BTreeMap<OwnedRoomId, Arc<RoomListRow>>,
     snapshot: RoomListSnapshot,
     last_ticket: u64,
+    /// The changes of the latest revisions, oldest first, as many as
+    /// receivers of `changes` may lag behind.
+    log: VecDeque<RoomListChange>,
+    /// The revision before the oldest change in `log`, once one was dropped.
+    log_floor: Option<u64>,
     /// The ticket of the read each room's row comes from.
     newest_ticket: BTreeMap<OwnedRoomId, u64>,
     /// How many [`RowHold`]s each room has.
@@ -145,6 +176,41 @@ struct Rows {
     /// Rooms a hold ended on, for the next publish to set right: an end
     /// without an owner to see to it, such as sync stopping, can't wait there.
     unsettled: BTreeSet<OwnedRoomId>,
+}
+
+impl Rows {
+    fn delta_since(&self, since: u64, snapshot: &RoomListSnapshot) -> Option<RoomListDelta> {
+        if since == 0 {
+            return None;
+        }
+        if since == snapshot.revision {
+            return Some(RoomListDelta::default());
+        }
+        // Revisions are drawn for the whole process, so one this list never
+        // had is in no change here, whichever list it came from.
+        let known =
+            self.log_floor == Some(since) || self.log.iter().any(|change| change.revision == since);
+        if !known {
+            return None;
+        }
+        let touched: BTreeSet<&OwnedRoomId> = self
+            .log
+            .iter()
+            .filter(|change| change.revision > since)
+            .flat_map(|change| change.changed.iter().chain(&change.removed))
+            .collect();
+        let mut delta = RoomListDelta::default();
+        for room_id in touched {
+            match snapshot
+                .rows
+                .binary_search_by(|row| row.room_id.cmp(room_id))
+            {
+                Ok(index) => delta.changed.push(index as u32),
+                Err(_) => delta.removed.push(room_id.clone()),
+            }
+        }
+        Some(delta)
+    }
 }
 
 /// Has a room's row not tell of its latest message as undecryptable, all else
@@ -290,6 +356,15 @@ impl RoomsModel {
 
     pub fn snapshot(&self) -> RoomListSnapshot {
         self.lock_rows().snapshot.clone()
+    }
+
+    /// The list as of now, along with what changed since list revision
+    /// `since` if this list had that revision and still knows what came after.
+    pub fn read_since(&self, since: u64) -> RoomListRead {
+        let rows = self.lock_rows();
+        let snapshot = rows.snapshot.clone();
+        let since = rows.delta_since(since, &snapshot);
+        RoomListRead { snapshot, since }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<RoomListChange> {
@@ -692,9 +767,8 @@ impl RoomsModel {
             self.previews_unsettled.send_modify(|count| *count += 1);
         }
         let mut rows = self.lock_rows();
-        let revision = rows.revision + 1;
         let mut change = RoomListChange {
-            revision,
+            revision: 0,
             changed: Vec::new(),
             removed: Vec::new(),
         };
@@ -715,7 +789,7 @@ impl RoomsModel {
                             room_id.clone(),
                             Arc::new(RoomListRow {
                                 room_id: room_id.clone(),
-                                revision,
+                                revision: next_revision(),
                                 encoded: encoded.into(),
                                 unread,
                             }),
@@ -733,11 +807,15 @@ impl RoomsModel {
         if change.changed.is_empty() && change.removed.is_empty() {
             return Ok(());
         }
-        rows.revision = revision;
+        change.revision = next_revision();
         rows.snapshot = RoomListSnapshot {
-            revision,
+            revision: change.revision,
             rows: rows.by_room.values().cloned().collect(),
         };
+        rows.log.push_back(change.clone());
+        if rows.log.len() > CHANGE_BACKLOG {
+            rows.log_floor = rows.log.pop_front().map(|dropped| dropped.revision);
+        }
         let _ = self.changes.send(change);
         Ok(())
     }

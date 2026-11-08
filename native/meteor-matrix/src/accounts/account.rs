@@ -5,7 +5,7 @@ use super::{
     events::{AccountEvent, AppEvent, EventSink, MediaFileProgress},
     layout::{self, AccountCard, AccountDir, AccountLockError},
 };
-use crate::runtime::{Session, encoded_room_list};
+use crate::runtime::{Session, room_list_changed};
 use crate::search::BackfillTurns;
 use crate::uninterrupted::AccountLease;
 use meteor_dto::{AccountId, AccountUnreadData, ErrorCode, HubError, SyncStatusData};
@@ -343,8 +343,7 @@ impl Account {
             self.emit(AccountEvent::SyncState(status));
         }
         if let Some(session) = self.session() {
-            let rows = session.rooms.snapshot().rows;
-            self.emit(AccountEvent::RoomList(encoded_room_list(&rows)));
+            self.emit(room_list_changed(&session.rooms, true));
             for call in session.calls.told() {
                 self.emit(AccountEvent::CallSession(call));
             }

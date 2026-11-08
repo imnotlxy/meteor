@@ -164,7 +164,7 @@ void main() {
   test('nothing decodes what nobody listens to', () async {
     native
       ..emit('foreground_account', 'a')
-      ..dispatch([1, 'room_list', 'not json', 'b']);
+      ..dispatch([1, 'room_list_changed', 'not json', 'b']);
     await pumpEventQueue();
 
     expect(native.foregroundAccountId, 'a');

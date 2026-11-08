@@ -64,11 +64,8 @@ void main() {
 
   setUp(() {
     native = FakeNative(
-      responses: {
-        ...chatRoomResponses,
-        'room_list': _initialRooms,
-        'space_list': <Object>[],
-      },
+      rooms: _initialRooms,
+      responses: {...chatRoomResponses, 'space_list': <Object>[]},
     );
     MeteorNative.instanceForTesting = native;
   });
@@ -205,7 +202,7 @@ void main() {
     tester,
   ) async {
     await pumpPage(tester);
-    native.emit('room_summary', _room('Alpha', order: 0.9));
+    native.emitRoom(_room('Alpha', order: 0.9));
     await tester.pumpAndSettle();
 
     expect(shownOrder(tester), ['Beta', 'Gamma', 'Alpha', 'Delta']);
@@ -216,11 +213,11 @@ void main() {
   ) async {
     await pumpPage(tester);
     await mouseDrag(tester, 'Gamma', -2.5 * rowHeight(tester));
-    native.emit('room_summary', _room('Gamma', order: 0.1));
+    native.emitRoom(_room('Gamma', order: 0.1));
     await tester.pumpAndSettle();
     expect(shownOrder(tester), ['Gamma', 'Alpha', 'Beta', 'Delta']);
 
-    native.emit('room_summary', _room('Gamma', order: 0.5));
+    native.emitRoom(_room('Gamma', order: 0.5));
     await tester.pumpAndSettle();
     expect(shownOrder(tester), ['Alpha', 'Beta', 'Gamma', 'Delta']);
   });
@@ -249,12 +246,12 @@ void main() {
     Focus.of(tester.element(row('Beta'))).requestFocus();
     await tester.pump();
 
-    native.emit('room_summary', _room('Alpha', order: 0.9));
+    native.emitRoom(_room('Alpha', order: 0.9));
     await tester.pumpAndSettle();
     expect(shownOrder(tester), ['Beta', 'Gamma', 'Alpha', 'Delta']);
     expect(Focus.of(tester.element(row('Beta'))).hasFocus, isTrue);
 
-    native.emit('room_summary', _room('Beta', isPinned: false));
+    native.emitRoom(_room('Beta', isPinned: false));
     await tester.pumpAndSettle();
     expect(Focus.of(tester.element(row('Beta'))).hasFocus, isTrue);
   });
@@ -311,10 +308,10 @@ void main() {
     writes[1].complete();
     await tester.pumpAndSettle();
 
-    native.emit('room_summary', _room('Gamma', order: 0.1));
+    native.emitRoom(_room('Gamma', order: 0.1));
     await tester.pumpAndSettle();
     expect(shownOrder(tester), ['Alpha', 'Gamma', 'Beta', 'Delta']);
-    native.emit('room_summary', _room('Gamma', order: 0.30000000000000004));
+    native.emitRoom(_room('Gamma', order: 0.30000000000000004));
     await tester.pumpAndSettle();
     expect(shownOrder(tester), ['Alpha', 'Gamma', 'Beta', 'Delta']);
     expect(writtenOrders(), hasLength(2));
@@ -336,7 +333,7 @@ void main() {
     await gesture.cancel();
     await tester.pumpAndSettle();
 
-    native.emit('room_summary', _room('Alpha', order: 0.9));
+    native.emitRoom(_room('Alpha', order: 0.9));
     await tester.pumpAndSettle();
     expect(shownOrder(tester), ['Beta', 'Gamma', 'Alpha', 'Delta']);
     expect(writtenOrders(), isEmpty);
@@ -361,7 +358,7 @@ void main() {
     await tester.enterText(find.byType(TextField), '');
     await tester.pumpAndSettle();
 
-    native.emit('room_summary', _room('Alpha', order: 0.9));
+    native.emitRoom(_room('Alpha', order: 0.9));
     await tester.pumpAndSettle();
     expect(shownOrder(tester), ['Beta', 'Gamma', 'Alpha', 'Delta']);
     expect(writtenOrders(), isEmpty);

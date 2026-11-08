@@ -11,6 +11,17 @@ pub struct CreatedRoomData {
     pub added_to_space: bool,
 }
 
+/// The room list has a new revision, which the app reads from the room list
+/// snapshot: the event carries no rows.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomListChangedData {
+    pub revision: u64,
+    /// Whether the listener is to take the list as new, every room of it, as
+    /// it may have missed what came before.
+    pub whole_list: bool,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomSummaryData {

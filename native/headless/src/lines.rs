@@ -8,6 +8,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hub::headless::{CommandOutput, ErrorCode, HubError, TimelineView};
 use serde_json::{Map, Value, json};
+use std::sync::Arc;
 
 /// The largest `id`: what a JSON number holds exactly in every language.
 const MAX_ID: u64 = (1 << 53) - 1;
@@ -134,6 +135,19 @@ pub fn timeline(view: TimelineView) -> Result<Value, HubError> {
         "readMarkerIndex": view.read_marker_index,
         "items": items,
     }))
+}
+
+/// The room list rows as one JSON list.
+pub fn rows(rows: Vec<Arc<[u8]>>) -> Result<Value, HubError> {
+    let rows = rows
+        .iter()
+        .map(|row| {
+            serde_json::from_slice(row).map_err(|error| {
+                HubError::new(ErrorCode::Unknown, format!("Unreadable row: {error}"))
+            })
+        })
+        .collect::<Result<Vec<Value>, _>>()?;
+    Ok(Value::Array(rows))
 }
 
 fn message(encoded: &[u8], decrypting: bool) -> Result<Value, HubError> {

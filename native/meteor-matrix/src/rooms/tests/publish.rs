@@ -111,7 +111,7 @@ async fn an_old_read_still_brings_the_rooms_no_later_read_covers() -> TestResult
     let second = next_change(&mut changes).await?;
     assert_eq!(first.changed, [room_id(ROOM)]);
     assert_eq!(second.changed, [room_id(OTHER)]);
-    assert_eq!(second.revision, first.revision + 1);
+    assert!(second.revision > first.revision);
     Ok(())
 }
 

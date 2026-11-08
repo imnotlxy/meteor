@@ -9,21 +9,11 @@ use meteor_dto::{
     FavouriteOrderData, HistoryVisibilityData, JoinRuleData, NewRoomAccessData,
     PowerLevelActionData, SpaceJoinActionData,
 };
-use meteor_matrix::{
-    ops::{self, FolderSave, NewRoom},
-    runtime::encoded_room_list,
-};
+use meteor_matrix::ops::{self, FolderSave, NewRoom};
 use serde::Deserialize;
 
 pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
     match call.name {
-        "room_list" => Ok(Box::pin(async move {
-            let Some(session) = call.account()?.session() else {
-                return CommandOutput::json(&Vec::<()>::new());
-            };
-            let list = encoded_room_list(&session.rooms.snapshot().rows);
-            Ok(CommandOutput::encoded_json(list.into_string()))
-        })),
         "create_room" => Ok(Box::pin(async move {
             let args: CreateRoomArgs = parse(call.args)?;
             let created = ops::create_room(call.account()?, args.into()).await?;

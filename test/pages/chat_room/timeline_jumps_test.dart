@@ -287,7 +287,7 @@ void main() {
       expect(find.text('2'), findsOneWidget);
 
       native.unreadMentions = [r'$event5'];
-      native.emit('room_summary', _summary(unreadMentionsCount: 1));
+      native.emitRoom(_summary(unreadMentionsCount: 1));
       await tester.pumpAndSettle();
 
       expect(native.count('room_unread_mentions'), 2);
@@ -297,7 +297,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(isOnScreen(tester, 'id5'), isTrue);
 
-      native.emit('room_summary', _summary(unreadMentionsCount: 0));
+      native.emitRoom(_summary(unreadMentionsCount: 0));
       await tester.pumpAndSettle();
       // No count, nothing to list.
       expect(native.count('room_unread_mentions'), 2);
@@ -310,7 +310,7 @@ void main() {
       await pumpPage(tester, unreadMentionsCount: 1);
 
       native.unreadMentions = [r'$event40'];
-      native.emit('room_summary', _summary(unreadMentionsCount: 1));
+      native.emitRoom(_summary(unreadMentionsCount: 1));
       await tester.pumpAndSettle();
 
       expect(find.text('1'), findsOneWidget);

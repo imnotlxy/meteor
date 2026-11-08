@@ -224,6 +224,9 @@ async fn run(command: Command) -> String {
     } = command;
     match cmd.as_str() {
         "timeline_snapshot" => lines::value_response(id, timeline_snapshot(account, &args)),
+        "room_list" => {
+            lines::value_response(id, headless::room_list(account).and_then(lines::rows))
+        }
         "access_token" => lines::value_response(
             id,
             headless::access_token(account).map(|token| json!({ "accessToken": token })),

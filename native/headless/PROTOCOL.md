@@ -98,7 +98,7 @@ Event names and payloads are those of `native/hub/src/ffi/events.rs`, decoded in
 | Scope | Events |
 |---|---|
 | App (`accountId` null) | `foreground_account`, `session_restored`, `login_completed`, `browser_login_finishing`, `logged_out`, `account_switching`, `accounts_changed`, `media_file_progress` |
-| Account | `sync_state`, `search_index_coverage`, `room_list`, `room_summary`, `room_details_changed`, `image_packs_changed`, `space_list`, `space_room_list`, `presence_changed`, `ignored_users`, `recent_emoji`, `verification_status`, `timeline_changed`, `timeline_history_gap`, `typing_users`, `room_identity_warnings`, `user_identities_changed`, `knock_requests`, `call_session`, `incoming_calls`, `call_media_key`, `own_membership_changed`, `pinned_messages`, `room_key_download`, `transfer_updated`, `transfer_removed`, `account_unread` |
+| Account | `sync_state`, `search_index_coverage`, `room_list_changed`, `room_details_changed`, `image_packs_changed`, `space_list`, `space_room_list`, `presence_changed`, `ignored_users`, `recent_emoji`, `verification_status`, `timeline_changed`, `timeline_history_gap`, `typing_users`, `room_identity_warnings`, `user_identities_changed`, `knock_requests`, `call_session`, `incoming_calls`, `call_media_key`, `own_membership_changed`, `pinned_messages`, `room_key_download`, `transfer_updated`, `transfer_removed`, `account_unread` |
 
 The one event of this protocol alone is `ready`, see [Startup](#startup).
 
@@ -158,6 +158,7 @@ These are served by the process itself rather than by the app's dispatcher, beca
 | Command | Arguments | Result |
 |---|---|---|
 | `shutdown` | none | `null`, see [Shutdown](#shutdown). |
+| `room_list` | none, plus the command's `accountId` | The account's room list, a list of `RoomSummaryData` objects in the order of their room IDs, empty while the account has no session. This is what the app reads through `meteor_room_list_snapshot`; `room_list_changed` carries `{"revision":n,"wholeList":bool}` when it has a new revision. |
 | `timeline_snapshot` | `timelineKey`: a room ID or thread timeline key, plus the command's `accountId` | `null` if no snapshot is published, otherwise `{"revision":n,"readMarkerIndex":n or null,"items":[...]}`. Each item is a `ChatMessageData` object, oldest first. This is what the app reads through `meteor_account_timeline_snapshot`. |
 | `fetch_notification` | `dataDir`, `roomId`, `eventId`, optional `accountId` argument | A `PushNotificationData` object, or `null` if it could not be resolved. Same as `meteor_fetch_notification`. |
 | `notification_action` | `dataDir`, `roomId`, optional `accountId`, `readUpTo` and `reply` arguments | `{"replySent":bool}`. Same as `meteor_notification_action`. |
@@ -191,6 +192,10 @@ The app connects an account as soon as it can. Here an account connects only on 
 
 A client written for both versions reads `protocolVersion` in `ready`. In version 2, `login` and `configure_storage` also start sync, and `start_sync` and `stop_sync` answer `notPorted`, so that such a client skips `start_sync`, and can't have a device that hears nothing yet. Nothing else changed between the two.
 
+#### Version 3
+
+Version 3 sends the room list itself as events: `room_list` with every row whenever a room is new or gone and on a switch, `room_summary` with the row of a room that changed. Version 4 sends `room_list_changed` instead, after which a client asks for the list with the `room_list` command. Nothing else changed between the two.
+
 ### Messages in `timeline_snapshot`
 
 An item is a `ChatMessageData` object, which has these keys for tools:
@@ -217,7 +222,7 @@ meteor-headless
 The process takes no required arguments and creates no files until told where to. As soon as it reads commands, it writes one line:
 
 ```json
-{"event":"ready","accountId":null,"data":{"protocolVersion":3}}
+{"event":"ready","accountId":null,"data":{"protocolVersion":4}}
 ```
 
 A client waits for `ready`, checks `protocolVersion`, and stops if it differs from the versions it was written for. Commands written earlier are not lost, but a client has no reason to send them.
@@ -278,7 +283,7 @@ The test suite in `tests/protocol.rs` runs against any build; its header says ho
 ## Example
 
 ```text
-←  {"event":"ready","accountId":null,"data":{"protocolVersion":3}}
+←  {"event":"ready","accountId":null,"data":{"protocolVersion":4}}
 →  {"id":1,"cmd":"configure_storage","args":{"dataDir":"/tmp/client-a"}}
 ←  {"id":1,"ok":null}
 ←  {"event":"session_restored","accountId":null,"data":false}

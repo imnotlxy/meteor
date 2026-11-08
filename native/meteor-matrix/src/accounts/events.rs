@@ -5,13 +5,14 @@
 //! An event knows its wire name and JSON itself, so that every [`EventSink`]
 //! sends the same thing.
 
+use crate::rooms::RoomListSnapshot;
 use futures_util::future::BoxFuture;
 use meteor_dto::{
     AccountId, AccountUnreadData, CallMediaKeyData, CallSessionData, ErrorCode, IncomingCallData,
     KnockRequestsData, LoginResponse, OwnMembershipData, PinnedMessagesData,
-    RoomIdentityWarningsData, RoomKeyDownloadData, SearchIndexCoverageData, SpaceRoomData,
-    SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData, UserIdentitiesChangedData,
-    UserPresenceData, VerificationStatusResponse,
+    RoomIdentityWarningsData, RoomKeyDownloadData, RoomListChangedData, SearchIndexCoverageData,
+    SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData,
+    UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
 };
 use serde::Serialize;
 
@@ -28,18 +29,13 @@ pub trait EventSink: Send + Sync {
     }
 }
 
-/// A payload that is JSON already, which is how the room list keeps its rows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EncodedJson(String);
-
-impl EncodedJson {
-    pub fn new(json: String) -> Self {
-        Self(json)
-    }
-
-    pub fn into_string(self) -> String {
-        self.0
-    }
+/// The room list has a new revision. Only the revision goes out as JSON: the
+/// app reads the rows through `meteor_room_list_snapshot`, and a listener in
+/// the same process takes them from here.
+#[derive(Clone, Debug)]
+pub struct RoomListNews {
+    pub data: RoomListChangedData,
+    pub snapshot: RoomListSnapshot,
 }
 
 /// What goes out as an event's JSON.
@@ -53,9 +49,9 @@ impl<T: Serialize> Payload for T {
     }
 }
 
-impl Payload for EncodedJson {
+impl Payload for RoomListNews {
     fn to_json(&self) -> serde_json::Result<String> {
-        Ok(self.0.clone())
+        serde_json::to_string(&self.data)
     }
 }
 
@@ -92,8 +88,8 @@ events! {
     AccountEvent {
         SyncState(SyncStatusData) = "sync_state",
         SearchIndexCoverage(SearchIndexCoverage) = "search_index_coverage",
-        RoomList(EncodedJson) = "room_list",
-        RoomSummary(EncodedJson) = "room_summary",
+        /// The room list has a new revision; see `meteor_room_list_snapshot`.
+        RoomListChanged(RoomListNews) = "room_list_changed",
         /// Sync changed the state of the room with this ID; its details are
         /// worth reloading.
         RoomDetailsChanged(String) = "room_details_changed",
@@ -254,10 +250,10 @@ pub struct MediaFileProgress {
 #[cfg(test)]
 mod tests {
     use super::{
-        AccountEvent, AccountSwitching, AppEvent, LoginCompleted, MediaFileProgress,
-        TimelineChanged, TimelineHistoryGap,
+        AccountEvent, AccountSwitching, AppEvent, LoginCompleted, MediaFileProgress, RoomListNews,
+        RoomListSnapshot, TimelineChanged, TimelineHistoryGap,
     };
-    use meteor_dto::{AccountId, ErrorCode, HubError, LoginResponse};
+    use meteor_dto::{AccountId, ErrorCode, HubError, LoginResponse, RoomListChangedData};
     use serde_json::{Value, json};
 
     const PROTOCOL: &str = include_str!("../../../headless/PROTOCOL.md");
@@ -272,8 +268,24 @@ mod tests {
         for name in names {
             assert!(PROTOCOL.contains(&format!("`{name}`")), "{name}");
         }
-        assert_eq!(AccountEvent::NAMES.len(), 27);
+        assert_eq!(AccountEvent::NAMES.len(), 26);
         assert_eq!(AppEvent::NAMES.len(), 8);
+    }
+
+    /// The rows stay behind: the app reads them from the snapshot.
+    #[test]
+    fn a_room_list_change_goes_out_as_its_revision_alone() {
+        let changed = AccountEvent::RoomListChanged(RoomListNews {
+            data: RoomListChangedData {
+                revision: 7,
+                whole_list: true,
+            },
+            snapshot: RoomListSnapshot::default(),
+        });
+        assert_eq!(
+            payload(changed.to_json()),
+            Some(json!({"revision": 7, "wholeList": true}))
+        );
     }
 
     #[test]

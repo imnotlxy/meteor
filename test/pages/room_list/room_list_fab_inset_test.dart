@@ -45,10 +45,8 @@ void main() {
     double bottomInset = 0,
   }) async {
     MeteorNative.instanceForTesting = FakeNative(
-      responses: {
-        'room_list': [for (var i = 0; i < _roomCount; i++) _room(i)],
-        'space_list': <Object>[],
-      },
+      rooms: [for (var i = 0; i < _roomCount; i++) _room(i)],
+      responses: {'space_list': <Object>[]},
     );
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;

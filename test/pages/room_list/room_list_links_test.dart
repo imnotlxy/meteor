@@ -63,7 +63,7 @@ class _FakeNative extends FakeNative {
           },
         },
       ) {
-    responses['room_list'] = (_) => rooms;
+    roomSource = () => rooms;
     responses['join_discovered_room'] = (_) {
       rooms.add(_room('Book club'));
       return '!book club:localhost';

@@ -261,7 +261,7 @@ void main() {
       final fromView = const AccountEvents('a').roomList.listen(rooms.add);
       bringToFront('a');
 
-      native.emit('room_list', <Object>[], 'a');
+      native.emitRooms(<Object>[], accountId: 'a');
       await pumpEventQueue();
       await fromFront.cancel();
       await fromView.cancel();

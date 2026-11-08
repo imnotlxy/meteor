@@ -22,7 +22,7 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-const PROTOCOL_VERSION: u64 = 3;
+const PROTOCOL_VERSION: u64 = 4;
 /// What a build from before `start_sync` says, which still has to run here.
 const LAST_VERSION_SYNCING_BY_ITSELF: u64 = 2;
 
@@ -259,8 +259,13 @@ impl Client {
     /// The first event called `name` that `matches`, waiting for it if
     /// necessary. What it skips stays for later.
     fn event(&mut self, name: &str, matches: impl Fn(&Value) -> bool) -> Value {
-        let found = |event: &Value| event["event"] == name && matches(event);
-        if let Some(index) = self.events.iter().position(found)
+        self.event_that(|event| event["event"] == name && matches(event))
+    }
+
+    /// The first event `found` accepts, waiting for it if necessary. What it
+    /// skips stays for later.
+    fn event_that(&mut self, found: impl Fn(&Value) -> bool) -> Value {
+        if let Some(index) = self.events.iter().position(&found)
             && let Some(event) = self.events.remove(index)
         {
             return event;
@@ -275,6 +280,34 @@ impl Client {
             }
             self.events.push_back(line);
         }
+    }
+
+    /// The rooms of `account`, or of the account in front for `None`.
+    fn room_list(&mut self, account: Option<&str>) -> Vec<Value> {
+        let response = self.send("room_list", account, json!({}));
+        match response["ok"].as_array() {
+            Some(rooms) => rooms.clone(),
+            None => panic!("room_list failed: {response}"),
+        }
+    }
+
+    /// The room list of the account in front, once `wanted` accepts it.
+    /// Looks again whenever the list changes.
+    fn rooms(&mut self, wanted: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+        loop {
+            let rooms = self.room_list(None);
+            if wanted(&rooms) {
+                return rooms;
+            }
+            self.event_of_rooms();
+        }
+    }
+
+    /// The next event that tells of a change to a room list. A version 2
+    /// build sends the rows themselves instead of `room_list_changed`.
+    fn event_of_rooms(&mut self) -> Value {
+        let names = ["room_list_changed", "room_list", "room_summary"];
+        self.event_that(|event| names.iter().any(|name| event["event"] == *name))
     }
 
     /// The message with `event_id`, once `settled` says it is what the test
@@ -459,15 +492,17 @@ fn send_text(client: &mut Client, room: &str, body: &str) -> String {
     }
 }
 
+fn lists_room(rooms: &[Value], room: &str) -> bool {
+    rooms.iter().any(|summary| summary["id"] == json!(room))
+}
+
 /// `guest` in `room`, invited by `host`, with the timeline open.
 fn join(host: &mut Client, guest: &mut SignedIn, room: &str) {
     host.ok(
         "invite_user_to_room",
         json!({ "roomId": room, "userId": guest.user_id }),
     );
-    guest.client.event("room_list", |event| {
-        event["data"].to_string().contains(room)
-    });
+    guest.client.rooms(|rooms| lists_room(rooms, room));
     guest
         .client
         .ok("accept_room_invite", json!({ "roomId": room }));
@@ -708,9 +743,7 @@ mod integration {
     use super::*;
 
     fn is_listed(client: &mut Client, room: &str) -> bool {
-        let rooms = client.ok("room_list", json!({}));
-        let rooms = rooms.as_array().map(Vec::as_slice).unwrap_or_default();
-        rooms.iter().any(|summary| summary["id"] == json!(room))
+        lists_room(&client.room_list(None), room)
     }
 
     fn invited_room(owner_token: &str, invitee: &str) -> String {
@@ -830,14 +863,27 @@ mod integration {
         }
     }
 
-    fn lists_room(event: &Value, room: &str) -> bool {
-        event["data"].to_string().contains(room)
-    }
-
     /// Waits for `account` to hear of `room`, and fails if any other does.
     fn hears_of_room(client: &mut Client, account: &str, room: &str) {
-        let heard = client.event("room_list", |event| lists_room(event, room));
-        assert_eq!(heard["accountId"], json!(account));
+        loop {
+            let changed = client.event_of_rooms();
+            let Some(heard) = changed["accountId"].as_str() else {
+                panic!("a room list of no account: {changed}");
+            };
+            // An event can still be waiting from an account that ended since,
+            // and an ended account lists no room.
+            let response = client.send("room_list", Some(heard), json!({}));
+            if response["error"]["code"] == "sessionEnded" {
+                continue;
+            }
+            let Some(rooms) = response["ok"].as_array() else {
+                panic!("room_list failed: {response}");
+            };
+            if lists_room(rooms, room) {
+                assert_eq!(heard, account);
+                return;
+            }
+        }
     }
 
     #[test]
@@ -959,9 +1005,7 @@ mod integration {
         );
         let room = room_id_in(&created);
 
-        bob.client.event("room_list", |event| {
-            event["data"].to_string().contains(&room)
-        });
+        bob.client.rooms(|rooms| lists_room(rooms, &room));
     }
 
     #[test]
@@ -981,9 +1025,7 @@ mod integration {
         );
         let room = room_id_in(&created);
         let token = access_token(&mut alice.client);
-        bob.client.event("room_list", |event| {
-            event["data"].to_string().contains(&room)
-        });
+        bob.client.rooms(|rooms| lists_room(rooms, &room));
 
         bob.client
             .ok("accept_room_invite", json!({ "roomId": room }));
@@ -1005,11 +1047,7 @@ mod integration {
 
         let room = create_room(&mut alice.client, true);
 
-        alice.client.event("room_list", |event| {
-            let rooms = event["data"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default();
+        alice.client.rooms(|rooms| {
             rooms.iter().any(|summary| {
                 summary["id"] == json!(room)
                     && summary["isEncrypted"] == true
@@ -1106,9 +1144,7 @@ mod integration {
         let Some(space) = space["room_id"].as_str() else {
             panic!("no space: {space}");
         };
-        alice.client.event("room_list", |event| {
-            event["data"].to_string().contains(space)
-        });
+        alice.client.rooms(|rooms| lists_room(rooms, space));
 
         let created = alice.client.ok(
             "create_room",

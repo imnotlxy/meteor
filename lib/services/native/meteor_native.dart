@@ -109,6 +109,28 @@ class MeteorNative {
   void snapshotRelease(Pointer<Void> snapshot) =>
       _meteorSnapshotRelease(snapshot);
 
+  /// The rows of [accountId]'s room list as Rust holds them now, empty while
+  /// the account has no session, or `null` for an account Rust does not
+  /// know. [since] is the list revision read last, 0 for none: the result
+  /// tells which rows changed since. The caller must [RoomListRows.release]
+  /// the result.
+  RoomListRows? roomListRows(String? accountId, {int since = 0}) {
+    if (accountId == null) {
+      return null;
+    }
+    final account = NativeUtf8(accountId);
+    try {
+      final snapshot = _meteorRoomListSnapshot(
+        account.pointer,
+        account.length,
+        since,
+      );
+      return snapshot == nullptr ? null : _NativeRoomListRows(snapshot);
+    } finally {
+      account.dispose();
+    }
+  }
+
   /// All Rust-initiated events; filter by [NativeEvent.name] at the call site.
   Stream<NativeEvent> get events => _events.stream;
 
@@ -324,6 +346,88 @@ external MeteorSlice _meteorSnapshotItemBytes(
 )
 external void _meteorSnapshotRelease(Pointer<Void> snapshot);
 
+@Native<Pointer<Void> Function(Pointer<Uint8>, Size, Uint64)>(
+  symbol: 'meteor_room_list_snapshot',
+  isLeaf: true,
+)
+external Pointer<Void> _meteorRoomListSnapshot(
+  Pointer<Uint8> account,
+  int accountLength,
+  int since,
+);
+
+@Native<Bool Function(Pointer<Void>)>(
+  symbol: 'meteor_room_list_snapshot_is_whole',
+  isLeaf: true,
+)
+external bool _meteorRoomListSnapshotIsWhole(Pointer<Void> snapshot);
+
+@Native<Uint32 Function(Pointer<Void>)>(
+  symbol: 'meteor_room_list_snapshot_changed_len',
+  isLeaf: true,
+)
+external int _meteorRoomListSnapshotChangedLen(Pointer<Void> snapshot);
+
+@Native<Uint32 Function(Pointer<Void>, Uint32)>(
+  symbol: 'meteor_room_list_snapshot_changed_index',
+  isLeaf: true,
+)
+external int _meteorRoomListSnapshotChangedIndex(
+  Pointer<Void> snapshot,
+  int nth,
+);
+
+@Native<Uint32 Function(Pointer<Void>)>(
+  symbol: 'meteor_room_list_snapshot_removed_len',
+  isLeaf: true,
+)
+external int _meteorRoomListSnapshotRemovedLen(Pointer<Void> snapshot);
+
+@Native<MeteorSlice Function(Pointer<Void>, Uint32)>(
+  symbol: 'meteor_room_list_snapshot_removed_id',
+  isLeaf: true,
+)
+external MeteorSlice _meteorRoomListSnapshotRemovedId(
+  Pointer<Void> snapshot,
+  int nth,
+);
+
+@Native<Uint64 Function(Pointer<Void>)>(
+  symbol: 'meteor_room_list_snapshot_revision',
+  isLeaf: true,
+)
+external int _meteorRoomListSnapshotRevision(Pointer<Void> snapshot);
+
+@Native<Uint32 Function(Pointer<Void>)>(
+  symbol: 'meteor_room_list_snapshot_len',
+  isLeaf: true,
+)
+external int _meteorRoomListSnapshotLen(Pointer<Void> snapshot);
+
+@Native<Uint64 Function(Pointer<Void>, Uint32)>(
+  symbol: 'meteor_room_list_snapshot_row_revision',
+  isLeaf: true,
+)
+external int _meteorRoomListSnapshotRowRevision(
+  Pointer<Void> snapshot,
+  int index,
+);
+
+@Native<MeteorSlice Function(Pointer<Void>, Uint32)>(
+  symbol: 'meteor_room_list_snapshot_row_bytes',
+  isLeaf: true,
+)
+external MeteorSlice _meteorRoomListSnapshotRowBytes(
+  Pointer<Void> snapshot,
+  int index,
+);
+
+@Native<Void Function(Pointer<Void>)>(
+  symbol: 'meteor_room_list_snapshot_release',
+  isLeaf: true,
+)
+external void _meteorRoomListSnapshotRelease(Pointer<Void> snapshot);
+
 /// `MeteorSlice` from `native/hub/src/ffi/mod.rs`: a borrowed byte range.
 final class MeteorSlice extends Struct {
   external Pointer<Uint8> ptr;
@@ -352,6 +456,80 @@ class NativeCommandResult {
 
   /// Decoded JSON payload, or `null` when the command produced none.
   Object? get value => json == null ? null : jsonDecode(json!);
+}
+
+/// One revision of an account's room list, in the order of the room IDs,
+/// with what changed since the revision the reader asked from. Reading it
+/// never blocks.
+abstract interface class RoomListRows {
+  int get revision;
+
+  int get length;
+
+  /// Whether the reader is to take every row: it held no revision of this
+  /// list, or one older than the changes Rust keeps.
+  bool get isWhole;
+
+  /// The indices of the rows that changed since, when not [isWhole].
+  List<int> get changed;
+
+  /// The IDs of the rooms that left the list since, when not [isWhole].
+  List<String> get removed;
+
+  /// The revision of the row, which no other row has, of any room or
+  /// account: a row at a revision read before reads the same.
+  int revisionAt(int index);
+
+  /// The row's `RoomSummaryData`, decoded from JSON.
+  Object? jsonAt(int index);
+
+  void release();
+}
+
+final class _NativeRoomListRows implements RoomListRows {
+  _NativeRoomListRows(this._snapshot);
+
+  static final _jsonUtf8 = const Utf8Decoder().fuse(const JsonDecoder());
+
+  final Pointer<Void> _snapshot;
+
+  @override
+  int get revision => _meteorRoomListSnapshotRevision(_snapshot);
+
+  @override
+  int get length => _meteorRoomListSnapshotLen(_snapshot);
+
+  @override
+  bool get isWhole => _meteorRoomListSnapshotIsWhole(_snapshot);
+
+  @override
+  List<int> get changed => [
+    for (var nth = 0; nth < _meteorRoomListSnapshotChangedLen(_snapshot); nth++)
+      _meteorRoomListSnapshotChangedIndex(_snapshot, nth),
+  ];
+
+  @override
+  List<String> get removed => [
+    for (var nth = 0; nth < _meteorRoomListSnapshotRemovedLen(_snapshot); nth++)
+      _decodeSlice(_meteorRoomListSnapshotRemovedId(_snapshot, nth)),
+  ];
+
+  static String _decodeSlice(MeteorSlice slice) =>
+      utf8.decode(slice.ptr.asTypedList(slice.len));
+
+  @override
+  int revisionAt(int index) =>
+      _meteorRoomListSnapshotRowRevision(_snapshot, index);
+
+  @override
+  Object? jsonAt(int index) {
+    final slice = _meteorRoomListSnapshotRowBytes(_snapshot, index);
+    // The view borrows snapshot memory; decoding copies everything out.
+    return _jsonUtf8.convert(slice.ptr.asTypedList(slice.len));
+  }
+
+  @override
+  void release() => _meteorRoomListSnapshotRelease(_snapshot);
 }
 
 class NativeEvent {

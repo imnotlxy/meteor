@@ -49,11 +49,8 @@ void main() {
   late FakeNative native;
   setUp(
     () => MeteorNative.instanceForTesting = native = FakeNative(
-      responses: {
-        ...chatRoomResponses,
-        'room_list': [_general, _design],
-        'space_list': <Object>[],
-      },
+      rooms: [_general, _design],
+      responses: {...chatRoomResponses, 'space_list': <Object>[]},
     ),
   );
   tearDown(() => MeteorNative.instanceForTesting = null);
@@ -264,52 +261,35 @@ void main() {
     }, variant: linux);
   });
 
-  group('room list refresh', () {
+  group('room list snapshot', () {
     final added = _room('!added:localhost', 'Added');
 
-    testWidgets('an answer older than a pushed list is dropped', (
-      tester,
-    ) async {
-      native.gates['room_list'] = Completer();
+    testWidgets('shows the rooms with its first frame', (tester) async {
       await pumpPage(tester, width: 1200, settle: false);
 
-      native.emit('room_list', [_general, _design, added]);
-      await tester.pumpAndSettle();
-      expect(roomTile('Added'), findsOneWidget);
-
-      native.gates['room_list']!.complete();
-      await tester.pumpAndSettle();
-      expect(roomTile('Added'), findsOneWidget);
+      expect(roomTile('General'), findsOneWidget);
+      expect(roomTile('Design'), findsOneWidget);
     }, variant: linux);
 
-    testWidgets('a summary pushed meanwhile wins over the answer', (
-      tester,
-    ) async {
-      native.gates['room_list'] = Completer();
-      await pumpPage(tester, width: 1200, settle: false);
+    testWidgets('a room that reads differently changes alone', (tester) async {
+      await pumpPage(tester, width: 1200);
 
-      native.emit('room_summary', {..._design, 'name': 'Design renamed'});
+      native.emitRoom({..._design, 'name': 'Design renamed'});
       await tester.pumpAndSettle();
 
-      native.gates['room_list']!.complete();
-      await tester.pumpAndSettle();
       expect(roomTile('Design renamed'), findsOneWidget);
+      expect(roomTile('Design'), findsNothing);
       expect(roomTile('General'), findsOneWidget);
     }, variant: linux);
 
-    testWidgets('a room first pushed meanwhile survives the answer', (
-      tester,
-    ) async {
-      native.gates['room_list'] = Completer();
-      await pumpPage(tester, width: 1200, settle: false);
+    testWidgets('a room that comes and one that goes', (tester) async {
+      await pumpPage(tester, width: 1200);
 
-      native.emit('room_summary', added);
+      native.emitRooms([_general, added]);
       await tester.pumpAndSettle();
-      expect(roomTile('Added'), findsOneWidget);
 
-      native.gates['room_list']!.complete();
-      await tester.pumpAndSettle();
       expect(roomTile('Added'), findsOneWidget);
+      expect(roomTile('Design'), findsNothing);
       expect(roomTile('General'), findsOneWidget);
     }, variant: linux);
   });

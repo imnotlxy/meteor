@@ -49,11 +49,8 @@ final _rooms = [
 void main() {
   setUp(
     () => MeteorNative.instanceForTesting = FakeNative(
-      responses: {
-        ...chatRoomResponses,
-        'room_list': _rooms,
-        'space_list': <Object>[],
-      },
+      rooms: _rooms,
+      responses: {...chatRoomResponses, 'space_list': <Object>[]},
     ),
   );
   tearDown(() => MeteorNative.instanceForTesting = null);

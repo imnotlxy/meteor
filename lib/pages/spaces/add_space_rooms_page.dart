@@ -29,7 +29,7 @@ class AddSpaceRoomsPage extends StatefulWidget {
 }
 
 class _AddSpaceRoomsPageState extends State<AddSpaceRoomsPage> {
-  List<RoomSummary>? _candidates;
+  late List<RoomSummary> _candidates;
   final Set<String> _selectedIds = <String>{};
   String _query = '';
   bool _isAdding = false;
@@ -37,32 +37,17 @@ class _AddSpaceRoomsPageState extends State<AddSpaceRoomsPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(_loadCandidates());
-  }
-
-  Future<void> _loadCandidates() async {
-    List<RoomSummary> rooms;
-    try {
-      rooms = await Hub.roomList();
-    } on HubException {
-      rooms = const [];
-    }
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _candidates =
-          rooms
-              .where(
-                (room) =>
-                    !room.isInvited &&
-                    !room.isDirect &&
-                    room.id != widget.space.roomId &&
-                    !widget.existingChildIds.contains(room.id),
-              )
-              .toList()
-            ..sort(_compareCandidates);
-    });
+    _candidates =
+        (Hub.roomList() ?? const [])
+            .where(
+              (room) =>
+                  !room.isInvited &&
+                  !room.isDirect &&
+                  room.id != widget.space.roomId &&
+                  !widget.existingChildIds.contains(room.id),
+            )
+            .toList()
+          ..sort(_compareCandidates);
   }
 
   /// Rooms come first, since nesting spaces is the rarer case.
@@ -74,7 +59,7 @@ class _AddSpaceRoomsPageState extends State<AddSpaceRoomsPage> {
   }
 
   List<RoomSummary> get _visibleCandidates {
-    final candidates = _candidates ?? const <RoomSummary>[];
+    final candidates = _candidates;
     final query = _query.trim().toLowerCase();
     if (query.isEmpty) {
       return candidates;
@@ -112,7 +97,7 @@ class _AddSpaceRoomsPageState extends State<AddSpaceRoomsPage> {
         _isAdding = false;
         _selectedIds.removeAll(added);
         _candidates = _candidates
-            ?.where((room) => !added.contains(room.id))
+            .where((room) => !added.contains(room.id))
             .toList(growable: false);
       });
       _showAddFailure(error);
@@ -173,9 +158,6 @@ class _AddSpaceRoomsPageState extends State<AddSpaceRoomsPage> {
   }
 
   Widget _buildList(AppLocalizations l10n) {
-    if (_candidates == null) {
-      return const Center(child: CircularProgressIndicator());
-    }
     final rooms = _visibleCandidates;
     if (rooms.isEmpty) {
       return Center(

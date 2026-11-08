@@ -150,10 +150,8 @@ void main() {
     bool showMoreErrors = false,
   }) async {
     native = FakeNative(
-      responses: {
-        'room_list': [_room()],
-        'space_list': <Object>[],
-      },
+      rooms: [_room()],
+      responses: {'space_list': <Object>[]},
     );
     MeteorNative.instanceForTesting = native;
     tester.view.physicalSize = const Size(500, 800);
@@ -285,14 +283,11 @@ void main() {
         await pumpPage(tester);
         await choose(tester, toggle.idleLabel);
 
-        native.emit('room_summary', _room({toggle.field: toggle.syncedValue}));
+        native.emitRoom(_room({toggle.field: toggle.syncedValue}));
         await tester.pumpAndSettle();
         await expectMenuShows(tester, toggle.doneLabel);
 
-        native.emit(
-          'room_summary',
-          _room({toggle.field: toggle.originalValue}),
-        );
+        native.emitRoom(_room({toggle.field: toggle.originalValue}));
         await tester.pumpAndSettle();
         await expectMenuShows(tester, toggle.idleLabel);
       });
@@ -302,8 +297,8 @@ void main() {
         final gate = native.gates[toggle.command] = Completer<void>();
         await choose(tester, toggle.idleLabel);
 
-        native.emit('room_summary', _room({toggle.field: toggle.syncedValue}));
-        native.emit('room_summary', _room());
+        native.emitRoom(_room({toggle.field: toggle.syncedValue}));
+        native.emitRoom(_room());
         await tester.pumpAndSettle();
         await expectMenuShows(tester, toggle.pendingLabel);
 
@@ -321,7 +316,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('General'), findsNothing);
 
-        native.emit('room_summary', _room());
+        native.emitRoom(_room());
         await tester.pumpAndSettle();
         await choose(tester, toggle.idleLabel);
         expect(native.argsOf(toggle.command), hasLength(2));

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 # Baseline builds speak 2, in which signing in also starts sync.
-PROTOCOL_VERSIONS = (2, 3)
+PROTOCOL_VERSIONS = (2, 3, 4)
 SYNC_ON_COMMAND = 3
 
 EventMatcher = Callable[[dict], bool]

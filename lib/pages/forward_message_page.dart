@@ -85,7 +85,11 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
     super.initState();
     _roomListSubscription = HubEvents.roomList.listen(_applyRooms);
     _searchController.addListener(_handleQueryChanged);
-    unawaited(_loadRooms());
+    final rooms = Hub.roomList();
+    if (rooms != null) {
+      _rooms = forwardTargetRooms(rooms);
+      _isLoading = false;
+    }
   }
 
   @override
@@ -93,14 +97,6 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
     _roomListSubscription.cancel();
     _searchController.dispose();
     super.dispose();
-  }
-
-  Future<void> _loadRooms() async {
-    try {
-      _applyRooms(await Hub.roomList());
-    } on HubException {
-      // Wait for the next pushed room list instead.
-    }
   }
 
   void _applyRooms(List<RoomSummary> allRooms) {

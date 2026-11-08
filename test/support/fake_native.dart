@@ -17,15 +17,20 @@ typedef FakeCommand = ({
 
 /// Stands in for Rust in tests: answers commands from [responses], holds them
 /// back at [gates], records them in [commands] and delivers [emit]ted events.
-class FakeNative extends MeteorNative {
+class FakeNative extends MeteorNative with FakeRoomLists {
   /// Commands without a response succeed with no value, or fail when
   /// [failUnanswered] is set; [logsOut] makes `logout` emit `logged_out`.
   FakeNative({
     Map<String, Object?> responses = const {},
+    List<Object?>? rooms,
     this.failUnanswered = false,
     this.logsOut = false,
   }) : responses = {...responses},
-       super.forTesting();
+       super.forTesting() {
+    if (rooms != null) {
+      setRooms(rooms);
+    }
+  }
 
   /// By command name: a JSON-encodable value, a [FakeAnswer], or a
   /// [NativeCommandResult] returned as is.
@@ -54,6 +59,7 @@ class FakeNative extends MeteorNative {
   );
 
   /// Delivers an event the way Rust does, for [accountId] or the whole app.
+  @override
   void emit(String name, [Object? payload, String? accountId]) =>
       dispatch([1, name, jsonEncode(payload), accountId]);
 
@@ -110,6 +116,210 @@ class FakeNative extends MeteorNative {
       ),
     };
   }
+}
+
+typedef _FakeRoomRow = ({String id, int revision, String json});
+
+/// Shared by every fake, as Rust draws revisions for the process.
+int _lastRoomListRevision = 0;
+
+/// Holds room lists as Rust does and serves them through
+/// [MeteorNative.roomListRows], with the events Rust sends with them.
+mixin FakeRoomLists on MeteorNative {
+  void emit(String name, [Object? payload, String? accountId]);
+
+  /// The room list of each account as Rust holds it, under `null` for the
+  /// account in front when tests leave accounts out.
+  final Map<String?, ({int revision, List<_FakeRoomRow> rows})> _roomLists = {};
+
+  /// When set, the room list of the account in front is what it returns
+  /// whenever the list is read.
+  List<Object?> Function()? roomSource;
+
+  /// Makes [rooms] the room list of [accountId] without an event, as it is
+  /// before Rust tells of it. A room keeps its revision while it reads the
+  /// same.
+  void setRooms(List<Object?> rooms, [String? accountId]) {
+    final before = {
+      for (final row in _roomLists[accountId]?.rows ?? const <_FakeRoomRow>[])
+        row.id: row,
+    };
+    final rows = [for (final room in rooms) _row(room, before)];
+    final previous = _roomLists[accountId];
+    final unchanged =
+        previous != null &&
+        previous.rows.length == rows.length &&
+        [
+          for (var index = 0; index < rows.length; index++)
+            identical(previous.rows[index], rows[index]),
+        ].every((same) => same);
+    if (unchanged) {
+      return;
+    }
+    final list = (revision: ++_lastRoomListRevision, rows: rows);
+    _roomLists[accountId] = list;
+    (_roomHistory[accountId] ??= {})[list.revision] = rows;
+  }
+
+  /// Every revision of each account's list that Rust still knows the
+  /// changes since.
+  final Map<String?, Map<int, List<_FakeRoomRow>>> _roomHistory = {};
+
+  /// Has Rust forget what changed before now, as it does past its backlog.
+  void forgetRoomListChanges([String? accountId]) =>
+      _roomHistory.remove(accountId);
+
+  _FakeRoomRow _row(Object? room, Map<String, _FakeRoomRow> before) {
+    final id = (room! as Map<String, Object?>)['id']! as String;
+    final json = jsonEncode(room);
+    final known = before[id];
+    return known != null && known.json == json
+        ? known
+        : (id: id, revision: ++_lastRoomListRevision, json: json);
+  }
+
+  /// [setRooms] along with the event Rust sends then.
+  void emitRooms(
+    List<Object?> rooms, {
+    String? accountId,
+    bool wholeList = false,
+  }) {
+    setRooms(rooms, accountId);
+    _emitRoomListChanged(accountId, wholeList: wholeList);
+  }
+
+  /// Puts [room] in the room list of [accountId] in place of the room with
+  /// its ID, or last, along with the event Rust sends then.
+  void emitRoom(Object? room, [String? accountId]) {
+    final id = (room! as Map<String, Object?>)['id'];
+    final rows = _roomLists[accountId]?.rows ?? const <_FakeRoomRow>[];
+    final rooms = <Object?>[
+      for (final row in rows) row.id == id ? room : jsonDecode(row.json),
+      if (!rows.any((row) => row.id == id)) room,
+    ];
+    emitRooms(rooms, accountId: accountId);
+  }
+
+  void _emitRoomListChanged(String? accountId, {required bool wholeList}) =>
+      emit('room_list_changed', {
+        'revision': _roomLists[accountId]?.revision ?? 0,
+        'wholeList': wholeList,
+      }, accountId);
+
+  /// How often the room list was read.
+  int roomListReads = 0;
+
+  /// How many rows were decoded from their JSON.
+  int roomRowDecodes = 0;
+
+  /// How many rows were looked at, decoded or not.
+  int roomRowReads = 0;
+
+  /// Leaves [accountId] without a room list, as Rust has none for an
+  /// account it does not know.
+  /// Leaves [accountId] known but with no session, whose list Rust reads
+  /// as empty and at no revision.
+  void endSession([String? accountId]) {
+    _roomLists[accountId] = (revision: 0, rows: const []);
+    _roomHistory.remove(accountId);
+  }
+
+  void dropRooms([String? accountId]) {
+    _roomLists.remove(accountId);
+    _roomHistory.remove(accountId);
+  }
+
+  @override
+  RoomListRows? roomListRows(String? accountId, {int since = 0}) {
+    roomListReads++;
+    final source = roomSource;
+    if (accountId == null && source != null) {
+      setRooms(source());
+    }
+    // Rooms set without an account are those of whichever account asks.
+    final key = _roomLists.containsKey(accountId) ? accountId : null;
+    final list = _roomLists[key];
+    if (list == null) {
+      return null;
+    }
+    final before = _roomHistory[key]?[since];
+    return _FakeRoomListRows(
+      this,
+      list.revision,
+      list.rows,
+      before == null ? null : _changesSince(before, list.rows),
+    );
+  }
+
+  /// `null` when rooms that stayed came in another order, which Rust never
+  /// does as it keeps them in the order of their IDs.
+  static ({List<int> changed, List<String> removed})? _changesSince(
+    List<_FakeRoomRow> before,
+    List<_FakeRoomRow> now,
+  ) {
+    final revisions = {for (final row in before) row.revision};
+    final ids = {for (final row in now) row.id};
+    final idsBefore = {for (final row in before) row.id};
+    final stayed = [
+      for (final row in before)
+        if (ids.contains(row.id)) row.id,
+    ];
+    final stayedNow = [
+      for (final row in now)
+        if (idsBefore.contains(row.id)) row.id,
+    ];
+    if (stayed.join('\n') != stayedNow.join('\n')) {
+      return null;
+    }
+    return (
+      changed: [
+        for (var index = 0; index < now.length; index++)
+          if (!revisions.contains(now[index].revision)) index,
+      ],
+      removed: [
+        for (final row in before)
+          if (!ids.contains(row.id)) row.id,
+      ],
+    );
+  }
+}
+
+class _FakeRoomListRows implements RoomListRows {
+  _FakeRoomListRows(this._native, this.revision, this._rows, this._since);
+
+  final FakeRoomLists _native;
+
+  @override
+  final int revision;
+  final List<_FakeRoomRow> _rows;
+  final ({List<int> changed, List<String> removed})? _since;
+
+  @override
+  int get length => _rows.length;
+
+  @override
+  bool get isWhole => _since == null;
+
+  @override
+  List<int> get changed => _since?.changed ?? const [];
+
+  @override
+  List<String> get removed => _since?.removed ?? const [];
+
+  @override
+  int revisionAt(int index) {
+    _native.roomRowReads++;
+    return _rows[index].revision;
+  }
+
+  @override
+  Object? jsonAt(int index) {
+    _native.roomRowDecodes++;
+    return jsonDecode(_rows[index].json);
+  }
+
+  @override
+  void release() {}
 }
 
 /// Answers for the commands every open chat room issues besides its

@@ -29,7 +29,7 @@ use allo_isolate::ffi::DartPostCObjectFnType;
 use meteor_dto::{AccountId, HubError};
 use meteor_matrix::accounts::AccountManager;
 use meteor_matrix::notify::{ActionOutcome, Resolving};
-use meteor_matrix::rooms::RoomListSnapshot;
+use meteor_matrix::rooms::RoomListRead;
 use meteor_net::RetryWatch;
 use meteor_timeline::snapshot::TimelineSnapshot;
 use std::ffi::{CStr, CString, c_char};
@@ -283,9 +283,12 @@ pub unsafe extern "C" fn meteor_snapshot_release(snapshot: *const TimelineSnapsh
     }
 }
 
-/// Acquires the account's room list as of now, or null without one. The
-/// caller owns the result and must call `meteor_room_list_snapshot_release`.
-/// Takes no tokio lock, so Dart can call this from `build()`.
+/// Acquires the account's room list as of now, empty while the account has no
+/// session, or null for an unknown account. `since` is the list revision the
+/// caller read last, 0 for none: the result tells which rows changed since,
+/// or that the caller is to read the whole list. The caller owns the result
+/// and must call `meteor_room_list_snapshot_release`. Takes no tokio lock, so
+/// Dart can call this from `build()`.
 ///
 /// # Safety
 /// The string must point to as many valid UTF-8 bytes as its length says.
@@ -293,46 +296,133 @@ pub unsafe extern "C" fn meteor_snapshot_release(snapshot: *const TimelineSnapsh
 pub unsafe extern "C" fn meteor_room_list_snapshot(
     account_id: *const u8,
     account_id_len: usize,
-) -> *const RoomListSnapshot {
+    since: u64,
+) -> *const RoomListRead {
     let Some(account) = (unsafe { utf8_arg(account_id, account_id_len) }) else {
         return std::ptr::null();
     };
-    manager()
-        .account(&AccountId::new(account))
-        .and_then(|account| account.session())
-        .map_or(std::ptr::null(), |session| {
-            Box::into_raw(Box::new(session.rooms.snapshot()))
+    acquire_room_list(manager(), &AccountId::new(account), since)
+}
+
+fn acquire_room_list(
+    manager: &AccountManager,
+    account: &AccountId,
+    since: u64,
+) -> *const RoomListRead {
+    manager
+        .account(account)
+        .map_or(std::ptr::null(), |account| {
+            let read = account
+                .session()
+                .map(|session| session.rooms.read_since(since))
+                .unwrap_or_default();
+            Box::into_raw(Box::new(read))
         })
 }
 
 /// # Safety
-/// `snapshot` must come from `meteor_room_list_snapshot` and not yet be released.
+/// `read` must come from `meteor_room_list_snapshot` and not yet be released.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn meteor_room_list_snapshot_revision(
-    snapshot: *const RoomListSnapshot,
-) -> u64 {
-    unsafe { snapshot.as_ref() }.map_or(0, |snapshot| snapshot.revision)
+pub unsafe extern "C" fn meteor_room_list_snapshot_revision(read: *const RoomListRead) -> u64 {
+    unsafe { read.as_ref() }.map_or(0, |read| read.snapshot.revision)
 }
 
 /// # Safety
-/// `snapshot` must come from `meteor_room_list_snapshot` and not yet be released.
+/// `read` must come from `meteor_room_list_snapshot` and not yet be released.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn meteor_room_list_snapshot_len(snapshot: *const RoomListSnapshot) -> u32 {
-    unsafe { snapshot.as_ref() }.map_or(0, |snapshot| snapshot.rows.len() as u32)
+pub unsafe extern "C" fn meteor_room_list_snapshot_len(read: *const RoomListRead) -> u32 {
+    unsafe { read.as_ref() }.map_or(0, |read| read.snapshot.rows.len() as u32)
+}
+
+/// Whether the caller is to read every row rather than only the changed ones.
+///
+/// # Safety
+/// `read` must come from `meteor_room_list_snapshot` and not yet be released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_room_list_snapshot_is_whole(read: *const RoomListRead) -> bool {
+    unsafe { read.as_ref() }.is_none_or(|read| read.since.is_none())
+}
+
+/// # Safety
+/// `read` must come from `meteor_room_list_snapshot` and not yet be released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_room_list_snapshot_changed_len(read: *const RoomListRead) -> u32 {
+    unsafe { read.as_ref() }
+        .and_then(|read| read.since.as_ref())
+        .map_or(0, |delta| delta.changed.len() as u32)
+}
+
+/// The row index of the `nth` changed row.
+///
+/// # Safety
+/// `read` must come from `meteor_room_list_snapshot` and not yet be released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_room_list_snapshot_changed_index(
+    read: *const RoomListRead,
+    nth: u32,
+) -> u32 {
+    unsafe { read.as_ref() }
+        .and_then(|read| read.since.as_ref())
+        .and_then(|delta| delta.changed.get(nth as usize))
+        .copied()
+        .unwrap_or(u32::MAX)
+}
+
+/// # Safety
+/// `read` must come from `meteor_room_list_snapshot` and not yet be released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_room_list_snapshot_removed_len(read: *const RoomListRead) -> u32 {
+    unsafe { read.as_ref() }
+        .and_then(|read| read.since.as_ref())
+        .map_or(0, |delta| delta.removed.len() as u32)
+}
+
+/// The UTF-8 ID of the `nth` room that left the list. The slice stays valid
+/// until the read is released.
+///
+/// # Safety
+/// `read` must come from `meteor_room_list_snapshot` and not yet be released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_room_list_snapshot_removed_id(
+    read: *const RoomListRead,
+    nth: u32,
+) -> MeteorSlice {
+    unsafe { read.as_ref() }
+        .and_then(|read| read.since.as_ref())
+        .and_then(|delta| delta.removed.get(nth as usize))
+        .map_or(MeteorSlice::EMPTY, |room_id| MeteorSlice {
+            ptr: room_id.as_str().as_ptr(),
+            len: room_id.as_str().len() as u32,
+        })
+}
+
+/// The revision of a row, which no other row has: the app decodes only rows
+/// at a revision it has not seen.
+///
+/// # Safety
+/// `read` must come from `meteor_room_list_snapshot` and not yet be released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_room_list_snapshot_row_revision(
+    read: *const RoomListRead,
+    index: u32,
+) -> u64 {
+    unsafe { read.as_ref() }
+        .and_then(|read| read.snapshot.rows.get(index as usize))
+        .map_or(0, |row| row.revision)
 }
 
 /// Returns the JSON-encoded `RoomSummaryData` of a row. The slice stays valid
-/// until the snapshot is released.
+/// until the read is released.
 ///
 /// # Safety
-/// `snapshot` must come from `meteor_room_list_snapshot` and not yet be released.
+/// `read` must come from `meteor_room_list_snapshot` and not yet be released.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn meteor_room_list_snapshot_row_bytes(
-    snapshot: *const RoomListSnapshot,
+    read: *const RoomListRead,
     index: u32,
 ) -> MeteorSlice {
-    unsafe { snapshot.as_ref() }
-        .and_then(|snapshot| snapshot.rows.get(index as usize))
+    unsafe { read.as_ref() }
+        .and_then(|read| read.snapshot.rows.get(index as usize))
         .map_or(MeteorSlice::EMPTY, |row| MeteorSlice {
             ptr: row.encoded.as_ptr(),
             len: row.encoded.len() as u32,
@@ -340,11 +430,11 @@ pub unsafe extern "C" fn meteor_room_list_snapshot_row_bytes(
 }
 
 /// # Safety
-/// `snapshot` must come from `meteor_room_list_snapshot` and be released once.
+/// `read` must come from `meteor_room_list_snapshot` and be released once.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn meteor_room_list_snapshot_release(snapshot: *const RoomListSnapshot) {
-    if !snapshot.is_null() {
-        drop(unsafe { Box::from_raw(snapshot.cast_mut()) });
+pub unsafe extern "C" fn meteor_room_list_snapshot_release(read: *const RoomListRead) {
+    if !read.is_null() {
+        drop(unsafe { Box::from_raw(read.cast_mut()) });
     }
 }
 

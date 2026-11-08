@@ -22,7 +22,7 @@ pub(crate) mod testing;
 pub(crate) use members::{
     MembersError, reload_members, reload_members_in_key_turn, settle_room_encryption,
 };
-pub use room_list::encoded_room_list;
+pub use room_list::room_list_changed;
 pub use session::Session;
 pub(crate) use session::{STATE_DATABASE, SessionRole};
 pub use supervision::SyncControl;

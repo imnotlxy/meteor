@@ -140,8 +140,8 @@ void main() {
       save: (_, mode) async => saved.add(mode),
     );
 
-    native.emit('room_list', [_room('!room:localhost', 'mute')]);
-    native.emit('room_summary', _room('!other:localhost', 'mentionsOnly'));
+    native.emitRooms([_room('!room:localhost', 'mute')]);
+    native.emitRoom(_room('!other:localhost', 'mentionsOnly'));
     await tester.pumpAndSettle();
     expect(selectedMode(tester), RoomNotificationMode.mute);
 

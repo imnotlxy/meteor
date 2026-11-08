@@ -1,13 +1,16 @@
 //! What the C entry points read and route, past their string arguments.
 
 use super::{
-    acquire_snapshot, cancellation_of, issued_command, meteor_account_timeline_snapshot,
-    meteor_call_media_guard_swap, meteor_room_list_snapshot, meteor_room_list_snapshot_len,
-    meteor_room_list_snapshot_release, meteor_room_list_snapshot_revision,
-    meteor_room_list_snapshot_row_bytes, meteor_snapshot_item_bytes, meteor_snapshot_item_revision,
-    meteor_snapshot_len, meteor_snapshot_read_marker_index, meteor_snapshot_release,
-    meteor_snapshot_revision, meteor_work_cancel, meteor_work_free, meteor_work_new,
-    test_fixture::two_accounts,
+    acquire_room_list, acquire_snapshot, cancellation_of, issued_command,
+    meteor_account_timeline_snapshot, meteor_call_media_guard_swap, meteor_room_list_snapshot,
+    meteor_room_list_snapshot_changed_index, meteor_room_list_snapshot_changed_len,
+    meteor_room_list_snapshot_is_whole, meteor_room_list_snapshot_len,
+    meteor_room_list_snapshot_release, meteor_room_list_snapshot_removed_id,
+    meteor_room_list_snapshot_removed_len, meteor_room_list_snapshot_revision,
+    meteor_room_list_snapshot_row_bytes, meteor_room_list_snapshot_row_revision,
+    meteor_snapshot_item_bytes, meteor_snapshot_item_revision, meteor_snapshot_len,
+    meteor_snapshot_read_marker_index, meteor_snapshot_release, meteor_snapshot_revision,
+    meteor_work_cancel, meteor_work_free, meteor_work_new, test_fixture::two_accounts,
 };
 use meteor_dto::{AccountId, ErrorCode, plain_chat_message};
 use meteor_matrix::accounts::{Account, AccountManager, SyncPolicy};
@@ -116,13 +119,43 @@ fn no_snapshot_reads_as_null_and_its_accessors_as_empty() {
 fn no_room_list_reads_as_null_and_its_accessors_as_empty() {
     let account = b"nobody";
     unsafe {
-        let snapshot = meteor_room_list_snapshot(account.as_ptr(), account.len());
+        let snapshot = meteor_room_list_snapshot(account.as_ptr(), account.len(), 0);
         assert!(snapshot.is_null());
         assert_eq!(meteor_room_list_snapshot_revision(snapshot), 0);
         assert_eq!(meteor_room_list_snapshot_len(snapshot), 0);
         assert_eq!(meteor_room_list_snapshot_row_bytes(snapshot, 0).len, 0);
+        assert_eq!(meteor_room_list_snapshot_row_revision(snapshot, 0), 0);
+        assert!(meteor_room_list_snapshot_is_whole(snapshot));
+        assert_eq!(meteor_room_list_snapshot_changed_len(snapshot), 0);
+        assert_eq!(
+            meteor_room_list_snapshot_changed_index(snapshot, 0),
+            u32::MAX
+        );
+        assert_eq!(meteor_room_list_snapshot_removed_len(snapshot), 0);
+        assert_eq!(meteor_room_list_snapshot_removed_id(snapshot, 0).len, 0);
         meteor_room_list_snapshot_release(snapshot);
     }
+}
+
+/// So that the app tells an account that has not started yet from one it
+/// does not know, as the `room_list` command did.
+#[tokio::test]
+async fn an_account_without_a_session_reads_as_an_empty_room_list() {
+    let fixture = two_accounts("room-list-no-session", SyncPolicy::ForegroundOnly);
+    let manager = &fixture.manager;
+    manager.configure(fixture.app_dir.to_path_buf()).await;
+    let Some(account) = manager.foreground() else {
+        panic!("an account runs");
+    };
+    assert!(account.session().is_none());
+
+    let snapshot = acquire_room_list(manager, account.id(), 0);
+    assert!(!snapshot.is_null());
+    unsafe {
+        assert_eq!(meteor_room_list_snapshot_len(snapshot), 0);
+        meteor_room_list_snapshot_release(snapshot);
+    }
+    assert!(acquire_room_list(manager, &AccountId::new("nobody"), 0).is_null());
 }
 
 #[tokio::test]

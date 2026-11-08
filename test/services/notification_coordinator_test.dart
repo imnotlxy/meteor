@@ -235,7 +235,7 @@ void main() {
     coordinator
       ..setAuthenticated(true)
       ..setLifecycle(AppLifecycleState.paused);
-    native.emit('room_list', [_room(unread: 0, mentions: 0)]);
+    native.emitRooms([_room(unread: 0, mentions: 0)], wholeList: true);
     await pumpEventQueue();
   });
 
@@ -247,7 +247,7 @@ void main() {
   });
 
   Future<void> receive(Map<String, Object?> room) async {
-    native.emit('room_summary', room);
+    native.emitRoom(room);
     await pumpEventQueue();
   }
 
@@ -295,7 +295,7 @@ void main() {
         coordinator.setAuthenticated(true);
         notifications.cancelledReadRooms.clear();
         notifications.cancelledRoomIds.clear();
-        native.emit('room_list', [
+        native.emitRooms([
           _room(
             unread: 0,
             mentions: 0,
@@ -304,7 +304,7 @@ void main() {
             timestamp: 7,
           ),
           _room(id: '!unread:localhost', unread: 2, mentions: 0),
-        ]);
+        ], wholeList: true);
         await pumpEventQueue();
       }
 
@@ -342,7 +342,7 @@ void main() {
         coordinator.setAuthenticated(true);
         notifications.cancelledReadRooms.clear();
 
-        native.emit('room_list', [_room(unread: 0, mentions: 0)]);
+        native.emitRooms([_room(unread: 0, mentions: 0)], wholeList: true);
         await pumpEventQueue();
 
         expect(notifications.cancelledReadRooms, hasLength(1));
@@ -378,7 +378,7 @@ void main() {
     const other = '!other:localhost';
 
     Future<void> listRooms(List<Map<String, Object?>> rooms) async {
-      native.emit('room_list', rooms);
+      native.emitRooms(rooms, wholeList: true);
       await pumpEventQueue();
     }
 
@@ -425,14 +425,16 @@ void main() {
       coordinator.setAuthenticated(false);
       expect(badge.counts.last, 0);
 
-      // The new account's first summary is not its total.
+      native.emit('foreground_account', 'next');
       coordinator.setAuthenticated(true);
-      await receive(_room(id: other, unread: 1, mentions: 0));
       expect(badge.counts.last, 0);
 
-      await listRooms([_room(id: other, unread: 1, mentions: 0)]);
+      // What the app first hears of an account is all of its rooms.
+      native.emitRoom(_room(id: other, unread: 1, mentions: 0), 'next');
+      await pumpEventQueue();
       expect(badge.counts.last, 1);
-      await receive(_room(id: other, unread: 4, mentions: 0));
+      native.emitRoom(_room(id: other, unread: 4, mentions: 0), 'next');
+      await pumpEventQueue();
       expect(badge.counts.last, 4);
     });
 
@@ -449,7 +451,6 @@ void main() {
         badge
           ..isSetByPushes = true
           ..counts.clear();
-        native.responses['room_list'] = [_room(unread: 2, mentions: 0)];
       });
 
       test('coming back restores the count, even an unchanged one', () async {
@@ -458,77 +459,40 @@ void main() {
         expect(badge.counts, [2, 2]);
       });
 
-      test('coming back asks for the rooms, as sync may send none', () async {
+      test('coming back reads the rooms, as sync may tell nothing', () async {
         await listRooms([_room(unread: 2, mentions: 0)]);
-        native.responses['room_list'] = [
+        native.setRooms([
           _room(unread: 2, mentions: 0),
           _room(id: other, unread: 3, mentions: 0),
           _room(id: '!old:localhost', unread: 9, mentions: 0)
             ..['isOutdatedVersion'] = true,
-        ];
+        ]);
         await comeBack();
         expect(badge.counts.last, 5);
       });
 
-      test('a room alone does not overwrite it before the list', () async {
-        await listRooms([
-          _room(unread: 2, mentions: 0),
-          _room(id: other, unread: 3, mentions: 0),
-        ]);
-        final gate = native.gates['room_list'] = Completer<void>();
-        await comeBack();
-        await receive(_room(unread: 0, mentions: 0));
-        expect(badge.counts, [5]);
-        gate.complete();
-        await pumpEventQueue();
-        expect(badge.counts, [5, 2]);
-      });
-
-      test('a pushed room list beats the older answer', () async {
+      test('without a list to read it waits for the next one', () async {
         await listRooms([_room(unread: 2, mentions: 0)]);
-        final gate = native.gates['room_list'] = Completer<void>();
-        await comeBack();
-        await listRooms([_room(unread: 7, mentions: 0)]);
-        gate.complete();
-        await pumpEventQueue();
-        expect(badge.counts, [2, 7]);
-      });
-
-      test('an answer does not outlive the account it was for', () async {
-        await listRooms([_room(unread: 2, mentions: 0)]);
-        final gate = native.gates['room_list'] = Completer<void>();
-        await comeBack();
-        coordinator
-          ..setAuthenticated(false)
-          ..setAuthenticated(true);
-        gate.complete();
-        await pumpEventQueue();
-        expect(badge.counts, [2, 0]);
-
-        await listRooms([_room(id: other, unread: 1, mentions: 0)]);
-        expect(badge.counts.last, 1);
-      });
-
-      test('a failed request leaves it to the next room list', () async {
-        await listRooms([_room(unread: 2, mentions: 0)]);
-        native.responses['room_list'] = FakeNative.notFaked;
+        native.dropRooms();
         await comeBack();
         expect(badge.counts, [2]);
         await listRooms([_room(unread: 2, mentions: 0)]);
         expect(badge.counts, [2, 2]);
       });
 
-      test('nothing is asked for while signed out', () async {
+      test('nothing is read while signed out', () async {
         coordinator.setAuthenticated(false);
+        final reads = native.roomListReads;
         await comeBack();
-        expect(native.commandNames, isNot(contains('room_list')));
+        expect(native.roomListReads, reads);
       });
 
-      test('staying in the foreground asks for nothing', () async {
+      test('staying in the foreground reads nothing', () async {
         await listRooms([_room(unread: 2, mentions: 0)]);
+        final reads = native.roomListReads;
         coordinator.setLifecycle(AppLifecycleState.resumed);
         await pumpEventQueue();
-        expect(native.commandNames, isNot(contains('room_list')));
+        expect(native.roomListReads, reads);
       });
     });
 
@@ -537,8 +501,9 @@ void main() {
       coordinator
         ..setLifecycle(AppLifecycleState.paused)
         ..setLifecycle(AppLifecycleState.resumed);
+      final reads = native.roomListReads;
       await pumpEventQueue();
-      expect(native.commandNames, isNot(contains('room_list')));
+      expect(native.roomListReads, reads);
       expect(badge.counts, [0, 2]);
     });
 
@@ -590,10 +555,10 @@ void main() {
     });
 
     test('muting one room leaves other rooms notifying', () async {
-      native.emit('room_list', [
+      native.emitRooms([
         _room(unread: 0, mentions: 0, notificationMode: 'mute'),
         _room(id: '!other:localhost', unread: 0, mentions: 0),
-      ]);
+      ], wholeList: true);
       await pumpEventQueue();
 
       await receive(plain('mute'));
@@ -694,7 +659,7 @@ void main() {
     expect(notifications.shown, hasLength(1));
 
     await settings.setLanguage(AppLanguage.simplifiedChinese);
-    native.emit('room_list', [audio]);
+    native.emitRooms([audio], wholeList: true);
     await pumpEventQueue();
     await receive(audio);
 
@@ -1087,7 +1052,7 @@ void main() {
     running
       ..setAuthenticated(true)
       ..setLifecycle(AppLifecycleState.paused);
-    native.emit('room_list', [_room(unread: 0, mentions: 0)]);
+    native.emitRooms([_room(unread: 0, mentions: 0)], wholeList: true);
     await pumpEventQueue();
 
     server.replyGate = Completer();

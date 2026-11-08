@@ -34,7 +34,7 @@ Map<String, Object?> _room(String name) => {
 
 class _FakeNative extends FakeNative {
   _FakeNative() : super(responses: {...chatRoomResponses, 'space_list': []}) {
-    responses['room_list'] = (_) => rooms;
+    roomSource = () => rooms;
     responses['own_membership'] = (Map<String, Object?> args) => {
       'roomId': args['roomId'],
       'membership': memberships[args['roomId']] ?? 'joined',
@@ -54,7 +54,7 @@ class _FakeNative extends FakeNative {
       'membership': membership,
     });
     rooms = rooms.where((room) => room['id'] != roomId).toList();
-    emit('room_list', rooms);
+    emitRooms(rooms);
   }
 }
 

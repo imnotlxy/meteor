@@ -80,15 +80,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Before'), findsOneWidget);
 
-    native.emit('room_summary', _summary('!other:localhost', 'Elsewhere'));
+    native.emitRoom(_summary('!other:localhost', 'Elsewhere'));
     await tester.pumpAndSettle();
     expect(find.text('Before'), findsOneWidget);
 
-    native.emit('room_summary', _summary(_roomId, 'After'));
+    native.emitRoom(_summary(_roomId, 'After'));
     await tester.pumpAndSettle();
     expect(find.text('After'), findsOneWidget);
 
-    native.emit('room_list', [_summary(_roomId, 'Listed')]);
+    native.emitRooms([_summary(_roomId, 'Listed')]);
     await tester.pumpAndSettle();
     expect(find.text('Listed'), findsOneWidget);
   });
@@ -127,17 +127,11 @@ void main() {
     );
     expect(find.text('3 members'), findsOneWidget);
 
-    native.emit(
-      'room_summary',
-      _summary(_roomId, 'Group', joinedMembersCount: 4),
-    );
+    native.emitRoom(_summary(_roomId, 'Group', joinedMembersCount: 4));
     await tester.pumpAndSettle();
     expect(find.text('4 members'), findsOneWidget);
 
-    native.emit(
-      'room_summary',
-      _summary(_roomId, 'Group', joinedMembersCount: 1),
-    );
+    native.emitRoom(_summary(_roomId, 'Group', joinedMembersCount: 1));
     await tester.pumpAndSettle();
     expect(find.text('1 member'), findsOneWidget);
   });

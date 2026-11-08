@@ -35,12 +35,7 @@ Map<String, Object?> _room(String notificationMode) => {
 
 class _FakeNative extends FakeNative {
   _FakeNative(String initialMode)
-    : super(
-        responses: {
-          'room_list': [_room(initialMode)],
-          'space_list': <Object>[],
-        },
-      );
+    : super(rooms: [_room(initialMode)], responses: {'space_list': <Object>[]});
 
   bool failSaves = false;
 
@@ -66,7 +61,7 @@ class _FakeNative extends FakeNative {
         );
       }
       // The hub re-emits the room once its push rules change.
-      emit('room_summary', _room('${args['mode']}'));
+      emitRoom(_room('${args['mode']}'));
     }
     return super.onCommand(name, args, payload);
   }
