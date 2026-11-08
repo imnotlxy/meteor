@@ -13,6 +13,7 @@ use tantivy::{
     DocAddress, Index, IndexReader, IndexWriter, Order, ReloadPolicy, TantivyDocument, Term,
     collector::TopDocs,
     directory::{Directory, MmapDirectory},
+    indexer::IndexWriterOptions,
     query::{BooleanQuery, Occur, PhraseQuery, Query, RangeQuery, TermQuery, TermSetQuery},
     schema::{
         FAST, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing,
@@ -26,9 +27,36 @@ const ROOM_ID_FIELD: &str = "room_id";
 const TIMESTAMP_FIELD: &str = "timestamp";
 const TEXT_FIELD: &str = "text";
 const EDITS_FIELD: &str = "edits";
-/// The smallest budget tantivy accepts for its one indexing thread. Messages
-/// are short and committed in small batches, so more would only cost memory.
-const WRITER_MEMORY_BYTES: usize = 15_000_000;
+/// The writer's threads and the memory of its indexing thread.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct WriterShape {
+    pub(super) indexing_threads: usize,
+    pub(super) merge_threads: usize,
+    pub(super) memory_per_thread: usize,
+}
+
+/// 15 MB is the smallest budget tantivy accepts for an indexing thread.
+/// Messages are short and committed in small batches, so more would only cost
+/// memory. Merging on one thread kept up with backfilling large rooms, several
+/// accounts at once, as well as tantivy's default of four: segments, search
+/// latency and closing time stayed the same. Every merge thread idles most of
+/// the time, and glibc gives each thread that allocates an arena of its own
+/// that stays resident, 2 MB where arenas are backed by huge pages.
+const WRITER_SHAPE: WriterShape = WriterShape {
+    indexing_threads: 1,
+    merge_threads: 1,
+    memory_per_thread: 15_000_000,
+};
+
+impl WriterShape {
+    fn options(self) -> IndexWriterOptions {
+        IndexWriterOptions::builder()
+            .num_worker_threads(self.indexing_threads)
+            .memory_budget_per_thread(self.memory_per_thread)
+            .num_merge_threads(self.merge_threads)
+            .build()
+    }
+}
 const PROGRESS_FILE: &str = "progress.json";
 
 /// How far the index has got through each room's event cache.
@@ -195,6 +223,8 @@ pub(super) struct MessageIndex {
     reader: IndexReader,
     /// `None` once closed.
     writer: Mutex<Option<IndexWriter>>,
+    #[cfg(test)]
+    shape: WriterShape,
     fields: Fields,
 }
 
@@ -235,7 +265,8 @@ impl MessageIndex {
         let (schema, fields) = schema();
         let index = Index::open_or_create(directory.clone(), schema)?;
         index.tokenizers().register(TOKENIZER, MessageTokenizer);
-        let writer = index.writer_with_num_threads(1, WRITER_MEMORY_BYTES)?;
+        let shape = WRITER_SHAPE;
+        let writer = index.writer_with_options(shape.options())?;
         let reader = index
             .reader_builder()
             .reload_policy(ReloadPolicy::Manual)
@@ -244,8 +275,16 @@ impl MessageIndex {
             directory,
             reader,
             writer: Mutex::new(Some(writer)),
+            #[cfg(test)]
+            shape,
             fields,
         })
+    }
+
+    /// How the writer was set up.
+    #[cfg(test)]
+    pub(super) fn writer_shape(&self) -> WriterShape {
+        self.shape
     }
 
     /// Applies `changes` in order, visible to searches once this returns. A

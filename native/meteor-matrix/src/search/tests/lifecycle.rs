@@ -103,3 +103,16 @@ fn a_closed_index_writes_no_progress() {
     assert!(written.is_ok());
     assert!(!path.join("progress.json").exists());
 }
+
+#[test]
+fn the_index_merges_on_one_thread() {
+    let dir = scratch_dir("search-index");
+
+    let shape = match MessageIndex::open(&dir.join("index")) {
+        Ok(index) => index.writer_shape(),
+        Err(error) => panic!("the index should open: {error}"),
+    };
+
+    assert_eq!(shape.merge_threads, 1);
+    assert_eq!(shape.indexing_threads, 1);
+}
