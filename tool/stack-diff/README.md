@@ -78,6 +78,11 @@ What the client does with a read marker, a pagination or opening and closing a
 timeline depends on how far sync got, so these steps wait for a barrier after
 anything a peer did in that room.
 
+Before a barrier, the tested user may read on another device, which only sends
+receipts through the API: a thread receipt for the newest reply of a thread, or
+one of `main` for the newest message outside threads. These come from a random
+generator of their own, so a seed keeps all its other steps as they were.
+
 ## Required surfaces
 
 After the workload, `surfaces.py` runs a fixed series of steps, the same for each

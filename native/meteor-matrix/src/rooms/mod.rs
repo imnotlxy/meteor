@@ -42,6 +42,8 @@ pub(crate) mod unread;
 mod upgrades;
 
 #[cfg(test)]
+mod live_tests;
+#[cfg(test)]
 mod tests;
 
 pub use accepted::{AcceptedWrites, TagWrite};

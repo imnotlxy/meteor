@@ -27,7 +27,7 @@ use serde_json::{Map, Value, json};
 use std::{
     any::Any,
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -1012,6 +1012,7 @@ pub(crate) struct TestDevice {
     pub(crate) net: Net,
     pub(crate) outgoing: OutgoingRequests,
     pub(crate) state: Store,
+    pub(crate) dir: PathBuf,
     _dir: Option<Box<dyn Any + Send + Sync>>,
 }
 
@@ -1056,6 +1057,7 @@ impl TestDevice {
             net,
             outgoing,
             state,
+            dir: dir.to_owned(),
             _dir: None,
         }
     }

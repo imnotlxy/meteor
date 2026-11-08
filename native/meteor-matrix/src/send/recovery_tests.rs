@@ -11,7 +11,10 @@ use super::{
     },
 };
 use crate::{
-    crypto::test_server::{ALICE, BOB},
+    crypto::{
+        pause,
+        test_server::{ALICE, BOB, RoomEvent},
+    },
     runtime::{
         MatrixRuntime,
         testing::{App, SessionEnder, member, state_event},
@@ -568,4 +571,74 @@ async fn a_limited_key_share_is_waited_out_and_reaches_everyone() {
     let read = read_as(&bob, &chat.event(&event_id)).await;
     assert_eq!(read["content"]["body"], "keyed");
     assert_no_pause(&mut updates);
+}
+
+#[tokio::test]
+async fn a_message_taken_back_while_it_waits_out_a_rate_limit_is_redacted_once_it_goes() {
+    let chat = Chat::in_room("send-limit-taken-back", false).await;
+    let waiting = pause::arm("send.limit.closed");
+    chat.fail_next("/send/m.room.message", rate_limited());
+    let mut updates = chat.session.send.subscribe();
+    let txn_id = chat
+        .messages
+        .send_text(&target(), text("never mind"), None)
+        .await;
+    let Ok(txn_id) = txn_id else {
+        panic!("{txn_id:?}");
+    };
+    waiting.until_arrived().await;
+
+    let discarded = chat.messages.discard(&txn_id).await;
+    waiting.release();
+    while chat.has_unsent().await {
+        assert!(updates.recv().await.is_ok());
+    }
+
+    assert!(discarded.is_ok(), "{discarded:?}");
+    let events = chat.events();
+    let [message, redaction] = events.as_slice() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(message.content["body"], "never mind");
+    assert_eq!(redaction.event_type, "m.room.redaction");
+    assert_eq!(redaction.content["redacts"], message.event_id.as_str());
+}
+
+#[tokio::test]
+async fn a_reaction_put_back_while_its_removal_waits_out_a_rate_limit_goes_out_after_it() {
+    let chat = Chat::in_room("send-limit-removal-put-back", false).await;
+    let event_id = chat.sent("toggle me").await;
+    chat.reacted(&event_id, "👍").await;
+    let waiting = pause::arm("send.limit.closed");
+    chat.fail_next("/redact/", rate_limited());
+    chat.toggle(&event_id, "👍").await;
+    waiting.until_arrived().await;
+
+    chat.toggle(&event_id, "👍").await;
+    let mut updates = chat.session.send.subscribe();
+    waiting.release();
+    while chat.has_unsent().await {
+        assert!(updates.recv().await.is_ok());
+    }
+
+    assert_eq!(chat.requests_of("/send/m.reaction"), 2);
+    let order = chat.aggregations_in_order();
+    assert_eq!(order, ["react", "redact", "redact", "react"]);
+    until(|| chat.reactions_to(&event_id).len() == 2).await;
+    let events = chat.events();
+    let redactions: Vec<&RoomEvent> = events
+        .iter()
+        .filter(|event| event.event_type == "m.room.redaction")
+        .collect();
+    let first_reaction = events.iter().find(|event| event.event_type == "m.reaction");
+    let Some(first_reaction) = first_reaction else {
+        panic!("{events:?}");
+    };
+    let [redaction] = redactions.as_slice() else {
+        panic!("{redactions:?}");
+    };
+    assert_eq!(
+        redaction.content["redacts"],
+        first_reaction.event_id.as_str()
+    );
 }

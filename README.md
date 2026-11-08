@@ -167,6 +167,16 @@ void main() {
 - `MeteorApp` (`support/meteor_app.dart`) drives the app by text, tooltip, Key or semantics label. `waitFor` and `waitUntil` pump frames until the condition holds. Never add sleeps, and do not use `pumpAndSettle`, which never returns while a progress indicator spins. The limit in `MeteorApp.scenarioLimit` only guards against hangs.
 - `homeserver.requests` is the log of the proxy in front of the server. To assert that a request did not happen, first wait for something in the app that proves the moment for it has passed.
 
+The scenarios run on continuwuity only: the sandbox has no network and no container runtime, and Synapse comes as a container. What has to hold on Synapse too is covered by the Rust tests that are ignored unless a homeserver is given. They run the app's own stack, from sign-in through sync to the timeline Dart reads, against any server with the accounts `tpl1` to `tpl3` (password: the name and `-pass`), as `mt-hs` makes them:
+
+```sh
+METEOR_TEST_HOMESERVER=http://127.0.0.1:PORT \
+    cargo nextest run -p meteor-matrix --run-ignored only \
+    -E 'test(/^(rooms|timelines|send)::live_tests::/)'
+```
+
+For Synapse, start the Complement image the way `tool/stack-diff/harness/homeservers.py` does and register the three accounts. Among these tests, `timelines::live_tests` scrolls back through an encrypted room and reads every message, `rooms::live_tests` checks what the server answers when an opened room asks for more state than the room list did, and `send::live_tests` covers sending. The Complement image turns rate limits off, so `send::live_tests::live_a_backlog_of_reactions_in_one_room_arrives_once_each` only meets `429` answers on a Synapse with its default `rc_message`, where it takes about a minute and a half. `ops::account_live_tests` share an account's data, so they run apart with `-j1` on a new server; the call tests need `just rtc env`, see below.
+
 ## Call testing
 
 `tool/rtc/` is a throwaway MatrixRTC environment for working on calls: everything listens on 127.0.0.1 only, unless the opt-ins below let in guests of this host, and nothing in it talks to a public server.

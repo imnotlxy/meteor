@@ -515,7 +515,7 @@ async fn another_process_takes_over(dir: &std::path::Path) {
     assert!(set.is_ok(), "{set:?}");
 }
 
-fn rename_lease_table(dir: &std::path::Path, from: &str, to: &str) {
+pub(super) fn rename_lease_table(dir: &std::path::Path, from: &str, to: &str) {
     let connection = rusqlite::Connection::open(dir.join(meteor_crypto_store::DATABASE_NAME));
     let renamed = connection.and_then(|connection| {
         connection.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))

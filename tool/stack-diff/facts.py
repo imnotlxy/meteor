@@ -34,13 +34,20 @@ class RoomState:
     unread_thread_replies: set[str] = field(default_factory=set)
     thread_replies: set[str] = field(default_factory=set)
     redacted_thread_replies: set[str] = field(default_factory=set)
-    thread_replies_taken_back: int = 0
+    # Unread thread replies taken back, which the baseline still counted.
+    thread_replies_taken_back: set[str] = field(default_factory=set)
+    # Where each event of the steps is in the room. Events are sent in the
+    # order of the steps; those before the steps, such as the history, come
+    # before all of them.
+    places: dict[str, int] = field(default_factory=dict)
     loaded: int = 0
     seen_once: bool = False
     opened_once: bool = False
 
     def apply(self, step: dict) -> None:
         operation = step["op"]
+        if isinstance(step.get("label"), str):
+            self.places.setdefault(step["label"], len(self.places))
         if operation in COUNTED:
             self.unread.add(step["label"])
         elif operation == "peer_thread":
@@ -50,6 +57,8 @@ class RoomState:
             self.redact(step["target"])
         elif operation in SEEN:
             self.seen()
+        elif operation == "elsewhere_read" and step["thread"] == "main":
+            self.read_up_to(step["target"])
         elif operation == "tested_open":
             self.open(step["room"])
 
@@ -58,12 +67,27 @@ class RoomState:
             self.redacted_thread_replies.add(target)
         if target in self.unread_thread_replies:
             self.unread_thread_replies.discard(target)
-            self.thread_replies_taken_back += 1
+            self.thread_replies_taken_back.add(target)
 
     def seen(self) -> None:
         self.unread.clear()
         self.unread_thread_replies.clear()
-        self.thread_replies_taken_back = self.loaded = 0
+        self.thread_replies_taken_back.clear()
+        self.loaded = 0
+        self.seen_once = True
+
+    def read_up_to(self, target: str) -> None:
+        """A receipt of `main` reads what is up to its event and nothing after
+        it. What a first look loaded is older than any event a receipt is for."""
+        place = self.places.get(target, -1)
+
+        def later(labels: set[str]) -> set[str]:
+            return {label for label in labels if self.places.get(label, -1) > place}
+
+        self.unread = later(self.unread)
+        self.unread_thread_replies = later(self.unread_thread_replies)
+        self.thread_replies_taken_back = later(self.thread_replies_taken_back)
+        self.loaded = 0
         self.seen_once = True
 
     def open(self, room: str) -> None:
@@ -72,7 +96,7 @@ class RoomState:
         self.opened_once = True
 
     def gap(self) -> UnreadGap:
-        return UnreadGap(self.loaded + self.thread_replies_taken_back)
+        return UnreadGap(self.loaded + len(self.thread_replies_taken_back))
 
 
 @dataclass

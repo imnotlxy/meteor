@@ -109,6 +109,27 @@ class Workload(unittest.TestCase):
                     self.assertNotIn(step["room"], unseen)
 
 
+    def test_receipts_from_elsewhere_leave_the_other_steps_alone(self):
+        for seed in range(30):
+            steps = generate(seed, 80)
+            others = [step for step in steps if step["op"] != "elsewhere_read"]
+            self.assertEqual(others, generate(seed, 80, receipts=False))
+            self.assertTrue(any(step["op"] == "elsewhere_read" for step in steps))
+
+    def test_a_thread_receipt_is_for_the_newest_reply_of_its_thread(self):
+        for seed in range(30):
+            newest: dict[tuple[str, str], str] = {}
+            taken_back = set()
+            for step in generate(seed, 80):
+                if step["op"] == "peer_thread":
+                    newest[(step["room"], step["target"])] = step["label"]
+                elif step["op"] == "peer_redact":
+                    taken_back.add(step["target"])
+                elif step["op"] == "elsewhere_read" and step["thread"] != "main":
+                    self.assertEqual(newest[(step["room"], step["thread"])], step["target"])
+                    self.assertNotIn(step["target"], taken_back)
+
+
 class Normalizing(unittest.TestCase):
     def test_ids_become_the_same_label_wherever_they_appear(self):
         labels = Labels()
@@ -537,6 +558,71 @@ class Facts(unittest.TestCase):
             UnreadGap(),
         )
 
+    def test_reading_the_main_timeline_elsewhere_closes_the_gap(self):
+        self.assertEqual(
+            self.gap(
+                ("peer_thread", "a"),
+                ("peer_redact", "r", ("target", "a")),
+                ("peer_message", "m"),
+                ("elsewhere_read", None, ("target", "m"), ("thread", "main")),
+            ),
+            UnreadGap(),
+        )
+
+    def test_a_receipt_leaves_a_reply_after_its_event_counted(self):
+        self.assertEqual(
+            self.gap(
+                ("peer_message", "m"),
+                ("peer_thread", "t"),
+                ("peer_redact", "r", ("target", "t")),
+                ("elsewhere_read", None, ("target", "m"), ("thread", "main")),
+            ),
+            UnreadGap(1),
+        )
+
+    def test_a_reply_after_the_receipt_taken_back_later_is_a_gap(self):
+        self.assertEqual(
+            self.gap(
+                ("peer_message", "m"),
+                ("peer_thread", "t"),
+                ("elsewhere_read", None, ("target", "m"), ("thread", "main")),
+                ("peer_redact", "r", ("target", "t")),
+            ),
+            UnreadGap(1),
+        )
+
+    def test_a_reply_before_the_receipt_taken_back_later_is_no_gap(self):
+        self.assertEqual(
+            self.gap(
+                ("peer_thread", "t"),
+                ("peer_message", "m"),
+                ("elsewhere_read", None, ("target", "m"), ("thread", "main")),
+                ("peer_redact", "r", ("target", "t")),
+            ),
+            UnreadGap(),
+        )
+
+    def test_a_receipt_for_history_reads_none_of_the_steps(self):
+        self.assertEqual(
+            self.gap(
+                ("peer_thread", "t"),
+                ("peer_redact", "r", ("target", "t")),
+                ("elsewhere_read", None, ("target", "history.121"), ("thread", "main")),
+            ),
+            UnreadGap(1),
+        )
+
+    def test_reading_a_thread_elsewhere_leaves_the_gap(self):
+        self.assertEqual(
+            self.gap(
+                ("peer_thread", "a"),
+                ("peer_thread", "b"),
+                ("peer_redact", "r", ("target", "a")),
+                ("elsewhere_read", None, ("target", "b"), ("thread", "root")),
+            ),
+            UnreadGap(1),
+        )
+
     def test_a_barrier_holds_what_was_true_at_it(self):
         steps = [
             {"op": "peer_thread", "room": "room", "label": "a"},
@@ -640,6 +726,32 @@ class UnreadGaps(unittest.TestCase):
         facts = self.gaps(quiet=UnreadGap(1))
         self.assertTrue(
             self.unexplained(self.counts("quiet", 0), self.counts("quiet", 1), facts)
+        )
+
+    def facts_of_a_receipt_before_the_newest(self) -> WorkloadFacts:
+        """A reply after the receipt's event, taken back, and a message after
+        it: the baseline counts both, a right stack only the message."""
+        steps = [
+            {"op": "peer_message", "room": "quiet", "label": "m"},
+            {"op": "peer_thread", "room": "quiet", "label": "t", "target": "m"},
+            {"op": "peer_redact", "room": "quiet", "label": "r", "target": "t"},
+            {"op": "elsewhere_read", "room": "quiet", "target": "m", "thread": "main"},
+            {"op": "peer_message", "room": "quiet", "label": "l"},
+            {"op": "barrier", "index": 0},
+        ]
+        return facts_of(steps)
+
+    def test_what_a_receipt_left_unread_is_the_gap(self):
+        facts = self.facts_of_a_receipt_before_the_newest()
+        self.assertEqual(
+            self.unexplained(self.counts("quiet", 2), self.counts("quiet", 1), facts), []
+        )
+
+    def test_a_receipt_taken_for_reading_everything_is_a_difference(self):
+        facts = self.facts_of_a_receipt_before_the_newest()
+        self.assertEqual(
+            self.unexplained(self.counts("quiet", 2), self.counts("quiet", 0), facts),
+            ["barriers/0/rooms/room:quiet/unreadCount"],
         )
 
     def test_a_mention_is_never_a_gap(self):

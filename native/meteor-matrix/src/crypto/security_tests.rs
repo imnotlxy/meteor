@@ -11,6 +11,8 @@ use super::{
     pause,
     room_messages::RoomEvents,
     security::{IdentitiesChanged, Security},
+    security_error::SecurityError,
+    sync_tests::rename_lease_table,
     test_server::{ALICE, BOB, TestDevice, TestServer},
     verification::{RoomTimeline, cancel_code_data, our_cancel_code_data},
 };
@@ -1461,6 +1463,60 @@ async fn the_keys_of_a_big_room_are_told_of_batch_by_batch() {
         batches.into_iter().flatten().collect::<BTreeSet<_>>(),
         BTreeSet::from([copy.session_id.clone()])
     );
+}
+
+/// The answer is far more than what waits between reading, parsing and
+/// importing, so the reading would stop for good if nothing let go of the
+/// batches once the import gives up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_store_error_partway_through_a_big_room_keeps_the_batches_before_it() {
+    let server = TestServer::start().await;
+    let copy = LaterCopy::new(&server).await;
+    let mut sessions = serde_json::Map::new();
+    sessions.insert(copy.session_id.clone(), copy.backed_up.clone());
+    let padding = "x".repeat(500);
+    for filler in 0..ROOM_KEYS_PER_IMPORT * 20 {
+        let unusable = json!({ "session_data": {}, "padding": padding });
+        sessions.insert(format!("~{filler:05}"), unusable);
+    }
+    answer_room_keys(&server, Route::ok(json!({ "sessions": sessions })));
+    let dir = copy.second.device.dir.clone();
+    let mut batches = 0;
+
+    let interrupted = copy
+        .second
+        .security
+        .stream_room_keys(room(), |_| {
+            batches += 1;
+            if batches == 1 {
+                rename_lease_table(&dir, "lease_locks", "lease_locks_away");
+            }
+        })
+        .await;
+
+    assert!(
+        matches!(
+            interrupted,
+            Err(SecurityError::Crypto(CryptoError::Store(_)))
+        ),
+        "{interrupted:?}"
+    );
+    assert_eq!(batches, 1);
+    assert!(!copy.second.device.driver.lost_turn());
+    rename_lease_table(&dir, "lease_locks_away", "lease_locks");
+    assert_eq!(copy.first_known_index().await, 0);
+    let asked_before = server.requests.count(ROOM_KEYS);
+    let usable = json!({ "sessions": { copy.session_id.as_str(): copy.backed_up } });
+    answer_room_keys(&server, Route::ok(usable));
+
+    let next = copy
+        .second
+        .security
+        .download_room_keys(room().as_str())
+        .await;
+
+    assert!(matches!(next, Ok(Some(0))), "{next:?}");
+    assert_eq!(server.requests.count(ROOM_KEYS) - asked_before, 1);
 }
 
 #[tokio::test]

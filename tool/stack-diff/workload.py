@@ -59,6 +59,7 @@ class Message:
     poll: bool = False
     closed: bool = False
     in_thread: bool = False
+    root: str | None = None
     reactions: set[tuple[str, str]] = field(default_factory=set)
 
 
@@ -84,8 +85,13 @@ class RoomModel:
 
 
 class Generator:
-    def __init__(self, seed: int, length: int):
+    def __init__(self, seed: int, length: int, receipts: bool = True):
+        self.receipts = receipts
         self.random = random.Random(seed)
+        # Its own, so that the receipts leave the other steps of a seed as
+        # they were.
+        self.receipts_random = random.Random(f"receipts {seed}")
+        self.read_elsewhere: set[str] = set()
         self.length = length
         self.steps: list[dict] = []
         self.rooms: dict[str, RoomModel] = {}
@@ -97,6 +103,9 @@ class Generator:
             self.rooms[plan.label] = model
             for _ in range(plan.history + 1):
                 model.messages.append(Message(model.label(), "peer1"))
+        # A step adds its message to the model before the barrier it may need,
+        # and a receipt is only for what is already there.
+        self.sent = {message.label for room in self.rooms.values() for message in room.messages}
 
     def joined(self) -> list[RoomModel]:
         return [room for room in self.rooms.values() if room.joined]
@@ -111,6 +120,8 @@ class Generator:
                 self.barrier()
             if op.startswith("peer_"):
                 self.unseen.add(room.plan.label)
+        if isinstance(fields.get("label"), str):
+            self.sent.add(fields["label"])
         self.steps.append(step)
 
     def separate_from_earlier_steps(self, room: RoomModel) -> None:
@@ -148,7 +159,7 @@ class Generator:
         target = self.random.choice(roots)
         sender = self.peer_in(room)
         label = room.label()
-        room.messages.append(Message(label, sender, in_thread=True))
+        room.messages.append(Message(label, sender, in_thread=True, root=target.label))
         self.add("peer_thread", room, sender=sender, label=label, target=target.label)
 
     def edit(self, room: RoomModel) -> None:
@@ -242,7 +253,34 @@ class Generator:
             room.joined = True
             self.add("tested_accept", room)
 
+    def elsewhere_reads(self) -> None:
+        """The tested user reads on another device, which only sends
+        receipts: a thread receipt for the newest reply of a thread, or one of
+        `main` for the newest message outside threads. Each is about
+        something not read there yet."""
+        for room in self.joined():
+            there = [message for message in room.live() if message.label in self.sent]
+            newest: dict[str, Message] = {}
+            for message in there:
+                if message.in_thread and message.root:
+                    newest[message.root] = message
+            unread = [reply for reply in newest.values() if reply.label not in self.read_elsewhere]
+            if unread and self.receipts_random.random() < 0.5:
+                reply = self.receipts_random.choice(unread)
+                self.read_elsewhere.add(reply.label)
+                self.add("elsewhere_read", room, target=reply.label, thread=reply.root)
+            main = [message for message in there if not message.in_thread]
+            if (
+                main
+                and main[-1].label not in self.read_elsewhere
+                and self.receipts_random.random() < 0.3
+            ):
+                self.read_elsewhere.add(main[-1].label)
+                self.add("elsewhere_read", room, target=main[-1].label, thread="main")
+
     def barrier(self) -> None:
+        if self.receipts:
+            self.elsewhere_reads()
         self.barriers += 1
         self.touched.clear()
         self.unseen.clear()
@@ -273,5 +311,7 @@ class Generator:
         return self.steps
 
 
-def generate(seed: int, length: int) -> list[dict]:
-    return Generator(seed, length).generate()
+def generate(seed: int, length: int, receipts: bool = True) -> list[dict]:
+    """`receipts=False` leaves out the receipts from another device, for
+    telling that they changed nothing else."""
+    return Generator(seed, length, receipts).generate()

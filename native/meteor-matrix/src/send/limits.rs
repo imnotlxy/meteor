@@ -93,7 +93,10 @@ impl RoomGates {
             match retries.delay_after(error) {
                 // The limit closes before the turn passes on, so the next one
                 // waits it out rather than going straight into it.
-                Some(delay) if is_rate_limit => self.limits.close_for(scope, delay),
+                Some(delay) if is_rate_limit => {
+                    self.limits.close_for(scope, delay);
+                    pause::at("send.limit.closed").await;
+                }
                 Some(delay) => {
                     drop(turn);
                     tokio::time::sleep(delay).await;

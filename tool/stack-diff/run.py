@@ -225,6 +225,12 @@ class Run:
         self.users["peer2"].leave(self.room(step))
         self.label_the_rest(step["room"], self.room(step))
 
+    def elsewhere_read(self, step: dict) -> None:
+        receipt = f"/rooms/{quote(self.room(step))}/receipt/m.read/{quote(self.target(step))}"
+        thread = step["thread"]
+        thread_id = thread if thread == "main" else self.event_ids[thread]
+        self.users[TESTED].call("POST", receipt, {"thread_id": thread_id})
+
     def send_as(self, step: dict, event_type: str, content: dict) -> None:
         user = self.users[step["sender"]]
         self.remember(step["label"], user.send(self.room(step), event_type, content))

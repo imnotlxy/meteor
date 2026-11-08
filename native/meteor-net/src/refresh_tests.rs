@@ -128,6 +128,7 @@ struct AuthServer {
     issued: u32,
     redemptions: HashMap<String, u32>,
     rejected: Vec<String>,
+    refused_access: Vec<String>,
     held: HashMap<String, HeldAnswers>,
     held_whoami: Option<HeldAnswers>,
 }
@@ -196,6 +197,8 @@ impl AuthServer {
             return self.answer_refresh(body);
         }
         let Some(access) = bearer.filter(|token| self.active_access.contains(*token)) else {
+            self.refused_access
+                .push(bearer.unwrap_or_default().to_owned());
             let rejected = Route::with_status(
                 "401 Unauthorized",
                 json!({
@@ -302,6 +305,10 @@ fn live_tokens(server: &Mutex<AuthServer>) -> SessionTokens {
         HashSet::from([live.access_token.clone()])
     );
     live
+}
+
+fn refused_access_tokens(server: &Mutex<AuthServer>) -> Vec<String> {
+    locked(server).refused_access.clone()
 }
 
 fn refreshes_issued(server: &Mutex<AuthServer>) -> u32 {
@@ -992,11 +999,13 @@ async fn tokens_that_could_not_be_stored_are_stored_before_anything_goes_out() {
     let mut events = net.session_events();
     let failed = answer_cannot_be_stored(&server, &dir, &net).await;
     set_read_only(&dir, false);
+    let refused_before = refused_access_tokens(&server);
 
     let answered = whoami(&net).await;
 
     assert!(failed.is_err(), "{failed:?}");
     assert!(answered.is_ok(), "{answered:?}");
+    assert_eq!(refused_access_tokens(&server), refused_before);
     assert_eq!(refreshes_issued(&server), 1);
     assert_eq!(stored_tokens(&dir).0, Some(issued(1)));
     assert_eq!(net.tokens(), Some(issued(1)));

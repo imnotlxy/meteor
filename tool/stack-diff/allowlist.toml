@@ -136,3 +136,45 @@ server = "continuwuity"
 left = 1
 right = "<missing>"
 why = "The root of an open thread keeps the summary Continuwuity bundled with it, which has no latest reply. The tested build shows no summary there, as the baseline does on Synapse, and the thread page shows none either way."
+
+[[allow]]
+path = "barriers/*/timelines/*/items/*/call"
+left = "<missing>"
+right = "<null>"
+why = "Call history in the timeline came after the baseline, whose items have no call field. An item that is no call says null."
+
+[[allow]]
+path = "surfaces/attachments/export/timeline/items/*/call"
+left = "<missing>"
+right = "<null>"
+why = "Call history in the timeline came after the baseline, whose items have no call field. An item that is no call says null."
+
+[[allow]]
+path = "surfaces/encryptedConversation/export/timeline/items/*/call"
+left = "<missing>"
+right = "<null>"
+why = "Call history in the timeline came after the baseline, whose items have no call field. An item that is no call says null."
+
+[[allow]]
+path = "surfaces/media/export/timeline/items/*/call"
+left = "<missing>"
+right = "<null>"
+why = "Call history in the timeline came after the baseline, whose items have no call field. An item that is no call says null."
+
+[[allow]]
+path = "surfaces/offlineRecovery/export/timeline/items/*/call"
+left = "<missing>"
+right = "<null>"
+why = "Call history in the timeline came after the baseline, whose items have no call field. An item that is no call says null."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/main/items/*/call"
+left = "<missing>"
+right = "<null>"
+why = "Call history in the timeline came after the baseline, whose items have no call field. An item that is no call says null."
+
+[[allow]]
+path = "surfaces/threadsEditsAndPins/export/thread/items/*/call"
+left = "<missing>"
+right = "<null>"
+why = "Call history in the timeline came after the baseline, whose items have no call field. An item that is no call says null."

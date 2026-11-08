@@ -15,7 +15,7 @@ use super::{OutgoingText, RoomMessages, SendOutcome, SendTarget};
 use crate::{
     accounts::{AccountManager, PasswordLogin, SyncPolicy},
     crypto::{
-        Holder, Round,
+        Holder, Round, pause,
         test_server::{TestDevice, restored_net},
     },
     ops::{NewRoom, create_room},
@@ -30,7 +30,7 @@ use matrix_sdk_crypto::{
 };
 use meteor_dto::{JoinRuleData, NewRoomAccessData};
 use meteor_net::{AuthFlow, SessionStore};
-use meteor_store::SendStage;
+use meteor_store::{SendKind, SendStage};
 use ruma::{
     EventId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId,
     api::{
@@ -49,21 +49,21 @@ use tokio::sync::broadcast::error::RecvError;
 
 const HOMESERVER: &str = "METEOR_TEST_HOMESERVER";
 
-fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
+pub(crate) fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
     match result {
         Ok(value) => value,
         Err(error) => panic!("{error:?}"),
     }
 }
 
-fn homeserver() -> String {
+pub(crate) fn homeserver() -> String {
     match env::var(HOMESERVER) {
         Ok(url) => url,
         Err(_) => panic!("set {HOMESERVER} to a private homeserver"),
     }
 }
 
-fn text(body: &str) -> OutgoingText {
+pub(crate) fn text(body: &str) -> OutgoingText {
     OutgoingText {
         body: body.to_owned(),
         formatted_body: None,
@@ -124,7 +124,7 @@ async fn sender(dir: &Path) -> (Arc<AccountManager>, Arc<Session>) {
     (manager, session)
 }
 
-async fn created_room(manager: &AccountManager, invited: OwnedUserId) -> OwnedRoomId {
+pub(crate) async fn created_room(manager: &AccountManager, invited: OwnedUserId) -> OwnedRoomId {
     let Some(account) = manager.foreground() else {
         panic!("no account is running");
     };
@@ -144,7 +144,7 @@ async fn created_room(manager: &AccountManager, invited: OwnedUserId) -> OwnedRo
     must(RoomId::parse(created.room_id))
 }
 
-async fn sent(messages: &RoomMessages, target: &SendTarget, body: &str) -> OwnedEventId {
+pub(crate) async fn sent(messages: &RoomMessages, target: &SendTarget, body: &str) -> OwnedEventId {
     let outcome = messages.send_text_and_wait(target, text(body), None).await;
     match must(outcome) {
         SendOutcome::Sent(event_id) => event_id,
@@ -179,7 +179,7 @@ async fn takes_in_keys(device: &TestDevice, wanted: usize) {
 }
 
 /// Returns once sync brought the room's state over.
-async fn synced(session: &Session, room_id: &RoomId) {
+pub(crate) async fn synced(session: &Session, room_id: &RoomId) {
     let mut changes = session.rooms.subscribe();
     session.sync.start_syncing();
     loop {
@@ -199,7 +199,7 @@ async fn synced(session: &Session, room_id: &RoomId) {
 }
 
 /// Returns once sync brought `user_id` joining the room.
-async fn saw_join(session: &Session, room_id: &RoomId, user_id: &UserId) {
+pub(crate) async fn saw_join(session: &Session, room_id: &RoomId, user_id: &UserId) {
     let mut changes = session.rooms.subscribe();
     loop {
         let (room, user) = (room_id.to_owned(), user_id.to_owned());
@@ -214,7 +214,7 @@ async fn saw_join(session: &Session, room_id: &RoomId, user_id: &UserId) {
     }
 }
 
-async fn drained(session: &Session) {
+pub(crate) async fn drained(session: &Session) {
     let mut updates = session.send.subscribe();
     loop {
         let rows = must(session.store.read(|tx| tx.all_sends()).await);
@@ -410,5 +410,86 @@ async fn live_a_reaction_toggled_quickly_ends_up_as_wanted() {
         redacted["content"].get("ciphertext").is_none(),
         "{redacted}"
     );
+    manager.shutdown().await;
+}
+
+/// Returns once the queue has a reaction through to the server.
+async fn a_reaction_sent(session: &Session) {
+    let mut updates = session.send.subscribe();
+    loop {
+        let rows = must(session.store.read(|tx| tx.all_sends()).await);
+        let reaction_sent = rows
+            .iter()
+            .any(|row| row.kind == SendKind::Reaction && row.stage == SendStage::Sent);
+        if reaction_sent {
+            return;
+        }
+        match updates.recv().await {
+            Ok(_) | Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => panic!("the queue went away"),
+        }
+    }
+}
+
+/// Reactions to messages of one room go out together rather than one after
+/// another: with the first of them held before it goes out, another one gets
+/// through. On a server that limits how fast an account may send, most of
+/// them are turned away at first. Each has to arrive once all the same.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs METEOR_TEST_HOMESERVER"]
+async fn live_a_backlog_of_reactions_in_one_room_arrives_once_each() {
+    const KEYS: [&str; 12] = [
+        "👍", "❤️", "😂", "🎉", "😮", "😢", "🔥", "👀", "✅", "🙏", "💯", "🚀",
+    ];
+    let reader_dir = scratch_dir("send-live-backlog-reader");
+    let sender_dir = scratch_dir("send-live-backlog-sender");
+    let (bob, bob_id) = reader(&reader_dir).await;
+    let (manager, session) = sender(&sender_dir).await;
+    let messages = RoomMessages::new(session.clone());
+    let room_id = created_room(&manager, bob_id).await;
+    let target = SendTarget::room(room_id.clone());
+    let reacted_to = [
+        sent(&messages, &target, "react to me").await,
+        sent(&messages, &target, "and to me").await,
+    ];
+    must(
+        bob.net
+            .send(join_room_by_id::v3::Request::new(room_id.clone()))
+            .await,
+    );
+
+    let first_held = pause::arm("send.put");
+
+    for message in &reacted_to {
+        for key in KEYS {
+            must(messages.toggle_reaction(&target, message, key, None).await);
+        }
+    }
+    first_held.until_arrived().await;
+    a_reaction_sent(&session).await;
+    first_held.release();
+    drained(&session).await;
+
+    let mut request = get_message_events::v3::Request::new(room_id.clone(), Direction::Backward);
+    request.limit = 100u32.into();
+    let events = must(bob.net.send(request).await).chunk;
+    let mut arrived = Vec::new();
+    for event in &events {
+        let event: Value = must(event.deserialize_as_unchecked());
+        if event["type"] == "m.reaction" {
+            let relation = &event["content"]["m.relates_to"];
+            arrived.push((
+                relation["event_id"].to_string(),
+                relation["key"].to_string(),
+            ));
+        }
+    }
+    arrived.sort();
+    let mut wanted: Vec<_> = reacted_to
+        .iter()
+        .flat_map(|message| KEYS.map(|key| (format!("\"{message}\""), format!("\"{key}\""))))
+        .collect();
+    wanted.sort();
+    assert_eq!(arrived, wanted);
     manager.shutdown().await;
 }

@@ -9,6 +9,8 @@ mod decrypt;
 mod edit_history;
 mod focused;
 mod index_source;
+#[cfg(test)]
+mod live_tests;
 mod local_search;
 mod media_page;
 mod pagination;

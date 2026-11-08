@@ -7,7 +7,7 @@ use super::{
     request::{QueuedRequest, SendFailure},
 };
 use crate::{
-    crypto::CryptoError,
+    crypto::{CryptoError, pause},
     rooms::{is_known_encrypted, stored_encryption},
     runtime::{MembersError, Session, reload_members_in_key_turn, settle_room_encryption},
 };
@@ -403,6 +403,7 @@ impl RoomMessages {
             content,
         );
         crash_point!("send.put.before");
+        pause::at("send.put").await;
         let net = &self.session.net;
         let response = self
             .session
