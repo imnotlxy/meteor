@@ -16,6 +16,7 @@ import 'package:meteor/pages/call/call_status.dart';
 import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/call/call_media_controller.dart';
 import 'package:meteor/services/call/call_media_devices.dart';
+import 'package:meteor/services/call/call_system.dart';
 import 'package:meteor/services/native/hub.dart';
 
 import 'call_fakes.dart';
@@ -103,6 +104,8 @@ Future<void> pumpCallView(
   List<String>? log,
   Size size = const Size(400, 800),
   Locale locale = _en,
+  List<TelecomRoute>? routes,
+  String? currentRoute,
 }) async {
   final calls = log ?? <String>[];
   tester.view.physicalSize = size;
@@ -128,6 +131,10 @@ Future<void> pumpCallView(
         onSetMicrophone: (enabled) => calls.add('microphone $enabled'),
         onSetCamera: (enabled) => calls.add('camera $enabled'),
         onUseDevice: (device) => calls.add('use ${device.deviceId}'),
+        systemAudio: routes != null,
+        routes: routes ?? const [],
+        currentRoute: currentRoute,
+        onRoute: (route) => calls.add('route ${route.id}'),
       ),
     ),
   );
@@ -528,6 +535,47 @@ void main() {
       await tester.tap(find.text('Headset'));
       await tester.pumpAndSettle();
       expect(log, ['use headset']);
+    });
+
+    testWidgets('plays where the system lets it while the system has it', (
+      tester,
+    ) async {
+      final log = <String>[];
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.inCall),
+        media: mediaState(
+          session: talking().session,
+          phase: CallMediaPhase.connected,
+          devices: const CallMediaDevices(
+            audioOutputs: [
+              MediaDevice('webrtc', 'WebRTC speaker', 'audiooutput', null),
+            ],
+            choice: CallDeviceChoice(audioInput: false, audioOutput: true),
+          ),
+        ),
+        routes: const [
+          TelecomRoute(id: 'e', name: 'x', kind: TelecomRouteKind.earpiece),
+          TelecomRoute(id: 's', name: 'x', kind: TelecomRouteKind.speaker),
+          TelecomRoute(
+            id: 'b',
+            name: 'Headphones',
+            kind: TelecomRouteKind.bluetooth,
+          ),
+        ],
+        currentRoute: 'e',
+        log: log,
+      );
+      await tester.tap(find.byTooltip('Audio devices'));
+      await tester.pumpAndSettle();
+      expect(find.text('WebRTC speaker'), findsNothing);
+      expect(find.text('Phone earpiece'), findsOneWidget);
+      await tester.tap(find.text('Headphones'));
+      await tester.tap(find.byTooltip('Audio devices'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Speakerphone'));
+      await tester.pumpAndSettle();
+      expect(log, ['route b', 'route s']);
     });
 
     testWidgets('failures are told on the screen, with a way to retry', (

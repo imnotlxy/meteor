@@ -2,13 +2,16 @@
 //! keys and whose [`Security`] fetches what the backup has of them: here they
 //! are only asked for and waited for.
 
+use super::standalone::sleep_until;
 use super::{
     CALLED_OFF, Resolving,
     avatar::attach_room_avatar,
     resolve::{Pushed, find_event, present_event, present_invite},
 };
 use crate::crypto::{Security, pause};
+use crate::ops::{RingStatus, ring_status, ringing_worked_out};
 use crate::rooms::event_log::is_undecrypted;
+use crate::rtc::Silence;
 use crate::runtime::Session;
 use crate::timelines::decrypt_event;
 use meteor_dto::{PushNotificationData, PushNotificationStatus};
@@ -16,6 +19,7 @@ use meteor_store::StoredEvent;
 use ruma::RoomId;
 use std::path::Path;
 use tokio::sync::broadcast::error::RecvError;
+use tokio_util::sync::CancellationToken;
 
 /// What looking for the push came to.
 enum Found {
@@ -132,6 +136,42 @@ async fn wait_for_key(session: &Session, room_id: &RoomId, event: &StoredEvent) 
                     std::future::pending::<()>().await;
                 }
             }
+        }
+    }
+}
+
+/// Follows a call the push rang until the running session says it stopped
+/// ringing: each time its ringing is worked out, and when it would change by
+/// itself. A notification sync has not brought yet rings on until it has.
+pub(super) async fn watch_ring(
+    session: &Session,
+    ended: &CancellationToken,
+    pushed: &Pushed,
+    cancel: &CancellationToken,
+) -> Option<Silence> {
+    let own_user_id = session.net.meta()?.user_id.clone();
+    let mut worked_out = ringing_worked_out(session);
+    loop {
+        worked_out.borrow_and_update();
+        let status = ring_status(session, &pushed.room_id, &own_user_id, &pushed.event_id).await;
+        let next_change = match status {
+            Ok(RingStatus::Silenced(silence)) => return Some(silence),
+            Ok(RingStatus::Ringing { next_change }) => Some(next_change),
+            Ok(RingStatus::Unknown) => None,
+            Err(error) => {
+                eprintln!("meteor: reading whether a call still rings failed: {error}");
+                return None;
+            }
+        };
+        tokio::select! {
+            changed = worked_out.changed() => {
+                if changed.is_err() {
+                    return None;
+                }
+            }
+            () = sleep_until(next_change) => {}
+            () = ended.cancelled() => return None,
+            () = cancel.cancelled() => return None,
         }
     }
 }

@@ -8,6 +8,7 @@ import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/push/push_notification_content.dart';
 import 'package:meteor/services/push/push_notification_fetcher.dart';
 import 'package:meteor/services/push/push_provider.dart';
+import 'package:meteor/services/push/push_ring.dart';
 
 /// Handles the data of a push delivered while the app is not running, such as
 /// an FCM data message on Android.
@@ -16,7 +17,13 @@ import 'package:meteor/services/push/push_provider.dart';
 /// must not touch `MeteorNative`'s port-based API. It resolves the event via
 /// Rust and presents it with the same local notification plumbing as the
 /// in-app coordinator, honouring the user's notification settings.
-Future<void> handleBackgroundPush(Map<String, Object?> data) async {
+///
+/// [standsInForProvider] is for the debug build's `DebugPushReceiver`, which
+/// delivers pushes on devices where no provider can.
+Future<void> handleBackgroundPush(
+  Map<String, Object?> data, {
+  bool standsInForProvider = false,
+}) async {
   final push = PushMessage.fromData(data);
   if (push == null) {
     return;
@@ -26,7 +33,8 @@ Future<void> handleBackgroundPush(Map<String, Object?> data) async {
   final settings = AppSettingsController(dataDir: dataDir);
   await settings.load();
   if (!settings.notificationsEnabled ||
-      settings.pushProviderKind == PushProviderKind.disabled) {
+      (!standsInForProvider &&
+          settings.pushProviderKind == PushProviderKind.disabled)) {
     return;
   }
 
@@ -41,6 +49,16 @@ Future<void> handleBackgroundPush(Map<String, Object?> data) async {
 
   final content = await fetch(waitForKey: false);
   final l10n = appLocalizationsFor(settings.language);
+  Future<void> ring(PushNotificationContent content) => ringFromPush(
+    content: content,
+    dataDir: dataDir,
+    accountId: push.accountId,
+    l10n: l10n,
+  );
+  if (ringsInSystem(content)) {
+    await ring(content);
+    return;
+  }
   await NotificationService.instance.setLocalizations(l10n);
   final moment = DateTime.now();
   final shown = _passes(content, settings);
@@ -61,6 +79,7 @@ Future<void> handleBackgroundPush(Map<String, Object?> data) async {
         l10n,
         moment,
         replaces: shown,
+        ring: ring,
       ),
     );
   }
@@ -84,8 +103,13 @@ Future<void> _showWhenReadable(
   AppLocalizations l10n,
   DateTime moment, {
   required bool replaces,
+  required Future<void> Function(PushNotificationContent content) ring,
 }) async {
   final content = await reading;
+  if (ringsInSystem(content)) {
+    await ring(content);
+    return;
+  }
   if (content.awaitingKey ||
       content.status != PushNotificationStatus.event ||
       !_passes(content, settings)) {

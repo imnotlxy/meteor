@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +18,7 @@ import 'package:meteor/pages/media_preview_settings_page.dart';
 import 'package:meteor/pages/notification_rules_group.dart';
 import 'package:meteor/pages/profile_settings_page.dart';
 import 'package:meteor/pages/qr_scanner_debug_page.dart';
+import 'package:meteor/pages/full_screen_calls_setting.dart';
 import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/linux_window_frame.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -468,6 +470,7 @@ class _NotificationSettingsPage extends StatelessWidget {
               ),
             ],
           ),
+          if (Platform.isAndroid) const FullScreenCallsSetting(),
         ],
       ),
     );

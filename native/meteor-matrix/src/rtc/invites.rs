@@ -243,6 +243,19 @@ pub struct Ringing {
     pub expires_at: MilliSecondsSinceUnixEpoch,
 }
 
+/// Why a notification that rang for this user rings no longer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Silence {
+    /// From one of the user's devices.
+    Declined,
+    /// One of the user's devices is in the call, or was since it rang.
+    Answered,
+    /// The caller is not in the call any more, or rang again.
+    CallerLeft,
+    /// Its lifetime is over, or it never was for this user.
+    RangOut,
+}
+
 impl Rung<'_> {
     /// The newest notification ringing in the room.
     pub fn ringing(&self) -> Option<Ringing> {
@@ -310,6 +323,33 @@ impl Rung<'_> {
                 })
             })
             .collect()
+    }
+
+    /// Why `event_id` stopped ringing. `None` while it rings, and for a
+    /// notification the room doesn't tell of.
+    pub fn silenced(&self, event_id: &EventId) -> Option<Silence> {
+        let event = self
+            .notifications
+            .iter()
+            .find(|event| event.event_id == event_id)?;
+        if self.rings(event_id) {
+            return None;
+        }
+        let caller_in_call = self.unreadable.contains(&event.sender)
+            || self
+                .members
+                .members
+                .iter()
+                .any(|member| member.user_id == event.sender);
+        Some(if self.declined.contains(event_id) {
+            Silence::Declined
+        } else if self.in_call() || self.answered_since(event.origin_server_ts) {
+            Silence::Answered
+        } else if !caller_in_call || !self.standing().contains(&event) {
+            Silence::CallerLeft
+        } else {
+            Silence::RangOut
+        })
     }
 
     /// Whether the user is in the call or on the way in, from this device or

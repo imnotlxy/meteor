@@ -33,6 +33,7 @@ mod tests;
 
 pub(crate) use inbox::INBOX_DIR;
 
+pub use crate::rtc::Silence;
 pub use actions::ActionOutcome;
 pub use inbox::keep_taking_in_actions;
 
@@ -164,6 +165,36 @@ pub async fn fetch(
     resolved.unwrap_or_else(|error| pushed.failed(error))
 }
 
+/// Follows the call that `event_id` of `room_id` rang the account into,
+/// after a push told of it, until it stops ringing: the same rules as the
+/// ringing state, in a process of its own as in the running session. Says
+/// why it stopped; `None` if that can't be told, or `cancel` came first.
+pub async fn watch_ring(
+    scope: NotificationScope,
+    room_id: &str,
+    event_id: &str,
+    cancel: CancellationToken,
+    running: RunningAccount<'_>,
+) -> Option<Silence> {
+    let (Ok(room_id), Ok(event_id)) = (RoomId::parse(room_id), EventId::parse(event_id)) else {
+        return None;
+    };
+    let pushed = Pushed { room_id, event_id };
+    let (hold, dir) = cancel.run_until_cancelled(locate(&scope)).await?.ok()?;
+    let dir = dir?;
+    if let Some(account) = running(&dir)
+        && let Some(session) = account.session()
+    {
+        drop(hold);
+        let ended = account.tasks().token();
+        return in_session::watch_ring(&session, ended, &pushed, &cancel).await;
+    }
+    let stored = dir.session_store().parse().ok()?.ok()?;
+    let files = AccountFiles { dir: &dir, stored };
+    let hides_unknown = settings_of(Some(&scope.app_dir)).hide_unknown_events();
+    standalone::watch_ring(files, hold, hides_unknown, &pushed, &cancel).await
+}
+
 async fn resolve_standalone(
     dir: &AccountDir,
     hold: File,
@@ -222,6 +253,32 @@ pub async fn perform_action(
     };
     let read_up_to = read_up_to.and_then(|event_id| EventId::parse(event_id).ok());
     let entry = ActionEntry::new(room_id, reply, read_up_to);
+    perform(scope, entry, given_up, cancel, running).await
+}
+
+/// Declines the call `event_id` of `room_id` rang with, from its
+/// notification: like the other buttons, by way of the account's inbox.
+pub async fn decline_call(
+    scope: NotificationScope,
+    room_id: &str,
+    event_id: &str,
+    cancel: CancellationToken,
+    running: RunningAccount<'_>,
+) -> ActionOutcome {
+    let (Ok(room_id), Ok(event_id)) = (RoomId::parse(room_id), EventId::parse(event_id)) else {
+        return ActionOutcome::Done;
+    };
+    let entry = ActionEntry::declining(room_id, event_id);
+    perform(scope, entry, ActionOutcome::Done, cancel, running).await
+}
+
+async fn perform(
+    scope: NotificationScope,
+    entry: ActionEntry,
+    given_up: ActionOutcome,
+    cancel: CancellationToken,
+    running: RunningAccount<'_>,
+) -> ActionOutcome {
     let Ok((hold, Some(dir))) = locate(&scope).await else {
         return given_up;
     };

@@ -1,4 +1,4 @@
-use super::MessagePreviewData;
+use super::{IncomingCallData, MessagePreviewData};
 use serde::{Deserialize, Serialize};
 
 /// Resolved content of a push notification received as `event_id_only`.
@@ -28,6 +28,9 @@ pub struct PushNotificationData {
     /// it as such. Resolving again with the wait for the key gets what to
     /// replace it with.
     pub awaiting_key: bool,
+    /// The call the event rings this account into, while it rings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ringing: Option<IncomingCallData>,
     pub error: Option<String>,
 }
 
@@ -66,6 +69,7 @@ impl PushNotificationData {
             is_mention: false,
             is_noisy: false,
             awaiting_key: false,
+            ringing: None,
             error: None,
         }
     }
@@ -86,7 +90,8 @@ impl PushNotificationData {
 mod tests {
     use super::{PushNotificationData, PushNotificationStatus};
     use crate::{
-        MessagePreviewData, PreviewTextSpanData, PreviewThumbnailData, RoomEventData, RoomEventKind,
+        CallIntentData, IncomingCallData, IncomingCallKindData, MessagePreviewData,
+        PreviewTextSpanData, PreviewThumbnailData, RoomEventData, RoomEventKind,
     };
     use std::collections::HashSet;
 
@@ -226,6 +231,17 @@ mod tests {
                 "$event",
             ));
         }
+        samples.push(PushNotificationData {
+            ringing: Some(IncomingCallData {
+                room_id: "!direct:localhost".to_owned(),
+                event_id: "$ring".to_owned(),
+                caller: "@alice:localhost".to_owned(),
+                kind: IncomingCallKindData::Ring,
+                intent: Some(CallIntentData::Video),
+                expires_at_millis: 90_000,
+            }),
+            ..event(MessagePreviewData::IncomingCall)
+        });
         samples.push(PushNotificationData::failed(
             "!room:localhost",
             "$event",

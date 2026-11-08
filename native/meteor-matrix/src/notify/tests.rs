@@ -3,7 +3,9 @@ mod context;
 mod inbox;
 mod waiting;
 
-use super::{ActionOutcome, NotificationScope, Resolving, fetch, perform_action};
+use super::{
+    ActionOutcome, NotificationScope, Resolving, Silence, fetch, perform_action, watch_ring,
+};
 use crate::accounts::{Account, layout::AccountDir};
 use crate::crypto::{
     CryptoDriver, Holder, take_in_for_test,

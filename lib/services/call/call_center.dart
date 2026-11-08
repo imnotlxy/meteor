@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -13,6 +14,8 @@ import 'package:record/record.dart';
 
 import 'call_media_controller.dart';
 import 'call_session_link.dart';
+import 'call_system.dart';
+import 'ring_watch.dart';
 
 /// What a call needs of a room besides its call session.
 class CallRoomInfo {
@@ -186,8 +189,20 @@ class ActiveCall extends ChangeNotifier {
   CallEnd? get end => _end;
   CallEnd? _end;
 
+  /// The system took the call's audio, and lists where it may play in
+  /// [routes].
+  bool get systemAudio => _systemAudio;
+  bool _systemAudio = false;
+
+  List<TelecomRoute> get routes => _routes;
+  List<TelecomRoute> _routes = const [];
+  String? get currentRoute => _currentRoute;
+  String? _currentRoute;
+
   bool _othersSeen = false;
   bool _wasJoined = false;
+  bool _systemActive = false;
+  bool _video = false;
 
   void _set(void Function() change) {
     change();
@@ -232,6 +247,11 @@ CallEnd? callEndOf(
 
 typedef CallMediaFactory = CallMediaController Function(String roomId);
 
+/// Follows a ringing call until it stops ringing.
+typedef RingWatcher = ({Future<RingEnd> end, void Function() cancel}) Function(
+  IncomingCall call,
+);
+
 /// The calls of one account. Made when its session starts and disposed when
 /// it ends.
 class CallCenter extends ChangeNotifier {
@@ -240,20 +260,57 @@ class CallCenter extends ChangeNotifier {
     required this._directory,
     this._microphone = const PlatformMicrophoneAccess(),
     CallMediaFactory? media,
+    this._system = const NoCallSystem(),
+    this.accountId,
+    this._watchRing,
   }) : _media =
            media ??
            ((roomId) => CallMediaController(roomId: roomId, link: link));
 
   /// One account's commands, whichever account is in front.
-  factory CallCenter.forAccount(AccountHub hub) => CallCenter(
+  factory CallCenter.forAccount(
+    AccountHub hub, {
+    CallSystem system = const NoCallSystem(),
+    String? dataDir,
+  }) => CallCenter(
     link: HubCallSessionLink(hub),
     directory: HubCallDirectory(hub),
+    system: system,
+    accountId: hub.accountId,
+    watchRing: dataDir == null
+        ? null
+        : (call) {
+            final watch = RingWatch(
+              dataDir: dataDir,
+              accountId: hub.accountId,
+              roomId: call.roomId,
+              eventId: call.eventId,
+            );
+            return (end: watch.end, cancel: watch.cancel);
+          },
   );
 
   final CallSessionLink link;
   final CallDirectory _directory;
   final MicrophoneAccess _microphone;
   final CallMediaFactory _media;
+  final CallSystem _system;
+
+  /// The account whose calls these are, which answers from the system's
+  /// notifications name.
+  final String? accountId;
+
+  /// Without one the system hears of no ring, as nothing would end it.
+  final RingWatcher? _watchRing;
+  final _ringWatches = <String, void Function()>{};
+
+  /// The rings this center holds in the system, until it let go of them.
+  final _ringsInSystem = <Future<void>>{};
+  final _screenRequests = StreamController<void>.broadcast();
+
+  /// The user answered from outside the app, which brings up the call
+  /// screen.
+  Stream<void> get screenRequests => _screenRequests.stream;
 
   CallDirectory get directory => _directory;
 
@@ -276,9 +333,11 @@ class CallCenter extends ChangeNotifier {
   }
 
   StreamSubscription<List<IncomingCall>>? _ringingUpdates;
+  StreamSubscription<TelecomAction>? _systemActions;
   bool _disposed = false;
 
   Future<void> start() async {
+    _systemActions = _system.actions.listen(_onSystemAction);
     final updates = _directory.incomingCallUpdates.listen(_setRinging);
     _ringingUpdates = updates;
     // What arrives while the list loads is newer than it.
@@ -291,6 +350,7 @@ class CallCenter extends ChangeNotifier {
       updates.resume();
     }
     await _adoptOwnCalls();
+    await answerPending();
   }
 
   /// Takes over the call Rust keeps this device in from before a hot
@@ -351,7 +411,141 @@ class CallCenter extends ChangeNotifier {
   void _setRinging(List<IncomingCall> calls) {
     if (_disposed) return;
     _ringing = calls;
+    for (final call in calls) {
+      if (call.kind == IncomingCallKind.ring &&
+          !_ringWatches.containsKey(call.eventId)) {
+        _ringInSystem(call);
+      }
+    }
     notifyListeners();
+  }
+
+  /// Rings in the system until Rust tells the ring is over, for the user to
+  /// hear while the app is out of sight. The system's ring is this watch's
+  /// for as long as it runs: when it ends, the ring either stops for the
+  /// reason it tells or is let go of, also when the center is disposed.
+  void _ringInSystem(IncomingCall call) {
+    final watch = _watchRing?.call(call);
+    if (watch == null) return;
+    _ringWatches[call.eventId] = watch.cancel;
+    final end = watch.end.whenComplete(() => _ringWatches.remove(call.eventId));
+    final held = _holdRing(call, end);
+    _ringsInSystem.add(held);
+    unawaited(held.whenComplete(() => _ringsInSystem.remove(held)));
+  }
+
+  Future<void> _holdRing(IncomingCall call, Future<RingEnd> end) async {
+    final ring = await _systemRing(call);
+    var why = RingEnd.untold;
+    try {
+      why = await end;
+    } finally {
+      if (ring != null) {
+        await (why == RingEnd.untold
+            ? _system.release(ring)
+            : _system.ringStopped(ring, telecomEndOfRing(why)));
+      }
+    }
+  }
+
+  Future<TelecomRing?> _systemRing(IncomingCall call) async {
+    final name = await _callerName(call);
+    if (_disposed) return null;
+    try {
+      return await _system.ring(
+        TelecomCall(
+          roomId: call.roomId,
+          accountId: accountId,
+          name: name,
+          eventId: call.eventId,
+          callerId: call.caller,
+          video: call.intent == CallIntent.video,
+          expiresAt: call.expiresAt,
+        ),
+      );
+    } on PlatformException {
+      // The ringing card in the app still tells of the call.
+      return null;
+    }
+  }
+
+  Future<String> _callerName(IncomingCall call) async {
+    try {
+      final room = await _directory.room(call.roomId);
+      if (room.isDirect) return room.name;
+      final caller = await _directory.member(call.roomId, call.caller);
+      return caller?.displayName ?? call.caller;
+    } on HubException {
+      return call.caller;
+    }
+  }
+
+  /// Answers the ringing call the user answered from its notification, when
+  /// it rang for this account.
+  Future<void> answerPending() async {
+    final TelecomCall? pending;
+    try {
+      pending = await _system.pendingAnswer();
+    } on PlatformException {
+      return;
+    }
+    final eventId = pending?.eventId;
+    if (pending == null || eventId == null || _disposed) return;
+    if (pending.accountId != null && pending.accountId != accountId) return;
+    final answering = answer(
+      IncomingCall(
+        roomId: pending.roomId,
+        eventId: eventId,
+        caller: pending.callerId ?? '',
+        kind: IncomingCallKind.ring,
+        intent: pending.video ? CallIntent.video : CallIntent.audio,
+        expiresAt: pending.expiresAt ?? DateTime.now(),
+      ),
+    );
+    _screenRequests.add(null);
+    await answering;
+  }
+
+  void _onSystemAction(TelecomAction action) {
+    if (action.accountId != null && action.accountId != accountId) return;
+    // Only a ring this center still holds may hear of the user declining it.
+    if (_disposed && action is! TelecomDecline) return;
+    final active = _active;
+    final isActive = active != null && active.roomId == action.roomId;
+    switch (action) {
+      case TelecomHangUp() when isActive:
+        unawaited(hangUp());
+      case TelecomMute(:final muted) when isActive:
+        unawaited(setMicrophoneEnabled(!muted));
+      case TelecomRoutes(:final routes, :final current) when isActive:
+        active._set(() {
+          active._routes = routes;
+          active._currentRoute = current;
+        });
+      case TelecomDecline(:final call):
+        final eventId = call.eventId;
+        if (eventId != null) unawaited(_declineQuietly(call.roomId, eventId));
+      case TelecomAnswerPending():
+        unawaited(answerPending());
+      default:
+        break;
+    }
+  }
+
+  /// The ring goes on if declining failed, which tells the user.
+  Future<void> _declineQuietly(String roomId, String eventId) async {
+    try {
+      await _directory.decline(roomId, eventId);
+    } on HubException {
+      return;
+    }
+  }
+
+  /// Plays the call's audio where [route] is, as the system lists it.
+  Future<void> setRoute(TelecomRoute route) async {
+    final call = _active;
+    if (call == null) return;
+    await _system.route(accountId, call.roomId, route.id);
   }
 
   /// Starts the call of [roomId], which rings the others, or joins the one
@@ -416,14 +610,20 @@ class CallCenter extends ChangeNotifier {
     media.state.addListener(() => _follow(call));
     notifyListeners();
     if (previous != null) {
-      if (previous.end == null) await _leave(previous.media);
+      if (previous.end == null) {
+        unawaited(_system.end(accountId, previous.roomId, TelecomEnd.local));
+        await _leave(previous.media);
+      }
       await _close(previous);
       if (!_current(call)) return;
     }
-    unawaited(_loadRoom(call));
+    final room = _loadRoom(call);
     final allowed = await _microphone.request();
     if (!_current(call)) return;
     call._set(() => call._microphoneDenied = !allowed);
+    final systemAudio = await _report(call, await room, answering);
+    if (!_current(call)) return;
+    call._set(() => call._systemAudio = systemAudio);
     try {
       await media.start();
     } on HubException catch (error) {
@@ -433,7 +633,7 @@ class CallCenter extends ChangeNotifier {
     if (!_current(call)) return;
     if (answering != null &&
         !_stillRinging(answering, media.state.value.session)) {
-      call._set(() => call._end = CallEnd.othersLeft);
+      _ended(call, CallEnd.othersLeft);
       if (!_screenShown) unawaited(dismiss());
       return;
     }
@@ -455,19 +655,49 @@ class CallCenter extends ChangeNotifier {
 
   /// Follows the room of [call] from the start, as a call taken over at
   /// startup may be in a room sync has yet to bring.
-  Future<void> _loadRoom(ActiveCall call) async {
-    var updated = false;
+  Future<CallRoomInfo?> _loadRoom(ActiveCall call) async {
+    CallRoomInfo? updated;
     call._roomUpdates = _directory.roomUpdates(call.roomId).listen((room) {
-      updated = true;
+      updated = room;
       if (_active == call) call._set(() => call._room = room);
     });
     try {
       final room = await _directory.room(call.roomId);
-      if (_active == call && !updated) call._set(() => call._room = room);
+      if (updated != null) return updated;
+      if (_active == call) call._set(() => call._room = room);
+      return room;
     } on HubException {
       // The call screen names the room by the people in it until sync
       // brings it.
+      return updated;
     }
+  }
+
+  /// Whether the system took the call's audio.
+  Future<bool> _report(
+    ActiveCall call,
+    CallRoomInfo? room,
+    IncomingCall? answering,
+  ) async {
+    final reported = TelecomCall(
+      roomId: call.roomId,
+      accountId: accountId,
+      name: room?.name ?? call.roomId,
+      eventId: answering?.eventId,
+      callerId: answering?.caller,
+    );
+    try {
+      return answering != null
+          ? await _system.answer(reported)
+          : await _system.dial(reported);
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  void _ended(ActiveCall call, CallEnd end) {
+    call._set(() => call._end = end);
+    unawaited(_system.end(accountId, call.roomId, telecomEndOf(end)));
   }
 
   void _follow(ActiveCall call) {
@@ -478,13 +708,22 @@ class CallCenter extends ChangeNotifier {
       call._wasJoined = true;
       if (othersIn(session).isNotEmpty) call._othersSeen = true;
     }
+    if (call._othersSeen && !call._systemActive) {
+      call._systemActive = true;
+      unawaited(_system.activate(accountId, call.roomId));
+    }
+    final video = call.media.state.value.local.cameraOn;
+    if (video != call._video) {
+      call._video = video;
+      unawaited(_system.setVideo(accountId, call.roomId, video));
+    }
     final end = callEndOf(
       session,
       wasJoined: call._wasJoined,
       othersSeen: call._othersSeen,
     );
     if (end == null) return;
-    call._set(() => call._end = end);
+    _ended(call, end);
     if (session.own.state case OwnCallState.joining || OwnCallState.joined) {
       unawaited(_leave(call.media));
     }
@@ -549,7 +788,10 @@ class CallCenter extends ChangeNotifier {
     if (call == null) return;
     _active = null;
     notifyListeners();
-    if (call.end == null) await _leave(call.media);
+    if (call.end == null) {
+      unawaited(_system.end(accountId, call.roomId, TelecomEnd.local));
+      await _leave(call.media);
+    }
     await _close(call);
   }
 
@@ -581,6 +823,14 @@ class CallCenter extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     unawaited(_ringingUpdates?.cancel());
+    for (final cancel in [..._ringWatches.values]) {
+      cancel();
+    }
+    // The rings stay this center's until it let go of them.
+    unawaited(
+      Future.wait(_ringsInSystem).whenComplete(() => _systemActions?.cancel()),
+    );
+    unawaited(_screenRequests.close());
     unawaited(hangUp());
     super.dispose();
   }

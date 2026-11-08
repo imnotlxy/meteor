@@ -29,7 +29,7 @@ pub use delayed::{
 pub use invites::{
     DECLINE_STICKY_DURATION, Invite, Mentions, NOTIFICATION_LIFETIME, NOTIFICATION_STICKY_DURATION,
     NotificationEvent, NotificationKind, RINGING_HORIZON, RTC_DECLINE, RTC_NOTIFICATION, Ringing,
-    Rung, SentRing, SentRingState, decline_content, decline_of, is_decline_type,
+    Rung, SentRing, SentRingState, Silence, decline_content, decline_of, is_decline_type,
     is_notification_type, notification_content,
 };
 pub use livekit::{
@@ -58,8 +58,8 @@ pub use slot::{
     RTC_SLOT, SLOT_PLACES, Slot, SlotAccess, SlotEncryption, SlotStatus, may_open_slot,
     open_slot_content,
 };
-pub(crate) use sticky::map_of;
 pub use sticky::{StickyEntry, StickyError, StickyEvents, StickyMap};
+pub(crate) use sticky::{decrypt_sticky_with, map_of};
 pub use transports::{LiveKitAccess, LiveKitTransport};
 
 use crate::crypto::{CryptoDriver, Security};

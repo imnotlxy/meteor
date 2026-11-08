@@ -62,7 +62,9 @@ pub use calls::{
     leave_all_calls, leave_call, open_call_slot, own_calls,
 };
 pub(crate) use calls::{follow_calls, follow_new_devices};
-pub(crate) use calls_ringing::notification_rings;
+pub(crate) use calls_ringing::{
+    RingStatus, decline_in, notification_ringing, ring_status, ring_status_in, ringing_worked_out,
+};
 pub use calls_ringing::{decline_call, incoming_calls};
 pub use direct::{DirectChatLocks, set_room_direct};
 pub use locks::{IssueOrder, KeyedLocks, Turn};

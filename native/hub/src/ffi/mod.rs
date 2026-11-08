@@ -29,7 +29,7 @@ use accounts::manager;
 use allo_isolate::ffi::DartPostCObjectFnType;
 use meteor_dto::{AccountId, HubError};
 use meteor_matrix::accounts::AccountManager;
-use meteor_matrix::notify::{ActionOutcome, Resolving};
+use meteor_matrix::notify::{ActionOutcome, Resolving, Silence};
 use meteor_matrix::rooms::RoomListRead;
 use meteor_net::RetryWatch;
 use meteor_timeline::snapshot::TimelineSnapshot;
@@ -561,6 +561,74 @@ pub unsafe extern "C" fn meteor_notification_action(
     };
     let cancel = unsafe { cancellation_of(work) };
     commands::notification_action(data_dir, account_id, room_id, read_up_to, reply, cancel) as i32
+}
+
+/// What `meteor_watch_ring` returns when it can't tell why the call stopped
+/// ringing, or the work was called off.
+const RING_WATCH_UNTOLD: i32 = -1;
+
+/// Follows the call that the event of a push rang the account into until it
+/// stops ringing, and says why: see `RingEnd` in
+/// `lib/services/call/ring_watch.dart`. Blocks like
+/// [`meteor_fetch_notification`], and ends the same way.
+///
+/// # Safety
+/// As for [`meteor_fetch_notification`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_watch_ring(
+    data_dir: *const c_char,
+    account_id: *const c_char,
+    room_id: *const c_char,
+    event_id: *const c_char,
+    work: *const CancellationToken,
+) -> i32 {
+    let arguments = unsafe {
+        (
+            optional_c_str(data_dir),
+            optional_c_str(room_id),
+            optional_c_str(event_id),
+        )
+    };
+    let (Some(data_dir), Some(room_id), Some(event_id)) = arguments else {
+        return RING_WATCH_UNTOLD;
+    };
+    let account_id = unsafe { optional_c_str(account_id) };
+    let cancel = unsafe { cancellation_of(work) };
+    match commands::watch_ring(data_dir, account_id, room_id, event_id, cancel) {
+        Some(Silence::Declined) => 0,
+        Some(Silence::Answered) => 1,
+        Some(Silence::CallerLeft) => 2,
+        Some(Silence::RangOut) => 3,
+        None => RING_WATCH_UNTOLD,
+    }
+}
+
+/// Runs the decline button of a call's notification, and says how it went
+/// like [`meteor_notification_action`]. Blocks the same way.
+///
+/// # Safety
+/// As for [`meteor_fetch_notification`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_decline_call(
+    data_dir: *const c_char,
+    account_id: *const c_char,
+    room_id: *const c_char,
+    event_id: *const c_char,
+    work: *const CancellationToken,
+) -> i32 {
+    let arguments = unsafe {
+        (
+            optional_c_str(data_dir),
+            optional_c_str(room_id),
+            optional_c_str(event_id),
+        )
+    };
+    let (Some(data_dir), Some(room_id), Some(event_id)) = arguments else {
+        return ActionOutcome::Done as i32;
+    };
+    let account_id = unsafe { optional_c_str(account_id) };
+    let cancel = unsafe { cancellation_of(work) };
+    commands::decline_call(data_dir, account_id, room_id, event_id, cancel) as i32
 }
 
 /// # Safety

@@ -2913,6 +2913,18 @@ abstract class AppLocalizations {
   /// **'This device notifies only for messages that mention you, whatever the rules above say'**
   String get settingsMentionsOnlyDescription;
 
+  /// No description provided for @settingsFullScreenCalls.
+  ///
+  /// In en, this message translates to:
+  /// **'Show calls on the full screen'**
+  String get settingsFullScreenCalls;
+
+  /// No description provided for @settingsFullScreenCallsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Android shows incoming calls only as a notification for now. Allow Meteor to use full screen notifications to see calls over the lock screen.'**
+  String get settingsFullScreenCallsDescription;
+
   /// No description provided for @settingsPushProviderDisabledDescription.
   ///
   /// In en, this message translates to:
@@ -6747,6 +6759,18 @@ abstract class AppLocalizations {
   /// **'Decline'**
   String get callDecline;
 
+  /// Name of the Android notification channel that rings for calls.
+  ///
+  /// In en, this message translates to:
+  /// **'Incoming calls'**
+  String get callChannelRinging;
+
+  /// Name of the Android notification channel of the call this device is in.
+  ///
+  /// In en, this message translates to:
+  /// **'Ongoing calls'**
+  String get callChannelOngoing;
+
   /// Status of a call this device started while nobody else is in it.
   ///
   /// In en, this message translates to:
@@ -6896,6 +6920,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Minimize call'**
   String get callMinimize;
+
+  /// No description provided for @callRouteEarpiece.
+  ///
+  /// In en, this message translates to:
+  /// **'Phone earpiece'**
+  String get callRouteEarpiece;
+
+  /// No description provided for @callRouteSpeaker.
+  ///
+  /// In en, this message translates to:
+  /// **'Speakerphone'**
+  String get callRouteSpeaker;
+
+  /// No description provided for @callRouteWiredHeadset.
+  ///
+  /// In en, this message translates to:
+  /// **'Wired headset'**
+  String get callRouteWiredHeadset;
 
   /// No description provided for @callClose.
   ///

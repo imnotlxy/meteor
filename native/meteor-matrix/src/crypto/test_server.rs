@@ -17,7 +17,8 @@ use meteor_net::{
 };
 use meteor_store::Store;
 use meteor_sync::{
-    ALL_ROOMS_LIST, Generation, PUSH_KEY_NEWS_CONNECTION, PUSH_ROOM_CONNECTION, ROOMS_CONNECTION,
+    ALL_ROOMS_LIST, Generation, PUSH_KEY_NEWS_CONNECTION, PUSH_ROOM_CONNECTION,
+    RING_WATCH_CONNECTION, ROOMS_CONNECTION,
 };
 use ruma::{
     OwnedDeviceId, OwnedUserId, RoomId, UserId,
@@ -127,6 +128,8 @@ pub(crate) struct ServerState {
     pub(crate) room_responses: VecDeque<Value>,
     /// What the next request for one room of a push gets, a whole response.
     pub(crate) push_room_responses: VecDeque<Value>,
+    /// What the ring watch of a push process gets, in turn.
+    pub(crate) ring_watch_responses: VecDeque<Value>,
     pub(crate) listed_rooms: u32,
     /// What the connection of the room packs gets next, and what it asked.
     pub(crate) pack_responses: VecDeque<Route>,
@@ -190,6 +193,7 @@ impl ServerState {
             e2ee_long_polls: self.e2ee_long_polls.clone(),
             room_responses: self.room_responses.clone(),
             push_room_responses: self.push_room_responses.clone(),
+            ring_watch_responses: self.ring_watch_responses.clone(),
             listed_rooms: self.listed_rooms,
             pack_responses: self.pack_responses.clone(),
             pack_requests: self.pack_requests.clone(),
@@ -870,6 +874,14 @@ impl ServerState {
             .insert(new_pos.clone(), self.last_device_change);
         if connection == ROOMS_CONNECTION {
             return self.room_response(pos.as_deref(), new_pos);
+        }
+        if connection.starts_with(RING_WATCH_CONNECTION) {
+            let mut response = self
+                .ring_watch_responses
+                .pop_front()
+                .unwrap_or_else(|| json!({}));
+            response["pos"] = json!(new_pos);
+            return Route::ok(response);
         }
         if connection == PUSH_ROOM_CONNECTION {
             let mut response = self

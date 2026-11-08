@@ -38,6 +38,9 @@ pub(super) struct ActionEntry {
     pub(super) room_id: OwnedRoomId,
     pub(super) reply: Option<String>,
     pub(super) read_up_to: Option<OwnedEventId>,
+    /// The call notification to decline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) decline: Option<OwnedEventId>,
 }
 
 impl ActionEntry {
@@ -51,6 +54,15 @@ impl ActionEntry {
             room_id,
             reply,
             read_up_to,
+            decline: None,
+        }
+    }
+
+    /// Declines the call `notification` rang with in the room.
+    pub(super) fn declining(room_id: OwnedRoomId, notification: OwnedEventId) -> Self {
+        Self {
+            decline: Some(notification),
+            ..Self::new(room_id, None, None)
         }
     }
 }

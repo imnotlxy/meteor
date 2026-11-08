@@ -35,7 +35,12 @@ use crate::crypto::{
     CryptoError, CryptoStoreAccess, Holder, pause, sync_failure, take_in_waiting_keys,
 };
 use crate::import;
-use crate::rooms::{RoomRules, RoomsModel, event_log::is_undecrypted};
+use crate::ops::{RingStatus, ring_status_in};
+use crate::rooms::{
+    RoomRules, RoomsModel,
+    event_log::{effective_raw, is_undecrypted, walk_newest_first},
+};
+use crate::rtc::{RINGING_HORIZON, Silence, decrypt_sticky_with};
 use crate::runtime::probe_backoff;
 use crate::send::draft_wording;
 use crate::timelines::decrypt_event;
@@ -44,7 +49,7 @@ use meteor_net::{AccountTasks, Net, NetError, ProcessRole, SendOptions, StoredSe
 use meteor_store::{Store, StoredEvent, remove_database};
 use meteor_sync::{Connection, Generation, Recovery, RequestInput, SyncFailure};
 use ruma::{
-    EventId, MilliSecondsSinceUnixEpoch, OwnedUserId, RoomId, UInt, UserId,
+    EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, RoomId, UInt, UserId,
     api::{
         client::{
             config::get_global_account_data, context::get_context, filter::LazyLoadOptions,
@@ -53,14 +58,19 @@ use ruma::{
         },
         error::ErrorKind,
     },
-    events::{GlobalAccountDataEventType, StateEventType, room::member::RoomMemberEventContent},
+    events::{
+        AnySyncTimelineEvent, GlobalAccountDataEventType, StateEventType,
+        room::member::RoomMemberEventContent,
+    },
     serde::Raw,
 };
 use serde_json::json;
 use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs::File,
+    ops::ControlFlow,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, LazyLock, Mutex, PoisonError},
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
@@ -125,33 +135,9 @@ pub(super) async fn resolve(
     pushed: &Pushed,
     resolving: &Resolving,
 ) -> Result<PushNotificationData, String> {
-    let AccountFiles { dir, stored } = files;
-    let user_id = stored.session.meta().user_id.clone();
-    let turns = STANDALONE_TURNS.of(dir.path());
-    pause::at("notify.turn").await;
-    let turn = resolving
-        .cancel
-        .run_until_cancelled(turns.lock())
-        .await
-        .ok_or_else(|| CALLED_OFF.to_owned())?;
-    let access = crypto_store_of(dir, &stored, Holder::Push, &resolving.cancel).await?;
-    let refresh_lock = Arc::new(access.refresh_lock());
-    let net = Net::restore(
-        stored,
-        dir.session_store(),
-        ProcessRole::Background,
-        refresh_lock,
-        AccountTasks::new(),
-    );
-    drop(turn);
-    let net = match net {
-        Ok(net) => net,
-        Err(error) => {
-            access.close().await;
-            return Err(error.to_string());
-        }
-    };
-    let standalone = Standalone { net, access };
+    let dir = files.dir;
+    let user_id = files.stored.session.meta().user_id.clone();
+    let standalone = Standalone::open(files, &resolving.cancel).await?;
     let view = Viewing {
         dir,
         user_id,
@@ -159,10 +145,44 @@ pub(super) async fn resolve(
         hides_unknown_msgtypes,
     };
     let resolved = until_done(&standalone, &view, hold, pushed, resolving).await;
-    let turn = turns.lock().await;
-    standalone.access.close().await;
-    drop(turn);
+    standalone.close(dir).await;
     resolved
+}
+
+impl Standalone {
+    async fn open(files: AccountFiles<'_>, cancel: &CancellationToken) -> Result<Self, String> {
+        let AccountFiles { dir, stored } = files;
+        let turns = STANDALONE_TURNS.of(dir.path());
+        pause::at("notify.turn").await;
+        let turn = cancel
+            .run_until_cancelled(turns.lock())
+            .await
+            .ok_or_else(|| CALLED_OFF.to_owned())?;
+        let access = crypto_store_of(dir, &stored, Holder::Push, cancel).await?;
+        let refresh_lock = Arc::new(access.refresh_lock());
+        let net = Net::restore(
+            stored,
+            dir.session_store(),
+            ProcessRole::Background,
+            refresh_lock,
+            AccountTasks::new(),
+        );
+        drop(turn);
+        match net {
+            Ok(net) => Ok(Self { net, access }),
+            Err(error) => {
+                access.close().await;
+                Err(error.to_string())
+            }
+        }
+    }
+
+    async fn close(self, dir: &AccountDir) {
+        let turns = STANDALONE_TURNS.of(dir.path());
+        let turn = turns.lock().await;
+        self.access.close().await;
+        drop(turn);
+    }
 }
 
 /// Only an event that can be read ends this when it waits for the key. What
@@ -358,6 +378,7 @@ async fn look(
     };
     let view = RoomView::open(
         viewing.dir,
+        ROOM_VIEW_DATABASE,
         viewing.user_id.clone(),
         viewing.hides_unknown_msgtypes,
     )
@@ -496,10 +517,11 @@ impl RoomView {
     /// take turns in this process, and two processes never handle them.
     async fn open(
         dir: &AccountDir,
+        name: &str,
         user_id: OwnedUserId,
         hides_unknown_msgtypes: bool,
     ) -> Result<Self, String> {
-        let path = dir.path().join(ROOM_VIEW_DATABASE);
+        let path = dir.path().join(name);
         remove_database(&path).map_err(|error| error.to_string())?;
         let store = Store::open(&path)
             .await
@@ -660,4 +682,364 @@ async fn account_data(
         events.extend(serde_json::from_value(event).ok());
     }
     events
+}
+
+/// The instances of the ring watches running in this process, by account.
+static RING_WATCHES: LazyLock<Mutex<HashMap<PathBuf, BTreeSet<u32>>>> =
+    LazyLock::new(Mutex::default);
+
+/// Which of the account's ring watches running at once this is: each has a
+/// store and a connection of its own, so that every call that rings is
+/// followed from the start. The lowest number free is taken, and given back
+/// as this is dropped.
+struct RingWatchInstance {
+    account: PathBuf,
+    number: u32,
+}
+
+impl RingWatchInstance {
+    fn take(account: &Path) -> Self {
+        let mut running = RING_WATCHES.lock().unwrap_or_else(PoisonError::into_inner);
+        let taken = running.entry(account.to_owned()).or_default();
+        let number = (0..u32::MAX)
+            .find(|number| !taken.contains(number))
+            .unwrap_or(u32::MAX);
+        taken.insert(number);
+        Self {
+            account: account.to_owned(),
+            number,
+        }
+    }
+
+    fn database(&self) -> String {
+        format!("ring-watch-{}.sqlite3", self.number)
+    }
+}
+
+impl Drop for RingWatchInstance {
+    fn drop(&mut self) {
+        let mut running = RING_WATCHES.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(taken) = running.get_mut(&self.account) {
+            taken.remove(&self.number);
+            if taken.is_empty() {
+                running.remove(&self.account);
+            }
+        }
+    }
+}
+
+/// Follows the room of a call that rang until it stops ringing, on a
+/// connection that holds each request until the room has news. What only
+/// this process can read, it decrypts: the notification, the declines of the
+/// user's other devices and the sticky memberships. `None` if it could not
+/// tell, or `cancel` came first.
+pub(super) async fn watch_ring(
+    files: AccountFiles<'_>,
+    hold: File,
+    hides_unknown_msgtypes: bool,
+    pushed: &Pushed,
+    cancel: &CancellationToken,
+) -> Option<Silence> {
+    let dir = files.dir;
+    let user_id = files.stored.session.meta().user_id.clone();
+    let instance = RingWatchInstance::take(dir.path());
+    pause::at("notify.ring_watch.started").await;
+    let opened = Standalone::open(files, cancel).await;
+    drop(hold);
+    let standalone = match opened {
+        Ok(standalone) => standalone,
+        Err(error) => {
+            eprintln!("meteor: opening the account to watch a call failed: {error}");
+            return None;
+        }
+    };
+    let watched =
+        match RoomView::open(dir, &instance.database(), user_id, hides_unknown_msgtypes).await {
+            Ok(view) => {
+                let watching = RingWatch::new(&standalone, &view, dir, pushed, instance.number);
+                let silence = cancel.run_until_cancelled(watching.run()).await.flatten();
+                view.remove().await;
+                silence
+            }
+            Err(error) => {
+                eprintln!("meteor: opening the store to watch a call failed: {error}");
+                None
+            }
+        };
+    standalone.close(dir).await;
+    watched
+}
+
+struct RingWatch<'a> {
+    standalone: &'a Standalone,
+    view: &'a RoomView,
+    dir: &'a AccountDir,
+    pushed: &'a Pushed,
+    instance: u32,
+    /// The clear text of the room's encrypted events, by event, and the
+    /// notification however it came.
+    clear: BTreeMap<OwnedEventId, Raw<AnySyncTimelineEvent>>,
+}
+
+impl<'a> RingWatch<'a> {
+    fn new(
+        standalone: &'a Standalone,
+        view: &'a RoomView,
+        dir: &'a AccountDir,
+        pushed: &'a Pushed,
+        instance: u32,
+    ) -> Self {
+        Self {
+            standalone,
+            view,
+            dir,
+            pushed,
+            instance,
+            clear: BTreeMap::new(),
+        }
+    }
+
+    async fn run(mut self) -> Option<Silence> {
+        let Pushed { room_id, event_id } = self.pushed;
+        let net = &self.standalone.net;
+        let notification = loop {
+            match find_event(&self.view.store, net, room_id, event_id).await {
+                Ok(found) => break found?,
+                Err(Trouble::Net(error)) if may_pass(&error) => {
+                    until_reachable(net).await;
+                }
+                Err(error) => {
+                    eprintln!("meteor: looking up a ringing call failed: {error}");
+                    return None;
+                }
+            }
+        };
+        self.take_clear(&notification).await;
+        let mut connection = Connection::ring_watch(
+            &self.view.user_id,
+            room_id,
+            self.instance,
+            Generation::default(),
+        );
+        loop {
+            let outgoing = match connection.next_request(RequestInput {
+                to_device_since: None,
+                quiet_for: Duration::ZERO,
+            }) {
+                Ok(outgoing) => outgoing,
+                Err(_) => {
+                    connection = Connection::ring_watch(
+                        &self.view.user_id,
+                        room_id,
+                        self.instance,
+                        Generation::default(),
+                    );
+                    continue;
+                }
+            };
+            let options = SendOptions::default().with_timeout(outgoing.deadline);
+            let sending = net.send_with(outgoing.request, options);
+            tokio::pin!(sending);
+            let answered = loop {
+                let next_change = match self.status().await? {
+                    RingStatus::Silenced(silence) => return Some(silence),
+                    RingStatus::Ringing { next_change } => Some(next_change),
+                    RingStatus::Unknown => None,
+                };
+                tokio::select! {
+                    answered = &mut sending => break answered,
+                    () = sleep_until(next_change) => {}
+                }
+            };
+            match answered {
+                Ok(response) => {
+                    let taken = connection
+                        .on_response(outgoing.token, response)
+                        .ok()
+                        .map(Arc::new);
+                    let Some(batch) = taken else {
+                        connection = Connection::ring_watch(
+                            &self.view.user_id,
+                            room_id,
+                            self.instance,
+                            Generation::default(),
+                        );
+                        continue;
+                    };
+                    let applied = self
+                        .view
+                        .rooms
+                        .apply(batch.clone(), MilliSecondsSinceUnixEpoch::now())
+                        .await;
+                    if let Err(error) = applied {
+                        eprintln!("meteor: taking in the room of a ringing call failed: {error}");
+                        return None;
+                    }
+                    if connection.commit(batch.id()).is_err() {
+                        connection = Connection::ring_watch(
+                            &self.view.user_id,
+                            room_id,
+                            self.instance,
+                            Generation::default(),
+                        );
+                    }
+                    self.decrypt_news().await;
+                }
+                Err(error) => {
+                    let failure = sync_failure(&error);
+                    let Ok(recovery) = connection.on_failure(outgoing.token, failure) else {
+                        connection = Connection::ring_watch(
+                            &self.view.user_id,
+                            room_id,
+                            self.instance,
+                            Generation::default(),
+                        );
+                        continue;
+                    };
+                    match recovery {
+                        Recovery::Retry(backoff) | Recovery::Rejected(backoff) => {
+                            let earliest =
+                                crate::crypto::earliest_of(backoff, std::time::SystemTime::now());
+                            tokio::time::sleep(earliest.max(backoff.delay)).await;
+                        }
+                        Recovery::ResetConnection => {
+                            connection = Connection::ring_watch(
+                                &self.view.user_id,
+                                room_id,
+                                self.instance,
+                                Generation::default(),
+                            );
+                        }
+                        Recovery::Offline => {
+                            until_reachable(net).await;
+                            connection.on_reachable();
+                        }
+                        Recovery::SessionInvalid => return None,
+                    }
+                }
+            }
+        }
+    }
+
+    async fn status(&self) -> Option<RingStatus> {
+        let Pushed { room_id, event_id } = self.pushed;
+        let arrived = self.clear.values().cloned().collect();
+        let status = ring_status_in(
+            &self.view.store,
+            room_id,
+            &self.view.user_id,
+            event_id,
+            arrived,
+        )
+        .await;
+        match status {
+            Ok(status) => Some(status),
+            Err(error) => {
+                eprintln!("meteor: reading whether a call still rings failed: {error}");
+                None
+            }
+        }
+    }
+
+    /// Keeps the clear text of `event`, if it is encrypted and can be read.
+    async fn take_clear(&mut self, event: &StoredEvent) {
+        if event.redacted || self.clear.contains_key(&event.event_id) {
+            return;
+        }
+        if !is_undecrypted(event) {
+            self.clear
+                .insert(event.event_id.clone(), effective_raw(event).clone());
+            return;
+        }
+        if let Some(clear) = decrypted(self.standalone, &self.pushed.room_id, event).await {
+            self.clear
+                .insert(event.event_id.clone(), effective_raw(&clear).clone());
+        }
+    }
+
+    /// Decrypts what the last answer brought: the room's newest encrypted
+    /// events, which it tries each time until they decrypt, and its
+    /// encrypted sticky events. Keys missing for them are taken in if the
+    /// lease is free.
+    async fn decrypt_news(&mut self) {
+        let room_id = self.pushed.room_id.clone();
+        let since = MilliSecondsSinceUnixEpoch(UInt::new_saturating(
+            u64::from(MilliSecondsSinceUnixEpoch::now().0)
+                .saturating_sub(u64::try_from(RINGING_HORIZON.as_millis()).unwrap_or(u64::MAX)),
+        ));
+        let tried: BTreeSet<OwnedEventId> = self.clear.keys().cloned().collect();
+        let walked_room = room_id.clone();
+        let waiting = self
+            .view
+            .store
+            .read(move |tx| {
+                let mut waiting = Vec::new();
+                walk_newest_first(tx, &walked_room, |event| {
+                    if event.ts < since {
+                        return Ok(ControlFlow::Break(()));
+                    }
+                    if is_undecrypted(event) && !tried.contains(&event.event_id) {
+                        waiting.push(event.clone());
+                    }
+                    Ok(ControlFlow::Continue(()))
+                })?;
+                Ok(waiting)
+            })
+            .await
+            .unwrap_or_default();
+        for event in waiting {
+            self.take_clear(&event).await;
+        }
+        let reader = match self.standalone.access.reader().await {
+            Ok(Some(reader)) => reader,
+            _ => return,
+        };
+        match decrypt_sticky_with(&self.view.store, &reader).await {
+            Ok(false) => {}
+            Ok(true) => {
+                if let Ok(Some(driver)) = self.standalone.access.free_driver().await {
+                    let turns = STANDALONE_TURNS.of(self.dir.path());
+                    let _turn = turns.lock().await;
+                    if let Err(error) = take_in_waiting_keys(&driver, &self.standalone.net).await {
+                        eprintln!("meteor: taking in keys for a ringing call failed: {error}");
+                    }
+                    drop(driver);
+                    if let Err(error) = decrypt_sticky_with(&self.view.store, &reader).await {
+                        eprintln!("meteor: decrypting the call's sticky events failed: {error}");
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!("meteor: decrypting the call's sticky events failed: {error}");
+            }
+        }
+    }
+}
+
+/// Sleeps until `at`, or for good with nothing to wake for.
+pub(super) async fn sleep_until(at: Option<MilliSecondsSinceUnixEpoch>) {
+    let Some(at) = at else {
+        return std::future::pending().await;
+    };
+    let now = u64::from(MilliSecondsSinceUnixEpoch::now().0);
+    let wait = u64::from(at.0).saturating_sub(now);
+    tokio::time::sleep(Duration::from_millis(wait)).await;
+}
+
+#[cfg(test)]
+mod ring_watch_instance_tests {
+    use super::RingWatchInstance;
+    use std::path::Path;
+
+    #[test]
+    fn watches_at_once_each_have_their_own_store_and_free_ones_are_taken_again() {
+        let account = Path::new("/accounts/one");
+        let first = RingWatchInstance::take(account);
+        let second = RingWatchInstance::take(account);
+        let elsewhere = RingWatchInstance::take(Path::new("/accounts/two"));
+        assert_eq!((first.number, second.number, elsewhere.number), (0, 1, 0));
+        assert_ne!(first.database(), second.database());
+        drop(first);
+        assert_eq!(RingWatchInstance::take(account).number, 0);
+    }
 }

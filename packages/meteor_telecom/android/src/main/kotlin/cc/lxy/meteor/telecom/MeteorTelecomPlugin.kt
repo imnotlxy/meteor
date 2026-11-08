@@ -1,0 +1,183 @@
+package cc.lxy.meteor.telecom
+
+import android.app.Activity
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.PluginRegistry
+
+/**
+ * The `cc.lxy.meteor/telecom` channel of one engine: the app's, or the one a
+ * push started. All of them report to the process's [Calls].
+ */
+class MeteorTelecomPlugin :
+    FlutterPlugin,
+    MethodChannel.MethodCallHandler,
+    ActivityAware,
+    PluginRegistry.NewIntentListener,
+    CallEngine {
+    private var channel: MethodChannel? = null
+    private var context: Context? = null
+    private var activity: Activity? = null
+    private var binding: ActivityPluginBinding? = null
+
+    override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        context = binding.applicationContext
+        Calls.init(binding.applicationContext)
+        Calls.attach(this)
+        channel = MethodChannel(binding.binaryMessenger, CHANNEL).also { it.setMethodCallHandler(this) }
+    }
+
+    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        Calls.detach(this)
+        channel?.setMethodCallHandler(null)
+        channel = null
+    }
+
+    override fun send(method: String, arguments: Any?) {
+        channel?.invokeMethod(method, arguments)
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        val arguments = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+        val key = keyOf(arguments)
+        val labels = CallLabels.of(arguments["labels"] as? Map<*, *>)
+        val avatarPath = arguments["avatarPath"] as? String
+        when (call.method) {
+            "ring" -> {
+                val ringing = callOf(arguments) ?: return result.success(false)
+                result.success(Calls.ring(ringing, labels, avatarPath, claimOf(arguments)))
+            }
+            "dial" -> {
+                val dialing = callOf(arguments) ?: return result.success(false)
+                Calls.dial(dialing, labels, avatarPath, this) { result.success(it) }
+            }
+            "answer" -> {
+                val answering = callOf(arguments) ?: return result.success(false)
+                Calls.answer(answering, labels, avatarPath, this) { result.success(it) }
+            }
+            "activate" -> {
+                key?.let(Calls::activate)
+                result.success(null)
+            }
+            "setVideo" -> {
+                key?.let { Calls.setVideo(it, arguments["video"] == true) }
+                result.success(null)
+            }
+            "route" -> {
+                val id = arguments["routeId"] as? String
+                if (key != null && id != null) Calls.route(key, id)
+                result.success(null)
+            }
+            "end" -> {
+                key?.let { Calls.end(it, CallEnd.named(arguments["end"] as? String)) }
+                result.success(null)
+            }
+            "ringStopped" -> {
+                val eventId = arguments["eventId"] as? String
+                if (key != null && eventId != null) {
+                    Calls.ringStopped(key, eventId, CallEnd.named(arguments["end"] as? String))
+                }
+                result.success(null)
+            }
+            "release" -> {
+                val eventId = arguments["eventId"] as? String
+                if (key != null && eventId != null) Calls.release(key, eventId, claimOf(arguments))
+                result.success(null)
+            }
+            "pendingAnswer" -> result.success(Calls.pendingAnswer()?.toMap())
+            "setDeclineHandler" -> {
+                val handle = (arguments["handle"] as? Number)?.toLong()
+                context?.let { if (handle != null) DeclineEngine.setHandler(it, handle) }
+                result.success(null)
+            }
+            "takeDeclines" -> result.success(Calls.takeDeclines().map { it.toMap() })
+            "declinesTaken" -> result.success(Calls.declinesTaken())
+            "canUseFullScreenIntent" -> result.success(canUseFullScreenIntent())
+            "openFullScreenIntentSettings" -> result.success(openFullScreenIntentSettings())
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun claimOf(arguments: Map<*, *>) = RingClaim(this, (arguments["claim"] as? Number)?.toLong() ?: 0)
+
+    private fun canUseFullScreenIntent(): Boolean {
+        val context = context ?: return true
+        return ringAlertOf(Build.VERSION.SDK_INT) {
+            context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+        } == RingAlert.FULL_SCREEN
+    }
+
+    private fun openFullScreenIntentSettings(): Boolean {
+        val context = activity ?: context ?: return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+        val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+            .setData(Uri.fromParts("package", context.packageName, null))
+        if (activity == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+        this.binding = binding
+        activity = binding.activity
+        binding.addOnNewIntentListener(this)
+        handle(binding.activity.intent)
+    }
+
+    override fun onDetachedFromActivityForConfigChanges() = onDetachedFromActivity()
+
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) =
+        onAttachedToActivity(binding)
+
+    override fun onDetachedFromActivity() {
+        binding?.removeOnNewIntentListener(this)
+        binding = null
+        activity = null
+    }
+
+    override fun onNewIntent(intent: Intent): Boolean = handle(intent)
+
+    private fun handle(intent: Intent?): Boolean {
+        intent ?: return false
+        val call = CallNotifications.callOf(intent) ?: return false
+        val action = intent.action
+        if (action != CallNotifications.ACTION_ANSWER &&
+            action != CallNotifications.ACTION_SHOW_RING &&
+            action != CallNotifications.ACTION_SHOW_CALL
+        ) {
+            return false
+        }
+        CallNotifications.forgetCall(intent)
+        activity?.let(::showOverLockScreen)
+        if (action == CallNotifications.ACTION_ANSWER) Calls.answeredHere(call.key, shown = call)
+        return true
+    }
+
+    /** A ringing or answered call shows on the lock screen, until it ends. */
+    private fun showOverLockScreen(activity: Activity) {
+        activity.setShowWhenLocked(true)
+        activity.setTurnScreenOn(true)
+    }
+
+    override fun callsOver() {
+        activity?.setShowWhenLocked(false)
+        activity?.setTurnScreenOn(false)
+    }
+
+    companion object {
+        const val CHANNEL = "cc.lxy.meteor/telecom"
+    }
+}

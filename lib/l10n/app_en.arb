@@ -1389,6 +1389,8 @@
   "settingsNotifyInForegroundDescription": "Also notify for rooms you are not currently viewing",
   "settingsMentionsOnly": "Mentions only on this device",
   "settingsMentionsOnlyDescription": "This device notifies only for messages that mention you, whatever the rules above say",
+  "settingsFullScreenCalls": "Show calls on the full screen",
+  "settingsFullScreenCallsDescription": "Android shows incoming calls only as a notification for now. Allow Meteor to use full screen notifications to see calls over the lock screen.",
   "settingsPushProviderDisabledDescription": "Notifications only while Meteor is running",
   "settingsPushProviderFcmDescription": "Deliver notifications through Google/Apple push services while Meteor is closed",
   "settingsPushService": "Push service",
@@ -2714,6 +2716,14 @@
   },
   "callAnswer": "Answer",
   "callDecline": "Decline",
+  "callChannelRinging": "Incoming calls",
+  "@callChannelRinging": {
+    "description": "Name of the Android notification channel that rings for calls."
+  },
+  "callChannelOngoing": "Ongoing calls",
+  "@callChannelOngoing": {
+    "description": "Name of the Android notification channel of the call this device is in."
+  },
   "callCalling": "Calling…",
   "@callCalling": {
     "description": "Status of a call this device started while nobody else is in it."
@@ -2781,6 +2791,9 @@
   },
   "callAudioInput": "Microphone",
   "callMinimize": "Minimize call",
+  "callRouteEarpiece": "Phone earpiece",
+  "callRouteSpeaker": "Speakerphone",
+  "callRouteWiredHeadset": "Wired headset",
   "callClose": "Close",
   "callOpenChat": "Open chat",
   "@callOpenChat": {

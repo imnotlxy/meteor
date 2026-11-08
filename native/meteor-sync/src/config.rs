@@ -18,6 +18,8 @@ pub const E2EE_CONNECTION: &str = "meteor-e2ee";
 pub const PUSH_KEYS_CONNECTION: &str = "meteor-nse";
 /// The one look at a room of a process that resolves a push.
 pub const PUSH_ROOM_CONNECTION: &str = "meteor-push-room";
+/// Watches the room of a call ringing in a process that resolved its push.
+pub const RING_WATCH_CONNECTION: &str = "meteor-ring-watch";
 /// Listens for to-device messages beside whoever takes them in.
 pub const PUSH_KEY_NEWS_CONNECTION: &str = "meteor-push-key-news";
 

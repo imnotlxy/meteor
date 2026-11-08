@@ -1810,6 +1810,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'This device notifies only for messages that mention you, whatever the rules above say';
 
   @override
+  String get settingsFullScreenCalls => 'Show calls on the full screen';
+
+  @override
+  String get settingsFullScreenCallsDescription =>
+      'Android shows incoming calls only as a notification for now. Allow Meteor to use full screen notifications to see calls over the lock screen.';
+
+  @override
   String get settingsPushProviderDisabledDescription =>
       'Notifications only while Meteor is running';
 
@@ -4084,6 +4091,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get callDecline => 'Decline';
 
   @override
+  String get callChannelRinging => 'Incoming calls';
+
+  @override
+  String get callChannelOngoing => 'Ongoing calls';
+
+  @override
   String get callCalling => 'Calling…';
 
   @override
@@ -4168,6 +4181,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get callMinimize => 'Minimize call';
+
+  @override
+  String get callRouteEarpiece => 'Phone earpiece';
+
+  @override
+  String get callRouteSpeaker => 'Speakerphone';
+
+  @override
+  String get callRouteWiredHeadset => 'Wired headset';
 
   @override
   String get callClose => 'Close';

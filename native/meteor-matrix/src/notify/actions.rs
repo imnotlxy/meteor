@@ -1,5 +1,5 @@
-//! The buttons of a message notification: replying to its room and marking it
-//! as read.
+//! The buttons of a notification: replying to its room, marking it as read,
+//! and declining the call it rings for.
 //!
 //! A press goes into the account's [`inbox`](super::inbox) first, and whoever
 //! owns the account takes it in from there: the running session, or else a
@@ -16,7 +16,7 @@
 use super::{inbox, inbox::ActionEntry, settings_of};
 use crate::accounts::{Account, ActionAccount, layout::AccountDir};
 use crate::import;
-use crate::ops::read_up_to;
+use crate::ops::{decline_in, read_up_to};
 use crate::rooms::{CheckOutcome, LeftElsewhereChecks};
 use crate::runtime::{STATE_DATABASE, Session, SessionRole};
 use crate::send::{self, OutgoingMentions, OutgoingText, RoomMessages, SendOutcome, SendTarget};
@@ -81,6 +81,19 @@ pub(super) async fn take_in(
             }
             Err(error) => {
                 eprintln!("meteor: queueing a notification's reply failed: {error}");
+                return ActionFate::Stays;
+            }
+        }
+    }
+    if let Some(notification) = &entry.decline {
+        match decline_in(session, &entry.room_id, notification).await {
+            Ok(()) => {}
+            Err(error) if matches!(error.code, ErrorCode::NotFound | ErrorCode::Forbidden) => {
+                eprintln!("meteor: a notification's decline can't go out: {error}");
+                return ActionFate::Refused;
+            }
+            Err(error) => {
+                eprintln!("meteor: declining a call from its notification failed: {error}");
                 return ActionFate::Stays;
             }
         }

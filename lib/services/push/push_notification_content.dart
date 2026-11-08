@@ -1,4 +1,5 @@
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/services/notification_text.dart';
@@ -23,6 +24,7 @@ class PushNotificationContent {
     this.isMention = false,
     this.isNoisy = true,
     this.awaitingKey = false,
+    this.ringing,
     this.error,
   });
 
@@ -44,10 +46,14 @@ class PushNotificationContent {
   /// The event shows as encrypted for lack of its key, which waiting for may
   /// still change.
   final bool awaitingKey;
+
+  /// The call the event rings the account into while it still rings.
+  final IncomingCall? ringing;
   final String? error;
 
   factory PushNotificationContent.fromJson(JsonMap json) {
     final preview = json.mapOrNull('preview');
+    final ringing = json.mapOrNull('ringing');
     return PushNotificationContent(
       status: enumFromJson(
         PushNotificationStatus.values,
@@ -65,6 +71,7 @@ class PushNotificationContent {
       isMention: json.boolean('isMention'),
       awaitingKey: json.boolean('awaitingKey'),
       isNoisy: json.boolean('isNoisy'),
+      ringing: ringing == null ? null : IncomingCall.fromJson(ringing),
       error: json.stringOrNull('error'),
     );
   }

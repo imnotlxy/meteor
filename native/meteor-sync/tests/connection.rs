@@ -8,7 +8,8 @@ use common::{
 };
 use meteor_sync::{
     Backoff, Busy, Connection, EarliestRetry, Generation, MAX_OPENED_ROOMS, NETWORK_TIMEOUT,
-    PUSH_KEYS_CONNECTION, PUSH_ROOM_CONNECTION, Recovery, RequestInput, Stale, SyncFailure,
+    POLL_TIMEOUT, PUSH_KEYS_CONNECTION, PUSH_ROOM_CONNECTION, RING_WATCH_CONNECTION, Recovery,
+    RequestInput, Stale, SyncFailure,
 };
 use ruma::{
     api::{
@@ -928,6 +929,28 @@ fn a_push_looks_at_one_room_with_its_own_connection_and_no_wait() -> TestResult 
             .enabled
             .is_none_or(|on| !on)
     );
+    Ok(())
+}
+
+#[test]
+fn a_ring_watch_looks_at_once_and_then_waits_for_news_of_the_room() -> TestResult {
+    let mut connection = Connection::ring_watch(some_user(), some_room(), 2, Generation::default());
+
+    let first = connection.next_request(RequestInput::default())?;
+    let batch = connection.on_response(first.token, answer("1", 1))?;
+    connection.commit(batch.id())?;
+    let second = connection.next_request(RequestInput::default())?;
+
+    assert_eq!(
+        first.request.conn_id,
+        Some(format!("{RING_WATCH_CONNECTION}-2"))
+    );
+    assert_eq!(first.request.timeout, Some(Duration::ZERO));
+    assert_eq!(first.request.pos, None);
+    assert_eq!(second.request.timeout, Some(POLL_TIMEOUT));
+    assert_eq!(second.request.pos.as_deref(), Some("1"));
+    assert!(second.request.room_subscriptions.contains_key(some_room()));
+    assert!(second.request.lists.is_empty());
     Ok(())
 }
 

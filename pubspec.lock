@@ -734,6 +734,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  meteor_telecom:
+    dependency: "direct main"
+    description:
+      path: "packages/meteor_telecom"
+      relative: true
+    source: path
+    version: "0.1.0"
   mime:
     dependency: "direct main"
     description:

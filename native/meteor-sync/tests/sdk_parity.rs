@@ -46,7 +46,10 @@ fn with_call_slots(details: &mut Value) {
     };
     required.splice(
         call_member + 1..call_member + 1,
-        [json!(["org.matrix.msc4143.rtc.slot", "*"]), json!(["m.rtc.slot", "*"])],
+        [
+            json!(["org.matrix.msc4143.rtc.slot", "*"]),
+            json!(["m.rtc.slot", "*"]),
+        ],
     );
 }
 
@@ -58,7 +61,11 @@ fn as_meteor_rooms_request(mut body: Value, user: &str) -> Value {
     {
         lists.insert(ALL_ROOMS_LIST.to_owned(), list);
     }
-    for list in body["lists"].as_object_mut().into_iter().flat_map(|lists| lists.values_mut()) {
+    for list in body["lists"]
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|lists| lists.values_mut())
+    {
         with_call_slots(list);
     }
     for subscription in body

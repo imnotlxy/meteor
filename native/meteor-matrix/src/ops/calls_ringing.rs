@@ -18,7 +18,7 @@ use crate::rooms::push::RoomPush;
 use crate::rtc::{
     CallIntent, CallMembers, DECLINE_STICKY_DURATION, NOTIFICATION_LIFETIME,
     NOTIFICATION_STICKY_DURATION, NotificationEvent, NotificationKind, RINGING_HORIZON,
-    RTC_DECLINE, RTC_NOTIFICATION, Ringing, Rung, SentRing, StickyError, StickyMap,
+    RTC_DECLINE, RTC_NOTIFICATION, Ringing, Rung, SentRing, Silence, StickyError, StickyMap,
     decline_content, decline_of, map_of, notification_content,
 };
 use crate::runtime::Session;
@@ -46,6 +46,9 @@ pub(crate) struct RingingCalls {
     declined: Mutex<BTreeMap<OwnedEventId, MilliSecondsSinceUnixEpoch>>,
     /// When this device first saw each notification, until it expires.
     first_seen: Mutex<BTreeMap<OwnedEventId, Seen>>,
+    /// Counts the times the ringing was worked out, so that a watch on one
+    /// call looks again then.
+    worked_out: tokio::sync::watch::Sender<u64>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -117,6 +120,11 @@ impl RingingCalls {
             .values()
             .map(|told| told.next_change)
             .min()
+    }
+
+    /// Changes each time the ringing was worked out anew.
+    pub(crate) fn worked_out(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.worked_out.subscribe()
     }
 
     /// The rooms ringing as last told.
@@ -194,13 +202,13 @@ struct Local {
 }
 
 /// `None` for a room without notifications, or that the user isn't in.
-/// `arrived` is a notification that may not be stored yet.
+/// `arrived` are events that may not be stored yet, or only encrypted.
 fn read_room_invites(
     tx: &ReadTx<'_>,
     room_id: &RoomId,
     own_user_id: &UserId,
     now: MilliSecondsSinceUnixEpoch,
-    arrived: Option<&Raw<AnySyncTimelineEvent>>,
+    arrived: &[Raw<AnySyncTimelineEvent>],
 ) -> Result<Option<RoomInvites>, StoreError> {
     let Some(room) = tx
         .room(room_id)?
@@ -223,7 +231,7 @@ fn read_room_invites(
     for entry in sticky.entries.values() {
         stored.add(&entry.raw, &push, own_user_id);
     }
-    if let Some(arrived) = arrived {
+    for arrived in arrived {
         stored.add(arrived, &push, own_user_id);
     }
     let StoredNotifications {
@@ -285,28 +293,127 @@ impl RoomInvites {
     }
 }
 
-/// Whether the notification `event` of `room_id` rings, as far as `store`
+/// The call the notification `event` of `room_id` rings, as far as `store`
 /// tells: a notification shows what would ring, and nothing else.
-pub(crate) async fn notification_rings(
+pub(crate) async fn notification_ringing(
     store: &Store,
     room_id: &RoomId,
     own_user_id: &UserId,
     event: &Raw<AnySyncTimelineEvent>,
-) -> Result<bool, StoreError> {
+) -> Result<Option<IncomingCallData>, StoreError> {
     let Some(notification) = NotificationEvent::parse(event) else {
-        return Ok(false);
+        return Ok(None);
     };
     let event_id = notification.event_id;
     let now = now();
-    let (room, own, event) = (room_id.to_owned(), own_user_id.to_owned(), event.clone());
+    let (room, own, arrived) = (room_id.to_owned(), own_user_id.to_owned(), [event.clone()]);
     let invites = store
-        .read(move |tx| read_room_invites(tx, &room, &own, now, Some(&event)))
+        .read(move |tx| read_room_invites(tx, &room, &own, now, &arrived))
         .await?;
-    Ok(invites.is_some_and(|invites| {
+    Ok(invites.and_then(|invites| {
         invites
             .rung(own_user_id, &Local::default(), now)
-            .rings(&event_id)
+            .active()
+            .into_iter()
+            .find(|ringing| ringing.event_id == event_id)
+            .map(|ringing| incoming_call(room_id, ringing))
     }))
+}
+
+/// How a notification that rang stands now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RingStatus {
+    /// What tells of it has not come in yet.
+    Unknown,
+    /// It rings, and reads the same until `next_change` unless something
+    /// comes in.
+    Ringing {
+        next_change: MilliSecondsSinceUnixEpoch,
+    },
+    Silenced(Silence),
+}
+
+/// Where `event_id` of `room_id` stands as `store` tells, with `arrived`
+/// read as if stored: what only this process could decrypt.
+pub(crate) async fn ring_status_in(
+    store: &Store,
+    room_id: &RoomId,
+    own_user_id: &UserId,
+    event_id: &EventId,
+    arrived: Vec<Raw<AnySyncTimelineEvent>>,
+) -> Result<RingStatus, StoreError> {
+    let now = now();
+    let (room, own) = (room_id.to_owned(), own_user_id.to_owned());
+    let invites = store
+        .read(move |tx| read_room_invites(tx, &room, &own, now, &arrived))
+        .await?;
+    Ok(invites.map_or(RingStatus::Unknown, |invites| {
+        status_of(&invites, own_user_id, &Local::default(), event_id, now)
+    }))
+}
+
+/// Where `event_id` of `room_id` stands for the running session, which
+/// knows what this device declined and whether it is answering.
+pub(crate) async fn ring_status(
+    session: &Session,
+    room_id: &RoomId,
+    own_user_id: &UserId,
+    event_id: &EventId,
+) -> Result<RingStatus, StoreError> {
+    let now = now();
+    let (room, own) = (room_id.to_owned(), own_user_id.to_owned());
+    let invites = session
+        .store
+        .read(move |tx| read_room_invites(tx, &room, &own, now, &[]))
+        .await?;
+    let Some(mut invites) = invites else {
+        return Ok(RingStatus::Unknown);
+    };
+    let ringing_calls = &session.calls.ringing;
+    invites.declined.extend(ringing_calls.declined_now(now));
+    let local = Local {
+        answering: is_answering(session, room_id),
+        first_seen: ringing_calls.seen(&invites.notifications, now),
+    };
+    Ok(status_of(&invites, own_user_id, &local, event_id, now))
+}
+
+fn status_of(
+    invites: &RoomInvites,
+    own_user_id: &UserId,
+    local: &Local,
+    event_id: &EventId,
+    now: MilliSecondsSinceUnixEpoch,
+) -> RingStatus {
+    let rung = invites.rung(own_user_id, local, now);
+    if let Some(silence) = rung.silenced(event_id) {
+        return RingStatus::Silenced(silence);
+    }
+    match rung.active().into_iter().find(|r| r.event_id == event_id) {
+        Some(ringing) => RingStatus::Ringing {
+            next_change: invites
+                .next_change
+                .map_or(ringing.expires_at, |next| next.min(ringing.expires_at)),
+        },
+        None => RingStatus::Unknown,
+    }
+}
+
+/// Changes each time the session works out which calls ring.
+pub(crate) fn ringing_worked_out(session: &Session) -> tokio::sync::watch::Receiver<u64> {
+    session.calls.ringing.worked_out()
+}
+
+fn is_answering(session: &Session, room_id: &RoomId) -> bool {
+    session.calls.own_status(room_id).is_some_and(|status| {
+        matches!(
+            status,
+            OwnStatus {
+                state: OwnCallStateData::Joining | OwnCallStateData::Joined,
+                ..
+            }
+        )
+    })
 }
 
 /// Who declined `notification` in `room_id`, as its recent timeline and
@@ -362,7 +469,7 @@ async fn ringing_in(
     let (room, own) = (room_id.to_owned(), own_user_id.to_owned());
     let invites = session
         .store
-        .read(move |tx| read_room_invites(tx, &room, &own, now, None))
+        .read(move |tx| read_room_invites(tx, &room, &own, now, &[]))
         .await
         .map_err(store_failure)?;
     let Some(mut invites) = invites else {
@@ -370,17 +477,8 @@ async fn ringing_in(
     };
     let ringing_calls = &session.calls.ringing;
     invites.declined.extend(ringing_calls.declined_now(now));
-    let answering = session.calls.own_status(room_id).is_some_and(|status| {
-        matches!(
-            status,
-            OwnStatus {
-                state: OwnCallStateData::Joining | OwnCallStateData::Joined,
-                ..
-            }
-        )
-    });
     let local = Local {
-        answering,
+        answering: is_answering(session, room_id),
         first_seen: ringing_calls.seen(&invites.notifications, now),
     };
     let rung = invites.rung(own_user_id, &local, now);
@@ -456,6 +554,11 @@ pub(crate) async fn publish_incoming_calls(
         .map_or(!calls.is_empty(), |told| listed(told) != calls);
     *told = Some(next);
     drop(told);
+    session
+        .calls
+        .ringing
+        .worked_out
+        .send_modify(|count| *count = count.wrapping_add(1));
     if changed {
         account.emit(AccountEvent::IncomingCalls(calls.clone()));
     }
@@ -483,23 +586,31 @@ pub async fn decline_call(
     let room = parse_room(room_id)?;
     let notification =
         EventId::parse(event_id).map_err(|_| HubError::invalid("Invalid event ID"))?;
+    decline_in(&session, &room, &notification).await
+}
+
+/// [`decline_call`] with the session at hand.
+pub(crate) async fn decline_in(
+    session: &Session,
+    room: &RoomId,
+    notification: &EventId,
+) -> Result<(), HubError> {
     let until = MilliSecondsSinceUnixEpoch(UInt::new_saturating(
         u64::from(now().0)
             .saturating_add(u64::try_from(DECLINE_STICKY_DURATION.as_millis()).unwrap_or(u64::MAX)),
     ));
-    session.calls.ringing.decline(notification.clone(), until);
-    session.calls.rooms_changed(BTreeSet::from([room.clone()]));
-    let content = message(decline_content(&notification))?;
-    send(
-        &session,
-        &room,
-        RTC_DECLINE,
-        content,
-        DECLINE_STICKY_DURATION,
-    )
-    .await
-    .map(|_| ())
-    .map_err(|error| sticky_failure(error, "Failed to decline the call"))
+    session
+        .calls
+        .ringing
+        .decline(notification.to_owned(), until);
+    session
+        .calls
+        .rooms_changed(BTreeSet::from([room.to_owned()]));
+    let content = message(decline_content(notification))?;
+    send(session, room, RTC_DECLINE, content, DECLINE_STICKY_DURATION)
+        .await
+        .map(|_| ())
+        .map_err(|error| sticky_failure(error, "Failed to decline the call"))
 }
 
 /// Sends sticky for `duration` where the server makes events sticky, as an

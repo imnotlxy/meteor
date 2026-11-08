@@ -42,6 +42,34 @@ class CallLayer extends StatefulWidget {
 
 class _CallLayerState extends State<CallLayer> {
   final _placement = CallScreenPlacement();
+  StreamSubscription<void>? _screenRequests;
+
+  @override
+  void initState() {
+    super.initState();
+    _followScreenRequests();
+  }
+
+  @override
+  void didUpdateWidget(CallLayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.center != widget.center) _followScreenRequests();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_screenRequests?.cancel());
+    super.dispose();
+  }
+
+  void _followScreenRequests() {
+    unawaited(_screenRequests?.cancel());
+    _screenRequests = widget.center?.screenRequests.listen(
+      (_) => WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _showCallScreen(),
+      ),
+    );
+  }
 
   void _showCallScreen() {
     final center = widget.center;

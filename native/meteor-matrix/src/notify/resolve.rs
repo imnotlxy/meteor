@@ -2,7 +2,7 @@
 //! Both ways of getting at the event end here, so that they can't disagree.
 
 use super::preview::{PreviewDraft, describe};
-use crate::ops::notification_rings;
+use crate::ops::notification_ringing;
 use crate::rooms::{
     RoomsModel,
     event_log::{effective_raw, is_undecrypted, stored_event},
@@ -101,11 +101,12 @@ pub(super) async fn present_event(
     if facts.sender_is_ignored || !facts.verdict.notifies {
         return Ok(pushed.empty(PushNotificationStatus::FilteredOut));
     }
+    let mut ringing = None;
     if is_call_notification(&raw) && !is_undecrypted(event) {
-        let rings = notification_rings(rooms.store(), &pushed.room_id, rooms.own_user_id(), &raw)
+        ringing = notification_ringing(rooms.store(), &pushed.room_id, rooms.own_user_id(), &raw)
             .await
             .map_err(|error| error.to_string())?;
-        if !rings {
+        if ringing.is_none() {
             return Ok(pushed.empty(PushNotificationStatus::FilteredOut));
         }
     }
@@ -140,6 +141,7 @@ pub(super) async fn present_event(
         is_mention: facts.verdict.highlights,
         is_noisy: facts.verdict.sounds,
         awaiting_key: false,
+        ringing,
         error: None,
     })
 }
@@ -181,6 +183,7 @@ pub(super) async fn present_invite(
         is_mention: invite.verdict.highlights,
         is_noisy: invite.verdict.sounds,
         awaiting_key: false,
+        ringing: None,
         error: None,
     }))
 }

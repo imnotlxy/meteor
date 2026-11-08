@@ -35,6 +35,8 @@ dependencies:
     path: packages/meteor_push
   meteor_speech:
     path: packages/meteor_speech
+  meteor_telecom:
+    path: packages/meteor_telecom
   code_assets: ^2.1.0
   hooks: ^2.2.0
   path_provider: ^2.1.6

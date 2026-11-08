@@ -1810,6 +1810,13 @@ class AppLocalizationsZh extends AppLocalizations {
       'This device notifies only for messages that mention you, whatever the rules above say';
 
   @override
+  String get settingsFullScreenCalls => 'Show calls on the full screen';
+
+  @override
+  String get settingsFullScreenCallsDescription =>
+      'Android shows incoming calls only as a notification for now. Allow Meteor to use full screen notifications to see calls over the lock screen.';
+
+  @override
   String get settingsPushProviderDisabledDescription =>
       'Notifications only while Meteor is running';
 
@@ -4084,6 +4091,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get callDecline => 'Decline';
 
   @override
+  String get callChannelRinging => 'Incoming calls';
+
+  @override
+  String get callChannelOngoing => 'Ongoing calls';
+
+  @override
   String get callCalling => 'Calling…';
 
   @override
@@ -4168,6 +4181,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get callMinimize => 'Minimize call';
+
+  @override
+  String get callRouteEarpiece => 'Phone earpiece';
+
+  @override
+  String get callRouteSpeaker => 'Speakerphone';
+
+  @override
+  String get callRouteWiredHeadset => 'Wired headset';
 
   @override
   String get callClose => 'Close';
@@ -8265,6 +8287,13 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get settingsMentionsOnlyDescription => '无论上面的规则如何，此设备只在消息提及你时通知';
 
   @override
+  String get settingsFullScreenCalls => '全屏显示来电';
+
+  @override
+  String get settingsFullScreenCallsDescription =>
+      'Android 目前只用通知显示来电。允许 Meteor 使用全屏通知后，来电会显示在锁屏上。';
+
+  @override
   String get settingsPushProviderDisabledDescription => '仅在 Meteor 运行时通知';
 
   @override
@@ -10430,6 +10459,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get callDecline => '拒绝';
 
   @override
+  String get callChannelRinging => '来电';
+
+  @override
+  String get callChannelOngoing => '进行中的通话';
+
+  @override
   String get callCalling => '正在呼叫…';
 
   @override
@@ -10511,6 +10546,15 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get callMinimize => '收起通话';
+
+  @override
+  String get callRouteEarpiece => '听筒';
+
+  @override
+  String get callRouteSpeaker => '免提';
+
+  @override
+  String get callRouteWiredHeadset => '有线耳机';
 
   @override
   String get callClose => '关闭';

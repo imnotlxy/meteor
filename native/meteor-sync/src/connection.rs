@@ -6,9 +6,9 @@ use crate::{
     config::{
         ALL_ROOMS_LIST, E2EE_CONNECTION, LIST_TIMELINE_LIMIT, NETWORK_TIMEOUT, POLL_TIMEOUT,
         PUSH_KEY_NEWS_CONNECTION, PUSH_KEYS_CONNECTION, PUSH_ROOM_CONNECTION,
-        PUSH_ROOM_TIMELINE_LIMIT, ROOMS_CONNECTION, SUBSCRIPTION_TIMELINE_LIMIT, WINDOW_LIFESPAN,
-        e2ee_extensions, list_required_state, push_keys_extensions, push_room_extensions,
-        rooms_extensions, subscription_required_state,
+        PUSH_ROOM_TIMELINE_LIMIT, RING_WATCH_CONNECTION, ROOMS_CONNECTION,
+        SUBSCRIPTION_TIMELINE_LIMIT, WINDOW_LIFESPAN, e2ee_extensions, list_required_state,
+        push_keys_extensions, push_room_extensions, rooms_extensions, subscription_required_state,
     },
     subscriptions::Subscriptions,
     window::ListWindow,
@@ -142,8 +142,11 @@ struct Sent {
 /// The part of a connection that only the rooms connection has.
 #[derive(Debug)]
 struct RoomsState {
-    /// Only the subscriptions, once: a look at a room rather than a room list.
+    /// Only the subscriptions: a look at a room rather than a room list.
     single_look: bool,
+    /// The look goes on: after the first answer the server holds each
+    /// request until the room has news.
+    keeps_looking: bool,
     list_state: StateSelectors,
     subscription_state: StateSelectors,
     window: ListWindow,
@@ -219,6 +222,9 @@ struct Failures {
 #[derive(Debug)]
 pub struct Connection {
     conn_id: &'static str,
+    /// Tells apart connections of one kind that run at once, which the
+    /// server knows by name.
+    instance: Option<u32>,
     generation: Generation,
     pos: Option<String>,
     exchange: Exchange,
@@ -237,6 +243,7 @@ impl Connection {
             generation,
             Some(RoomsState {
                 single_look: false,
+                keeps_looking: false,
                 list_state: StateSelectors::new(list_required_state(user_id)),
                 subscription_state: StateSelectors::new(subscription_required_state(user_id)),
                 window: ListWindow::Priming,
@@ -262,6 +269,7 @@ impl Connection {
             generation,
             Some(RoomsState {
                 single_look: true,
+                keeps_looking: false,
                 list_state: StateSelectors::new(Vec::new()),
                 subscription_state: StateSelectors::new(subscription_required_state(user_id)),
                 window: ListWindow::Priming,
@@ -271,6 +279,25 @@ impl Connection {
             }),
         );
         connection.open_room(room_id);
+        connection
+    }
+
+    /// Keeps looking at `room_id` for a process that watches a call ring:
+    /// the first request answers at once, and each one after waits for news
+    /// of the room. Nothing of it is kept, so it starts from no position.
+    /// Watches that run at once each have an `instance` of their own.
+    pub fn ring_watch(
+        user_id: &UserId,
+        room_id: &RoomId,
+        instance: u32,
+        generation: Generation,
+    ) -> Self {
+        let mut connection = Self::push_room(user_id, room_id, generation);
+        connection.conn_id = RING_WATCH_CONNECTION;
+        connection.instance = Some(instance);
+        if let Some(rooms) = connection.rooms.as_mut() {
+            rooms.keeps_looking = true;
+        }
         connection
     }
 
@@ -297,6 +324,7 @@ impl Connection {
     ) -> Self {
         Self {
             conn_id,
+            instance: None,
             generation,
             pos,
             exchange: Exchange::Idle,
@@ -338,7 +366,10 @@ impl Connection {
         }
 
         let mut request = v5::Request::new();
-        request.conn_id = Some(self.conn_id.to_owned());
+        request.conn_id = Some(match self.instance {
+            Some(instance) => format!("{}-{instance}", self.conn_id),
+            None => self.conn_id.to_owned(),
+        });
         request.pos = self.pos.clone();
 
         let requested_end = match &mut self.rooms {
@@ -348,6 +379,9 @@ impl Connection {
                 }
                 let requested_end = rooms.window.requested_end(rooms.list_count);
                 rooms.fill(&mut request, requested_end);
+                if rooms.keeps_looking && self.pos.is_some() {
+                    request.timeout = Some(POLL_TIMEOUT);
+                }
                 Some(requested_end)
             }
             None if self.conn_id == PUSH_KEYS_CONNECTION => {

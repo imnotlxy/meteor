@@ -584,3 +584,39 @@ fn a_sent_ring_ends_once_someone_else_is_in_the_call() {
     assert_eq!(ring.state(&users(&[]), true, ts(20_000)), None);
     assert_eq!(ring.state(&users(&[BOB]), true, ts(200_000)), None);
 }
+
+#[test]
+fn a_ring_that_stops_tells_why() {
+    let bob = user_id!("@bob:localhost");
+    let ring = owned_event_id!("$ring");
+    let silenced = |room: &Room, now: u64| room.rung_for(bob, now).silenced(&ring);
+
+    let room = Room::rung();
+    assert_eq!(silenced(&room, 2_000), None);
+    assert_eq!(silenced(&room, 91_000), Some(Silence::RangOut));
+    assert_eq!(
+        room.rung_for(bob, 2_000)
+            .silenced(&owned_event_id!("$other")),
+        None
+    );
+
+    let mut declined = Room::rung();
+    declined.declined.insert(ring.clone());
+    assert_eq!(silenced(&declined, 2_000), Some(Silence::Declined));
+
+    let mut answered = Room::rung();
+    answered.own_activity.push(ts(1_500));
+    assert_eq!(silenced(&answered, 2_000), Some(Silence::Answered));
+    let mut joined = Room::rung();
+    joined.members = members(&[(ALICE, "ALICEDEVICE"), (BOB, "BOBDEVICE")]);
+    assert_eq!(silenced(&joined, 2_000), Some(Silence::Answered));
+
+    let mut hung_up = Room::rung();
+    hung_up.members = members(&[]);
+    assert_eq!(silenced(&hung_up, 2_000), Some(Silence::CallerLeft));
+    let mut rang_again = Room::rung();
+    rang_again
+        .notifications
+        .push(notification("$again", ALICE, 1_500, ring_content(1_500)));
+    assert_eq!(silenced(&rang_again, 2_000), Some(Silence::CallerLeft));
+}

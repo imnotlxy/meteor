@@ -8,6 +8,8 @@ import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/call/call_media_controller.dart';
 import 'package:meteor/services/call/call_media_devices.dart';
 import 'package:meteor/services/call/call_session_link.dart';
+import 'package:meteor/services/call/call_system.dart';
+import 'package:meteor/services/call/ring_watch.dart';
 import 'package:meteor/services/native/hub.dart';
 
 const dm = '!dm:x';
@@ -336,9 +338,78 @@ IncomingCall incoming({
   expiresAt: DateTime(2030),
 );
 
+/// The system's side of calls, which logs what it hears apart from the
+/// call center's other doings.
+class FakeCallSystem implements CallSystem {
+  final log = <String>[];
+  final actionController = StreamController<TelecomAction>.broadcast();
+  var takesAudio = true;
+  TelecomCall? pending;
+
+  @override
+  Future<bool> dial(TelecomCall call) async {
+    log.add('dial ${call.roomId} ${call.name}');
+    return takesAudio;
+  }
+
+  @override
+  Future<bool> answer(TelecomCall call) async {
+    log.add('answer ${call.roomId} ${call.eventId}');
+    if (pending?.roomId == call.roomId) pending = null;
+    return takesAudio;
+  }
+
+  var _claims = 0;
+
+  /// Whose ring each call is, as the call center told it.
+  final rang = <TelecomCall>[];
+
+  /// What the system answers a ring after, if not at once.
+  Future<void>? ringing;
+
+  @override
+  Future<TelecomRing?> ring(TelecomCall call) async {
+    log.add('ring ${call.roomId} ${call.eventId} ${call.name}');
+    await ringing;
+    rang.add(call);
+    return TelecomRing(call, ++_claims, isNew: true);
+  }
+
+  @override
+  Future<void> activate(String? accountId, String roomId) async =>
+      log.add('activate $roomId');
+
+  @override
+  Future<void> setVideo(String? accountId, String roomId, bool video) async =>
+      log.add('video $roomId $video');
+
+  @override
+  Future<void> route(String? accountId, String roomId, String routeId) async =>
+      log.add('route $roomId $routeId');
+
+  @override
+  Future<void> end(String? accountId, String roomId, TelecomEnd end) async =>
+      log.add('end $roomId ${end.name}');
+
+  @override
+  Future<void> ringStopped(TelecomRing ring, TelecomEnd end) async => log.add(
+    'ring stopped ${ring.call.roomId} ${ring.call.eventId} ${end.name}',
+  );
+
+  @override
+  Future<void> release(TelecomRing ring) async =>
+      log.add('release ${ring.call.roomId} ${ring.call.eventId}');
+
+  @override
+  Future<TelecomCall?> pendingAnswer() async => pending;
+
+  @override
+  Stream<TelecomAction> get actions => actionController.stream;
+}
+
 /// A call center over fakes, with each media it made by room.
 class CallHarness {
-  CallHarness() {
+  CallHarness({String? accountId = me}) {
     directory = FakeDirectory(log);
     microphone = FakeMicrophone(log);
     center = CallCenter(
@@ -351,8 +422,25 @@ class CallHarness {
         media.add(made);
         return made;
       },
+      system: system,
+      accountId: accountId,
+      watchRing: (call) {
+        final watch = Completer<RingEnd>();
+        ringWatches[call.eventId] = watch;
+        return (
+          end: watch.future,
+          cancel: () {
+            if (!watch.isCompleted) watch.complete(RingEnd.untold);
+          },
+        );
+      },
     );
   }
+
+  final system = FakeCallSystem();
+
+  /// The ring watch of each ringing call by its event, which the test ends.
+  final ringWatches = <String, Completer<RingEnd>>{};
 
   final log = <String>[];
   final link = FakeLink();

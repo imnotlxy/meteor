@@ -408,6 +408,43 @@ enum Decryption {
     Failed,
 }
 
+/// Decrypts what `machine` can of the encrypted sticky events in `store`,
+/// for a process that runs no session of the account. Whether any lacked
+/// their key.
+pub(crate) async fn decrypt_sticky_with(
+    store: &Store,
+    machine: &OlmMachine,
+) -> Result<bool, StoreError> {
+    let now = MilliSecondsSinceUnixEpoch::now();
+    let waiting = store
+        .read(move |tx| tx.undecrypted_sticky_events(now))
+        .await?;
+    let mut decrypted = Vec::new();
+    let mut lacking = false;
+    for row in waiting {
+        match decrypt(machine, &row).await {
+            Decryption::Clear(clear) => decrypted.push((row, clear)),
+            Decryption::LacksKey => lacking = true,
+            Decryption::Failed => {}
+        }
+    }
+    store
+        .write_replayable(move |tx| {
+            for (row, clear) in &decrypted {
+                tx.put_clear_sticky_event(
+                    &row.room_id,
+                    &row.event_id,
+                    &clear.event_type,
+                    clear.sticky_key.as_deref(),
+                    &clear.raw,
+                )?;
+            }
+            Ok(())
+        })
+        .await?;
+    Ok(lacking)
+}
+
 async fn decrypt(machine: &OlmMachine, row: &StickyEventRow) -> Decryption {
     let wire = row.raw.clone().cast_unchecked::<EncryptedEvent>();
     let result = machine

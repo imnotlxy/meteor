@@ -6,7 +6,7 @@ use super::{Call, Routed};
 use meteor_dto::AccountId;
 use meteor_matrix::{
     accounts::{Account, layout::AccountDir},
-    notify::{self, ActionOutcome, NotificationScope, Resolving},
+    notify::{self, ActionOutcome, NotificationScope, Resolving, Silence},
 };
 use std::{future::Future, path::PathBuf, sync::Arc};
 use tokio::runtime::Builder;
@@ -105,6 +105,38 @@ pub(in crate::ffi) fn notification_action(
         .await
     })
     .unwrap_or(given_up)
+}
+
+/// Why a call a push rang stopped ringing, `None` if that can't be told.
+pub(in crate::ffi) fn watch_ring(
+    data_dir: &str,
+    account_id: Option<&str>,
+    room_id: &str,
+    event_id: &str,
+    cancel: CancellationToken,
+) -> Option<Silence> {
+    let scope = scope(data_dir, account_id);
+    let (room_id, event_id) = (room_id.to_owned(), event_id.to_owned());
+    run_to_end(async move {
+        notify::watch_ring(scope, &room_id, &event_id, cancel, &running_account).await
+    })
+    .flatten()
+}
+
+/// Runs the decline button of a call's notification.
+pub(in crate::ffi) fn decline_call(
+    data_dir: &str,
+    account_id: Option<&str>,
+    room_id: &str,
+    event_id: &str,
+    cancel: CancellationToken,
+) -> ActionOutcome {
+    let scope = scope(data_dir, account_id);
+    let (room_id, event_id) = (room_id.to_owned(), event_id.to_owned());
+    run_to_end(async move {
+        notify::decline_call(scope, &room_id, &event_id, cancel, &running_account).await
+    })
+    .unwrap_or(ActionOutcome::Done)
 }
 
 #[cfg(test)]

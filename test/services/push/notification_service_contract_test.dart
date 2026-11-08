@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/services/push/push_notification_content.dart';
@@ -111,6 +112,20 @@ void main() {
     expect(waiting.map((content) => content.preview?.type), [
       MessagePreviewType.encrypted,
     ]);
+  });
+
+  test('a notification tells of the call it rings the account into', () {
+    final ringing = golden
+        .map(PushNotificationContent.fromJson)
+        .map((content) => content.ringing)
+        .nonNulls
+        .single;
+    expect(ringing.roomId, '!direct:localhost');
+    expect(ringing.eventId, r'$ring');
+    expect(ringing.caller, '@alice:localhost');
+    expect(ringing.kind, IncomingCallKind.ring);
+    expect(ringing.intent, CallIntent.video);
+    expect(ringing.expiresAt.millisecondsSinceEpoch, 90000);
   });
 
   test('Swift reads only keys Rust writes, non-null where required', () {

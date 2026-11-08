@@ -411,6 +411,32 @@
     "error": null
   },
   {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "incomingCall"
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "awaitingKey": false,
+    "ringing": {
+      "roomId": "!direct:localhost",
+      "eventId": "$ring",
+      "caller": "@alice:localhost",
+      "kind": "ring",
+      "intent": "video",
+      "expiresAtMillis": 90000
+    },
+    "error": null
+  },
+  {
     "status": "failed",
     "roomId": "!room:localhost",
     "eventId": "$event",

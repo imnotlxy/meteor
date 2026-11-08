@@ -19,6 +19,7 @@ import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/call/call_center.dart';
+import 'package:meteor/services/call/call_system.dart';
 import 'package:meteor/services/chat_backgrounds.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/linux_window_frame.dart';
@@ -44,6 +45,10 @@ import 'package:meteor/widgets/menu_row.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/verification_flows_dialog.dart';
+
+// Keeps the entrypoint of the debug build's DebugPushReceiver in the program,
+// which nothing else refers to.
+export 'package:meteor/services/push/debug_push.dart' show debugPushMain;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -146,6 +151,10 @@ class _MainAppState extends State<MainApp> {
 
   /// The calls of the account in front, while one is.
   CallCenter? _callCenter;
+  late final CallSystem _callSystem = TelecomCallSystem.platform(
+    () => appLocalizationsFor(_language),
+  );
+  StreamSubscription<TelecomAction>? _callSystemActions;
   HubException? _startupFailure;
 
   /// Counts the sessions shown, so that the next account's room list starts
@@ -230,7 +239,26 @@ class _MainAppState extends State<MainApp> {
     _verificationStatusSubscription = HubEvents.verificationStatus.listen(
       _handleVerificationStatus,
     );
+    _callSystemActions = _callSystem.actions.listen(_handleCallSystemAction);
     unawaited(_configureStorage());
+  }
+
+  /// An answer from a call's notification for an account not in front
+  /// brings that account in front, whose call center then answers it.
+  Future<void> _handleCallSystemAction(TelecomAction action) async {
+    if (action is! TelecomAnswerPending) return;
+    final accountId = action.call.accountId;
+    if (accountId == null ||
+        _authState != AppAuthState.authenticated ||
+        accountId == Hub.accountId ||
+        _isSwitchingAccount) {
+      return;
+    }
+    try {
+      await switchToAccount(accountId);
+    } on HubException {
+      // The notification stays, for the user to answer once more.
+    }
   }
 
   /// A failure here is the end of startup: no `session_restored` follows it.
@@ -258,6 +286,7 @@ class _MainAppState extends State<MainApp> {
     _sessionRestoreSubscription.cancel();
     _accountSwitchingSubscription.cancel();
     _verificationStatusSubscription.cancel();
+    unawaited(_callSystemActions?.cancel());
     unawaited(_notificationCoordinator.stop());
     _callCenter?.dispose();
     _signOut.dispose();
@@ -383,7 +412,11 @@ class _MainAppState extends State<MainApp> {
     _navigatorKey.currentState?.popUntil((route) => route.isFirst);
     _callCenter?.dispose();
     _callCenter = state == AppAuthState.authenticated
-        ? (CallCenter.forAccount(Hub.current)..start())
+        ? (CallCenter.forAccount(
+            Hub.current,
+            system: _callSystem,
+            dataDir: widget.dataDir,
+          )..start())
         : null;
     _setAuthState(state);
     final authenticated = state == AppAuthState.authenticated;

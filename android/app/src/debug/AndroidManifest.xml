@@ -4,4 +4,10 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <application>
+        <!-- Stands in for FCM on devices without Google Play services. -->
+        <receiver
+            android:name=".DebugPushReceiver"
+            android:exported="true" />
+    </application>
 </manifest>
