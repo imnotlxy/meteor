@@ -4570,6 +4570,9 @@ class AppLocalizationsZh extends AppLocalizations {
       'The link points to a message in this room.';
 
   @override
+  String get roomLinkAcceptInvite => 'Accept invite';
+
+  @override
   String newRoomInSpaceTitle(String spaceName) {
     return 'New Room in $spaceName';
   }
@@ -10387,6 +10390,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomLinkMessageHint => '链接指向这个房间里的一条消息。';
+
+  @override
+  String get roomLinkAcceptInvite => '接受邀请';
 
   @override
   String newRoomInSpaceTitle(String spaceName) {

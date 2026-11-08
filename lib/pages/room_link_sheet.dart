@@ -22,12 +22,15 @@ typedef RoomLinkJoin = Future<String> Function(
 });
 
 /// Bottom sheet for a link to a room the user is not in: previews the room
-/// and offers to join it through the servers the link names, or to ask to
-/// join a room that only lets people in on request. A request's progress
-/// shows in place as sync reports it, and it can be withdrawn.
+/// and offers to join it through the servers the link names, to accept an
+/// invite to it, or to ask to join a room that only lets people in on
+/// request. The offer follows the membership sync reports while the sheet is
+/// open, so a room joined on another device can be opened from here, and a
+/// request's progress shows in place and it can be withdrawn.
 ///
 /// Resolves to the room once it is joined, so the caller can open it; a room
-/// the lookup finds joined already resolves right away.
+/// the lookup finds joined already, by the local store or by the server's
+/// room summary, resolves right away.
 Future<DiscoverRoomEntry?> showRoomLinkSheet(
   BuildContext context,
   MatrixRoomLink link, {
@@ -126,8 +129,12 @@ class _RoomLinkSheetState extends State<_RoomLinkSheet> {
     if (!mounted) {
       return;
     }
-    if (room != null && room.isJoined && room.roomId.isNotEmpty) {
-      _closeWith(room);
+    // Sync may have told of a later membership while the lookup was on its
+    // way, and what it told is the newer of the two.
+    if (room != null &&
+        room.roomId.isNotEmpty &&
+        _ownKnocks.membershipOf(room) == SpaceRoomMembership.joined) {
+      _closeWith(_joinedEntry(room.roomId, room));
       return;
     }
     setState(() {
@@ -154,8 +161,8 @@ class _RoomLinkSheetState extends State<_RoomLinkSheet> {
     }
   }
 
-  DiscoverRoomEntry _joinedEntry(String roomId) {
-    final room = _room;
+  DiscoverRoomEntry _joinedEntry(String roomId, [DiscoverRoomEntry? found]) {
+    final room = found ?? _room;
     final link = widget.link;
     return DiscoverRoomEntry(
       roomId: roomId,
@@ -308,6 +315,12 @@ class _RoomLinkSheetState extends State<_RoomLinkSheet> {
     if (room == null) {
       return FilledButton(onPressed: _join, child: Text(l10n.discoverJoin));
     }
+    if (_ownKnocks.membershipOf(room) == SpaceRoomMembership.joined) {
+      return FilledButton(
+        onPressed: () => _closeWith(_joinedEntry(room.roomId)),
+        child: Text(l10n.discoverOpen),
+      );
+    }
     final isBusy = _ownKnocks.isBusy(room);
     return switch (knockStatus) {
       OwnKnockStatus.pending => OutlinedButton(
@@ -326,9 +339,11 @@ class _RoomLinkSheetState extends State<_RoomLinkSheet> {
         onPressed: () => unawaited(_askToJoin(room)),
         child: Text(l10n.spaceRoomAskToJoin),
       ),
-      OwnKnockStatus.none ||
-      OwnKnockStatus.accepted ||
-      OwnKnockStatus.invited => FilledButton(
+      OwnKnockStatus.accepted || OwnKnockStatus.invited => FilledButton(
+        onPressed: _join,
+        child: Text(l10n.roomLinkAcceptInvite),
+      ),
+      OwnKnockStatus.none => FilledButton(
         onPressed: _join,
         child: Text(l10n.discoverJoin),
       ),

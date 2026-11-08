@@ -1173,6 +1173,7 @@
   "discoverNoSpaceMatches": "没有与“{query}”匹配的空间",
   "discoverClearServer": "回到当前服务器",
   "roomLinkMessageHint": "链接指向这个房间里的一条消息。",
+  "roomLinkAcceptInvite": "接受邀请",
   "newRoomInSpaceTitle": "在 {spaceName} 中新建房间",
   "newRoomNotAddedToSpace": "房间已创建，但未能添加到 {spaceName}",
   "settingsKeyboardShortcuts": "键盘快捷键",

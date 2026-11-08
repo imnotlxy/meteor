@@ -7185,6 +7185,12 @@ abstract class AppLocalizations {
   /// **'The link points to a message in this room.'**
   String get roomLinkMessageHint;
 
+  /// No description provided for @roomLinkAcceptInvite.
+  ///
+  /// In en, this message translates to:
+  /// **'Accept invite'**
+  String get roomLinkAcceptInvite;
+
   /// No description provided for @newRoomInSpaceTitle.
   ///
   /// In en, this message translates to:

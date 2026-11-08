@@ -3232,6 +3232,7 @@
   },
   "discoverClearServer": "Back to the current server",
   "roomLinkMessageHint": "The link points to a message in this room.",
+  "roomLinkAcceptInvite": "Accept invite",
   "newRoomInSpaceTitle": "New Room in {spaceName}",
   "@newRoomInSpaceTitle": {
     "placeholders": {

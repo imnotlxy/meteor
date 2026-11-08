@@ -4570,6 +4570,9 @@ class AppLocalizationsEn extends AppLocalizations {
       'The link points to a message in this room.';
 
   @override
+  String get roomLinkAcceptInvite => 'Accept invite';
+
+  @override
   String newRoomInSpaceTitle(String spaceName) {
     return 'New Room in $spaceName';
   }

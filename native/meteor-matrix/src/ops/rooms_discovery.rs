@@ -4,8 +4,7 @@
 use super::rooms_membership::{finish_join, leave_one, tell_membership};
 use super::rooms_spaces::{join_action, join_rule_data, membership_data};
 use super::support::{
-    complete_members, known_membership, parse_room, room_in_state, session_of, store_failure,
-    trimmed_non_empty,
+    complete_members, known_membership, parse_room, session_of, store_failure, trimmed_non_empty,
 };
 use crate::accounts::Account;
 use crate::runtime::Session;
@@ -198,10 +197,13 @@ struct RoomPreview {
     avatar_url: Option<String>,
     is_space: bool,
     join_rule: SpaceJoinRuleData,
+    /// Only `/summary` tells it, which lets a link to a room joined elsewhere
+    /// open before sync has brought the room in.
+    membership: Option<MembershipState>,
 }
 
 impl RoomPreview {
-    fn from_summary(summary: &RoomSummary) -> Self {
+    fn from_summary(summary: &RoomSummary, membership: Option<MembershipState>) -> Self {
         Self {
             room_id: summary.room_id.clone(),
             canonical_alias: summary.canonical_alias.as_ref().map(ToString::to_string),
@@ -209,6 +211,7 @@ impl RoomPreview {
             avatar_url: summary.avatar_url.as_ref().map(ToString::to_string),
             is_space: summary.room_type == Some(RoomType::Space),
             join_rule: join_rule_data(&summary.join_rule),
+            membership,
         }
     }
 
@@ -220,6 +223,7 @@ impl RoomPreview {
             avatar_url: room.avatar_url.as_ref().map(ToString::to_string),
             is_space: room.room_type == Some(RoomType::Space),
             join_rule: directory_join_rule(&room.join_rule),
+            membership: None,
         }
     }
 
@@ -231,6 +235,7 @@ impl RoomPreview {
             avatar_url: None,
             is_space: false,
             join_rule: SpaceJoinRuleData::Unknown,
+            membership: None,
         };
         for event in state.iter().filter_map(|event| event.deserialize().ok()) {
             preview.take_in(&event);
@@ -278,7 +283,7 @@ impl RoomPreview {
             alias,
             avatar_url: self.avatar_url,
             is_space: self.is_space,
-            membership: SpaceRoomMembershipData::None,
+            membership: membership_data(self.membership.as_ref()),
             join_rule: self.join_rule,
             join_action: join_action(self.join_rule),
             via: via.to_vec(),
@@ -337,6 +342,7 @@ fn known_preview(room: &crate::rooms::KnownRoom) -> RoomPreview {
             .map_or(SpaceJoinRuleData::Unknown, |rule| {
                 join_rule_data(&JoinRuleSummary::from(rule))
             }),
+        membership: Some(room.membership.clone()),
     }
 }
 
@@ -351,7 +357,10 @@ async fn summary_preview(
     }
     let request = get_summary::v1::Request::new(address.to_owned(), via);
     let response = session.send_until_answered(request).await.ok()?;
-    Some(RoomPreview::from_summary(&response.summary))
+    Some(RoomPreview::from_summary(
+        &response.summary,
+        response.membership,
+    ))
 }
 
 /// An alias can be searched for. A room ID can't, so all there is to do then
@@ -515,10 +524,41 @@ fn is_join_refusal(error: &NetError) -> bool {
 /// Withdraws a pending request to join, which leaves the room.
 pub async fn retract_knock(account: &Arc<Account>, room_id: &str) -> Result<(), HubError> {
     let session = session_of(account)?;
-    let room = room_in_state(&session, room_id, MembershipState::Knock).await?;
+    let room = parse_room(room_id)?;
+    let known = session
+        .rooms
+        .membership(room.clone())
+        .await
+        .map_err(store_failure)?;
+    let membership = match known {
+        Some(membership) => membership,
+        None => membership_on_the_server(&session, &room).await?,
+    };
+    if membership != MembershipState::Knock {
+        return Err(HubError::invalid(format!(
+            "The membership in room {room} is {membership}, not knock"
+        )));
+    }
     leave_one(account, &session, &room, &MembershipState::Knock)
         .await
         .map_err(|error| error.to_hub("Failed to withdraw the request to join"))
+}
+
+/// A request sent from another device shows in `/summary` before sync brings
+/// the room. Leaving takes back whatever membership there is, so the own
+/// server is asked first that it is still a request and not, say, a join
+/// made elsewhere since.
+async fn membership_on_the_server(
+    session: &Session,
+    room: &RoomId,
+) -> Result<MembershipState, HubError> {
+    let own_server = session.crypto.machine().user_id().server_name().to_owned();
+    let request = get_summary::v1::Request::new(room.to_owned().into(), vec![own_server]);
+    let response = session
+        .send_until_answered(request)
+        .await
+        .map_err(|error| error.to_hub("Failed to withdraw the request to join"))?;
+    Ok(response.membership.unwrap_or(MembershipState::Leave))
 }
 
 /// The user's own membership of the room now, which `own_membership_changed`

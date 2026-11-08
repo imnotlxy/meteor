@@ -650,3 +650,83 @@ async fn a_link_goes_by_the_stored_members_while_offline() {
         Ok(vec!["localhost".to_owned()])
     );
 }
+
+#[tokio::test]
+async fn a_lookup_takes_the_membership_the_summary_tells_of_a_room_sync_has_not_brought() {
+    let (app, account) = signed_in("a_lookup_takes_the_membership_the_summary_tells").await;
+    for (membership, expected) in [
+        ("join", SpaceRoomMembershipData::Joined),
+        ("invite", SpaceRoomMembershipData::Invited),
+        ("knock", SpaceRoomMembershipData::Knocked),
+        ("leave", SpaceRoomMembershipData::Left),
+    ] {
+        let summary = json!({
+            "room_id": "!club:example.org",
+            "name": "Book Club",
+            "num_joined_members": 3,
+            "world_readable": false,
+            "guest_can_join": false,
+            "join_rule": "public",
+            "membership": membership,
+        });
+        answer(&app, "/summary", Route::ok(summary));
+
+        let room = lookup_room_address(&account, "!club:example.org", &[]).await;
+
+        assert_eq!(found(room).membership, expected, "{membership}");
+    }
+}
+
+#[tokio::test]
+async fn a_lookup_without_a_membership_in_the_summary_knows_of_none() {
+    let (app, account) = signed_in("a_lookup_without_a_membership_in_the_summary").await;
+    let summary = json!({
+        "room_id": "!club:example.org",
+        "num_joined_members": 3,
+        "world_readable": false,
+        "guest_can_join": false,
+        "join_rule": "public",
+    });
+    answer(&app, "/summary", Route::ok(summary));
+
+    let room = lookup_room_address(&account, "!club:example.org", &[]).await;
+
+    assert_eq!(found(room).membership, SpaceRoomMembershipData::None);
+}
+
+fn summary_telling(membership: &str) -> Route {
+    Route::ok(json!({
+        "room_id": ROOM,
+        "num_joined_members": 3,
+        "world_readable": false,
+        "guest_can_join": false,
+        "join_rule": "knock",
+        "membership": membership,
+    }))
+}
+
+#[tokio::test]
+async fn a_request_only_the_server_knows_of_is_withdrawn() {
+    let (app, account) = signed_in("a_request_only_the_server_knows_of_is_withdrawn").await;
+    answer(&app, "/summary", summary_telling("knock"));
+
+    let retracted = retract_knock(&account, ROOM).await;
+
+    assert_eq!(retracted, Ok(()));
+    assert_eq!(requests(&app, "/summary").len(), 1);
+    assert_eq!(requests(&app, "/leave").len(), 1);
+}
+
+#[tokio::test]
+async fn a_room_joined_elsewhere_since_is_not_left_by_withdrawing() {
+    let (app, account) = signed_in("a_room_joined_elsewhere_since_is_not_left").await;
+    answer(&app, "/summary", summary_telling("join"));
+
+    let retracted = retract_knock(&account, ROOM).await;
+
+    assert_eq!(
+        retracted.map_err(|error| error.code),
+        Err(ErrorCode::Invalid)
+    );
+    assert!(requests(&app, "/leave").is_empty());
+}
