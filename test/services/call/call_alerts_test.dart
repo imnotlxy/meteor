@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,11 +7,19 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/services/call/call_alerts.dart';
 import 'package:meteor/services/call/call_center.dart';
-import 'package:meteor/services/linux_notifications.dart';
+import 'package:meteor/services/call/call_notifications.dart';
 
 import '../../pages/call/call_fakes.dart';
 
 void main() {
+  test('the ring is shipped in a form for each platform\'s player', () {
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    for (final asset in [AssetRingtone.oggAsset, AssetRingtone.aacAsset]) {
+      expect(File(asset).existsSync(), isTrue, reason: asset);
+      expect(pubspec, contains('- $asset'), reason: asset);
+    }
+  });
+
   late CallHarness calls;
   late AlertHarness outlets;
   late List<String> actions;
@@ -37,8 +46,7 @@ void main() {
 
   tearDown(() => alerts.dispose());
 
-  LinuxCallNotificationHandlers handlers() =>
-      outlets.notifications.callHandlers!;
+  CallNotificationHandlers handlers() => outlets.notifications.callHandlers!;
 
   test('a call ringing rings, asks for attention and is notified of', () async {
     calls.directory.ring([incoming()]);
@@ -167,6 +175,55 @@ void main() {
     expect(outlets.log, isEmpty);
   });
 
+  test(
+    'a button pressed before its call rings here acts once it does, as '
+    'one of a notification an earlier run left that starts the app',
+    () async {
+      handlers().onAnswered(r'$ring', null);
+      handlers().onDeclined(r'$other');
+      await settle();
+      expect(actions, isEmpty);
+
+      calls.directory.ring([incoming()]);
+      await settle();
+      expect(actions, [r'answer $ring']);
+      expect(outlets.log, contains('present null'));
+
+      calls.directory.ring([incoming(roomId: '!other:x', eventId: r'$other')]);
+      await settle();
+      expect(actions, [r'answer $ring', r'decline $other']);
+
+      calls.directory.ring([incoming(eventId: r'$ring')]);
+      await settle();
+      expect(actions, [r'answer $ring', r'decline $other']);
+    },
+  );
+
+  test('a button of a call that stopped ringing does not wait for it to '
+      'ring again', () async {
+    calls.directory.ring([incoming()]);
+    await settle();
+    calls.directory.ring([]);
+    await settle();
+
+    handlers().onAnswered(r'$ring', null);
+    calls.directory.ring([incoming()]);
+    await settle();
+
+    expect(actions, isEmpty);
+  });
+
+  test('a call that stops ringing is withdrawn even when it was never '
+      'notified of, for the push the system may show of it', () async {
+    mayNotify = false;
+    calls.directory.ring([incoming()]);
+    await settle();
+    calls.directory.ring([]);
+    await settle();
+
+    expect(outlets.log, contains(r'withdraw $ring'));
+  });
+
   test('without leave from the settings, only the notification waits until '
       'they allow it', () async {
     mayNotify = false;
@@ -199,6 +256,8 @@ void main() {
 
     expect(outlets.log, isNot(contains(r'notify $ring')));
     expect(outlets.notifications.shown, isEmpty);
+    // The push the system may have shown of it goes all the same.
+    expect(outlets.log, contains(r'withdraw $ring'));
   });
 
   test('a call is not notified of once the settings stop allowing it while '

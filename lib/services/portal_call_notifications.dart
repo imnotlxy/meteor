@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dbus/dbus.dart';
+import 'package:meteor/services/call/call_notifications.dart';
 import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/linux_session_bus.dart';
 import 'package:meteor/services/notification_record.dart';
@@ -22,7 +23,7 @@ import 'package:meteor/services/notification_record.dart';
 /// and those an earlier run left are taken back on connecting: the portal
 /// knows the app's notifications by the IDs the app gave them, whichever
 /// run of it that was.
-class PortalCallNotifications implements LinuxCallNotifications {
+class PortalCallNotifications implements CallNotifications {
   PortalCallNotifications({
     DBusClient Function()? connect,
     NotificationRecord? record,
@@ -55,7 +56,7 @@ class PortalCallNotifications implements LinuxCallNotifications {
   Future<void> start() => _bus.open();
 
   @override
-  LinuxCallNotificationHandlers? callHandlers;
+  CallNotificationHandlers? callHandlers;
 
   /// The bus name of the running portal, the only one whose signals count.
   String? _portalOwner;
@@ -163,7 +164,7 @@ class PortalCallNotifications implements LinuxCallNotifications {
     required String callId,
     required String title,
     required String body,
-    required LinuxCallNotificationLabels labels,
+    required CallNotificationLabels labels,
     required bool ringsHere,
   }) async {
     _wanted.add(callId);
@@ -274,7 +275,7 @@ DBusDict portalCallNotification({
   required String callId,
   required String title,
   required String body,
-  required LinuxCallNotificationLabels labels,
+  required CallNotificationLabels labels,
   required bool ringsHere,
   required PortalNotificationFeatures features,
 }) {

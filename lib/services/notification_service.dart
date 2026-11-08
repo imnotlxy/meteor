@@ -10,6 +10,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/app_data_directory.dart';
+import 'package:meteor/services/darwin_call_notifications.dart';
 import 'package:meteor/services/darwin_platform.dart';
 import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/notification_actions.dart';
@@ -41,6 +42,7 @@ class NotificationService {
     Future<MessagingStyleInformation?> Function(int id)? activeStyle,
     String? Function()? runningAccountId,
     _ActionRunner? runAction,
+    bool? isMacOS,
   }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
        _avatars = avatars ?? NotificationAvatarLoader.instance,
        _raiseWindow = raiseWindow ?? _raiseWindowsWindow,
@@ -48,6 +50,9 @@ class NotificationService {
        _runningAccountId = runningAccountId ?? _accountRunningNow,
        _runAction = runAction ?? _runActionInHub {
     _activeStyle = activeStyle ?? _activeAndroidStyle;
+    darwinCallNotifications = isMacOS ?? (!kIsWeb && Platform.isMacOS)
+        ? DarwinCallNotifications(plugin: _plugin, ready: init)
+        : null;
   }
 
   @visibleForTesting
@@ -64,6 +69,7 @@ class NotificationService {
       String? reply,
     )?
     runAction,
+    bool? isMacOS,
   }) : this._(
          plugin: plugin,
          avatars: avatars,
@@ -73,6 +79,7 @@ class NotificationService {
          activeStyle: activeStyle,
          runningAccountId: runningAccountId,
          runAction: runAction,
+         isMacOS: isMacOS,
        );
 
   static final NotificationService instance = NotificationService._(
@@ -109,6 +116,10 @@ class NotificationService {
   /// The notification server messages go to on Linux, which ringing calls
   /// share.
   LinuxNotifications? get linuxNotifications => _linux;
+
+  /// The notifications of ringing calls on macOS, which go through the
+  /// plugin as the messages' do.
+  late final DarwinCallNotifications? darwinCallNotifications;
   final Future<void> Function() _raiseWindow;
   final bool _isAndroid;
   late final Future<MessagingStyleInformation?> Function(int id) _activeStyle;
@@ -1010,6 +1021,9 @@ class NotificationService {
   }
 
   void _handleNotificationResponse(NotificationResponse response) {
+    if (darwinCallNotifications?.handleResponse(response) ?? false) {
+      return;
+    }
     final target = NotificationTarget.decode(response.payload);
     if (target != null) {
       _open(target);

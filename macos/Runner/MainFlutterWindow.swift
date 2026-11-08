@@ -5,6 +5,7 @@ import UserNotifications
 class MainFlutterWindow: NSWindow {
   private var systemLinks: SystemLinks?
   private var trackpad: Trackpad?
+  private var windowAttention: WindowAttentionChannel?
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -19,6 +20,10 @@ class MainFlutterWindow: NSWindow {
     systemLinksRegistrar.addApplicationDelegate(systemLinks)
     self.systemLinks = systemLinks
     self.trackpad = Trackpad(messenger: flutterViewController.engine.binaryMessenger)
+    self.windowAttention = WindowAttentionChannel(
+      window: self,
+      messenger: flutterViewController.engine.binaryMessenger
+    )
     #if METEOR_PERF
       configurePerfWindowChannel(flutterViewController: flutterViewController)
     #endif
@@ -102,6 +107,30 @@ class MainFlutterWindow: NSWindow {
           return
         }
         Self.removeDeliveredNotifications(roomId: roomId, result: result)
+      case "removeDeliveredEventNotifications":
+        guard let eventId = (call.arguments as? [String: Any])?["eventId"] as? String else {
+          result(FlutterError(
+            code: "invalid_arguments",
+            message: "Expected an event id",
+            details: nil
+          ))
+          return
+        }
+        Self.removeDeliveredNotifications(eventId: eventId, result: result)
+      case "setCallNotificationCategory":
+        guard
+          let arguments = call.arguments as? [String: Any],
+          let answer = arguments["answer"] as? String,
+          let decline = arguments["decline"] as? String
+        else {
+          result(FlutterError(
+            code: "invalid_arguments",
+            message: "Expected the labels of the call's buttons",
+            details: nil
+          ))
+          return
+        }
+        Self.setCallNotificationCategory(answer: answer, decline: decline, result: result)
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -127,6 +156,107 @@ class MainFlutterWindow: NSWindow {
       DispatchQueue.main.async {
         result(nil)
       }
+    }
+  }
+}
+
+extension MainFlutterWindow {
+  /// The notification service extension shows a call's push as well when
+  /// the app is not in front, which the app's own notification of the call
+  /// stands in for.
+  fileprivate static func removeDeliveredNotifications(
+    eventId: String,
+    result: @escaping FlutterResult
+  ) {
+    let center = UNUserNotificationCenter.current()
+    center.getDeliveredNotifications { notifications in
+      let identifiers = EventPushes.identifiers(
+        in: notifications.map {
+          DeliveredNotification(
+            identifier: $0.request.identifier,
+            userInfo: $0.request.content.userInfo
+          )
+        },
+        eventId: eventId
+      )
+      if !identifiers.isEmpty {
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+      }
+      DispatchQueue.main.async {
+        result(nil)
+      }
+    }
+  }
+
+  /// Set from Dart rather than with the plugin's other categories, as the
+  /// labels follow the app's language, which may change while it runs.
+  fileprivate static func setCallNotificationCategory(
+    answer: String,
+    decline: String,
+    result: @escaping FlutterResult
+  ) {
+    let center = UNUserNotificationCenter.current()
+    center.getNotificationCategories { categories in
+      center.setNotificationCategories(
+        CallNotificationCategory.replacing(
+          in: categories,
+          with: CallNotificationCategory.make(answer: answer, decline: decline)
+        )
+      )
+      DispatchQueue.main.async {
+        result(nil)
+      }
+    }
+  }
+}
+
+/// The window's side of a call ringing on `cc.lxy.meteor/window_attention`,
+/// as the Linux runner offers it: the Dock icon asks for attention, and the
+/// window comes forward when the user answers from a notification.
+final class WindowAttentionChannel {
+  private let channel: FlutterMethodChannel
+  private let attention = CallAttention(application: NSApp)
+  private var activationObserver: NSObjectProtocol?
+
+  init(window: NSWindow, messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "cc.lxy.meteor/window_attention", binaryMessenger: messenger)
+    activationObserver = NotificationCenter.default.addObserver(
+      forName: NSApplication.didBecomeActiveNotification,
+      object: nil,
+      queue: .main
+    ) { [attention] _ in
+      attention.applicationDidBecomeActive()
+    }
+    channel.setMethodCallHandler { [attention, weak window] call, result in
+      switch call.method {
+      case "request":
+        attention.request()
+        result(nil)
+      case "clear":
+        attention.clear()
+        result(nil)
+      case "present":
+        // Only for what the user did in a notification, never to ask for
+        // attention: see `CallAttention`.
+        if #available(macOS 14.0, *) {
+          NSApp.activate()
+        } else {
+          NSApp.activate(ignoringOtherApps: true)
+        }
+        if window?.isMiniaturized == true {
+          window?.deminiaturize(nil)
+        }
+        window?.makeKeyAndOrderFront(nil)
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  deinit {
+    if let activationObserver {
+      NotificationCenter.default.removeObserver(activationObserver)
     }
   }
 }

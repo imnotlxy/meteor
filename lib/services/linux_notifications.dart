@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dbus/dbus.dart';
+import 'package:meteor/services/call/call_notifications.dart';
 import 'package:meteor/services/linux_session_bus.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_record.dart';
@@ -29,7 +30,7 @@ import 'package:meteor/services/notification_record.dart';
 /// The notifications of calls, which never expire, are written down in
 /// [callRecord] while they are up, by their server and ID, and those an
 /// earlier run left are taken back on connecting to the same server.
-class LinuxNotifications implements LinuxCallNotifications {
+class LinuxNotifications implements CallNotifications {
   LinuxNotifications({
     DBusClient Function()? connect,
     NotificationRecord? callRecord,
@@ -66,7 +67,7 @@ class LinuxNotifications implements LinuxCallNotifications {
   LinuxNotificationHandlers _handlers = const LinuxNotificationHandlers();
 
   @override
-  LinuxCallNotificationHandlers? callHandlers;
+  CallNotificationHandlers? callHandlers;
 
   /// The bus name of the running server, the only one whose signals count.
   String? _serverOwner;
@@ -331,7 +332,7 @@ class LinuxNotifications implements LinuxCallNotifications {
     required String callId,
     required String title,
     required String body,
-    required LinuxCallNotificationLabels labels,
+    required CallNotificationLabels labels,
     required bool ringsHere,
   }) => _show(
     _Notification(
@@ -575,59 +576,6 @@ class LinuxNotificationLabels {
   final String replyPlaceholder;
 }
 
-/// The notifications of ringing calls on the Linux desktop, one per call.
-///
-/// Like the rest of desktop integration, they are a convenience: nothing
-/// here throws when they cannot be shown, and the app's own incoming call
-/// view is what the user can rely on.
-abstract interface class LinuxCallNotifications {
-  /// What the user does with them; set by whoever shows them, as calls come
-  /// and go with the account in front.
-  LinuxCallNotificationHandlers? callHandlers;
-
-  /// Shows the notification of a call ringing, under [callId], which the
-  /// [callHandlers] are given back. [ringsHere] is for a call the app rings
-  /// for itself, which the desktop is not to add a sound to.
-  Future<void> showCall({
-    required String callId,
-    required String title,
-    required String body,
-    required LinuxCallNotificationLabels labels,
-    required bool ringsHere,
-  });
-
-  /// Takes the notification of the call away, at once as far as clicks go.
-  Future<void> closeCall(String callId);
-}
-
-/// What the user does with the notification of a ringing call, each given
-/// the call's ID and, for what brings the app forward, the activation token
-/// a server may hand along.
-class LinuxCallNotificationHandlers {
-  const LinuxCallNotificationHandlers({
-    required this.onOpened,
-    required this.onAnswered,
-    required this.onDeclined,
-  });
-
-  final void Function(String callId, String? activationToken) onOpened;
-  final void Function(String callId, String? activationToken) onAnswered;
-  final void Function(String callId) onDeclined;
-}
-
-/// The words on the notification of a call.
-class LinuxCallNotificationLabels {
-  const LinuxCallNotificationLabels({
-    required this.open,
-    required this.answer,
-    required this.decline,
-  });
-
-  final String open;
-  final String answer;
-  final String decline;
-}
-
 enum _Kind { room, call }
 
 /// Rooms and calls each have a notification of their own.
@@ -654,7 +602,7 @@ class _Notification {
   final String title;
   final String body;
   final LinuxNotificationLabels? roomLabels;
-  final LinuxCallNotificationLabels? callLabels;
+  final CallNotificationLabels? callLabels;
   final PreparedNotificationAvatar? image;
   final bool silently;
 }

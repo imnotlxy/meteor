@@ -3,13 +3,13 @@ import 'dart:io';
 
 import 'package:dbus/dbus.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:meteor/services/linux_notifications.dart';
+import 'package:meteor/services/call/call_notifications.dart';
 import 'package:meteor/services/portal_call_notifications.dart';
 
 import '../support/fake_notification_portal.dart';
 import '../support/memory_notification_record.dart';
 
-const _labels = LinuxCallNotificationLabels(
+const _labels = CallNotificationLabels(
   open: 'Open',
   answer: 'Answer',
   decline: 'Decline',
@@ -30,7 +30,7 @@ void main() {
     client = DBusClient(address);
     events = [];
     notifications = PortalCallNotifications(connect: () => client)
-      ..callHandlers = LinuxCallNotificationHandlers(
+      ..callHandlers = CallNotificationHandlers(
         onOpened: (callId, token) => events.add('open $callId $token'),
         onAnswered: (callId, token) => events.add('answer $callId $token'),
         onDeclined: (callId) => events.add('decline $callId'),

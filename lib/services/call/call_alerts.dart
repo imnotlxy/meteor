@@ -11,13 +11,13 @@ import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
-import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/notification_record.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/portal_call_notifications.dart';
 
 import 'call_center.dart';
+import 'call_notifications.dart';
 
 /// Plays the ring of a call, over and over until stopped.
 abstract interface class Ringtone {
@@ -27,7 +27,14 @@ abstract interface class Ringtone {
 
 /// The ring Meteor ships, played through the app's audio player.
 class AssetRingtone implements Ringtone {
-  static const _asset = 'assets/sounds/ringtone.ogg';
+  /// [asset] in a format the platform's player decodes: AVFoundation, which
+  /// plays it on Apple platforms, knows no Ogg.
+  AssetRingtone({this.asset = oggAsset});
+
+  static const oggAsset = 'assets/sounds/ringtone.ogg';
+  static const aacAsset = 'assets/sounds/ringtone.m4a';
+
+  final String asset;
 
   AudioPlayer? _player;
 
@@ -37,7 +44,7 @@ class AssetRingtone implements Ringtone {
     final player = _player = AudioPlayer();
     try {
       await player.setLoopMode(LoopMode.one);
-      await player.setAsset(_asset);
+      await player.setAsset(asset);
       if (!identical(_player, player)) return;
       // Ends only when the ring is stopped.
       unawaited(player.play().catchError((Object _) {}, test: _isPlayback));
@@ -73,9 +80,10 @@ abstract interface class WindowAttention {
   Future<void> present(String? activationToken);
 }
 
-/// The window as the GTK runner keeps it.
-class LinuxWindowAttention implements WindowAttention {
-  const LinuxWindowAttention();
+/// The window as the runner keeps it, the GTK one on Linux and the Cocoa
+/// one on macOS.
+class RunnerWindowAttention implements WindowAttention {
+  const RunnerWindowAttention();
 
   static const _channel = MethodChannel('cc.lxy.meteor/window_attention');
 
@@ -107,14 +115,28 @@ class CallAlertOutlets {
   });
 
   /// `null` where calls are not notified of.
-  final LinuxCallNotifications? notifications;
+  final CallNotifications? notifications;
   final Ringtone ringtone;
   final WindowAttention attention;
 
-  /// Linux only so far. In a Flatpak sandbox, notifications go through the
-  /// portal; elsewhere through the notification server the messages use.
+  /// Linux and macOS. In a Flatpak sandbox, notifications go through the
+  /// portal; elsewhere through the notification server or center the
+  /// messages use.
   static CallAlertOutlets? forPlatform() {
-    if (kIsWeb || !Platform.isLinux) return null;
+    if (kIsWeb) return null;
+    if (Platform.isMacOS) {
+      const attention = RunnerWindowAttention();
+      // The runner outlives a hot restart, and with it the Dock icon's
+      // bouncing for a call of the run before.
+      unawaited(attention.clear());
+      return CallAlertOutlets(
+        notifications: NotificationService.instance.darwinCallNotifications
+          ?..start().ignore(),
+        ringtone: AssetRingtone(asset: AssetRingtone.aacAsset),
+        attention: attention,
+      );
+    }
+    if (!Platform.isLinux) return null;
     return CallAlertOutlets(
       notifications: Platform.environment.containsKey('FLATPAK_ID')
           ? (PortalCallNotifications(
@@ -122,7 +144,7 @@ class CallAlertOutlets {
             )..start().ignore())
           : NotificationService.instance.linuxNotifications,
       ringtone: AssetRingtone(),
-      attention: const LinuxWindowAttention(),
+      attention: const RunnerWindowAttention(),
     );
   }
 }
@@ -153,22 +175,31 @@ class CallAlerts {
   final void Function(IncomingCall call) _onAnswer;
   final void Function(IncomingCall call) _onDecline;
 
-  late final _handlers = LinuxCallNotificationHandlers(
-    onOpened: (callId, token) {
-      if (_ringing.containsKey(callId)) {
-        unawaited(_outlets.attention.present(token));
-      }
-    },
-    onAnswered: (callId, token) {
-      final call = _ringing[callId];
-      if (call == null) return;
+  late final _handlers = CallNotificationHandlers(
+    onOpened: (callId, token) =>
+        _act(callId, (_) => unawaited(_outlets.attention.present(token))),
+    onAnswered: (callId, token) => _act(callId, (call) {
       unawaited(_outlets.attention.present(token));
       _onAnswer(call);
-    },
-    onDeclined: (callId) {
-      if (_ringing[callId] case final call?) _onDecline(call);
-    },
+    }),
+    onDeclined: (callId) => _act(callId, _onDecline),
   );
+
+  /// What the user did with the notification of a call not ringing here
+  /// yet: one an earlier run notified of, whose button started the app
+  /// before its ringing came back.
+  final Map<String, void Function(IncomingCall call)> _waitingActions = {};
+
+  void _act(String callId, void Function(IncomingCall call) action) {
+    if (_ringing[callId] case final call?) {
+      action(call);
+    } else if (!_rang.contains(callId)) {
+      _waitingActions[callId] = action;
+    }
+  }
+
+  /// The calls that rang and stopped, whose buttons are too late.
+  final Set<String> _rang = {};
 
   /// The calls ringing, by the event that rings them.
   var _ringing = <String, IncomingCall>{};
@@ -183,7 +214,10 @@ class CallAlerts {
     final before = _ringing;
     _ringing = {for (final call in _center.ringing) call.eventId: call};
     for (final callId in before.keys) {
-      if (!_ringing.containsKey(callId)) _withdraw(callId);
+      if (!_ringing.containsKey(callId)) {
+        _rang.add(callId);
+        _withdraw(callId);
+      }
     }
     if (_ringing.keys.any((callId) => !before.containsKey(callId))) {
       unawaited(_outlets.attention.request());
@@ -194,6 +228,12 @@ class CallAlerts {
       _ringing.values.any((call) => call.kind == IncomingCallKind.ring),
     );
     reconsider();
+    // An action may change what rings, and update anew before it returns.
+    for (final callId in _waitingActions.keys.toList()) {
+      final call = _ringing[callId];
+      if (_disposed || call == null) continue;
+      _waitingActions.remove(callId)?.call(call);
+    }
   }
 
   /// Notifies of the calls not notified of yet, if the settings allow it
@@ -229,7 +269,7 @@ class CallAlerts {
       callId: call.eventId,
       title: title,
       body: body,
-      labels: LinuxCallNotificationLabels(
+      labels: CallNotificationLabels(
         open: l10n.notificationOpenAction,
         answer: l10n.callAnswer,
         decline: l10n.callDecline,
@@ -265,10 +305,11 @@ class CallAlerts {
     return (callerName ?? call.caller, body);
   }
 
+  /// Also for a call never notified of here, whose push the system may
+  /// have shown all the same.
   void _withdraw(String callId) {
-    if (_notified.remove(callId)) {
-      unawaited(_outlets.notifications?.closeCall(callId));
-    }
+    _notified.remove(callId);
+    unawaited(_outlets.notifications?.closeCall(callId));
   }
 
   void dispose() {

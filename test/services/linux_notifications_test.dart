@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:dbus/dbus.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/services/call/call_notifications.dart';
 import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/notification_avatar.dart';
 
@@ -288,7 +289,7 @@ void main() {
 
       setUp(() {
         callEvents = [];
-        notifications.callHandlers = LinuxCallNotificationHandlers(
+        notifications.callHandlers = CallNotificationHandlers(
           onOpened: (callId, token) => callEvents.add('open $callId $token'),
           onAnswered: (callId, token) =>
               callEvents.add('answer $callId $token'),
@@ -301,7 +302,7 @@ void main() {
             callId: callId,
             title: 'Bob',
             body: 'Incoming voice call',
-            labels: const LinuxCallNotificationLabels(
+            labels: const CallNotificationLabels(
               open: 'Open',
               answer: 'Answer',
               decline: 'Decline',
@@ -450,7 +451,7 @@ void main() {
         callId: callId,
         title: 'Bob',
         body: 'Incoming voice call',
-        labels: const LinuxCallNotificationLabels(
+        labels: const CallNotificationLabels(
           open: 'Open',
           answer: 'Answer',
           decline: 'Decline',

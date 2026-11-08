@@ -84,4 +84,5 @@ flutter:
   generate: true
   uses-material-design: true
   assets:
+    - assets/sounds/ringtone.m4a
     - assets/sounds/ringtone.ogg

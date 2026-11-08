@@ -8,10 +8,10 @@ import 'package:meteor/services/call/call_alerts.dart';
 import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/call/call_media_controller.dart';
 import 'package:meteor/services/call/call_media_devices.dart';
+import 'package:meteor/services/call/call_notifications.dart';
 import 'package:meteor/services/call/call_session_link.dart';
 import 'package:meteor/services/call/call_system.dart';
 import 'package:meteor/services/call/ring_watch.dart';
-import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/native/hub.dart';
 
 const dm = '!dm:x';
@@ -461,15 +461,15 @@ class CallHarness {
 }
 
 /// The desktop's notifications of calls, which tests press the buttons of.
-class FakeCallNotifications implements LinuxCallNotifications {
+class FakeCallNotifications implements CallNotifications {
   FakeCallNotifications(this.log);
 
   final List<String> log;
 
   @override
-  LinuxCallNotificationHandlers? callHandlers;
+  CallNotificationHandlers? callHandlers;
 
-  LinuxCallNotificationLabels? lastLabels;
+  CallNotificationLabels? lastLabels;
 
   /// What each call's notification up says, by call.
   final shown = <String, ({String title, String body, bool ringsHere})>{};
@@ -479,7 +479,7 @@ class FakeCallNotifications implements LinuxCallNotifications {
     required String callId,
     required String title,
     required String body,
-    required LinuxCallNotificationLabels labels,
+    required CallNotificationLabels labels,
     required bool ringsHere,
   }) async {
     log.add('notify $callId');

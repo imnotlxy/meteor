@@ -63,4 +63,42 @@ abstract final class DarwinPlatform {
       // Same as above.
     }
   }
+
+  /// Removes the delivered pushes of [eventId], which the notification
+  /// service extension showed while the app showed its own notification.
+  static Future<void> removeDeliveredEventNotifications(String eventId) async {
+    if (!isSupported) {
+      return;
+    }
+    try {
+      await _channel.invokeMethod<void>('removeDeliveredEventNotifications', {
+        'eventId': eventId,
+      });
+    } on PlatformException {
+      // Stale notifications are cosmetic; never surface failures.
+    } on MissingPluginException {
+      // Same as above.
+    }
+  }
+
+  /// Registers the category of the notifications of ringing calls, with
+  /// buttons labelled [answer] and [decline]; macOS only.
+  static Future<void> setCallNotificationCategory({
+    required String answer,
+    required String decline,
+  }) async {
+    if (kIsWeb || !Platform.isMacOS) {
+      return;
+    }
+    try {
+      await _channel.invokeMethod<void>('setCallNotificationCategory', {
+        'answer': answer,
+        'decline': decline,
+      });
+    } on PlatformException {
+      // Without it the notification still shows, without buttons.
+    } on MissingPluginException {
+      // Same as above.
+    }
+  }
 }

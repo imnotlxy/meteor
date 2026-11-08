@@ -1,5 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart'
+    show NotificationResponse, NotificationResponseType;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livekit_client/livekit_client.dart' show MediaDevice;
 import 'package:material_ui/material_ui.dart';
@@ -19,8 +23,10 @@ import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/call/call_media_controller.dart';
 import 'package:meteor/services/call/call_media_devices.dart';
 import 'package:meteor/services/call/call_system.dart';
+import 'package:meteor/services/darwin_call_notifications.dart';
 import 'package:meteor/services/native/hub.dart';
 
+import '../../support/fake_darwin_notification_plugin.dart';
 import '../../support/test_settings.dart';
 import 'call_fakes.dart';
 
@@ -299,6 +305,105 @@ void main() {
       expect(alerts.notifications.shown, isEmpty);
       expect(alerts.ringtone.playing, isFalse);
       expect(alerts.log, contains('clear attention'));
+    });
+
+    testWidgets('on macOS, the buttons of its notification answer and '
+        'decline as the app does', (tester) async {
+      final harness = CallHarness();
+      final alerts = AlertHarness();
+      final plugin = FakeDarwinNotificationPlugin();
+      final notifications = DarwinCallNotifications(
+        plugin: plugin,
+        ready: () async {},
+        registerCategory: ({required answer, required decline}) async =>
+            alerts.log.add('category $answer/$decline'),
+        removePushes: (_) async {},
+      );
+      await harness.center.start();
+      await pumpCallApp(
+        tester,
+        harness,
+        alertOutlets: CallAlertOutlets(
+          notifications: notifications,
+          ringtone: alerts.ringtone,
+          attention: alerts.attention,
+        ),
+      );
+      harness.directory.ring([
+        incoming(),
+        incoming(roomId: '!other:x', eventId: r'$other'),
+      ]);
+      await tester.pumpAndSettle();
+      final ringId = DarwinCallNotifications.notificationIdFor(r'$ring');
+      final otherId = DarwinCallNotifications.notificationIdFor(r'$other');
+      expect(plugin.delivered.keys, unorderedEquals([ringId, otherId]));
+      expect(alerts.log, contains('category Answer/Decline'));
+      expect(alerts.log, contains('ask attention'));
+
+      bool press(int id, String action) => notifications.handleResponse(
+        NotificationResponse(
+          notificationResponseType:
+              NotificationResponseType.selectedNotificationAction,
+          id: id,
+          actionId: action,
+          payload: plugin.delivered[id]!.payload,
+        ),
+      );
+
+      expect(press(otherId, DarwinCallNotifications.declineAction), isTrue);
+      await tester.pumpAndSettle();
+      expect(harness.log, contains(r'decline !other:x $other'));
+
+      expect(press(ringId, DarwinCallNotifications.answerAction), isTrue);
+      await tester.pumpAndSettle();
+      expect(harness.log, contains('join $dm audio mic=true camera=false'));
+      expect(find.byType(CallPage), findsOneWidget);
+      expect(alerts.log, contains('present null'));
+
+      harness.directory.ring([]);
+      await tester.pumpAndSettle();
+      expect(plugin.delivered, isEmpty);
+      expect(alerts.ringtone.playing, isFalse);
+      expect(alerts.log, contains('clear attention'));
+    });
+
+    testWidgets('on macOS, answering from a notification that starts the '
+        'app answers once the call rings again', (tester) async {
+      final harness = CallHarness();
+      final alerts = AlertHarness();
+      final plugin = FakeDarwinNotificationPlugin();
+      final notifications = DarwinCallNotifications(
+        plugin: plugin,
+        ready: () async {},
+        removePushes: (_) async {},
+        registerCategory: ({required answer, required decline}) async {},
+      );
+      // What the system hands over at launch, before any account is up.
+      notifications.handleResponse(
+        NotificationResponse(
+          notificationResponseType:
+              NotificationResponseType.selectedNotificationAction,
+          actionId: DarwinCallNotifications.answerAction,
+          payload: jsonEncode({'call': r'$ring'}),
+        ),
+      );
+      await harness.center.start();
+      await pumpCallApp(
+        tester,
+        harness,
+        alertOutlets: CallAlertOutlets(
+          notifications: notifications,
+          ringtone: alerts.ringtone,
+          attention: alerts.attention,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(harness.log, isNot(contains(startsWith('join'))));
+
+      harness.directory.ring([incoming()]);
+      await tester.pumpAndSettle();
+      expect(harness.log, contains('join $dm audio mic=true camera=false'));
+      expect(find.byType(CallPage), findsOneWidget);
     });
 
     testWidgets('the keyboard answers and declines', (tester) async {
