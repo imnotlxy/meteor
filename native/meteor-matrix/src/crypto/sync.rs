@@ -6,9 +6,16 @@
 //! position follows afterwards: a crash in between repeats a request whose
 //! device lists do no harm twice, and whose to-device events are gone from the
 //! server. The other way around, they would be lost.
+//!
+//! The request goes out without the lease, which would otherwise be renewed
+//! for as long as the server sits on a long poll, an fsync'd write every few
+//! dozen milliseconds while nothing happens. The lease is taken once the
+//! answer is in, and the token read again under it: if another process moved
+//! it meanwhile, that process took in what the answer holds, and the answer
+//! is dropped. If not, nobody can move it before the answer is saved.
 
 use super::{
-    driver::{CryptoDriver, CryptoError},
+    driver::{CryptoDriver, CryptoError, CryptoGuard},
     parked::{park_call_keys, take_parked_call_keys},
     pause,
 };
@@ -43,8 +50,9 @@ pub enum Round {
     /// how to go on.
     Failed(Recovery),
     /// Another process took over the store while the answer was on its way.
-    /// Nothing of it was stored: what it held is still on the server for the
-    /// next round, which starts from the token that process left.
+    /// Nothing of it was stored: what it held is still on the server, or was
+    /// taken in by that process, and the next round starts from the token
+    /// that process left.
     Outrun,
 }
 
@@ -77,6 +85,8 @@ pub trait E2eeHost: Send + Sync {
 /// A request that got through to its end, one way or the other.
 struct Answered {
     token: RequestToken,
+    /// The to-device token the request acknowledged.
+    since: Option<String>,
     response: Result<v5::Response, NetError>,
     /// How far this settles [`CatchUp`](super::CatchUp), if it was sent for it.
     covered: Option<u64>,
@@ -140,9 +150,10 @@ impl E2eeSync {
         }
     }
 
-    /// One exchange with the server, under the lease from before `since` is
-    /// read until the answer is stored: another process that took its turn in
-    /// between would be sent the same to-device events.
+    /// One exchange with the server. What it brings is saved only if the
+    /// to-device token is still the one the request acknowledged, checked and
+    /// saved under one lease: another process that took its turn in between
+    /// was sent the same to-device events.
     pub async fn round(&mut self) -> Result<Round, CryptoError> {
         match self.exchange().await {
             Err(_) if self.driver.lost_turn() => {
@@ -155,13 +166,13 @@ impl E2eeSync {
     }
 
     async fn exchange(&mut self) -> Result<Round, CryptoError> {
-        let guard = self.driver.guard().await?;
         self.driver.catch_up().reachable();
         let Answered {
             token,
+            since,
             response,
             covered,
-        } = self.ask(&guard).await?;
+        } = self.ask().await?;
         crash_point!("crypto.sync.response.after");
         let batch = match response {
             Ok(response) => self.connection.on_response(token, response)?,
@@ -173,10 +184,17 @@ impl E2eeSync {
         };
         self.last_heard = Instant::now();
 
-        if !self.driver.machine_is_current().await? {
-            self.connection.abandon(batch.id())?;
-            return Ok(Round::Outrun);
-        }
+        let guard = match self.lease_to_save(&since).await {
+            Ok(Some(guard)) => guard,
+            Ok(None) => {
+                self.connection.abandon(batch.id())?;
+                return Ok(Round::Outrun);
+            }
+            Err(error) => {
+                self.connection.abandon(batch.id())?;
+                return Err(error);
+            }
+        };
         pause::at("crypto.sync.store.before").await;
         let changes = match self.store_batch(&guard, &batch).await {
             Ok(changes) => changes,
@@ -194,17 +212,38 @@ impl E2eeSync {
         Ok(Round::Applied(changes))
     }
 
+    /// The lease for saving an answer to a request that acknowledged `since`,
+    /// or `None` if another process took in what it holds meanwhile.
+    async fn lease_to_save(
+        &self,
+        since: &Option<String>,
+    ) -> Result<Option<CryptoGuard>, CryptoError> {
+        let guard = self.driver.guard().await?;
+        if !self.driver.machine_is_current().await? {
+            return Ok(None);
+        }
+        let current = self.driver.to_device_token().await?;
+        Ok((current == *since).then_some(guard))
+    }
+
     /// Sends the next request, and when someone comes to wait for what the
     /// server holds, trades a long poll for one that the server answers right
-    /// away. The lease stays through that, so no other process gets a turn.
-    async fn ask(&mut self, machine: &OlmMachine) -> Result<Answered, CryptoError> {
+    /// away. No lease is held through either: the token is checked again
+    /// before anything of the answer is saved.
+    async fn ask(&mut self) -> Result<Answered, CryptoError> {
         loop {
+            let since = self.driver.to_device_token().await?;
             let outgoing = self.connection.next_request(RequestInput {
-                to_device_since: machine.store().next_batch_token().await?,
+                to_device_since: since.clone(),
                 quiet_for: self.last_heard.elapsed(),
             })?;
             if outgoing.starts_new_session() {
-                machine.mark_all_tracked_users_as_dirty().await?;
+                let marked = self.mark_tracked_users_as_dirty().await;
+                if let Err(error) = marked {
+                    // Stale only says that the exchange is over already.
+                    let _ = self.connection.cancel(outgoing.token);
+                    return Err(error);
+                }
             }
             let covered = self.driver.catch_up().wanted();
             let outgoing = match covered {
@@ -229,10 +268,19 @@ impl E2eeSync {
             };
             return Ok(Answered {
                 token,
+                since,
                 response,
                 covered,
             });
         }
+    }
+
+    /// A new session tells only what changed from then on, so everyone
+    /// tracked is fetched again.
+    async fn mark_tracked_users_as_dirty(&self) -> Result<(), CryptoError> {
+        let guard = self.driver.guard().await?;
+        guard.mark_all_tracked_users_as_dirty().await?;
+        Ok(())
     }
 
     async fn store_batch(
@@ -287,7 +335,8 @@ impl Drop for E2eeSync {
 
 /// Takes in the to-device messages waiting on the server, all of them, for a
 /// process that is after a room key. Ends when the server has none left, under
-/// one lease: the main app can't get in between and be sent the same ones.
+/// one lease: the main app may be sent the same ones meanwhile, but finds the
+/// token moved once it gets the lease, and drops them.
 ///
 /// Leaves device lists and one-time key counts to the main app, which hears
 /// of those on its own connection. A key used up here is replaced then. Call

@@ -2,8 +2,8 @@
 //! notification service extension, or Android with the app's process gone, all
 //! next to a main app that may well run in another process.
 //!
-//! Looking up the event takes no lease, which the main app can hold for a
-//! whole long poll: one sync on a connection of its own brings the room into
+//! Looking up the event takes no lease, which the main app may be holding to
+//! save a sync answer: one sync on a connection of its own brings the room into
 //! a store that is thrown away afterwards. Being separate, that store works
 //! the same whether or not the account's `meteor.sqlite3` is there yet, and
 //! never creates it. Only a key that is missing takes the lease, which then

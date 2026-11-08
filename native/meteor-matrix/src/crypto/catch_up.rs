@@ -12,8 +12,9 @@ use tokio::sync::watch;
 struct State {
     asked: u64,
     answered: u64,
-    /// The connection has the lease and is talking to the server. Otherwise
-    /// no answer is in sight, and nobody is to wait for one.
+    /// The connection is talking to the server and has not found the lease
+    /// with another process. Otherwise no answer is in sight, and nobody is
+    /// to wait for one.
     reachable: bool,
 }
 

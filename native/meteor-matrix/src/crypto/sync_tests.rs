@@ -531,8 +531,10 @@ fn damage_under_the_lease_is_told_as_damage() {
     assert!(meteor_store::is_database_damage(&error));
 }
 
+/// Another process that took a turn while the answer was on its way, and left
+/// the to-device token alone, took in nothing the answer holds.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_batch_answered_after_another_process_took_over_is_not_saved() {
+async fn a_batch_answered_after_another_process_took_a_turn_is_saved_by_a_new_machine() {
     let server = TestServer::start().await;
     let dir = crate::testing::scratch_dir("outrun-round");
     let alice = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::MainApp).await;
@@ -543,6 +545,7 @@ async fn a_batch_answered_after_another_process_took_over_is_not_saved() {
     }
     bob.send_room_key(ALICE, room_id!("!room:localhost")).await;
     let mut sync = alice.e2ee_sync().await;
+    let rebuilds = *alice.driver.rebuilds().borrow();
     let answer = server.requests.hold("/sync");
 
     let round = sync.round();
@@ -552,13 +555,103 @@ async fn a_batch_answered_after_another_process_took_over_is_not_saved() {
         answer.release();
     });
 
-    assert!(matches!(round, Ok(Round::Outrun)), "{round:?}");
-    assert_eq!(alice.room_key_count().await, 0);
-    assert_eq!(stored_pos(&alice).await, None);
-    let token = alice.driver.machine().store().next_batch_token().await;
-    assert!(matches!(token, Ok(None)), "{token:?}");
+    applied(round).await;
+    assert_eq!(*alice.driver.rebuilds().borrow(), rebuilds + 1);
+    assert_eq!(alice.room_key_count().await, 1);
+    assert!(stored_pos(&alice).await.is_some());
+}
 
+/// The long poll goes out without the lease, so a push process can take in
+/// the same to-device events meanwhile. The answer is dropped then, and the
+/// next request goes on from where that process left the token.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_whose_events_another_process_took_in_meanwhile_is_dropped() {
+    let server = TestServer::start().await;
+    let dir = crate::testing::scratch_dir("taken-in-meanwhile");
+    let alice = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::MainApp).await;
+    let bob = TestDevice::new(&server, BOB, "BOB").await;
+    for device in [&alice, &bob] {
+        let sent = device.outgoing.send_pending().await;
+        assert!(sent.is_ok(), "{sent:?}");
+    }
+    let mut sync = alice.e2ee_sync().await;
     applied(sync.round().await).await;
+    let pos = stored_pos(&alice).await;
+    let push = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::Push).await;
+    let long_polls = HeldAnswers::default();
+    server.state().e2ee_long_polls = Some(long_polls.clone());
+    bob.send_room_key(ALICE, room_id!("!room:localhost")).await;
+
+    let (round, ()) = tokio::join!(sync.round(), async {
+        long_polls.until_arrived().await;
+        let taken = take_in_waiting_keys(&push.driver, &push.net).await;
+        assert!(taken.is_ok(), "{taken:?}");
+        long_polls.release();
+    });
+
+    assert!(matches!(round, Ok(Round::Outrun)), "{round:?}");
+    assert_eq!(stored_pos(&alice).await, pos);
+    let token = push.driver.to_device_token().await;
+    let Ok(Some(token)) = token else {
+        panic!("the push process left no token: {token:?}");
+    };
+    server.state().e2ee_long_polls = None;
+    let changes = applied(sync.round().await).await;
+    assert!(
+        changes.to_device_events.is_empty() && changes.room_keys.is_empty(),
+        "{changes:?}"
+    );
+    assert_eq!(
+        server.state().syncs.last().map(|seen| seen.since.clone()),
+        Some(Some(token))
+    );
+    assert_eq!(alice.room_key_count().await, 1);
+    assert_eq!(server.state().unacknowledged(ALICE, "ALICE"), 0);
+}
+
+/// A push process asks without the e2ee extension, so a dropped answer was
+/// the only one to tell of a device change and of keys used up. The position
+/// stays where it was, from which the server tells of them again.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_dropped_answer_told_of_devices_and_keys_comes_again() {
+    let server = TestServer::start().await;
+    let dir = crate::testing::scratch_dir("dropped-device-news");
+    let alice = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::MainApp).await;
+    let bob = TestDevice::new(&server, BOB, "BOB").await;
+    for device in [&alice, &bob] {
+        let sent = device.outgoing.send_pending().await;
+        assert!(sent.is_ok(), "{sent:?}");
+    }
+    tracking_bob_up_to_date(&alice).await;
+    let mut sync = alice.e2ee_sync().await;
+    applied(sync.round().await).await;
+    let sent = alice.outgoing.send_pending().await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let push = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::Push).await;
+    server.state().take_one_time_keys(ALICE, "ALICE", 0);
+    bob.send_room_key(ALICE, room_id!("!room:localhost")).await;
+    assert!(!server.state().has_unused_fallback_key(ALICE, "ALICE"));
+    server.state().announce_device_change(BOB);
+    let queries = server.requests.count("/keys/query");
+    let long_polls = HeldAnswers::default();
+    server.state().e2ee_long_polls = Some(long_polls.clone());
+
+    let (round, ()) = tokio::join!(sync.round(), async {
+        long_polls.until_arrived().await;
+        let taken = take_in_waiting_keys(&push.driver, &push.net).await;
+        assert!(taken.is_ok(), "{taken:?}");
+        long_polls.release();
+    });
+    assert!(matches!(round, Ok(Round::Outrun)), "{round:?}");
+    assert_eq!(server.requests.count("/keys/query"), queries);
+
+    server.state().e2ee_long_polls = None;
+    applied(sync.round().await).await;
+    let sent = alice.outgoing.send_pending().await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(server.requests.count("/keys/query"), queries + 1);
+    assert!(server.state().one_time_key_count(ALICE, "ALICE") > 0);
     assert_eq!(alice.room_key_count().await, 1);
 }
 

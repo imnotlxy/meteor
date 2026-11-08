@@ -26,7 +26,7 @@ use ruma::{
 use serde_json::{Map, Value, json};
 use std::{
     any::Any,
-    collections::{BTreeMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -44,7 +44,12 @@ struct Device {
     /// In order, each with the number that acknowledges it.
     inbox: Vec<(u64, Value)>,
     last_event: u64,
-    changed_users: Vec<String>,
+    /// Users whose keys changed, each with the number of the change. A
+    /// position covers those up to the number it was given out at, so a
+    /// response that was never built on is told again.
+    device_changes: Vec<(u64, String)>,
+    /// The fallback key was handed out since it was uploaded.
+    fallback_used: bool,
 }
 
 /// An event the server took into a room.
@@ -86,8 +91,10 @@ pub(crate) struct ServerState {
     devices: BTreeMap<(String, String), Device>,
     signing_keys: BTreeMap<String, Map<String, Value>>,
     seen_transactions: HashSet<String>,
-    positions: HashSet<String>,
+    /// Each position given out, with the last device change it covers.
+    positions: HashMap<String, u64>,
     last_pos: u64,
+    last_device_change: u64,
     pub(crate) syncs: Vec<SyncSeen>,
     /// One-time keys that came back with other contents: Olm state was lost.
     pub(crate) key_conflicts: Vec<String>,
@@ -191,9 +198,19 @@ impl ServerState {
 
     /// Tells every device of `to` that the keys of `user` changed.
     pub(crate) fn announce_device_change(&mut self, user: &str) {
+        self.last_device_change += 1;
         for device in self.devices.values_mut() {
-            device.changed_users.push(user.to_owned());
+            device
+                .device_changes
+                .push((self.last_device_change, user.to_owned()));
         }
+    }
+
+    /// Whether the fallback key of a device is there and was not handed out.
+    pub(crate) fn has_unused_fallback_key(&self, user: &str, device: &str) -> bool {
+        self.devices
+            .get(&(user.to_owned(), device.to_owned()))
+            .is_some_and(|device| !device.fallback_keys.is_empty() && !device.fallback_used)
     }
 
     pub(crate) fn unacknowledged(&self, user: &str, device: &str) -> usize {
@@ -587,8 +604,11 @@ impl ServerState {
                 }
             }
         }
-        for (id, key) in body["fallback_keys"].as_object().into_iter().flatten() {
-            device.fallback_keys.insert(id.clone(), key.clone());
+        if let Some(fallback_keys) = body["fallback_keys"].as_object()
+            && !fallback_keys.is_empty()
+        {
+            device.fallback_keys = fallback_keys.clone().into_iter().collect();
+            device.fallback_used = false;
         }
         let count = device.one_time_keys.len();
         if !conflicts.is_empty() {
@@ -647,11 +667,9 @@ impl ServerState {
             for (id, _) in devices.as_object().into_iter().flatten() {
                 let device = self.device(&(user.clone(), id.clone()));
                 let key = device.one_time_keys.pop_first().or_else(|| {
-                    device
-                        .fallback_keys
-                        .iter()
-                        .next()
-                        .map(|(id, key)| (id.clone(), key.clone()))
+                    let fallback = device.fallback_keys.iter().next();
+                    device.fallback_used |= fallback.is_some();
+                    fallback.map(|(id, key)| (id.clone(), key.clone()))
                 });
                 if let Some((key_id, key)) = key {
                     of_user.insert(id.clone(), json!({ key_id: key }));
@@ -770,7 +788,7 @@ impl ServerState {
         self.connections.push(connection.clone());
         if pos
             .as_ref()
-            .is_some_and(|pos| !self.positions.contains(pos))
+            .is_some_and(|pos| !self.positions.contains_key(pos))
         {
             return Route::with_status(
                 "400 Bad Request",
@@ -780,7 +798,13 @@ impl ServerState {
 
         self.last_pos += 1;
         let new_pos = format!("pos-{}", self.last_pos);
-        self.positions.insert(new_pos.clone());
+        // A connection that starts over hears of changes from then on.
+        let covered = pos
+            .as_ref()
+            .and_then(|pos| self.positions.get(pos).copied())
+            .unwrap_or(self.last_device_change);
+        self.positions
+            .insert(new_pos.clone(), self.last_device_change);
         if connection == ROOMS_CONNECTION {
             return self.room_response(pos.as_deref(), new_pos);
         }
@@ -803,28 +827,42 @@ impl ServerState {
         device.inbox.retain(|(number, _)| *number > acknowledged);
         let events: Vec<_> = device.inbox.iter().take(limit).cloned().collect();
         let next_batch = events.last().map_or(acknowledged, |(number, _)| *number);
-        let changed = std::mem::take(&mut device.changed_users);
+        let e2ee = body["extensions"]["e2ee"]["enabled"] == true;
+        let changed: Vec<_> = device
+            .device_changes
+            .iter()
+            .filter(|(number, _)| e2ee && *number > covered)
+            .map(|(_, user)| user.clone())
+            .collect();
         let count = device.one_time_keys.len();
+        let unused_fallback_key_types =
+            match device.fallback_keys.is_empty() || device.fallback_used {
+                true => vec![],
+                false => vec!["signed_curve25519"],
+            };
         let nothing_new = events.is_empty() && changed.is_empty();
         let wait = match connection == PUSH_KEY_NEWS_CONNECTION && nothing_new {
             true => QUIET_SYNC_WAIT,
             false => self.quiet_wait(nothing_new),
         };
 
-        let mut route = Route::ok(json!({
+        let mut response = json!({
             "pos": new_pos,
             "extensions": {
                 "to_device": {
                     "next_batch": format!("token-{next_batch}"),
                     "events": events.into_iter().map(|(_, event)| event).collect::<Vec<_>>(),
                 },
-                "e2ee": {
-                    "device_lists": { "changed": changed, "left": [] },
-                    "device_one_time_keys_count": { "signed_curve25519": count },
-                    "device_unused_fallback_key_types": ["signed_curve25519"],
-                },
             },
-        }));
+        });
+        if e2ee {
+            response["extensions"]["e2ee"] = json!({
+                "device_lists": { "changed": changed, "left": [] },
+                "device_one_time_keys_count": { "signed_curve25519": count },
+                "device_unused_fallback_key_types": unused_fallback_key_types,
+            });
+        }
+        let mut route = Route::ok(response);
         route.delay = wait;
         if !line.contains("timeout=0") {
             route.held = self.e2ee_long_polls.clone();

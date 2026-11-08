@@ -226,8 +226,7 @@ pub(super) struct Inner {
 }
 
 /// An account's crypto store with nothing of it in use yet: a process that
-/// resolves a push often gets by without the lease, which the main app may
-/// hold for a whole long poll.
+/// resolves a push often gets by without the lease.
 pub struct CryptoStoreAccess {
     store: Arc<DynCryptoStore>,
     gate: LeaseGate,
@@ -292,9 +291,9 @@ impl CryptoStoreAccess {
         self.driver_under(lock, lease).await
     }
 
-    /// [`Self::driver`] if the lease is free right now. A main app holds it
-    /// through a long poll, and whoever only hopes to save it a job has
-    /// nothing to wait for.
+    /// [`Self::driver`] if the lease is free right now. Whoever has it is at
+    /// work on the store, and whoever only hopes to save it a job has nothing
+    /// to wait for.
     pub async fn free_driver(&self) -> Result<Option<CryptoDriver>, CryptoError> {
         let lock = self.lease_lock();
         let Ok(state) = lock.try_lock_once().await? else {
@@ -561,6 +560,13 @@ impl CryptoDriver {
             .and_then(|bytes| <[u8; 8]>::try_from(bytes).ok())
             .map(u64::from_le_bytes);
         Ok(known == stored)
+    }
+
+    /// The token that acknowledges the to-device events taken in so far, as
+    /// saved: any process may have moved it since, unless this one holds a
+    /// guard.
+    pub async fn to_device_token(&self) -> Result<Option<String>, CryptoError> {
+        Ok(self.inner.store.next_batch_token().await?)
     }
 
     /// The machine for reading what it has, such as decrypting with the keys
