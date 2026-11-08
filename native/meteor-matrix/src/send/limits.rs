@@ -78,9 +78,12 @@ impl RoomGates {
     {
         let mut retries = RetryState::new(Retry::UntilCancelled);
         loop {
-            self.limits.until_open(scope).await;
+            let turn = self.limits.until_open(scope).await;
             let failure = match attempt().await {
-                Ok(answer) => return Ok(answer),
+                Ok(answer) => {
+                    self.limits.went_through(scope);
+                    return Ok(answer);
+                }
                 Err(failure) => failure,
             };
             let Some(error) = net_error(&failure) else {
@@ -88,8 +91,13 @@ impl RoomGates {
             };
             let is_rate_limit = error.is_rate_limit();
             match retries.delay_after(error) {
+                // The limit closes before the turn passes on, so the next one
+                // waits it out rather than going straight into it.
                 Some(delay) if is_rate_limit => self.limits.close_for(scope, delay),
-                Some(delay) => tokio::time::sleep(delay).await,
+                Some(delay) => {
+                    drop(turn);
+                    tokio::time::sleep(delay).await;
+                }
                 None => return Err(failure),
             }
         }
@@ -107,30 +115,56 @@ pub(super) fn crypto_net_error(error: &CryptoError) -> Option<&NetError> {
     }
 }
 
+/// What the server said about the requests of each scope. When a limit
+/// ends, the requests it held back go one at a time until none is left
+/// waiting: had they all gone at once, the server would let one through and
+/// turn the rest away again, as often as there are requests left.
 #[derive(Default)]
 pub(super) struct RateLimits {
-    closed_until: Mutex<HashMap<LimitScope, Instant>>,
+    scopes: Mutex<HashMap<LimitScope, Limit>>,
+}
+
+#[derive(Default)]
+struct Limit {
+    closed_until: Option<Instant>,
+    one_at_a_time: bool,
+    waiting: usize,
+    turn: Arc<AsyncMutex<()>>,
+}
+
+/// Held while a request goes out one at a time.
+pub(super) struct Turn {
+    _held: Option<OwnedMutexGuard<()>>,
+}
+
+/// Counts a request as held back for as long as it waits, cancelled or not.
+struct Waiting<'a> {
+    limits: &'a RateLimits,
+    scope: LimitScope,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.limits.with(self.scope, |limit| limit.waiting -= 1);
+    }
 }
 
 impl RateLimits {
+    fn with<T>(&self, scope: LimitScope, change: impl FnOnce(&mut Limit) -> T) -> T {
+        let mut scopes = self.scopes.lock().unwrap_or_else(PoisonError::into_inner);
+        change(scopes.entry(scope).or_default())
+    }
+
     pub(super) fn close_for(&self, scope: LimitScope, delay: Duration) {
         let until = Instant::now() + delay;
-        let mut closed = self
-            .closed_until
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let latest = closed.entry(scope).or_insert(until);
-        *latest = until.max(*latest);
+        self.with(scope, |limit| {
+            limit.closed_until = Some(limit.closed_until.map_or(until, |latest| latest.max(until)));
+            limit.one_at_a_time = true;
+        });
     }
 
     pub(super) fn closed_until(&self, scope: LimitScope) -> Option<Instant> {
-        let closed = self
-            .closed_until
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        closed
-            .get(&scope)
-            .copied()
+        self.with(scope, |limit| limit.closed_until)
             .filter(|until| *until > Instant::now())
     }
 
@@ -138,16 +172,50 @@ impl RateLimits {
     /// see it closed.
     #[cfg(test)]
     pub(super) fn last_closed_until(&self, scope: LimitScope) -> Option<Instant> {
-        let closed = self
-            .closed_until
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        closed.get(&scope).copied()
+        self.with(scope, |limit| limit.closed_until)
     }
 
-    pub(super) async fn until_open(&self, scope: LimitScope) {
-        while let Some(until) = self.closed_until(scope) {
-            tokio::time::sleep_until(until).await;
+    /// Returns when a request of `scope` may go, with the turn it has to keep
+    /// until the server answered it if the requests go one at a time.
+    pub(super) async fn until_open(&self, scope: LimitScope) -> Turn {
+        self.with(scope, |limit| limit.waiting += 1);
+        let _waiting = Waiting {
+            limits: self,
+            scope,
+        };
+        loop {
+            if let Some(until) = self.closed_until(scope) {
+                tokio::time::sleep_until(until).await;
+                continue;
+            }
+            let turn = self.with(scope, |limit| {
+                limit.one_at_a_time.then(|| limit.turn.clone())
+            });
+            let Some(turn) = turn else {
+                return Turn { _held: None };
+            };
+            let turn = turn.lock_owned().await;
+            // The one before may have run into the limit again, or found that
+            // no one was left waiting.
+            let (closed, one_at_a_time) = (
+                self.closed_until(scope).is_some(),
+                self.with(scope, |limit| limit.one_at_a_time),
+            );
+            if !closed {
+                return Turn {
+                    _held: one_at_a_time.then_some(turn),
+                };
+            }
         }
+    }
+
+    /// A request got through. Once none is waiting behind it, the requests of
+    /// `scope` go together again.
+    pub(super) fn went_through(&self, scope: LimitScope) {
+        self.with(scope, |limit| {
+            if limit.waiting == 0 {
+                limit.one_at_a_time = false;
+            }
+        });
     }
 }

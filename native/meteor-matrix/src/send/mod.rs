@@ -49,6 +49,8 @@ mod crash_tests;
 #[cfg(test)]
 mod live_tests;
 #[cfg(test)]
+mod limits_tests;
+#[cfg(test)]
 mod machine_tests;
 #[cfg(test)]
 mod queue_tests;
