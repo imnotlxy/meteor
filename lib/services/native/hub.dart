@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/models/account_summary.dart';
+import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/chat_message.dart' show PollEditOutcome;
 import 'package:meteor/models/composer_draft.dart';
 import 'package:meteor/models/created_room.dart';
@@ -489,6 +490,37 @@ abstract base class AccountCommands {
 
   Future<void> markKnockRequestsSeen(String roomId, List<String> userIds) =>
       _call('mark_knock_requests_seen', {'roomId': roomId, 'userIds': userIds});
+
+  // Calls
+
+  /// The room's call; changes arrive through [HubEvents.callSession] from
+  /// here on.
+  Future<CallSession> callSession(String roomId) =>
+      _decode('call_session', {'roomId': roomId}, CallSession.fromJson);
+
+  /// Joins the room's call, or changes the intent of the call this device is
+  /// in. Fails with [HubErrorCode.forbidden] where the slot or the power
+  /// levels don't allow it, and [HubErrorCode.unsupported] where the
+  /// homeserver names no SFU.
+  Future<void> joinCall(String roomId, CallIntent intent) =>
+      _call('join_call', {'roomId': roomId, 'intent': intent.name});
+
+  /// Returns once the leave is out.
+  Future<void> leaveCall(String roomId) =>
+      _call('leave_call', {'roomId': roomId});
+
+  /// Opens the room for calls, as admins and moderators may by default.
+  Future<void> openCallSlot(String roomId) =>
+      _call('open_call_slot', {'roomId': roomId});
+
+  /// A token for the SFU this device is in the room's call on.
+  Future<CallToken> callLivekitToken(String roomId) =>
+      _decode('call_livekit_token', {'roomId': roomId}, CallToken.fromJson);
+
+  /// The call's media is connected to the SFU, which takes over the leave
+  /// that goes out when this device drops out of the call.
+  Future<void> callMediaConnected(String roomId) =>
+      _call('call_media_connected', {'roomId': roomId});
 
   Future<RoomSecuritySettings> roomSecuritySettings(String roomId) => _decode(
     'room_security_settings',
@@ -1865,6 +1897,9 @@ final class ForegroundHub extends AccountCommands {
     return json == null ? const [] : AccountSummary.listFromJson(json);
   }
 
+  /// Leaves the calls of every account, as quitting does.
+  Future<void> leaveAllCalls() => _noAccount._call('leave_all_calls');
+
   /// Ends the running account's session and restores [accountId]'s.
   /// [HubEvents.accountSwitching] and then [HubEvents.sessionRestored]
   /// follow, like a launch.
@@ -2084,6 +2119,13 @@ abstract base class AccountEventStreams {
   Stream<KnockRequests> get knockRequests => _on(
     'knock_requests',
     (payload) => KnockRequests.fromJson(payload as JsonMap),
+  );
+
+  /// The call of a room someone asked about through [Hub.callSession] reads
+  /// differently.
+  Stream<CallSession> get callSession => _on(
+    'call_session',
+    (payload) => CallSession.fromJson(payload as JsonMap),
   );
 
   Stream<OwnMembershipChange> get ownMembershipChanged => _on(

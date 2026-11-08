@@ -9,6 +9,7 @@
 
 mod account;
 mod auth;
+mod calls;
 mod devices;
 mod discover;
 mod drafts;
@@ -32,6 +33,7 @@ mod verification;
 
 pub use account::*;
 pub use auth::*;
+pub use calls::*;
 pub use devices::*;
 pub use discover::*;
 pub use drafts::*;

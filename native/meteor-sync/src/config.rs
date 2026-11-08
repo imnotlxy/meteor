@@ -44,6 +44,10 @@ pub(crate) const GROWTH: u32 = 100;
 /// from the small window of a new run.
 pub(crate) const WINDOW_LIFESPAN: Duration = Duration::from_secs(1800);
 
+/// The call slots of MSC4143, which open a room for calls.
+const RTC_SLOT: &str = "org.matrix.msc4143.rtc.slot";
+const STABLE_RTC_SLOT: &str = "m.rtc.slot";
+
 /// The member event of the user is asked for by name: `$ME` is gone from
 /// MSC4186 and servers may take it literally, which leaves the user without
 /// their own membership and so without unread counts and mentions.
@@ -60,6 +64,8 @@ pub(crate) fn list_required_state(user_id: &UserId) -> Vec<(StateEventType, Stri
         (StateEventType::RoomCanonicalAlias, any()),
         (StateEventType::RoomPowerLevels, any()),
         (StateEventType::CallMember, all()),
+        (StateEventType::from(RTC_SLOT), all()),
+        (StateEventType::from(STABLE_RTC_SLOT), all()),
         (StateEventType::RoomJoinRules, any()),
         (StateEventType::RoomTombstone, any()),
         (StateEventType::RoomCreate, any()),

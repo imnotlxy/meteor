@@ -372,6 +372,10 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
     tasks.spawn(async move { search.run(sync, security).await });
     tasks.spawn(run_crypto(running.clone()));
     tasks.spawn(running.session.rtc.sticky.clone().run());
+    tasks.spawn(crate::ops::follow_calls(
+        account.clone(),
+        running.session.clone(),
+    ));
     tasks.spawn(send::follow_uploads(RoomMessages::new(
         running.session.clone(),
     )));

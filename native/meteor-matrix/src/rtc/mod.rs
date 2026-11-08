@@ -9,8 +9,11 @@ mod livekit;
 #[cfg(test)]
 mod livekit_live_tests;
 mod livekit_requests;
+mod members;
+mod own;
 mod requests;
 mod sfu;
+mod slot;
 mod sticky;
 #[cfg(test)]
 mod testing;
@@ -22,8 +25,20 @@ pub use delayed::{
 pub use livekit::{
     LEGACY_SLOT_ID, LiveKitClaims, legacy_livekit_identity, livekit_identity, livekit_room_name,
 };
+pub use members::{
+    CALL_MEMBER, CALL_SLOT_ID, CallIntent, CallMember, CallMembers, MembershipKind, RTC_MEMBER,
+    StateMembership, call_members,
+};
+pub use own::{
+    DELEGATED_LEAVE_DELAY, LEAVE_DELAY, LeaveReason, MEMBERSHIP_LIFETIME, OwnDevice, PublishMode,
+    state_join, state_leave, sticky_join, sticky_leave,
+};
 pub use requests::DelayedAction;
 pub use sfu::{DelayedLeave, LiveKit, LiveKitError, LiveKitToken, SfuRole, TokenRequest};
+pub use slot::{
+    RTC_SLOT, SLOT_PLACES, Slot, SlotAccess, SlotEncryption, SlotStatus, may_open_slot,
+    open_slot_content,
+};
 pub use sticky::{StickyEntry, StickyError, StickyEvents, StickyMap};
 pub use transports::{LiveKitAccess, LiveKitTransport};
 

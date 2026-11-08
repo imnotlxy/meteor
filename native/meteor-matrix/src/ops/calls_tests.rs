@@ -1,0 +1,958 @@
+//! An account joining and leaving calls against the test server, which
+//! answers the MatrixRTC endpoints as each test scripts.
+
+use super::*;
+use crate::crypto::test_server::ALICE;
+use crate::rtc::RTC_SLOT;
+use crate::runtime::testing::{App, member, new_room, state_event};
+use meteor_net::testing::Route;
+use serde_json::{Value, json};
+use std::sync::atomic::AtomicUsize;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+const ROOM: &str = "!call:localhost";
+const BOB: &str = "@bob:localhost";
+const SERVICE: &str = "https://jwt.localhost";
+const SFU: &str = "wss://sfu.localhost";
+
+/// What the scripted homeserver offers calls.
+#[derive(Clone, Copy)]
+struct Offered {
+    sticky: bool,
+    /// Whether a sticky event comes back as one.
+    honours_sticky: bool,
+    delayed: bool,
+    max_delay_ms: Option<u64>,
+    /// Whether the homeserver hands out the tokens of its SFU, and takes the
+    /// delayed leave over, rather than a JWT service.
+    homeserver_sfu: bool,
+}
+
+const STATE_ONLY: Offered = Offered {
+    sticky: false,
+    honours_sticky: false,
+    delayed: true,
+    max_delay_ms: None,
+    homeserver_sfu: false,
+};
+
+const STICKY: Offered = Offered {
+    sticky: true,
+    honours_sticky: true,
+    ..STATE_ONLY
+};
+
+/// The requests of a call, as the server sees them arrive.
+struct Heard(UnboundedReceiver<String>);
+
+impl Heard {
+    /// The next request whose line contains `fragment`, skipping others.
+    async fn next(&mut self, fragment: &str) -> String {
+        loop {
+            match self.0.recv().await {
+                Some(line) if line.contains(fragment) => return line,
+                Some(_) => {}
+                None => panic!("the server went away before {fragment}"),
+            }
+        }
+    }
+}
+
+fn is_call_request(line: &str) -> bool {
+    line.contains("/delayed_event")
+        || line.contains("/state/org.matrix.msc3401.call.member/")
+        || line.contains("/send/org.matrix.msc4143.rtc.member/")
+        || line.contains("/logout")
+        || line.contains("/delegate_delayed_leave")
+}
+
+/// Scripts the homeserver to offer calls as `offered` says. `not_found`
+/// answers that many restarts of a delayed leave with `M_NOT_FOUND`.
+fn serve(app: &App, offered: Offered, not_found: usize) -> Heard {
+    let (heard, hearing) = tokio::sync::mpsc::unbounded_channel();
+    let scheduled = AtomicUsize::new(0);
+    let sent = AtomicUsize::new(0);
+    let mut not_found = not_found;
+    let api = move |line: &str, _body: &Value| -> Option<Route> {
+        if is_call_request(line) {
+            let _ = heard.send(line.to_owned());
+        }
+        if line.contains("/versions") {
+            let mut features = json!({ "org.matrix.simplified_msc3575": true });
+            if offered.sticky {
+                features["org.matrix.msc4354"] = json!(true);
+            }
+            if offered.delayed {
+                features["org.matrix.msc4140"] = json!(true);
+            }
+            return Some(Route::ok(
+                json!({ "versions": ["v1.11"], "unstable_features": features }),
+            ));
+        }
+        if line.contains("/capabilities") {
+            let capability = match offered.max_delay_ms {
+                Some(max_delay_ms) => json!({ "max_delay_ms": max_delay_ms }),
+                None => json!({}),
+            };
+            return Some(Route::ok(json!({
+                "capabilities": { "org.matrix.msc4140.delayed_events": capability },
+            })));
+        }
+        if line.contains("/rtc/transports") && offered.homeserver_sfu {
+            return Some(Route::ok(json!({
+                "rtc_transports": [{ "type": "livekit", "url": SFU }],
+            })));
+        }
+        if line.contains("/delegate_delayed_leave") {
+            return Some(Route::ok(json!({})));
+        }
+        if line.contains("/rtc/transports") {
+            return Some(Route::ok(json!({
+                "rtc_transports": [{ "type": "livekit", "livekit_service_url": SERVICE }],
+            })));
+        }
+        if line.contains("/delayed_event/") {
+            let id = scheduled.fetch_add(1, Ordering::Relaxed);
+            return Some(Route::ok(json!({ "delay_id": format!("d{id}") })));
+        }
+        if line.contains("/delayed_events/") {
+            if line.contains("/restart") && not_found > 0 {
+                not_found -= 1;
+                return Some(Route::with_status(
+                    "404 Not Found",
+                    json!({ "errcode": "M_NOT_FOUND", "error": "no such delayed event" }),
+                ));
+            }
+            return Some(Route::ok(json!({})));
+        }
+        if line.contains("/send/org.matrix.msc4143.rtc.member/") {
+            let id = sent.fetch_add(1, Ordering::Relaxed);
+            return Some(Route::ok(json!({ "event_id": format!("$sticky{id}") })));
+        }
+        if line.contains("/event/") {
+            let event_id = line
+                .split("/event/")
+                .nth(1)
+                .and_then(|rest| rest.split([' ', '?']).next())
+                .map(|id| id.replace("%24", "$"))
+                .unwrap_or_default();
+            let mut event = json!({
+                "type": "org.matrix.msc4143.rtc.member",
+                "event_id": event_id,
+                "sender": ALICE,
+                "room_id": ROOM,
+                "origin_server_ts": 1,
+                "content": { "msc4354_sticky_key": "key" },
+            });
+            if offered.honours_sticky {
+                event["msc4354_sticky"] = json!({ "duration_ms": 3_600_000 });
+            }
+            return Some(Route::ok(event));
+        }
+        None
+    };
+    app.server.state().rooms_api = Some(Box::new(api));
+    Heard(hearing)
+}
+
+fn power_levels(users: Value) -> Value {
+    state_event(
+        "m.room.power_levels",
+        "",
+        json!({ "users": users, "state_default": 50 }),
+    )
+}
+
+/// An open room with the power levels of a room created by Alice, where
+/// Bob may send call memberships as Element Call rooms allow.
+fn open_slot() -> Vec<Value> {
+    vec![
+        state_event(RTC_SLOT, "m.call#ROOM", open_slot_content(false)),
+        power_levels(json!({ ALICE: 100 })),
+    ]
+}
+
+/// Alice in a room with Bob and `state`, on a server that offers calls as
+/// `offered` says from the login on, which is when it is first asked.
+async fn in_room(
+    test: &str,
+    state: Vec<Value>,
+    offered: Offered,
+    not_found: usize,
+) -> (App, Arc<Account>, Heard) {
+    in_a_room(test, state, offered, not_found, false).await
+}
+
+async fn in_a_room(
+    test: &str,
+    state: Vec<Value>,
+    offered: Offered,
+    not_found: usize,
+    encrypted: bool,
+) -> (App, Arc<Account>, Heard) {
+    let app = App::start(test).await;
+    let heard = serve(&app, offered, not_found);
+    let account = app.login("alice").await;
+    let mut required = vec![member(ALICE, "join", None), member(BOB, "join", None)];
+    required.extend(state);
+    app.sync_rooms(json!({ ROOM: new_room(required, encrypted) }))
+        .await;
+    (app, account, heard)
+}
+
+/// Brings the room's `call.member` state of Alice's device as sync would.
+async fn sync_own_membership(app: &App, account: &Account, content: Value) {
+    let state_key = format!("_{ALICE}_{}_m.call", device_of(account));
+    let mut event = state_event(CALL_MEMBER_TYPE, &state_key, content);
+    event["sender"] = json!(ALICE);
+    app.sync_rooms(json!({ ROOM: { "required_state": [event], "timeline": [] } }))
+        .await;
+}
+
+/// Brings the membership Alice's device published back as sync would.
+async fn sync_published_membership(app: &App, account: &Account) {
+    let published = requests(app, "/state/org.matrix.msc3401.call.member/");
+    let Some((_, content)) = published.last() else {
+        panic!("nothing was published");
+    };
+    sync_own_membership(app, account, content.clone()).await;
+}
+
+async fn until_own_state(app: &App, state: &str) {
+    app.heard
+        .until(|heard| {
+            heard
+                .iter()
+                .any(|heard| heard.name == "call_session" && heard.data["own"]["state"] == state)
+        })
+        .await;
+}
+
+fn room() -> OwnedRoomId {
+    match RoomId::parse(ROOM) {
+        Ok(room) => room,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+fn device_of(account: &Account) -> String {
+    let Some(session) = account.session() else {
+        panic!("signed out");
+    };
+    let Some(meta) = session.net.meta() else {
+        panic!("no session");
+    };
+    meta.device_id.to_string()
+}
+
+fn requests(app: &App, fragment: &str) -> Vec<(String, Value)> {
+    let state = app.server.state();
+    state
+        .requests
+        .iter()
+        .filter(|(line, _)| line.contains(fragment))
+        .cloned()
+        .collect()
+}
+
+async fn session(account: &Arc<Account>) -> CallSessionData {
+    match call_session(account, ROOM).await {
+        Ok(data) => data,
+        Err(error) => panic!("{}", error.message),
+    }
+}
+
+#[tokio::test]
+async fn where_events_are_not_sticky_the_membership_is_a_state_event_with_a_delayed_leave() {
+    let (app, account, mut heard) = in_room("calls-state", open_slot(), STATE_ONLY, 0).await;
+    let device = device_of(&account);
+
+    let joined = join_call(&account, ROOM, CallIntentData::Video).await;
+
+    assert!(joined.is_ok(), "{joined:?}");
+    let schedule = heard.next("/delayed_event/").await;
+    assert!(
+        schedule.contains("org.matrix.msc3401.call.member"),
+        "{schedule}"
+    );
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+    let state_key = format!("_{ALICE}_{device}_m.call");
+    let (_, body) = &requests(&app, "/delayed_event/")[0];
+    assert_eq!(body["state_key"], state_key);
+    assert_eq!(body["content"], json!({}));
+    let (line, membership) = &requests(&app, "/state/org.matrix.msc3401.call.member/")[0];
+    assert!(line.contains(&state_key), "{line}");
+    assert_eq!(membership["membershipID"], format!("{ALICE}:{device}"));
+    assert_eq!(
+        membership["foci_preferred"][0]["livekit_service_url"],
+        SERVICE
+    );
+    assert_eq!(membership["m.call.intent"], "video");
+    let data = session(&account).await;
+    assert_eq!(data.own.state, OwnCallStateData::Joined);
+    assert!(
+        data.participants
+            .iter()
+            .any(|participant| participant.is_own_device)
+    );
+    assert_eq!(
+        data.capabilities
+            .map(|capabilities| capabilities.sticky_membership),
+        Some(false)
+    );
+
+    let left = leave_call(&account, ROOM).await;
+
+    assert!(left.is_ok());
+    let sent = heard.next("/delayed_events/").await;
+    assert!(sent.contains("/d0/send"), "{sent}");
+    let data = session(&account).await;
+    assert_eq!(data.own.state, OwnCallStateData::Idle);
+}
+
+#[tokio::test]
+async fn where_events_are_sticky_the_membership_is_one_and_leaving_says_so() {
+    let (app, account, mut heard) = in_room("calls-sticky", open_slot(), STICKY, 0).await;
+    let device = device_of(&account);
+
+    let joined = join_call(&account, ROOM, CallIntentData::Audio).await;
+
+    assert!(joined.is_ok(), "{joined:?}");
+    heard
+        .next("/delayed_event/org.matrix.msc4143.rtc.member")
+        .await;
+    heard.next("/send/org.matrix.msc4143.rtc.member/").await;
+    let (_, join) = &requests(&app, "/send/org.matrix.msc4143.rtc.member/")[0];
+    let member_id = join["member"]["id"].as_str().unwrap_or_default().to_owned();
+    assert!(!member_id.is_empty());
+    assert_eq!(join["member"]["device_id"], device);
+    assert_eq!(join["msc4354_sticky_key"], member_id);
+    assert_eq!(join["application"]["m.call.intent"], "audio");
+    assert!(requests(&app, "/state/org.matrix.msc3401.call.member/").is_empty());
+
+    let left = leave_call(&account, ROOM).await;
+
+    assert!(left.is_ok());
+    heard.next("/send/org.matrix.msc4143.rtc.member/").await;
+    let cancelled = heard.next("/delayed_events/").await;
+    assert!(cancelled.contains("/d0/cancel"), "{cancelled}");
+    let (_, leave) = &requests(&app, "/send/org.matrix.msc4143.rtc.member/")[1];
+    assert_eq!(
+        leave["member"],
+        json!({ "id": member_id, "membership": "leave" })
+    );
+}
+
+#[tokio::test]
+async fn a_server_that_does_not_make_the_membership_sticky_gets_a_state_one_from_then_on() {
+    let refusing = Offered {
+        honours_sticky: false,
+        ..STICKY
+    };
+    let (app, account, mut heard) = in_room("calls-not-sticky", open_slot(), refusing, 0).await;
+
+    let joined = join_call(&account, ROOM, CallIntentData::Video).await;
+
+    assert!(joined.is_ok(), "{joined:?}");
+    heard.next("/send/org.matrix.msc4143.rtc.member/").await;
+    let cancelled = heard.next("/delayed_events/").await;
+    assert!(cancelled.contains("/d0/cancel"), "{cancelled}");
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+    let data = session(&account).await;
+    assert_eq!(
+        data.capabilities
+            .map(|capabilities| capabilities.sticky_membership),
+        Some(false)
+    );
+    assert!(leave_call(&account, ROOM).await.is_ok());
+    heard.next("/d1/send").await;
+
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+    assert_eq!(
+        requests(&app, "/send/org.matrix.msc4143.rtc.member/").len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn without_delayed_events_a_call_still_works_and_leaving_empties_the_membership() {
+    let no_delays = Offered {
+        delayed: false,
+        ..STATE_ONLY
+    };
+    let (app, account, mut heard) = in_room("calls-no-delay", open_slot(), no_delays, 0).await;
+
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+    assert!(requests(&app, "/delayed_event").is_empty());
+    let data = session(&account).await;
+    assert_eq!(
+        data.capabilities
+            .map(|capabilities| capabilities.delayed_leave),
+        Some(false)
+    );
+
+    assert!(leave_call(&account, ROOM).await.is_ok());
+
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+    let memberships = requests(&app, "/state/org.matrix.msc3401.call.member/");
+    assert_eq!(memberships[1].1, json!({}));
+}
+
+#[tokio::test]
+async fn a_leave_the_server_sent_in_the_meantime_has_the_device_join_again() {
+    let quick = Offered {
+        max_delay_ms: Some(200),
+        ..STATE_ONLY
+    };
+    let (_app, account, mut heard) = in_room("calls-lost", open_slot(), quick, 1).await;
+
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+
+    let restart = heard.next("/delayed_events/").await;
+    assert!(restart.contains("/d0/restart"), "{restart}");
+    let cancelled = heard.next("/delayed_events/").await;
+    assert!(cancelled.contains("/d0/cancel"), "{cancelled}");
+    heard.next("/delayed_event/").await;
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+    let restarted = heard.next("/delayed_events/").await;
+    assert!(restarted.contains("/d1/restart"), "{restarted}");
+    assert_eq!(session(&account).await.own.state, OwnCallStateData::Joined);
+}
+
+#[tokio::test]
+async fn logging_out_leaves_the_call_before_the_session_ends() {
+    let (app, account, mut heard) = in_room("calls-logout", open_slot(), STATE_ONLY, 0).await;
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+
+    app.manager.logout(&app.issued()).await;
+
+    let left = heard.next("/delayed_events/").await;
+    assert!(left.contains("/d0/send"), "{left}");
+    heard.next("/logout").await;
+}
+
+#[tokio::test]
+async fn quitting_leaves_the_calls_of_every_account() {
+    let (app, account, mut heard) = in_room("calls-quit", open_slot(), STATE_ONLY, 0).await;
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+
+    app.manager.leave_all_calls().await;
+
+    let left = heard.next("/delayed_events/").await;
+    assert!(left.contains("/d0/send"), "{left}");
+    assert_eq!(session(&account).await.own.state, OwnCallStateData::Idle);
+}
+
+#[tokio::test]
+async fn ending_the_account_leaves_its_calls() {
+    let (app, account, mut heard) = in_room("calls-end", open_slot(), STATE_ONLY, 0).await;
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+
+    app.manager.shutdown().await;
+
+    let left = heard.next("/delayed_events/").await;
+    assert!(left.contains("/d0/send"), "{left}");
+}
+
+#[tokio::test]
+async fn a_room_without_a_slot_takes_no_new_call_but_one_going_on() {
+    let (app, account, _heard) = in_room(
+        "calls-no-slot",
+        vec![power_levels(json!({ ALICE: 100 }))],
+        STATE_ONLY,
+        0,
+    )
+    .await;
+
+    let started = join_call(&account, ROOM, CallIntentData::Video).await;
+
+    assert_eq!(
+        started.err().map(|error| error.code),
+        Some(ErrorCode::Forbidden)
+    );
+    let bobs = json!({
+        "application": "m.call", "call_id": "", "scope": "m.room", "device_id": "BOBDEV",
+        "membershipID": format!("{BOB}:BOBDEV"), "expires": 14_400_000,
+        "created_ts": MilliSecondsSinceUnixEpoch::now(),
+        "focus_active": { "type": "livekit", "focus_selection": "multi_sfu" },
+        "foci_preferred": [{ "type": "livekit", "livekit_service_url": SERVICE }],
+    });
+    let mut bobs = state_event(CALL_MEMBER_TYPE, &format!("_{BOB}_BOBDEV_m.call"), bobs);
+    bobs["sender"] = json!(BOB);
+    app.sync_rooms(json!({ ROOM: { "required_state": [bobs], "timeline": [] } }))
+        .await;
+    let data = session(&account).await;
+    assert_eq!(data.participants.len(), 1);
+    assert!(data.can_join);
+
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+}
+
+const CALL_MEMBER_TYPE: &str = "org.matrix.msc3401.call.member";
+
+#[tokio::test]
+async fn moderators_open_the_slot_and_members_may_not() {
+    let (app, account, _heard) = in_room(
+        "calls-open-slot",
+        vec![power_levels(json!({ ALICE: 50, BOB: 0 }))],
+        STATE_ONLY,
+        0,
+    )
+    .await;
+    let data = session(&account).await;
+    assert_eq!(data.slot.status, meteor_dto::CallSlotStatusData::Absent);
+    assert!(data.slot.can_open);
+
+    assert!(open_call_slot(&account, ROOM).await.is_ok());
+
+    let (line, slot) = &requests(&app, "/state/org.matrix.msc4143.rtc.slot/")[0];
+    assert!(line.contains("m.call%23ROOM"), "{line}");
+    assert_eq!(slot, &open_slot_content(false));
+    let data = session(&account).await;
+    assert_eq!(data.slot.status, meteor_dto::CallSlotStatusData::Open);
+    assert!(!data.slot.can_open);
+    assert!(data.can_join);
+}
+
+#[tokio::test]
+async fn a_member_below_the_state_level_sees_the_slot_closed_to_them() {
+    let (app, account, _heard) = in_room(
+        "calls-member-slot",
+        vec![power_levels(json!({ BOB: 100 }))],
+        STATE_ONLY,
+        0,
+    )
+    .await;
+
+    let data = session(&account).await;
+
+    assert!(!data.slot.can_open);
+    assert!(!data.can_join);
+    let opened = open_call_slot(&account, ROOM).await;
+    assert_eq!(
+        opened.err().map(|error| error.code),
+        Some(ErrorCode::Forbidden)
+    );
+    assert!(requests(&app, "/state/org.matrix.msc4143.rtc.slot/").is_empty());
+}
+
+#[tokio::test]
+async fn a_watched_call_is_told_of_as_the_device_joins() {
+    let (app, account, mut heard) = in_room("calls-told", open_slot(), STATE_ONLY, 0).await;
+    assert_eq!(session(&account).await.own.state, OwnCallStateData::Idle);
+
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+
+    app.heard
+        .until(|heard| {
+            heard.iter().any(|heard| {
+                heard.name == "call_session"
+                    && heard.data["own"]["state"] == "joined"
+                    && heard.data["participants"][0]["isOwnDevice"] == true
+            })
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_encrypted_room_takes_no_call_in_a_slot_without_encryption_until_reopened() {
+    let (app, account, _heard) =
+        in_a_room("calls-unencrypted-slot", open_slot(), STATE_ONLY, 0, true).await;
+    let bobs = json!({
+        "application": "m.call", "call_id": "", "scope": "m.room", "device_id": "BOBDEV",
+        "membershipID": format!("{BOB}:BOBDEV"), "expires": 14_400_000,
+        "created_ts": MilliSecondsSinceUnixEpoch::now(),
+        "focus_active": { "type": "livekit", "focus_selection": "multi_sfu" },
+        "foci_preferred": [{ "type": "livekit", "livekit_service_url": SERVICE }],
+    });
+    let mut bobs = state_event(CALL_MEMBER_TYPE, &format!("_{BOB}_BOBDEV_m.call"), bobs);
+    bobs["sender"] = json!(BOB);
+    app.sync_rooms(json!({ ROOM: { "required_state": [bobs], "timeline": [] } }))
+        .await;
+
+    let data = session(&account).await;
+
+    assert_eq!(
+        data.slot.status,
+        meteor_dto::CallSlotStatusData::EncryptionMissing
+    );
+    assert!(data.participants.is_empty());
+    assert!(!data.can_join);
+    assert!(
+        data.slot.can_open,
+        "Alice may open it again with encryption"
+    );
+    let joined = join_call(&account, ROOM, CallIntentData::Video).await;
+    assert_eq!(
+        joined.err().map(|error| error.code),
+        Some(ErrorCode::Forbidden)
+    );
+    assert!(requests(&app, "/state/org.matrix.msc3401.call.member/").is_empty());
+
+    assert!(open_call_slot(&account, ROOM).await.is_ok());
+
+    let (_, slot) = &requests(&app, "/state/org.matrix.msc4143.rtc.slot/")[0];
+    assert_eq!(slot, &open_slot_content(true));
+}
+
+#[tokio::test]
+async fn a_slot_of_an_unknown_encryption_takes_no_call_in_any_room() {
+    let unknown = state_event(
+        RTC_SLOT,
+        "m.call#ROOM",
+        json!({
+            "status": "open",
+            "application": { "type": "m.call" },
+            "encryption": { "type": "org.example.other" },
+        }),
+    );
+    let (app, account, _heard) = in_room(
+        "calls-unknown-encryption",
+        vec![unknown, power_levels(json!({ ALICE: 100 }))],
+        STATE_ONLY,
+        0,
+    )
+    .await;
+
+    let data = session(&account).await;
+
+    assert_eq!(
+        data.slot.status,
+        meteor_dto::CallSlotStatusData::UnknownEncryption
+    );
+    assert!(!data.can_join);
+    assert!(!data.slot.can_open);
+    assert!(data.media_encrypted);
+    let joined = join_call(&account, ROOM, CallIntentData::Video).await;
+    assert_eq!(
+        joined.err().map(|error| error.code),
+        Some(ErrorCode::Forbidden)
+    );
+    assert!(requests(&app, "/state/org.matrix.msc3401.call.member/").is_empty());
+}
+
+#[tokio::test]
+async fn hanging_up_while_the_join_asks_the_server_publishes_nothing() {
+    let (app, account, _heard) = in_room("calls-early-leave", open_slot(), STATE_ONLY, 0).await;
+    let asking = app.server.requests.hold("/rtc/transports");
+    let joining = {
+        let account = account.clone();
+        tokio::spawn(async move { join_call(&account, ROOM, CallIntentData::Video).await })
+    };
+    asking.until_arrived().await;
+    let Some(calls) = account.session() else {
+        panic!("signed out");
+    };
+    assert_eq!(
+        calls.calls.own_status(&room()).map(|status| status.state),
+        Some(OwnCallStateData::Joining)
+    );
+
+    assert!(leave_call(&account, ROOM).await.is_ok());
+    asking.release();
+
+    let joined = match joining.await {
+        Ok(joined) => joined,
+        Err(error) => panic!("{error}"),
+    };
+    assert_eq!(
+        joined.err().map(|error| error.code),
+        Some(ErrorCode::Cancelled)
+    );
+    assert!(requests(&app, "/delayed_event").is_empty());
+    assert!(requests(&app, "/state/org.matrix.msc3401.call.member/").is_empty());
+    assert_eq!(session(&account).await.own.state, OwnCallStateData::Idle);
+}
+
+#[tokio::test]
+async fn switching_away_while_the_join_asks_the_server_publishes_nothing() {
+    let (app, account, _heard) = in_room("calls-early-quit", open_slot(), STATE_ONLY, 0).await;
+    let asking = app.server.requests.hold("/rtc/transports");
+    let joining = {
+        let account = account.clone();
+        tokio::spawn(async move { join_call(&account, ROOM, CallIntentData::Video).await })
+    };
+    asking.until_arrived().await;
+
+    app.manager.leave_all_calls().await;
+    asking.release();
+
+    let joined = match joining.await {
+        Ok(joined) => joined,
+        Err(error) => panic!("{error}"),
+    };
+    assert_eq!(
+        joined.err().map(|error| error.code),
+        Some(ErrorCode::Cancelled)
+    );
+    assert!(requests(&app, "/delayed_event").is_empty());
+    assert!(requests(&app, "/state/org.matrix.msc3401.call.member/").is_empty());
+}
+
+#[tokio::test]
+async fn the_leave_is_restarted_while_the_membership_is_still_on_its_way() {
+    let quick = Offered {
+        max_delay_ms: Some(200),
+        ..STATE_ONLY
+    };
+    let (app, account, mut heard) = in_room("calls-slow-join", open_slot(), quick, 0).await;
+    let publishing = app
+        .server
+        .requests
+        .hold("/state/org.matrix.msc3401.call.member/");
+    let joining = {
+        let account = account.clone();
+        tokio::spawn(async move { join_call(&account, ROOM, CallIntentData::Video).await })
+    };
+    publishing.until_arrived().await;
+
+    let restart = heard.next("/delayed_events/").await;
+
+    assert!(restart.contains("/d0/restart"), "{restart}");
+    publishing.release();
+    assert!(matches!(joining.await, Ok(Ok(()))));
+}
+
+#[tokio::test]
+async fn the_leave_is_restarted_while_the_sfu_takes_its_time_to_take_it_over() {
+    let quick = Offered {
+        max_delay_ms: Some(200),
+        homeserver_sfu: true,
+        ..STATE_ONLY
+    };
+    let (app, account, mut heard) = in_room("calls-slow-delegate", open_slot(), quick, 0).await;
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+    let delegating = app.server.requests.hold("/delegate_delayed_leave");
+    let connected = {
+        let account = account.clone();
+        tokio::spawn(async move { call_media_connected(&account, ROOM).await })
+    };
+    delegating.until_arrived().await;
+    let restarts_before = requests(&app, "/d0/restart").len();
+
+    loop {
+        let restart = heard.next("/delayed_events/").await;
+        if restart.contains("/d0/restart") && requests(&app, "/d0/restart").len() > restarts_before
+        {
+            break;
+        }
+    }
+
+    delegating.release();
+    assert!(matches!(connected.await, Ok(Ok(()))));
+}
+
+#[tokio::test]
+async fn the_sfu_takes_over_a_leave_of_the_delay_msc4195_asks_for() {
+    let homeserver_sfu = Offered {
+        homeserver_sfu: true,
+        ..STATE_ONLY
+    };
+    let (app, account, mut heard) = in_room("calls-delegate", open_slot(), homeserver_sfu, 0).await;
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+
+    let connected = call_media_connected(&account, ROOM).await;
+
+    assert!(connected.is_ok(), "{connected:?}");
+    heard.next("/delayed_event/").await;
+    heard.next("/delegate_delayed_leave").await;
+    let scheduled = requests(&app, "/delayed_event/");
+    assert_eq!(scheduled[0].1["delay_ms"], 20_000);
+    assert_eq!(scheduled[1].1["delay_ms"], 3_600_000);
+    assert_eq!(scheduled[1].1["state_key"], scheduled[0].1["state_key"]);
+    let (_, delegation) = &requests(&app, "/delegate_delayed_leave")[0];
+    assert_eq!(delegation["delay_id"], "d1");
+    let cancelled = heard.next("/delayed_events/").await;
+    assert!(cancelled.contains("/d0/cancel"), "{cancelled}");
+
+    assert!(leave_call(&account, ROOM).await.is_ok());
+
+    let sent = heard.next("/delayed_events/").await;
+    assert!(sent.contains("/d1/send"), "{sent}");
+}
+
+#[tokio::test]
+async fn a_closing_slot_ends_the_call() {
+    let (app, account, mut heard) = in_room("calls-slot-closes", open_slot(), STATE_ONLY, 0).await;
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+    sync_published_membership(&app, &account).await;
+
+    let closed = state_event(
+        RTC_SLOT,
+        "m.call#ROOM",
+        json!({ "status": "closed", "application": { "type": "m.call" } }),
+    );
+    app.sync_rooms(json!({ ROOM: { "required_state": [closed], "timeline": [] } }))
+        .await;
+
+    let left = heard.next("/delayed_events/").await;
+    assert!(left.contains("/d0/send"), "{left}");
+    app.heard
+        .until(|heard| {
+            heard.iter().any(|heard| {
+                heard.name == "call_session"
+                    && heard.data["own"]["state"] == "ended"
+                    && heard.data["own"]["endReason"] == "slotClosed"
+                    && heard.data["slot"]["status"] == "closed"
+            })
+        })
+        .await;
+    let data = session(&account).await;
+    assert_eq!(data.own.state, OwnCallStateData::Ended);
+    assert_eq!(
+        data.own.end_reason,
+        Some(meteor_dto::CallEndReasonData::SlotClosed)
+    );
+    assert!(data.participants.is_empty());
+    let token = call_livekit_token(&account, ROOM).await;
+    assert_eq!(
+        token.err().map(|error| error.code),
+        Some(ErrorCode::NotFound)
+    );
+}
+
+#[tokio::test]
+async fn a_membership_ended_elsewhere_stays_ended() {
+    let (app, account, mut heard) =
+        in_room("calls-ended-elsewhere", open_slot(), STATE_ONLY, 0).await;
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+    sync_published_membership(&app, &account).await;
+    app.heard
+        .until(|heard| {
+            heard.iter().any(|heard| {
+                heard.name == "call_session" && heard.data["participants"][0]["isOwnDevice"] == true
+            })
+        })
+        .await;
+
+    sync_own_membership(&app, &account, json!({})).await;
+
+    let asked = heard.next("/delayed_events/").await;
+    assert!(asked.contains("/d0/restart"), "{asked}");
+    let cancelled = heard.next("/delayed_events/").await;
+    assert!(cancelled.contains("/d0/cancel"), "{cancelled}");
+    until_own_state(&app, "ended").await;
+    let data = session(&account).await;
+    assert_eq!(
+        data.own.end_reason,
+        Some(meteor_dto::CallEndReasonData::RemovedElsewhere)
+    );
+    assert!(data.can_join);
+    assert_eq!(requests(&app, "/delayed_event/").len(), 1);
+    assert_eq!(
+        requests(&app, "/state/org.matrix.msc3401.call.member/").len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_membership_its_own_leave_ended_is_published_again() {
+    let (app, account, mut heard) =
+        in_room("calls-own-leave-sent", open_slot(), STATE_ONLY, 1).await;
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+    sync_published_membership(&app, &account).await;
+    app.heard
+        .until(|heard| {
+            heard.iter().any(|heard| {
+                heard.name == "call_session" && heard.data["participants"][0]["isOwnDevice"] == true
+            })
+        })
+        .await;
+
+    sync_own_membership(&app, &account, json!({})).await;
+
+    let asked = heard.next("/delayed_events/").await;
+    assert!(asked.contains("/d0/restart"), "{asked}");
+    heard.next("/delayed_event/").await;
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+    assert_eq!(session(&account).await.own.state, OwnCallStateData::Joined);
+}
+
+#[tokio::test]
+async fn a_hot_restart_tells_the_calls_again() {
+    let (app, account, _heard) = in_room("calls-hot-restart", open_slot(), STATE_ONLY, 0).await;
+    let told = session(&account).await;
+    let before = app.heard.named("call_session").len();
+
+    app.manager.configure(app.dir.to_path_buf()).await;
+
+    app.heard
+        .until(|heard| {
+            heard
+                .iter()
+                .filter(|heard| heard.name == "call_session")
+                .count()
+                > before
+        })
+        .await;
+    let again = app.heard.named("call_session");
+    let told = match serde_json::to_value(&told) {
+        Ok(told) => told,
+        Err(error) => panic!("{error}"),
+    };
+    assert_eq!(again.last(), Some(&told));
+}

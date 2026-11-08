@@ -400,6 +400,7 @@ async fn retire_replaced_account(replaced: AccountDir, successor: AccountDir) {
 /// nothing more from this device once it is told that the device is leaving.
 /// Being signed out here is what matters, so a failure stays a log line.
 async fn leave_the_server(account: &Account, session: &Session) {
+    crate::ops::leave_all_calls(session).await;
     account.stop_work().await;
     let Some(stored) = account.dir().session_store().read() else {
         return;

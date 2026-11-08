@@ -1,5 +1,6 @@
 //! What hangs on rooms changing and isn't the room list: the details page
-//! being told to reload, the requests to join someone asked about, the spaces.
+//! being told to reload, the requests to join someone asked about, the calls,
+//! the spaces.
 //! All of it reads the store, so it runs here, out of the way of sync.
 
 use super::Session;
@@ -103,6 +104,10 @@ async fn tell(account: &Account, session: &Session, mut pending: Pending) {
             .touched
             .extend(rows.iter().map(|row| row.room_id.clone()));
     }
+    session.calls.rooms_changed(match pending.lagged {
+        true => pending.touched.clone(),
+        false => pending.state.clone(),
+    });
     tell_details(account, session, pending.state).await;
     let spaces = session.rooms.any_space(pending.touched.clone()).await;
     if pending.removed || !matches!(spaces, Ok(false)) {

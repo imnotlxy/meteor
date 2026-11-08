@@ -32,7 +32,24 @@ fn golden() -> Result<Vec<Golden>, Box<dyn std::error::Error>> {
 }
 
 /// The differences meant to be there: our connection and list names, the
-/// user named instead of `$ME`, and sticky events, which 0.19.1 never asked for.
+/// user named instead of `$ME`, and sticky events and call slots, which 0.19.1
+/// never asked for.
+fn with_call_slots(details: &mut Value) {
+    let Some(required) = details["required_state"].as_array_mut() else {
+        return;
+    };
+    let Some(call_member) = required
+        .iter()
+        .position(|entry| entry[0] == "org.matrix.msc3401.call.member")
+    else {
+        return;
+    };
+    required.splice(
+        call_member + 1..call_member + 1,
+        [json!(["org.matrix.msc4143.rtc.slot", "*"]), json!(["m.rtc.slot", "*"])],
+    );
+}
+
 fn as_meteor_rooms_request(mut body: Value, user: &str) -> Value {
     body["conn_id"] = json!(ROOMS_CONNECTION);
     body["extensions"]["org.matrix.msc4354.sticky_events"] = json!({ "enabled": true });
@@ -40,6 +57,17 @@ fn as_meteor_rooms_request(mut body: Value, user: &str) -> Value {
         && let Some(list) = lists.remove("all_rooms")
     {
         lists.insert(ALL_ROOMS_LIST.to_owned(), list);
+    }
+    for list in body["lists"].as_object_mut().into_iter().flat_map(|lists| lists.values_mut()) {
+        with_call_slots(list);
+    }
+    for subscription in body
+        .get_mut("room_subscriptions")
+        .and_then(Value::as_object_mut)
+        .into_iter()
+        .flat_map(|subscriptions| subscriptions.values_mut())
+    {
+        with_call_slots(subscription);
     }
     expand_me(&mut body, user);
     body

@@ -7,8 +7,8 @@ use crate::crypto::{CryptoDriver, CryptoError, Holder, Security};
 use crate::import::{ImportError, check_old_stores, import_account, take_migration_turn};
 use crate::media::Media;
 use crate::ops::{
-    AccountOps, DirectChatLocks, FolderEdits, KeyedLocks, ReadReceipts, RoomVersions, SpaceLists,
-    WatchedKnocks,
+    AccountOps, Calls, DirectChatLocks, FolderEdits, KeyedLocks, ReadReceipts, RoomVersions,
+    SpaceLists, WatchedKnocks,
 };
 use crate::rooms::{RoomRules, RoomsModel};
 use crate::rtc::Rtc;
@@ -74,6 +74,7 @@ pub struct Session {
     pub folders: FolderEdits,
     pub room_versions: RoomVersions,
     pub rtc: Rtc,
+    pub calls: Calls,
     tasks: AccountTasks,
 }
 
@@ -271,6 +272,7 @@ impl Session {
             room_versions: RoomVersions::default(),
             folders: FolderEdits::default(),
             rtc,
+            calls: Calls::default(),
         })
     }
 

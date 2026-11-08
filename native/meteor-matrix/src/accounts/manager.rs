@@ -550,7 +550,10 @@ impl AccountManager {
             return;
         };
         match self.policy {
-            SyncPolicy::AllOnline => self.set_foreground(None),
+            SyncPolicy::AllOnline => {
+                leave_calls(&left).await;
+                self.set_foreground(None);
+            }
             SyncPolicy::ForegroundOnly => {
                 left.keep_unread_on_card().await;
                 self.end(&left).await;
@@ -697,7 +700,15 @@ impl AccountManager {
         if was_in_front {
             self.set_foreground(None);
         }
+        leave_calls(account).await;
         account.end().await;
+    }
+
+    /// Leaves the calls of every account, as quitting the app does, which
+    /// leaves the accounts running until the process ends.
+    pub async fn leave_all_calls(&self) {
+        let accounts = self.accounts();
+        futures_util::future::join_all(accounts.iter().map(|account| leave_calls(account))).await;
     }
 
     pub(super) fn is_in_front(&self, account: &Account) -> bool {
@@ -787,3 +798,11 @@ fn account_summary(
 #[cfg(test)]
 #[path = "manager_tests.rs"]
 mod tests;
+
+/// The account's calls end with it, or with it leaving the front: the call
+/// pages are of the account in front.
+async fn leave_calls(account: &Account) {
+    if let Some(session) = account.session() {
+        crate::ops::leave_all_calls(&session).await;
+    }
+}

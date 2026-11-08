@@ -199,6 +199,7 @@ class _MainAppState extends State<MainApp> {
       },
       onExitRequested: () async {
         await ComposerDraftRegistry.instance.flushAll();
+        await _leaveCalls();
         await _notificationCoordinator.stop();
         return AppExitResponse.exit;
       },
@@ -263,6 +264,16 @@ class _MainAppState extends State<MainApp> {
     bindVoicePlaybackSettings(null);
     _settings.dispose();
     super.dispose();
+  }
+
+  /// The others in a call see this device go at once rather than when its
+  /// delayed leave fires. Quitting goes on whatever happens here.
+  Future<void> _leaveCalls() async {
+    try {
+      await Hub.leaveAllCalls();
+    } on HubException catch (error) {
+      debugPrint('Leaving calls before quitting failed: ${error.details}');
+    }
   }
 
   /// Returning to the foreground is the likeliest moment the network is back,

@@ -11,6 +11,7 @@
 //! [`dispatch`] stays the same as commands are ported.
 
 mod account;
+mod calls;
 mod encryption;
 mod media;
 mod messages;
@@ -113,6 +114,7 @@ fn route(call: Call<'_>) -> Routed<'_> {
         .or_else(account::dispatch)
         .or_else(search::dispatch)
         .or_else(push::dispatch)
+        .or_else(calls::dispatch)
 }
 
 fn not_ported<'a>(name: &str) -> BoxFuture<'a, CommandResult> {

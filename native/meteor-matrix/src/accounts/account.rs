@@ -345,6 +345,9 @@ impl Account {
         if let Some(session) = self.session() {
             let rows = session.rooms.snapshot().rows;
             self.emit(AccountEvent::RoomList(encoded_room_list(&rows)));
+            for call in session.calls.told() {
+                self.emit(AccountEvent::CallSession(call));
+            }
         }
         if let Some(unread) = self.unread() {
             self.emit(AccountEvent::AccountUnread(unread));

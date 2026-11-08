@@ -1,0 +1,134 @@
+use super::ErrorCode;
+use serde::{Deserialize, Serialize};
+
+/// The call of one room as this account sees it: who is in it, whether this
+/// device is, and whether it may be started or joined.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallSessionData {
+    pub room_id: String,
+    pub slot: CallSlotData,
+    /// Whether the call's media is end-to-end encrypted. It is not in rooms
+    /// that aren't, which the user is warned of.
+    pub media_encrypted: bool,
+    /// In the order they joined. This device is among them once its
+    /// membership came back through sync.
+    pub participants: Vec<CallParticipantData>,
+    pub own: OwnCallData,
+    /// Whether this device may join the call now, or start it if nobody is
+    /// in it: the slot allows it and the power levels allow publishing the
+    /// membership.
+    pub can_join: bool,
+    /// `None` until the server was asked what it supports.
+    pub capabilities: Option<CallCapabilitiesData>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CallSlotStatusData {
+    /// The room was never opened for calls. One that is going on anyway can
+    /// still be joined.
+    Absent,
+    Open,
+    Closed,
+    /// An open slot without encryption in an encrypted room, as one left
+    /// from before the room was encrypted: closed until it is opened again,
+    /// which `canOpen` says the user may.
+    EncryptionMissing,
+    /// An open slot whose media encryption Meteor doesn't know: nobody can
+    /// join from Meteor, and opening it again would overrule its choice.
+    UnknownEncryption,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallSlotData {
+    pub status: CallSlotStatusData,
+    /// Whether the user's power level allows opening the slot, as admins and
+    /// moderators may by default.
+    pub can_open: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CallIntentData {
+    Audio,
+    Video,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallParticipantData {
+    pub user_id: String,
+    /// Absent from memberships of clients that leave the device out.
+    pub device_id: Option<String>,
+    pub member_id: String,
+    pub intent: Option<CallIntentData>,
+    /// The identities the participant may have on the SFU, the one its
+    /// transport derives first.
+    pub livekit_identities: Vec<String>,
+    pub is_own_device: bool,
+    pub joined_at_millis: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OwnCallStateData {
+    Idle,
+    Joining,
+    Joined,
+    Leaving,
+    /// The last join failed with `errorCode`.
+    Failed,
+    /// The call ended without this device hanging up, as `endReason` says.
+    Ended,
+}
+
+/// Why the call ended for this device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CallEndReasonData {
+    /// The slot was closed, or counts as closed now, as after the room was
+    /// encrypted.
+    SlotClosed,
+    /// The membership was ended by someone else: another device of the user
+    /// leaving for it, or a moderator removing it.
+    RemovedElsewhere,
+}
+
+/// Where this device is with the room's call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnCallData {
+    pub state: OwnCallStateData,
+    pub intent: Option<CallIntentData>,
+    /// The member this device is in the call, which its LiveKit identity is
+    /// derived from.
+    pub member_id: Option<String>,
+    pub error_code: Option<ErrorCode>,
+    pub end_reason: Option<CallEndReasonData>,
+}
+
+/// What the server offers calls. Without delayed events a member whose
+/// device drops out stays in the call until its membership expires.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallCapabilitiesData {
+    pub delayed_leave: bool,
+    /// The membership is a sticky event rather than a state event.
+    pub sticky_membership: bool,
+    /// The server names an SFU, without which no call has media.
+    pub sfu: bool,
+}
+
+/// A token for the SFU of this device's membership.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallTokenData {
+    pub url: String,
+    pub jwt: String,
+    /// The identity the token gives this device, which the other
+    /// participants know it by.
+    pub identity: String,
+    pub livekit_room: String,
+}

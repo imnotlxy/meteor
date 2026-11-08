@@ -144,6 +144,19 @@ async fn a_room_is_created_as_described() {
         body["initial_state"][0]["content"]["algorithm"],
         "m.megolm.v1.aes-sha2"
     );
+    assert_eq!(body["initial_state"][1], open_call_slot(true));
+}
+
+fn open_call_slot(encrypted: bool) -> serde_json::Value {
+    let mut slot = json!({
+        "type": "org.matrix.msc4143.rtc.slot",
+        "state_key": "m.call#ROOM",
+        "content": { "status": "open", "application": { "type": "m.call" } },
+    });
+    if encrypted {
+        slot["content"]["encryption"] = json!({ "type": "org.matrix.msc4143.per_member" });
+    }
+    slot
 }
 
 #[tokio::test]
@@ -160,7 +173,7 @@ async fn a_blank_topic_and_alias_stay_out_of_the_request() {
     let body = &requests(&app, "/createRoom")[0];
     assert_eq!(body.get("topic"), None);
     assert_eq!(body.get("room_alias_name"), None);
-    assert_eq!(body.get("initial_state"), None);
+    assert_eq!(body["initial_state"], json!([open_call_slot(false)]));
 }
 
 #[tokio::test]
@@ -179,6 +192,11 @@ async fn a_public_room_can_be_published() {
     let body = &requests(&app, "/createRoom")[0];
     assert_eq!(body["preset"], "public_chat");
     assert_eq!(body["visibility"], "public");
+    assert_eq!(
+        body.get("initial_state"),
+        None,
+        "a public room is not open for calls"
+    );
 }
 
 #[tokio::test]
@@ -424,6 +442,7 @@ async fn a_direct_chat_invites_the_user_into_an_encrypted_room() {
     assert_eq!(body["is_direct"], true);
     assert_eq!(body["preset"], "trusted_private_chat");
     assert_eq!(body["initial_state"][0]["type"], "m.room.encryption");
+    assert_eq!(body["initial_state"][1], open_call_slot(true));
     let row = listed(&account, &room);
     assert_eq!(row["isDirect"], true);
     assert_eq!(row["isEncrypted"], true);

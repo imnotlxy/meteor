@@ -7,10 +7,10 @@
 
 use futures_util::future::BoxFuture;
 use meteor_dto::{
-    AccountId, AccountUnreadData, ErrorCode, KnockRequestsData, LoginResponse, OwnMembershipData,
-    PinnedMessagesData, RoomIdentityWarningsData, RoomKeyDownloadData, SearchIndexCoverageData,
-    SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData,
-    UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
+    AccountId, AccountUnreadData, CallSessionData, ErrorCode, KnockRequestsData, LoginResponse,
+    OwnMembershipData, PinnedMessagesData, RoomIdentityWarningsData, RoomKeyDownloadData,
+    SearchIndexCoverageData, SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData,
+    TypingUsersData, UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
 };
 use serde::Serialize;
 
@@ -126,6 +126,9 @@ events! {
         /// empty once the room stops accepting knocks or the user may no longer
         /// answer.
         KnockRequests(KnockRequestsData) = "knock_requests",
+        /// The call of a room someone asked about reads differently: its
+        /// participants, its slot, or this device's part in it.
+        CallSession(CallSessionData) = "call_session",
         /// The user's own membership of a room they are not joined to changed,
         /// e.g. a knock was accepted with an invite, declined, or withdrawn.
         OwnMembershipChanged(OwnMembershipData) = "own_membership_changed",
@@ -262,7 +265,7 @@ mod tests {
         for name in names {
             assert!(PROTOCOL.contains(&format!("`{name}`")), "{name}");
         }
-        assert_eq!(AccountEvent::NAMES.len(), 24);
+        assert_eq!(AccountEvent::NAMES.len(), 25);
         assert_eq!(AppEvent::NAMES.len(), 8);
     }
 

@@ -6,6 +6,7 @@ use super::support::{
 };
 use crate::accounts::{Account, AccountEvent};
 use crate::rooms::CreatedRoom;
+use crate::rtc::{CALL_SLOT_ID, RTC_SLOT, open_slot_content};
 use crate::runtime::Session;
 use meteor_dto::{
     CreatedRoomData, ErrorCode, HubError, JoinRuleData, NewRoomAccessData, OwnMembershipData,
@@ -107,7 +108,8 @@ pub async fn create_room(
         .filter(|topic| !topic.is_empty());
     request.room_alias_name = new.alias.as_deref().and_then(alias_localpart);
     request.invite = invite;
-    request.preset = Some(if join_rule == JoinRuleData::Public {
+    let is_public = join_rule == JoinRuleData::Public;
+    request.preset = Some(if is_public {
         RoomPreset::PublicChat
     } else {
         RoomPreset::PrivateChat
@@ -136,6 +138,11 @@ pub async fn create_room(
             .push(InitialStateEvent::new(space_id.clone(), parent).to_raw_any());
     }
 
+    if !is_public {
+        request
+            .initial_state
+            .push(call_slot_state(new.is_encrypted)?);
+    }
     let room_id = send_creation(account, &session, request, "Failed to create room").await?;
     let added_to_space = match &parent_space {
         Some(space_id) => {
@@ -179,7 +186,7 @@ pub async fn create_direct_chat(account: &Arc<Account>, user_id: &str) -> Result
     request.invite = vec![user_id.clone()];
     request.is_direct = true;
     request.preset = Some(RoomPreset::TrustedPrivateChat);
-    request.initial_state = vec![encryption_state()];
+    request.initial_state = vec![encryption_state(), call_slot_state(true)?];
     let room_id = send_creation(account, &session, request, "Failed to create direct chat").await?;
 
     let marking = mark_direct(
@@ -303,6 +310,19 @@ async fn list_created(
 fn encryption_state() -> Raw<AnyInitialStateEvent> {
     InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::with_recommended_defaults())
         .to_raw_any()
+}
+
+/// Private rooms are open for calls from the start, public ones only once
+/// an admin or moderator opens them.
+fn call_slot_state(encrypted: bool) -> Result<Raw<AnyInitialStateEvent>, HubError> {
+    let event = serde_json::json!({
+        "type": RTC_SLOT,
+        "state_key": CALL_SLOT_ID,
+        "content": open_slot_content(encrypted),
+    });
+    serde_json::value::to_raw_value(&event)
+        .map(Raw::from_json)
+        .map_err(|error| HubError::invalid(error.to_string()))
 }
 
 fn own_server(session: &Session) -> Result<Vec<OwnedServerName>, HubError> {

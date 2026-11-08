@@ -10,6 +10,9 @@ mod account_packs;
 mod account_presence;
 mod account_profile;
 mod account_push;
+mod calls;
+mod calls_keeper;
+mod calls_view;
 mod direct;
 mod locks;
 mod rooms_create;
@@ -44,6 +47,11 @@ pub use account_profile::{
     change_password, deactivate_account, update_account_profile,
 };
 pub use account_push::{NewPusher, delete_pusher, set_pusher, set_room_notification_mode};
+pub(crate) use calls::follow_calls;
+pub use calls::{
+    Calls, call_livekit_token, call_media_connected, call_session, join_call, leave_all_calls,
+    leave_call, open_call_slot,
+};
 pub use direct::{DirectChatLocks, set_room_direct};
 pub use locks::KeyedLocks;
 pub use rooms_create::{NewRoom, create_direct_chat, create_room};
@@ -90,3 +98,9 @@ mod account_testing;
 
 #[cfg(test)]
 mod account_live_tests;
+
+#[cfg(test)]
+mod calls_live_process;
+
+#[cfg(test)]
+mod calls_live_tests;
