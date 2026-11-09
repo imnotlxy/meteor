@@ -1,5 +1,5 @@
 //! Tokens LiveKit takes, from the throwaway call environment of `tool/rtc`
-//! (see "Call testing" in `README.md`), in each of its setups:
+//! (see `docs/calls.md`), in each of its setups:
 //!
 //! ```text
 //! just rtc up && eval "$(just rtc env)"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # rtc.sh up|down|status|env|check|flutter-check|live-tests: a throwaway MatrixRTC
-# environment on 127.0.0.1, see README.md.
+# environment on 127.0.0.1, see docs/calls.md.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)

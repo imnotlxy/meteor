@@ -1,0 +1,45 @@
+# Building
+
+## Rust
+
+The Rust crates in `native/` (linked into `native/hub`) and the GStreamer plugin (`packages/meteor_gstreamer/rust`) are built by Dart build hooks (`hook/build.dart` of each package, using `packages/meteor_cargo`). `flutter run` and `flutter build` invoke cargo themselves and bundle the libraries as native assets.
+
+You need [rustup](https://rustup.rs) (or another Rust toolchain on `PATH`) and the standard library of every target you build for:
+
+| Platform | Targets |
+| --- | --- |
+| Android | `aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android` (only the ABIs passed to `--target-platform`) |
+| iOS | `aarch64-apple-ios`; for the simulator `aarch64-apple-ios-sim` and `x86_64-apple-ios` |
+| macOS | `aarch64-apple-darwin`, `x86_64-apple-darwin` |
+| Linux, Windows | the host's target, installed with the toolchain |
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+```
+
+Targets are not installed automatically; a build missing one fails with the `rustup target add` command to run.
+
+### Environment variables for cargo
+
+Flutter runs build hooks with only a few environment variables, such as `PATH` and `HOME`, so `CARGO_HOME`, `PKG_CONFIG_PATH`, `PKG_CONFIG_LIBDIR`, `SCCACHE_*` and the like exported in the shell do not reach cargo. Set them in the `[env]` table of a [Cargo configuration file](https://doc.rust-lang.org/cargo/reference/config.html) instead, e.g. `~/.cargo/config.toml` or `.cargo/config.toml` in a directory above the checkout:
+
+```toml
+[build]
+rustc-wrapper = "sccache"
+
+[env]
+# GStreamer development files outside the default pkg-config search path.
+PKG_CONFIG_PATH = "/opt/gstreamer/lib/pkgconfig"
+SCCACHE_DIR = "/var/cache/sccache"
+```
+
+## iOS and macOS
+
+The Apple Developer Team ID is not committed. Before opening the Xcode projects, create a git-ignored `Local.xcconfig` for each platform and fill in your Team ID:
+
+```sh
+cp ios/Flutter/Local.xcconfig.example ios/Flutter/Local.xcconfig
+cp macos/Runner/Configs/Local.xcconfig.example macos/Runner/Configs/Local.xcconfig
+```
+
+Release builds for the App Store and macOS need Firebase Cloud Messaging enabled first, see [Push notifications](push.md).

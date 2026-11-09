@@ -10,7 +10,7 @@
 : "${RTC_WORK:=${TMPDIR:-/tmp}/meteor-rtc-$RTC_PORT_BASE}"
 # Comma-separated host-only bridges, such as those of local VMs and
 # containers, on whose addresses LiveKit's UDP media listens as well; empty
-# keeps everything on 127.0.0.1. See "Call testing" in README.md.
+# keeps everything on 127.0.0.1. See docs/calls.md.
 : "${RTC_GUEST_BRIDGES:=}"
 # Non-empty adds a TURN server on 127.0.0.1 that takes clients over TCP only,
 # for a machine that reaches the environment through an ssh tunnel alone.

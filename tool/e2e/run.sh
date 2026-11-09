@@ -15,7 +15,7 @@ export E2E_FILTER=${1:-}
 
 for tool in bwrap flock sway dbus-run-session dbus-monitor curl; do
   command -v "$tool" >/dev/null || {
-    echo "$tool not found; see \"End-to-end tests\" in README.md" >&2
+    echo "$tool not found; see docs/testing.md" >&2
     exit 1
   }
 done
@@ -56,8 +56,9 @@ if [ -z "$scenarios" ]; then
 fi
 scenario_count=$(wc -l <<<"$scenarios")
 
-# Two sessions for every five cores and 4 GiB of free memory for each, as
-# measured in "End-to-end tests" in README.md.
+# Two sessions for every five cores and 4 GiB of free memory for each: a
+# session peaks at about 2 GiB, and on 20 cores more than 8 sessions hardly
+# shortened a run.
 default_jobs() {
   local by_cores by_memory
   by_cores=$(($(nproc) * 2 / 5))

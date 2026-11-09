@@ -1,0 +1,79 @@
+# Testing
+
+## Rust tests
+
+Run them with [nextest](https://nexte.st) from the repository root:
+
+```sh
+cargo nextest run --workspace
+```
+
+Never use plain `cargo test`: `hub` and `meteor-matrix` keep process-wide state, so tests are only isolated when each runs in its own process, as nextest runs them. Nextest skips doctests; run those with `cargo test --workspace --doc`.
+
+Failures are never retried. Results by test name are in `target/nextest/default/junit.xml`. To chase a flaky test, `just stress` repeats the tests matching a [filter](https://nexte.st/docs/filtersets/) under full CPU load (needs cargo-nextest 0.9.103 or newer):
+
+```sh
+just stress 'test(reconnect)' 50
+```
+
+A workspace build turns on the features any crate asks for in every crate, so a crate can build there and still fail on its own. After changing a manifest or what a crate uses of a dependency, run `just crates-check`, which checks each crate alone, with its tests, without default features and with all features.
+
+## Tests against a real homeserver
+
+Some Rust tests are ignored unless a homeserver is given. They run the app's stack from sign-in through sync to the timeline against any server with the accounts `tpl1` to `tpl3` (password: the name followed by `-pass`):
+
+```sh
+METEOR_TEST_HOMESERVER=http://127.0.0.1:PORT \
+    cargo nextest run -p meteor-matrix --run-ignored only \
+    -E 'test(/^(rooms|timelines|send)::live_tests::/)'
+```
+
+These cover what has to hold on Synapse as well as on continuwuity. For Synapse, start the Complement image the way `tool/stack-diff/harness/homeservers.py` does and register the three accounts. `ops::account_live_tests` share an account's data, so run them separately with `-j1` on a new server. The call tests need the call environment, see [Call testing](calls.md).
+
+## End-to-end tests
+
+The scenarios in `integration_test/` run the real app, with the real Rust hub, against a throwaway continuwuity on Linux:
+
+```sh
+just e2e            # every scenario
+just e2e search     # the scenarios whose file name contains "search"
+```
+
+Requirements besides the Flutter Linux toolchain: `bwrap`, `flock`, `sway`, `dbus-run-session`, `dbus-monitor` and `curl` (Debian and Ubuntu packages `bubblewrap`, `util-linux`, `sway`, `dbus`, `curl`), with unprivileged user namespaces allowed. No root or containers are needed. The first run downloads the pinned continuwuity into `~/.cache/meteor-e2e/`, checked against the SHA-256 in `tool/e2e/homeservers/continuwuity.sh`.
+
+`tool/e2e/run.sh` downloads and builds first, then runs each scenario in a bubblewrap sandbox with headless sway, its own D-Bus, PID and network namespaces, a private `/tmp` and loopback only. Everything in a sandbox dies with it, even when the runner is killed.
+
+- `E2E_JOBS` sets how many sandboxes run at once (`E2E_JOBS=4 just e2e`). The default follows the number of cores and the free memory; a sandbox needs about 2 GiB. Parallel sandboxes need bubblewrap 0.11 or later (`--tmp-overlay`); otherwise scenarios run one at a time in the checkout.
+- A checkout runs one `just e2e` at a time, since runs share `.dart_tool` and the build directory; a second one fails at once. Runs in different checkouts are independent, apart from waiting on Flutter's SDK lock.
+- Output goes to a new `build/e2e/<time>.<random>/` (or `E2E_OUT`): `build.log`, each sandbox's logs in `session-<n>/`, and per scenario `app.log`, `homeserver.log`, `requests.jsonl`, the screenshots, and on failure `failure.png` and `failure-widgets.txt`.
+
+### Writing a scenario
+
+A scenario is one `integration_test/<name>_test.dart` with one `scenario(...)`, because a process holds one running hub. Each file gets its own server:
+
+```dart
+void main() {
+  scenario('two users exchange messages', (scenario) async {
+    final me = await scenario.homeserver.register('me');
+    final friend = await scenario.homeserver.register('friend');
+    final room = await friend.createRoom('Launch window', invite: [me]);
+    await me.join(room);
+
+    final app = await scenario.launchApp(signedInAs: me);
+    await app.tap(find.text('Launch window'));
+    await friend.sendText(room, 'Copy that');
+    await app.waitFor(find.textContaining('Copy that', findRichText: true));
+    await app.shot('conversation');
+
+    expect(
+      scenario.homeserver.requests.fromApp(pathEnding: '/search'),
+      isEmpty,
+    );
+  });
+}
+```
+
+- `Actor` (`support/actor.dart`) is anyone but the app: it seeds rooms and history over the client-server API and plays the other side.
+- `HeadlessDevice` (`support/headless_device.dart`) is another device of an actor's account with real encryption keys, for verification and key sharing. It runs `meteor-headless` (or the build `METEOR_E2E_HEADLESS` names); new actions are process commands in `native/headless`.
+- `MeteorApp` (`support/meteor_app.dart`) drives the app by text, tooltip, key or semantics label. `waitFor` and `waitUntil` pump frames until a condition holds. Never add sleeps, and don't use `pumpAndSettle`, which never returns while a progress indicator spins.
+- `homeserver.requests` is the log of the proxy in front of the server. To assert that a request did not happen, first wait for something in the app that proves its moment has passed.

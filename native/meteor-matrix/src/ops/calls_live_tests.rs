@@ -1,5 +1,5 @@
 //! Meteor in calls with Element Call, in each setup of the throwaway call
-//! environment of `tool/rtc` (see "Call testing" in `README.md`):
+//! environment of `tool/rtc` (see `docs/calls.md`):
 //!
 //! ```text
 //! just rtc up && eval "$(just rtc env)"

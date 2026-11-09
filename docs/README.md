@@ -1,0 +1,11 @@
+# Developer documentation
+
+Start with [`AGENTS.md`](../AGENTS.md) for the architecture and the coding rules, then:
+
+- [Building](building.md): the Rust toolchain and targets, Cargo environment variables, iOS and macOS signing.
+- [Android release](android-release.md): where release APKs can be built, and how.
+- [Testing](testing.md): Rust tests with nextest, tests against a real homeserver, end-to-end scenarios.
+- [Call testing](calls.md): the throwaway MatrixRTC environment and the call tests that use it.
+- [Push notifications](push.md): enabling Firebase Cloud Messaging for the builds that need it.
+- [System integration](system-integration.md): single instance and opening `matrix:` links.
+- [Packaging](packaging.md): the Windows MSIX and the Flatpak.

@@ -7,7 +7,7 @@ Release (and profile) builds compile the Dart code ahead of time with the engine
 Besides Flutter and rustup:
 
 - The Android SDK with the NDK version Flutter's Gradle plugin asks for (`flutter.ndkVersion`, currently 28.2.13676358). Gradle installs the SDK platform and CMake it needs on the first build.
-- The Rust standard library for each ABI you build (see "Building the Rust library" in `README.md`).
+- The Rust standard library for each ABI you build (see [Building](building.md#rust)).
 
 ```sh
 sdkmanager --install "ndk;28.2.13676358"
@@ -16,7 +16,7 @@ rustup target add aarch64-linux-android
 
 ## Build
 
-Play Store builds include Firebase Cloud Messaging (see "Push notifications and Firebase" in `README.md`):
+Play Store builds include Firebase Cloud Messaging (see [Push notifications](push.md)):
 
 ```sh
 just fcm-build apk --release --target-platform android-arm64

@@ -1,0 +1,75 @@
+# Call testing
+
+`tool/rtc/` is a throwaway MatrixRTC environment for working on calls. It listens on 127.0.0.1 only (unless one of the opt-ins below lets guests of this host in) and never talks to a public server.
+
+```sh
+just rtc up             # start it, or report that it is already up
+just rtc env            # the URLs and PULSE_SERVER, as shell exports
+just rtc check          # Element Call and the probe call each other in every setup
+just rtc flutter-check  # Meteor's call media against Element Call
+just rtc live-tests [filter]  # the Rust live tests of calls
+just rtc down           # remove the containers and everything under RTC_WORK
+```
+
+Requirements: podman, `openssl`, `ss`, `curl`, `pactl`, Node, Cargo, and Playwright's Chromium (`npx playwright-core install chromium` in `tool/rtc` if `~/.cache/ms-playwright` lacks the build `playwright-core` expects; `CHROMIUM` names another one). `flutter-check` and `live-tests` also need `sway`, `dbus-daemon` and `flock`. `up` and `down` can run any number of times; all state is under `RTC_WORK` (default `/tmp/meteor-rtc-<base port>`), so `down` leaves nothing behind.
+
+## Services
+
+| Service | Port (base 28700) | Role |
+|---|---|---|
+| Synapse "rtc", `localhost:28700` | 28700 | MatrixRTC features, transports at `/rtc/transports`, `get_token` proxied to lk-jwt-service |
+| Synapse "legacy", `localhost:28702` | 28701 client, 28702 federation over TLS | No MatrixRTC features; `.well-known` names lk-jwt-service |
+| LiveKit | 28703, RTC on 28705 UDP | The SFU |
+| lk-jwt-service | 28706 | Tokens for LiveKit. AGPL-3.0, so only pulled as an image, never vendored |
+| Element Call | 28707, 28708, 28709 | The three setups below |
+| coturn, with `RTC_TURN_TCP` | 28710, relays on 28711–28718 UDP | TURN over TCP for a machine behind an ssh tunnel |
+| `flutter-check` | 28719 | Where a peer on another machine connects to the check |
+| PulseAudio | `$RTC_WORK/pulse/native` | A null sink `speaker` and a 440 Hz tone as the default source `microphone`: `PULSE_SERVER=unix:$RTC_WORK/pulse/native` |
+
+`RTC_PORT_BASE` moves all ports; everything else in `tool/rtc/env.sh` can be overridden too. The ports stay below the kernel's ephemeral range and clear of 8008 and 8100–8199. `up` stops if a port is taken.
+
+## Setups
+
+Meteor has to work with each way Element Call can be in a call:
+
+| Setup | Homeserver | Membership | Token |
+|---|---|---|---|
+| `matrix_2_0` | rtc | sticky `org.matrix.msc4143.rtc.member` events | `get_token` from the homeserver |
+| `compatibility` (Element Call's default) | rtc | `org.matrix.msc3401.call.member` state events | `get_token` from the homeserver |
+| `legacy` | legacy | `org.matrix.msc3401.call.member` state events | `/sfu/get` with an OpenID token |
+
+`just rtc check [setup...]` and `just rtc flutter-check [setup...]` take setups to limit the run to.
+
+## Rust live tests
+
+They are ignored unless asked for, and need the environment's exports:
+
+```sh
+just rtc up && eval "$(just rtc env)"
+cargo nextest run -p meteor-matrix --run-ignored only -E 'test(/rtc::livekit_live_tests/)'
+cargo nextest run -p meteor-matrix --run-ignored only -E 'test(/ops::calls_live_tests::/)'
+```
+
+`just rtc live-tests [filter]` runs all of them, including `ops::calls_media_live_tests`, which build the Flutter peer (as `flutter-check` does) and the probe and need a display; the script starts a headless sway and a session bus of their own (`RTC_PEER_BUS`). The app is single-instance, so these run one at a time.
+
+The host's camera can only be captured by one peer at a time, so local peers hold the lock file `RTC_CAMERA_LOCK` (`/tmp/meteor-rtc-camera.lock`) while they live, and the next one waits.
+
+## Calls with other machines
+
+Two opt-ins let other machines into calls, for checking call media on Windows, Android and macOS. Both are off by default; `up` restarts the environment when they change.
+
+- `RTC_GUEST_BRIDGES=virbr0,podman0` is for VMs and containers on this host: LiveKit's UDP media and signalling port (base + 3) also listen on the IPv4 addresses of those interfaces. `up` refuses an interface that is not a host-only bridge with private addresses, i.e. one that has a physical or stacked port or carries a default route.
+- `RTC_TURN_TCP=1` is for a machine that reaches this host only through an ssh tunnel. It adds coturn on 127.0.0.1 at base + 10, TCP-only for clients and relaying only to 127.0.0.1. Forward base + 3 and base + 10 to the machine's own 127.0.0.1.
+
+`just rtc flutter-check` runs the peer elsewhere when `RTC_PEER_LAUNCH` is set: a shell command that starts the peer there and lasts as long as it does. Build that peer with `--dart-define=RTC_PEER_CONTROL=127.0.0.1:<base + 19>`.
+
+- Android: `adb reverse` base + 3 and base + 19.
+- A VM on a guest bridge: forward both ports to the bridge address and set `RTC_PEER_CONTROL_HOST=<bridge address>`. On Windows use `netsh interface portproxy add v4tov4 listenaddress=127.0.0.1 listenport=<port> connectaddress=<bridge address> connectport=<port>`, since Windows' `sshd` crashes forwarding with `ssh -R`.
+- `RTC_PEER_VIDEO=none` publishes only audio, for a machine without a camera.
+
+## Building blocks
+
+- `tool/rtc/probe`: a MatrixRTC peer written with the Rust `livekit` crate. `just rtc probe --homeserver <url> --user <id> --device <id> --token <token> --room <id> --mode <matrix_2_0|compatibility> [--media off]`. It has its own `[workspace]` and builds into `build/rtc-probe`, outside the app's workspace.
+- `tool/rtc/element-call.mjs`: drives Element Call in headless Chromium with a fake camera and microphone: `node tool/rtc/element-call.mjs <setup> <user id> <device id> <token> <room id>`.
+- `tool/rtc/matrix.mjs`: lists the setups, registers users and creates rooms.
+- `tool/rtc/flutter_peer.dart`: a LiveKit participant made of the app's call media pieces, driven by JSON lines; its header lists the commands.

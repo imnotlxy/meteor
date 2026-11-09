@@ -11,8 +11,9 @@
   <description>
     <p>
       Meteor is a fast, cross-platform client for the Matrix chat network,
-      built with Flutter and the Matrix Rust SDK. It talks to any Matrix
-      homeserver and keeps your conversations end-to-end encrypted.
+      built with Flutter and its own Rust Matrix stack. It talks to any
+      Matrix homeserver that supports sliding sync and keeps your
+      conversations end-to-end encrypted.
     </p>
     <ul>
       <li>Direct chats and rooms, with room discovery and invites</li>
