@@ -40,6 +40,21 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // `--target-platform` only limits Flutter's own libraries, so plugin
+        // AARs would still bring every ABI they ship. Narrowing the filters
+        // the Flutter plugin set, rather than setting our own, leaves them
+        // empty where it chose none (split-per-abi, disable-abi-filtering).
+        val targetPlatform = project.findProperty("target-platform") as String?
+        if (targetPlatform != null) {
+            val abiOfPlatform = mapOf(
+                "android-arm" to "armeabi-v7a",
+                "android-arm64" to "arm64-v8a",
+                "android-x64" to "x86_64",
+            )
+            val targetAbis = targetPlatform.split(",").mapNotNull { abiOfPlatform[it] }
+            ndk.abiFilters.retainAll(targetAbis)
+        }
     }
 
     buildTypes {
