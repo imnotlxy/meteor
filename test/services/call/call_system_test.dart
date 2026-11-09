@@ -136,6 +136,10 @@ void main() {
   });
 
   test('a ring in a group room names the caller', () async {
+    harness.directory.rooms['!group:x'] = const CallRoomInfo(
+      name: 'Team',
+      isDirect: false,
+    );
     await harness.center.start();
     harness.directory.ring([incoming(roomId: '!group:x')]);
     await settle();
