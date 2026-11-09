@@ -474,6 +474,68 @@ void main() {
     expect(chipText(tester, RoomListFilter.unread), 'Unread 2');
   });
 
+  Future<void> openRowMenu(WidgetTester tester, String room) async {
+    await tester.longPress(listedRoom(room));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> closeMenu(WidgetTester tester) async {
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+  }
+
+  PopupMenuItem<Object?> menuEntry(WidgetTester tester, String label) =>
+      tester.widget(
+        find.ancestor(
+          of: find.text(label),
+          matching: find.byWidgetPredicate((widget) => widget is PopupMenuItem),
+        ),
+      );
+
+  testWidgets('a row runs what the list offers now once another room opens '
+      '(two-pane)', (tester) async {
+    await pumpPage(tester, width: 1200);
+    await tester.tap(listedRoom('Archive'));
+    await tester.pumpAndSettle();
+    await openRowMenu(tester, 'Archive');
+    expect(find.text('Mark as unread'), findsNothing);
+    await closeMenu(tester);
+
+    await tester.tap(listedRoom('Alice'));
+    await tester.pumpAndSettle();
+    await openRowMenu(tester, 'Archive');
+    await tester.tap(find.text('Mark as unread'));
+    await tester.pumpAndSettle();
+
+    expect(native.markedUnread, [('!archive:localhost', true)]);
+    expect(markedDot, findsOneWidget);
+  });
+
+  testWidgets('a row shows a mark while it is written and lets go after', (
+    tester,
+  ) async {
+    await pumpPage(tester);
+    native.markGate = Completer<void>();
+
+    await chooseFromMenu(tester, 'Archive', 'Mark as unread');
+    await openRowMenu(tester, 'Archive');
+    expect(menuEntry(tester, 'Remove unread mark').enabled, isFalse);
+    await closeMenu(tester);
+
+    native.markGate!.complete();
+    await tester.pumpAndSettle();
+    await openRowMenu(tester, 'Archive');
+    expect(menuEntry(tester, 'Remove unread mark').enabled, isTrue);
+    await tester.tap(find.text('Remove unread mark'));
+    await tester.pumpAndSettle();
+
+    expect(native.markedUnread, [
+      ('!archive:localhost', true),
+      ('!archive:localhost', false),
+    ]);
+    expect(markedDot, findsNothing);
+  });
+
   bool isHighlighted(WidgetTester tester, String name) {
     final tile = find.ancestor(
       of: listedRoom(name),

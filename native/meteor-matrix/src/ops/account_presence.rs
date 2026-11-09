@@ -16,6 +16,7 @@ use crate::runtime::Session;
 use futures_util::{StreamExt, stream};
 use meteor_dto::{HubError, PresenceStateData, UserPresenceData};
 use meteor_net::SendOptions;
+use meteor_rules::text::trimmed_non_empty;
 use ruma::{
     UserId,
     api::client::presence::{get_presence, set_presence},
@@ -171,13 +172,6 @@ fn presence_state_data(state: &PresenceState) -> PresenceStateData {
         PresenceState::Offline => PresenceStateData::Offline,
         _ => PresenceStateData::Unknown,
     }
-}
-
-/// The text without what surrounds it, unless nothing is left.
-fn trimmed_non_empty(text: Option<String>) -> Option<String> {
-    let text = text?;
-    let trimmed = text.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 /// `last_active_ago` is relative to when the server sent it, so it is only

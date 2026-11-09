@@ -34,34 +34,8 @@ const roomTileShape = RoundedRectangleBorder(
 /// leaving rooms.
 class RoomTile extends StatelessWidget {
   final RoomSummary room;
-  final VoidCallback onPinToggle;
-
-  /// Marks the room as low priority or ends that; null hides the action.
-  final VoidCallback? onLowPriorityToggle;
-  final VoidCallback? onDirectToggle;
-  final VoidCallback? onTap;
-  final VoidCallback? onAcceptInvite;
-  final VoidCallback? onRejectInvite;
-  final VoidCallback? onDeclineAndBlockInvite;
-  final VoidCallback? onLeaveRoom;
-  final VoidCallback? onReportRoom;
-  final VoidCallback? onMuteToggle;
-
-  /// Toggles the manual unread mark; null hides the action, e.g. for the
-  /// room that is open right now.
-  final VoidCallback? onMarkUnreadToggle;
-
-  /// Picks the custom folders the room is in.
-  final VoidCallback? onEditFolders;
-  final bool isInviteActionPending;
-  final bool isLeaveRoomPending;
-
-  /// Whether pinning or low priority is being written, which both entries
-  /// wait for as they change the same thing.
-  final bool isPriorityActionPending;
-  final bool isDirectActionPending;
-  final bool isMuteActionPending;
-  final bool isMarkUnreadActionPending;
+  final RoomTileActions actions;
+  final RoomTilePending pending;
 
   /// The row's index in the room list's [SliverReorderableList] when it is
   /// a favourite that can be dragged to another place among the favourites.
@@ -70,24 +44,8 @@ class RoomTile extends StatelessWidget {
   const RoomTile({
     super.key,
     required this.room,
-    required this.onPinToggle,
-    this.onLowPriorityToggle,
-    this.onDirectToggle,
-    this.onTap,
-    this.onAcceptInvite,
-    this.onRejectInvite,
-    this.onDeclineAndBlockInvite,
-    this.onLeaveRoom,
-    this.onReportRoom,
-    this.onMuteToggle,
-    this.onMarkUnreadToggle,
-    this.onEditFolders,
-    this.isInviteActionPending = false,
-    this.isLeaveRoomPending = false,
-    this.isPriorityActionPending = false,
-    this.isDirectActionPending = false,
-    this.isMuteActionPending = false,
-    this.isMarkUnreadActionPending = false,
+    required this.actions,
+    this.pending = RoomTilePending.none,
     this.reorderIndex,
   });
 
@@ -98,10 +56,8 @@ class RoomTile extends StatelessWidget {
       child: room.isInvited
           ? _InviteContent(
               room: room,
-              onAcceptInvite: onAcceptInvite,
-              onRejectInvite: onRejectInvite,
-              onDeclineAndBlockInvite: onDeclineAndBlockInvite,
-              isInviteActionPending: isInviteActionPending,
+              actions: actions,
+              isPending: pending.invite,
             )
           : Row(
               children: [
@@ -126,7 +82,11 @@ class RoomTile extends StatelessWidget {
       type: MaterialType.transparency,
       shape: roomTileShape,
       clipBehavior: Clip.antiAlias,
-      child: InkWell(onTap: onTap, customBorder: roomTileShape, child: content),
+      child: InkWell(
+        onTap: actions.onTap,
+        customBorder: roomTileShape,
+        child: content,
+      ),
     );
 
     if (room.isInvited) {
@@ -141,63 +101,128 @@ class RoomTile extends StatelessWidget {
   }
 
   List<RoomMenuOption> get _menuOptions {
-    final onDirectToggle = room.canToggleDirect ? this.onDirectToggle : null;
+    final onDirectToggle = room.canToggleDirect ? actions.onDirectToggle : null;
     // A room with real unread messages needs no mark to stand out.
     final onMarkUnreadToggle = room.isMarkedUnread || !room.isUnread
-        ? this.onMarkUnreadToggle
+        ? actions.onMarkUnreadToggle
         : null;
     return [
       RoomMenuPin(
-        onPinToggle,
+        actions.onPinToggle,
         isPinned: room.priority == RoomPriority.favourite,
-        isPending: isPriorityActionPending,
+        isPending: pending.priority,
       ),
-      if (onLowPriorityToggle case final onLowPriorityToggle?)
+      if (actions.onLowPriorityToggle case final onLowPriorityToggle?)
         RoomMenuLowPriority(
           onLowPriorityToggle,
           isLowPriority: room.priority == RoomPriority.lowPriority,
-          isPending: isPriorityActionPending,
+          isPending: pending.priority,
         ),
-      if (onEditFolders case final onEditFolders?)
+      if (actions.onEditFolders case final onEditFolders?)
         RoomMenuFolders(onEditFolders, isInFolder: room.folders.isNotEmpty),
       if (onDirectToggle != null)
         RoomMenuDirect(
           onDirectToggle,
           isDirect: room.isDirect,
-          isPending: isDirectActionPending,
+          isPending: pending.direct,
         ),
-      if (onMuteToggle case final onMuteToggle?)
+      if (actions.onMuteToggle case final onMuteToggle?)
         RoomMenuMute(
           onMuteToggle,
           isMuted: room.notificationMode != RoomNotificationMode.allMessages,
-          isPending: isMuteActionPending,
+          isPending: pending.mute,
         ),
       if (onMarkUnreadToggle != null)
         RoomMenuMarkUnread(
           onMarkUnreadToggle,
           isMarkedUnread: room.isMarkedUnread,
-          isPending: isMarkUnreadActionPending,
+          isPending: pending.markUnread,
         ),
-      if (onReportRoom case final onReportRoom?) RoomMenuReport(onReportRoom),
-      if (onLeaveRoom case final onLeaveRoom?)
-        RoomMenuLeave(onLeaveRoom, isPending: isLeaveRoomPending),
+      if (actions.onReportRoom case final onReportRoom?)
+        RoomMenuReport(onReportRoom),
+      if (actions.onLeaveRoom case final onLeaveRoom?)
+        RoomMenuLeave(onLeaveRoom, isPending: pending.leave),
     ];
   }
 }
 
-class _InviteContent extends StatelessWidget {
-  final RoomSummary room;
+/// What the user can do with a room from its row in the room list. A null
+/// action is not offered.
+///
+/// The list builds these anew for every row it builds, so a row always runs
+/// what the list means now, e.g. no unread mark for the room that just
+/// opened.
+class RoomTileActions {
+  final VoidCallback? onTap;
+  final VoidCallback onPinToggle;
+
+  /// Marks the room as low priority or ends that.
+  final VoidCallback? onLowPriorityToggle;
+
+  /// Picks the custom folders the room is in.
+  final VoidCallback? onEditFolders;
+  final VoidCallback? onDirectToggle;
+  final VoidCallback? onMuteToggle;
+
+  /// Toggles the manual unread mark; null e.g. for the room that is open
+  /// right now.
+  final VoidCallback? onMarkUnreadToggle;
+  final VoidCallback? onReportRoom;
+  final VoidCallback? onLeaveRoom;
   final VoidCallback? onAcceptInvite;
   final VoidCallback? onRejectInvite;
   final VoidCallback? onDeclineAndBlockInvite;
-  final bool isInviteActionPending;
 
-  const _InviteContent({
-    required this.room,
+  const RoomTileActions({
+    this.onTap,
+    required this.onPinToggle,
+    this.onLowPriorityToggle,
+    this.onEditFolders,
+    this.onDirectToggle,
+    this.onMuteToggle,
+    this.onMarkUnreadToggle,
+    this.onReportRoom,
+    this.onLeaveRoom,
     this.onAcceptInvite,
     this.onRejectInvite,
     this.onDeclineAndBlockInvite,
-    required this.isInviteActionPending,
+  });
+}
+
+/// Which of a room's actions are still being written, so that their entries
+/// show it and cannot be chosen again meanwhile.
+class RoomTilePending {
+  final bool invite;
+  final bool leave;
+
+  /// Pinning or low priority, which both entries wait for as they change
+  /// the same thing.
+  final bool priority;
+  final bool direct;
+  final bool mute;
+  final bool markUnread;
+
+  static const none = RoomTilePending();
+
+  const RoomTilePending({
+    this.invite = false,
+    this.leave = false,
+    this.priority = false,
+    this.direct = false,
+    this.mute = false,
+    this.markUnread = false,
+  });
+}
+
+class _InviteContent extends StatelessWidget {
+  final RoomSummary room;
+  final RoomTileActions actions;
+  final bool isPending;
+
+  const _InviteContent({
+    required this.room,
+    required this.actions,
+    required this.isPending,
   });
 
   @override
@@ -247,26 +272,25 @@ class _InviteContent extends StatelessWidget {
               Row(
                 children: [
                   FilledButton.tonal(
-                    onPressed: isInviteActionPending ? null : onAcceptInvite,
+                    onPressed: isPending ? null : actions.onAcceptInvite,
                     child: Text(l10n.roomTileAcceptInvite),
                   ),
                   const SizedBox(width: 8),
                   OutlinedButton(
-                    onPressed: isInviteActionPending ? null : onRejectInvite,
+                    onPressed: isPending ? null : actions.onRejectInvite,
                     child: Text(l10n.roomTileRejectInvite),
                   ),
-                  if (onDeclineAndBlockInvite != null) ...[
+                  if (actions.onDeclineAndBlockInvite
+                      case final onDecline?) ...[
                     const SizedBox(width: 4),
                     IconButton(
-                      onPressed: isInviteActionPending
-                          ? null
-                          : onDeclineAndBlockInvite,
+                      onPressed: isPending ? null : onDecline,
                       tooltip: l10n.roomTileDeclineAndBlock,
                       color: colorScheme.error,
                       icon: const Icon(Icons.block),
                     ),
                   ],
-                  if (isInviteActionPending) ...[
+                  if (isPending) ...[
                     const SizedBox(width: 12),
                     SizedBox(
                       width: 16,

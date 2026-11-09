@@ -4,12 +4,13 @@
 use super::rooms_members::forbidden;
 use super::support::{
     complete_members, known_membership, own_user, parse_room, parse_user, reload_after_change,
-    session_of, store_failure, trimmed_non_empty,
+    session_of, store_failure,
 };
 use crate::accounts::{Account, AccountEvent};
 use crate::rooms::{PendingKnock, RoomKnocks};
 use crate::runtime::Session;
 use meteor_dto::{HubError, KnockRequestData, KnockRequestsData};
+use meteor_rules::text::trimmed_non_empty;
 use ruma::{
     OwnedRoomId, OwnedUserId, RoomId, UserId,
     api::client::membership::{ban_user, invite_user, kick_user},

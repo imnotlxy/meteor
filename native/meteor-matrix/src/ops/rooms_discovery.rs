@@ -3,9 +3,7 @@
 
 use super::rooms_membership::{finish_join, leave_one, tell_membership};
 use super::rooms_spaces::{join_action, join_rule_data, membership_data};
-use super::support::{
-    complete_members, known_membership, parse_room, session_of, store_failure, trimmed_non_empty,
-};
+use super::support::{complete_members, known_membership, parse_room, session_of, store_failure};
 use crate::accounts::Account;
 use crate::runtime::Session;
 use futures_util::future::join_all;
@@ -15,6 +13,7 @@ use meteor_dto::{
     SpaceRoomMembershipData,
 };
 use meteor_net::{NetError, RetryWatch, SendOptions};
+use meteor_rules::text::trimmed_non_empty;
 use ruma::{
     OwnedRoomId, OwnedRoomOrAliasId, OwnedServerName, OwnedUserId, RoomAliasId, RoomId,
     RoomOrAliasId, ServerName, UInt, UserId,

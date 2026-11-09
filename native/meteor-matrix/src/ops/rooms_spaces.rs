@@ -6,7 +6,7 @@ use super::rooms_discovery::join_or_knock;
 use super::rooms_membership::{finish_join, leave_with_predecessors};
 use super::support::{
     StepError, known_membership, own_user, parse_room, send_state, session_of, store_failure,
-    trimmed_non_empty, upload_avatar,
+    upload_avatar,
 };
 use crate::accounts::{Account, AccountEvent};
 use crate::rooms::{KnownRoom, LeavableRoom};
@@ -16,6 +16,7 @@ use meteor_dto::{
     SpaceJoinActionData, SpaceJoinRuleData, SpaceRoomData, SpaceRoomListData,
     SpaceRoomMembershipData,
 };
+use meteor_rules::text::trimmed_non_empty;
 use ruma::{
     Int, MilliSecondsSinceUnixEpoch, OwnedRoomId, OwnedRoomOrAliasId, OwnedServerName,
     OwnedSpaceChildOrder, RoomId, ServerName,

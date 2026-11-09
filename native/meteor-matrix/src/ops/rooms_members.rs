@@ -3,7 +3,7 @@
 
 use super::support::{
     complete_members, joined_room, members_changed, members_failure, own_user, parse_room,
-    parse_user, reload_after_change, session_of, store_failure, trimmed_non_empty,
+    parse_user, reload_after_change, session_of, store_failure,
 };
 use crate::accounts::Account;
 use crate::runtime::Session;
@@ -14,6 +14,7 @@ use meteor_dto::{
     RoomMemberProfilesData, RoomMemberRoleData, RoomMembersData, UserVerificationStatusData,
 };
 use meteor_net::NetError;
+use meteor_rules::text::trimmed_non_empty;
 use meteor_store::MemberRow;
 use ruma::{
     OwnedUserId, RoomId, UserId,

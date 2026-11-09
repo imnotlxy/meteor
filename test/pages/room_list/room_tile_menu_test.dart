@@ -35,19 +35,23 @@ void main() {
     bool isLeaveRoomPending = false,
   }) => RoomTile(
     room: room,
-    onPinToggle: () => chosen.add('pin'),
-    onLowPriorityToggle: () => chosen.add('lowPriority'),
-    onEditFolders: () => chosen.add('folders'),
-    onDirectToggle: () => chosen.add('direct'),
-    onMuteToggle: () => chosen.add('mute'),
-    onMarkUnreadToggle: () => chosen.add('unread'),
-    onReportRoom: () => chosen.add('report'),
-    onLeaveRoom: () => chosen.add('leave'),
-    isPriorityActionPending: isPriorityActionPending,
-    isDirectActionPending: isDirectActionPending,
-    isMuteActionPending: isMuteActionPending,
-    isMarkUnreadActionPending: isMarkUnreadActionPending,
-    isLeaveRoomPending: isLeaveRoomPending,
+    actions: RoomTileActions(
+      onPinToggle: () => chosen.add('pin'),
+      onLowPriorityToggle: () => chosen.add('lowPriority'),
+      onEditFolders: () => chosen.add('folders'),
+      onDirectToggle: () => chosen.add('direct'),
+      onMuteToggle: () => chosen.add('mute'),
+      onMarkUnreadToggle: () => chosen.add('unread'),
+      onReportRoom: () => chosen.add('report'),
+      onLeaveRoom: () => chosen.add('leave'),
+    ),
+    pending: RoomTilePending(
+      priority: isPriorityActionPending,
+      direct: isDirectActionPending,
+      mute: isMuteActionPending,
+      markUnread: isMarkUnreadActionPending,
+      leave: isLeaveRoomPending,
+    ),
   );
 
   Future<void> openMenu(WidgetTester tester) async {
@@ -238,9 +242,11 @@ void main() {
           name: 'Room',
           unreadCount: 3,
         ),
-        onPinToggle: () {},
-        onDirectToggle: () {},
-        onMarkUnreadToggle: () {},
+        actions: RoomTileActions(
+          onPinToggle: () {},
+          onDirectToggle: () {},
+          onMarkUnreadToggle: () {},
+        ),
       ),
     );
 
@@ -253,7 +259,10 @@ void main() {
   testWidgets('either of report and leave brings the divider', (tester) async {
     await pumpTile(
       tester,
-      RoomTile(room: _room, onPinToggle: () {}, onLeaveRoom: () {}),
+      RoomTile(
+        room: _room,
+        actions: RoomTileActions(onPinToggle: () {}, onLeaveRoom: () {}),
+      ),
     );
 
     await openMenu(tester);

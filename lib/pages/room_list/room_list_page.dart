@@ -1046,9 +1046,40 @@ class _RoomListPageState extends State<RoomListPage>
   }) {
     final isOpen = isTwoPane && room.id == _selectedRoomId;
     return _SelectableRoomTile(
-      room: room,
       isSelected: isOpen,
-      reorderIndex: reorderIndex,
+      child: RoomTile(
+        room: room,
+        actions: _roomTileActions(room, isTwoPane: isTwoPane, isOpen: isOpen),
+        pending: RoomTilePending(
+          invite: _pendingInviteRoomIds.contains(room.id),
+          leave: _pendingLeaveRoomIds.value.contains(room.id),
+          priority: _priority.isPending(room.id),
+          direct: _direct.isPending(room.id),
+          mute: _notificationMode.isPending(room.id),
+          markUnread: _markedUnread.isPending(room.id),
+        ),
+        reorderIndex: reorderIndex,
+      ),
+    );
+  }
+
+  RoomTileActions _roomTileActions(
+    RoomSummary room, {
+    required bool isTwoPane,
+    required bool isOpen,
+  }) {
+    if (room.isInvited) {
+      return RoomTileActions(
+        onPinToggle: () => _toggle(_priority, room.id),
+        onAcceptInvite: () => _acceptInvite(room.id),
+        onRejectInvite: () => _rejectInvite(room.id),
+        onDeclineAndBlockInvite: () => _declineAndBlockInvite(room),
+      );
+    }
+    return RoomTileActions(
+      onTap: isTwoPane
+          ? () => unawaited(_switchToRoom(room))
+          : () => _openRoom(room, isTwoPane: false),
       onPinToggle: () => _toggle(_priority, room.id),
       onLowPriorityToggle: () => _toggle(
         _priority,
@@ -1057,28 +1088,12 @@ class _RoomListPageState extends State<RoomListPage>
             ? RoomPriority.normal
             : RoomPriority.lowPriority,
       ),
+      onEditFolders: () => unawaited(_editRoomFolders(room.id)),
       onDirectToggle: () => _toggle(_direct, room.id),
       onMuteToggle: () => _toggle(_notificationMode, room.id),
       onMarkUnreadToggle: isOpen ? null : () => _toggle(_markedUnread, room.id),
-      onEditFolders: () => unawaited(_editRoomFolders(room.id)),
-      onTap: room.isInvited
-          ? null
-          : isTwoPane
-          ? () => unawaited(_switchToRoom(room))
-          : () => _openRoom(room, isTwoPane: false),
-      onAcceptInvite: room.isInvited ? () => _acceptInvite(room.id) : null,
-      onRejectInvite: room.isInvited ? () => _rejectInvite(room.id) : null,
-      onDeclineAndBlockInvite: room.isInvited
-          ? () => _declineAndBlockInvite(room)
-          : null,
-      onLeaveRoom: room.isInvited ? null : () => _leaveRoom(room),
-      onReportRoom: room.isInvited ? null : () => _reportRoom(room),
-      isInviteActionPending: _pendingInviteRoomIds.contains(room.id),
-      isLeaveRoomPending: _pendingLeaveRoomIds.value.contains(room.id),
-      isPriorityActionPending: _priority.isPending(room.id),
-      isDirectActionPending: _direct.isPending(room.id),
-      isMuteActionPending: _notificationMode.isPending(room.id),
-      isMarkUnreadActionPending: _markedUnread.isPending(room.id),
+      onReportRoom: () => _reportRoom(room),
+      onLeaveRoom: () => _leaveRoom(room),
     );
   }
 
@@ -2510,56 +2525,15 @@ class _RoomTileFocusHandoffState extends State<_RoomTileFocusHandoff> {
 }
 
 class _SelectableRoomTile extends StatelessWidget {
-  final RoomSummary room;
   final bool isSelected;
-  final VoidCallback onPinToggle;
-  final VoidCallback? onLowPriorityToggle;
-  final VoidCallback? onDirectToggle;
-  final VoidCallback? onTap;
-  final VoidCallback? onAcceptInvite;
-  final VoidCallback? onRejectInvite;
-  final VoidCallback? onDeclineAndBlockInvite;
-  final VoidCallback? onLeaveRoom;
-  final VoidCallback? onReportRoom;
-  final VoidCallback? onMuteToggle;
-  final VoidCallback? onMarkUnreadToggle;
-  final VoidCallback? onEditFolders;
-  final bool isInviteActionPending;
-  final bool isLeaveRoomPending;
-  final bool isPriorityActionPending;
-  final bool isDirectActionPending;
-  final bool isMuteActionPending;
-  final bool isMarkUnreadActionPending;
-  final int? reorderIndex;
+  final RoomTile child;
 
-  const _SelectableRoomTile({
-    required this.room,
-    required this.isSelected,
-    this.reorderIndex,
-    required this.onPinToggle,
-    this.onLowPriorityToggle,
-    this.onDirectToggle,
-    this.onTap,
-    this.onAcceptInvite,
-    this.onRejectInvite,
-    this.onDeclineAndBlockInvite,
-    this.onLeaveRoom,
-    this.onReportRoom,
-    this.onMuteToggle,
-    this.onMarkUnreadToggle,
-    this.onEditFolders,
-    required this.isInviteActionPending,
-    required this.isLeaveRoomPending,
-    required this.isPriorityActionPending,
-    required this.isDirectActionPending,
-    required this.isMuteActionPending,
-    required this.isMarkUnreadActionPending,
-  });
+  const _SelectableRoomTile({required this.isSelected, required this.child});
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final isHighlighted = isSelected && !room.isInvited;
+    final isHighlighted = isSelected && !child.room.isInvited;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -2574,28 +2548,7 @@ class _SelectableRoomTile extends StatelessWidget {
               : colorScheme.surface.withValues(alpha: 0),
           shape: roomTileShape,
         ),
-        child: RoomTile(
-          room: room,
-          onPinToggle: onPinToggle,
-          onLowPriorityToggle: onLowPriorityToggle,
-          onDirectToggle: onDirectToggle,
-          onTap: onTap,
-          onAcceptInvite: onAcceptInvite,
-          onRejectInvite: onRejectInvite,
-          onDeclineAndBlockInvite: onDeclineAndBlockInvite,
-          onLeaveRoom: onLeaveRoom,
-          onReportRoom: onReportRoom,
-          onMuteToggle: onMuteToggle,
-          onMarkUnreadToggle: onMarkUnreadToggle,
-          onEditFolders: onEditFolders,
-          isInviteActionPending: isInviteActionPending,
-          isLeaveRoomPending: isLeaveRoomPending,
-          isPriorityActionPending: isPriorityActionPending,
-          isDirectActionPending: isDirectActionPending,
-          isMuteActionPending: isMuteActionPending,
-          isMarkUnreadActionPending: isMarkUnreadActionPending,
-          reorderIndex: reorderIndex,
-        ),
+        child: child,
       ),
     );
   }
@@ -2685,7 +2638,10 @@ class _FavouriteDragProxyState extends State<_FavouriteDragProxy> {
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        child: RoomTile(room: widget.room, onPinToggle: () {}),
+        child: RoomTile(
+          room: widget.room,
+          actions: RoomTileActions(onPinToggle: () {}),
+        ),
       ),
     );
   }

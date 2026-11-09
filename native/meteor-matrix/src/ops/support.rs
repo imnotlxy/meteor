@@ -229,13 +229,6 @@ pub(super) async fn upload_avatar(
     Ok(response.map_err(|error| error.to_hub(failure))?.content_uri)
 }
 
-/// The text without what surrounds it, unless nothing is left.
-pub(super) fn trimmed_non_empty(text: Option<String>) -> Option<String> {
-    let text = text?;
-    let trimmed = text.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::avatar_mime;

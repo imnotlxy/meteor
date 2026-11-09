@@ -6,7 +6,7 @@
 use super::rooms_membership::finish_join;
 use super::support::{
     StepError, avatar_mime, joined_room, known_membership, own_user, parse_room, send_state,
-    session_of, store_failure, trimmed_non_empty, upload_avatar, while_running,
+    session_of, store_failure, upload_avatar, while_running,
 };
 use crate::accounts::{Account, AccountEvent};
 use crate::rooms::{RoomAddresses, RoomDetails};
@@ -17,6 +17,7 @@ use meteor_dto::{
     RoomSecuritySettingsData, RoomUpgradeOfferData,
 };
 use meteor_net::SendOptions;
+use meteor_rules::text::trimmed_non_empty;
 use ruma::{
     OwnedRoomAliasId, OwnedRoomId, OwnedRoomOrAliasId, RoomAliasId, RoomId, RoomVersionId,
     api::client::{

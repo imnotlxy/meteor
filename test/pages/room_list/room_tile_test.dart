@@ -26,7 +26,10 @@ void main() {
         localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: appSupportedLocales,
         home: Scaffold(
-          body: RoomTile(room: room, onPinToggle: () {}, onTap: () {}),
+          body: RoomTile(
+            room: room,
+            actions: RoomTileActions(onPinToggle: () {}, onTap: () {}),
+          ),
         ),
       ),
     );
@@ -490,10 +493,12 @@ void main() {
         home: Scaffold(
           body: RoomTile(
             room: const RoomSummary(id: '!room:localhost', name: 'Room'),
-            onPinToggle: () {},
-            onTap: () {},
-            onLeaveRoom: () {},
-            onReportRoom: () => reports++,
+            actions: RoomTileActions(
+              onPinToggle: () {},
+              onTap: () {},
+              onLeaveRoom: () {},
+              onReportRoom: () => reports++,
+            ),
           ),
         ),
       ),
@@ -583,7 +588,10 @@ void main() {
             home: MediaQuery(
               data: const MediaQueryData(disableAnimations: true),
               child: Scaffold(
-                body: RoomTile(room: room, onPinToggle: () {}, onTap: () {}),
+                body: RoomTile(
+                  room: room,
+                  actions: RoomTileActions(onPinToggle: () {}, onTap: () {}),
+                ),
               ),
             ),
           ),
