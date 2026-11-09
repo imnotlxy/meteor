@@ -326,7 +326,7 @@ void VideoMetadataPlugin::RegisterWithRegistrar(
 
 VideoMetadataPlugin::VideoMetadataPlugin(flutter::BinaryMessenger* messenger)
     : channel_(std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-          messenger, "meteor/video_metadata",
+          messenger, "cc.lxy.meteor/video_metadata",
           &flutter::StandardMethodCodec::GetInstance())),
       reply_window_(CreateReplyWindow(&VideoMetadataPlugin::ReplyWindowProc)),
       reply_target_(std::make_shared<ReplyTarget>()) {

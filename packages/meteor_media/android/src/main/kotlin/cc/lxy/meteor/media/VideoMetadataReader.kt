@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
 
 /**
  * Reads a video's displayed size, length and a JPEG still frame for sending,
- * off the main thread, for the `meteor/video_metadata` channel.
+ * off the main thread, for the `cc.lxy.meteor/video_metadata` channel.
  */
 class VideoMetadataReader : MethodChannel.MethodCallHandler {
     private companion object {

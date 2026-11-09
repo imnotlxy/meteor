@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:meteor_plugin_support/meteor_plugin_support.dart';
 
 /// Why the system camera could not hand over a capture.
 enum CameraCaptureError {
@@ -18,17 +19,7 @@ enum CameraCaptureError {
   failed,
 }
 
-class CameraCaptureException implements Exception {
-  final CameraCaptureError error;
-
-  /// The platform's own explanation, not meant for the user.
-  final String? message;
-
-  const CameraCaptureException(this.error, [this.message]);
-
-  @override
-  String toString() => 'CameraCaptureException(${error.name}, $message)';
-}
+typedef CameraCaptureException = PlatformCallException<CameraCaptureError>;
 
 /// A photo or video the camera wrote to a temporary file.
 typedef CapturedMedia = ({String path, String? mimeType});
@@ -37,20 +28,16 @@ typedef CapturedMedia = ({String path, String? mimeType});
 /// user switches between them in the camera itself. Other platforms have no
 /// implementation.
 abstract final class SystemCamera {
-  static const MethodChannel _channel = MethodChannel('meteor/camera');
+  static const MethodChannel _channel = MethodChannel('cc.lxy.meteor/camera');
 
   /// Null when the user closed the camera without capturing anything.
   ///
   /// Throws [CameraCaptureException].
   static Future<CapturedMedia?> captureMedia() async {
-    final Map<String, Object?>? captured;
-    try {
-      captured = await _channel.invokeMapMethod<String, Object?>(
-        'captureMedia',
-      );
-    } on PlatformException catch (error) {
-      throw CameraCaptureException(_errorOf(error.code), error.message);
-    }
+    final captured = await withPlatformErrors(
+      () => _channel.invokeMapMethod<String, Object?>('captureMedia'),
+      _errorOf,
+    );
     if (captured == null) {
       return null;
     }

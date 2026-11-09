@@ -8,7 +8,7 @@ import Foundation
 import Speech
 
 /// Transcribes voice messages with the system speech recognizer, for the
-/// `meteor/audio_transcription` channel.
+/// `cc.lxy.meteor/audio_transcription` channel.
 public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
   public static func register(with registrar: FlutterPluginRegistrar) {
     #if os(iOS)
@@ -17,7 +17,7 @@ public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
     let messenger = registrar.messenger
     #endif
     let channel = FlutterMethodChannel(
-      name: "meteor/audio_transcription",
+      name: "cc.lxy.meteor/audio_transcription",
       binaryMessenger: messenger
     )
     registrar.addMethodCallDelegate(MeteorSpeechPlugin(), channel: channel)

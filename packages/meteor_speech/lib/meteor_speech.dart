@@ -4,6 +4,7 @@ library;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:meteor_plugin_support/meteor_plugin_support.dart';
 
 /// Why the system could not transcribe a recording.
 enum SpeechTranscriptionError {
@@ -26,17 +27,9 @@ enum SpeechTranscriptionError {
   failed,
 }
 
-class SpeechTranscriptionException implements Exception {
-  final SpeechTranscriptionError error;
-
-  /// The platform's own explanation, in the system language.
-  final String? message;
-
-  const SpeechTranscriptionException(this.error, [this.message]);
-
-  @override
-  String toString() => 'SpeechTranscriptionException(${error.name}, $message)';
-}
+/// Its message is the recognizer's own explanation, in the system language.
+typedef SpeechTranscriptionException =
+    PlatformCallException<SpeechTranscriptionError>;
 
 /// What the recognizer heard in a recording.
 class SpeechTranscript {
@@ -54,7 +47,7 @@ class MeteorSpeech {
   MeteorSpeech._();
 
   static const MethodChannel _channel = MethodChannel(
-    'meteor/audio_transcription',
+    'cc.lxy.meteor/audio_transcription',
   );
 
   static bool get isSupported =>
@@ -74,24 +67,20 @@ class MeteorSpeech {
     String? localeIdentifier,
     bool allowServer = false,
   }) async {
-    try {
-      final result = await _channel.invokeMapMethod<String, Object?>(
-        'transcribeAudio',
-        {
-          'audioBytes': audio,
-          'mimeType': mimeType,
-          'durationMillis': duration?.inMilliseconds,
-          'localeIdentifier': localeIdentifier,
-          'allowServer': allowServer,
-        },
-      );
-      return SpeechTranscript(
-        result?['text'] as String? ?? '',
-        mayBeIncomplete: result?['mayBeIncomplete'] as bool? ?? false,
-      );
-    } on PlatformException catch (error) {
-      throw SpeechTranscriptionException(_errorOf(error.code), error.message);
-    }
+    final result = await withPlatformErrors(
+      () => _channel.invokeMapMethod<String, Object?>('transcribeAudio', {
+        'audioBytes': audio,
+        'mimeType': mimeType,
+        'durationMillis': duration?.inMilliseconds,
+        'localeIdentifier': localeIdentifier,
+        'allowServer': allowServer,
+      }),
+      _errorOf,
+    );
+    return SpeechTranscript(
+      result?['text'] as String? ?? '',
+      mayBeIncomplete: result?['mayBeIncomplete'] as bool? ?? false,
+    );
   }
 
   static SpeechTranscriptionError _errorOf(String code) => switch (code) {

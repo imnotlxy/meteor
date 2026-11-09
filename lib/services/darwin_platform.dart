@@ -3,14 +3,14 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Small iOS/macOS-only bridge (`meteor/darwin_platform` in `AppDelegate` /
-/// `MainFlutterWindow`) for capabilities Flutter plugins do not cover:
-/// the App Group container shared with the notification service extension,
-/// and the app icon badge.
+/// Small iOS/macOS-only bridge (`cc.lxy.meteor/darwin_platform` in
+/// `AppDelegate` / `MainFlutterWindow`) for capabilities Flutter plugins do
+/// not cover: the App Group container shared with the notification service
+/// extension, and the app icon badge.
 abstract final class DarwinPlatform {
   static const appGroupIdentifier = 'group.cc.lxy.meteor';
 
-  static const _channel = MethodChannel('meteor/darwin_platform');
+  static const _channel = MethodChannel('cc.lxy.meteor/darwin_platform');
 
   static bool get isSupported =>
       !kIsWeb && (Platform.isIOS || Platform.isMacOS);

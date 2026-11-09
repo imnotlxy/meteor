@@ -7,7 +7,7 @@ import 'package:meteor_media/meteor_media.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('meteor/video_metadata');
+  const channel = MethodChannel('cc.lxy.meteor/video_metadata');
   late Directory directory;
   late String thumbnailPath;
 

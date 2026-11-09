@@ -1,0 +1,25 @@
+name: meteor_plugin_support
+description: What Meteor's own plugins share, the typed errors their platform calls throw and, on iOS, the view controller to present system dialogs over.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  plugin:
+    platforms:
+      ios:
+        sharedDarwinSource: true
+      macos:
+        sharedDarwinSource: true

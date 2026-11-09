@@ -2,8 +2,8 @@
 import Flutter
 import Photos
 
-/// Adds edited images to the Photos library, for the `meteor/image_saver`
-/// channel.
+/// Adds edited images to the Photos library, for the
+/// `cc.lxy.meteor/image_saver` channel.
 enum ImageSaver {
   static func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {

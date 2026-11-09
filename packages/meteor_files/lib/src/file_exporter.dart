@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:meteor_plugin_support/meteor_plugin_support.dart';
 
 /// Why a file could not be handed to the system to save.
 enum FileExportError {
@@ -17,17 +18,7 @@ enum FileExportError {
   failed,
 }
 
-class FileExportException implements Exception {
-  final FileExportError error;
-
-  /// The platform's own explanation, not meant for the user.
-  final String? message;
-
-  const FileExportException(this.error, [this.message]);
-
-  @override
-  String toString() => 'FileExportException(${error.name}, $message)';
-}
+typedef FileExportException = PlatformCallException<FileExportError>;
 
 /// Saves a file where the user picks through the system's save dialog: the
 /// document creator on Android and the document picker on iOS. Other
@@ -35,7 +26,9 @@ class FileExportException implements Exception {
 class FileExporter {
   FileExporter._();
 
-  static const MethodChannel _channel = MethodChannel('meteor/file_exporter');
+  static const MethodChannel _channel = MethodChannel(
+    'cc.lxy.meteor/file_exporter',
+  );
 
   static Future<void> _queue = Future<void>.value();
 
@@ -71,16 +64,15 @@ class FileExporter {
     required String fileName,
     required String mimeType,
   }) async {
-    try {
-      return await _channel.invokeMethod<bool>('exportFile', {
-            'sourcePath': sourcePath,
-            'fileName': fileName,
-            'mimeType': mimeType,
-          }) ??
-          false;
-    } on PlatformException catch (error) {
-      throw FileExportException(_errorOf(error.code), error.message);
-    }
+    final exported = await withPlatformErrors(
+      () => _channel.invokeMethod<bool>('exportFile', {
+        'sourcePath': sourcePath,
+        'fileName': fileName,
+        'mimeType': mimeType,
+      }),
+      _errorOf,
+    );
+    return exported ?? false;
   }
 
   static FileExportError _errorOf(String code) => switch (code) {

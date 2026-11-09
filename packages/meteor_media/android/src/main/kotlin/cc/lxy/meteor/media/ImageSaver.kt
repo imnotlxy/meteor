@@ -11,7 +11,7 @@ import io.flutter.plugin.common.MethodChannel
 
 /**
  * Saves edited PNG images to MediaStore's Pictures/Meteor, off the main
- * thread, for the `meteor/image_saver` channel.
+ * thread, for the `cc.lxy.meteor/image_saver` channel.
  */
 class ImageSaver(private val resolver: ContentResolver) : MethodChannel.MethodCallHandler {
     private val mainHandler = Handler(Looper.getMainLooper())

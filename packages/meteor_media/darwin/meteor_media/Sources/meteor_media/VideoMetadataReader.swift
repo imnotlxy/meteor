@@ -7,8 +7,8 @@ import AVFoundation
 import ImageIO
 
 /// Reads a video's displayed size, length and a JPEG still frame for sending,
-/// for the `meteor/video_metadata` channel. Runs off the main thread because
-/// decoding the still frame can take a while.
+/// for the `cc.lxy.meteor/video_metadata` channel. Runs off the main thread
+/// because decoding the still frame can take a while.
 enum VideoMetadataReader {
   private static let maximumThumbnailEdge: CGFloat = 800
 

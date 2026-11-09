@@ -13,7 +13,7 @@ import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 const _roomId = '!room:localhost';
-const _channel = MethodChannel('meteor/audio_transcription');
+const _channel = MethodChannel('cc.lxy.meteor/audio_transcription');
 final _apple = TargetPlatformVariant.only(TargetPlatform.macOS);
 
 /// Serves every voice message from one real file, as Rust's media cache would.

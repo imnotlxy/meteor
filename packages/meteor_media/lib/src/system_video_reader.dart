@@ -23,7 +23,9 @@ class SystemVideoInfo {
 /// AVAssetImageGenerator on iOS and macOS and Media Foundation on Windows.
 /// Other platforms have no implementation.
 abstract final class SystemVideoReader {
-  static const MethodChannel _channel = MethodChannel('meteor/video_metadata');
+  static const MethodChannel _channel = MethodChannel(
+    'cc.lxy.meteor/video_metadata',
+  );
 
   /// Null when the video cannot be read or the platform has no reader, and
   /// once [cancelled] completes, which is what ends the wait on a file the

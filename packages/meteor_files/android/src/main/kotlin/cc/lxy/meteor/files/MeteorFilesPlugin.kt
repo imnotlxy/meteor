@@ -13,7 +13,7 @@ import io.flutter.plugin.common.PluginRegistry
 
 /**
  * Saves a downloaded file where the user picks, through the system's
- * document creator, for the `meteor/file_exporter` channel.
+ * document creator, for the `cc.lxy.meteor/file_exporter` channel.
  */
 class MeteorFilesPlugin :
     FlutterPlugin,
@@ -30,7 +30,7 @@ class MeteorFilesPlugin :
     private var pendingFileExportSource: String? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        channel = MethodChannel(binding.binaryMessenger, "meteor/file_exporter").also {
+        channel = MethodChannel(binding.binaryMessenger, "cc.lxy.meteor/file_exporter").also {
             it.setMethodCallHandler(this)
         }
     }

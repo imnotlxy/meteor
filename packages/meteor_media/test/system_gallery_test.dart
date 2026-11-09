@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor_media/meteor_media.dart';
 
-const _channel = MethodChannel('meteor/image_saver');
+const _channel = MethodChannel('cc.lxy.meteor/image_saver');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

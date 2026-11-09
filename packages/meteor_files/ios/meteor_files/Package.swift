@@ -11,13 +11,15 @@ let package = Package(
         .library(name: "meteor-files", targets: ["meteor_files"])
     ],
     dependencies: [
-        .package(name: "FlutterFramework", path: "../FlutterFramework")
+        .package(name: "FlutterFramework", path: "../FlutterFramework"),
+        .package(name: "meteor_plugin_support", path: "../meteor_plugin_support")
     ],
     targets: [
         .target(
             name: "meteor_files",
             dependencies: [
-                .product(name: "FlutterFramework", package: "FlutterFramework")
+                .product(name: "FlutterFramework", package: "FlutterFramework"),
+                .product(name: "meteor-plugin-support", package: "meteor_plugin_support")
             ]
         )
     ]

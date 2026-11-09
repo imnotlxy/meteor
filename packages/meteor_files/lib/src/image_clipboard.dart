@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:meteor_plugin_support/meteor_plugin_support.dart';
 
 /// Why an image could not be put on the clipboard.
 enum ImageClipboardError {
@@ -13,14 +14,7 @@ enum ImageClipboardError {
   unavailable,
 }
 
-class ImageClipboardException implements Exception {
-  final ImageClipboardError error;
-
-  const ImageClipboardException(this.error);
-
-  @override
-  String toString() => 'ImageClipboardException(${error.name})';
-}
+typedef ImageClipboardException = PlatformCallException<ImageClipboardError>;
 
 /// Puts images on the system clipboard, as PNG, which every app that takes
 /// pasted images reads, and also in their own format, so that e.g. a GIF
@@ -51,13 +45,14 @@ class ImageClipboard {
     final originalType = imageMimeTypeOf(bytes) ?? mimeType;
     final png = originalType == 'image/png' ? bytes : await _encodePng(bytes);
     try {
-      await _channel.invokeMethod<void>('write', {
-        'png': png,
-        'original': bytes,
-        'originalMimeType': originalType,
-      });
-    } on PlatformException {
-      throw const ImageClipboardException(ImageClipboardError.unavailable);
+      await withPlatformErrors(
+        () => _channel.invokeMethod<void>('write', {
+          'png': png,
+          'original': bytes,
+          'originalMimeType': originalType,
+        }),
+        (_) => ImageClipboardError.unavailable,
+      );
     } on MissingPluginException {
       throw const ImageClipboardException(ImageClipboardError.unavailable);
     }

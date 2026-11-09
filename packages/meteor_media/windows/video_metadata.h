@@ -14,8 +14,8 @@ namespace meteor_media {
 struct ReplyTarget;
 
 // Reads a video's displayed size, length and a JPEG still frame for sending,
-// with Media Foundation, for the `meteor/video_metadata` channel. Each read
-// runs on its own thread and its reply is posted back to a message-only
+// with Media Foundation, for the `cc.lxy.meteor/video_metadata` channel. Each
+// read runs on its own thread and its reply is posted back to a message-only
 // window, because Flutter replies must be sent from the platform thread.
 // Reads that finish after the plugin is gone are dropped unanswered.
 class VideoMetadataPlugin : public flutter::Plugin {

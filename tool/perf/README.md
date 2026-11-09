@@ -181,7 +181,7 @@ The `resize` scenario resizes the real window, so the frames include the
 platform's surface resize:
 
 - **Linux:** `swaymsg` makes the window float and sets its size.
-- **macOS:** the runner gets a `meteor/perf_window` method channel. It is
+- **macOS:** the runner gets a `cc.lxy.meteor/perf_window` method channel. It is
   compiled only when the Swift condition `METEOR_PERF` is set, and `run.sh`
   sets it through the `METEOR_PERF_SWIFT_CONDITION` build setting
   (`macos/Runner/Configs/Release.xcconfig`). Every other build leaves the

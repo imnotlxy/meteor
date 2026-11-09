@@ -24,7 +24,7 @@ import UserNotifications
       return
     }
     let darwinPlatformChannel = FlutterMethodChannel(
-      name: "meteor/darwin_platform",
+      name: "cc.lxy.meteor/darwin_platform",
       binaryMessenger: registrar.messenger()
     )
     darwinPlatformChannel.setMethodCallHandler { call, result in

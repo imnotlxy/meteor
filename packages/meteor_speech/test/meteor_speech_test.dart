@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor_speech/meteor_speech.dart';
 
-const _channel = MethodChannel('meteor/audio_transcription');
+const _channel = MethodChannel('cc.lxy.meteor/audio_transcription');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

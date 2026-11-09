@@ -1,14 +1,15 @@
 import Flutter
 import UIKit
+import meteor_plugin_support
 
 /// Saves a downloaded file where the user picks, through the system's
-/// document picker, for the `meteor/file_exporter` channel.
+/// document picker, for the `cc.lxy.meteor/file_exporter` channel.
 public final class MeteorFilesPlugin: NSObject, FlutterPlugin, UIDocumentPickerDelegate {
   private var pendingFileExportResult: FlutterResult?
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(
-      name: "meteor/file_exporter",
+      name: "cc.lxy.meteor/file_exporter",
       binaryMessenger: registrar.messenger()
     )
     registrar.addMethodCallDelegate(MeteorFilesPlugin(), channel: channel)
@@ -58,7 +59,7 @@ public final class MeteorFilesPlugin: NSObject, FlutterPlugin, UIDocumentPickerD
     picker.delegate = self
     pendingFileExportResult = result
 
-    guard let presenter = topViewController(from: activeWindow()?.rootViewController) else {
+    guard let presenter = PresentingViewController.top() else {
       pendingFileExportResult = nil
       result(FlutterError(
         code: "export_failed",
@@ -68,35 +69,6 @@ public final class MeteorFilesPlugin: NSObject, FlutterPlugin, UIDocumentPickerD
       return
     }
     presenter.present(picker, animated: true)
-  }
-
-  private func activeWindow() -> UIWindow? {
-    let appWindow = UIApplication.shared.delegate?.window ?? nil
-    if let appWindow, appWindow.isKeyWindow {
-      return appWindow
-    }
-    for scene in UIApplication.shared.connectedScenes {
-      guard let windowScene = scene as? UIWindowScene else {
-        continue
-      }
-      if let keyWindow = windowScene.windows.first(where: { $0.isKeyWindow }) {
-        return keyWindow
-      }
-    }
-    return appWindow
-  }
-
-  private func topViewController(from root: UIViewController?) -> UIViewController? {
-    if let presented = root?.presentedViewController {
-      return topViewController(from: presented)
-    }
-    if let navigation = root as? UINavigationController {
-      return topViewController(from: navigation.visibleViewController)
-    }
-    if let tabs = root as? UITabBarController {
-      return topViewController(from: tabs.selectedViewController)
-    }
-    return root
   }
 
   public func documentPicker(

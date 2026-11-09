@@ -88,7 +88,7 @@ Future<void> _copyDirectory(Directory from, Directory to) async {
 Future<void> resizeWindow(int width, int height) async {
   if (Platform.isMacOS) {
     await const MethodChannel(
-      'meteor/perf_window',
+      'cc.lxy.meteor/perf_window',
     ).invokeMethod<void>('setContentSize', {'width': width, 'height': height});
   } else if (Platform.isLinux && Platform.environment.containsKey('SWAYSOCK')) {
     final result = await Process.run('swaymsg', [

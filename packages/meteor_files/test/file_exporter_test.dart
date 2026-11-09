@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor_files/meteor_files.dart';
 
-const _channel = MethodChannel('meteor/file_exporter');
+const _channel = MethodChannel('cc.lxy.meteor/file_exporter');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

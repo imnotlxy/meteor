@@ -720,6 +720,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  meteor_plugin_support:
+    dependency: transitive
+    description:
+      path: "packages/meteor_plugin_support"
+      relative: true
+    source: path
+    version: "0.1.0"
   meteor_push:
     dependency: "direct main"
     description:

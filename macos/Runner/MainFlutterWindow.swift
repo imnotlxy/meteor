@@ -43,7 +43,7 @@ class MainFlutterWindow: NSWindow {
       flutterViewController: FlutterViewController
     ) {
       let channel = FlutterMethodChannel(
-        name: "meteor/perf_window",
+        name: "cc.lxy.meteor/perf_window",
         binaryMessenger: flutterViewController.engine.binaryMessenger
       )
       channel.setMethodCallHandler { [weak self] call, result in
@@ -76,7 +76,7 @@ class MainFlutterWindow: NSWindow {
     flutterViewController: FlutterViewController
   ) {
     let channel = FlutterMethodChannel(
-      name: "meteor/darwin_platform",
+      name: "cc.lxy.meteor/darwin_platform",
       binaryMessenger: flutterViewController.engine.binaryMessenger
     )
     channel.setMethodCallHandler { call, result in

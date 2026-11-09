@@ -4,9 +4,12 @@ import Flutter
 import FlutterMacOS
 #endif
 import Foundation
+#if os(iOS)
+import meteor_plugin_support
+#endif
 
-/// Registers `meteor/video_metadata` on iOS and macOS, and `meteor/camera`
-/// and `meteor/image_saver` on iOS.
+/// Registers `cc.lxy.meteor/video_metadata` on iOS and macOS, and
+/// `cc.lxy.meteor/camera` and `cc.lxy.meteor/image_saver` on iOS.
 public final class MeteorMediaPlugin: NSObject, FlutterPlugin {
   public static func register(with registrar: FlutterPluginRegistrar) {
     #if os(iOS)
@@ -15,16 +18,16 @@ public final class MeteorMediaPlugin: NSObject, FlutterPlugin {
     let messenger = registrar.messenger
     #endif
     FlutterMethodChannel(
-      name: "meteor/video_metadata",
+      name: "cc.lxy.meteor/video_metadata",
       binaryMessenger: messenger
     ).setMethodCallHandler(VideoMetadataReader.handle)
     #if os(iOS)
     FlutterMethodChannel(
-      name: "meteor/camera",
+      name: "cc.lxy.meteor/camera",
       binaryMessenger: messenger
     ).setMethodCallHandler(CameraCapture(presenter: PresentingViewController.top).handle)
     FlutterMethodChannel(
-      name: "meteor/image_saver",
+      name: "cc.lxy.meteor/image_saver",
       binaryMessenger: messenger
     ).setMethodCallHandler(ImageSaver.handle)
     #endif

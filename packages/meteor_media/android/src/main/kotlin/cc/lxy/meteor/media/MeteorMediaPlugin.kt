@@ -4,8 +4,9 @@ import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * Registers the `meteor/video_metadata` and `meteor/image_saver` channels.
- * The camera is image_picker's on Android, so there is no `meteor/camera`.
+ * Registers the `cc.lxy.meteor/video_metadata` and `cc.lxy.meteor/image_saver`
+ * channels. The camera is image_picker's on Android, so there is no
+ * `cc.lxy.meteor/camera`.
  */
 class MeteorMediaPlugin : FlutterPlugin {
     private var videoMetadataChannel: MethodChannel? = null
@@ -15,10 +16,10 @@ class MeteorMediaPlugin : FlutterPlugin {
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         val reader = VideoMetadataReader()
         videoMetadataReader = reader
-        videoMetadataChannel = MethodChannel(binding.binaryMessenger, "meteor/video_metadata").also {
+        videoMetadataChannel = MethodChannel(binding.binaryMessenger, "cc.lxy.meteor/video_metadata").also {
             it.setMethodCallHandler(reader)
         }
-        imageSaverChannel = MethodChannel(binding.binaryMessenger, "meteor/image_saver").also {
+        imageSaverChannel = MethodChannel(binding.binaryMessenger, "cc.lxy.meteor/image_saver").also {
             it.setMethodCallHandler(ImageSaver(binding.applicationContext.contentResolver))
         }
     }
