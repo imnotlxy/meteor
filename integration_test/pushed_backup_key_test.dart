@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/pages/encryption_page.dart';
+import 'package:meteor/widgets/settings_group.dart';
 
 import 'support/headless_device.dart';
 import 'support/scenario.dart';
@@ -7,6 +9,12 @@ const _sessionId = 'session-only-the-backup-could-open';
 const _backupUnavailable =
     "Key backup isn't available on this device. Verify it with another "
     'session or enter your recovery key.';
+// The detail pane is too short to show the devices row under the backup.
+const _belowTheFold = 300.0;
+final _encryptionSettings = find.descendant(
+  of: find.byType(EncryptionPage),
+  matching: find.byType(SettingsListView),
+);
 const _keysNotInBackup =
     "The keys for some messages aren't in your key backup.";
 
@@ -32,12 +40,14 @@ void main() {
     await app.tap(find.byTooltip('Settings'));
     await app.tap(find.text('Encryption').hitTestable());
     await app.waitFor(find.text('1 unverified device'));
+    await app.scrollUp(_encryptionSettings, _belowTheFold);
     await app.tap(find.text('Devices').hitTestable());
     await app.tap(find.text('Verify').hitTestable());
     await app.tap(find.text('They Match').hitTestable());
     await app.waitFor(find.text('Your other device is now verified.'));
     await app.tap(find.text('OK').hitTestable());
     await app.tap(find.byTooltip('Back').hitTestable());
+    await app.scrollDown(_encryptionSettings, _belowTheFold);
     await app.waitFor(find.text('Enable backup').hitTestable());
 
     await otherDevice.waitForBackupKeyRequest();

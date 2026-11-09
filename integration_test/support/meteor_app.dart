@@ -241,6 +241,9 @@ class MeteorApp {
       await _tester.pump();
     }
     await gesture.up();
+    // Every test mouse is device 1, so a mouse left here would already be
+    // there when the next one, like that of [secondaryTap], is added.
+    await gesture.removePointer();
     await _tester.pump();
   }
 

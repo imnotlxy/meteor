@@ -14,7 +14,7 @@ void main() {
     final me = await scenario.homeserver.register('me');
 
     final app = await scenario.launchApp(signedInAs: me);
-    await app.tap(find.text('New Chat'));
+    await app.tap(find.byTooltip('New Chat'));
     await app.tap(find.text('New Room'));
     await app.enterText(find.widgetWithText(TextField, 'Room Name'), 'Lounge');
     final address = find.widgetWithText(TextField, 'Room Address');

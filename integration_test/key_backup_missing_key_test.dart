@@ -32,7 +32,10 @@ void main() {
     await app.shot('missing-key-narrow');
     await app.resize(null);
 
-    await app.enterText(find.byType(TextField), 'not the recovery key');
+    await app.enterText(
+      find.widgetWithText(TextField, 'Recovery key'),
+      'not the recovery key',
+    );
     await app.tap(find.widgetWithText(FilledButton, 'Restore'));
     await app.waitFor(find.byType(InlineError));
     expect(find.byType(SnackBar), findsNothing);
