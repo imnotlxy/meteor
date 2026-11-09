@@ -963,7 +963,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         onTakePhoto: _attachments.takePhoto,
         onRecordVideo: _attachments.recordVideo,
         onPickFile: _attachments.pickAndSendFile,
-        onPasteAttachments: AttachmentTransfer.instance.isSupported
+        onPasteAttachments: AttachmentTransfer.instance.supportsClipboard
             ? _attachments.paste
             : null,
         onCreatePoll: _messageActions.createPoll,

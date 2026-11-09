@@ -57,7 +57,7 @@ class _AttachmentDropRegionState extends State<AttachmentDropRegion> {
   void _subscribe() {
     final drags =
         widget.drags ??
-        (AttachmentTransfer.instance.isSupported
+        (AttachmentTransfer.instance.supportsDrops
             ? AttachmentTransfer.instance.drags
             : null);
     _subscription = drags?.listen(_onDragEvent);

@@ -5,7 +5,7 @@
 
 [workspace]
 resolver = "3"
-members = ["native/*", "packages/meteor_gstreamer/rust"]
+members = ["native/*", "packages/meteor_files/rust", "packages/meteor_gstreamer/rust"]
 
 # Every crate takes these from here, because `matrix-sdk-crypto` fixes the ruma
 # version and the rusqlite version has to match `matrix-sdk-sqlite`'s, which

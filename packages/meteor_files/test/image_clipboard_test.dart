@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor_files/meteor_files.dart';
+import 'package:meteor_files/src/native_clipboard.dart';
 
 // A 1x1 transparent PNG.
 final _png = base64Decode(
@@ -13,6 +14,9 @@ final _png = base64Decode(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('cc.lxy.meteor/image_clipboard');
+
+  setUp(() => NativeClipboard.overrideForTesting(null));
+  tearDown(NativeClipboard.resetForTesting);
 
   test('formats are told by their first bytes', () {
     expect(imageMimeTypeOf(_png), 'image/png');
@@ -91,4 +95,65 @@ void main() {
       ),
     );
   });
+
+  group('on macOS and Windows', () {
+    late _FakeClipboard native;
+
+    setUp(() {
+      native = _FakeClipboard();
+      NativeClipboard.overrideForTesting(native);
+    });
+
+    test('the image goes to the native clipboard as it is', () async {
+      await ImageClipboard.instance.write(_png, mimeType: 'image/jpeg');
+
+      final copy = native.copies.single;
+      expect(copy.png, _png);
+      expect(copy.original, _png);
+      expect(copy.originalMimeType, 'image/png');
+    });
+
+    test('each outcome is reported by type', () async {
+      for (final (copied, error) in [
+        (NativeCopy.busy, ImageClipboardError.busy),
+        (NativeCopy.undecodable, ImageClipboardError.undecodable),
+        (NativeCopy.failed, ImageClipboardError.unavailable),
+      ]) {
+        native.outcome = copied;
+        await expectLater(
+          ImageClipboard.instance.write(_png),
+          throwsA(
+            isA<ImageClipboardException>().having(
+              (exception) => exception.error,
+              'error',
+              error,
+            ),
+          ),
+        );
+      }
+    });
+  });
+}
+
+class _FakeClipboard implements NativeClipboard {
+  NativeCopy outcome = NativeCopy.done;
+  final copies =
+      <({Uint8List png, Uint8List original, String? originalMimeType})>[];
+
+  @override
+  Future<List<Object?>> paste() => throw UnimplementedError();
+
+  @override
+  Future<NativeCopy> copy(
+    Uint8List png, {
+    required Uint8List original,
+    required String? originalMimeType,
+  }) async {
+    copies.add((
+      png: png,
+      original: original,
+      originalMimeType: originalMimeType,
+    ));
+    return outcome;
+  }
 }

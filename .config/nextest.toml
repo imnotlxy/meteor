@@ -27,6 +27,8 @@ shared-accounts = { max-threads = 1 }
 # The Flutter peer is the app's bundle, and a second instance of the app hands
 # its command line to the first and exits.
 flutter-peer = { max-threads = 1 }
+# There is one clipboard per Windows session, which every test replaces.
+system-clipboard = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = 'package(headless) & test(integration::)'
@@ -35,3 +37,7 @@ test-group = 'shared-accounts'
 [[profile.default.overrides]]
 filter = 'test(/calls_media_live_tests::/)'
 test-group = 'flutter-peer'
+
+[[profile.default.overrides]]
+filter = 'package(meteor_files)'
+test-group = 'system-clipboard'

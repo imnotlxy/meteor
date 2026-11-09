@@ -1,5 +1,5 @@
 name: meteor_files
-description: Hands files between the app and the system, saving downloads on Android and iOS and taking drops and clipboard attachments and copying images on Linux.
+description: Hands files between the app and the system, saving downloads on Android and iOS, taking drops on Linux, and taking clipboard attachments and copying images on Linux, macOS and Windows.
 version: 0.1.0
 publish_to: none
 
@@ -12,6 +12,11 @@ dependencies:
     sdk: flutter
   meteor_plugin_support:
     path: ../meteor_plugin_support
+  code_assets: ^2.1.0
+  ffi: ^2.2.0
+  hooks: ^2.2.0
+  meteor_cargo:
+    path: ../meteor_cargo
 
 dev_dependencies:
   flutter_test:

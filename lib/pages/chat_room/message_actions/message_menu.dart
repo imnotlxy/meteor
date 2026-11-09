@@ -179,8 +179,10 @@ extension _MessageMenu on ChatMessageActions {
       try {
         await ImageClipboard.instance.write(bytes, mimeType: image.mimeType);
         copied = true;
-      } on ImageClipboardException {
-        copied = false;
+      } on ImageClipboardException catch (e) {
+        if (e.error == ImageClipboardError.busy) {
+          return;
+        }
       }
     }
     if (!copied) {

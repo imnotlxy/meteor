@@ -28,7 +28,10 @@ const _ownEventId = r'$mine';
 /// edit test pretends it is on every host.
 class _SupportedTransfer implements AttachmentTransfer {
   @override
-  bool get isSupported => true;
+  bool get supportsDrops => true;
+
+  @override
+  bool get supportsClipboard => true;
 
   @override
   Stream<AttachmentDragEvent> get drags => const Stream.empty();

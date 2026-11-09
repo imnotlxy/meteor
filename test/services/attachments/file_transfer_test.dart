@@ -67,6 +67,15 @@ void main() {
       expect(resolved.viaPortal, isFalse);
     });
 
+    test('takes the paths the system names directly', () {
+      final resolved = resolveTransferPaths(
+        const TransferredFiles(paths: [r'C:\Users\me\a.png']),
+      );
+      expect(resolved.paths, [r'C:\Users\me\a.png']);
+      expect(resolved.viaPortal, isFalse);
+      expect(resolved.failure, isNull);
+    });
+
     test('reports a portal failure with nothing to fall back to', () {
       final resolved = resolveTransferPaths(
         const TransferredFiles(portalFailure: PortalFailure.unavailable),

@@ -1,0 +1,54 @@
+[package]
+name = "meteor_files"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+# The package's build hook (hook/build.dart) asks for the `cdylib` itself.
+crate-type = ["lib"]
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+wildcard_imports = "deny"
+
+# Only macOS and Windows read the clipboard here; elsewhere the crate is empty,
+# so `--workspace` commands work everywhere.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "ApplicationModel_DataTransfer",
+    "Foundation",
+    "Foundation_Collections",
+    "Storage",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_WinRT",
+    "Win32_UI_Shell",
+] }
+windows-core = "0.62.2"
+
+[target.'cfg(windows)'.dev-dependencies]
+meteor-net = { path = "../../../native/meteor-net", features = ["testing"] }
+windows = { version = "0.62.2", features = [
+    "Win32_Graphics_Gdi",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-image-io = "0.3.2"
+objc2-uniform-type-identifiers = "0.3.2"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+meteor-net = { path = "../../../native/meteor-net", features = ["testing"] }

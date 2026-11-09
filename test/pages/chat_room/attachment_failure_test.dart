@@ -26,7 +26,10 @@ class _FakeTransfer implements AttachmentTransfer {
   int reads = 0;
 
   @override
-  bool get isSupported => true;
+  bool get supportsDrops => true;
+
+  @override
+  bool get supportsClipboard => true;
 
   @override
   Stream<AttachmentDragEvent> get drags => const Stream.empty();

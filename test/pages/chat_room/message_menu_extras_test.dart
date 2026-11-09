@@ -52,15 +52,20 @@ class _FakeNative extends FakeNative {
 }
 
 class _FakeClipboard implements ImageClipboard {
-  _FakeClipboard({required this.isSupported});
+  _FakeClipboard({required this.isSupported, this.failure});
 
   @override
   final bool isSupported;
+
+  final ImageClipboardError? failure;
 
   final List<({Uint8List bytes, String? mimeType})> writes = [];
 
   @override
   Future<void> write(Uint8List bytes, {String? mimeType}) async {
+    if (failure case final error?) {
+      throw ImageClipboardException(error);
+    }
     writes.add((bytes: bytes, mimeType: mimeType));
   }
 }
@@ -241,6 +246,35 @@ void main() {
 
       expect(clipboard.writes.single.bytes, picture);
       expect(clipboard.writes.single.mimeType, 'image/png');
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    Future<void> copyFailing(
+      WidgetTester tester,
+      ImageClipboardError failure,
+    ) async {
+      ImageClipboard.instanceForTesting = _FakeClipboard(
+        isSupported: true,
+        failure: failure,
+      );
+      serveOriginal();
+      await openRoom(tester, _message(body: '', imageSource: _imageSource));
+      await openMenu(tester, find.byType(MessageImagePreview));
+      await tester.tap(find.text('Copy image'));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('a failed copy says so', (tester) async {
+      await copyFailing(tester, ImageClipboardError.unavailable);
+
+      expect(find.byType(SnackBar), findsOneWidget);
+    });
+
+    testWidgets('a clipboard another app holds leaves the copy unsaid', (
+      tester,
+    ) async {
+      await copyFailing(tester, ImageClipboardError.busy);
+
       expect(find.byType(SnackBar), findsNothing);
     });
 

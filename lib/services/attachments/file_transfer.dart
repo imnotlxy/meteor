@@ -1,10 +1,11 @@
 /// Turns files handed over by a drop or the clipboard into attachments.
 ///
-/// On Linux `meteor_files` hands the files over as [TransferredFiles]:
-/// document portal paths resolved from an XDG FileTransfer portal key, and
-/// usually also a `text/uri-list` of the source's own paths. Inside a
+/// `meteor_files` hands the files over as [TransferredFiles]. On Linux these
+/// are document portal paths resolved from an XDG FileTransfer portal key,
+/// and usually also a `text/uri-list` of the source's own paths. Inside a
 /// Flatpak sandbox only the portal paths are guaranteed to be readable, so
-/// they win, and every path is checked before it reaches the preview.
+/// they win. On macOS and Windows the system names the paths directly.
+/// Every path is checked before it reaches the preview.
 library;
 
 import 'dart:io';
@@ -83,6 +84,9 @@ class TransferPaths {
 TransferPaths resolveTransferPaths(TransferredFiles files) {
   if (files.portalPaths.isNotEmpty) {
     return TransferPaths(files.portalPaths, viaPortal: true);
+  }
+  if (files.paths.isNotEmpty) {
+    return TransferPaths(files.paths);
   }
   final uriPaths = switch (files.uriList) {
     final uriList? => parseFileUriList(uriList).paths,

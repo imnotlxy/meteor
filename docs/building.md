@@ -2,7 +2,7 @@
 
 ## Rust
 
-The Rust crates in `native/` (linked into `native/hub`) and the GStreamer plugin (`packages/meteor_gstreamer/rust`) are built by Dart build hooks (`hook/build.dart` of each package, using `packages/meteor_cargo`). `flutter run` and `flutter build` invoke cargo themselves and bundle the libraries as native assets.
+The Rust crates in `native/` (linked into `native/hub`) and the GStreamer plugin (`packages/meteor_gstreamer/rust`) and the macOS and Windows clipboard (`packages/meteor_files/rust`) are built by Dart build hooks (`hook/build.dart` of each package, using `packages/meteor_cargo`). `flutter run` and `flutter build` invoke cargo themselves and bundle the libraries as native assets.
 
 You need [rustup](https://rustup.rs) (or another Rust toolchain on `PATH`) and the standard library of every target you build for:
 

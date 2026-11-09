@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'native_clipboard.dart';
+
 /// Why the FileTransfer portal handed over no files.
 enum PortalFailure {
   /// No document portal on the session bus.
@@ -16,14 +18,18 @@ enum PortalFailure {
 
 /// The file representations a drop or the clipboard offered.
 ///
-/// Files arrive as an XDG FileTransfer portal key, resolved here into
-/// document portal paths (`/run/user/<uid>/doc/…`), and usually also as a
-/// `text/uri-list` of the source's own paths. Inside a Flatpak sandbox only
-/// the portal paths are guaranteed to be readable.
+/// On Linux files arrive as an XDG FileTransfer portal key, resolved here
+/// into document portal paths (`/run/user/<uid>/doc/…`), and usually also as
+/// a `text/uri-list` of the source's own paths. Inside a Flatpak sandbox only
+/// the portal paths are guaranteed to be readable. On macOS and Windows the
+/// system names the files directly, in [paths].
 @immutable
 class TransferredFiles {
   /// Document portal paths, when a portal key was offered and resolved.
   final List<String> portalPaths;
+
+  /// Local paths the system handed over as they are.
+  final List<String> paths;
 
   /// Set when a portal key was offered but could not be resolved.
   final PortalFailure? portalFailure;
@@ -33,17 +39,19 @@ class TransferredFiles {
 
   const TransferredFiles({
     this.portalPaths = const [],
+    this.paths = const [],
     this.portalFailure,
     this.uriList,
   });
 
   factory TransferredFiles._fromChannel(Map<Object?, Object?> map) {
-    final portalPaths = map['portalPaths'];
+    List<String> pathList(Object? value) => value is List
+        ? value.whereType<String>().where((p) => p.isNotEmpty).toList()
+        : const [];
     final uriList = map['uriList'];
     return TransferredFiles(
-      portalPaths: portalPaths is List
-          ? portalPaths.whereType<String>().where((p) => p.isNotEmpty).toList()
-          : const [],
+      portalPaths: pathList(map['portalPaths']),
+      paths: pathList(map['paths']),
       portalFailure: switch (map['portalError']) {
         'unavailable' => PortalFailure.unavailable,
         'failed' => PortalFailure.failed,
@@ -123,6 +131,21 @@ ClipboardAttachment _clipboardAttachment(Object? payload) {
   return const ClipboardText();
 }
 
+/// What the Rust clipboard of macOS and Windows answered a paste with,
+/// read like the GTK channel's answer.
+@visibleForTesting
+ClipboardAttachment clipboardAttachmentOf(List<Object?> reply) =>
+    _clipboardAttachment(switch (reply) {
+      ['files', final List<Object?> paths] => {'kind': 'files', 'paths': paths},
+      ['image', final mimeType, final bytes] => {
+        'kind': 'image',
+        'mimeType': mimeType,
+        'bytes': bytes,
+      },
+      ['imageError', final error] => {'kind': 'imageError', 'error': error},
+      _ => null,
+    });
+
 sealed class AttachmentDragEvent {
   /// In logical pixels from the window's top left corner.
   final Offset position;
@@ -145,9 +168,9 @@ final class AttachmentDrop extends AttachmentDragEvent {
   const AttachmentDrop(super.position, this.files);
 }
 
-/// Files dragged from other apps onto the window, and attachments on the
-/// clipboard. Only Linux has an implementation: elsewhere nothing is
-/// dropped and pastes stay plain text.
+/// Files dragged from other apps onto the window, which only Linux takes,
+/// and attachments on the clipboard, which Linux, macOS and Windows read.
+/// Elsewhere nothing is dropped and pastes stay plain text.
 class AttachmentTransfer {
   AttachmentTransfer._();
 
@@ -165,7 +188,10 @@ class AttachmentTransfer {
     'cc.lxy.meteor/attachment_transfer',
   );
 
-  bool get isSupported => !kIsWeb && Platform.isLinux;
+  bool get supportsDrops => !kIsWeb && Platform.isLinux;
+
+  bool get supportsClipboard =>
+      !kIsWeb && (Platform.isLinux || Platform.isMacOS || Platform.isWindows);
 
   late final StreamController<AttachmentDragEvent> _drags =
       StreamController<AttachmentDragEvent>.broadcast(
@@ -194,10 +220,14 @@ class AttachmentTransfer {
   }
 
   /// What the clipboard holds. Fails over to text whenever it cannot be
-  /// read as an attachment.
+  /// read as an attachment, which on Windows includes while another app
+  /// holds the clipboard.
   Future<ClipboardAttachment> readClipboard() async {
-    if (!isSupported) {
+    if (!supportsClipboard) {
       return const ClipboardText();
+    }
+    if (NativeClipboard.active case final native?) {
+      return clipboardAttachmentOf(await native.paste());
     }
     try {
       return _clipboardAttachment(await _channel.invokeMethod<Object>('read'));

@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor_plugin_support/meteor_plugin_support.dart';
 
+import 'native_clipboard.dart';
+
 /// Why an image could not be put on the clipboard.
 enum ImageClipboardError {
   /// The bytes are not an image Flutter can decode.
@@ -12,14 +14,20 @@ enum ImageClipboardError {
 
   /// The platform refused to take the clipboard over.
   unavailable,
+
+  /// Another app held the clipboard, which only Windows lets one do. Nothing
+  /// was copied, and nothing needs saying: the user can just try again.
+  busy,
 }
 
 typedef ImageClipboardException = PlatformCallException<ImageClipboardError>;
 
 /// Puts images on the system clipboard, as PNG, which every app that takes
 /// pasted images reads, and also in their own format, so that e.g. a GIF
-/// stays animated where it can. Only Linux has an implementation; elsewhere
-/// [isSupported] is false and nothing should offer to copy an image.
+/// stays animated where it can. Linux, macOS and Windows have an
+/// implementation; elsewhere [isSupported] is false and nothing should offer
+/// to copy an image. The image only ever exists in memory and on the
+/// clipboard, so a decrypted one leaves no file behind.
 class ImageClipboard {
   ImageClipboard._();
 
@@ -37,13 +45,31 @@ class ImageClipboard {
     'cc.lxy.meteor/image_clipboard',
   );
 
-  bool get isSupported => !kIsWeb && Platform.isLinux;
+  bool get isSupported =>
+      !kIsWeb && (Platform.isLinux || Platform.isMacOS || Platform.isWindows);
 
   /// Copies the image in [bytes]; [mimeType] is what the message declares,
   /// used only when the bytes do not tell their format themselves.
   Future<void> write(Uint8List bytes, {String? mimeType}) async {
     final originalType = imageMimeTypeOf(bytes) ?? mimeType;
     final png = originalType == 'image/png' ? bytes : await _encodePng(bytes);
+    if (NativeClipboard.active case final native?) {
+      final copied = await native.copy(
+        png,
+        original: bytes,
+        originalMimeType: originalType,
+      );
+      final error = switch (copied) {
+        NativeCopy.done => null,
+        NativeCopy.busy => ImageClipboardError.busy,
+        NativeCopy.undecodable => ImageClipboardError.undecodable,
+        NativeCopy.failed => ImageClipboardError.unavailable,
+      };
+      if (error != null) {
+        throw ImageClipboardException(error);
+      }
+      return;
+    }
     try {
       await withPlatformErrors(
         () => _channel.invokeMethod<void>('write', {
