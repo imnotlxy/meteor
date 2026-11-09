@@ -568,8 +568,20 @@ abstract base class AccountCommands {
   Future<List<CallSession>> ownCalls() =>
       _decodeList('own_calls', const {}, CallSession.fromJson);
 
+  /// Takes the call [eventId] rang in the room with as answered on this
+  /// device, which it then rings no more whatever becomes of the join, and
+  /// tells whether it would still ring had it not been answered.
+  Future<bool> answerCall(String roomId, String eventId) async {
+    final result = await _run('answer_call', {
+      'roomId': roomId,
+      'eventId': eventId,
+    });
+    return result.value as bool;
+  }
+
   /// Declines the call [eventId] rang in the room with, on every device of
-  /// the account and for the caller. Answering is [joinCall].
+  /// the account and for the caller. Answering is [answerCall], then
+  /// [joinCall].
   Future<void> declineCall(String roomId, String eventId) =>
       _call('decline_call', {'roomId': roomId, 'eventId': eventId});
 

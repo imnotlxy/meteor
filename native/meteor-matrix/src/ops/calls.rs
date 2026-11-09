@@ -8,7 +8,9 @@
 
 use super::calls_keeper::{Control, Keeper, Lease, left_before_joining};
 use super::calls_media::{MediaInput, MediaKeys};
-use super::calls_ringing::{RingingCalls, declines_of, publish_incoming_calls, ring_others};
+use super::calls_ringing::{
+    RingingCalls, answer_ringing, declines_of, publish_incoming_calls, ring_others,
+};
 use super::calls_view::{
     Capabilities, OwnStatus, RoomCall, intent_of, next_change, read_stored_call, ring_change,
     ring_data, session_data, sticky_senders,
@@ -729,6 +731,12 @@ pub async fn join_call(
     let room = parse_room(room_id)?;
     let mut intent = intent_of(intent);
     let (own_user_id, device_id) = own_device(&session)?;
+    if let Err(error) = answer_ringing(&session, &room).await {
+        eprintln!(
+            "meteor: taking the calls ringing in {room} as answered failed: {}",
+            error.message
+        );
+    }
     let (control, mut controls) = mpsc::unbounded_channel();
     let (media, media_inputs) = mpsc::unbounded_channel();
     {

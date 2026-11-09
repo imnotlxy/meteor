@@ -271,6 +271,15 @@ class FakeDirectory implements CallDirectory {
   @override
   Stream<List<IncomingCall>> get incomingCallUpdates => incomingUpdates.stream;
 
+  /// As Rust tells: whether the call still rings, answered or not.
+  @override
+  Future<bool> answer(String roomId, String eventId) async {
+    log.add('answer $roomId $eventId');
+    return incoming.any(
+      (call) => call.roomId == roomId && call.eventId == eventId,
+    );
+  }
+
   @override
   Future<void> decline(String roomId, String eventId) async {
     log.add('decline $roomId $eventId');

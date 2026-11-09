@@ -44,6 +44,10 @@ pub(crate) struct RingingCalls {
     /// Notifications declined here whose decline may not be back yet, until
     /// they would expire.
     declined: Mutex<BTreeMap<OwnedEventId, MilliSecondsSinceUnixEpoch>>,
+    /// Notifications that rang when this device answered them, until they
+    /// would expire: a join that fails, or that is hung up before its
+    /// membership comes back, leaves nothing in the room that tells so.
+    answered: Mutex<BTreeMap<OwnedEventId, MilliSecondsSinceUnixEpoch>>,
     /// When this device first saw each notification, until it expires.
     first_seen: Mutex<BTreeMap<OwnedEventId, Seen>>,
     /// Counts the times the ringing was worked out, so that a watch on one
@@ -79,6 +83,33 @@ impl RingingCalls {
         let mut declined = self.declined();
         declined.retain(|_, until| *until > now);
         declined.keys().cloned().collect()
+    }
+
+    fn answered(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<OwnedEventId, MilliSecondsSinceUnixEpoch>> {
+        self.answered.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn answered_now(&self, now: MilliSecondsSinceUnixEpoch) -> BTreeSet<OwnedEventId> {
+        let mut answered = self.answered();
+        answered.retain(|_, until| *until > now);
+        answered.keys().cloned().collect()
+    }
+
+    /// What only this device knows of `invites` of `room_id`.
+    fn local(
+        &self,
+        session: &Session,
+        room_id: &RoomId,
+        invites: &RoomInvites,
+        now: MilliSecondsSinceUnixEpoch,
+    ) -> Local {
+        Local {
+            answering: is_answering(session, room_id),
+            answered: self.answered_now(now),
+            first_seen: self.seen(&invites.notifications, now),
+        }
     }
 
     /// When each of `notifications` was first seen, which is now for those
@@ -198,6 +229,7 @@ struct RoomInvites {
 #[derive(Default)]
 struct Local {
     answering: bool,
+    answered: BTreeSet<OwnedEventId>,
     first_seen: BTreeMap<OwnedEventId, MilliSecondsSinceUnixEpoch>,
 }
 
@@ -288,6 +320,7 @@ impl RoomInvites {
             direct: self.direct,
             first_seen: &local.first_seen,
             answering: local.answering,
+            answered_here: &local.answered,
             now,
         }
     }
@@ -395,10 +428,7 @@ pub(crate) async fn ring_status(
     };
     let ringing_calls = &session.calls.ringing;
     invites.declined.extend(ringing_calls.declined_now(now));
-    let local = Local {
-        answering: is_answering(session, room_id),
-        first_seen: ringing_calls.seen(&invites.notifications, now),
-    };
+    let local = ringing_calls.local(session, room_id, &invites, now);
     Ok(status_of(&invites, own_user_id, &local, event_id, now))
 }
 
@@ -501,10 +531,7 @@ async fn ringing_in(
     };
     let ringing_calls = &session.calls.ringing;
     invites.declined.extend(ringing_calls.declined_now(now));
-    let local = Local {
-        answering: is_answering(session, room_id),
-        first_seen: ringing_calls.seen(&invites.notifications, now),
-    };
+    let local = ringing_calls.local(session, room_id, &invites, now);
     let rung = invites.rung(own_user_id, &local, now);
     Ok(rung.ringing().map(|ringing| {
         let next_change = invites
@@ -597,6 +624,94 @@ pub async fn incoming_calls(account: &Arc<Account>) -> Result<Vec<IncomingCallDa
         Some(calls) => Ok(calls),
         None => publish_incoming_calls(account, &session, None).await,
     }
+}
+
+/// Takes the calls ringing in `room_id` as answered here, so that they don't
+/// ring again whatever becomes of the join this device starts now.
+pub(crate) async fn answer_ringing(session: &Session, room_id: &RoomId) -> Result<(), HubError> {
+    let own_user_id = own_user(session)?;
+    let now = now();
+    let Some(invites) = invites_in(session, room_id, &own_user_id, now).await? else {
+        return Ok(());
+    };
+    let ringing_calls = &session.calls.ringing;
+    let local = ringing_calls.local(session, room_id, &invites, now);
+    let active = invites.rung(&own_user_id, &local, now).active();
+    ringing_calls.answered().extend(
+        active
+            .into_iter()
+            .map(|ringing| (ringing.event_id, ringing.expires_at)),
+    );
+    Ok(())
+}
+
+/// The notifications of `room_id` with what this device declined.
+async fn invites_in(
+    session: &Session,
+    room_id: &RoomId,
+    own_user_id: &UserId,
+    now: MilliSecondsSinceUnixEpoch,
+) -> Result<Option<RoomInvites>, HubError> {
+    let (room, own) = (room_id.to_owned(), own_user_id.to_owned());
+    let invites = session
+        .store
+        .read(move |tx| read_room_invites(tx, &room, &own, now, &[]))
+        .await
+        .map_err(store_failure)?;
+    Ok(invites.map(|mut invites| {
+        invites
+            .declined
+            .extend(session.calls.ringing.declined_now(now));
+        invites
+    }))
+}
+
+/// Answers the call `event_id` rang in the room with: it rings no more on
+/// this device from the moment the user answered, whatever becomes of the
+/// join that follows once the microphone is settled. Returns whether it
+/// would still ring had it not been answered, which a caller that hung up
+/// in the meantime ends.
+pub async fn answer_call(
+    account: &Arc<Account>,
+    room_id: &str,
+    event_id: &str,
+) -> Result<bool, HubError> {
+    let session = session_of(account)?;
+    let room = parse_room(room_id)?;
+    let notification =
+        EventId::parse(event_id).map_err(|_| HubError::invalid("Invalid event ID"))?;
+    let own_user_id = own_user(&session)?;
+    let now = now();
+    let ringing = match invites_in(&session, &room, &own_user_id, now).await? {
+        Some(invites) => {
+            let ringing_calls = &session.calls.ringing;
+            let mut local = ringing_calls.local(&session, &room, &invites, now);
+            local.answering = false;
+            local.answered.remove(&notification);
+            invites
+                .rung(&own_user_id, &local, now)
+                .active()
+                .into_iter()
+                .find(|ringing| ringing.event_id == notification)
+        }
+        None => None,
+    };
+    let until = ringing.as_ref().map_or_else(
+        || {
+            let horizon = u64::try_from(RINGING_HORIZON.as_millis()).unwrap_or(u64::MAX);
+            MilliSecondsSinceUnixEpoch(UInt::new_saturating(
+                u64::from(now.0).saturating_add(horizon),
+            ))
+        },
+        |ringing| ringing.expires_at,
+    );
+    session
+        .calls
+        .ringing
+        .answered()
+        .insert(notification.clone(), until);
+    session.calls.rooms_changed(BTreeSet::from([room]));
+    Ok(ringing.is_some())
 }
 
 /// Declines the call `event_id` rang in the room with, on every device of

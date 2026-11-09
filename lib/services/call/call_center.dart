@@ -40,6 +40,10 @@ abstract interface class CallDirectory {
   /// The ringing calls, all of them, each time that changes.
   Stream<List<IncomingCall>> get incomingCallUpdates;
 
+  /// Takes the call [eventId] rang in [roomId] with as answered on this
+  /// device; whether it would still ring had it not been.
+  Future<bool> answer(String roomId, String eventId);
+
   Future<void> decline(String roomId, String eventId);
 
   Future<CallSlotOpened> openSlot(String roomId);
@@ -68,6 +72,10 @@ class HubCallDirectory implements CallDirectory {
   @override
   Stream<List<IncomingCall>> get incomingCallUpdates =>
       _hub.events.incomingCalls;
+
+  @override
+  Future<bool> answer(String roomId, String eventId) =>
+      _hub.answerCall(roomId, eventId);
 
   @override
   Future<void> decline(String roomId, String eventId) =>
@@ -560,13 +568,18 @@ class CallCenter extends ChangeNotifier {
       _enter(roomId, CallDirection.outgoing, video: video);
 
   /// Answers [call] with the microphone only, whatever the caller came for:
-  /// the camera comes on only when the user turns it on (MSC4196).
-  Future<void> answer(IncomingCall call) => _enter(
-    call.roomId,
-    CallDirection.incoming,
-    video: false,
-    answering: call,
-  );
+  /// the camera comes on only when the user turns it on (MSC4196). Rust
+  /// hears of the answer before anything else, so that the call does not
+  /// ring again should the user hang up before the join gets anywhere.
+  Future<void> answer(IncomingCall call) {
+    unawaited(_answerHere(call));
+    return _enter(
+      call.roomId,
+      CallDirection.incoming,
+      video: false,
+      answering: call,
+    );
+  }
 
   /// The call stops ringing once Rust tells that it was declined.
   Future<void> decline(IncomingCall call) =>
@@ -581,15 +594,24 @@ class CallCenter extends ChangeNotifier {
 
   /// Whether the call [invite] rang for still goes on, so that answering
   /// it joins the caller rather than starting a call that rings them.
-  /// Rust's ringing list counts memberships it cannot read yet, which
-  /// [session] does not show.
-  bool _stillRinging(IncomingCall invite, CallSession? session) =>
+  /// Rust's ringing counts memberships it cannot read yet, which [session]
+  /// does not show.
+  Future<bool> _stillRinging(IncomingCall invite, CallSession? session) async =>
       session == null ||
       othersIn(session).isNotEmpty ||
-      _ringing.any(
+      await _answerHere(invite);
+
+  /// Whether [invite] would still ring had it not been answered here.
+  Future<bool> _answerHere(IncomingCall invite) async {
+    try {
+      return await _directory.answer(invite.roomId, invite.eventId);
+    } on HubException {
+      return _ringing.any(
         (call) =>
             call.roomId == invite.roomId && call.eventId == invite.eventId,
       );
+    }
+  }
 
   Future<void> _enter(
     String roomId,
@@ -637,11 +659,14 @@ class CallCenter extends ChangeNotifier {
       return;
     }
     if (!_current(call)) return;
-    if (answering != null &&
-        !_stillRinging(answering, media.state.value.session)) {
-      _ended(call, CallEnd.othersLeft);
-      if (!_screenShown) unawaited(dismiss());
-      return;
+    if (answering != null) {
+      final goesOn = await _stillRinging(answering, media.state.value.session);
+      if (!_current(call)) return;
+      if (!goesOn) {
+        _ended(call, CallEnd.othersLeft);
+        if (!_screenShown) unawaited(dismiss());
+        return;
+      }
     }
     await _join(call);
   }

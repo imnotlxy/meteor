@@ -349,6 +349,28 @@ void main() {
     },
   );
 
+  test('answering is told to Rust before the microphone is asked for, '
+      'so that hanging up during the prompt leaves it answered', () async {
+    harness.center.screenShown = true;
+    await harness.center.start();
+    harness.directory.ring([incoming()]);
+    await settle();
+    final dialog = Completer<void>();
+    harness.microphone.dialog = dialog;
+    final answering = harness.center.answer(harness.center.ringing.single);
+    await settle();
+    expect(
+      harness.log.where(
+        (entry) => entry.startsWith('answer') || entry == 'ask microphone',
+      ),
+      ['answer $dm \$ring', 'ask microphone'],
+    );
+    await harness.center.hangUp();
+    dialog.complete();
+    await answering;
+    expect(harness.log, isNot(contains(startsWith('join'))));
+  });
+
   test(
     'answering joins a caller whose membership cannot be read yet',
     () async {

@@ -11,6 +11,7 @@
     "add_room_alias",
     "add_rooms_to_space",
     "all_typing_users",
+    "answer_call",
     "await_identity_reset_approval",
     "ban_room_member",
     "cached_account_info",

@@ -52,8 +52,14 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
         "incoming_calls" => Ok(Box::pin(async move {
             CommandOutput::json(&ops::incoming_calls(call.account()?).await?)
         })),
+        "answer_call" => Ok(Box::pin(async move {
+            let args: RingArgs = parse(call.args)?;
+            CommandOutput::json(
+                &ops::answer_call(call.account()?, &args.room_id, &args.event_id).await?,
+            )
+        })),
         "decline_call" => Ok(Box::pin(async move {
-            let args: DeclineCallArgs = parse(call.args)?;
+            let args: RingArgs = parse(call.args)?;
             ops::decline_call(call.account()?, &args.room_id, &args.event_id).await?;
             unit()
         })),
@@ -74,9 +80,10 @@ struct JoinCallArgs {
     intent: CallIntentData,
 }
 
+/// A call that rang with `event_id`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DeclineCallArgs {
+struct RingArgs {
     room_id: String,
     event_id: String,
 }

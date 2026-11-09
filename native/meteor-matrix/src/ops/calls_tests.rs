@@ -6,7 +6,7 @@ use crate::crypto::test_server::ALICE;
 use crate::ops::calls_handover;
 use crate::ops::calls_ringing::publish_incoming_calls;
 use crate::ops::support::session_of;
-use crate::ops::{decline_call, incoming_calls};
+use crate::ops::{answer_call, decline_call, incoming_calls};
 use crate::rtc::RTC_SLOT;
 use crate::runtime::testing::{App, Heard as Told, member, new_room, state_event};
 use meteor_dto::{IncomingCallData, IncomingCallKindData, OutgoingRingStateData};
@@ -2031,4 +2031,89 @@ async fn the_level_of_the_type_memberships_are_sent_as_decides() {
     let data = session(&account).await;
 
     assert!(!data.can_join, "the stable name is not the one sent");
+}
+
+#[tokio::test]
+async fn a_call_answered_here_does_not_ring_again_when_joining_fails() {
+    let mut state = open_slot();
+    state.push(bobs_membership());
+    let (app, account, _heard) = in_room("calls-ring-answer-fails", state, STATE_ONLY, 0).await;
+    answering(&app, |line, _| {
+        line.contains("/state/org.matrix.msc3401.call.member/")
+            .then(refused)
+            .flatten()
+    });
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+    ringing(&app, true).await;
+
+    let joined = join_call(&account, ROOM, CallIntentData::Audio).await;
+
+    assert!(joined.is_err(), "{joined:?}");
+    until_own_state(&app, "failed").await;
+    assert!(ringing_now(&account).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_call_answered_here_does_not_ring_again_when_the_server_names_no_sfu() {
+    let mut state = open_slot();
+    state.push(bobs_membership());
+    let (app, account, _heard) = in_room("calls-ring-answer-no-sfu", state, STATE_ONLY, 0).await;
+    answering(&app, |line, _| {
+        line.contains("/rtc/transports")
+            .then(|| {
+                Some(Route::with_status(
+                    "200 OK",
+                    json!({ "rtc_transports": [] }),
+                ))
+            })
+            .flatten()
+    });
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+    ringing(&app, true).await;
+
+    let joined = join_call(&account, ROOM, CallIntentData::Audio).await;
+
+    assert!(
+        joined
+            .as_ref()
+            .is_err_and(|error| error.code == ErrorCode::Unsupported),
+        "{joined:?}"
+    );
+    assert!(ringing_now(&account).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_call_answered_here_does_not_ring_again_when_hung_up_before_joining() {
+    let mut state = open_slot();
+    state.push(bobs_membership());
+    let (app, account, _heard) = in_room("calls-ring-answer-early", state, STATE_ONLY, 0).await;
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+    ringing(&app, true).await;
+
+    let goes_on = answer_call(&account, ROOM, "$ring").await;
+
+    assert_eq!(goes_on.ok(), Some(true));
+    assert!(ringing_now(&account).await.is_empty());
+    assert!(leave_call(&account, ROOM).await.is_ok());
+    assert!(ringing_now(&account).await.is_empty());
+    assert_eq!(answer_call(&account, ROOM, "$ring").await.ok(), Some(true));
+}
+
+#[tokio::test]
+async fn a_call_answered_after_its_caller_hung_up_does_not_go_on() {
+    let mut state = open_slot();
+    state.push(bobs_membership());
+    let (app, account, _heard) = in_room("calls-ring-answer-late", state, STATE_ONLY, 0).await;
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+    ringing(&app, true).await;
+    assert_eq!(answer_call(&account, ROOM, "$ring").await.ok(), Some(true));
+
+    app.sync_rooms(json!({ ROOM: { "required_state": [bob_left()], "timeline": [] } }))
+        .await;
+
+    assert_eq!(answer_call(&account, ROOM, "$ring").await.ok(), Some(false));
 }

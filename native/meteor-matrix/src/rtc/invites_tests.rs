@@ -1,6 +1,6 @@
 use super::*;
 use crate::rtc::members::{CallMember, MembershipKind};
-use ruma::{UInt, owned_event_id, owned_user_id, user_id};
+use ruma::{UInt, event_id, owned_event_id, owned_user_id, user_id};
 
 const ALICE: &str = "@alice:localhost";
 const BOB: &str = "@bob:localhost";
@@ -92,6 +92,7 @@ struct Room {
     direct: bool,
     first_seen: BTreeMap<OwnedEventId, MilliSecondsSinceUnixEpoch>,
     answering: bool,
+    answered_here: BTreeSet<OwnedEventId>,
 }
 
 impl Room {
@@ -109,6 +110,7 @@ impl Room {
             direct: true,
             first_seen: BTreeMap::new(),
             answering: false,
+            answered_here: BTreeSet::new(),
         }
     }
 
@@ -125,6 +127,7 @@ impl Room {
             direct: self.direct,
             first_seen: &self.first_seen,
             answering: self.answering,
+            answered_here: &self.answered_here,
             now: ts(now),
         }
     }
@@ -427,6 +430,18 @@ fn a_declined_notification_stops_ringing() {
     let mut room = Room::rung();
     room.declined.insert(owned_event_id!("$ring"));
     assert_eq!(room.for_bob_at(2_000), None);
+}
+
+#[test]
+fn a_notification_answered_here_stays_answered_without_a_membership_to_tell() {
+    let mut room = Room::rung();
+    room.answered_here.insert(owned_event_id!("$ring"));
+    let bob = user_id!("@bob:localhost");
+    assert_eq!(room.for_bob_at(2_000), None);
+    assert_eq!(
+        room.rung_for(bob, 2_000).silenced(event_id!("$ring")),
+        Some(Silence::Answered)
+    );
 }
 
 #[test]

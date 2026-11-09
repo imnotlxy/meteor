@@ -66,7 +66,7 @@ pub(crate) use calls_ringing::{
     RingStatus, decline_in, notification_ringing, ring_status, ring_status_in, ringing_kind,
     ringing_worked_out,
 };
-pub use calls_ringing::{decline_call, incoming_calls};
+pub use calls_ringing::{answer_call, decline_call, incoming_calls};
 pub use direct::{DirectChatLocks, set_room_direct};
 pub use locks::{IssueOrder, KeyedLocks, Turn};
 pub use rooms_create::{NewRoom, create_direct_chat, create_room};

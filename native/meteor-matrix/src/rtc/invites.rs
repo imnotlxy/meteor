@@ -230,6 +230,9 @@ pub struct Rung<'a> {
     /// This device is joining the call or in it, which members don't show
     /// before sync brings its membership back.
     pub answering: bool,
+    /// The notifications this device answered, whose joins may have come
+    /// to nothing the room tells of.
+    pub answered_here: &'a BTreeSet<OwnedEventId>,
     pub now: MilliSecondsSinceUnixEpoch,
 }
 
@@ -294,6 +297,7 @@ impl Rung<'_> {
             .into_iter()
             .filter(|event| event.sender != self.own_user_id)
             .filter(|event| !self.declined.contains(&event.event_id))
+            .filter(|event| !self.answered_here.contains(&event.event_id))
             .filter(|event| !self.answered_since(event.origin_server_ts))
             .filter(|event| caller_in_call(&event.sender))
             .filter_map(|event| {
@@ -343,7 +347,10 @@ impl Rung<'_> {
                 .any(|member| member.user_id == event.sender);
         Some(if self.declined.contains(event_id) {
             Silence::Declined
-        } else if self.in_call() || self.answered_since(event.origin_server_ts) {
+        } else if self.in_call()
+            || self.answered_here.contains(event_id)
+            || self.answered_since(event.origin_server_ts)
+        {
             Silence::Answered
         } else if !caller_in_call || !self.standing().contains(&event) {
             Silence::CallerLeft
