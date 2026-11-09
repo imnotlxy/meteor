@@ -2,8 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
+import 'package:meteor/pages/chat_room/message_list/message_list.dart';
 
 void main() {
   group('Selection highlight radius', () {

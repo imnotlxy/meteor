@@ -4,9 +4,9 @@ import 'dart:typed_data';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/message_image_repository.dart';
 
 import '../../support/media_previews.dart';

@@ -3,63 +3,44 @@ import 'dart:collection';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 
 import 'package:file_selector/file_selector.dart' as file_selector;
 import 'package:image_picker/image_picker.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart' show DateFormat;
-import 'package:html/dom.dart' as dom;
-import 'package:html/parser.dart' as html_parser;
 
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/services/media_preview_policy.dart';
-import 'package:meteor/widgets/media_preview_gate.dart';
 import 'package:meteor/widgets/chat_background.dart';
-import 'package:meteor/models/call_session.dart';
-import 'package:meteor/models/chat_call.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/composer_draft.dart';
-import 'package:meteor/models/custom_emoji.dart';
 import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/models/image_pack.dart';
-import 'package:meteor/models/media_file.dart';
-import 'package:meteor/models/message_edit_history.dart';
 import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_member.dart';
-import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/models/sync_state.dart';
-import 'package:meteor/models/transfer.dart';
 import 'package:meteor/models/trimmed_text.dart';
 import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/pages/call/call_button.dart';
-import 'package:meteor/pages/call/call_scope.dart';
 import 'package:meteor/pages/chat_background_page.dart';
 import 'package:meteor/pages/chat_room/composer_key_handler.dart';
 import 'package:meteor/pages/chat_room/create_poll_dialog.dart';
 import 'package:meteor/pages/chat_room/composer_completion.dart';
 import 'package:meteor/pages/chat_room/emoji_completion.dart';
-import 'package:meteor/pages/chat_room/emoji_picker.dart';
-import 'package:meteor/pages/chat_room/history_pagination_backoff.dart';
-import 'package:meteor/pages/chat_room/history_slots.dart';
 import 'package:meteor/pages/chat_room/identity_warning_banner.dart';
-import 'package:meteor/pages/chat_room/image_mosaic.dart';
 import 'package:meteor/pages/chat_room/key_download_banner.dart';
 import 'package:meteor/pages/chat_room/mention_suggestion.dart';
 import 'package:meteor/pages/chat_room/message_menu_actions.dart';
@@ -71,17 +52,14 @@ import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_banner.dart';
 import 'package:meteor/pages/forward_message_page.dart';
 import 'package:meteor/pages/room_details_page.dart';
-import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/pages/thread_list_page.dart';
 import 'package:meteor/pages/user_profile_page.dart';
-import 'package:meteor/pages/video_player_page.dart';
 import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/attachments/file_transfer.dart';
 import 'package:meteor/services/attachments/image_size.dart';
 import 'package:meteor/services/attachments/media_picker.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
 import 'package:meteor/services/attachments/voice_recording_merge.dart';
-import 'package:meteor/services/cancellation.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/emoji_preferences.dart';
 import 'package:meteor/services/file_downloads.dart';
@@ -93,97 +71,41 @@ import 'package:meteor/services/formatting/message_quote.dart';
 import 'package:meteor/services/formatting/shortcodes.dart';
 import 'package:meteor/services/formatting/slash_commands.dart';
 import 'package:meteor/services/native/native_timeline.dart';
-import 'package:meteor/services/keyed_listeners.dart';
-import 'package:meteor/services/media_autoplay.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/own_membership.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
-import 'package:meteor/services/playback_problem.dart';
 import 'package:meteor/services/room_member_profiles.dart';
 import 'package:meteor/services/presence_store.dart';
-import 'package:meteor/services/trackpad.dart';
-import 'package:meteor/services/transfers.dart';
 import 'package:meteor/services/typing_notice_sender.dart';
 import 'package:meteor/services/video_metadata.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
-import 'package:meteor/theme/app_fonts.dart';
-import 'package:meteor/theme/app_theme.dart';
-import 'package:meteor/theme/content_colors.dart';
-import 'package:meteor/unicode/emoji_catalog.dart';
-import 'package:meteor/widgets/anchored_context_menu.dart';
-import 'package:meteor/widgets/anchored_overlay_layout.dart';
-import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/attachment_drop_region.dart';
-import 'package:meteor/widgets/attachment_paste_actions.dart';
-import 'package:meteor/widgets/avatar.dart';
-import 'package:meteor/widgets/blurhash_placeholder.dart';
-import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
-import 'package:meteor/widgets/inline_error.dart';
-import 'package:meteor/widgets/inline_looping_video.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
-import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/report_message_dialog.dart';
-import 'package:meteor/widgets/status_view.dart';
-import 'package:meteor/widgets/video_thumbnail.dart';
-import 'package:meteor/widgets/viewport_visibility.dart';
-import 'package:meteor/widgets/min_tap_target.dart';
-import 'package:meteor/widgets/mxc_image.dart';
-import 'package:meteor/widgets/playback_problem_view.dart';
-import 'package:meteor/widgets/pop_dialog_menu.dart';
 import 'package:meteor/widgets/route_on_top.dart';
-import 'package:meteor/widgets/transfer_progress.dart';
 import 'package:meteor/widgets/transfers_button.dart';
 import 'package:meteor/widgets/user_presence.dart';
 import 'package:meteor_files/meteor_files.dart';
-import 'package:meteor_media/meteor_media.dart';
-import 'package:meteor_speech/meteor_speech.dart';
+import 'package:meteor/pages/chat_room/chat_text_style.dart';
+import 'package:meteor/pages/chat_room/message_text/message_text.dart';
+import 'package:meteor/pages/chat_room/audio/message_audio.dart';
+import 'package:meteor/pages/chat_room/media/message_media.dart';
+import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
+import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
+import 'package:meteor/pages/chat_room/message_list/message_list.dart';
+import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
+import 'package:meteor/pages/chat_room/composer/attachment_send_sheet.dart';
+import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
+import 'package:meteor/pages/chat_room/pinned/pinned_messages_page.dart';
+import 'package:meteor/pages/chat_room/timeline_pagination.dart';
 
 part 'chat_room_header.dart';
-part 'message_list.dart';
-part 'message_list_items.dart';
-part 'message_deletion_dissolve.dart';
-part 'history_viewport.dart';
-part 'history_extent_estimator.dart';
-part 'message_bubble.dart';
-part 'message_large_emoji.dart';
-part 'message_reactions.dart';
-part 'message_reaction_senders.dart';
-part 'message_bubble_footer.dart';
-part 'message_edit_history.dart';
-part 'message_read_receipts.dart';
-part 'message_reply_preview.dart';
-part 'message_send_state.dart';
-part 'message_poll.dart';
-part 'message_call.dart';
-part 'message_media.dart';
-part 'message_audio.dart';
-part 'image_gallery.dart';
-part 'image_editor.dart';
-part 'message_audio_repository.dart';
-part 'message_file.dart';
-part 'attachment_send_sheet.dart';
-part 'message_audio_transcription.dart';
-part 'voice_playback_bar.dart';
-part 'message_text.dart';
-part 'message_document.dart';
-part 'message_markup.dart';
-part 'message_selection.dart';
-part 'jump_highlight.dart';
-part 'message_spoiler.dart';
-part 'compose_bar.dart';
-part 'compose_voice_recording.dart';
-part 'image_pack_picker.dart';
-part 'thread_summary.dart';
-part 'pinned_messages_banner.dart';
-part 'pinned_messages_page.dart';
-part 'room_media_page.dart';
-part 'timeline_pagination.dart';
 part 'chat_room_timeline.dart';
 part 'chat_room_reading_position.dart';
 part 'chat_room_jumps.dart';
@@ -197,51 +119,15 @@ part 'chat_room_message_keys.dart';
 /// Forgets the media, previews and per-room state the chat room keeps across
 /// visits, so none of it outlives the account it was loaded for.
 void clearChatRoomCaches() {
-  _MessageAudioPlaybackController.instance.forgetSession();
-  _MessageAudioRepository.instance.clear();
-  _MessageAudioTranscriptionRepository.instance.clear();
-  _SpoilerReveals.instance.clear();
-  _ExpandedDetails.instance.clear();
-  _ImagePackStore.instance.clear();
-  _ThreadLatestReply.clearCache();
+  MessageAudioPlaybackController.instance.forgetSession();
+  MessageAudioRepository.instance.clear();
+  MessageAudioTranscriptionRepository.instance.clear();
+  SpoilerReveals.instance.clear();
+  ExpandedDetails.instance.clear();
+  ImagePackStore.instance.clear();
+  ThreadLatestReply.clearCache();
   _ReadingPositions.clear();
   _ChatRoomJumps._forgetJumpToDateSupport();
-}
-
-TextStyle _scaledChatTextStyle(TextStyle style, double fontScale) {
-  final fontSize = style.fontSize;
-  if (fontSize == null || (fontScale - 1).abs() < 0.005) {
-    return style;
-  }
-  return style.copyWith(fontSize: fontSize * fontScale);
-}
-
-TextStyle? _scaledChatTextStyleOrNull(TextStyle? style, double fontScale) {
-  if (style == null) {
-    return null;
-  }
-  return _scaledChatTextStyle(style, fontScale);
-}
-
-class _ReadReceiptUser {
-  final String userId;
-  final String displayName;
-  final String? avatarUrl;
-
-  /// Set when the reader is the only other member of the room, the one case
-  /// where the indicator tells when the message was read.
-  final bool isSoleOtherMember;
-
-  /// When their receipt says they read it; null if the receipt has no time.
-  final DateTime? readAt;
-
-  const _ReadReceiptUser({
-    required this.userId,
-    required this.displayName,
-    this.avatarUrl,
-    this.isSoleOtherMember = false,
-    this.readAt,
-  });
 }
 
 /// A pure chat content widget that displays messages and a compose bar.
@@ -350,7 +236,7 @@ class _PendingJump {
   final bool animate;
 
   /// Set to put the viewport back there instead of showing the message.
-  final _ReadingPosition? restoring;
+  final ReadingPosition? restoring;
 
   /// Places the message at the top of the viewport, unhighlighted, instead
   /// of showing it off.
@@ -387,7 +273,7 @@ class _PendingJump {
       since = null,
       returnOffset = null;
 
-  _PendingJump.restore(_ReadingPosition this.restoring)
+  _PendingJump.restore(ReadingPosition this.restoring)
     : eventId = null,
       messageId = restoring.messageId,
       animate = false,
@@ -430,7 +316,7 @@ class _ReturnPoint {
   final String messageId;
   final String? eventId;
 
-  /// See [_ReadingPosition.pixelsAboveRow].
+  /// See [ReadingPosition.pixelsAboveRow].
   final double pixelsAboveRow;
 
   const _ReturnPoint({
@@ -544,14 +430,14 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   @override
   bool get _isThread => widget.threadRootEventId != null;
 
-  late final _MessageRowActions _messageRowActions = _PageMessageRowActions(
+  late final MessageRowActions _messageRowActions = _PageMessageRowActions(
     this,
   );
 
   /// Captured once, as tests replace the controller between pages.
-  final _MessageAudioPlaybackController _voicePlayback =
-      _MessageAudioPlaybackController.instance;
-  late final _VoiceQueueSource _voiceQueue = _VoiceQueueSource(
+  final MessageAudioPlaybackController _voicePlayback =
+      MessageAudioPlaybackController.instance;
+  late final VoiceQueueSource _voiceQueue = VoiceQueueSource(
     roomId: widget.roomId,
     threadRootEventId: widget.threadRootEventId,
     readRoomName: () => _roomName,
@@ -563,7 +449,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   int _readReceiptsMessageRevision = -1;
   int _readReceiptsMembersRevision = -1;
   int? _readReceiptsJoinedMembersCount;
-  Map<String, List<_ReadReceiptUser>> _cachedReadReceiptsByMessageId = const {};
+  Map<String, List<ReadReceiptUser>> _cachedReadReceiptsByMessageId = const {};
 
   @override
   List<RoomMember> _roomMembers = [];
@@ -844,7 +730,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     }
   }
 
-  Map<String, List<_ReadReceiptUser>> _readReceiptsByMessageId() {
+  Map<String, List<ReadReceiptUser>> _readReceiptsByMessageId() {
     if (_readReceiptsMessageRevision == _messageDataRevision &&
         _readReceiptsMembersRevision == _roomMembersRevision &&
         _readReceiptsJoinedMembersCount == _joinedMembersCount) {
@@ -871,13 +757,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     }
 
     final isOneToOne = _joinedMembersCount == 2;
-    final receiptsByMessageId = <String, List<_ReadReceiptUser>>{};
+    final receiptsByMessageId = <String, List<ReadReceiptUser>>{};
     for (final entry in latestOwnMessageIdByReader.entries) {
       final member = membersByUserId[entry.key];
       receiptsByMessageId
-          .putIfAbsent(entry.value, () => <_ReadReceiptUser>[])
+          .putIfAbsent(entry.value, () => <ReadReceiptUser>[])
           .add(
-            _ReadReceiptUser(
+            ReadReceiptUser(
               userId: entry.key,
               displayName: member?.displayName ?? entry.key,
               avatarUrl: member?.avatarUrl,
@@ -1213,7 +1099,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
               AnimatedSwitcher(
                 duration: const Duration(milliseconds: 180),
                 child: isSelecting
-                    ? _SelectionHeader(
+                    ? SelectionHeader(
                         key: const ValueKey('selection-header'),
                         selection: _selection,
                         onClose: _selection.clear,
@@ -1268,7 +1154,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                 ),
               if (_pinnedMessages case final pinnedMessages?
                   when !_pinnedBannerSelection.isEmpty)
-                _PinnedMessagesBanner(
+                PinnedMessagesBanner(
                   roomId: widget.roomId,
                   pinnedMessages: pinnedMessages,
                   selection: _pinnedBannerSelection,
@@ -1284,7 +1170,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                 child: ChatBackgroundLayer(
                   roomId: widget.roomId,
                   child: _hasTimelineOpenFailed && _messages.isEmpty
-                      ? _TimelineUnavailable(onRetry: _reopenTimeline)
+                      ? TimelineUnavailable(onRetry: _reopenTimeline)
                       : _isLoading
                       ? const Center(child: CircularProgressIndicator())
                       : Stack(
@@ -1296,9 +1182,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                               maintainSize: true,
                               child: NotificationListener<Notification>(
                                 onNotification: _handleListNotification,
-                                child: _MemberProfilesScope(
+                                child: MemberProfilesScope(
                                   notifier: _memberProfiles,
-                                  child: _MessageList(
+                                  child: MessageList(
                                     key: _messageListKey,
                                     unreadDividerMessageId:
                                         _unreadDividerMessageId,
@@ -1407,7 +1293,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
               Visibility(
                 visible: !isSelecting && !_isClosedToSending,
                 maintainState: true,
-                child: _ComposeBar(
+                child: ComposeBar(
                   textController: _textController,
                   focusNode: _inputFocusNode,
                   undoController: _composerUndoController,

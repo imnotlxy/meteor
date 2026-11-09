@@ -5,7 +5,7 @@ import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/chat_call.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/call/call_scope.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';

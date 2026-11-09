@@ -12,6 +12,7 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/call/call_mini_bar.dart';
 import 'package:meteor/pages/call/call_scope.dart';
+import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/new_chat/discover_page.dart';
 import 'package:meteor/pages/new_chat/new_direct_chat_page.dart';

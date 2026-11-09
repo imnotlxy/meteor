@@ -11,7 +11,7 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
 
   Future<void> _resolveUnsentMessage(
     ChatMessage message,
-    _UnsentMessageAction action,
+    UnsentMessageAction action,
   ) async {
     final transactionId = message.unsentTransactionId;
     if (transactionId == null) {
@@ -19,13 +19,13 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
     }
     try {
       switch (action) {
-        case _UnsentMessageAction.retry:
+        case UnsentMessageAction.retry:
           await Hub.retryMessage(
             widget.roomId,
             transactionId,
             threadRootEventId: widget.threadRootEventId,
           );
-        case _UnsentMessageAction.discard:
+        case UnsentMessageAction.discard:
           await Hub.discardUnsentMessage(
             widget.roomId,
             transactionId,
@@ -35,8 +35,8 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
     } on HubException catch (error) {
       if (mounted) {
         showHubErrorSnackBar(context, switch (action) {
-          _UnsentMessageAction.retry => context.l10n.messageResendFailed,
-          _UnsentMessageAction.discard => context.l10n.messageDiscardFailed,
+          UnsentMessageAction.retry => context.l10n.messageResendFailed,
+          UnsentMessageAction.discard => context.l10n.messageDiscardFailed,
         }, error);
       }
     }
@@ -69,7 +69,7 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
     try {
       final packs = await Hub.addImageToUserPack(
         image: ImagePackImage(
-          shortcode: _shortcodeSuggestion(message.body),
+          shortcode: shortcodeSuggestion(message.body),
           url: url,
           body: message.body.trimmedOrNull,
           width: image.width,
@@ -80,7 +80,7 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
         ),
         roomId: roomId,
       );
-      _ImagePackStore.instance.store(roomId, packs, requestedIn: session);
+      ImagePackStore.instance.store(roomId, packs, requestedIn: session);
       messenger.showSnackBar(
         SnackBar(content: Text(l10n.messageAddedToStickers)),
       );
@@ -304,7 +304,7 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
     if (eventId == null) {
       return;
     }
-    await _showMessageEditHistory(
+    await showMessageEditHistory(
       context,
       pendingEdit: message.hasPendingEdit ? message : null,
       load: () => Hub.messageEditHistory(
@@ -455,18 +455,18 @@ String _imageFileName(ChatMessage message, ChatImage image) {
   final base = name == null || name.isEmpty
       ? (message.isSticker ? 'sticker' : 'image')
       : name;
-  if (extension == null || _fileExtension(base).isNotEmpty) {
+  if (extension == null || fileExtension(base).isNotEmpty) {
     return base;
   }
   return '$base.$extension';
 }
 
-/// The [_MessageRowActions] of a chat room page, which forward to the page.
+/// The [MessageRowActions] of a chat room page, which forward to the page.
 ///
 /// Rows hand actions over after a menu, dialog or request returns, when the
 /// row may be recycled; that is fine while the page lives, but once the page
 /// is disposed (e.g. the room was left elsewhere) every action is dropped.
-class _PageMessageRowActions implements _MessageRowActions {
+class _PageMessageRowActions implements MessageRowActions {
   final _ChatRoomPageState _page;
 
   _PageMessageRowActions(this._page);
@@ -530,7 +530,7 @@ class _PageMessageRowActions implements _MessageRowActions {
   @override
   ValueListenable<List<ChatMessageReaction>?> watchReactions(
     ChatMessage message,
-  ) => _LiveMessagePart(
+  ) => LiveMessagePart(
     _page._timelineChanges,
     () => _page._messages,
     message,
@@ -538,7 +538,7 @@ class _PageMessageRowActions implements _MessageRowActions {
   );
 
   @override
-  ValueListenable<ChatPoll?> watchPoll(ChatMessage message) => _LiveMessagePart(
+  ValueListenable<ChatPoll?> watchPoll(ChatMessage message) => LiveMessagePart(
     _page._timelineChanges,
     () => _page._messages,
     message,
@@ -604,7 +604,7 @@ class _PageMessageRowActions implements _MessageRowActions {
       case MessageMenuAction.delete:
         await _page._confirmAndDeleteMessage(message);
       case MessageMenuAction.transcribeAudio:
-        await _MessageAudioTranscriptionRepository.instance.transcribe(
+        await MessageAudioTranscriptionRepository.instance.transcribe(
           roomId: _page.widget.roomId,
           message: message,
           settings: AppSettingsScope.maybeRead(_page.context),
@@ -617,7 +617,7 @@ class _PageMessageRowActions implements _MessageRowActions {
   @override
   Future<void> resolveUnsentMessage(
     ChatMessage message,
-    _UnsentMessageAction action,
+    UnsentMessageAction action,
   ) async {
     if (_live) await _page._resolveUnsentMessage(message, action);
   }

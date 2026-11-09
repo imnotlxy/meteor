@@ -8,6 +8,7 @@ import 'package:meteor/models/room_details.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/trimmed_text.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/pages/chat_room/room_media_page.dart';
 import 'package:meteor/pages/edit_room_profile_dialog.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_controller.dart';

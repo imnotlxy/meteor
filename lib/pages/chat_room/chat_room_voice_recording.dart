@@ -1,19 +1,5 @@
 part of 'chat_room_page.dart';
 
-class _PendingVoiceRecording {
-  final String path;
-  final String fileName;
-  final String mimeType;
-  final Duration duration;
-
-  const _PendingVoiceRecording({
-    required this.path,
-    required this.fileName,
-    required this.mimeType,
-    required this.duration,
-  });
-}
-
 class _VoiceRecordingFormat {
   final AudioEncoder encoder;
   final String extension;
@@ -29,10 +15,6 @@ class _VoiceRecordingFormat {
     required this.sampleRate,
   });
 }
-
-/// How a running recording is held: [holding] ends with the press that
-/// started it, [locked] goes on hands free until the user decides.
-enum _VoiceRecordingStage { idle, holding, locked }
 
 /// How a recording is to end, in rising order of precedence: asked for
 /// several times while it stops, the strongest wish wins.
@@ -62,9 +44,9 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
 
   final AudioRecorder _audioRecorder = AudioRecorder();
 
-  _VoiceRecordingStage _voiceRecordingStage = _VoiceRecordingStage.idle;
+  VoiceRecordingStage _voiceRecordingStage = VoiceRecordingStage.idle;
   bool get _isRecordingVoice =>
-      _voiceRecordingStage != _VoiceRecordingStage.idle;
+      _voiceRecordingStage != VoiceRecordingStage.idle;
 
   bool _isStartingVoiceRecording = false;
   bool _lockOnceVoiceRecordingStarted = false;
@@ -85,13 +67,13 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
 
   /// What the running segment continues; back in the composer if the segment
   /// comes to nothing.
-  _PendingVoiceRecording? _continuedVoiceRecording;
-  _PendingVoiceRecording? _pendingVoiceRecording;
+  PendingVoiceRecording? _continuedVoiceRecording;
+  PendingVoiceRecording? _pendingVoiceRecording;
 
   /// The recording stays in the composer until the send queue has stored it,
   /// so a recording that could not be queued is still there to send again.
   /// Its file belongs to the send until then.
-  _PendingVoiceRecording? _queueingVoiceRecording;
+  PendingVoiceRecording? _queueingVoiceRecording;
 
   FormattingTextEditingController get _textController;
   FocusNode get _inputFocusNode;
@@ -100,7 +82,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
   void _returnToLive();
   void _endReplyAfterSending(String? replyToEventId);
 
-  _VoiceComposer get _voiceComposer => _VoiceComposer(
+  VoiceComposer get _voiceComposer => VoiceComposer(
     stage: _voiceRecordingStage,
     pending: _pendingVoiceRecording,
     slide: _voiceSlide,
@@ -142,9 +124,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
       return;
     }
     await _startVoiceSegment(
-      stage: locked
-          ? _VoiceRecordingStage.locked
-          : _VoiceRecordingStage.holding,
+      stage: locked ? VoiceRecordingStage.locked : VoiceRecordingStage.holding,
     );
   }
 
@@ -155,20 +135,20 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
         identical(pending, _queueingVoiceRecording)) {
       return;
     }
-    final playback = _MessageAudioPlaybackController.instance;
+    final playback = MessageAudioPlaybackController.instance;
     if (playback.snapshot.value.activeKey ==
-        _pendingVoicePlaybackKey(pending.path)) {
+        pendingVoicePlaybackKey(pending.path)) {
       playback.stop();
     }
     await _startVoiceSegment(
-      stage: _VoiceRecordingStage.locked,
+      stage: VoiceRecordingStage.locked,
       continuing: pending,
     );
   }
 
   Future<void> _startVoiceSegment({
-    required _VoiceRecordingStage stage,
-    _PendingVoiceRecording? continuing,
+    required VoiceRecordingStage stage,
+    PendingVoiceRecording? continuing,
   }) async {
     _isStartingVoiceRecording = true;
     _lockOnceVoiceRecordingStarted = false;
@@ -229,7 +209,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     }
   }
 
-  Future<bool> _startVoiceRecorder(_VoiceRecordingStage stage) async {
+  Future<bool> _startVoiceRecorder(VoiceRecordingStage stage) async {
     final format = await _preferredVoiceRecordingFormat();
     final path = await _newVoiceRecordingPath(format.extension);
     await _audioRecorder.start(
@@ -269,11 +249,11 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
       _lockOnceVoiceRecordingStarted = true;
       return;
     }
-    if (_voiceRecordingStage != _VoiceRecordingStage.holding) {
+    if (_voiceRecordingStage != VoiceRecordingStage.holding) {
       return;
     }
     _voiceSlide.value = Offset.zero;
-    setState(() => _voiceRecordingStage = _VoiceRecordingStage.locked);
+    setState(() => _voiceRecordingStage = VoiceRecordingStage.locked);
   }
 
   Future<_VoiceRecordingFormat> _preferredVoiceRecordingFormat() async {
@@ -386,7 +366,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
       return;
     }
 
-    final segment = _PendingVoiceRecording(
+    final segment = PendingVoiceRecording(
       path: path,
       fileName: path.split(Platform.pathSeparator).last,
       mimeType: _voiceRecordingMimeType(path),
@@ -404,7 +384,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
 
   /// Does what the user wants by now with [finished], everything that is left
   /// of the recording.
-  Future<void> _concludeVoiceRecording(_PendingVoiceRecording? finished) async {
+  Future<void> _concludeVoiceRecording(PendingVoiceRecording? finished) async {
     final end = _voiceRecordingEnd;
     _voiceRecordingEnd = null;
     if (end == _VoiceRecordingEnd.discard) {
@@ -412,7 +392,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
         _deleteUnqueuedVoiceRecording(finished);
       }
       // A press never had the keyboard up, and must not bring it up now.
-      final wasLocked = _voiceRecordingStage == _VoiceRecordingStage.locked;
+      final wasLocked = _voiceRecordingStage == VoiceRecordingStage.locked;
       _showFinishedVoiceRecording(null);
       if (wasLocked) {
         _inputFocusNode.requestFocus();
@@ -427,10 +407,10 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
 
   /// Leaves the recording stage for the composer showing [pending], in one
   /// step so that the text field does not flash up in between.
-  void _showFinishedVoiceRecording(_PendingVoiceRecording? pending) {
+  void _showFinishedVoiceRecording(PendingVoiceRecording? pending) {
     _voiceSlide.value = Offset.zero;
     setState(() {
-      _voiceRecordingStage = _VoiceRecordingStage.idle;
+      _voiceRecordingStage = VoiceRecordingStage.idle;
       _voiceRecordingPath = null;
       _voiceRecordingStopwatch = null;
       _continuedVoiceRecording = null;
@@ -443,9 +423,9 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
   /// another sample rate.
   /// Returns once the files it replaced are gone, so that the composer never
   /// shows a recording while what it replaced is still on disk.
-  Future<_PendingVoiceRecording> _joinVoiceSegment(
-    _PendingVoiceRecording continued,
-    _PendingVoiceRecording segment,
+  Future<PendingVoiceRecording> _joinVoiceSegment(
+    PendingVoiceRecording continued,
+    PendingVoiceRecording segment,
   ) async {
     final extension = continued.path.split('.').last;
     final output = await _newVoiceRecordingPath(extension);
@@ -480,7 +460,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
       _deleteFileIfExists(continued.path),
       _deleteFileIfExists(segment.path),
     ]);
-    return _PendingVoiceRecording(
+    return PendingVoiceRecording(
       path: output,
       fileName: output.split(Platform.pathSeparator).last,
       mimeType: continued.mimeType,
@@ -499,7 +479,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     _inputFocusNode.requestFocus();
   }
 
-  void _deleteUnqueuedVoiceRecording(_PendingVoiceRecording recording) {
+  void _deleteUnqueuedVoiceRecording(PendingVoiceRecording recording) {
     if (!identical(recording, _queueingVoiceRecording)) {
       unawaited(_deleteFileIfExists(recording.path));
     }

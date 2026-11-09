@@ -1,4 +1,27 @@
-part of 'chat_room_page.dart';
+/// The page listing a room's photos, videos and files.
+library;
+
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:intl/intl.dart' show DateFormat;
+import 'package:meteor/l10n/hub_errors.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/services/media_preview_policy.dart';
+import 'package:meteor/widgets/media_preview_gate.dart';
+import 'package:meteor/models/room_media.dart';
+import 'package:meteor/models/transfer.dart';
+import 'package:meteor/pages/video_player_page.dart';
+import 'package:meteor/services/file_downloads.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/message_image_preview.dart';
+import 'package:meteor/widgets/status_view.dart';
+import 'package:meteor/widgets/video_thumbnail.dart';
+import 'package:meteor/widgets/transfer_progress.dart';
+import 'package:meteor/pages/chat_room/message_text/message_text.dart';
+import 'package:meteor/pages/chat_room/audio/message_audio.dart';
+import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
+import 'package:meteor/pages/chat_room/media/file_download.dart';
 
 typedef RoomMediaHistoryLoader = Future<RoomMediaHistoryPage> Function({
   required String roomId,
@@ -168,11 +191,11 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
 
   bool _isGalleryImage(RoomMediaHistoryItem item) {
     return item.kind == RoomMediaKind.image &&
-        !_isMediaSpoilerHidden(
+        !isMediaSpoilerHidden(
           messageId: item.eventId,
           isSpoiler: item.isSpoiler,
         ) &&
-        !_isMediaPreviewHidden(
+        !isMediaPreviewHidden(
           roomId: widget.roomId,
           messageId: item.eventId,
           isOwn: item.isMe,
@@ -191,7 +214,7 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
   }
 
   void _playVideo(RoomMediaHistoryItem item) {
-    _MessageAudioPlaybackController.instance.stop();
+    MessageAudioPlaybackController.instance.stop();
     final width = item.width;
     final height = item.height;
     unawaited(
@@ -229,7 +252,7 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
   void _openGallery(RoomMediaHistoryItem item) {
     final images = _items.reversed
         .where(_isGalleryImage)
-        .map((image) => _GalleryImageItem.fromData(image.toGalleryItem()))
+        .map((image) => GalleryImageItem.fromData(image.toGalleryItem()))
         .toList(growable: false);
     final initialIndex = images.indexWhere(
       (image) => image.messageId == item.eventId,
@@ -242,12 +265,12 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
       Navigator.of(context, rootNavigator: true)
           .push(
             MaterialPageRoute<void>(
-              builder: (context) => _ImageGalleryPage(
+              builder: (context) => ImageGalleryPage(
                 roomId: widget.roomId,
                 images: images,
                 initialIndex: initialIndex,
                 onSaveEditedImage: (bytes) =>
-                    _saveEditedGalleryImage(context, bytes),
+                    saveEditedGalleryImage(context, bytes),
                 loadPage: ({required anchorMessageId, required direction}) =>
                     _loadGalleryPage(
                       anchorMessageId: anchorMessageId,
@@ -452,7 +475,7 @@ class _RoomMediaTile extends StatelessWidget {
         kind: isVideo ? HiddenMediaKind.video : HiddenMediaKind.image,
         width: constraints.maxWidth,
         height: constraints.maxHeight,
-        builder: (context) => _MediaSpoilerCover(
+        builder: (context) => MediaSpoilerCover(
           messageId: item.eventId,
           isSpoiler: item.isSpoiler,
           reason: item.spoilerReason,
@@ -601,7 +624,7 @@ class _RoomMediaDownloadOverlay extends StatelessWidget {
             : colorScheme.primaryContainer;
         return Center(
           child: Tooltip(
-            message: _fileDownloadStatusLabel(context.l10n, download) ?? '',
+            message: fileDownloadStatusLabel(context.l10n, download) ?? '',
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: background.withValues(alpha: 0.9),

@@ -179,7 +179,7 @@ void main() {
   Finder bubbleWithText(String text) => find.ancestor(
     of: find.textContaining(text, findRichText: true),
     matching: find.byWidgetPredicate(
-      (widget) => widget.runtimeType.toString() == '_MessageBubble',
+      (widget) => widget.runtimeType.toString() == 'MessageBubble',
     ),
   );
 

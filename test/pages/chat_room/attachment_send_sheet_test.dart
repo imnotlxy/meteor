@@ -6,12 +6,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
 import 'package:meteor/models/media_file.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/video_metadata.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
+import 'package:meteor/pages/chat_room/composer/attachment_send_sheet.dart';
 
 typedef _Sent = ({String name, String? caption, bool isSpoiler});
 

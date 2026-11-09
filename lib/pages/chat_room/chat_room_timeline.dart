@@ -7,8 +7,8 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   static const double _jumpToBottomButtonViewportThreshold = 1;
 
   final ScrollController _scrollController = ScrollController();
-  final GlobalKey<_MessageListState> _messageListKey =
-      GlobalKey<_MessageListState>();
+  final GlobalKey<MessageListState> _messageListKey =
+      GlobalKey<MessageListState>();
 
   late ChatTimelineSource _liveTimeline;
   late StreamSubscription<int> _liveTimelineChangesSubscription;
@@ -46,12 +46,12 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   bool _showDeletedMessages = true;
   bool _animateMessageDeletion = true;
 
-  final _DissolveCaptures _dissolveCaptures = _DissolveCaptures();
+  final DissolveCaptures _dissolveCaptures = DissolveCaptures();
 
   /// Rows of messages deleted while on screen that are still crumbling away,
   /// by message id. While deleted messages are hidden, these stay in
   /// [_messages] until done.
-  Map<String, _MessageDissolve> _dissolvingMessages = const {};
+  Map<String, MessageDissolve> _dissolvingMessages = const {};
 
   /// The [_timelineGeneration] the last snapshot came from. A snapshot of
   /// another one replaces messages wholesale, which deletes none of them.
@@ -92,7 +92,7 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   int _timelineGeneration = 0;
 
   MessageSelectionController get _selection;
-  _OwnDeletions get _ownDeletions;
+  OwnDeletions get _ownDeletions;
   bool get _isThread;
   void focusComposer();
   void _openThread(String rootEventId, {String? jumpToEventId});
@@ -380,7 +380,7 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
         _pendingJump = null;
         unawaited(
           list.restoreReadingPosition(
-            _ReadingPosition(
+            ReadingPosition(
               messageId: messageId,
               pixelsAboveRow: pixelsAboveRow,
             ),
@@ -605,7 +605,7 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
     }
     final eventId = await Navigator.of(context).push<String>(
       MaterialPageRoute(
-        builder: (context) => _PinnedMessagesPage(
+        builder: (context) => PinnedMessagesPage(
           roomId: widget.roomId,
           initialPinnedMessages: pinned,
         ),
@@ -732,8 +732,8 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
         _animateMessageDeletion && !MediaQuery.disableAnimationsOf(context);
     final list = _messageListKey.currentState;
     final pixelRatio = MediaQuery.devicePixelRatioOf(context);
-    Map<String, _MessageDissolve>? started;
-    final ownDissolves = <_OwnDeletionBatch, List<_MessageDissolve>>{};
+    Map<String, MessageDissolve>? started;
+    final ownDissolves = <OwnDeletionBatch, List<MessageDissolve>>{};
     for (final message in next) {
       final eventId = message.eventId;
       if (!message.isDeleted || eventId == null) {
@@ -778,8 +778,8 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
 
   /// One at a time, as each check reads a picture back.
   Future<void> _buzzOnceCrumbling(
-    _OwnDeletionBatch batch,
-    List<_MessageDissolve> dissolves,
+    OwnDeletionBatch batch,
+    List<MessageDissolve> dissolves,
   ) async {
     for (final dissolve in dissolves) {
       if (batch.hasBuzzed || !await dissolve.rasterizes()) {

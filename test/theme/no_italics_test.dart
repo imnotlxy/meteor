@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// its composer); the app's own UI never sets them.
 void main() {
   const richTextFiles = {
-    'lib/pages/chat_room/message_text.dart',
+    'lib/pages/chat_room/message_text/message_text.dart',
     'lib/widgets/formatting_text_field.dart',
   };
 

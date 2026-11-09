@@ -94,7 +94,7 @@ class _ChatHeader extends StatelessWidget {
       roomName,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: _scaledChatTextStyleOrNull(
+      style: scaledChatTextStyleOrNull(
         Theme.of(context).textTheme.titleMedium
             ?.copyWith(fontWeight: FontWeight.w600),
         chatFontScale,
@@ -308,7 +308,7 @@ class _ThreadHeader extends StatelessWidget {
                   children: [
                     Text(
                       context.l10n.chatHeaderThreadTitle,
-                      style: _scaledChatTextStyleOrNull(
+                      style: scaledChatTextStyleOrNull(
                         theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
@@ -319,7 +319,7 @@ class _ThreadHeader extends StatelessWidget {
                       roomName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: _scaledChatTextStyleOrNull(
+                      style: scaledChatTextStyleOrNull(
                         theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),

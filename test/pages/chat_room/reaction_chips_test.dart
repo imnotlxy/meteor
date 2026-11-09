@@ -13,12 +13,12 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/custom_emoji.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_member.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/message_menu_actions.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/mxc_image.dart';
+import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 
 final Uint8List _transparentPng = Uint8List.fromList(const [
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, //

@@ -1,4 +1,11 @@
-part of 'chat_room_page.dart';
+/// Loading older and newer messages of a timeline as the user scrolls.
+library;
+
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/pages/chat_room/history_pagination_backoff.dart';
+import 'package:meteor/services/native/native_timeline.dart';
 
 /// Where the message list is scrolled, as far as paginating it is concerned.
 class TimelineViewport {

@@ -3,9 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/transfer.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/services/transfers.dart';
+import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
+import 'package:meteor/pages/chat_room/media/message_media.dart';
 
 const _roomId = '!room:localhost';
 const _source = 'mxc://localhost/report';

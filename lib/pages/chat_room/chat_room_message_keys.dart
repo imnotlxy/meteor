@@ -99,7 +99,7 @@ mixin _ChatRoomMessageKeys
   void _moveReplyTo(ChatMessage message) {
     _replyMoveAwaitsOlderThan = null;
     _replyToMessage(message);
-    _messageListKey.currentState?.jumpHighlight.flash(message.id);
+    _messageListKey.currentState?.flashMessage(message.id);
     // Scrolled once the reply preview took its room above the composer.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {

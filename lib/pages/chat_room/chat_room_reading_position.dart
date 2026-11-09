@@ -521,11 +521,11 @@ enum _ReadingStart {
 
 /// Where the user left each room in this run, unless at its newest message.
 abstract final class _ReadingPositions {
-  static final Map<String, _ReadingPosition> _byRoomId = {};
+  static final Map<String, ReadingPosition> _byRoomId = {};
 
-  static _ReadingPosition? of(String roomId) => _byRoomId[roomId];
+  static ReadingPosition? of(String roomId) => _byRoomId[roomId];
 
-  static void remember(String roomId, _ReadingPosition? position) {
+  static void remember(String roomId, ReadingPosition? position) {
     if (position == null) {
       _byRoomId.remove(roomId);
     } else {

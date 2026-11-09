@@ -7,7 +7,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/call/call_layer.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart'
+import 'package:meteor/pages/chat_room/audio/message_audio.dart'
     show bindVoicePlaybackSettings;
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';

@@ -8,7 +8,7 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
 
   /// The last attempt to add attachments, if it failed. Shown above the
   /// composer, where it happened, with a way to try it again.
-  _AttachmentFailure? _attachmentFailure;
+  AttachmentFailure? _attachmentFailure;
 
   ChatMessage? get _replyingToMessage;
   ChatMessage? get _editingMessage;
@@ -86,8 +86,8 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
         return false;
       case ClipboardImageFailure(:final error):
         setState(() {
-          _attachmentFailure = _AttachmentFailure(
-            _clipboardImageErrorText(context.l10n, error),
+          _attachmentFailure = AttachmentFailure(
+            clipboardImageErrorText(context.l10n, error),
             retry: () {
               _dismissAttachmentFailure();
               unawaited(_pasteAttachments());
@@ -145,7 +145,7 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
     } catch (error) {
       if (mounted) {
         setState(() {
-          _attachmentFailure = _AttachmentFailure(
+          _attachmentFailure = AttachmentFailure(
             error is NoCameraAppException
                 ? context.l10n.composeNoCameraApp
                 : context.l10n.attachmentAddFailed,
@@ -175,9 +175,9 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
       _isPreviewingAttachments = true;
     });
     try {
-      await _showAttachmentSheet(
+      await showAttachmentSheet(
         context,
-        _AttachmentSendSheet(
+        AttachmentSendSheet(
           attachments: attachments,
           replyingToName: replyingTo?.senderName,
           onSend:
@@ -311,15 +311,15 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
     }
     // The preview is a dialog on the root navigator; the editor goes above it.
     final result = await Navigator.of(context, rootNavigator: true)
-        .push<_ImageEditorResult>(
+        .push<ImageEditorResult>(
           MaterialPageRoute(
-            builder: (context) => _ImageEditorPage(
+            builder: (context) => ImageEditorPage(
               bytes: bytes,
-              entryPoint: _ImageEditorEntryPoint.attachment,
+              entryPoint: ImageEditorEntryPoint.attachment,
             ),
           ),
         );
-    if (result == null || result.action != _ImageEditorAction.apply) {
+    if (result == null || result.action != ImageEditorAction.apply) {
       return null;
     }
     return PendingAttachment(

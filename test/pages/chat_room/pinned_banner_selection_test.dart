@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/pages/chat_room/pinned/pinned_messages_page.dart';
 
 void main() {
   group('PinnedBannerSelection', () {

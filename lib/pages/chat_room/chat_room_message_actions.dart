@@ -12,7 +12,7 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
 
   final Map<String, Set<String>> _pendingReactionToggles = {};
 
-  final _OwnDeletions _ownDeletions = _OwnDeletions();
+  final OwnDeletions _ownDeletions = OwnDeletions();
 
   FocusNode get _inputFocusNode;
   List<ChatMessage> get _messages;
@@ -199,7 +199,7 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
     }
     await showEditPollDialog(
       context,
-      poll: _LiveMessagePart(
+      poll: LiveMessagePart(
         _timelineChanges,
         () => _messages,
         message,
@@ -294,7 +294,7 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
     }
     final shouldDelete = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => const _DeleteMessageDialog(),
+      builder: (dialogContext) => const DeleteMessageDialog(),
     );
     if (shouldDelete != true || !mounted) {
       return;
@@ -332,7 +332,7 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
     }
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => _DeleteMessageDialog(count: messages.length),
+      builder: (dialogContext) => DeleteMessageDialog(count: messages.length),
     );
     if (confirmed != true || !mounted) {
       return;
@@ -395,16 +395,16 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
     final images = [
       for (final message in _messages)
         if (message.content case ImageContent(:final image, :final spoiler)
-            when !_isMediaSpoilerHidden(
+            when !isMediaSpoilerHidden(
                   messageId: message.id,
                   isSpoiler: spoiler != null,
                 ) &&
-                !_isMediaPreviewHidden(
+                !isMediaPreviewHidden(
                   roomId: widget.roomId,
                   messageId: message.id,
                   isOwn: message.isMe,
                 ))
-          _GalleryImageItem.ofImage(message, image, isSpoiler: spoiler != null),
+          GalleryImageItem.ofImage(message, image, isSpoiler: spoiler != null),
     ];
     if (images.isEmpty) {
       return;
@@ -418,12 +418,12 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
       Navigator.of(context, rootNavigator: true)
           .push(
             MaterialPageRoute(
-              builder: (context) => _ImageGalleryPage(
+              builder: (context) => ImageGalleryPage(
                 roomId: widget.roomId,
                 images: images,
                 initialIndex: initialIndex < 0 ? 0 : initialIndex,
                 onSaveEditedImage: (bytes) =>
-                    _saveEditedGalleryImage(context, bytes),
+                    saveEditedGalleryImage(context, bytes),
               ),
             ),
           )

@@ -101,7 +101,7 @@ void main() {
       .ancestor(
         of: find.textContaining('message $index ', findRichText: true),
         matching: find.byWidgetPredicate(
-          (widget) => widget.runtimeType.toString() == '_MessageBubble',
+          (widget) => widget.runtimeType.toString() == 'MessageBubble',
         ),
       )
       .first;

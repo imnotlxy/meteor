@@ -4,11 +4,11 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/media_preview_config.dart';
 import 'package:meteor/models/room_summary.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/widgets/media_preview_gate.dart';
+import 'package:meteor/pages/chat_room/media/message_media.dart';
 
 const _publicRoom = '!public:localhost';
 const _privateRoom = '!private:localhost';

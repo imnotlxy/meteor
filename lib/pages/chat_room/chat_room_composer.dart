@@ -662,7 +662,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     if (_imagePacksLoad != null || !mayContainShortcode(text)) {
       return;
     }
-    _imagePacks = _ImagePackStore.instance.cached(widget.roomId) ?? const [];
+    _imagePacks = ImagePackStore.instance.cached(widget.roomId) ?? const [];
     _imagePacksLoad = _loadImagePacks();
   }
 
@@ -672,7 +672,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   /// waiting for the reload.
   void _reloadImagePacks(String? changedRoomId) {
     if (_imagePacksLoad != null &&
-        _packChangeConcerns(changedRoomId, widget.roomId, _imagePacks)) {
+        packChangeConcerns(changedRoomId, widget.roomId, _imagePacks)) {
       unawaited(_loadImagePacks());
     }
   }
@@ -690,7 +690,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     if (load != _imagePackLoads) {
       return packs;
     }
-    _ImagePackStore.instance.store(widget.roomId, packs, requestedIn: session);
+    ImagePackStore.instance.store(widget.roomId, packs, requestedIn: session);
     if (!mounted || !session.isCurrent) {
       return packs;
     }
@@ -864,7 +864,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
       return;
     }
 
-    if (_voiceRecordingStage == _VoiceRecordingStage.locked) {
+    if (_voiceRecordingStage == VoiceRecordingStage.locked) {
       unawaited(_finishAndSendVoiceRecording());
       return;
     }
@@ -1020,9 +1020,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
       return;
     }
     final shortcodePattern = RegExp(r'^:([^:\s]+):$');
-    for (final image in _MessageMarkupBuilder.parse(
-      formattedBody,
-    ).inlineImages) {
+    for (final image in inlineImagesOf(formattedBody)) {
       final shortcode = shortcodePattern.firstMatch(image.alt)?.group(1);
       if (image.isEmoticon && shortcode != null) {
         _emoticonsByShortcode[shortcode] = ImagePackImage(
@@ -1035,12 +1033,12 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   }
 
   Future<void> _openImagePackPicker() async {
-    final selection = await showModalBottomSheet<_ImagePackSelection>(
+    final selection = await showModalBottomSheet<ImagePackSelection>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       useSafeArea: true,
-      builder: (context) => _ImagePackPickerSheet(
+      builder: (context) => ImagePackPickerSheet(
         roomId: widget.roomId,
         imagePicker: _imagePicker,
         canSendStickers: _editingMessage == null,
@@ -1051,15 +1049,15 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     }
     if (_imagePacksLoad != null) {
       _imagePacks =
-          _ImagePackStore.instance.cached(widget.roomId) ?? _imagePacks;
+          ImagePackStore.instance.cached(widget.roomId) ?? _imagePacks;
     }
     if (selection == null) {
       return;
     }
     switch (selection.tab) {
-      case _ImagePackPickerTab.stickers:
+      case ImagePackPickerTab.stickers:
         _sendSticker(selection.image);
-      case _ImagePackPickerTab.emoticons:
+      case ImagePackPickerTab.emoticons:
         _insertEmoticon(selection.image);
     }
   }

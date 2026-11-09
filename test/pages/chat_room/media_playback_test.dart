@@ -7,7 +7,8 @@ import 'package:just_audio_platform_interface/just_audio_platform_interface.dart
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/pages/chat_room/audio/message_audio.dart';
+import 'package:meteor/pages/chat_room/media/message_media.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
@@ -252,7 +253,7 @@ void main() {
 
       final waveform = tester.getRect(
         find.byWidgetPredicate(
-          (widget) => widget.runtimeType.toString() == '_AudioProgressSlider',
+          (widget) => widget.runtimeType.toString() == 'AudioProgressSlider',
         ),
       );
       await tester.tapAt(

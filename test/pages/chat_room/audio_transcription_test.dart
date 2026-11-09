@@ -8,9 +8,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 
 const _roomId = '!room:localhost';
 const _channel = MethodChannel('cc.lxy.meteor/audio_transcription');
