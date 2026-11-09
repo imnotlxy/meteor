@@ -4,10 +4,12 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/chat_call.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/pages/call/call_scope.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
+import '../call/call_fakes.dart' show CallHarness;
 
 const _roomId = '!room:localhost';
 const _me = ChatCallParticipant(
@@ -73,20 +75,29 @@ void main() {
     ChatCall call, {
     bool isMe = false,
     Locale locale = const Locale('en'),
+    CallHarness? calls,
+    VoidCallback? showCallScreen,
   }) async {
+    Widget tile = MessageCallTile(
+      roomId: _roomId,
+      message: _message(call, isMe: isMe),
+      call: call,
+      textStyle: const TextStyle(fontSize: 13),
+    );
+    if (calls != null) {
+      tile = CallScope(
+        center: calls.center,
+        showCallScreen: showCallScreen ?? () {},
+        placement: CallScreenPlacement(),
+        child: tile,
+      );
+    }
     await tester.pumpWidget(
       MaterialApp(
         locale: locale,
         supportedLocales: AppLocalizations.supportedLocales,
         localizationsDelegates: appLocalizationsDelegates,
-        home: Scaffold(
-          body: MessageCallTile(
-            roomId: _roomId,
-            message: _message(call, isMe: isMe),
-            call: call,
-            textStyle: const TextStyle(fontSize: 13),
-          ),
-        ),
+        home: Scaffold(body: tile),
       ),
     );
     await tester.pumpAndSettle();
@@ -249,6 +260,46 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Voice call'), findsOneWidget);
     expect(find.text('Hang up'), findsNothing);
+  });
+
+  testWidgets('signed in, joining and hanging up go through the call '
+      'center and bring up the call screen', (tester) async {
+    final calls = CallHarness();
+    var screens = 0;
+    native.responses['call_session'] = _session(participants: [_carol.userId]);
+    await pumpTile(
+      tester,
+      ChatCall(
+        intent: CallIntent.video,
+        outcome: ChatCallOutcome.missed,
+        isOpen: true,
+        startedAt: _startedAt,
+        participants: const [_carol],
+      ),
+      calls: calls,
+      showCallScreen: () => screens++,
+    );
+
+    await tester.tap(find.text('Join'));
+    await tester.pumpAndSettle();
+    expect(screens, 1);
+    expect(calls.center.active?.roomId, _roomId);
+    expect(calls.log, contains('join $_roomId audio mic=true camera=false'));
+    expect(native.argsOf('join_call'), isEmpty);
+
+    native.emit(
+      'call_session',
+      _session(participants: [_carol.userId], own: OwnCallState.joined),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hang up'));
+    await tester.pumpAndSettle();
+    expect(
+      calls.log,
+      containsAllInOrder(['leave $_roomId', 'dispose $_roomId']),
+    );
+    expect(calls.center.active, isNull);
+    expect(native.argsOf('leave_call'), isEmpty);
   });
 
   testWidgets('another room\'s call does not change the tile', (tester) async {

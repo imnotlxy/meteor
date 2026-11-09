@@ -90,6 +90,7 @@
     "oauth_redirect",
     "open_call_slot",
     "open_space_room_list",
+    "own_calls",
     "own_membership",
     "paginate_space_room_list",
     "pin_message",

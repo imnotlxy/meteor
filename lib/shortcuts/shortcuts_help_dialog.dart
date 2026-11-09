@@ -96,6 +96,24 @@ class _ShortcutsHelpDialog extends StatelessWidget {
         ],
       ),
       (
+        l10n.shortcutsCallsSection,
+        null,
+        [
+          _ShortcutEntry(
+            primaryShortcutLabel('A', platform, shift: true),
+            l10n.shortcutsAnswerCall,
+          ),
+          _ShortcutEntry(
+            primaryShortcutLabel('D', platform, shift: true),
+            l10n.shortcutsDeclineCall,
+          ),
+          _ShortcutEntry(
+            primaryShortcutLabel('D', platform),
+            l10n.shortcutsToggleMute,
+          ),
+        ],
+      ),
+      (
         l10n.shortcutsImageViewerSection,
         null,
         [

@@ -1,0 +1,336 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:livekit_client/livekit_client.dart' show MediaDevice;
+import 'package:meteor/models/call_session.dart';
+import 'package:meteor/models/room_member_profile.dart';
+import 'package:meteor/services/call/call_center.dart';
+import 'package:meteor/services/call/call_media_controller.dart';
+import 'package:meteor/services/call/call_media_devices.dart';
+import 'package:meteor/services/call/call_session_link.dart';
+import 'package:meteor/services/native/hub.dart';
+
+const dm = '!dm:x';
+const me = '@me:x';
+const bob = '@bob:x';
+
+CallParticipant participant(
+  String userId, {
+  bool own = false,
+  DateTime? joinedAt,
+}) => CallParticipant(
+  userId: userId,
+  deviceId: own ? 'MINE' : 'THEIRS',
+  memberId: '$userId-member',
+  intent: CallIntent.audio,
+  livekitIdentities: ['$userId-identity'],
+  isOwnDevice: own,
+  joinedAt: joinedAt ?? DateTime(2026, 11, 8, 12),
+);
+
+CallSession callSession({
+  OwnCallState own = OwnCallState.idle,
+  List<String> others = const [],
+  bool encrypted = true,
+  CallSlotStatus slot = CallSlotStatus.open,
+  bool canOpen = false,
+  bool canJoin = true,
+  bool mayPublish = true,
+  bool membersMayPublish = true,
+  bool canOpenToMembers = false,
+  bool? sfu,
+  HubErrorCode? errorCode,
+  CallEndReason? endReason,
+  OutgoingRingState? ring,
+  String roomId = dm,
+}) => CallSession(
+  roomId: roomId,
+  slot: CallSlot(status: slot, canOpen: canOpen),
+  mediaEncrypted: encrypted,
+  participants: [
+    if (own == OwnCallState.joined) participant(me, own: true),
+    for (final other in others) participant(other),
+  ],
+  own: OwnCall(state: own, errorCode: errorCode, endReason: endReason),
+  canJoin: canJoin,
+  membership: CallMembership(
+    mayPublish: mayPublish,
+    membersMayPublish: membersMayPublish,
+    canOpenToMembers: canOpenToMembers,
+  ),
+  capabilities: sfu == null
+      ? null
+      : CallCapabilities(delayedLeave: true, stickyMembership: true, sfu: sfu),
+  ring: ring == null
+      ? null
+      : OutgoingRing(
+          eventId: r'$sent',
+          state: ring,
+          expiresAt: DateTime(2026, 11, 8, 12, 1, 30),
+        ),
+);
+
+CallMediaParticipant peerMedia({
+  String userId = bob,
+  bool audioMuted = false,
+  bool audioPublished = true,
+  bool unverified = false,
+  bool undecryptable = false,
+  bool speaking = false,
+}) => CallMediaParticipant(
+  member: participant(userId),
+  identity: '$userId-identity',
+  unverifiedDevice: unverified,
+  audioPublished: audioPublished,
+  audioMuted: audioMuted,
+  speaking: speaking,
+  undecryptable: undecryptable,
+);
+
+CallMediaState mediaState({
+  CallSession? session,
+  CallMediaPhase phase = CallMediaPhase.idle,
+  CallMediaFailure? failure,
+  List<CallMediaParticipant> participants = const [],
+  Uri? sfu,
+  bool microphoneWanted = true,
+  bool microphoneFailed = false,
+  CallMediaDevices devices = const CallMediaDevices(
+    choice: CallDeviceChoice(audioInput: true, audioOutput: true),
+  ),
+}) => CallMediaState(
+  phase: phase,
+  failure: failure,
+  session: session,
+  encrypted: session?.mediaEncrypted,
+  sfu: sfu,
+  local: CallMediaLocal(
+    microphoneWanted: microphoneWanted,
+    microphoneOn: microphoneWanted,
+    microphoneFailed: microphoneFailed,
+  ),
+  participants: participants,
+  devices: devices,
+);
+
+/// A call's media as the call center drives it, which tests move through
+/// the states the real controller would tell of.
+class FakeCallMedia implements CallMediaController {
+  FakeCallMedia(this.roomId, this.log);
+
+  @override
+  final String roomId;
+  final List<String> log;
+  final ValueNotifier<CallMediaState> _state = ValueNotifier(mediaState());
+  HubException? joinError;
+  HubException? startError;
+
+  /// What the session reads as once started, as the real media tells.
+  CallSession? started;
+
+  /// Holds [start] up until completed, as a slow session query does.
+  Completer<void>? startGate;
+  var disposed = false;
+
+  void tell(CallMediaState state) => _state.value = state;
+
+  @override
+  ValueListenable<CallMediaState> get state => _state;
+
+  @override
+  Future<void> start() async {
+    log.add('start $roomId');
+    await startGate?.future;
+    final error = startError;
+    if (error != null) throw error;
+    final session = started;
+    if (session != null) tell(mediaState(session: session));
+  }
+
+  @override
+  Future<void> join(
+    CallIntent intent, {
+    bool microphone = true,
+    bool camera = false,
+  }) async {
+    log.add('join $roomId ${intent.name} mic=$microphone camera=$camera');
+    final error = joinError;
+    if (error != null) throw error;
+  }
+
+  @override
+  Future<void> leave() async => log.add('leave $roomId');
+
+  @override
+  Future<void> retry() async => log.add('retry media $roomId');
+
+  @override
+  Future<void> setMicrophoneEnabled(bool enabled) async =>
+      log.add('microphone $enabled');
+
+  @override
+  Future<void> setCameraEnabled(bool enabled) async =>
+      log.add('camera $enabled');
+
+  @override
+  Future<void> useDevice(MediaDevice device) async =>
+      log.add('use ${device.deviceId}');
+
+  @override
+  Future<void> dispose() async {
+    disposed = true;
+    log.add('dispose $roomId');
+  }
+}
+
+class FakeLink implements CallSessionLink {
+  final sessionsByRoom = <String, CallSession>{};
+  final updates = StreamController<CallSession>.broadcast();
+
+  void tell(CallSession session) {
+    sessionsByRoom[session.roomId] = session;
+    updates.add(session);
+  }
+
+  @override
+  Future<CallSession> session(String roomId) async =>
+      sessionsByRoom[roomId] ?? callSession(roomId: roomId);
+
+  @override
+  Stream<CallSession> get sessions => updates.stream;
+
+  @override
+  Future<void> join(String roomId, CallIntent intent) async {}
+
+  @override
+  Future<void> leave(String roomId) async => left.add(roomId);
+
+  final left = <String>[];
+
+  @override
+  Future<CallToken> token(String roomId) => throw UnimplementedError();
+
+  @override
+  Future<List<CallMediaKey>> keys(String roomId) async => const [];
+
+  @override
+  Stream<CallMediaKey> get keyUpdates => const Stream.empty();
+
+  @override
+  Future<void> mediaConnected(String roomId) async {}
+}
+
+class FakeDirectory implements CallDirectory {
+  FakeDirectory(this.log);
+
+  final List<String> log;
+  var incoming = <IncomingCall>[];
+  var own = <CallSession>[];
+  final incomingUpdates = StreamController<List<IncomingCall>>.broadcast();
+  HubException? declineError;
+  HubException? openError;
+  var rooms = <String, CallRoomInfo>{
+    dm: const CallRoomInfo(name: 'Bob', isDirect: true),
+  };
+  var members = <String, RoomMemberProfile>{
+    bob: const RoomMemberProfile(userId: bob, displayName: 'Bob'),
+  };
+
+  void ring(List<IncomingCall> calls) {
+    incoming = calls;
+    incomingUpdates.add(calls);
+  }
+
+  @override
+  Future<List<IncomingCall>> incomingCalls() async => incoming;
+
+  @override
+  Future<List<CallSession>> ownCalls() async => own;
+
+  @override
+  Stream<List<IncomingCall>> get incomingCallUpdates => incomingUpdates.stream;
+
+  @override
+  Future<void> decline(String roomId, String eventId) async {
+    log.add('decline $roomId $eventId');
+    final error = declineError;
+    if (error != null) throw error;
+  }
+
+  @override
+  Future<CallSlotOpened> openSlot(String roomId) async {
+    log.add('open slot $roomId');
+    final error = openError;
+    if (error != null) throw error;
+    return const CallSlotOpened(membersMayPublish: true);
+  }
+
+  @override
+  Future<CallRoomInfo> room(String roomId) async =>
+      rooms[roomId] ?? CallRoomInfo(name: roomId, isDirect: false);
+
+  @override
+  Future<RoomMemberProfile?> member(String roomId, String userId) async =>
+      members[userId];
+}
+
+class FakeMicrophone implements MicrophoneAccess {
+  FakeMicrophone(this.log);
+
+  final List<String> log;
+  var allowed = true;
+
+  /// Holds the answer back until completed, as a permission dialog does.
+  Completer<void>? dialog;
+
+  @override
+  Future<bool> request() async {
+    log.add('ask microphone');
+    await dialog?.future;
+    return allowed;
+  }
+}
+
+IncomingCall incoming({
+  String roomId = dm,
+  String eventId = r'$ring',
+  String caller = bob,
+  IncomingCallKind kind = IncomingCallKind.ring,
+  CallIntent? intent = CallIntent.audio,
+}) => IncomingCall(
+  roomId: roomId,
+  eventId: eventId,
+  caller: caller,
+  kind: kind,
+  intent: intent,
+  expiresAt: DateTime(2030),
+);
+
+/// A call center over fakes, with each media it made by room.
+class CallHarness {
+  CallHarness() {
+    directory = FakeDirectory(log);
+    microphone = FakeMicrophone(log);
+    center = CallCenter(
+      link: link,
+      directory: directory,
+      microphone: microphone,
+      media: (roomId) {
+        final made = FakeCallMedia(roomId, log);
+        configure?.call(made);
+        media.add(made);
+        return made;
+      },
+    );
+  }
+
+  final log = <String>[];
+  final link = FakeLink();
+  late final FakeDirectory directory;
+  late final FakeMicrophone microphone;
+  late final CallCenter center;
+  final media = <FakeCallMedia>[];
+
+  /// Applied to each media as it is made.
+  void Function(FakeCallMedia media)? configure;
+}

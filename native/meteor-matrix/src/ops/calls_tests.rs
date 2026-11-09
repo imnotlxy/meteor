@@ -9,7 +9,7 @@ use crate::ops::support::session_of;
 use crate::ops::{decline_call, incoming_calls};
 use crate::rtc::RTC_SLOT;
 use crate::runtime::testing::{App, Heard as Told, member, new_room, state_event};
-use meteor_dto::{IncomingCallData, IncomingCallKindData};
+use meteor_dto::{IncomingCallData, IncomingCallKindData, OutgoingRingStateData};
 use meteor_net::testing::Route;
 use serde_json::{Value, json};
 use std::sync::atomic::AtomicUsize;
@@ -1473,6 +1473,127 @@ async fn starting_a_call_in_a_direct_chat_rings_the_other() {
             "m.call.intent": "video",
         })
     );
+}
+
+/// The last ring of Alice's own call the session told of, once one
+/// `in_state`.
+async fn own_ring(app: &App, in_state: &str) -> Value {
+    let last_ring = |heard: &[Told]| {
+        heard
+            .iter()
+            .rev()
+            .find(|heard| heard.name == "call_session")
+            .map(|heard| heard.data["ring"].clone())
+    };
+    app.heard
+        .until(|heard| last_ring(heard).is_some_and(|ring| ring["state"] == in_state))
+        .await;
+    let Some(ring) = last_ring(&app.heard.all()) else {
+        panic!("never told of the call");
+    };
+    ring
+}
+
+#[tokio::test]
+async fn the_ring_of_a_direct_chat_is_declined_once_the_other_declines_it() {
+    let (app, account, mut heard) =
+        in_room("calls-ring-declined", open_slot(), STATE_ONLY, 0).await;
+    app.sync_response(json!({}), direct_with_bob()).await;
+
+    let joined = join_call(&account, ROOM, CallIntentData::Audio).await;
+
+    assert!(joined.is_ok(), "{joined:?}");
+    heard
+        .next("/send/org.matrix.msc4075.rtc.notification/")
+        .await;
+    let ring = own_ring(&app, "ringing").await;
+    let sent_ts = requests(&app, "/send/org.matrix.msc4075.rtc.notification/")[0].1["sender_ts"]
+        .as_u64()
+        .unwrap_or_default();
+    assert_eq!(ring["expiresAtMillis"].as_u64(), Some(sent_ts + 90_000));
+    let decline = |event_id: &str, notification: &Value| {
+        json!({
+            "type": "org.matrix.msc4310.rtc.decline",
+            "event_id": event_id,
+            "sender": BOB,
+            "origin_server_ts": MilliSecondsSinceUnixEpoch::now(),
+            "msc4354_sticky": { "duration_ms": 120_000 },
+            "unsigned": { "msc4354_sticky_duration_ttl_ms": 120_000 },
+            "content": {
+                "m.relates_to": { "rel_type": "m.reference", "event_id": notification },
+                "msc4354_sticky_key": notification,
+            },
+        })
+    };
+    app.sync_rooms(json!({ ROOM: { "timeline": [decline("$other", &json!("$elsewhere"))] } }))
+        .await;
+    assert_eq!(
+        session(&account).await.ring.map(|ring| ring.state),
+        Some(OutgoingRingStateData::Ringing)
+    );
+
+    app.sync_rooms(json!({ ROOM: { "timeline": [decline("$declined", &ring["eventId"])] } }))
+        .await;
+
+    let declined = own_ring(&app, "declined").await;
+    assert_eq!(declined["eventId"], ring["eventId"]);
+}
+
+#[tokio::test]
+async fn the_calls_this_device_is_in_are_told_for_a_user_interface_coming_back() {
+    let (app, account, mut heard) = in_room("calls-own", open_slot(), STATE_ONLY, 0).await;
+    assert_eq!(own_calls(&account).await.ok(), Some(Vec::new()));
+
+    let joined = join_call(&account, ROOM, CallIntentData::Audio).await;
+    assert!(joined.is_ok(), "{joined:?}");
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+
+    let own = own_calls(&account).await.unwrap_or_default();
+    assert_eq!(
+        own.iter()
+            .map(|call| call.room_id.as_str())
+            .collect::<Vec<_>>(),
+        [ROOM]
+    );
+    assert!(matches!(
+        own[0].own.state,
+        OwnCallStateData::Joining | OwnCallStateData::Joined
+    ));
+
+    assert!(leave_call(&account, ROOM).await.is_ok());
+    assert_eq!(own_calls(&account).await.ok(), Some(Vec::new()));
+    drop(app);
+}
+
+#[tokio::test]
+async fn an_answered_ring_does_not_end_a_call_that_outlasts_it() {
+    let (app, account, mut heard) =
+        in_room("calls-ring-answered", open_slot(), STATE_ONLY, 0).await;
+    app.sync_response(json!({}), direct_with_bob()).await;
+    let joined = join_call(&account, ROOM, CallIntentData::Audio).await;
+    assert!(joined.is_ok(), "{joined:?}");
+    heard
+        .next("/send/org.matrix.msc4075.rtc.notification/")
+        .await;
+    own_ring(&app, "ringing").await;
+
+    app.sync_rooms(json!({ ROOM: { "required_state": [bobs_membership()], "timeline": [] } }))
+        .await;
+    assert!(session(&account).await.ring.is_none());
+    match session_of(&account) {
+        Ok(session) => session.calls.outlive_own_ring(&room()),
+        Err(error) => panic!("{}", error.message),
+    }
+    app.sync_rooms(json!({ ROOM: { "required_state": [bob_left()], "timeline": [] } }))
+        .await;
+
+    let after = session(&account).await;
+    assert!(after.participants.iter().all(|p| p.user_id != BOB));
+    assert!(matches!(
+        after.own.state,
+        OwnCallStateData::Joining | OwnCallStateData::Joined
+    ));
+    assert!(after.ring.is_none(), "{:?}", after.ring);
 }
 
 #[tokio::test]

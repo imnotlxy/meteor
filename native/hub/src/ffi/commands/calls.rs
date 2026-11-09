@@ -46,6 +46,9 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             ops::call_media_connected(call.account()?, &args.room_id).await?;
             unit()
         })),
+        "own_calls" => Ok(Box::pin(async move {
+            CommandOutput::json(&ops::own_calls(call.account()?).await?)
+        })),
         "incoming_calls" => Ok(Box::pin(async move {
             CommandOutput::json(&ops::incoming_calls(call.account()?).await?)
         })),

@@ -176,6 +176,38 @@ class CallCapabilities {
   );
 }
 
+enum OutgoingRingState {
+  ringing,
+
+  /// Everyone a direct chat rang declined it.
+  declined,
+
+  /// Its lifetime ran out with nobody else in the call.
+  unanswered,
+}
+
+/// The ring this device sent when it started the call, until someone else
+/// is in it. Mirrors `OutgoingRingData`.
+class OutgoingRing {
+  final String eventId;
+  final OutgoingRingState state;
+  final DateTime expiresAt;
+
+  const OutgoingRing({
+    required this.eventId,
+    required this.state,
+    required this.expiresAt,
+  });
+
+  factory OutgoingRing.fromJson(JsonMap json) => OutgoingRing(
+    eventId: json.string('eventId'),
+    state: enumFromJson(OutgoingRingState.values, json.string('state')),
+    expiresAt: DateTime.fromMillisecondsSinceEpoch(
+      json.integer('expiresAtMillis'),
+    ),
+  );
+}
+
 /// The call of a room: who is in it, whether this device is, and whether it
 /// may join or start it. Mirrors `CallSessionData`.
 class CallSession {
@@ -194,6 +226,10 @@ class CallSession {
   /// `null` until the homeserver was asked.
   final CallCapabilities? capabilities;
 
+  /// The ring this device sent, while it is in the call it started and
+  /// nobody else is.
+  final OutgoingRing? ring;
+
   const CallSession({
     required this.roomId,
     required this.slot,
@@ -203,10 +239,12 @@ class CallSession {
     required this.canJoin,
     required this.membership,
     this.capabilities,
+    this.ring,
   });
 
   factory CallSession.fromJson(JsonMap json) {
     final capabilities = json.mapOrNull('capabilities');
+    final ring = json.mapOrNull('ring');
     return CallSession(
       roomId: json.string('roomId'),
       slot: CallSlot.fromJson(json['slot'] as JsonMap),
@@ -218,6 +256,7 @@ class CallSession {
       capabilities: capabilities == null
           ? null
           : CallCapabilities.fromJson(capabilities),
+      ring: ring == null ? null : OutgoingRing.fromJson(ring),
     );
   }
 }

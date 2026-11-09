@@ -563,6 +563,11 @@ abstract base class AccountCommands {
   Future<List<IncomingCall>> incomingCalls() =>
       _decodeList('incoming_calls', const {}, IncomingCall.fromJson);
 
+  /// The calls this device is joining or in, each as [callSession] tells
+  /// of it, which outlive a hot restart of the user interface.
+  Future<List<CallSession>> ownCalls() =>
+      _decodeList('own_calls', const {}, CallSession.fromJson);
+
   /// Declines the call [eventId] rang in the room with, on every device of
   /// the account and for the caller. Answering is [joinCall].
   Future<void> declineCall(String roomId, String eventId) =>

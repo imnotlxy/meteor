@@ -8,10 +8,10 @@
 
 use super::calls_keeper::{Control, Keeper, Lease, left_before_joining};
 use super::calls_media::{MediaInput, MediaKeys};
-use super::calls_ringing::{RingingCalls, publish_incoming_calls, ring_others};
+use super::calls_ringing::{RingingCalls, declines_of, publish_incoming_calls, ring_others};
 use super::calls_view::{
-    Capabilities, OwnStatus, RoomCall, intent_of, next_change, read_stored_call, session_data,
-    sticky_senders,
+    Capabilities, OwnStatus, RoomCall, intent_of, next_change, read_stored_call, ring_change,
+    ring_data, session_data, sticky_senders,
 };
 use super::support::{own_user, parse_room, send_state, session_of, store_failure};
 use crate::accounts::{Account, AccountEvent};
@@ -27,7 +27,7 @@ use meteor_dto::{
 };
 use meteor_net::NetError;
 use ruma::{
-    MilliSecondsSinceUnixEpoch, OwnedRoomId, OwnedUserId, RoomId,
+    EventId, MilliSecondsSinceUnixEpoch, OwnedRoomId, OwnedUserId, RoomId,
     api::FeatureFlag,
     events::{StateEventType, room::member::MembershipState},
 };
@@ -176,6 +176,33 @@ impl Calls {
             .values()
             .cloned()
             .collect()
+    }
+
+    /// Someone answered the ring this device sent with `event_id`, which
+    /// therefore no longer ends the call, however long it lasts.
+    fn ring_answered(&self, room_id: &RoomId, event_id: &EventId) {
+        if let Some(call) = self.own_calls().get_mut(room_id)
+            && call
+                .status
+                .ring
+                .as_ref()
+                .is_some_and(|ring| ring.event_id == event_id)
+        {
+            call.status.ring = None;
+        }
+    }
+
+    /// Lets the ring this device sent in `room_id` run out, as a call
+    /// lasting longer than its lifetime does.
+    #[cfg(test)]
+    pub(crate) fn outlive_own_ring(&self, room_id: &RoomId) {
+        if let Some(ring) = self
+            .own_calls()
+            .get_mut(room_id)
+            .and_then(|call| call.status.ring.as_mut())
+        {
+            ring.expires_at = MilliSecondsSinceUnixEpoch(ruma::UInt::MIN);
+        }
     }
 
     pub(crate) fn own_status(&self, room_id: &RoomId) -> Option<OwnStatus> {
@@ -388,6 +415,7 @@ impl Calls {
                     member_id: None,
                     error: None,
                     ended: None,
+                    ring: None,
                 },
                 control: None,
                 media: Some(media),
@@ -454,15 +482,32 @@ async fn current(
         device_id: &device_id,
     };
     let status = session.calls.own_status(room_id);
+    let declined_by = match status.as_ref().and_then(|status| status.ring.as_ref()) {
+        Some(ring) => declines_of(session, room_id, &ring.event_id, &sticky)
+            .await
+            .map_err(store_failure)?,
+        None => BTreeSet::new(),
+    };
+    let ring = ring_data(&call, own, status.as_ref(), &declined_by, now);
+    if let Some(sent) = status.as_ref().and_then(|status| status.ring.as_ref())
+        && call.is_ongoing(own)
+    {
+        session.calls.ring_answered(room_id, &sent.event_id);
+    }
+    let next = [next_change(&call, &sticky), ring_change(ring.as_ref())]
+        .into_iter()
+        .flatten()
+        .min();
     let data = session_data(
         room_id,
         &call,
         own,
         status.as_ref(),
         session.calls.capabilities(),
+        ring,
     );
     session.calls.notice_own_membership(room_id, &call, own);
-    Ok((data, next_change(&call, &sticky), call))
+    Ok((data, next, call))
 }
 
 /// Asks the server what it offers calls and remembers it.
@@ -505,6 +550,29 @@ pub async fn call_session(
         },
     );
     Ok(data)
+}
+
+/// The calls this device is joining or in, as [`call_session`] tells of
+/// them, for a user interface that comes back after a hot restart.
+pub async fn own_calls(account: &Arc<Account>) -> Result<Vec<CallSessionData>, HubError> {
+    let session = session_of(account)?;
+    let rooms: Vec<OwnedRoomId> = session
+        .calls
+        .own_calls()
+        .iter()
+        .filter(|(_, call)| {
+            matches!(
+                call.status.state,
+                OwnCallStateData::Joining | OwnCallStateData::Joined
+            )
+        })
+        .map(|(room_id, _)| room_id.clone())
+        .collect();
+    let mut calls = Vec::with_capacity(rooms.len());
+    for room in rooms {
+        calls.push(call_session(account, room.as_str()).await?);
+    }
+    Ok(calls)
 }
 
 /// Works out the calls of the rooms among `rooms` someone asked about and
@@ -687,6 +755,7 @@ pub async fn join_call(
                     member_id: None,
                     error: None,
                     ended: None,
+                    ring: None,
                 },
                 control: Some(control.clone()),
                 media: Some(media),
@@ -775,12 +844,16 @@ pub async fn join_call(
     if starting {
         let session = session.clone();
         let room = room.clone();
+        let control = control.clone();
         account.tasks().spawn(async move {
-            if let Err(error) = ring_others(&session, &room, intent, &membership).await {
-                eprintln!(
+            match ring_others(&session, &room, intent, &membership).await {
+                Ok(ring) => session
+                    .calls
+                    .set_status(&room, &control, |status| status.ring = Some(ring)),
+                Err(error) => eprintln!(
                     "meteor: ringing the others into the call failed: {}",
                     error.message
-                );
+                ),
             }
         });
     }
@@ -898,6 +971,7 @@ fn placeholder(room_id: &RoomId) -> CallSessionData {
             can_open_to_members: false,
         },
         capabilities: None,
+        ring: None,
     }
 }
 

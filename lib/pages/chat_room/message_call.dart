@@ -2,7 +2,8 @@ part of 'chat_room_page.dart';
 
 /// The timeline item of one call: how it went, who started it, when, for how
 /// long and with whom. The last call of the room asks the hub whether it
-/// still goes on, and while it does offers to join it or to hang up.
+/// still goes on, and while it does offers to join it or to hang up, through
+/// the call center when signed in, so that the call screen and media follow.
 class MessageCallTile extends StatefulWidget {
   final String roomId;
   final ChatMessage message;
@@ -78,6 +79,12 @@ class _MessageCallTileState extends State<MessageCallTile> {
   };
 
   Future<void> _join() async {
+    final scope = CallScope.maybeOf(context);
+    if (scope != null) {
+      unawaited(scope.center.call(widget.roomId));
+      scope.showCallScreen();
+      return;
+    }
     final l10n = context.l10n;
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _isBusy = true);
@@ -96,6 +103,11 @@ class _MessageCallTileState extends State<MessageCallTile> {
   }
 
   Future<void> _hangUp() async {
+    final center = CallScope.maybeOf(context)?.center;
+    if (center?.active?.roomId == widget.roomId) {
+      await center!.hangUp();
+      return;
+    }
     setState(() => _isBusy = true);
     try {
       await Hub.leaveCall(widget.roomId);

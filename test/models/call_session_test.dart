@@ -45,8 +45,16 @@ void main() {
         'stickyMembership': true,
         'sfu': true,
       },
+      'ring': {
+        'eventId': r'$ring',
+        'state': 'unanswered',
+        'expiresAtMillis': 91000,
+      },
     });
 
+    expect(session.ring?.eventId, r'$ring');
+    expect(session.ring?.state, OutgoingRingState.unanswered);
+    expect(session.ring?.expiresAt.millisecondsSinceEpoch, 91000);
     expect(session.slot.status, CallSlotStatus.open);
     expect(session.mediaEncrypted, isFalse);
     expect(session.participants.map((p) => p.userId), [
@@ -86,6 +94,7 @@ void main() {
     expect(session.slot.canOpen, isTrue);
     expect(session.own.errorCode, isNull);
     expect(session.capabilities, isNull);
+    expect(session.ring, isNull);
   });
 
   test('a call that ended without hanging up says why', () {
@@ -117,6 +126,11 @@ void main() {
       CallSlotStatus.values.map((status) => status.name),
       containsAll(['encryptionMissing', 'unknownEncryption']),
     );
+    expect(OutgoingRingState.values.map((state) => state.name), [
+      'ringing',
+      'declined',
+      'unanswered',
+    ]);
   });
 
   test('an incoming call reads as IncomingCallData writes it', () {

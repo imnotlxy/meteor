@@ -6651,6 +6651,378 @@ abstract class AppLocalizations {
   /// **'{deletion}. Reason: {reason}'**
   String messageDeletedWithReason(String deletion, String reason);
 
+  /// Chat header button that starts a voice call in the room.
+  ///
+  /// In en, this message translates to:
+  /// **'Start voice call'**
+  String get callStartVoice;
+
+  /// Chat header button when someone is in the room's call already.
+  ///
+  /// In en, this message translates to:
+  /// **'Join call'**
+  String get callJoin;
+
+  /// Chat header button and ongoing call bar: shows the call this device is in.
+  ///
+  /// In en, this message translates to:
+  /// **'Return to call'**
+  String get callReturn;
+
+  /// No description provided for @callOpenSlotTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Calls are off in this room'**
+  String get callOpenSlotTitle;
+
+  /// No description provided for @callOpenSlotBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn calls on so that every member can start and join them.'**
+  String get callOpenSlotBody;
+
+  /// Button for admins and moderators that opens a room for calls.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on calls'**
+  String get callOpenSlotAction;
+
+  /// No description provided for @callOpenSlotFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not turn on calls'**
+  String get callOpenSlotFailed;
+
+  /// No description provided for @callUnavailableTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Calls unavailable'**
+  String get callUnavailableTitle;
+
+  /// No description provided for @callNotOpened.
+  ///
+  /// In en, this message translates to:
+  /// **'An admin has not turned on calls in this room yet.'**
+  String get callNotOpened;
+
+  /// No description provided for @callKeptOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Your role in this room does not allow joining calls.'**
+  String get callKeptOut;
+
+  /// No description provided for @callUnknownEncryption.
+  ///
+  /// In en, this message translates to:
+  /// **'Calls in this room use an encryption Meteor does not support.'**
+  String get callUnknownEncryption;
+
+  /// No description provided for @callNoSfu.
+  ///
+  /// In en, this message translates to:
+  /// **'Your homeserver does not offer calls.'**
+  String get callNoSfu;
+
+  /// No description provided for @callIncomingVoice.
+  ///
+  /// In en, this message translates to:
+  /// **'Incoming voice call'**
+  String get callIncomingVoice;
+
+  /// No description provided for @callIncomingInRoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Call in {room}'**
+  String callIncomingInRoom(String room);
+
+  /// No description provided for @callAnswer.
+  ///
+  /// In en, this message translates to:
+  /// **'Answer'**
+  String get callAnswer;
+
+  /// No description provided for @callDecline.
+  ///
+  /// In en, this message translates to:
+  /// **'Decline'**
+  String get callDecline;
+
+  /// Status of a call this device started while nobody else is in it.
+  ///
+  /// In en, this message translates to:
+  /// **'Calling…'**
+  String get callCalling;
+
+  /// No description provided for @callWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for others…'**
+  String get callWaiting;
+
+  /// No description provided for @callConnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting…'**
+  String get callConnecting;
+
+  /// No description provided for @callReconnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Reconnecting…'**
+  String get callReconnecting;
+
+  /// No description provided for @callEnded.
+  ///
+  /// In en, this message translates to:
+  /// **'Call ended'**
+  String get callEnded;
+
+  /// No description provided for @callEndOthersLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} hung up'**
+  String callEndOthersLeft(String name);
+
+  /// No description provided for @callEndRemovedElsewhere.
+  ///
+  /// In en, this message translates to:
+  /// **'The call was ended on another device'**
+  String get callEndRemovedElsewhere;
+
+  /// No description provided for @callEndSlotClosed.
+  ///
+  /// In en, this message translates to:
+  /// **'Calls were turned off in this room'**
+  String get callEndSlotClosed;
+
+  /// The one a call this device started rang declined it.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} declined'**
+  String callEndDeclined(String name);
+
+  /// Nobody answered the ring of a call this device started before it ran out.
+  ///
+  /// In en, this message translates to:
+  /// **'No answer'**
+  String get callEndUnanswered;
+
+  /// The media server (SFU) of the call, which sees the user's IP address.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected via {host}'**
+  String callSfu(String host);
+
+  /// No description provided for @callSfuExplanation.
+  ///
+  /// In en, this message translates to:
+  /// **'This server relays the call\'s audio and can see your IP address.'**
+  String get callSfuExplanation;
+
+  /// No description provided for @callMediaNotEncrypted.
+  ///
+  /// In en, this message translates to:
+  /// **'Media is not encrypted'**
+  String get callMediaNotEncrypted;
+
+  /// No description provided for @callMediaNotEncryptedDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'This room is not encrypted, so the call\'s audio passes the server unencrypted.'**
+  String get callMediaNotEncryptedDetails;
+
+  /// No description provided for @callPeerUnverified.
+  ///
+  /// In en, this message translates to:
+  /// **'The other device is not verified'**
+  String get callPeerUnverified;
+
+  /// No description provided for @callPeerUnverifiedDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Its owner has not set up cross-signing, so nobody can vouch for it.'**
+  String get callPeerUnverifiedDetails;
+
+  /// No description provided for @callPeerUndecryptable.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot decrypt {name}\'s audio'**
+  String callPeerUndecryptable(String name);
+
+  /// Shown next to the other person's name while their microphone is off.
+  ///
+  /// In en, this message translates to:
+  /// **'Muted'**
+  String get callPeerMuted;
+
+  /// No description provided for @callMute.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute'**
+  String get callMute;
+
+  /// No description provided for @callUnmute.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmute'**
+  String get callUnmute;
+
+  /// No description provided for @callHangUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Hang up'**
+  String get callHangUp;
+
+  /// No description provided for @callAudioDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio devices'**
+  String get callAudioDevices;
+
+  /// Section of the audio device menu listing where call audio plays.
+  ///
+  /// In en, this message translates to:
+  /// **'Speaker'**
+  String get callAudioOutput;
+
+  /// No description provided for @callAudioInput.
+  ///
+  /// In en, this message translates to:
+  /// **'Microphone'**
+  String get callAudioInput;
+
+  /// No description provided for @callMinimize.
+  ///
+  /// In en, this message translates to:
+  /// **'Minimize call'**
+  String get callMinimize;
+
+  /// No description provided for @callClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get callClose;
+
+  /// Call screen app bar button that goes to the chat of the call's room.
+  ///
+  /// In en, this message translates to:
+  /// **'Open chat'**
+  String get callOpenChat;
+
+  /// Button on a call warning banner or the SFU chip that explains it.
+  ///
+  /// In en, this message translates to:
+  /// **'Learn more'**
+  String get callLearnMore;
+
+  /// Title of the full-page incoming call screen on phones.
+  ///
+  /// In en, this message translates to:
+  /// **'Incoming call'**
+  String get callIncomingTitle;
+
+  /// Minimized call bar while talking.
+  ///
+  /// In en, this message translates to:
+  /// **'In call · {duration}'**
+  String callMiniInCall(String duration);
+
+  /// Keyboard hint on the incoming call dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'{answer} to answer · {decline} to decline'**
+  String callIncomingShortcuts(String answer, String decline);
+
+  /// No description provided for @callRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Try again'**
+  String get callRetry;
+
+  /// No description provided for @callMicrophoneDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Meteor may not use the microphone, so nobody hears you.'**
+  String get callMicrophoneDenied;
+
+  /// No description provided for @callAllowMicrophone.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow microphone'**
+  String get callAllowMicrophone;
+
+  /// No description provided for @callMicrophoneFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The microphone could not be used.'**
+  String get callMicrophoneFailed;
+
+  /// No description provided for @callJoinFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not join the call'**
+  String get callJoinFailed;
+
+  /// No description provided for @callNoAudioService.
+  ///
+  /// In en, this message translates to:
+  /// **'No sound service is running, which calls need.'**
+  String get callNoAudioService;
+
+  /// No description provided for @callSessionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not get into the call'**
+  String get callSessionFailed;
+
+  /// No description provided for @callSfuUnreachable.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not reach the call server'**
+  String get callSfuUnreachable;
+
+  /// No description provided for @callReplaced.
+  ///
+  /// In en, this message translates to:
+  /// **'The call was taken over on another device'**
+  String get callReplaced;
+
+  /// No description provided for @callMediaFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not start the call\'s audio'**
+  String get callMediaFailed;
+
+  /// Spoken name of the minimized call bar, which opens the call screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Call with {name}'**
+  String callWith(String name);
+
+  /// No description provided for @shortcutsCallsSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Calls'**
+  String get shortcutsCallsSection;
+
+  /// No description provided for @shortcutsAnswerCall.
+  ///
+  /// In en, this message translates to:
+  /// **'Answer the ringing call'**
+  String get shortcutsAnswerCall;
+
+  /// No description provided for @shortcutsDeclineCall.
+  ///
+  /// In en, this message translates to:
+  /// **'Decline the ringing call'**
+  String get shortcutsDeclineCall;
+
+  /// No description provided for @shortcutsToggleMute.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute or unmute in a call'**
+  String get shortcutsToggleMute;
+
   /// Notification preview of a call invitation.
   ///
   /// In en, this message translates to:

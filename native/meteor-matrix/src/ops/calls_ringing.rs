@@ -16,9 +16,10 @@ use crate::rooms::effective_raw;
 use crate::rooms::event_log::walk_newest_first;
 use crate::rooms::push::RoomPush;
 use crate::rtc::{
-    CallIntent, CallMembers, DECLINE_STICKY_DURATION, NOTIFICATION_STICKY_DURATION,
-    NotificationEvent, NotificationKind, RINGING_HORIZON, RTC_DECLINE, RTC_NOTIFICATION, Ringing,
-    Rung, StickyError, decline_content, decline_of, map_of, notification_content,
+    CallIntent, CallMembers, DECLINE_STICKY_DURATION, NOTIFICATION_LIFETIME,
+    NOTIFICATION_STICKY_DURATION, NotificationEvent, NotificationKind, RINGING_HORIZON,
+    RTC_DECLINE, RTC_NOTIFICATION, Ringing, Rung, SentRing, StickyError, StickyMap,
+    decline_content, decline_of, map_of, notification_content,
 };
 use crate::runtime::Session;
 use meteor_dto::{ErrorCode, HubError, IncomingCallData, IncomingCallKindData, OwnCallStateData};
@@ -308,6 +309,49 @@ pub(crate) async fn notification_rings(
     }))
 }
 
+/// Who declined `notification` in `room_id`, as its recent timeline and
+/// `sticky` tell. Declines come after what they decline, so the walk stops
+/// at the notification.
+pub(crate) async fn declines_of(
+    session: &Session,
+    room_id: &RoomId,
+    notification: &EventId,
+    sticky: &StickyMap,
+) -> Result<BTreeSet<OwnedUserId>, StoreError> {
+    let declined = |raw: &Raw<AnySyncTimelineEvent>| {
+        decline_of(raw)
+            .filter(|(_, target)| target == notification)
+            .map(|(sender, _)| sender)
+    };
+    let mut decliners: BTreeSet<OwnedUserId> = sticky
+        .entries
+        .values()
+        .filter_map(|entry| declined(&entry.raw))
+        .collect();
+    let since = since(now());
+    let (room, target) = (room_id.to_owned(), notification.to_owned());
+    let from_timeline = session
+        .store
+        .read(move |tx| {
+            let mut senders = BTreeSet::new();
+            walk_newest_first(tx, &room, |event| {
+                if event.ts < since || event.event_id == target {
+                    return Ok(ControlFlow::Break(()));
+                }
+                if let Some((sender, declined)) = decline_of(effective_raw(event))
+                    && declined == target
+                {
+                    senders.insert(sender);
+                }
+                Ok(ControlFlow::Continue(()))
+            })?;
+            Ok(senders)
+        })
+        .await?;
+    decliners.extend(from_timeline);
+    Ok(decliners)
+}
+
 /// The call ringing in `room_id`, if any.
 async fn ringing_in(
     session: &Session,
@@ -509,7 +553,7 @@ pub(crate) async fn ring_others(
     room_id: &RoomId,
     intent: CallIntent,
     membership: &EventId,
-) -> Result<OwnedEventId, HubError> {
+) -> Result<SentRing, HubError> {
     let own_user_id = own_user(session)?;
     let room = room_id.to_owned();
     let direct_with: Option<Vec<OwnedUserId>> = session
@@ -530,14 +574,11 @@ pub(crate) async fn ring_others(
         Some(targets) => (NotificationKind::Ring, targets),
         None => (NotificationKind::Notification, Vec::new()),
     };
+    let sent_at = now();
     let content = message(notification_content(
-        kind,
-        intent,
-        membership,
-        &mentioned,
-        now(),
+        kind, intent, membership, &mentioned, sent_at,
     ))?;
-    send(
+    let event_id = send(
         session,
         room_id,
         RTC_NOTIFICATION,
@@ -545,7 +586,13 @@ pub(crate) async fn ring_others(
         NOTIFICATION_STICKY_DURATION,
     )
     .await
-    .map_err(|error| sticky_failure(error, "Failed to ring the others into the call"))
+    .map_err(|error| sticky_failure(error, "Failed to ring the others into the call"))?;
+    Ok(SentRing::of(
+        event_id,
+        mentioned,
+        sent_at,
+        NOTIFICATION_LIFETIME,
+    ))
 }
 
 #[cfg(test)]

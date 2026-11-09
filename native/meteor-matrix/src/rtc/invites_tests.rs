@@ -501,3 +501,86 @@ fn the_newest_of_several_ringing_notifications_rings() {
         Some(owned_event_id!("$carol"))
     );
 }
+
+fn sent_ring(mentioned: &[&str]) -> SentRing {
+    SentRing::of(
+        owned_event_id!("$ring"),
+        mentioned
+            .iter()
+            .map(|user| match UserId::parse(*user) {
+                Ok(user) => user,
+                Err(error) => panic!("{error}"),
+            })
+            .collect(),
+        ts(10_000),
+        NOTIFICATION_LIFETIME,
+    )
+}
+
+fn users(of: &[&str]) -> BTreeSet<OwnedUserId> {
+    sent_ring(of).mentioned.into_iter().collect()
+}
+
+#[test]
+fn a_sent_ring_rings_for_its_lifetime_then_goes_unanswered() {
+    let ring = sent_ring(&[BOB]);
+
+    assert_eq!(ring.expires_at, ts(100_000));
+    assert_eq!(
+        ring.state(&users(&[]), false, ts(99_999)),
+        Some(SentRingState::Ringing)
+    );
+    assert_eq!(
+        ring.state(&users(&[]), false, ts(100_000)),
+        Some(SentRingState::Unanswered)
+    );
+}
+
+#[test]
+fn a_sent_ring_never_lasts_longer_than_two_minutes() {
+    let ring = SentRing::of(
+        owned_event_id!("$ring"),
+        Vec::new(),
+        ts(10_000),
+        Duration::from_secs(3_600),
+    );
+
+    assert_eq!(ring.expires_at, ts(130_000));
+}
+
+#[test]
+fn a_sent_ring_is_declined_once_everyone_it_rang_declined() {
+    let ring = sent_ring(&[BOB, "@carol:localhost"]);
+
+    assert_eq!(
+        ring.state(&users(&[BOB]), false, ts(20_000)),
+        Some(SentRingState::Ringing)
+    );
+    assert_eq!(
+        ring.state(&users(&[BOB, ALICE]), false, ts(20_000)),
+        Some(SentRingState::Ringing),
+        "a decline of someone it did not ring counts for nothing"
+    );
+    assert_eq!(
+        ring.state(&users(&[BOB, "@carol:localhost"]), false, ts(200_000)),
+        Some(SentRingState::Declined)
+    );
+}
+
+#[test]
+fn a_ring_of_the_whole_room_is_not_declined() {
+    let ring = sent_ring(&[]);
+
+    assert_eq!(
+        ring.state(&users(&[BOB]), false, ts(20_000)),
+        Some(SentRingState::Ringing)
+    );
+}
+
+#[test]
+fn a_sent_ring_ends_once_someone_else_is_in_the_call() {
+    let ring = sent_ring(&[BOB]);
+
+    assert_eq!(ring.state(&users(&[]), true, ts(20_000)), None);
+    assert_eq!(ring.state(&users(&[BOB]), true, ts(200_000)), None);
+}

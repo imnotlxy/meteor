@@ -266,6 +266,7 @@ class CallMediaController {
     bool microphone = true,
     bool camera = false,
   }) async {
+    if (_disposed) return;
     _microphoneWanted = microphone;
     _cameraWanted = camera;
     _leaving = false;

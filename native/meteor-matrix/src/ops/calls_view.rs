@@ -4,17 +4,17 @@
 use crate::rooms::state;
 use crate::rtc::{
     CALL_MEMBER, CallIntent, CallMember, CallMembers, OwnDevice, RTC_MEMBER, RTC_SLOT, SLOT_PLACES,
-    Slot, SlotAccess, StateMembership, StickyMap, call_members, may_open_slot, may_open_to_members,
-    opened_to_members, own_activity, state_level,
+    SentRing, SentRingState, Slot, SlotAccess, StateMembership, StickyMap, call_members,
+    may_open_slot, may_open_to_members, opened_to_members, own_activity, state_level,
 };
 use meteor_dto::{
     CallCapabilitiesData, CallEndReasonData, CallIntentData, CallMembershipData,
-    CallParticipantData, CallSessionData, CallSlotData, CallSlotStatusData, ErrorCode, OwnCallData,
-    OwnCallStateData,
+    CallParticipantData, CallSessionData, CallSlotData, CallSlotStatusData, ErrorCode,
+    OutgoingRingData, OutgoingRingStateData, OwnCallData, OwnCallStateData,
 };
 use meteor_store::{ReadTx, RoomEncryption, StoreError};
 use ruma::{
-    Int, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, RoomId, UserId,
+    Int, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, RoomId, UInt, UserId,
     events::{MessageLikeEventType, StateEventType, room::power_levels::RoomPowerLevels},
     serde::JsonObject,
 };
@@ -29,6 +29,8 @@ pub(crate) struct OwnStatus {
     pub(crate) member_id: Option<String>,
     pub(crate) error: Option<ErrorCode>,
     pub(crate) ended: Option<CallEndReasonData>,
+    /// The ring this device sent on starting the call.
+    pub(crate) ring: Option<SentRing>,
 }
 
 /// What the server offers calls, once asked.
@@ -287,6 +289,42 @@ fn idle() -> OwnCallData {
     }
 }
 
+/// What became of the ring this device sent, while it is in the call it
+/// started: `declined_by` are the senders of declines referencing it.
+pub(crate) fn ring_data(
+    call: &RoomCall,
+    own_device: OwnDevice<'_>,
+    own: Option<&OwnStatus>,
+    declined_by: &BTreeSet<OwnedUserId>,
+    now: MilliSecondsSinceUnixEpoch,
+) -> Option<OutgoingRingData> {
+    let own = own?;
+    if !matches!(
+        own.state,
+        OwnCallStateData::Joining | OwnCallStateData::Joined
+    ) {
+        return None;
+    }
+    let ring = own.ring.as_ref()?;
+    let state = ring.state(declined_by, call.is_ongoing(own_device), now)?;
+    Some(OutgoingRingData {
+        event_id: ring.event_id.to_string(),
+        state: match state {
+            SentRingState::Ringing => OutgoingRingStateData::Ringing,
+            SentRingState::Declined => OutgoingRingStateData::Declined,
+            SentRingState::Unanswered => OutgoingRingStateData::Unanswered,
+        },
+        expires_at_millis: ring.expires_at.0.into(),
+    })
+}
+
+/// When `ring` reads differently by itself: when its lifetime runs out
+/// while it still rings.
+pub(crate) fn ring_change(ring: Option<&OutgoingRingData>) -> Option<MilliSecondsSinceUnixEpoch> {
+    ring.filter(|ring| ring.state == OutgoingRingStateData::Ringing)
+        .map(|ring| MilliSecondsSinceUnixEpoch(UInt::new_saturating(ring.expires_at_millis)))
+}
+
 /// The call of `room_id` as Dart is told of it.
 pub(crate) fn session_data(
     room_id: &RoomId,
@@ -294,6 +332,7 @@ pub(crate) fn session_data(
     own_device: OwnDevice<'_>,
     own: Option<&OwnStatus>,
     capabilities: Option<Capabilities>,
+    ring: Option<OutgoingRingData>,
 ) -> CallSessionData {
     let participants = call
         .members
@@ -340,6 +379,7 @@ pub(crate) fn session_data(
             sticky_membership: capabilities.sticky,
             sfu: capabilities.sfu,
         }),
+        ring,
     }
 }
 

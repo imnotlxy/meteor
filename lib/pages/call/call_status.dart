@@ -1,0 +1,146 @@
+// What the call UI shows, worked out from the call session, its media and
+// what the user did, apart from the widgets so that every case is testable.
+import 'package:meteor/models/call_session.dart';
+import 'package:meteor/services/call/call_center.dart';
+import 'package:meteor/services/call/call_media_controller.dart';
+import 'package:meteor/services/native/hub.dart';
+
+enum CallStage {
+  /// Getting into the call or onto its SFU.
+  connecting,
+
+  /// In a call this device started that nobody else is in yet.
+  ringing,
+
+  /// In a call this device answered or joined that nobody else is in.
+  waiting,
+
+  inCall,
+  reconnecting,
+  failed,
+  ended,
+}
+
+/// Why a call failed, worded by the call screen.
+sealed class CallFailure {
+  const CallFailure();
+}
+
+class CallJoinFailure extends CallFailure {
+  const CallJoinFailure(this.code);
+
+  final HubErrorCode? code;
+}
+
+class CallMediaFailed extends CallFailure {
+  const CallMediaFailed(this.failure);
+
+  final CallMediaFailure failure;
+}
+
+class CallStatus {
+  final CallStage stage;
+  final CallFailure? failure;
+  final CallEnd? end;
+
+  const CallStatus(this.stage, {this.failure, this.end});
+}
+
+CallStatus callStatusOf({
+  required CallMediaState media,
+  required CallDirection direction,
+  HubErrorCode? joinError,
+  CallEnd? end,
+}) {
+  if (end != null) return CallStatus(CallStage.ended, end: end);
+  final session = media.session;
+  if (joinError != null) {
+    return CallStatus(CallStage.failed, failure: CallJoinFailure(joinError));
+  }
+  if (session?.own.state == OwnCallState.failed) {
+    return CallStatus(
+      CallStage.failed,
+      failure: CallJoinFailure(session?.own.errorCode),
+    );
+  }
+  if (media.phase == CallMediaPhase.failed) {
+    return CallStatus(
+      CallStage.failed,
+      failure: CallMediaFailed(media.failure ?? CallMediaFailure.media),
+    );
+  }
+  if (session == null || session.own.state != OwnCallState.joined) {
+    return const CallStatus(CallStage.connecting);
+  }
+  if (othersIn(session).isEmpty) {
+    return CallStatus(
+      direction == CallDirection.outgoing
+          ? CallStage.ringing
+          : CallStage.waiting,
+    );
+  }
+  return switch (media.phase) {
+    CallMediaPhase.connected => const CallStatus(CallStage.inCall),
+    CallMediaPhase.reconnecting => const CallStatus(CallStage.reconnecting),
+    CallMediaPhase.idle ||
+    CallMediaPhase.connecting ||
+    CallMediaPhase.failed => const CallStatus(CallStage.connecting),
+  };
+}
+
+/// Since when this device and the first other one have both been in the
+/// call, which its duration counts from; `null` while nobody else is.
+DateTime? callConnectedSince(CallSession session) {
+  final own = session.participants.where((p) => p.isOwnDevice).firstOrNull;
+  final other = othersIn(session).firstOrNull;
+  if (own == null || other == null) return null;
+  return own.joinedAt.isAfter(other.joinedAt) ? own.joinedAt : other.joinedAt;
+}
+
+/// What a room's call button does.
+enum CallEntry {
+  start,
+
+  /// Someone is in the room's call already.
+  join,
+
+  /// This device is in the room's call; the button goes back to it.
+  inCall,
+
+  /// The room is not open for calls, which the user may change.
+  openSlot,
+
+  /// The room is not open for calls, and only admins and moderators may
+  /// change that.
+  notOpened,
+
+  /// Members may join calls here, but the user's power level keeps them out.
+  keptOut,
+
+  /// The room's calls use a media encryption Meteor doesn't know.
+  unknownEncryption,
+
+  /// The homeserver names no SFU.
+  noSfu,
+}
+
+CallEntry callEntryOf(CallSession session) {
+  final own = session.own.state;
+  if (own == OwnCallState.joined || own == OwnCallState.joining) {
+    return CallEntry.inCall;
+  }
+  if (session.capabilities?.sfu == false) return CallEntry.noSfu;
+  final slot = session.slot;
+  if (slot.status == CallSlotStatus.unknownEncryption) {
+    return CallEntry.unknownEncryption;
+  }
+  if (session.canJoin) {
+    return othersIn(session).isEmpty ? CallEntry.start : CallEntry.join;
+  }
+  final membership = session.membership;
+  if (slot.status != CallSlotStatus.open) {
+    return slot.canOpen ? CallEntry.openSlot : CallEntry.notOpened;
+  }
+  if (membership.membersMayPublish) return CallEntry.keptOut;
+  return membership.canOpenToMembers ? CallEntry.openSlot : CallEntry.notOpened;
+}

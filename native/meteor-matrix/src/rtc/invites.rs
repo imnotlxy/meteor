@@ -25,7 +25,7 @@ pub use meteor_rules::calls::{
     Invite, MAX_NOTIFICATION_LIFETIME, Mentions, NotificationKind, RTC_DECLINE, RTC_NOTIFICATION,
     SENDER_CLOCK_SLACK, is_decline_type, is_notification_type,
 };
-use meteor_rules::calls::{after, invite_of, millis, referenced_event, sticky_key};
+use meteor_rules::calls::{after, expires_at, invite_of, millis, referenced_event, sticky_key};
 use meteor_sync::sticky::STICKY_KEY_FIELD;
 use ruma::{
     EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, UserId,
@@ -140,6 +140,66 @@ pub fn decline_content(notification: &EventId) -> Value {
         "m.relates_to": { "rel_type": "m.reference", "event_id": notification },
         STICKY_KEY_FIELD: notification,
     })
+}
+
+/// The notification this device rang the others of a room with when it
+/// started the call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentRing {
+    pub event_id: OwnedEventId,
+    /// Those a direct chat rang, all of whom declining ends the ring; none
+    /// for a ring of the whole room, which declines don't end.
+    pub mentioned: Vec<OwnedUserId>,
+    /// By the lifetime the notification says, from when it was sent.
+    pub expires_at: MilliSecondsSinceUnixEpoch,
+}
+
+/// What became of a [`SentRing`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SentRingState {
+    Ringing,
+    Declined,
+    Unanswered,
+}
+
+impl SentRing {
+    /// The ring of a notification sent at `sender_ts` that rings for
+    /// `lifetime`, as [`notification_content`] makes it.
+    pub fn of(
+        event_id: OwnedEventId,
+        mentioned: Vec<OwnedUserId>,
+        sender_ts: MilliSecondsSinceUnixEpoch,
+        lifetime: Duration,
+    ) -> Self {
+        let sent = u64::from(sender_ts.0);
+        Self {
+            event_id,
+            mentioned,
+            expires_at: expires_at(sent, sender_ts, millis(lifetime)),
+        }
+    }
+
+    /// `None` once someone else is in the call, which answered it.
+    /// `declined_by` are the senders of declines referencing it.
+    pub fn state(
+        &self,
+        declined_by: &BTreeSet<OwnedUserId>,
+        others_in_call: bool,
+        now: MilliSecondsSinceUnixEpoch,
+    ) -> Option<SentRingState> {
+        if others_in_call {
+            return None;
+        }
+        if !self.mentioned.is_empty()
+            && self.mentioned.iter().all(|user| declined_by.contains(user))
+        {
+            return Some(SentRingState::Declined);
+        }
+        Some(match now >= self.expires_at {
+            true => SentRingState::Unanswered,
+            false => SentRingState::Ringing,
+        })
+    }
 }
 
 /// What a room's notifications say to this user.

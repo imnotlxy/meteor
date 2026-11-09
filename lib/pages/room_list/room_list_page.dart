@@ -10,6 +10,8 @@ import 'package:meteor/models/interrupted_room_folder_save.dart';
 import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/space.dart';
+import 'package:meteor/pages/call/call_mini_bar.dart';
+import 'package:meteor/pages/call/call_scope.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/new_chat/discover_page.dart';
 import 'package:meteor/pages/new_chat/new_direct_chat_page.dart';
@@ -296,6 +298,11 @@ class _RoomListPageState extends State<RoomListPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final callPlacement = CallScope.maybeOf(context)?.placement;
+    if (callPlacement != _callPlacement) {
+      _callPlacement?.detach(_callScreenNavigator);
+      _callPlacement = callPlacement?..attach(_callScreenNavigator);
+    }
     _notificationCoordinator = NotificationCoordinatorScope.of(context);
     _notificationCoordinator?.setActiveRoom(_selectedRoomId);
     _followBreakpoint(MediaQuery.widthOf(context) >= kTwoPaneBreakpoint);
@@ -316,6 +323,14 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   NavigatorState? get _detailNavigator => _detailNavigatorKey.currentState;
+
+  CallScreenPlacement? _callPlacement;
+
+  /// The call screen opens in the detail pane while it is next to the list.
+  NavigatorState? _callScreenNavigator() =>
+      _isTwoPane == true && ModalRoute.isCurrentOf(context) != false
+      ? _detailNavigator
+      : null;
 
   bool get _detailPaneHasPages => _detailNavigator?.canPop() ?? false;
 
@@ -376,6 +391,7 @@ class _RoomListPageState extends State<RoomListPage>
 
   @override
   void dispose() {
+    _callPlacement?.detach(_callScreenNavigator);
     _tagWrites.cancelAll();
     MatrixLinkRouter.instance.detach(this);
     widget.pendingNotificationTarget?.removeListener(_handlePendingOpenRoom);
@@ -583,7 +599,12 @@ class _RoomListPageState extends State<RoomListPage>
           _closeSinglePaneInlineRoom();
         }
       },
-      child: _buildDetailPaneNavigator(),
+      child: Column(
+        children: [
+          Expanded(child: _buildDetailPaneNavigator()),
+          const CallMiniBarSlot(bottomSafeArea: true),
+        ],
+      ),
     );
   }
 
@@ -695,31 +716,40 @@ class _RoomListPageState extends State<RoomListPage>
             )
           : null,
       bottomNavigationBar: hasRail
-          ? null
-          : NavigationBar(
-              selectedIndex: _section.index,
-              onDestinationSelected: _selectSection,
-              destinations: [
-                NavigationDestination(
-                  icon: _ChatsIcon(waitingCount: _waitingChatsCount),
-                  selectedIcon: _ChatsIcon(
-                    waitingCount: _waitingChatsCount,
-                    isSelected: true,
+          ? const CallMiniBarSlot(bottomSafeArea: true)
+          : _withCallMiniBar(
+              NavigationBar(
+                selectedIndex: _section.index,
+                onDestinationSelected: _selectSection,
+                destinations: [
+                  NavigationDestination(
+                    icon: _ChatsIcon(waitingCount: _waitingChatsCount),
+                    selectedIcon: _ChatsIcon(
+                      waitingCount: _waitingChatsCount,
+                      isSelected: true,
+                    ),
+                    label: l10n.roomListChats,
                   ),
-                  label: l10n.roomListChats,
-                ),
-                NavigationDestination(
-                  icon: _SpacesIcon(inviteCount: _spaceInvites.length),
-                  selectedIcon: _SpacesIcon(
-                    inviteCount: _spaceInvites.length,
-                    isSelected: true,
+                  NavigationDestination(
+                    icon: _SpacesIcon(inviteCount: _spaceInvites.length),
+                    selectedIcon: _SpacesIcon(
+                      inviteCount: _spaceInvites.length,
+                      isSelected: true,
+                    ),
+                    label: l10n.roomListSpaces,
                   ),
-                  label: l10n.roomListSpaces,
-                ),
-              ],
+                ],
+              ),
             ),
     );
   }
+
+  /// The bar of a minimized call floats above the navigation bar.
+  Widget _withCallMiniBar(Widget navigationBar) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [const CallMiniBarSlot(), navigationBar],
+  );
 
   Widget _buildSinglePaneSections() {
     return IndexedStack(
@@ -767,23 +797,33 @@ class _RoomListPageState extends State<RoomListPage>
           _buildNavigationRail(backgroundColor: Colors.transparent),
           Expanded(
             flex: _leftPaneFlex,
-            child: IndexedStack(
-              index: _section.index,
+            child: Column(
               children: [
-                Column(
-                  children: [
-                    // Lines the title up with the chat header inside the
-                    // inset detail pane.
-                    const SizedBox(height: 8),
-                    _RoomListHeader(onOpenSettings: _openSettings),
-                    if (_selectedRoom == null)
-                      const VoicePlaybackBar(inset: true),
-                    RoomSearchBar(controller: _searchController),
-                    _buildFilterBar(),
-                    Expanded(child: _buildRoomListBody(isTwoPane: true)),
-                  ],
+                Expanded(
+                  child: IndexedStack(
+                    index: _section.index,
+                    children: [
+                      Column(
+                        children: [
+                          // Lines the title up with the chat header inside the
+                          // inset detail pane.
+                          const SizedBox(height: 8),
+                          _RoomListHeader(onOpenSettings: _openSettings),
+                          if (_selectedRoom == null)
+                            const VoicePlaybackBar(inset: true),
+                          RoomSearchBar(controller: _searchController),
+                          _buildFilterBar(),
+                          Expanded(child: _buildRoomListBody(isTwoPane: true)),
+                        ],
+                      ),
+                      _buildSpacesPane(isTwoPane: true),
+                    ],
+                  ),
                 ),
-                _buildSpacesPane(isTwoPane: true),
+                const CallMiniBarSlot(
+                  padding: EdgeInsetsDirectional.fromSTEB(8, 4, 0, 8),
+                  bottomSafeArea: true,
+                ),
               ],
             ),
           ),

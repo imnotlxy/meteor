@@ -56,7 +56,7 @@ fn call(slot: Slot, members: Vec<CallMember>) -> RoomCall {
 }
 
 fn data(call: &RoomCall, status: Option<&OwnStatus>) -> CallSessionData {
-    session_data(room_id!("!room:localhost"), call, own(), status, None)
+    session_data(room_id!("!room:localhost"), call, own(), status, None, None)
 }
 
 #[test]
@@ -125,6 +125,7 @@ fn a_device_in_the_call_cannot_join_it_again() {
         member_id: Some("MINE-member".to_owned()),
         error: None,
         ended: None,
+        ring: None,
     };
 
     let data = data(&open, Some(&joined));
@@ -186,6 +187,7 @@ fn capabilities_are_told_once_known() {
         own(),
         None,
         Some(capabilities),
+        None,
     );
 
     assert_eq!(
@@ -232,6 +234,7 @@ fn a_call_that_ended_without_hanging_up_says_why_and_may_be_joined_again() {
         member_id: None,
         error: None,
         ended: Some(CallEndReasonData::RemovedElsewhere),
+        ring: None,
     };
 
     let data = data(&open, Some(&ended));
@@ -262,6 +265,7 @@ fn the_session_tells_who_may_write_memberships() {
         own(),
         None,
         Some(state),
+        None,
     );
 
     assert!(!data.can_join);
@@ -283,10 +287,105 @@ fn the_session_tells_who_may_write_memberships() {
         own(),
         None,
         Some(sticky),
+        None,
     );
     assert!(
         data.membership.members_may_publish,
         "sticky ones are messages"
     );
     assert!(data.can_join);
+}
+
+fn ringing(state: OwnCallStateData) -> OwnStatus {
+    OwnStatus {
+        state,
+        intent: CallIntent::Audio,
+        member_id: None,
+        error: None,
+        ended: None,
+        ring: Some(SentRing {
+            event_id: owned_event_id!("$ring"),
+            mentioned: vec![user_id!("@bob:localhost").to_owned()],
+            expires_at: MilliSecondsSinceUnixEpoch(UInt::new_saturating(90_000)),
+        }),
+    }
+}
+
+fn at(ms: u64) -> MilliSecondsSinceUnixEpoch {
+    MilliSecondsSinceUnixEpoch(UInt::new_saturating(ms))
+}
+
+#[test]
+fn the_ring_this_device_sent_is_told_while_it_is_in_the_call() {
+    let alone = call(
+        slot(Some(open_slot_content(true))),
+        vec![member(ME, "MINE", 1)],
+    );
+    let nobody = BTreeSet::new();
+    let bob = BTreeSet::from([user_id!("@bob:localhost").to_owned()]);
+
+    let of = |state, declined_by: &BTreeSet<OwnedUserId>, now| {
+        ring_data(&alone, own(), Some(&ringing(state)), declined_by, now).map(|ring| ring.state)
+    };
+
+    assert_eq!(
+        of(OwnCallStateData::Joining, &nobody, at(1)),
+        Some(OutgoingRingStateData::Ringing)
+    );
+    assert_eq!(
+        of(OwnCallStateData::Joined, &nobody, at(90_000)),
+        Some(OutgoingRingStateData::Unanswered)
+    );
+    assert_eq!(
+        of(OwnCallStateData::Joined, &bob, at(1)),
+        Some(OutgoingRingStateData::Declined)
+    );
+    assert_eq!(of(OwnCallStateData::Leaving, &nobody, at(1)), None);
+    assert_eq!(of(OwnCallStateData::Ended, &bob, at(1)), None);
+    assert_eq!(
+        ring_data(&alone, own(), None, &nobody, at(1)),
+        None,
+        "this device is in no call"
+    );
+}
+
+#[test]
+fn the_ring_goes_once_someone_else_is_in_the_call() {
+    let answered = call(
+        slot(Some(open_slot_content(true))),
+        vec![member(ME, "MINE", 1), member("@bob:localhost", "BOB", 2)],
+    );
+
+    let ring = ring_data(
+        &answered,
+        own(),
+        Some(&ringing(OwnCallStateData::Joined)),
+        &BTreeSet::new(),
+        at(1),
+    );
+
+    assert_eq!(ring, None);
+}
+
+#[test]
+fn a_ringing_ring_reads_differently_when_its_lifetime_runs_out() {
+    let ring = |state| OutgoingRingData {
+        event_id: "$ring".to_owned(),
+        state,
+        expires_at_millis: 90_000,
+    };
+
+    assert_eq!(
+        ring_change(Some(&ring(OutgoingRingStateData::Ringing))),
+        Some(at(90_000))
+    );
+    assert_eq!(
+        ring_change(Some(&ring(OutgoingRingStateData::Declined))),
+        None
+    );
+    assert_eq!(
+        ring_change(Some(&ring(OutgoingRingStateData::Unanswered))),
+        None
+    );
+    assert_eq!(ring_change(None), None);
 }

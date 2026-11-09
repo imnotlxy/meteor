@@ -4030,6 +4030,217 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get callStartVoice => 'Start voice call';
+
+  @override
+  String get callJoin => 'Join call';
+
+  @override
+  String get callReturn => 'Return to call';
+
+  @override
+  String get callOpenSlotTitle => 'Calls are off in this room';
+
+  @override
+  String get callOpenSlotBody =>
+      'Turn calls on so that every member can start and join them.';
+
+  @override
+  String get callOpenSlotAction => 'Turn on calls';
+
+  @override
+  String get callOpenSlotFailed => 'Could not turn on calls';
+
+  @override
+  String get callUnavailableTitle => 'Calls unavailable';
+
+  @override
+  String get callNotOpened =>
+      'An admin has not turned on calls in this room yet.';
+
+  @override
+  String get callKeptOut =>
+      'Your role in this room does not allow joining calls.';
+
+  @override
+  String get callUnknownEncryption =>
+      'Calls in this room use an encryption Meteor does not support.';
+
+  @override
+  String get callNoSfu => 'Your homeserver does not offer calls.';
+
+  @override
+  String get callIncomingVoice => 'Incoming voice call';
+
+  @override
+  String callIncomingInRoom(String room) {
+    return 'Call in $room';
+  }
+
+  @override
+  String get callAnswer => 'Answer';
+
+  @override
+  String get callDecline => 'Decline';
+
+  @override
+  String get callCalling => 'Calling…';
+
+  @override
+  String get callWaiting => 'Waiting for others…';
+
+  @override
+  String get callConnecting => 'Connecting…';
+
+  @override
+  String get callReconnecting => 'Reconnecting…';
+
+  @override
+  String get callEnded => 'Call ended';
+
+  @override
+  String callEndOthersLeft(String name) {
+    return '$name hung up';
+  }
+
+  @override
+  String get callEndRemovedElsewhere => 'The call was ended on another device';
+
+  @override
+  String get callEndSlotClosed => 'Calls were turned off in this room';
+
+  @override
+  String callEndDeclined(String name) {
+    return '$name declined';
+  }
+
+  @override
+  String get callEndUnanswered => 'No answer';
+
+  @override
+  String callSfu(String host) {
+    return 'Connected via $host';
+  }
+
+  @override
+  String get callSfuExplanation =>
+      'This server relays the call\'s audio and can see your IP address.';
+
+  @override
+  String get callMediaNotEncrypted => 'Media is not encrypted';
+
+  @override
+  String get callMediaNotEncryptedDetails =>
+      'This room is not encrypted, so the call\'s audio passes the server unencrypted.';
+
+  @override
+  String get callPeerUnverified => 'The other device is not verified';
+
+  @override
+  String get callPeerUnverifiedDetails =>
+      'Its owner has not set up cross-signing, so nobody can vouch for it.';
+
+  @override
+  String callPeerUndecryptable(String name) {
+    return 'Cannot decrypt $name\'s audio';
+  }
+
+  @override
+  String get callPeerMuted => 'Muted';
+
+  @override
+  String get callMute => 'Mute';
+
+  @override
+  String get callUnmute => 'Unmute';
+
+  @override
+  String get callHangUp => 'Hang up';
+
+  @override
+  String get callAudioDevices => 'Audio devices';
+
+  @override
+  String get callAudioOutput => 'Speaker';
+
+  @override
+  String get callAudioInput => 'Microphone';
+
+  @override
+  String get callMinimize => 'Minimize call';
+
+  @override
+  String get callClose => 'Close';
+
+  @override
+  String get callOpenChat => 'Open chat';
+
+  @override
+  String get callLearnMore => 'Learn more';
+
+  @override
+  String get callIncomingTitle => 'Incoming call';
+
+  @override
+  String callMiniInCall(String duration) {
+    return 'In call · $duration';
+  }
+
+  @override
+  String callIncomingShortcuts(String answer, String decline) {
+    return '$answer to answer · $decline to decline';
+  }
+
+  @override
+  String get callRetry => 'Try again';
+
+  @override
+  String get callMicrophoneDenied =>
+      'Meteor may not use the microphone, so nobody hears you.';
+
+  @override
+  String get callAllowMicrophone => 'Allow microphone';
+
+  @override
+  String get callMicrophoneFailed => 'The microphone could not be used.';
+
+  @override
+  String get callJoinFailed => 'Could not join the call';
+
+  @override
+  String get callNoAudioService =>
+      'No sound service is running, which calls need.';
+
+  @override
+  String get callSessionFailed => 'Could not get into the call';
+
+  @override
+  String get callSfuUnreachable => 'Could not reach the call server';
+
+  @override
+  String get callReplaced => 'The call was taken over on another device';
+
+  @override
+  String get callMediaFailed => 'Could not start the call\'s audio';
+
+  @override
+  String callWith(String name) {
+    return 'Call with $name';
+  }
+
+  @override
+  String get shortcutsCallsSection => 'Calls';
+
+  @override
+  String get shortcutsAnswerCall => 'Answer the ringing call';
+
+  @override
+  String get shortcutsDeclineCall => 'Decline the ringing call';
+
+  @override
+  String get shortcutsToggleMute => 'Mute or unmute in a call';
+
+  @override
   String get messagePreviewIncomingCall => 'Incoming call';
 
   @override

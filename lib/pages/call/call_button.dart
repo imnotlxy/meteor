@@ -1,0 +1,237 @@
+// The call button of a room's header: starts or joins the room's call, goes
+// back to it, or tells why there is no calling here, and lets admins and
+// moderators open the room for calls.
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/hub_errors.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/call_session.dart';
+import 'package:meteor/services/native/hub.dart';
+
+import 'call_scope.dart';
+import 'call_status.dart';
+
+/// Nothing without a [CallScope], or until the room's call is known.
+class CallButton extends StatefulWidget {
+  const CallButton({super.key, required this.roomId});
+
+  final String roomId;
+
+  @override
+  State<CallButton> createState() => _CallButtonState();
+}
+
+class _CallButtonState extends State<CallButton> {
+  CallScope? _scope;
+  CallSession? _session;
+  StreamSubscription<CallSession>? _updates;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final scope = CallScope.maybeOf(context);
+    if (scope?.center == _scope?.center) {
+      _scope = scope;
+      return;
+    }
+    _scope = scope;
+    unawaited(_follow());
+  }
+
+  @override
+  void didUpdateWidget(covariant CallButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId) unawaited(_follow());
+  }
+
+  @override
+  void dispose() {
+    unawaited(_updates?.cancel());
+    super.dispose();
+  }
+
+  Future<void> _follow() async {
+    await _updates?.cancel();
+    _updates = null;
+    _session = null;
+    final link = _scope?.center.link;
+    if (link == null) return;
+    final roomId = widget.roomId;
+    final updates = link.sessions
+        .where((session) => session.roomId == roomId)
+        .listen(_onSession);
+    _updates = updates;
+    // What arrives while the session loads is newer than it.
+    updates.pause();
+    try {
+      final session = await link.session(roomId);
+      if (_updates == updates) _onSession(session);
+    } on HubException {
+      // The button stays away until the room's call is told of.
+    } finally {
+      updates.resume();
+    }
+  }
+
+  void _onSession(CallSession session) {
+    if (!mounted) return;
+    setState(() => _session = session);
+  }
+
+  Future<void> _press(CallEntry entry) async {
+    final scope = _scope;
+    if (scope == null) return;
+    final center = scope.center;
+    final roomId = widget.roomId;
+    switch (entry) {
+      case CallEntry.start || CallEntry.join || CallEntry.inCall:
+        unawaited(center.call(roomId));
+        scope.showCallScreen();
+      case CallEntry.openSlot:
+        final opened = await showDialog<bool>(
+          context: context,
+          builder: (_) =>
+              _OpenCallSlotDialog(open: () => center.openSlot(roomId)),
+        );
+        if (opened != true || !mounted) return;
+        unawaited(center.call(roomId));
+        scope.showCallScreen();
+      case CallEntry.notOpened ||
+          CallEntry.keptOut ||
+          CallEntry.unknownEncryption ||
+          CallEntry.noSfu:
+        await showDialog<void>(
+          context: context,
+          builder: (_) => _CallUnavailableDialog(entry: entry),
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = _session;
+    if (_scope == null || session == null) return const SizedBox.shrink();
+    final l10n = context.l10n;
+    final colorScheme = Theme.of(context).colorScheme;
+    final entry = callEntryOf(session);
+    final (icon, tooltip, color) = switch (entry) {
+      CallEntry.inCall => (
+        Icons.phone_in_talk,
+        l10n.callReturn,
+        colorScheme.primary,
+      ),
+      CallEntry.join => (Icons.call, l10n.callJoin, colorScheme.primary),
+      CallEntry.start ||
+      CallEntry.openSlot => (Icons.call_outlined, l10n.callStartVoice, null),
+      CallEntry.notOpened ||
+      CallEntry.keptOut ||
+      CallEntry.unknownEncryption ||
+      CallEntry.noSfu => (
+        Icons.phone_disabled_outlined,
+        l10n.callStartVoice,
+        colorScheme.onSurfaceVariant,
+      ),
+    };
+    return IconButton(
+      icon: Icon(icon, color: color),
+      tooltip: tooltip,
+      onPressed: () => unawaited(_press(entry)),
+    );
+  }
+}
+
+class _OpenCallSlotDialog extends StatefulWidget {
+  const _OpenCallSlotDialog({required this.open});
+
+  final Future<CallSlotOpened> Function() open;
+
+  @override
+  State<_OpenCallSlotDialog> createState() => _OpenCallSlotDialogState();
+}
+
+class _OpenCallSlotDialogState extends State<_OpenCallSlotDialog> {
+  var _opening = false;
+  HubErrorCode? _error;
+  var _failed = false;
+
+  Future<void> _open() async {
+    setState(() {
+      _opening = true;
+      _failed = false;
+    });
+    try {
+      await widget.open();
+      if (mounted) Navigator.of(context).pop(true);
+    } on HubException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _opening = false;
+        _failed = true;
+        _error = error.code;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: Text(l10n.callOpenSlotTitle),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(l10n.callOpenSlotBody),
+          if (_failed) ...[
+            const SizedBox(height: 12),
+            Text(
+              hubErrorCodeMessage(l10n, l10n.callOpenSlotFailed, _error),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
+        ),
+        FilledButton(
+          onPressed: _opening ? null : () => unawaited(_open()),
+          child: Text(l10n.callOpenSlotAction),
+        ),
+      ],
+    );
+  }
+}
+
+class _CallUnavailableDialog extends StatelessWidget {
+  const _CallUnavailableDialog({required this.entry});
+
+  final CallEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.callUnavailableTitle),
+      content: Text(switch (entry) {
+        CallEntry.keptOut => l10n.callKeptOut,
+        CallEntry.unknownEncryption => l10n.callUnknownEncryption,
+        CallEntry.noSfu => l10n.callNoSfu,
+        _ => l10n.callNotOpened,
+      }),
+      actions: [
+        TextButton(
+          autofocus: true,
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(MaterialLocalizations.of(context).okButtonLabel),
+        ),
+      ],
+    );
+  }
+}

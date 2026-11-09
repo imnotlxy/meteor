@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/pages/call/call_layer.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart'
     show bindVoicePlaybackSettings;
 import 'package:meteor/pages/login_page.dart';
@@ -17,6 +18,7 @@ import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/app_data_directory.dart';
+import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/chat_backgrounds.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/linux_window_frame.dart';
@@ -141,6 +143,9 @@ class _MainAppState extends State<MainApp> {
   );
   bool _isVerificationDialogOpen = false;
   AppAuthState _authState = AppAuthState.checking;
+
+  /// The calls of the account in front, while one is.
+  CallCenter? _callCenter;
   HubException? _startupFailure;
 
   /// Counts the sessions shown, so that the next account's room list starts
@@ -254,6 +259,7 @@ class _MainAppState extends State<MainApp> {
     _accountSwitchingSubscription.cancel();
     _verificationStatusSubscription.cancel();
     unawaited(_notificationCoordinator.stop());
+    _callCenter?.dispose();
     _signOut.dispose();
     _pushManager.dispose();
     _ownPresenceReporter.dispose();
@@ -375,6 +381,10 @@ class _MainAppState extends State<MainApp> {
 
   void _showRootScreen(AppAuthState state) {
     _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+    _callCenter?.dispose();
+    _callCenter = state == AppAuthState.authenticated
+        ? (CallCenter.forAccount(Hub.current)..start())
+        : null;
     _setAuthState(state);
     final authenticated = state == AppAuthState.authenticated;
     _notificationCoordinator.setAuthenticated(authenticated);
@@ -500,7 +510,16 @@ class _MainAppState extends State<MainApp> {
                   _settings.hasLoaded && _authState != AppAuthState.checking,
               isRoomListRoot: _authState == AppAuthState.authenticated,
               pageDepth: _pageDepthObserver.depth,
-              child: AppShortcuts(child: MenuRowButtonTheme(child: child!)),
+              child: AppShortcuts(
+                child: MenuRowButtonTheme(
+                  child: CallLayer(
+                    center: _callCenter,
+                    navigatorKey: _navigatorKey,
+                    pageDepth: _pageDepthObserver.depth,
+                    child: child!,
+                  ),
+                ),
+              ),
             ),
             home: _AppRoot(
               authState: _authState,

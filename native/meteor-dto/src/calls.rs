@@ -22,6 +22,29 @@ pub struct CallSessionData {
     pub membership: CallMembershipData,
     /// `None` until the server was asked what it supports.
     pub capabilities: Option<CallCapabilitiesData>,
+    /// The ring this device sent when it started the call, until someone
+    /// else is in it or this device leaves.
+    pub ring: Option<OutgoingRingData>,
+}
+
+/// What became of the notification this device rang the others with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutgoingRingData {
+    pub event_id: String,
+    pub state: OutgoingRingStateData,
+    /// When it stops ringing by its own lifetime.
+    pub expires_at_millis: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OutgoingRingStateData {
+    Ringing,
+    /// Everyone a direct chat rang declined it.
+    Declined,
+    /// Its lifetime ran out with nobody else in the call.
+    Unanswered,
 }
 
 /// Who the power levels let write call memberships, which joining needs, in

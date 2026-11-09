@@ -1,0 +1,1017 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:livekit_client/livekit_client.dart' show MediaDevice;
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/call_session.dart';
+import 'package:meteor/pages/call/call_button.dart';
+import 'package:meteor/pages/call/call_layer.dart';
+import 'package:meteor/pages/call/call_mini_bar.dart';
+import 'package:meteor/pages/call/call_page.dart';
+import 'package:meteor/pages/call/call_scope.dart';
+import 'package:meteor/pages/call/call_widgets.dart';
+import 'package:meteor/pages/call/incoming_call.dart';
+import 'package:meteor/pages/call/call_status.dart';
+import 'package:meteor/services/call/call_center.dart';
+import 'package:meteor/services/call/call_media_controller.dart';
+import 'package:meteor/services/call/call_media_devices.dart';
+import 'package:meteor/services/native/hub.dart';
+
+import 'call_fakes.dart';
+
+const _en = Locale('en');
+const _zh = Locale('zh', 'Hans');
+
+/// Pumps an app with the call layer over [home]. Animations are off, as
+/// people who turn them off get them, so that the ringing avatar keeps still
+/// and the app settles.
+Future<void> pumpCallApp(
+  WidgetTester tester,
+  CallHarness harness, {
+  Widget? home,
+  Locale locale = _en,
+  Size? size,
+  ValueListenable<int>? pageDepth,
+}) async {
+  if (size != null) {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+  }
+  final navigatorKey = GlobalKey<NavigatorState>();
+  await tester.pumpWidget(
+    MaterialApp(
+      navigatorKey: navigatorKey,
+      locale: locale,
+      localizationsDelegates: appLocalizationsDelegates,
+      supportedLocales: appSupportedLocales,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: true),
+        child: CallLayer(
+          center: harness.center,
+          navigatorKey: navigatorKey,
+          pageDepth: pageDepth,
+          child: child!,
+        ),
+      ),
+      home:
+          home ??
+          Scaffold(
+            appBar: AppBar(
+              title: const Text('Bob'),
+              actions: const [CallButton(roomId: dm)],
+            ),
+          ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+/// The call the harness is in, with Bob and connected media.
+CallMediaState talking({
+  List<CallMediaParticipant>? participants,
+  bool encrypted = true,
+  Uri? sfu,
+}) => mediaState(
+  session: CallSession(
+    roomId: dm,
+    slot: const CallSlot(status: CallSlotStatus.open, canOpen: false),
+    mediaEncrypted: encrypted,
+    participants: [
+      participant(me, own: true, joinedAt: DateTime.now()),
+      participant(bob, joinedAt: DateTime.now()),
+    ],
+    own: const OwnCall(state: OwnCallState.joined),
+    canJoin: true,
+    membership: const CallMembership(
+      mayPublish: true,
+      membersMayPublish: true,
+      canOpenToMembers: false,
+    ),
+  ),
+  phase: CallMediaPhase.connected,
+  participants: participants ?? [peerMedia()],
+  sfu: sfu ?? Uri.parse('wss://sfu.example.org'),
+);
+
+Future<void> pumpCallView(
+  WidgetTester tester, {
+  required CallStatus status,
+  required CallMediaState media,
+  bool microphoneDenied = false,
+  List<String>? log,
+  Size size = const Size(400, 800),
+  Locale locale = _en,
+}) async {
+  final calls = log ?? <String>[];
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MaterialApp(
+      locale: locale,
+      localizationsDelegates: appLocalizationsDelegates,
+      supportedLocales: appSupportedLocales,
+      home: CallView(
+        status: status,
+        media: media,
+        roomName: 'Bob',
+        peerName: 'Bob',
+        microphoneDenied: microphoneDenied,
+        onMinimize: () => calls.add('minimize'),
+        onOpenChat: () => calls.add('open chat'),
+        onHangUp: () => calls.add('hang up'),
+        onClose: () => calls.add('close'),
+        onRetry: () => calls.add('retry'),
+        onAllowMicrophone: () => calls.add('allow microphone'),
+        onSetMicrophone: (enabled) => calls.add('microphone $enabled'),
+        onUseDevice: (device) => calls.add('use ${device.deviceId}'),
+      ),
+    ),
+  );
+  await tester.pump();
+}
+
+void main() {
+  group('ringing', () {
+    testWidgets('a ringing call shows over the page and is answered', (
+      tester,
+    ) async {
+      final harness = CallHarness();
+      await harness.center.start();
+      await pumpCallApp(tester, harness);
+      harness.directory.ring([incoming()]);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Incoming voice call'), findsOneWidget);
+      expect(find.text('Bob'), findsWidgets);
+
+      await tester.tap(find.text('Answer'));
+      await tester.pumpAndSettle();
+      expect(harness.log, contains('join $dm audio mic=true camera=false'));
+      expect(find.byType(CallPage), findsOneWidget);
+      expect(find.text('Incoming voice call'), findsNothing);
+
+      harness.media.single.tell(
+        mediaState(
+          session: callSession(own: OwnCallState.joined),
+          phase: CallMediaPhase.connected,
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Waiting for others…'), findsOneWidget);
+
+      harness.media.single.tell(talking());
+      await tester.pump();
+      expect(find.textContaining(RegExp(r'^\d+:\d\d$')), findsOneWidget);
+      expect(find.text('sfu.example.org'), findsOneWidget);
+    });
+
+    testWidgets('a video call comes in as a voice call and is answered '
+        'without the camera, and a call in a group room names it', (
+      tester,
+    ) async {
+      final harness = CallHarness();
+      harness.directory.rooms['!group:x'] = const CallRoomInfo(
+        name: 'Team',
+        isDirect: false,
+      );
+      await harness.center.start();
+      await pumpCallApp(tester, harness);
+      harness.directory.ring([
+        incoming(
+          roomId: '!group:x',
+          kind: IncomingCallKind.notification,
+          intent: CallIntent.video,
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('Incoming voice call · Call in Team'), findsOneWidget);
+
+      await tester.tap(find.text('Answer'));
+      await tester.pumpAndSettle();
+      expect(
+        harness.log,
+        contains('join !group:x audio mic=true camera=false'),
+      );
+    });
+
+    testWidgets('declining names the call, and a failure stays on the card', (
+      tester,
+    ) async {
+      final harness = CallHarness();
+      harness.directory.declineError = const HubException(
+        'offline',
+        code: HubErrorCode.network,
+      );
+      await harness.center.start();
+      await pumpCallApp(tester, harness);
+      harness.directory.ring([incoming()]);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Decline'));
+      await tester.pumpAndSettle();
+      expect(harness.log, contains('decline $dm \$ring'));
+      expect(find.textContaining('No network connection'), findsOneWidget);
+      expect(find.text('Incoming voice call'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+
+      harness.directory.ring(const []);
+      await tester.pumpAndSettle();
+      expect(find.text('Incoming voice call'), findsNothing);
+    });
+
+    testWidgets('the keyboard answers and declines', (tester) async {
+      final harness = CallHarness();
+      await harness.center.start();
+      await pumpCallApp(
+        tester,
+        harness,
+        home: const Scaffold(body: TextField(autofocus: true)),
+      );
+      harness.directory.ring([incoming()]);
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(harness.log, contains('decline $dm \$ring'));
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(harness.log, contains('join $dm audio mic=true camera=false'));
+      expect(find.byType(CallPage), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  });
+
+  group('call button', () {
+    testWidgets('starts a call, which rings until someone comes', (
+      tester,
+    ) async {
+      final harness = CallHarness();
+      await pumpCallApp(tester, harness);
+
+      await tester.tap(find.byTooltip('Start voice call'));
+      await tester.pumpAndSettle();
+      expect(harness.log, [
+        'ask microphone',
+        'start $dm',
+        'join $dm audio mic=true camera=false',
+      ]);
+      harness.media.single.tell(
+        mediaState(
+          session: callSession(own: OwnCallState.joined),
+          phase: CallMediaPhase.connected,
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Calling…'), findsOneWidget);
+    });
+
+    testWidgets('joins a call going on, and goes back to one it is in', (
+      tester,
+    ) async {
+      final harness = CallHarness();
+      harness.link.sessionsByRoom[dm] = callSession(others: [bob]);
+      await pumpCallApp(tester, harness);
+      expect(find.byTooltip('Join call'), findsOneWidget);
+
+      harness.link.tell(callSession(own: OwnCallState.joined, others: [bob]));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Return to call'), findsOneWidget);
+    });
+
+    testWidgets('admins open the room for calls, then call', (tester) async {
+      final harness = CallHarness();
+      harness.link.sessionsByRoom[dm] = callSession(
+        slot: CallSlotStatus.absent,
+        canJoin: false,
+        canOpen: true,
+      );
+      harness.directory.openError = const HubException(
+        'no',
+        code: HubErrorCode.forbidden,
+      );
+      await pumpCallApp(tester, harness);
+
+      await tester.tap(find.byTooltip('Start voice call'));
+      await tester.pumpAndSettle();
+      expect(find.text('Calls are off in this room'), findsOneWidget);
+      await tester.tap(find.text('Turn on calls'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Could not turn on calls'), findsOneWidget);
+      expect(harness.log, ['open slot $dm']);
+
+      harness.directory.openError = null;
+      await tester.tap(find.text('Turn on calls'));
+      await tester.pumpAndSettle();
+      expect(harness.log, [
+        'open slot $dm',
+        'open slot $dm',
+        'ask microphone',
+        'start $dm',
+        'join $dm audio mic=true camera=false',
+      ]);
+      expect(find.byType(CallPage), findsOneWidget);
+    });
+
+    testWidgets('others are told an admin has to open the room first', (
+      tester,
+    ) async {
+      final harness = CallHarness();
+      harness.link.sessionsByRoom[dm] = callSession(
+        slot: CallSlotStatus.absent,
+        canJoin: false,
+      );
+      await pumpCallApp(tester, harness);
+
+      await tester.tap(find.byTooltip('Start voice call'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('An admin has not turned on calls in this room yet.'),
+        findsOneWidget,
+      );
+      expect(harness.log, isEmpty);
+    });
+
+    testWidgets('the same in Chinese', (tester) async {
+      final harness = CallHarness();
+      harness.link.sessionsByRoom[dm] = callSession(
+        slot: CallSlotStatus.absent,
+        canJoin: false,
+      );
+      await pumpCallApp(tester, harness, locale: _zh);
+      await tester.tap(find.byTooltip('发起语音通话'));
+      await tester.pumpAndSettle();
+      expect(find.text('管理员尚未开启通话。'), findsOneWidget);
+    });
+
+    testWidgets('nothing shows without the call layer', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(body: CallButton(roomId: dm)),
+        ),
+      );
+      expect(find.byType(IconButton), findsNothing);
+    });
+  });
+
+  group('call screen', () {
+    testWidgets('goes to the bar and back, and hanging up closes it', (
+      tester,
+    ) async {
+      final harness = CallHarness();
+      await pumpCallApp(tester, harness);
+      await tester.tap(find.byTooltip('Start voice call'));
+      await tester.pumpAndSettle();
+      harness.media.single.tell(talking());
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Minimize call'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CallPage), findsNothing);
+      expect(find.byType(CallMiniBar), findsOneWidget);
+      final semantics = tester.ensureSemantics();
+      await tester.pump();
+      expect(find.bySemanticsLabel('Call with Bob'), findsOneWidget);
+      semantics.dispose();
+
+      await tester.tap(find.byType(CallMiniBar));
+      await tester.pumpAndSettle();
+      expect(find.byType(CallPage), findsOneWidget);
+      expect(find.byType(CallMiniBar), findsNothing);
+
+      await tester.tap(find.byTooltip('Hang up'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CallPage), findsNothing);
+      expect(find.byType(CallMiniBar), findsNothing);
+      expect(harness.log, containsAllInOrder(['leave $dm', 'dispose $dm']));
+    });
+
+    testWidgets('tells when the other one hung up, until closed', (
+      tester,
+    ) async {
+      final harness = CallHarness();
+      await pumpCallApp(tester, harness);
+      await tester.tap(find.byTooltip('Start voice call'));
+      await tester.pumpAndSettle();
+      final media = harness.media.single..tell(talking());
+      await tester.pump();
+
+      media.tell(
+        mediaState(
+          session: callSession(own: OwnCallState.joined),
+          phase: CallMediaPhase.connected,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Bob hung up'), findsOneWidget);
+      expect(find.text('Call ended'), findsOneWidget);
+      expect(harness.log.last, 'leave $dm');
+
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CallPage), findsNothing);
+      expect(harness.center.active, isNull);
+    });
+
+    testWidgets('tells when the call it rang was declined or not answered', (
+      tester,
+    ) async {
+      for (final (ring, text) in [
+        (OutgoingRingState.declined, 'Bob declined'),
+        (OutgoingRingState.unanswered, 'No answer'),
+      ]) {
+        final harness = CallHarness();
+        await pumpCallApp(tester, harness);
+        await tester.tap(find.byTooltip('Start voice call'));
+        await tester.pumpAndSettle();
+        harness.media.single.tell(
+          mediaState(
+            session: callSession(own: OwnCallState.joined, ring: ring),
+            phase: CallMediaPhase.connected,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(text), findsOneWidget);
+        expect(find.text('Call ended'), findsOneWidget);
+        expect(harness.log.last, 'leave $dm');
+      }
+    });
+
+    testWidgets('shows the far side muting', (tester) async {
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.inCall),
+        media: talking(participants: [peerMedia(audioMuted: true)]),
+      );
+      expect(find.text('Muted'), findsOneWidget);
+
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.inCall),
+        media: talking(),
+      );
+      expect(find.text('Muted'), findsNothing);
+    });
+
+    testWidgets('warns of unencrypted media and an unverified device', (
+      tester,
+    ) async {
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.inCall),
+        media: talking(
+          encrypted: false,
+          participants: [peerMedia(unverified: true, undecryptable: true)],
+        ),
+      );
+      expect(find.text('Media is not encrypted'), findsOneWidget);
+      expect(find.text('The other device is not verified'), findsOneWidget);
+      expect(find.text("Cannot decrypt Bob's audio"), findsOneWidget);
+
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.inCall),
+        media: talking(),
+      );
+      expect(find.text('Media is not encrypted'), findsNothing);
+      expect(find.text('The other device is not verified'), findsNothing);
+    });
+
+    testWidgets('mutes by button and keyboard', (tester) async {
+      final log = <String>[];
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.inCall),
+        media: talking(),
+        log: log,
+      );
+      await tester.tap(find.byTooltip('Mute'));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(log, ['microphone false', 'microphone false']);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('chooses where the audio plays', (tester) async {
+      final log = <String>[];
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.inCall),
+        media: mediaState(
+          session: talking().session,
+          phase: CallMediaPhase.connected,
+          devices: const CallMediaDevices(
+            audioOutputs: [
+              MediaDevice('speaker', 'Speaker', 'audiooutput', null),
+              MediaDevice('headset', 'Headset', 'audiooutput', null),
+            ],
+            audioInputs: [MediaDevice('mic', 'Built-in', 'audioinput', null)],
+            choice: CallDeviceChoice(audioInput: false, audioOutput: true),
+          ),
+        ),
+        log: log,
+      );
+      await tester.tap(find.byTooltip('Audio devices'));
+      await tester.pumpAndSettle();
+      expect(find.text('Built-in'), findsNothing, reason: 'not choosable');
+      await tester.tap(find.text('Headset'));
+      await tester.pumpAndSettle();
+      expect(log, ['use headset']);
+    });
+
+    testWidgets('failures are told on the screen, with a way to retry', (
+      tester,
+    ) async {
+      final cases = {
+        const CallMediaFailed(CallMediaFailure.noAudioService):
+            'No sound service is running, which calls need.',
+        const CallMediaFailed(CallMediaFailure.sfuUnreachable):
+            'Could not reach the call server',
+        const CallMediaFailed(CallMediaFailure.replaced):
+            'The call was taken over on another device',
+        const CallMediaFailed(CallMediaFailure.session):
+            'Could not get into the call',
+        const CallMediaFailed(CallMediaFailure.media):
+            "Could not start the call's audio",
+        const CallJoinFailure(HubErrorCode.forbidden):
+            'Could not join the call: ',
+      };
+      for (final MapEntry(key: failure, value: text) in cases.entries) {
+        final log = <String>[];
+        await pumpCallView(
+          tester,
+          status: CallStatus(CallStage.failed, failure: failure),
+          media: mediaState(),
+          log: log,
+        );
+        expect(find.textContaining(text), findsOneWidget, reason: text);
+        await tester.tap(find.text('Try again'));
+        expect(log, ['retry']);
+      }
+    });
+
+    testWidgets('asks for the microphone again', (tester) async {
+      final log = <String>[];
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.inCall),
+        media: talking(),
+        microphoneDenied: true,
+        log: log,
+      );
+      expect(
+        find.text('Meteor may not use the microphone, so nobody hears you.'),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Unmute'), findsOneWidget);
+      await tester.tap(find.text('Allow microphone'));
+      expect(log, ['allow microphone']);
+    });
+
+    testWidgets('a microphone that failed is tried again', (tester) async {
+      final log = <String>[];
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.inCall),
+        media: mediaState(
+          session: talking().session,
+          phase: CallMediaPhase.connected,
+          microphoneFailed: true,
+        ),
+        log: log,
+      );
+      expect(find.text('The microphone could not be used.'), findsOneWidget);
+      await tester.tap(find.text('Try again'));
+      expect(log, ['microphone true']);
+    });
+
+    testWidgets('every state fits a phone and a desktop, in both languages', (
+      tester,
+    ) async {
+      final everything = talking(
+        encrypted: false,
+        participants: [
+          peerMedia(audioMuted: true, unverified: true, undecryptable: true),
+        ],
+        sfu: Uri.parse('wss://a-very-long-sfu-host-name.example.org:7880'),
+      );
+      for (final size in const [Size(360, 640), Size(1280, 720)]) {
+        for (final locale in const [_en, _zh]) {
+          for (final status in [
+            const CallStatus(CallStage.ringing),
+            const CallStatus(CallStage.inCall),
+            const CallStatus(
+              CallStage.failed,
+              failure: CallMediaFailed(CallMediaFailure.noAudioService),
+            ),
+            const CallStatus(CallStage.ended, end: CallEnd.othersLeft),
+            const CallStatus(CallStage.ended, end: CallEnd.declined),
+            const CallStatus(CallStage.ended, end: CallEnd.unanswered),
+          ]) {
+            await pumpCallView(
+              tester,
+              status: status,
+              media: everything,
+              microphoneDenied: true,
+              size: size,
+              locale: locale,
+            );
+            expect(tester.takeException(), isNull, reason: '$size $locale');
+          }
+        }
+      }
+    });
+  });
+
+  group('layout', () {
+    testWidgets('on a phone, a ringing call takes the whole page', (
+      tester,
+    ) async {
+      final harness = CallHarness();
+      await harness.center.start();
+      await pumpCallApp(tester, harness, size: const Size(400, 800));
+      harness.directory.ring([incoming()]);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Incoming call'), findsOneWidget);
+      expect(
+        tester.getSize(find.byType(IncomingCallView)),
+        const Size(400, 800),
+      );
+      expect(
+        find.descendant(
+          of: find.byType(IncomingCallView),
+          matching: find.byType(ModalBarrier),
+        ),
+        findsNothing,
+      );
+      final decline = tester.getCenter(find.text('Decline'));
+      final answer = tester.getCenter(find.text('Answer'));
+      expect(decline.dx, lessThan(200));
+      expect(answer.dx, greaterThan(200));
+      expect(decline.dy, answer.dy);
+
+      await tester.tap(find.text('Answer'));
+      await tester.pumpAndSettle();
+      expect(harness.log, contains('join $dm audio mic=true camera=false'));
+      expect(find.byType(IncomingCallView), findsNothing);
+      expect(find.byType(CallPage), findsOneWidget);
+    });
+
+    testWidgets('on a desktop, a ringing call is a dialog that tells its '
+        'shortcuts', (tester) async {
+      final harness = CallHarness();
+      await harness.center.start();
+      await pumpCallApp(tester, harness, size: const Size(1280, 800));
+      harness.directory.ring([incoming()]);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Incoming call'), findsNothing);
+      expect(find.text('Incoming voice call'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(IncomingCallView),
+          matching: find.byType(ModalBarrier),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Ctrl+Shift+A to answer · Ctrl+Shift+D to decline'),
+        findsOneWidget,
+      );
+      final colorScheme = Theme.of(
+        tester.element(find.byType(IncomingCallView)),
+      ).colorScheme;
+      final declineStyle = tester
+          .widget<ButtonStyleButton>(
+            find.ancestor(
+              of: find.text('Decline'),
+              matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+            ),
+          )
+          .style;
+      expect(
+        declineStyle?.backgroundColor?.resolve({}),
+        colorScheme.errorContainer,
+      );
+      expect(
+        tester.getCenter(find.text('Decline')).dy,
+        tester.getCenter(find.text('Answer')).dy,
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('next to a list, the call screen takes only the detail pane, '
+        'and the list holds the bar once it is minimized', (tester) async {
+      final harness = CallHarness();
+      final paneKey = GlobalKey<NavigatorState>();
+      await pumpCallApp(
+        tester,
+        harness,
+        size: const Size(1280, 800),
+        pageDepth: ValueNotifier(1),
+        home: _ListDetailHost(paneKey: paneKey),
+      );
+      await tester.tap(find.byTooltip('Start voice call'));
+      await tester.pumpAndSettle();
+      harness.media.single.tell(talking());
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('detail pane')),
+          matching: find.byType(CallPage),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Rooms'), findsOneWidget);
+      expect(tester.getTopLeft(find.byType(CallView)).dx, 320);
+
+      await tester.tap(find.byTooltip('Minimize call'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CallPage), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('list pane')),
+          matching: find.byType(CallMiniBar),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(CallMiniBar), findsOneWidget, reason: 'not the layer');
+      expect(
+        find.textContaining(RegExp(r'^In call · \d+:\d\d$')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byTooltip('Mute'));
+      await tester.pump();
+      expect(harness.log, contains('microphone false'));
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(CallMiniBar),
+          matching: find.text('Bob'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('detail pane')),
+          matching: find.byType(CallPage),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byTooltip('Minimize call'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Hang up'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CallMiniBar), findsNothing);
+      expect(harness.log, contains('leave $dm'));
+    });
+
+    testWidgets('over other pages, the layer floats the bar at the bottom, '
+        'out of the way of the keyboard', (tester) async {
+      final harness = CallHarness();
+      await pumpCallApp(
+        tester,
+        harness,
+        size: const Size(400, 800),
+        pageDepth: ValueNotifier(2),
+      );
+      await tester.tap(find.byTooltip('Start voice call'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Minimize call'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CallMiniBar), findsOneWidget);
+      expect(tester.getBottomLeft(find.byType(CallMiniBar)).dy, 792);
+      expect(
+        tester.getBottomLeft(find.byType(Scaffold).first).dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(CallMiniBar)).dy),
+      );
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pump();
+      expect(find.byType(CallMiniBar), findsNothing);
+    });
+
+    testWidgets('the person pulses until the call reaches them, then rings '
+        'in primary while they speak; the SFU shows only then', (tester) async {
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.ringing),
+        media: talking(),
+      );
+      var avatar = tester.widget<CallAvatar>(find.byType(CallAvatar));
+      expect(avatar.pulsing, isTrue);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tester.hasRunningAnimations, isTrue);
+      expect(find.text('sfu.example.org'), findsNothing);
+      expect(find.text('Calling…'), findsOneWidget);
+
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.inCall),
+        media: talking(participants: [peerMedia(speaking: true)]),
+      );
+      avatar = tester.widget<CallAvatar>(find.byType(CallAvatar));
+      expect(avatar.pulsing, isFalse);
+      expect(avatar.speaking, isTrue);
+      await tester.pumpAndSettle();
+      final ring =
+          tester
+                  .widget<AnimatedContainer>(
+                    find.descendant(
+                      of: find.byType(CallAvatar),
+                      matching: find.byType(AnimatedContainer),
+                    ),
+                  )
+                  .decoration!
+              as BoxDecoration;
+      final colorScheme = Theme.of(tester.element(find.byType(CallView)))
+          .colorScheme;
+      expect((ring.border! as Border).top.color, colorScheme.primary);
+
+      await tester.tap(find.text('sfu.example.org'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          "This server relays the call's audio and can see your IP address.",
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the controls share one shape, and only hanging up is red', (
+      tester,
+    ) async {
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.inCall),
+        media: mediaState(
+          session: talking().session,
+          phase: CallMediaPhase.connected,
+          devices: const CallMediaDevices(
+            audioOutputs: [
+              MediaDevice('speaker', 'Speaker', 'audiooutput', null),
+            ],
+            audioInputs: [],
+            choice: CallDeviceChoice(audioInput: false, audioOutput: true),
+          ),
+        ),
+      );
+      final colorScheme = Theme.of(tester.element(find.byType(CallView)))
+          .colorScheme;
+      final actions = tester
+          .widgetList<RoundCallAction>(find.byType(RoundCallAction))
+          .toList();
+      expect(actions.map((a) => a.label), ['Mute', 'Audio devices', 'Hang up']);
+      expect(actions.map((a) => a.background), [
+        colorScheme.secondaryContainer,
+        colorScheme.secondaryContainer,
+        colorScheme.error,
+      ]);
+      final sizes = [
+        for (final finder
+            in find
+                .descendant(
+                  of: find.byType(CallConsole),
+                  matching: find.byType(IconButton),
+                )
+                .evaluate())
+          tester.getSize(find.byWidget(finder.widget)),
+      ];
+      expect(sizes.toSet(), {const Size(64, 64)});
+    });
+
+    testWidgets('unencrypted media is a banner that explains itself', (
+      tester,
+    ) async {
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.inCall),
+        media: talking(encrypted: false),
+      );
+      final colorScheme = Theme.of(tester.element(find.byType(CallView)))
+          .colorScheme;
+      final banner = tester.widget<Material>(
+        find
+            .ancestor(
+              of: find.text('Media is not encrypted'),
+              matching: find.byType(Material),
+            )
+            .first,
+      );
+      expect(banner.color, colorScheme.errorContainer);
+      expect(
+        tester.getTopLeft(find.text('Media is not encrypted')).dy,
+        lessThan(tester.getTopLeft(find.byType(CallAvatar)).dy),
+      );
+
+      await tester.tap(find.text('Learn more'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          "This room is not encrypted, so the call's audio passes the server "
+          'unencrypted.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the chat button of the app bar goes to the room', (
+      tester,
+    ) async {
+      final log = <String>[];
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.inCall),
+        media: talking(),
+        log: log,
+      );
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.text('Bob')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Open chat'));
+      await tester.tap(find.byTooltip('Minimize call'));
+      expect(log, ['open chat', 'minimize']);
+    });
+  });
+}
+
+/// A list with a detail pane next to it, which takes the call screen like
+/// the room list does in wide windows.
+class _ListDetailHost extends StatefulWidget {
+  const _ListDetailHost({required this.paneKey});
+
+  final GlobalKey<NavigatorState> paneKey;
+
+  @override
+  State<_ListDetailHost> createState() => _ListDetailHostState();
+}
+
+class _ListDetailHostState extends State<_ListDetailHost> {
+  CallScreenPlacement? _placement;
+
+  NavigatorState? _paneNavigator() => widget.paneKey.currentState;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _placement = CallScope.maybeOf(context)?.placement?..attach(_paneNavigator);
+  }
+
+  @override
+  void dispose() {
+    _placement?.detach(_paneNavigator);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Row(
+        children: [
+          SizedBox(
+            key: const ValueKey('list pane'),
+            width: 320,
+            child: const Column(
+              children: [
+                Expanded(child: Center(child: Text('Rooms'))),
+                CallMiniBarSlot(),
+              ],
+            ),
+          ),
+          Expanded(
+            child: KeyedSubtree(
+              key: const ValueKey('detail pane'),
+              child: Navigator(
+                key: widget.paneKey,
+                onGenerateRoute: (_) => MaterialPageRoute<void>(
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(
+                      title: const Text('Bob'),
+                      actions: const [CallButton(roomId: dm)],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

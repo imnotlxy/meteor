@@ -2679,6 +2679,168 @@
       }
     }
   },
+  "callStartVoice": "Start voice call",
+  "@callStartVoice": {
+    "description": "Chat header button that starts a voice call in the room."
+  },
+  "callJoin": "Join call",
+  "@callJoin": {
+    "description": "Chat header button when someone is in the room's call already."
+  },
+  "callReturn": "Return to call",
+  "@callReturn": {
+    "description": "Chat header button and ongoing call bar: shows the call this device is in."
+  },
+  "callOpenSlotTitle": "Calls are off in this room",
+  "callOpenSlotBody": "Turn calls on so that every member can start and join them.",
+  "callOpenSlotAction": "Turn on calls",
+  "@callOpenSlotAction": {
+    "description": "Button for admins and moderators that opens a room for calls."
+  },
+  "callOpenSlotFailed": "Could not turn on calls",
+  "callUnavailableTitle": "Calls unavailable",
+  "callNotOpened": "An admin has not turned on calls in this room yet.",
+  "callKeptOut": "Your role in this room does not allow joining calls.",
+  "callUnknownEncryption": "Calls in this room use an encryption Meteor does not support.",
+  "callNoSfu": "Your homeserver does not offer calls.",
+  "callIncomingVoice": "Incoming voice call",
+  "callIncomingInRoom": "Call in {room}",
+  "@callIncomingInRoom": {
+    "placeholders": {
+      "room": {
+        "type": "String"
+      }
+    }
+  },
+  "callAnswer": "Answer",
+  "callDecline": "Decline",
+  "callCalling": "Calling…",
+  "@callCalling": {
+    "description": "Status of a call this device started while nobody else is in it."
+  },
+  "callWaiting": "Waiting for others…",
+  "callConnecting": "Connecting…",
+  "callReconnecting": "Reconnecting…",
+  "callEnded": "Call ended",
+  "callEndOthersLeft": "{name} hung up",
+  "@callEndOthersLeft": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "callEndRemovedElsewhere": "The call was ended on another device",
+  "callEndSlotClosed": "Calls were turned off in this room",
+  "callEndDeclined": "{name} declined",
+  "@callEndDeclined": {
+    "description": "The one a call this device started rang declined it.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "callEndUnanswered": "No answer",
+  "@callEndUnanswered": {
+    "description": "Nobody answered the ring of a call this device started before it ran out."
+  },
+  "callSfu": "Connected via {host}",
+  "@callSfu": {
+    "description": "The media server (SFU) of the call, which sees the user's IP address.",
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "callSfuExplanation": "This server relays the call's audio and can see your IP address.",
+  "callMediaNotEncrypted": "Media is not encrypted",
+  "callMediaNotEncryptedDetails": "This room is not encrypted, so the call's audio passes the server unencrypted.",
+  "callPeerUnverified": "The other device is not verified",
+  "callPeerUnverifiedDetails": "Its owner has not set up cross-signing, so nobody can vouch for it.",
+  "callPeerUndecryptable": "Cannot decrypt {name}'s audio",
+  "@callPeerUndecryptable": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "callPeerMuted": "Muted",
+  "@callPeerMuted": {
+    "description": "Shown next to the other person's name while their microphone is off."
+  },
+  "callMute": "Mute",
+  "callUnmute": "Unmute",
+  "callHangUp": "Hang up",
+  "callAudioDevices": "Audio devices",
+  "callAudioOutput": "Speaker",
+  "@callAudioOutput": {
+    "description": "Section of the audio device menu listing where call audio plays."
+  },
+  "callAudioInput": "Microphone",
+  "callMinimize": "Minimize call",
+  "callClose": "Close",
+  "callOpenChat": "Open chat",
+  "@callOpenChat": {
+    "description": "Call screen app bar button that goes to the chat of the call's room."
+  },
+  "callLearnMore": "Learn more",
+  "@callLearnMore": {
+    "description": "Button on a call warning banner or the SFU chip that explains it."
+  },
+  "callIncomingTitle": "Incoming call",
+  "@callIncomingTitle": {
+    "description": "Title of the full-page incoming call screen on phones."
+  },
+  "callMiniInCall": "In call · {duration}",
+  "@callMiniInCall": {
+    "description": "Minimized call bar while talking.",
+    "placeholders": {
+      "duration": {
+        "type": "String",
+        "example": "3:27"
+      }
+    }
+  },
+  "callIncomingShortcuts": "{answer} to answer · {decline} to decline",
+  "@callIncomingShortcuts": {
+    "description": "Keyboard hint on the incoming call dialog.",
+    "placeholders": {
+      "answer": {
+        "type": "String",
+        "example": "Ctrl+Shift+A"
+      },
+      "decline": {
+        "type": "String",
+        "example": "Ctrl+Shift+D"
+      }
+    }
+  },
+  "callRetry": "Try again",
+  "callMicrophoneDenied": "Meteor may not use the microphone, so nobody hears you.",
+  "callAllowMicrophone": "Allow microphone",
+  "callMicrophoneFailed": "The microphone could not be used.",
+  "callJoinFailed": "Could not join the call",
+  "callNoAudioService": "No sound service is running, which calls need.",
+  "callSessionFailed": "Could not get into the call",
+  "callSfuUnreachable": "Could not reach the call server",
+  "callReplaced": "The call was taken over on another device",
+  "callMediaFailed": "Could not start the call's audio",
+  "callWith": "Call with {name}",
+  "@callWith": {
+    "description": "Spoken name of the minimized call bar, which opens the call screen.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "shortcutsCallsSection": "Calls",
+  "shortcutsAnswerCall": "Answer the ringing call",
+  "shortcutsDeclineCall": "Decline the ringing call",
+  "shortcutsToggleMute": "Mute or unmute in a call",
   "messagePreviewIncomingCall": "Incoming call",
   "@messagePreviewIncomingCall": {
     "description": "Notification preview of a call invitation."

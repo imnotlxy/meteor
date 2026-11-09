@@ -1,6 +1,7 @@
 part of 'chat_room_page.dart';
 
 class _ChatHeader extends StatelessWidget {
+  final String roomId;
   final String roomName;
   final String? directUserId;
 
@@ -20,6 +21,7 @@ class _ChatHeader extends StatelessWidget {
 
   const _ChatHeader({
     super.key,
+    required this.roomId,
     required this.roomName,
     this.directUserId,
     this.joinedMembersCount,
@@ -49,6 +51,7 @@ class _ChatHeader extends StatelessWidget {
             children: [
               _buildBackButton(context),
               Expanded(child: _buildRoomTitle(context)),
+              CallButton(roomId: roomId),
               IconButton(
                 icon: const Icon(Icons.search),
                 tooltip: context.l10n.messageSearchTitle,

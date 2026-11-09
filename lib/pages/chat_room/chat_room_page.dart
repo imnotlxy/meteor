@@ -48,6 +48,8 @@ import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/transfer.dart';
 import 'package:meteor/models/trimmed_text.dart';
 import 'package:meteor/models/typing_users.dart';
+import 'package:meteor/pages/call/call_button.dart';
+import 'package:meteor/pages/call/call_scope.dart';
 import 'package:meteor/pages/chat_background_page.dart';
 import 'package:meteor/pages/chat_room/composer_key_handler.dart';
 import 'package:meteor/pages/chat_room/create_poll_dialog.dart';
@@ -1229,6 +1231,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                       )
                     : _ChatHeader(
                         key: const ValueKey('room-header'),
+                        roomId: widget.roomId,
                         roomName: _roomName,
                         directUserId: widget.directUserId,
                         joinedMembersCount: _joinedMembersCount,
