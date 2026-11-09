@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/message_preview.dart';
 
@@ -329,6 +330,10 @@ class RoomMessageBrief {
   /// this message yet, not even that it can't be read.
   final bool awaitsKey;
 
+  /// How the call this message tells of rang for the user when it came;
+  /// `null` for any other message, and a call that did not ring.
+  final IncomingCallKind? ringing;
+
   const RoomMessageBrief({
     this.eventId,
     required this.preview,
@@ -341,6 +346,7 @@ class RoomMessageBrief {
     this.isMention = false,
     this.isReplacement = false,
     this.awaitsKey = false,
+    this.ringing,
   });
 
   /// What a list shows of this message.
@@ -368,6 +374,10 @@ class RoomMessageBrief {
       isMention: json.boolean('isMention'),
       isReplacement: json.boolean('isReplacement'),
       awaitsKey: json.booleanOrNull('awaitsKey') ?? false,
+      ringing: enumFromJsonOrNull(
+        IncomingCallKind.values,
+        json.stringOrNull('ringing'),
+      ),
     );
   }
 }

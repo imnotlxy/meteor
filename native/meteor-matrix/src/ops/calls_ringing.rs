@@ -301,21 +301,45 @@ pub(crate) async fn notification_ringing(
     own_user_id: &UserId,
     event: &Raw<AnySyncTimelineEvent>,
 ) -> Result<Option<IncomingCallData>, StoreError> {
+    let now = now();
+    let (room, own, event) = (room_id.to_owned(), own_user_id.to_owned(), event.clone());
+    store
+        .read(move |tx| ringing_of(tx, &room, &own, &event, now))
+        .await
+}
+
+/// How the notification `event` of `room_id` rings, as `tx` tells: the
+/// room's latest message, which the alerts of the call tell of instead.
+pub(crate) fn ringing_kind(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    own_user_id: &UserId,
+    event: &Raw<AnySyncTimelineEvent>,
+    now: MilliSecondsSinceUnixEpoch,
+) -> Result<Option<IncomingCallKindData>, StoreError> {
+    Ok(ringing_of(tx, room_id, own_user_id, event, now)?.map(|call| call.kind))
+}
+
+/// What only this device knows plays no part: whatever reads the store
+/// reads the same.
+fn ringing_of(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    own_user_id: &UserId,
+    event: &Raw<AnySyncTimelineEvent>,
+    now: MilliSecondsSinceUnixEpoch,
+) -> Result<Option<IncomingCallData>, StoreError> {
     let Some(notification) = NotificationEvent::parse(event) else {
         return Ok(None);
     };
-    let event_id = notification.event_id;
-    let now = now();
-    let (room, own, arrived) = (room_id.to_owned(), own_user_id.to_owned(), [event.clone()]);
-    let invites = store
-        .read(move |tx| read_room_invites(tx, &room, &own, now, &arrived))
-        .await?;
+    let arrived = [event.clone()];
+    let invites = read_room_invites(tx, room_id, own_user_id, now, &arrived)?;
     Ok(invites.and_then(|invites| {
         invites
             .rung(own_user_id, &Local::default(), now)
             .active()
             .into_iter()
-            .find(|ringing| ringing.event_id == event_id)
+            .find(|ringing| ringing.event_id == notification.event_id)
             .map(|ringing| incoming_call(room_id, ringing))
     }))
 }

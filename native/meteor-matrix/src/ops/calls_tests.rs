@@ -1708,6 +1708,85 @@ async fn a_redacted_notification_stops_ringing() {
     ringing(&app, false).await;
 }
 
+/// The room's latest message once it is `event_id`, as the room list shows it.
+fn latest_of(heard: &[Told]) -> Option<Value> {
+    heard.iter().rev().find_map(|heard| {
+        let rows = match heard.name {
+            "room_list" => heard.data.as_array().cloned().unwrap_or_default(),
+            "room_summary" => vec![heard.data.clone()],
+            _ => return None,
+        };
+        rows.into_iter()
+            .find(|row| row["id"] == ROOM)
+            .map(|row| row["lastMessage"].clone())
+    })
+}
+
+async fn latest_message(app: &App, event_id: &str) -> Value {
+    app.heard
+        .until(|heard| latest_of(heard).is_some_and(|message| message["eventId"] == event_id))
+        .await;
+    latest_of(&app.heard.all()).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_ringing_call_is_the_latest_message_with_how_it_rings() {
+    let mut state = open_slot();
+    state.push(bobs_membership());
+    let (app, _account, _heard) = in_room("calls-ring-preview", state, STATE_ONLY, 0).await;
+
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+
+    let message = latest_message(&app, "$ring").await;
+    assert_eq!(message["preview"]["type"], "call");
+    assert_eq!(message["ringing"], "ring");
+}
+
+#[tokio::test]
+async fn a_call_telling_of_itself_is_the_latest_message_with_how_it_rings() {
+    let mut state = open_slot();
+    state.push(bobs_membership());
+    let (app, _account, _heard) = in_room("calls-notify-preview", state, STATE_ONLY, 0).await;
+
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "notification")] } }))
+        .await;
+
+    assert_eq!(
+        latest_message(&app, "$ring").await["ringing"],
+        "notification"
+    );
+}
+
+#[tokio::test]
+async fn a_call_that_does_not_ring_is_the_latest_message_as_any_other() {
+    let (app, _account, _heard) =
+        in_room("calls-hung-up-preview", open_slot(), STATE_ONLY, 0).await;
+
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+
+    let message = latest_message(&app, "$ring").await;
+    assert_eq!(message["preview"]["type"], "call");
+    assert!(message.get("ringing").is_none(), "{message}");
+}
+
+#[tokio::test]
+async fn a_call_rings_in_the_latest_message_once_its_caller_comes_into_it() {
+    let (app, _account, _heard) =
+        in_room("calls-late-caller-preview", open_slot(), STATE_ONLY, 0).await;
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+    assert!(latest_message(&app, "$ring").await.get("ringing").is_none());
+
+    app.sync_rooms(json!({ ROOM: { "required_state": [bobs_membership()], "timeline": [] } }))
+        .await;
+
+    app.heard
+        .until(|heard| latest_of(heard).is_some_and(|message| message["ringing"] == "ring"))
+        .await;
+}
+
 #[tokio::test]
 async fn answering_stops_the_ringing_for_good() {
     let mut state = open_slot();

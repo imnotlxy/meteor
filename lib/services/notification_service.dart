@@ -653,6 +653,93 @@ class NotificationService {
     });
   }
 
+  /// Takes the line of [notification] out of its room's notification, for a
+  /// message that turned out to be told of otherwise, as a call is by its
+  /// own alerts. The notification goes once nothing else is left in it;
+  /// messages shown since stay, without alerting anyone again, and one on its
+  /// way still comes as it would have.
+  Future<void> withdrawMessage(RoomNotification notification) async {
+    await init();
+    final roomId = notification.roomId;
+    final line = notification.line;
+    final id = notificationIdFor(
+      notification.accountId ?? _runningAccountId(),
+      roomId,
+    );
+    await _showsUnderWay[id]?.catchError((Object _) {});
+
+    final linux = _linux;
+    if (linux != null) {
+      final conversation = _conversations[id];
+      if (conversation == null ||
+          !linux.shows(roomId) ||
+          !conversation.removeLine(line)) {
+        return;
+      }
+      if (conversation.lines.isEmpty) {
+        _dropShown(id);
+        await linux.close(roomId);
+      } else {
+        await _showOnLinux(linux, conversation, silently: true);
+      }
+      return;
+    }
+
+    if (_isAndroid) {
+      await _serializePluginCall(() async {
+        final shown = await _activeStyle(id);
+        final lines = [
+          for (final message in shown?.messages ?? const <Message>[])
+            _lineOf(message),
+        ];
+        final kept = lines.where((shown) => !line.isSameMessageAs(shown));
+        if (kept.length == lines.length) {
+          return;
+        }
+        final pending = _conversations[id];
+        if (kept.isEmpty) {
+          pending?.removeLine(line);
+          if (!(pending?.hasUnshownLines ?? false)) {
+            _dropShown(id);
+          }
+          await _plugin.cancel(id: id);
+          return;
+        }
+        final conversation = _conversations[id] ??= _Conversation();
+        // A message on its way has set where the notification leads.
+        if (!conversation.hasUnshownLines) {
+          final target = NotificationTarget(
+            accountId: notification.accountId ?? _runningAccountId(),
+            roomId: roomId,
+            eventId: notification.eventId,
+            timestamp: line.timestamp,
+          );
+          conversation
+            ..target = await _shownTarget(id, ifUnknown: target) ?? target
+            ..roomName = shown?.conversationTitle ?? notification.roomName
+            ..isDirect = !(shown?.groupConversation ?? !notification.isDirect);
+        }
+        conversation.removeLine(line);
+        await _postConversation(
+          id,
+          conversation,
+          silently: true,
+          without: line,
+          leavesUnshown: true,
+        );
+      });
+      return;
+    }
+
+    await _serializePluginCall(() async {
+      if (_shownEvents[id] != notification.eventId) {
+        return;
+      }
+      _dropShown(id);
+      await _plugin.cancel(id: id);
+    });
+  }
+
   Future<void> _showOnLinux(
     LinuxNotifications linux,
     _Conversation conversation, {
@@ -674,17 +761,21 @@ class NotificationService {
   /// Adds what [conversation] has not shown yet to what the system shows.
   /// Must run as a plugin call, for a show not to read what another one is
   /// about to replace.
+  /// [without] is a line the system shows that is to go.
   Future<void> _postConversation(
     int id,
     _Conversation conversation, {
     Uint8List? largeIcon,
     bool silently = false,
+    NotificationLine? without,
+    bool leavesUnshown = false,
   }) async {
     final shown = await _activeStyle(id);
     final lines = mergeConversation([
       for (final message in shown?.messages ?? const <Message>[])
-        _lineOf(message),
-    ], conversation.takeUnshown());
+        if (without == null || !without.isSameMessageAs(_lineOf(message)))
+          _lineOf(message),
+    ], leavesUnshown ? const [] : conversation.takeUnshown());
     final me = Person(key: _ownPersonKey, name: _l10n.notificationYou);
     await _plugin.show(
       id: id,
@@ -925,6 +1016,12 @@ class NotificationService {
 
   void _forgetNotification(int id) {
     _advanceRoomGeneration(id);
+    _dropShown(id);
+  }
+
+  /// Forgets what the notification [id] shows, but not a show on its way to
+  /// it, which brings what it needs itself.
+  void _dropShown(int id) {
     _conversations.remove(id);
     _shownEvents.remove(id);
     IsolateNameServer.removePortNameMapping(_repliedMark(id));
@@ -1116,6 +1213,19 @@ class _Conversation {
     }
     addLine(line);
     return true;
+  }
+
+  /// Whether a line of the same message was there to take out.
+  bool removeLine(NotificationLine line) {
+    final before = lines.length;
+    lines = [
+      for (final kept in lines)
+        if (!line.isSameMessageAs(kept)) kept,
+    ];
+    if (latestLine?.isSameMessageAs(line) ?? false) {
+      latestLine = null;
+    }
+    return lines.length != before;
   }
 
   List<NotificationLine> takeUnshown() {

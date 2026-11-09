@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/l10n/app_localizations_en.dart';
+import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
 
@@ -87,6 +88,27 @@ void main() {
     expect(invite.inviter?.userId, '@spam:localhost');
     expect(invite.inviter?.displayName, 'Spammer');
     expect(RoomSummary.fromJson(summaryJson(null)).inviter, isNull);
+  });
+
+  test('decodes how the call of the last message rang', () {
+    RoomMessageBrief? lastMessage(String? ringing) => RoomSummary.fromJson({
+      ...summaryJson(null),
+      'lastMessage': {
+        'eventId': r'$call',
+        'preview': {'type': 'call', 'isVideo': false},
+        'timestampMillis': 1,
+        'senderId': '@bob:localhost',
+        'senderName': 'Bob',
+        'isOwnMessage': false,
+        'isSystem': false,
+        'isMention': false,
+        'isReplacement': false,
+        'ringing': ?ringing,
+      },
+    }).lastMessage;
+    expect(lastMessage('ring')?.ringing, IncomingCallKind.ring);
+    expect(lastMessage('notification')?.ringing, IncomingCallKind.notification);
+    expect(lastMessage(null)?.ringing, isNull);
   });
 
   test('decodes the links to the versions of an upgraded room', () {

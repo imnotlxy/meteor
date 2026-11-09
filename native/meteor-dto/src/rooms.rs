@@ -1,4 +1,4 @@
-use super::{MessagePreviewData, UserVerificationStatusData};
+use super::{IncomingCallKindData, MessagePreviewData, UserVerificationStatusData};
 use serde::{Deserialize, Serialize};
 
 /// A room just created. Creating it inside a space also links it from the
@@ -161,6 +161,10 @@ pub struct RoomMessageBriefData {
     /// the message already, and what it says is yet to be settled.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub awaits_key: bool,
+    /// How the call the message tells of rang for the user when the row was
+    /// made, which the incoming call alerts tell of in its place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ringing: Option<IncomingCallKindData>,
 }
 
 #[derive(Serialize)]

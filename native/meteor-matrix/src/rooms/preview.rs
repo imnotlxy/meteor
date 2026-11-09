@@ -16,6 +16,7 @@ use super::{
     row::encoded,
     rules::{RenderedPreview, RoomRules},
 };
+use crate::ops::{now, ringing_kind};
 use meteor_dto::{MessagePreviewData, RoomMessageBriefData};
 use meteor_rules::highlights::current_event;
 use meteor_store::{
@@ -515,7 +516,11 @@ fn event_brief(
     let current =
         edit.and_then(|edit| current_event(effective_raw(event), Some(effective_raw(edit))));
     let shown = current.as_ref().unwrap_or_else(|| effective_raw(event));
-    identified_brief(tx, event, shown, preview, is_system, push, account).map(Some)
+    let mut brief = identified_brief(tx, event, shown, preview, is_system, push, account)?;
+    if matches!(brief.preview, MessagePreviewData::Call { .. }) {
+        brief.ringing = ringing_kind(tx, &event.room_id, &account.user_id, shown, now())?;
+    }
+    Ok(Some(brief))
 }
 
 fn identified_brief(
@@ -541,6 +546,7 @@ fn identified_brief(
         is_mention: push.verdict(shown).highlights,
         is_replacement: false,
         awaits_key: false,
+        ringing: None,
     })
 }
 
@@ -560,6 +566,7 @@ fn invite_brief(inviter: Option<&UserId>, at: MilliSecondsSinceUnixEpoch) -> Roo
         is_mention: false,
         is_replacement: false,
         awaits_key: false,
+        ringing: None,
     }
 }
 
@@ -583,5 +590,6 @@ fn sending_brief(
         is_mention: false,
         is_replacement: false,
         awaits_key: false,
+        ringing: None,
     })
 }

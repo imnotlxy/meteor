@@ -7,6 +7,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/call_session.dart';
 import 'package:meteor/services/app_icon_badge.dart';
 import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -51,6 +52,7 @@ class _FakeNotificationService implements NotificationService {
   final List<_ShownMessage> shown = [];
   final List<RoomNotification> shownNotifications = [];
   final List<RoomNotification> replaced = [];
+  final List<RoomNotification> withdrawn = [];
   final List<Map<String, ReadRoom>> cancelledReadRooms = [];
 
   @override
@@ -106,6 +108,11 @@ class _FakeNotificationService implements NotificationService {
   @override
   Future<void> replaceMessage(RoomNotification notification) async {
     replaced.add(notification);
+  }
+
+  @override
+  Future<void> withdrawMessage(RoomNotification notification) async {
+    withdrawn.add(notification);
   }
 
   @override
@@ -165,6 +172,7 @@ Map<String, Object?> _room({
   bool isMention = false,
   bool isReplacement = false,
   bool awaitsKey = false,
+  String? ringing,
   String id = '!room:localhost',
   String notificationMode = 'allMessages',
   bool isOutdatedVersion = false,
@@ -194,6 +202,7 @@ Map<String, Object?> _room({
             'isMention': isMention,
             'isReplacement': isReplacement,
             if (awaitsKey) 'awaitsKey': true,
+            'ringing': ?ringing,
           },
     'unreadCount': unread,
     'unreadMentionsCount': mentions,
@@ -232,6 +241,8 @@ void main() {
       taps: NotificationTapRouter(),
       notificationService: notifications,
       appIconBadge: badge,
+      // As on Android, where only a ring rings in the system.
+      callAlertsTellOf: (kind) => kind == IncomingCallKind.ring,
     );
     await coordinator.start();
     coordinator
@@ -993,6 +1004,97 @@ void main() {
         expect(notifications.replaced, isEmpty);
       });
     });
+  });
+
+  group('of a call', () {
+    Map<String, Object?> call({
+      required int unread,
+      String? ringing,
+      bool readable = true,
+      bool awaitsKey = false,
+    }) => _room(
+      unread: unread,
+      mentions: 0,
+      preview: readable
+          ? {'type': 'call', 'isVideo': false}
+          : {'type': 'unableToDecrypt'},
+      eventId: r'$ring',
+      timestamp: 2,
+      ringing: ringing,
+      awaitsKey: awaitsKey,
+    );
+
+    test('ringing leaves it to the alerts of the call', () async {
+      await receive(call(unread: 1, ringing: 'ring'));
+
+      expect(notifications.shown, isEmpty);
+      expect(badge.counts.last, 1);
+    });
+
+    test('tells of it where its alerts tell nothing of its kind', () async {
+      await receive(call(unread: 1, ringing: 'notification'));
+
+      expect(notifications.shown, hasLength(1));
+    });
+
+    test('tells of one that did not ring', () async {
+      await receive(call(unread: 1));
+
+      expect(notifications.shown, hasLength(1));
+    });
+
+    test('stays quiet once it no longer rings', () async {
+      await receive(call(unread: 1, ringing: 'ring'));
+      await receive(call(unread: 1));
+
+      expect(notifications.shown, isEmpty);
+    });
+
+    test('tells nothing while its key may be on the way', () async {
+      await receive(call(unread: 1, readable: false, awaitsKey: true));
+      await receive(call(unread: 1, ringing: 'ring'));
+
+      expect(notifications.shown, isEmpty);
+      expect(notifications.withdrawn, isEmpty);
+    });
+
+    test('takes back what told of it as unreadable once its key shows it '
+        'rings', () async {
+      await receive(call(unread: 1, readable: false));
+      final told = notifications.shownNotifications.single;
+
+      await receive(call(unread: 1, ringing: 'ring'));
+
+      final withdrawn = notifications.withdrawn.single;
+      expect(withdrawn.eventId, r'$ring');
+      expect(withdrawn.line.isSameMessageAs(told.line), isTrue);
+      expect(notifications.replaced, isEmpty);
+      expect(notifications.shown, hasLength(1));
+    });
+
+    test('takes back what told of it before its caller was known to be in '
+        'the call', () async {
+      await receive(call(unread: 1));
+      final told = notifications.shownNotifications.single;
+
+      await receive(call(unread: 1, ringing: 'ring'));
+
+      final withdrawn = notifications.withdrawn.single;
+      expect(withdrawn.eventId, r'$ring');
+      expect(withdrawn.line.isSameMessageAs(told.line), isTrue);
+      expect(notifications.shown, hasLength(1));
+    });
+
+    test(
+      'takes back nothing the alerts of the call told of all along',
+      () async {
+        await receive(call(unread: 1, ringing: 'ring'));
+        await receive(call(unread: 2, ringing: 'ring'));
+
+        expect(notifications.shown, isEmpty);
+        expect(notifications.withdrawn, isEmpty);
+      },
+    );
   });
 
   group('sender prefix', () {

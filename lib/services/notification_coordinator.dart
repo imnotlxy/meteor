@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/services/app_icon_badge.dart';
+import 'package:meteor/services/call/call_alerts.dart' as call_alerts;
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_conversation.dart';
 import 'package:meteor/services/notification_service.dart';
@@ -28,13 +30,16 @@ class NotificationCoordinator {
     required this._taps,
     NotificationService? notificationService,
     AppIconBadge? appIconBadge,
+    bool Function(IncomingCallKind kind)? callAlertsTellOf,
   }) : _notifications = notificationService ?? NotificationService.instance,
-       _appIconBadge = appIconBadge ?? AppIconBadge.forPlatform();
+       _appIconBadge = appIconBadge ?? AppIconBadge.forPlatform(),
+       _callAlertsTellOf = callAlertsTellOf ?? call_alerts.callAlertsTellOf;
 
   final AppSettingsController _settings;
   final NotificationTapRouter _taps;
   final NotificationService _notifications;
   final AppIconBadge _appIconBadge;
+  final bool Function(IncomingCallKind kind) _callAlertsTellOf;
   late final UnreadBadge _unreadBadge = UnreadBadge(
     icon: _appIconBadge,
     localizations: () => _l10n,
@@ -304,6 +309,7 @@ class NotificationCoordinator {
       room,
       notifiedEventId: previous?.notifiedEventId,
       notifiedUndecrypted: previous?.notifiedUndecrypted ?? false,
+      notificationShown: previous?.notificationShown ?? false,
     );
     _snapshots[room.id] = next;
 
@@ -338,6 +344,29 @@ class NotificationCoordinator {
     // summary without this mark brings is news against what came before.
     if (lastMessage.awaitsKey) {
       _snapshots[room.id] = previous;
+      return;
+    }
+
+    if (lastMessage.ringing case final kind? when _callAlertsTellOf(kind)) {
+      _snapshots[room.id] = next.withNotified(
+        lastMessage.eventId,
+        undecrypted: false,
+        shown: false,
+      );
+      // A key, or the caller's membership, may come only after the message
+      // was shown: the call's alerts tell of it now.
+      if (previous.notificationShown &&
+          lastMessage.eventId == previous.notifiedEventId) {
+        unawaited(
+          _notifications.withdrawMessage(
+            _notificationOf(
+              room,
+              lastMessage,
+              isMention: lastMessage.isMention,
+            ),
+          ),
+        );
+      }
       return;
     }
 
@@ -379,6 +408,7 @@ class NotificationCoordinator {
         _snapshots[room.id] = next.withNotified(
           lastMessage.eventId,
           undecrypted: false,
+          shown: true,
         );
         unawaited(
           _notifications.replaceMessage(
@@ -421,6 +451,7 @@ class NotificationCoordinator {
     _snapshots[room.id] = next.withNotified(
       lastMessage.eventId,
       undecrypted: _isUndecrypted(lastMessage),
+      shown: true,
     );
 
     unawaited(
@@ -486,6 +517,7 @@ class NotificationCoordinator {
     RoomSummary room, {
     String? notifiedEventId,
     bool notifiedUndecrypted = false,
+    bool notificationShown = false,
   }) {
     final lastMessage = room.lastMessage;
     return _RoomNotificationSnapshot(
@@ -497,6 +529,7 @@ class NotificationCoordinator {
           lastMessage != null && _isUndecrypted(lastMessage),
       notifiedEventId: notifiedEventId,
       notifiedUndecrypted: notifiedUndecrypted,
+      notificationShown: notificationShown,
     );
   }
 }
@@ -510,6 +543,7 @@ class _RoomNotificationSnapshot {
     required this.lastMessageUndecrypted,
     required this.notifiedEventId,
     required this.notifiedUndecrypted,
+    required this.notificationShown,
   });
 
   final int unreadCount;
@@ -518,11 +552,16 @@ class _RoomNotificationSnapshot {
   final DateTime? lastMessageTimestamp;
   final bool lastMessageUndecrypted;
 
-  /// The latest message a notification was shown for.
+  /// The latest message a notification was shown for, or that the call
+  /// alerts tell of.
   final String? notifiedEventId;
 
   /// Whether that notification says its message could not be read.
   final bool notifiedUndecrypted;
+
+  /// Whether a notification of that message is up, which the call alerts
+  /// have yet to take over.
+  final bool notificationShown;
 
   /// Keeps the rise from [earlier]'s counts unconsumed, so that the message
   /// behind it is still recognized as unread once it arrives.
@@ -535,12 +574,14 @@ class _RoomNotificationSnapshot {
       lastMessageUndecrypted: lastMessageUndecrypted,
       notifiedEventId: notifiedEventId,
       notifiedUndecrypted: notifiedUndecrypted,
+      notificationShown: notificationShown,
     );
   }
 
   _RoomNotificationSnapshot withNotified(
     String? eventId, {
     required bool undecrypted,
+    required bool shown,
   }) {
     return _RoomNotificationSnapshot(
       unreadCount: unreadCount,
@@ -550,6 +591,7 @@ class _RoomNotificationSnapshot {
       lastMessageUndecrypted: lastMessageUndecrypted,
       notifiedEventId: eventId,
       notifiedUndecrypted: undecrypted,
+      notificationShown: shown,
     );
   }
 }

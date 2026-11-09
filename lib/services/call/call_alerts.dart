@@ -106,6 +106,15 @@ class RunnerWindowAttention implements WindowAttention {
   }
 }
 
+/// Whether the alerts of a call ringing with [kind] tell the user of it on
+/// this platform, in place of a notification of its message: Android rings
+/// in the system for a ring alone, the desktops notify of every call.
+bool callAlertsTellOf(IncomingCallKind kind) {
+  if (kIsWeb) return false;
+  if (Platform.isAndroid) return kind == IncomingCallKind.ring;
+  return Platform.isLinux || Platform.isMacOS || Platform.isWindows;
+}
+
 /// Where the alerts of ringing calls go on this platform.
 class CallAlertOutlets {
   const CallAlertOutlets({

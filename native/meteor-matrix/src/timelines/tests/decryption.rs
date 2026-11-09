@@ -394,6 +394,71 @@ async fn the_room_list_reads_what_a_late_key_opened() {
         .await;
 }
 
+/// What the room list says of a call rests on the call it tells of, which
+/// only its key shows.
+#[tokio::test]
+async fn the_room_list_tells_of_a_ring_a_late_key_opened() {
+    let chat = Chat::start("late-ring", true).await;
+    let bob = Writer::new(&chat).await;
+    let now = u64::from(ruma::MilliSecondsSinceUnixEpoch::now().get());
+    let membership = json!({
+        "type": "org.matrix.msc3401.call.member",
+        "state_key": format!("_{BOB}_BOBDEV_m.call"),
+        "event_id": "$bobs-membership",
+        "sender": BOB,
+        "origin_server_ts": now,
+        "content": {
+            "application": "m.call", "call_id": "", "scope": "m.room", "device_id": "BOBDEV",
+            "membershipID": format!("{BOB}:BOBDEV"), "expires": 14_400_000, "created_ts": now,
+            "focus_active": { "type": "livekit", "focus_selection": "multi_sfu" },
+            "foci_preferred": [{ "type": "livekit", "livekit_service_url": "http://sfu.localhost" }],
+        },
+    });
+    chat.deliver(json!({ "required_state": [membership], "timeline": [] }))
+        .await;
+    hold_keys(&chat);
+    bob.device.send_room_key(ALICE, room()).await;
+    let ring = json!({
+        "slot_id": "m.call#ROOM",
+        "m.mentions": { "user_ids": [ALICE], "room": true },
+        "notification_type": "ring",
+        "m.relates_to": { "rel_type": "m.reference", "event_id": "$bobs-membership" },
+        "sender_ts": now,
+        "lifetime": 90_000,
+        "m.call.intent": "audio",
+    });
+    let (event, _) = bob
+        .encrypted_as("$ring", "org.matrix.msc4075.rtc.notification", ring, now)
+        .await;
+    chat.say(vec![event]).await;
+    let summary_of_ring = |heard: &[Heard]| {
+        heard.iter().rev().find_map(|heard| {
+            let message = &heard.data["lastMessage"];
+            (heard.name == "room_summary"
+                && heard.data["id"] == ROOM
+                && message["eventId"] == "$ring")
+                .then(|| message.clone())
+        })
+    };
+    chat.app
+        .heard
+        .until(|heard| summary_of_ring(heard).is_some())
+        .await;
+    let unreadable = summary_of_ring(&chat.app.heard.all()).unwrap_or_default();
+    assert_eq!(
+        unreadable["preview"]["type"], "unableToDecrypt",
+        "{unreadable}"
+    );
+    assert!(unreadable.get("ringing").is_none(), "{unreadable}");
+
+    release_keys(&chat);
+
+    chat.app
+        .heard
+        .until(|heard| summary_of_ring(heard).is_some_and(|message| message["ringing"] == "ring"))
+        .await;
+}
+
 /// What notifications rely on to have an unreadable message read well: the
 /// same event comes again, with nothing added to the counts.
 #[tokio::test]

@@ -520,14 +520,21 @@ void main() {
     late NotificationService android;
     late _KnownAvatars gatedAvatars;
 
+    /// Holds the answer of [activeStyle] back while set.
+    Completer<void>? styleGate;
+
     /// What the system would answer: the style of the latest post, while
     /// the notification is up.
-    Future<MessagingStyleInformation?> activeStyle(int id) async =>
-        plugin.visibleIds.contains(id) ? _style(plugin) : null;
+    Future<MessagingStyleInformation?> activeStyle(int id) async {
+      final shown = plugin.visibleIds.contains(id) ? _style(plugin) : null;
+      await styleGate?.future;
+      return shown;
+    }
 
     setUp(() async {
       actions = [];
       outcome = NotificationActionOutcome.done;
+      styleGate = null;
       gatedAvatars = _KnownAvatars();
       android = NotificationService.forTesting(
         plugin: plugin,
@@ -988,6 +995,99 @@ void main() {
       expect(_android(plugin).onlyAlertOnce, isTrue);
     });
 
+    test('a line taken back leaves the others, silently', () async {
+      final first = roomNotification(roomId: room, body: 'one');
+      final call = roomNotification(
+        roomId: room,
+        body: 'Encrypted message',
+        senderId: '@bob:localhost',
+        senderName: 'Bob',
+      );
+      await android.showMessage(first);
+      await android.showMessage(call);
+
+      await android.withdrawMessage(call);
+
+      final messages = _style(plugin).messages!;
+      expect(messages.map((message) => message.text), ['one']);
+      expect(_android(plugin).onlyAlertOnce, isTrue);
+      expect(plugin.visibleIds, {id});
+    });
+
+    test('a notification left with no line goes', () async {
+      final call = roomNotification(roomId: room, body: 'Encrypted message');
+      await android.showMessage(call);
+
+      await android.withdrawMessage(call);
+
+      expect(plugin.visibleIds, isEmpty);
+    });
+
+    /// Shows `two` while [call] is being taken back, after its notification
+    /// was read and before the system was told anything.
+    Future<void> showWhileWithdrawing(RoomNotification call) async {
+      final gate = styleGate = Completer<void>();
+      final withdrawing = android.withdrawMessage(call);
+      await pumpEventQueue();
+      styleGate = null;
+      final showing = android.showMessage(
+        roomNotification(roomId: room, body: 'two', eventId: r'$two'),
+      );
+      await pumpEventQueue();
+      gate.complete();
+      await Future.wait([withdrawing, showing]);
+    }
+
+    test('a message coming while the last line is taken back still comes, '
+        'alerting', () async {
+      final call = roomNotification(
+        roomId: room,
+        body: 'Encrypted message',
+        eventId: r'$call',
+      );
+      await android.showMessage(call);
+
+      await showWhileWithdrawing(call);
+
+      expect(plugin.visibleIds, {id});
+      expect(shownTexts(), ['two']);
+      expect(shownTarget()?.eventId, r'$two');
+      expect(_android(plugin).onlyAlertOnce, isFalse);
+    });
+
+    test('a message coming while a line is taken back still comes, '
+        'alerting', () async {
+      final call = roomNotification(
+        roomId: room,
+        body: 'Encrypted message',
+        eventId: r'$call',
+      );
+      await android.showMessage(
+        roomNotification(roomId: room, body: 'one', eventId: r'$one'),
+      );
+      await android.showMessage(call);
+      final posts = plugin.shownBodies.length;
+
+      await showWhileWithdrawing(call);
+
+      expect(plugin.shownBodies.skip(posts), ['one', 'two']);
+      expect(shownTexts(), ['one', 'two']);
+      expect(shownTarget()?.eventId, r'$two');
+      expect(_android(plugin).onlyAlertOnce, isFalse);
+    });
+
+    test('taking back a line not shown changes nothing', () async {
+      await android.showMessage(roomNotification(roomId: room, body: 'one'));
+      final posts = plugin.shownBodies.length;
+
+      await android.withdrawMessage(
+        roomNotification(roomId: room, body: 'Encrypted message'),
+      );
+
+      expect(plugin.shownBodies, hasLength(posts));
+      expect(plugin.visibleIds, {id});
+    });
+
     test(
       'a key overtaking the notification it opens replaces the line',
       () async {
@@ -1368,6 +1468,51 @@ void main() {
       expect(plugin.shownBodies, ['Encrypted message']);
       expect(plugin.visibleIds, isEmpty);
     });
+
+    test('a line taken back takes its notification away', () async {
+      await windows.showMessage(saying('Encrypted message'));
+
+      await windows.withdrawMessage(saying('Incoming call'));
+
+      expect(plugin.visibleIds, isEmpty);
+    });
+
+    test('a line taken back leaves a newer message shown', () async {
+      await windows.showMessage(saying('Encrypted message'));
+      await windows.showMessage(newer);
+
+      await windows.withdrawMessage(saying('Incoming call'));
+
+      expect(plugin.visibleIds, hasLength(1));
+      expect(plugin.shownBodies, ['Encrypted message', 'Newer']);
+    });
+
+    test(
+      'a line taken back leaves a newer message on its way to come',
+      () async {
+        await windows.showMessage(saying('Encrypted message'));
+        final elsewhere = plugin.showGate = Completer<void>();
+        final showingElsewhere = windows.showMessage(
+          roomNotification(roomId: '!b:localhost', body: 'Elsewhere'),
+        );
+        await pumpEventQueue();
+        plugin.showGate = null;
+        final withdrawing = windows.withdrawMessage(saying('Incoming call'));
+        await pumpEventQueue();
+        final download = gatedAvatars.downloadGate = Completer<void>();
+        final showing = windows.showMessage(newer);
+        await pumpEventQueue();
+        gatedAvatars.downloadGate = null;
+        elsewhere.complete();
+        await Future.wait([showingElsewhere, withdrawing]);
+        download.complete();
+        await showing;
+
+        expect(plugin.shownBodies, ['Encrypted message', 'Elsewhere', 'Newer']);
+        expect(leadsTo(), r'$newer');
+        expect(plugin.visibleIds, hasLength(2));
+      },
+    );
   });
 
   group('as a conversation on Linux', () {
@@ -1459,6 +1604,43 @@ void main() {
       expect(replaced.replacesId, server.received.first.id);
       expect(server.received.first.hints, isNot(contains('suppress-sound')));
       expect(replaced.hints['suppress-sound'], const DBusBoolean(true));
+    });
+
+    test('a line taken back leaves the rest, silently', () async {
+      final moment = DateTime.fromMillisecondsSinceEpoch(1);
+      final call = roomNotification(
+        roomId: room,
+        body: 'Encrypted message',
+        at: moment,
+      );
+      await linux.showMessage(call);
+      while (server.received.isEmpty) {
+        await pumpEventQueue();
+      }
+      await send('next');
+
+      await linux.withdrawMessage(call);
+      while (server.received.length == 2) {
+        await pumpEventQueue();
+      }
+
+      final shown = server.received.last;
+      expect(shown.body, 'next');
+      expect(shown.replacesId, server.received.first.id);
+      expect(shown.hints['suppress-sound'], const DBusBoolean(true));
+    });
+
+    test('a notification left with no line goes', () async {
+      final call = roomNotification(roomId: room, body: 'Encrypted message');
+      await linux.showMessage(call);
+      while (server.received.isEmpty) {
+        await pumpEventQueue();
+      }
+
+      await linux.withdrawMessage(call);
+
+      await untilClosed(server.received.single.id);
+      expect(notifications.shows(room), isFalse);
     });
 
     group('with a newer message', () {

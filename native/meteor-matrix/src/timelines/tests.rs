@@ -26,7 +26,7 @@ use crate::runtime::Session;
 use crate::runtime::testing::{App, member, new_room};
 use matrix_sdk_crypto::EncryptionSettings;
 use meteor_net::testing::Route;
-use ruma::{RoomId, events::room::message::RoomMessageEventContent, room_id};
+use ruma::{RoomId, events::room::message::RoomMessageEventContent, room_id, serde::Raw};
 use serde_json::{Value, json};
 use std::sync::{
     Arc,
@@ -244,9 +244,26 @@ impl Writer {
 
     /// Returns the event and the session it is in.
     pub(super) async fn encrypted(&self, id: &str, content: Value, ts: u64) -> (Value, String) {
-        let guard = must(self.device.driver.guard().await);
         let content: RoomMessageEventContent = must(serde_json::from_value(content));
-        let encrypted = must(guard.encrypt_room_event(room(), content).await);
+        let content = must(serde_json::to_value(content));
+        self.encrypted_as(id, "m.room.message", content, ts).await
+    }
+
+    /// [`Self::encrypted`] for an event of `event_type`.
+    pub(super) async fn encrypted_as(
+        &self,
+        id: &str,
+        event_type: &str,
+        content: Value,
+        ts: u64,
+    ) -> (Value, String) {
+        let guard = must(self.device.driver.guard().await);
+        let content = must(Raw::new(&content)).cast_unchecked();
+        let encrypted = must(
+            guard
+                .encrypt_room_event_raw(room(), event_type, &content)
+                .await,
+        );
         let content: Value = must(serde_json::from_str(encrypted.content.json().get()));
         let session = content["session_id"]
             .as_str()

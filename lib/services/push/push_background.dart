@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/app_data_directory.dart';
@@ -47,78 +48,112 @@ Future<void> handleBackgroundPush(
         waitForKey: waitForKey,
       );
 
-  final content = await fetch(waitForKey: false);
   final l10n = appLocalizationsFor(settings.language);
-  Future<void> ring(PushNotificationContent content) => ringFromPush(
-    content: content,
-    dataDir: dataDir,
-    accountId: push.accountId,
+  await presentPush(
+    push,
+    fetch: fetch,
+    notifications: NotificationService.instance,
     l10n: l10n,
+    mentionsOnly: settings.notifyMentionsOnly,
+    ringsInSystem: ringsInSystem,
+    ring: (content) => ringFromPush(
+      content: content,
+      dataDir: dataDir,
+      accountId: push.accountId,
+      l10n: l10n,
+    ),
   );
+}
+
+/// Tells of the event of [push] as what [fetch] reads of it says: a ring
+/// where [ringsInSystem], a notification otherwise. An event whose key is yet
+/// to come is told of again once it is readable, which goes on in
+/// [readingLater] after this returns.
+@visibleForTesting
+Future<void> presentPush(
+  PushMessage push, {
+  required Future<PushNotificationContent> Function({required bool waitForKey})
+  fetch,
+  required NotificationService notifications,
+  required AppLocalizations l10n,
+  required bool mentionsOnly,
+  required bool Function(PushNotificationContent content) ringsInSystem,
+  required Future<void> Function(PushNotificationContent content) ring,
+  void Function(Future<void> reading) readingLater = unawaited,
+}) async {
+  final content = await fetch(waitForKey: false);
   if (ringsInSystem(content)) {
     await ring(content);
     return;
   }
-  await NotificationService.instance.setLocalizations(l10n);
+  await notifications.setLocalizations(l10n);
   final moment = DateTime.now();
-  final shown = _passes(content, settings);
-  if (shown) {
-    await NotificationService.instance.showMessage(
-      _notificationOf(content, push, l10n, moment),
-    );
+  final shown = _passes(content, mentionsOnly: mentionsOnly)
+      ? _notificationOf(content, push, l10n, moment)
+      : null;
+  if (shown != null) {
+    await notifications.showMessage(shown);
   }
   if (content.awaitingKey) {
     // Not awaited: the platform runs handlers one by one and only hears of the
     // end of this one, and the key may never come. It goes on for as long as
     // the process does, which is all the warning Android gives.
-    unawaited(
+    readingLater(
       _showWhenReadable(
         fetch(waitForKey: true),
         push,
-        settings,
+        notifications,
         l10n,
         moment,
-        replaces: shown,
+        mentionsOnly: mentionsOnly,
+        shown: shown,
+        ringsInSystem: ringsInSystem,
         ring: ring,
       ),
     );
   }
 }
 
-bool _passes(PushNotificationContent content, AppSettingsController settings) {
+bool _passes(PushNotificationContent content, {required bool mentionsOnly}) {
   if (!content.shouldDisplay) {
     return false;
   }
-  return !settings.notifyMentionsOnly ||
+  return !mentionsOnly ||
       content.status != PushNotificationStatus.event ||
       content.isMention;
 }
 
 /// Before its key an event can't tell whether it mentions the user, so that
-/// what was held back for that setting comes out here.
+/// what was held back for that setting comes out here. Nor whether it rings,
+/// which the system tells of in place of what was [shown] of it.
 Future<void> _showWhenReadable(
   Future<PushNotificationContent> reading,
   PushMessage push,
-  AppSettingsController settings,
+  NotificationService notifications,
   AppLocalizations l10n,
   DateTime moment, {
-  required bool replaces,
+  required bool mentionsOnly,
+  required RoomNotification? shown,
+  required bool Function(PushNotificationContent content) ringsInSystem,
   required Future<void> Function(PushNotificationContent content) ring,
 }) async {
   final content = await reading;
   if (ringsInSystem(content)) {
+    if (shown != null) {
+      await notifications.withdrawMessage(shown);
+    }
     await ring(content);
     return;
   }
   if (content.awaitingKey ||
       content.status != PushNotificationStatus.event ||
-      !_passes(content, settings)) {
+      !_passes(content, mentionsOnly: mentionsOnly)) {
     return;
   }
   final notification = _notificationOf(content, push, l10n, moment);
-  await (replaces
-      ? NotificationService.instance.replaceMessage(notification)
-      : NotificationService.instance.showMessage(notification));
+  await (shown != null
+      ? notifications.replaceMessage(notification)
+      : notifications.showMessage(notification));
 }
 
 RoomNotification _notificationOf(
