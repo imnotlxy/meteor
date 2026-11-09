@@ -378,6 +378,32 @@ void main() {
     },
   );
 
+  test(
+    'a call taken over before sync brought its room names it once it does',
+    () async {
+      const group = '!group:x';
+      harness.directory.own = [
+        callSession(own: OwnCallState.joined, others: [bob], roomId: group),
+      ];
+      await harness.center.start();
+      await settle();
+      final call = harness.center.active!;
+      expect(call.room, isNull);
+      harness.directory.changeRoom(
+        group,
+        const CallRoomInfo(name: 'Garden', isDirect: false),
+      );
+      await settle();
+      expect(call.room?.name, 'Garden');
+      harness.directory.changeRoom(
+        group,
+        const CallRoomInfo(name: 'Garden club', isDirect: false),
+      );
+      await settle();
+      expect(call.room?.name, 'Garden club');
+    },
+  );
+
   test('without a call kept through a restart nothing is taken over', () async {
     await harness.center.start();
     expect(harness.center.active, isNull);

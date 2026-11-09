@@ -587,6 +587,48 @@ async fn element_call_on_a_homeserver_without_matrix_rtc_and_meteor_see_each_oth
     both_ways("legacy").await;
 }
 
+/// A device that signs in while Element Call is in the call sees it there,
+/// though its membership was sent before the device existed.
+async fn signed_in_during_the_call(setup: &str) {
+    let homeserver = homeserver_of(setup);
+    let test = format!("calls-live-signed-in-later-{setup}");
+    let first = meteor(&test, &homeserver).await;
+    let other = element_call_user(&homeserver).await;
+    let room_id = first.call_room_with(&other, false).await;
+    let mut element_call = ElementCall::joins(setup, &other, &room_id);
+    first.until_in_call(&room_id, &other.user_id, true).await;
+
+    let dir = crate::testing::scratch_dir(&format!("{test}-later"));
+    let (manager, heard, account) = sign_in(&dir, &homeserver, &first.name, &first.password).await;
+    let Some(session) = account.session() else {
+        panic!("the account has ended");
+    };
+    let later = Meteor {
+        heard,
+        account,
+        session,
+        name: first.name.clone(),
+        password: first.password.clone(),
+        _manager: manager,
+        _dir: dir,
+    };
+    later.until_in_call(&room_id, &other.user_id, true).await;
+    must(join_call(&later.account, room_id.as_str(), CallIntentData::Audio).await);
+    element_call.until_shown(&later.name, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn a_meteor_signed_in_during_a_matrix_2_0_call_sees_element_call_in_it() {
+    signed_in_during_the_call("matrix_2_0").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn a_meteor_signed_in_during_a_compatibility_call_sees_element_call_in_it() {
+    signed_in_during_the_call("compatibility").await;
+}
+
 /// A Meteor that dies in the call leaves it by the delayed leave it kept
 /// alive. The homeserver without MatrixRTC has no delayed events, so its
 /// members stay until their membership runs out, as Element Call's do.

@@ -284,7 +284,20 @@ class FakeDirectory implements CallDirectory {
 
   @override
   Future<CallRoomInfo> room(String roomId) async =>
-      rooms[roomId] ?? CallRoomInfo(name: roomId, isDirect: false);
+      rooms[roomId] ?? (throw const HubException('no such room'));
+
+  final roomChanges = StreamController<(String, CallRoomInfo)>.broadcast();
+
+  /// Sync bringing [roomId], or changing it, as [room].
+  void changeRoom(String roomId, CallRoomInfo room) {
+    rooms[roomId] = room;
+    roomChanges.add((roomId, room));
+  }
+
+  @override
+  Stream<CallRoomInfo> roomUpdates(String roomId) => roomChanges.stream
+      .where((change) => change.$1 == roomId)
+      .map((change) => change.$2);
 
   @override
   Future<RoomMemberProfile?> member(String roomId, String userId) async =>

@@ -43,6 +43,10 @@ abstract interface class CallDirectory {
 
   Future<CallRoomInfo> room(String roomId);
 
+  /// [roomId] as it reads each time sync changes it, also once it first
+  /// arrives after [room] could not find it.
+  Stream<CallRoomInfo> roomUpdates(String roomId);
+
   /// `null` for a user without a profile the account may see.
   Future<RoomMemberProfile?> member(String roomId, String userId);
 }
@@ -78,6 +82,17 @@ class HubCallDirectory implements CallDirectory {
       isDirect: details.isDirect,
     );
   }
+
+  @override
+  Stream<CallRoomInfo> roomUpdates(String roomId) => _hub.events
+      .roomUpdates(roomId)
+      .map(
+        (summary) => CallRoomInfo(
+          name: summary.name,
+          avatarUrl: summary.avatarUrl,
+          isDirect: summary.isDirect,
+        ),
+      );
 
   @override
   Future<RoomMemberProfile?> member(String roomId, String userId) async {
@@ -157,6 +172,7 @@ class ActiveCall extends ChangeNotifier {
 
   CallRoomInfo? get room => _room;
   CallRoomInfo? _room;
+  StreamSubscription<CallRoomInfo>? _roomUpdates;
 
   /// The user did not let Meteor use the microphone, so the call goes on
   /// without it.
@@ -437,12 +453,20 @@ class CallCenter extends ChangeNotifier {
     }
   }
 
+  /// Follows the room of [call] from the start, as a call taken over at
+  /// startup may be in a room sync has yet to bring.
   Future<void> _loadRoom(ActiveCall call) async {
+    var updated = false;
+    call._roomUpdates = _directory.roomUpdates(call.roomId).listen((room) {
+      updated = true;
+      if (_active == call) call._set(() => call._room = room);
+    });
     try {
       final room = await _directory.room(call.roomId);
-      if (_active == call) call._set(() => call._room = room);
+      if (_active == call && !updated) call._set(() => call._room = room);
     } on HubException {
-      // The call screen names the room by the people in it meanwhile.
+      // The call screen names the room by the people in it until sync
+      // brings it.
     }
   }
 
@@ -548,6 +572,7 @@ class CallCenter extends ChangeNotifier {
   }
 
   Future<void> _close(ActiveCall call) async {
+    unawaited(call._roomUpdates?.cancel());
     await call.media.dispose();
     call.dispose();
   }
