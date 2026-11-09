@@ -167,7 +167,10 @@ fn a_lock_file_a_reclaimer_removed_before_it_was_locked_is_given_up() {
         .tempfile_in(&parent)
     {
         Ok(lock) => lock,
-        Err(error) => panic!("creating a lock file in {:?} failed: {error}", parent.as_ref()),
+        Err(error) => panic!(
+            "creating a lock file in {:?} failed: {error}",
+            parent.as_ref()
+        ),
     };
     if let Err(error) = fs::remove_file(lock.path()) {
         panic!("removing {:?} failed: {error}", lock.path());
