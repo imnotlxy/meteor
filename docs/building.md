@@ -33,6 +33,14 @@ PKG_CONFIG_PATH = "/opt/gstreamer/lib/pkgconfig"
 SCCACHE_DIR = "/var/cache/sccache"
 ```
 
+### One build for every tool
+
+`cargo nextest`, the headless binary and the app's debug builds use the same profile and target directory, so a crate is built once for all of them as long as its features are the same. Keep it that way: settings for `[profile.test]` alone, or a `--target` for the host, would build every dependency a second time. Clippy checks crates separately, but only the workspace's own after the first run.
+
+sccache shares dependencies between checkouts. The workspace's own crates miss it in another checkout, since their cache key holds the checkout's path, and so do proc macros, binaries and `cdylib`s, which it never caches.
+
+Cargo and Flutter keep every variant they ever built. `just clean-stale` deletes what no build in this checkout used in the last 2 days (`--dry-run` lists it, `--keep-days` changes the age). It tells what builds use by when they last read its files, so it refuses to clean on a file system mounted `noatime`, and it refuses directories that are links or lead out of the checkout. It stops while cargo builds or an end-to-end run goes on in the checkout, and as Flutter holds no lock, it keeps Flutter's configurations while any other process works in the checkout.
+
 ## iOS and macOS
 
 The Apple Developer Team ID is not committed. Before opening the Xcode projects, create a git-ignored `Local.xcconfig` for each platform and fill in your Team ID:

@@ -41,9 +41,11 @@ just e2e search     # the scenarios whose file name contains "search"
 
 Requirements besides the Flutter Linux toolchain: `bwrap`, `flock`, `sway`, `dbus-run-session`, `dbus-monitor` and `curl` (Debian and Ubuntu packages `bubblewrap`, `util-linux`, `sway`, `dbus`, `curl`), with unprivileged user namespaces allowed. No root or containers are needed. The first run downloads the pinned continuwuity into `~/.cache/meteor-e2e/`, checked against the SHA-256 in `tool/e2e/homeservers/continuwuity.sh`.
 
-`tool/e2e/run.sh` downloads and builds first, then runs each scenario in a bubblewrap sandbox with headless sway, its own D-Bus, PID and network namespaces, a private `/tmp` and loopback only. Everything in a sandbox dies with it, even when the runner is killed.
+`tool/e2e/run.sh` downloads and builds first, then runs each scenario in a bubblewrap sandbox with headless sway, its own D-Bus, PID and network namespaces, a private `/tmp`, loopback only and the checkout read-only. Everything in a sandbox dies with it, even when the runner is killed.
 
-- `E2E_JOBS` sets how many sandboxes run at once (`E2E_JOBS=4 just e2e`). The default follows the number of cores and the free memory; a sandbox needs about 2 GiB. Parallel sandboxes need bubblewrap 0.11 or later (`--tmp-overlay`); otherwise scenarios run one at a time in the checkout.
+The app is built once per run, with every scenario in it (`build/e2e/scenarios.dart`, generated), and each scenario only starts it: `METEOR_E2E_SCENARIO` names the scenario file whose `main` runs, and the exit status says whether it ran a test and all its tests passed, counting errors a test leaves behind until the scenario ends (`integration_test/support/scenario_runner.dart`). So `flutter test integration_test/...` is not how scenarios run.
+
+- `E2E_JOBS` sets how many sandboxes run at once (`E2E_JOBS=4 just e2e`). The default follows the number of cores and the free memory; a sandbox needs about 2 GiB.
 - A checkout runs one `just e2e` at a time, since runs share `.dart_tool` and the build directory; a second one fails at once. Runs in different checkouts are independent, apart from waiting on Flutter's SDK lock.
 - Output goes to a new `build/e2e/<time>.<random>/` (or `E2E_OUT`): `build.log`, each sandbox's logs in `session-<n>/`, and per scenario `app.log`, `homeserver.log`, `requests.jsonl`, the screenshots, and on failure `failure.png` and `failure-widgets.txt`.
 

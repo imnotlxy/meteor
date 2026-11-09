@@ -68,13 +68,14 @@ unwrap_used = "deny"
 expect_used = "deny"
 wildcard_imports = "deny"
 
-# Applies only to test builds (`cargo nextest`), so the app's builds keep
-# their own dev and release settings. Line tables keep panics pointing at
-# source lines and halve the target directory; optimized dependencies make a
-# full run about 10% faster, which repays their slower first build within
-# about 25 runs.
-[profile.test]
+# The app's debug builds, `cargo nextest` and the headless binary share one
+# profile, as tests inherit `dev`: with settings of their own, every
+# dependency would be built twice. Line tables keep panics pointing at source
+# lines and halve the target directory; optimized dependencies make a full
+# test run about 10% faster. The build hook strips the app's library of
+# symbols either way.
+[profile.dev]
 debug = "line-tables-only"
 
-[profile.test.package."*"]
+[profile.dev.package."*"]
 opt-level = 1

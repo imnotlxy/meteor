@@ -95,3 +95,7 @@ e2e filter="":
 # The throwaway MatrixRTC environment, see docs/calls.md: `just rtc up|down|status|env|check|probe`
 rtc *args:
     tool/rtc/rtc.sh {{ args }}
+
+# Delete this checkout's build output no build used in the last 2 days, e.g. `just clean-stale --dry-run`
+clean-stale *args:
+    tool/clean_stale.py {{ args }}

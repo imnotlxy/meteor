@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The part of run.sh inside a sandbox: starts a headless sway on the session's
-# own D-Bus and runs one `flutter test` per scenario file, taking the next
+# own D-Bus and starts the app once per scenario file, taking the next
 # scenario no other session has taken until none is left. That way a session
 # that gets slow or dies leaves its share to the others.
 set -euo pipefail
@@ -60,11 +60,10 @@ for scenario in "${scenarios[@]}"; do
   swaymsg focus output HEADLESS-1 >/dev/null
   started=$SECONDS
   status=0
-  # The time limit only guards against a hang, including a first cold build.
-  METEOR_E2E_WORK_DIR=$work_dir METEOR_E2E_OUTPUT_DIR=$scenario_out \
-    XDG_DATA_HOME=$work_dir/data \
-    timeout --foreground 30m flutter test --no-pub -d linux \
-    "integration_test/${scenario}_test.dart" \
+  # The time limit only guards against a hang.
+  METEOR_E2E_SCENARIO=$scenario METEOR_E2E_WORK_DIR=$work_dir \
+    METEOR_E2E_OUTPUT_DIR=$scenario_out XDG_DATA_HOME=$work_dir/data \
+    timeout --foreground 30m "$METEOR_E2E_APP" \
     2>&1 | tee "$scenario_out/app.log" >&4 || status=$?
   # Appended so that run.sh sees a scenario that ran twice.
   echo "$status $((SECONDS - started))" >>"$E2E_RUN_STATE/results/$scenario"
