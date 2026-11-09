@@ -186,29 +186,28 @@ impl RateLimits {
             limits: self,
             scope,
         };
-        loop {
-            if let Some(until) = self.closed_until(scope) {
-                tokio::time::sleep_until(until).await;
-                continue;
-            }
-            let turn = self.with(scope, |limit| {
-                limit.one_at_a_time.then(|| limit.turn.clone())
-            });
-            let Some(turn) = turn else {
-                return Turn { _held: None };
-            };
-            let turn = turn.lock_owned().await;
-            // The one before may have run into the limit again, or found that
-            // no one was left waiting.
-            let (closed, one_at_a_time) = (
-                self.closed_until(scope).is_some(),
-                self.with(scope, |limit| limit.one_at_a_time),
-            );
-            if !closed {
-                return Turn {
-                    _held: one_at_a_time.then_some(turn),
-                };
-            }
+        self.until_reopened(scope).await;
+        let turn = self.with(scope, |limit| {
+            limit.one_at_a_time.then(|| limit.turn.clone())
+        });
+        let Some(turn) = turn else {
+            return Turn { _held: None };
+        };
+        let turn = turn.lock_owned().await;
+        // The one before may have run into the limit again. Waiting that out
+        // with the turn in hand keeps the order: had the turn been let go, the
+        // request that ran into the limit would take it right back, as often
+        // as the server turns it away, and hold up everyone behind it.
+        self.until_reopened(scope).await;
+        let one_at_a_time = self.with(scope, |limit| limit.one_at_a_time);
+        Turn {
+            _held: one_at_a_time.then_some(turn),
+        }
+    }
+
+    async fn until_reopened(&self, scope: LimitScope) {
+        while let Some(until) = self.closed_until(scope) {
+            tokio::time::sleep_until(until).await;
         }
     }
 

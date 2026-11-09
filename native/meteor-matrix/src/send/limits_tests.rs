@@ -257,3 +257,51 @@ async fn requests_given_up_while_held_back_hold_up_nothing() {
     all_answered(tasks).await;
     assert!(server.stats().went_through.contains(&100));
 }
+
+/// The turn, once had, is kept through a limit that closes again, so that
+/// the request which ran into it doesn't take the turn right back, however
+/// the end of the limit wakes the two.
+#[tokio::test(start_paused = true)]
+async fn the_turn_stays_with_the_one_that_had_it_when_the_limit_closed_again() {
+    for refused_waits_first in [true, false] {
+        let order = turn_order(refused_waits_first).await;
+        assert_eq!(order, ["waiting", "refused"], "{refused_waits_first}");
+    }
+}
+
+async fn turn_order(refused_waits_first: bool) -> Vec<&'static str> {
+    let gates = Arc::new(RoomGates::default());
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let limits = gates.limits();
+    limits.close_for(LimitScope::Events, PERIOD);
+    tokio::time::sleep(PERIOD).await;
+    let refused_turn = limits.until_open(LimitScope::Events).await;
+    let mut tasks = JoinSet::new();
+    let next_turn = |tasks: &mut JoinSet<()>, name: &'static str| {
+        let (gates, order) = (gates.clone(), order.clone());
+        tasks.spawn(async move {
+            let _turn = gates.limits().until_open(LimitScope::Events).await;
+            order
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(name);
+        });
+    };
+    next_turn(&mut tasks, "waiting");
+    tokio::task::yield_now().await;
+
+    limits.close_for(LimitScope::Events, PERIOD);
+    if refused_waits_first {
+        next_turn(&mut tasks, "refused");
+        drop(refused_turn);
+    } else {
+        drop(refused_turn);
+        tokio::task::yield_now().await;
+        next_turn(&mut tasks, "refused");
+    }
+    while let Some(finished) = tasks.join_next().await {
+        assert!(finished.is_ok(), "{finished:?}");
+    }
+    let order = order.lock().unwrap_or_else(PoisonError::into_inner);
+    order.clone()
+}
