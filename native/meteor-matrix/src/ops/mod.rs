@@ -16,6 +16,7 @@ mod calls;
 mod calls_handover;
 mod calls_keeper;
 pub(crate) mod calls_media;
+mod calls_memberships;
 mod calls_ringing;
 mod calls_view;
 mod direct;

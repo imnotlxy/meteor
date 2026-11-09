@@ -41,8 +41,8 @@ pub use media_keys::{
     Recipient, Rollout, Shipment, key_content, recipients, sealed_member,
 };
 pub use members::{
-    CALL_MEMBER, CALL_SLOT_ID, CallIntent, CallMember, CallMembers, MembershipKind, RTC_MEMBER,
-    StateMembership, call_members, own_activity,
+    CALL_MEMBER, CALL_SLOT_ID, CallIntent, CallMember, CallMembers, Join, MembershipKind,
+    RTC_MEMBER, StateMembership, call_members, joined_membership, own_activity,
 };
 pub use own::{
     DELEGATED_LEAVE_DELAY, LEAVE_DELAY, LeaveReason, MEMBERSHIP_LIFETIME, OwnDevice, PublishMode,

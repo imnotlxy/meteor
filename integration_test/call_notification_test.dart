@@ -55,6 +55,15 @@ void main() {
       'the incoming call gone from the app',
       () => !find.textContaining('Incoming voice call').tryEvaluate(),
     );
+    final hungUp = server.received.length;
+    List<ReceivedNotification> notifiedSinceHangUp() => server.received
+        .skip(hungUp)
+        .where(
+          (notification) =>
+              notification.hints['category'] ==
+              const DBusString('call.incoming'),
+        )
+        .toList();
 
     final secondRing = await ring(friend, me, room);
     expect(secondRing, isNot(firstRing));
@@ -77,5 +86,14 @@ void main() {
       'the declined call gone from the app',
       () => !find.textContaining('Incoming voice call').tryEvaluate(),
     );
+    // Whatever the sync after the decline makes of the first ring has been
+    // worked out once the message that follows it shows.
+    await friend.sendText(room, 'Never mind then');
+    await app.waitFor(find.textContaining('Never mind then'));
+    expect(notifiedSinceHangUp().map((notification) => notification.id), [
+      second.id,
+    ], reason: 'the first ring must not ring again once its caller calls anew');
+    expect(server.closedIds, contains(second.id));
+    expect(find.textContaining('Incoming voice call'), findsNothing);
   });
 }

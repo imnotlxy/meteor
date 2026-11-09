@@ -543,9 +543,10 @@ void main() {
         await pressReached(101, 'call-decline');
         expect(notifications.earlyActionCount, 0);
 
+        final closed = server.closes.first;
         server.replyGate!.complete();
         await showing;
-        await pumpEventQueue();
+        expect(await closed, server.received.single.id);
         expect(server.closedIds, [server.received.single.id]);
       });
 
@@ -603,6 +604,55 @@ void main() {
         await pumpEventQueue();
 
         expect(callEvents, [r'answer $ring token-1']);
+        // The close came first as well, so nothing is left to take back.
+        await notifications.closeCall(r'$ring');
+        expect(server.closedIds, isEmpty);
+      });
+
+      test('a press after the close, both before the answer, does not '
+          'count', () async {
+        server.replyGate = Completer();
+        final showing = showCall(r'$ring');
+        final shown = await server.arrivals.first;
+        await delivered(() => server.expire(shown.id));
+        await pressReached(shown.id, 'call-decline');
+
+        server.replyGate!.complete();
+        await showing;
+
+        expect(callEvents, isEmpty);
+      });
+
+      test('a close of a notification of none of the answers that were due '
+          'does not close one shown later', () async {
+        server.replyGate = Completer();
+        final showing = showCall(r'$one');
+        await server.arrivals.first;
+        await delivered(() => server.expire(2));
+        server.replyGate!.complete();
+        await showing;
+        server.replyGate = null;
+
+        await showCall(r'$two');
+        expect(server.received.map((notification) => notification.id), [1, 2]);
+        await notifications.closeCall(r'$two');
+
+        expect(server.closedIds, [2]);
+      });
+
+      test('a press and the close that come while the app asks which server '
+          'answered act once the answer is in', () async {
+        final held = client.holdNameOwner();
+        final showing = showCall(r'$ring');
+        await held.asked;
+
+        await press(server.received.single.id, 'call-decline');
+        held.release();
+        await showing;
+
+        expect(callEvents, [r'decline $ring']);
+        await notifications.closeCall(r'$ring');
+        expect(server.closedIds, isEmpty);
       });
 
       test('a press kept for one taken back before the answer still reaches '
@@ -613,11 +663,12 @@ void main() {
         await pressReached(shown.id, 'call-decline');
         await notifications.closeCall(r'$ring');
 
+        final closed = server.closes.first;
         server.replyGate!.complete();
         await showing;
-        await pumpEventQueue();
 
         expect(callEvents, [r'decline $ring']);
+        expect(await closed, shown.id);
         expect(server.closedIds, [shown.id]);
       });
 
@@ -665,8 +716,7 @@ void main() {
           await showing;
           await closed;
 
-          await server.invoke(server.received.single.id, 'call-decline');
-          await pumpEventQueue();
+          await pressReached(server.received.single.id, 'call-decline');
           expect(callEvents, [r'decline $ring']);
           expect(pressedCalls.single.accountId, _account);
         },
@@ -742,9 +792,13 @@ void main() {
       await earlier.closeCall(r'$ring');
       expect(record.entries, isEmpty);
 
-      await run();
-      await pumpEventQueue();
-      expect(server.closedIds, [server.received.last.id]);
+      final closedCall = server.received.last.id;
+      final saved = record.writes.first;
+      final next = await run();
+      await saved;
+      // Sent after any taking back, on the same connection.
+      await leaveCallUp(next, r'$next');
+      expect(server.closedIds, [closedCall]);
     });
 
     test('are left alone once the server they were on has gone', () async {
@@ -880,8 +934,19 @@ class _TestClient extends DBusClient {
   /// Makes asking who owns a name fail as an unreadable answer does.
   bool garblesNameOwner = false;
 
+  _HeldNameOwner? _held;
+
+  /// Holds back the answer to the next question of who owns a name, so that
+  /// what the server sends meanwhile arrives first.
+  _HeldNameOwner holdNameOwner() => _held = _HeldNameOwner();
+
   @override
   Future<String?> getNameOwner(String name) async {
+    if (_held case final held?) {
+      _held = null;
+      held._asked.complete();
+      await held._released.future;
+    }
     if (garblesNameOwner) {
       throw DBusReplySignatureException(
         'GetNameOwner',
@@ -890,4 +955,13 @@ class _TestClient extends DBusClient {
     }
     return super.getNameOwner(name);
   }
+}
+
+class _HeldNameOwner {
+  final _asked = Completer<void>();
+  final _released = Completer<void>();
+
+  Future<void> get asked => _asked.future;
+
+  void release() => _released.complete();
 }

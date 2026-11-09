@@ -40,6 +40,17 @@ impl Timelines {
             .await
     }
 
+    /// Stores an event fetched by its ID, unplaced, for those who read it
+    /// from the store: it is decrypted, or its key asked for and the event
+    /// decrypted once that comes, as any other.
+    pub(crate) async fn store_fetched(
+        &self,
+        room_id: &RoomId,
+        event: Raw<AnySyncTimelineEvent>,
+    ) -> HubResult<()> {
+        self.store_events(room_id, &[event]).await
+    }
+
     async fn store_events_for(
         &self,
         room_id: &RoomId,

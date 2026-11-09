@@ -137,6 +137,11 @@ class LinuxNotifications implements CallNotifications {
   /// a press before that answer. They are kept until the answers due are in.
   final Map<int, ({String action, String? token})> _earlyActions = {};
 
+  /// Like [_earlyActions] for the server telling a notification closed, as
+  /// it does right after a press, by the reason it gives. Taken in after the
+  /// answer, it would leave the notification's ID as if it were still up.
+  final Map<int, int> _earlyCloses = {};
+
   @visibleForTesting
   int get earlyActionCount => _earlyActions.length;
 
@@ -176,16 +181,7 @@ class LinuxNotifications implements CallNotifications {
         }
       })
       ..listen(_serverSignals(client, 'NotificationClosed', 'uu'), (signal) {
-        final closedId = signal.values[0].asUint32();
-        final key = _keyOf(closedId);
-        _ids.removeWhere((_, id) => id == closedId);
-        _shownCalls.remove(closedId);
-        _activationTokens.remove(closedId);
-        if (key?.kind == _Kind.call) _saveCalls();
-        if (key case (kind: _Kind.room, :final id)
-            when signal.values[1].asUint32() == _closedByUser) {
-          _handlers.onDismissed?.call(id);
-        }
+        _closed(signal.values[0].asUint32(), signal.values[1].asUint32());
       });
     _serverOwner = await client.getNameOwner(_serverName);
     _sendWaiting();
@@ -202,22 +198,43 @@ class LinuxNotifications implements CallNotifications {
       }
     } else if (_shownCalls[id] case final call?) {
       _pressCall(call, action, token);
-    } else if (_answersDue.isNotEmpty) {
+    } else if (_answersDue.isNotEmpty && !_earlyCloses.containsKey(id)) {
       _earlyActions[id] = (action: action, token: token);
     }
   }
 
+  void _closed(int closedId, int reason) {
+    final key = _keyOf(closedId);
+    if (key == null &&
+        !_shownCalls.containsKey(closedId) &&
+        _answersDue.isNotEmpty) {
+      _earlyCloses[closedId] = reason;
+      return;
+    }
+    _ids.removeWhere((_, id) => id == closedId);
+    _shownCalls.remove(closedId);
+    _activationTokens.remove(closedId);
+    if (key?.kind == _Kind.call) _saveCalls();
+    if (key case (kind: _Kind.room, :final id) when reason == _closedByUser) {
+      _handlers.onDismissed?.call(id);
+    }
+  }
+
   /// Takes [call]'s answer, the notification [id], as in: a press on it
-  /// that came first acts now, and presses left once no answer is due were
-  /// on none of these.
+  /// that came first acts now, a close that came first closes it, and what
+  /// is left once no answer is due was about none of these.
   void _answerTakenIn(_NotifyCall call, int? id) {
     _answersDue.remove(call);
     if (id != null) {
       if (_earlyActions.remove(id) case (:final action, :final token)) {
         _act(id, action, token);
       }
+      if (_earlyCloses.remove(id) case final reason?) _closed(id, reason);
     }
-    if (_answersDue.isEmpty) _earlyActions.clear();
+    if (_answersDue.isEmpty) {
+      _earlyActions.clear();
+      _earlyCloses.clear();
+    }
   }
 
   void _pressCall(NotifiedCall call, String action, String? token) {
@@ -329,6 +346,7 @@ class LinuxNotifications implements CallNotifications {
     _activationTokens.clear();
     _answersDue.clear();
     _earlyActions.clear();
+    _earlyCloses.clear();
     _capabilities = null;
   }
 
@@ -598,6 +616,7 @@ class LinuxNotifications implements CallNotifications {
     _calls.clear();
     _answersDue.clear();
     _earlyActions.clear();
+    _earlyCloses.clear();
     _saveCalls();
     await Future.wait(ids.map(_closeNotification));
   }

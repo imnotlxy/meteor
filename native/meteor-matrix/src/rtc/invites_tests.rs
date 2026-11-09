@@ -1,5 +1,5 @@
 use super::*;
-use crate::rtc::members::{CallMember, MembershipKind};
+use crate::rtc::members::{CallMember, Join, MembershipKind, joined_membership};
 use ruma::{UInt, event_id, owned_event_id, owned_user_id, user_id};
 
 const ALICE: &str = "@alice:localhost";
@@ -86,6 +86,8 @@ struct Room {
     declined: BTreeSet<OwnedEventId>,
     push_notified: BTreeSet<OwnedEventId>,
     members: CallMembers,
+    joins: BTreeMap<OwnedEventId, Option<Join>>,
+    callers_left: BTreeSet<OwnedEventId>,
     unreadable: BTreeSet<OwnedUserId>,
     own_activity: Vec<MilliSecondsSinceUnixEpoch>,
     room_notifiers: BTreeSet<OwnedUserId>,
@@ -104,6 +106,11 @@ impl Room {
             declined: BTreeSet::new(),
             push_notified: BTreeSet::new(),
             members: members(&[(ALICE, "ALICEDEVICE")]),
+            joins: BTreeMap::from([(
+                owned_event_id!("$member"),
+                Some(member(ALICE, "ALICEDEVICE").join()),
+            )]),
+            callers_left: BTreeSet::new(),
             unreadable: BTreeSet::new(),
             own_activity: Vec::new(),
             room_notifiers: BTreeSet::from([owned_user_id!("@alice:localhost")]),
@@ -120,6 +127,8 @@ impl Room {
             declined: &self.declined,
             push_notified: &self.push_notified,
             members: &self.members,
+            joins: &self.joins,
+            callers_left: &self.callers_left,
             unreadable: &self.unreadable,
             own_activity: &self.own_activity,
             own_user_id: user,
@@ -184,6 +193,7 @@ fn a_notification_of_element_call_is_read_with_its_kind_and_intent() {
                 },
                 expires_at: ts(91_000),
             }),
+            membership: Some(owned_event_id!("$member")),
         }
     );
     let mut content = ring_content(1_000);
@@ -634,4 +644,244 @@ fn a_ring_that_stops_tells_why() {
         .notifications
         .push(notification("$again", ALICE, 1_500, ring_content(1_500)));
     assert_eq!(silenced(&rang_again, 2_000), Some(Silence::CallerLeft));
+}
+
+/// Alice's membership `event_id` of the join `member_id`, as Element Call
+/// makes them: a sticky one with an ID of each join.
+fn alices_membership(event_id: &str, member_id: &str) -> CallMember {
+    CallMember {
+        event_id: match EventId::parse(event_id) {
+            Ok(event_id) => event_id,
+            Err(error) => panic!("{error}"),
+        },
+        member_id: member_id.to_owned(),
+        ..member(ALICE, "ALICEDEVICE")
+    }
+}
+
+fn alice_in_call_as(membership: CallMember) -> CallMembers {
+    CallMembers {
+        members: vec![membership],
+        next_expiry: None,
+    }
+}
+
+fn ring_for(membership: &str, sender_ts: u64) -> Value {
+    let mut content = ring_content(sender_ts);
+    content["m.relates_to"]["event_id"] = json!(membership);
+    content
+}
+
+fn without_key(mut content: Value) -> Value {
+    if let Some(content) = content.as_object_mut() {
+        content.remove("msc4354_sticky_key");
+    }
+    content
+}
+
+fn ringing_event(room: &Room, now: u64) -> Option<OwnedEventId> {
+    room.for_bob_at(now).map(|ringing| ringing.event_id)
+}
+
+#[test]
+fn a_ring_does_not_ring_again_once_its_caller_joins_anew() {
+    let mut room = Room::rung();
+    room.members = members(&[]);
+    assert_eq!(ringing_event(&room, 2_000), None);
+
+    room.members = alice_in_call_as(alices_membership("$member-again", "second-join"));
+
+    assert_eq!(ringing_event(&room, 3_000), None);
+    assert_eq!(
+        room.rung_for(user_id!("@bob:localhost"), 3_000)
+            .silenced(event_id!("$ring")),
+        Some(Silence::CallerLeft)
+    );
+    room.notifications.push(notification(
+        "$ring-again",
+        ALICE,
+        3_000,
+        ring_for("$member-again", 3_000),
+    ));
+    assert_eq!(
+        ringing_event(&room, 4_000),
+        Some(owned_event_id!("$ring-again"))
+    );
+}
+
+#[test]
+fn declining_a_ring_after_calling_anew_leaves_nothing_ringing_without_sticky_keys() {
+    let mut room = Room::rung();
+    room.notifications = vec![notification(
+        "$ring",
+        ALICE,
+        1_000,
+        without_key(ring_content(1_000)),
+    )];
+    room.members = alice_in_call_as(alices_membership("$member-again", "second-join"));
+    room.notifications.push(notification(
+        "$ring-again",
+        ALICE,
+        3_000,
+        without_key(ring_for("$member-again", 3_000)),
+    ));
+    assert_eq!(
+        ringing_event(&room, 4_000),
+        Some(owned_event_id!("$ring-again"))
+    );
+
+    room.declined.insert(owned_event_id!("$ring-again"));
+
+    assert_eq!(ringing_event(&room, 5_000), None);
+}
+
+#[test]
+fn a_later_ring_of_the_same_caller_takes_the_place_of_one_without_a_key() {
+    let mut room = Room::rung();
+    room.notifications = vec![
+        notification("$ring", ALICE, 1_000, without_key(ring_content(1_000))),
+        notification("$again", ALICE, 2_000, without_key(ring_content(2_000))),
+    ];
+    room.declined.insert(owned_event_id!("$again"));
+
+    assert_eq!(ringing_event(&room, 3_000), None);
+}
+
+#[test]
+fn a_ring_goes_on_while_its_callers_join_is_renewed() {
+    let mut room = Room::rung();
+    let renewed = alices_membership("$member-renewed", "first-join");
+    room.joins.insert(
+        owned_event_id!("$member"),
+        Some(alices_membership("$member", "first-join").join()),
+    );
+    room.members = alice_in_call_as(renewed);
+
+    assert_eq!(ringing_event(&room, 2_000), Some(owned_event_id!("$ring")));
+
+    room.members = alice_in_call_as(alices_membership("$member-again", "second-join"));
+    assert_eq!(ringing_event(&room, 2_000), None);
+}
+
+#[test]
+fn a_ring_rings_while_the_membership_it_rang_for_is_not_known() {
+    let mut room = Room::rung();
+    room.joins.clear();
+    let bob = user_id!("@bob:localhost");
+    assert_eq!(ringing_event(&room, 2_000), Some(owned_event_id!("$ring")));
+    assert!(room.rung_for(bob, 2_000).unresolved().is_empty());
+
+    room.members = alice_in_call_as(alices_membership("$member-again", "first-join"));
+
+    assert_eq!(ringing_event(&room, 2_000), Some(owned_event_id!("$ring")));
+    assert_eq!(
+        room.rung_for(bob, 2_000).unresolved(),
+        BTreeSet::from([owned_event_id!("$member")])
+    );
+    room.joins.insert(
+        owned_event_id!("$member"),
+        Some(alices_membership("$member", "first-join").join()),
+    );
+    assert_eq!(ringing_event(&room, 2_000), Some(owned_event_id!("$ring")));
+    assert!(room.rung_for(bob, 2_000).unresolved().is_empty());
+}
+
+#[test]
+fn a_ring_whose_membership_is_gone_rings_no_more() {
+    let mut room = Room::rung();
+    room.members = alice_in_call_as(alices_membership("$member-again", "first-join"));
+    room.joins = BTreeMap::from([(owned_event_id!("$member"), None)]);
+
+    assert_eq!(ringing_event(&room, 2_000), None);
+    let rung = room.rung_for(user_id!("@bob:localhost"), 2_000);
+    assert_eq!(rung.silenced(event_id!("$ring")), Some(Silence::CallerLeft));
+    assert!(rung.unresolved().is_empty());
+}
+
+#[test]
+fn a_ring_whose_caller_left_since_does_not_wait_for_the_membership_it_rang_for() {
+    let mut room = Room::rung();
+    room.joins.clear();
+    room.members = alice_in_call_as(alices_membership("$member-again", "second-join"));
+    room.callers_left.insert(owned_event_id!("$ring"));
+
+    assert_eq!(ringing_event(&room, 2_000), None);
+    assert!(
+        room.rung_for(user_id!("@bob:localhost"), 2_000)
+            .unresolved()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_ring_without_a_membership_rings_while_its_caller_is_in_the_call() {
+    let mut room = Room::rung();
+    let mut content = ring_content(1_000);
+    if let Some(content) = content.as_object_mut() {
+        content.remove("m.relates_to");
+    }
+    room.notifications = vec![notification("$ring", ALICE, 1_000, content)];
+    room.members = alice_in_call_as(alices_membership("$member-again", "second-join"));
+
+    assert_eq!(ringing_event(&room, 2_000), Some(owned_event_id!("$ring")));
+}
+
+fn state_membership_event(
+    event_id: &str,
+    created_ts: u64,
+    origin: u64,
+) -> Raw<AnySyncTimelineEvent> {
+    raw(json!({
+        "type": "org.matrix.msc3401.call.member",
+        "event_id": event_id,
+        "sender": ALICE,
+        "state_key": "_@alice:localhost_ALICEDEVICE_m.call",
+        "origin_server_ts": origin,
+        "content": {
+            "application": "m.call", "call_id": "", "scope": "m.room",
+            "device_id": "ALICEDEVICE", "expires": 14_400_000, "created_ts": created_ts,
+            "foci_preferred": [],
+        },
+    }))
+}
+
+#[test]
+fn a_state_membership_renewed_keeps_its_join_and_one_joined_anew_does_not() {
+    let join = |event| joined_membership(&event).map(|(_, join)| join);
+    let first = join(state_membership_event("$first", 1_000, 1_000));
+    let renewed = join(state_membership_event("$renewed", 1_000, 50_000));
+    let anew = join(state_membership_event("$anew", 60_000, 60_000));
+
+    assert!(first.is_some());
+    assert_eq!(first, renewed);
+    assert_ne!(first, anew);
+}
+
+#[test]
+fn a_sticky_membership_is_of_the_join_its_member_id_names() {
+    let sticky = |event_id: &str, member_id: &str, origin: u64| {
+        raw(json!({
+            "type": "org.matrix.msc4143.rtc.member",
+            "event_id": event_id,
+            "sender": ALICE,
+            "origin_server_ts": origin,
+            "content": {
+                "slot_id": "m.call#ROOM",
+                "msc4354_sticky_key": member_id,
+                "application": { "type": "m.call" },
+                "member": { "id": member_id, "user_id": ALICE, "device_id": "ALICEDEVICE" },
+                "transports": { "published": [] },
+            },
+        }))
+    };
+    let join = |event| joined_membership(&event).map(|(_, join)| join);
+    let first = join(sticky("$first", "first-join", 1_000));
+
+    assert!(first.is_some());
+    assert_eq!(first, join(sticky("$renewed", "first-join", 50_000)));
+    assert_ne!(first, join(sticky("$anew", "second-join", 60_000)));
+    assert_eq!(
+        join(event("$ring", ALICE, 1_000, ring_content(1_000))),
+        None::<Join>
+    );
 }

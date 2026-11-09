@@ -16,7 +16,10 @@ pub use meteor_rules::calls::{
     is_call_slot,
 };
 use meteor_rules::calls::{Joined, is_member_type, state_membership, sticky_membership};
-use ruma::{MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, UserId, serde::JsonObject};
+use ruma::{
+    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, UserId, events::AnySyncTimelineEvent,
+    serde::JsonObject, serde::Raw,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -43,6 +46,51 @@ pub struct CallMember {
     /// that came so: its session tells which device sent it, which is the
     /// only device the membership can be held to.
     pub encrypted_event: Option<String>,
+}
+
+/// Which joining of the call a membership belongs to, the same for the
+/// memberships that renew it and another for the next join: the reference
+/// implementations tell a sticky membership by its `member.id`, which
+/// Element Call makes anew each time it joins, and a state one by its
+/// `created_ts`, which renewals keep and a new join leaves out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Join {
+    pub user_id: OwnedUserId,
+    pub kind: MembershipKind,
+    pub member_id: String,
+    /// The `created_ts` of a state membership.
+    pub created: Option<MilliSecondsSinceUnixEpoch>,
+}
+
+impl CallMember {
+    pub fn join(&self) -> Join {
+        Join {
+            user_id: self.user_id.clone(),
+            kind: self.kind,
+            member_id: self.member_id.clone(),
+            created: (self.kind == MembershipKind::State).then_some(self.joined_at),
+        }
+    }
+}
+
+/// The event ID and join of a membership event of the room's timeline,
+/// `None` for any other event, and for one that ends a membership.
+pub fn joined_membership(raw: &Raw<AnySyncTimelineEvent>) -> Option<(OwnedEventId, Join)> {
+    let event: JsonObject = raw.deserialize_as_unchecked().ok()?;
+    let member = match event.get("state_key").and_then(Value::as_str) {
+        Some(state_key) => {
+            let event_id: OwnedEventId =
+                serde_json::from_value(event.get("event_id")?.clone()).ok()?;
+            let membership = StateMembership {
+                state_key,
+                event_id: &event_id,
+                event: &event,
+            };
+            state_member(&membership)?.0
+        }
+        None => sticky_member(serde_json::from_value(Value::Object(event.clone())).ok()?)?,
+    };
+    Some((member.event_id.clone(), member.join()))
 }
 
 /// The members of a room's call at one moment.

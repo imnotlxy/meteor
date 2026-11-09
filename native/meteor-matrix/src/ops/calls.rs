@@ -691,7 +691,7 @@ pub(crate) async fn follow_calls(account: Arc<Account>, session: Arc<Session>) {
 
 async fn tell_incoming_calls(
     account: &Account,
-    session: &Session,
+    session: &Arc<Session>,
     rooms: Option<&BTreeSet<OwnedRoomId>>,
 ) {
     if let Err(error) = publish_incoming_calls(account, session, rooms).await {

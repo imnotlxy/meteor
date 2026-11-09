@@ -20,7 +20,7 @@
 //! `notification_type`, `m.call.intent`, `slot_id` and a reference to the
 //! caller's membership. The stable names are read as well.
 
-use super::members::{CALL_SLOT_ID, CallIntent, CallMembers};
+use super::members::{CALL_SLOT_ID, CallIntent, CallMember, CallMembers, Join};
 pub use meteor_rules::calls::{
     Invite, MAX_NOTIFICATION_LIFETIME, Mentions, NotificationKind, RTC_DECLINE, RTC_NOTIFICATION,
     SENDER_CLOCK_SLACK, is_decline_type, is_notification_type,
@@ -65,6 +65,9 @@ pub struct NotificationEvent {
     pub key: Option<String>,
     /// `None` for a notification taken back, or of another slot.
     pub invite: Option<Invite>,
+    /// The membership of the caller that started the call, which the
+    /// notification references.
+    pub membership: Option<OwnedEventId>,
 }
 
 #[derive(Deserialize)]
@@ -91,12 +94,14 @@ impl NotificationEvent {
         }
         let key = sticky_key(&event.content);
         let invite = invite_of(&event.content, event.origin_server_ts);
+        let membership = referenced_event(&event.content);
         Some(Self {
             event_id: event.event_id,
             sender: event.sender,
             origin_server_ts: event.origin_server_ts,
             key,
             invite,
+            membership,
         })
     }
 }
@@ -213,6 +218,16 @@ pub struct Rung<'a> {
     /// the call without ringing when they don't mention the user.
     pub push_notified: &'a BTreeSet<OwnedEventId>,
     pub members: &'a CallMembers,
+    /// What the memberships that notifications rang for tell, as far as
+    /// known: the join of each, or `None` for one that is gone or is no
+    /// membership of a join. A notification whose membership isn't known
+    /// yet rings meanwhile: it is a valid notification that only lacks the
+    /// evidence, which [`Self::unresolved`] asks for.
+    pub joins: &'a BTreeMap<OwnedEventId, Option<Join>>,
+    /// The notifications whose caller this device saw in the call and out
+    /// of it since: leaving ends a join, so the caller's memberships after
+    /// that are of another, whatever [`Self::joins`] doesn't tell yet.
+    pub callers_left: &'a BTreeSet<OwnedEventId>,
     /// The senders of sticky events that aren't decrypted yet, any of which
     /// may be in the call.
     pub unreadable: &'a BTreeSet<OwnedUserId>,
@@ -234,6 +249,16 @@ pub struct Rung<'a> {
     /// to nothing the room tells of.
     pub answered_here: &'a BTreeSet<OwnedEventId>,
     pub now: MilliSecondsSinceUnixEpoch,
+}
+
+/// How the caller's membership in the call stands to the one a
+/// notification rang for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CallerJoin {
+    Same,
+    Another,
+    /// What the membership it rang for was is not known yet.
+    Unknown,
 }
 
 /// A notification ringing for this user.
@@ -285,21 +310,13 @@ impl Rung<'_> {
         if self.in_call() {
             return Vec::new();
         }
-        let caller_in_call = |user: &UserId| {
-            self.unreadable.contains(user)
-                || self
-                    .members
-                    .members
-                    .iter()
-                    .any(|member| member.user_id == user)
-        };
         self.standing()
             .into_iter()
             .filter(|event| event.sender != self.own_user_id)
             .filter(|event| !self.declined.contains(&event.event_id))
             .filter(|event| !self.answered_here.contains(&event.event_id))
             .filter(|event| !self.answered_since(event.origin_server_ts))
-            .filter(|event| caller_in_call(&event.sender))
+            .filter(|event| self.caller_still_calls(event))
             .filter_map(|event| {
                 let invite = event.invite.as_ref()?;
                 let told = invite.tells(
@@ -339,12 +356,6 @@ impl Rung<'_> {
         if self.rings(event_id) {
             return None;
         }
-        let caller_in_call = self.unreadable.contains(&event.sender)
-            || self
-                .members
-                .members
-                .iter()
-                .any(|member| member.user_id == event.sender);
         Some(if self.declined.contains(event_id) {
             Silence::Declined
         } else if self.in_call()
@@ -352,7 +363,7 @@ impl Rung<'_> {
             || self.answered_since(event.origin_server_ts)
         {
             Silence::Answered
-        } else if !caller_in_call || !self.standing().contains(&event) {
+        } else if !self.caller_still_calls(event) || !self.standing().contains(&event) {
             Silence::CallerLeft
         } else {
             Silence::RangOut
@@ -370,11 +381,68 @@ impl Rung<'_> {
                 .any(|member| member.user_id == self.own_user_id)
     }
 
+    /// The memberships that ringing notifications rang for and that
+    /// [`Self::joins`] doesn't tell of yet, which tell whether they ring.
+    pub fn unresolved(&self) -> BTreeSet<OwnedEventId> {
+        let active = self.active();
+        self.notifications
+            .iter()
+            .filter(|event| {
+                active
+                    .iter()
+                    .any(|ringing| ringing.event_id == event.event_id)
+            })
+            .filter(|event| self.caller_still_calls_as(event) == Some(CallerJoin::Unknown))
+            .filter_map(|event| event.membership.clone())
+            .collect()
+    }
+
+    /// Whether the caller is still in the call as the join that `event`
+    /// rang for: a membership that came since, of a join after hanging up,
+    /// starts another call, which rings with a notification of its own.
+    /// One that doesn't say which membership it rang for counts with any.
+    fn caller_still_calls(&self, event: &NotificationEvent) -> bool {
+        self.caller_still_calls_as(event)
+            .is_some_and(|join| join != CallerJoin::Another)
+    }
+
+    /// `None` when the caller is not in the call at all.
+    fn caller_still_calls_as(&self, event: &NotificationEvent) -> Option<CallerJoin> {
+        if self.unreadable.contains(&event.sender) {
+            return Some(CallerJoin::Same);
+        }
+        let callers: Vec<&CallMember> = self
+            .members
+            .members
+            .iter()
+            .filter(|member| member.user_id == event.sender)
+            .collect();
+        if callers.is_empty() {
+            return None;
+        }
+        let Some(rang_for) = &event.membership else {
+            return Some(CallerJoin::Same);
+        };
+        if callers.iter().any(|member| member.event_id == *rang_for) {
+            return Some(CallerJoin::Same);
+        }
+        Some(match self.joins.get(rang_for) {
+            None if self.callers_left.contains(&event.event_id) => CallerJoin::Another,
+            None => CallerJoin::Unknown,
+            Some(Some(join)) if callers.iter().any(|member| member.join() == *join) => {
+                CallerJoin::Same
+            }
+            Some(_) => CallerJoin::Another,
+        })
+    }
+
     fn answered_since(&self, sent: MilliSecondsSinceUnixEpoch) -> bool {
         self.own_activity.iter().any(|at| *at >= sent)
     }
 
-    /// The notifications no later one of the same sender and key replaced.
+    /// The notifications no later one of the same sender replaced: one of
+    /// the same key, or one that rings for the call again, as every
+    /// notification that rings at all is of the room's call.
     fn standing(&self) -> Vec<&NotificationEvent> {
         fn newest(event: &NotificationEvent) -> (MilliSecondsSinceUnixEpoch, &OwnedEventId) {
             (event.origin_server_ts, &event.event_id)
@@ -382,12 +450,12 @@ impl Rung<'_> {
         self.notifications
             .iter()
             .filter(|event| {
-                event.key.is_none()
-                    || !self.notifications.iter().any(|other| {
-                        other.sender == event.sender
-                            && other.key == event.key
-                            && newest(other) > newest(event)
-                    })
+                !self.notifications.iter().any(|other| {
+                    other.sender == event.sender
+                        && (other.invite.is_some()
+                            || (other.key.is_some() && other.key == event.key))
+                        && newest(other) > newest(event)
+                })
             })
             .collect()
     }

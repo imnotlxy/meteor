@@ -17,6 +17,7 @@ fn notification(expires_at: u64) -> NotificationEvent {
             mentions: crate::rtc::Mentions::default(),
             expires_at: ts(expires_at),
         }),
+        membership: None,
     }
 }
 

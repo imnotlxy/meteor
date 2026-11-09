@@ -8,18 +8,20 @@
 
 use super::calls::{ask_offer, now};
 use super::calls_keeper::message;
+use super::calls_memberships::{MembershipLookups, look_up_memberships};
 use super::calls_view::{OwnStatus, intent_data, read_stored_call, sticky_senders};
 use super::support::{own_user, parse_room, session_of, store_failure};
 use crate::accounts::{Account, AccountEvent};
 use crate::rooms::account::AccountView;
 use crate::rooms::effective_raw;
+use crate::rooms::event_log::is_undecrypted;
 use crate::rooms::event_log::walk_newest_first;
 use crate::rooms::push::RoomPush;
 use crate::rtc::{
-    CallIntent, CallMembers, DECLINE_STICKY_DURATION, NOTIFICATION_LIFETIME,
+    CallIntent, CallMembers, DECLINE_STICKY_DURATION, Join, NOTIFICATION_LIFETIME,
     NOTIFICATION_STICKY_DURATION, NotificationEvent, NotificationKind, RINGING_HORIZON,
     RTC_DECLINE, RTC_NOTIFICATION, Ringing, Rung, SentRing, Silence, StickyError, StickyMap,
-    decline_content, decline_of, map_of, notification_content,
+    decline_content, decline_of, joined_membership, map_of, notification_content,
 };
 use crate::runtime::Session;
 use meteor_dto::{ErrorCode, HubError, IncomingCallData, IncomingCallKindData, OwnCallStateData};
@@ -50,6 +52,11 @@ pub(crate) struct RingingCalls {
     answered: Mutex<BTreeMap<OwnedEventId, MilliSecondsSinceUnixEpoch>>,
     /// When this device first saw each notification, until it expires.
     first_seen: Mutex<BTreeMap<OwnedEventId, Seen>>,
+    /// Whether the caller of each notification was seen in the call, and
+    /// out of it since, until the notification expires.
+    callers: Mutex<BTreeMap<OwnedEventId, CallerSeen>>,
+    /// The memberships notifications rang for that the room didn't hold.
+    pub(super) memberships: MembershipLookups,
     /// Counts the times the ringing was worked out, so that a watch on one
     /// call looks again then.
     worked_out: tokio::sync::watch::Sender<u64>,
@@ -66,6 +73,11 @@ struct Seen {
     at: MilliSecondsSinceUnixEpoch,
     /// Forgetting it any sooner would let it ring as if it were new.
     expires_at: MilliSecondsSinceUnixEpoch,
+}
+
+struct CallerSeen {
+    expires_at: MilliSecondsSinceUnixEpoch,
+    left: bool,
 }
 
 impl RingingCalls {
@@ -109,7 +121,48 @@ impl RingingCalls {
             answering: is_answering(session, room_id),
             answered: self.answered_now(now),
             first_seen: self.seen(&invites.notifications, now),
+            callers_left: self.callers_left(invites, now),
         }
+    }
+
+    /// The notifications of `invites` whose caller was seen in the call and
+    /// out of it since, as far as this device saw.
+    fn callers_left(
+        &self,
+        invites: &RoomInvites,
+        now: MilliSecondsSinceUnixEpoch,
+    ) -> BTreeSet<OwnedEventId> {
+        let mut callers = self.callers.lock().unwrap_or_else(PoisonError::into_inner);
+        callers.retain(|_, seen| seen.expires_at > now);
+        for notification in &invites.notifications {
+            let Some(invite) = &notification.invite else {
+                continue;
+            };
+            if invite.expires_at <= now || invites.unreadable.contains(&notification.sender) {
+                continue;
+            }
+            let in_call = invites
+                .members
+                .members
+                .iter()
+                .any(|member| member.user_id == notification.sender);
+            match callers.get_mut(&notification.event_id) {
+                None if in_call => {
+                    let seen = CallerSeen {
+                        expires_at: invite.expires_at,
+                        left: false,
+                    };
+                    callers.insert(notification.event_id.clone(), seen);
+                }
+                Some(seen) if !in_call => seen.left = true,
+                _ => {}
+            }
+        }
+        callers
+            .iter()
+            .filter(|(_, seen)| seen.left)
+            .map(|(event_id, _)| event_id.clone())
+            .collect()
     }
 
     /// When each of `notifications` was first seen, which is now for those
@@ -178,6 +231,7 @@ struct StoredNotifications {
     declined: BTreeSet<OwnedEventId>,
     /// The notifications the account's push rules notify of.
     push_notified: BTreeSet<OwnedEventId>,
+    joins: BTreeMap<OwnedEventId, Option<Join>>,
 }
 
 impl StoredNotifications {
@@ -198,6 +252,8 @@ impl StoredNotifications {
             && sender == own_user_id
         {
             self.declined.insert(target);
+        } else if let Some((event_id, join)) = joined_membership(raw) {
+            self.joins.insert(event_id, Some(join));
         }
     }
 }
@@ -217,6 +273,7 @@ struct RoomInvites {
     declined: BTreeSet<OwnedEventId>,
     push_notified: BTreeSet<OwnedEventId>,
     members: CallMembers,
+    joins: BTreeMap<OwnedEventId, Option<Join>>,
     unreadable: BTreeSet<OwnedUserId>,
     own_activity: Vec<MilliSecondsSinceUnixEpoch>,
     room_notifiers: BTreeSet<OwnedUserId>,
@@ -231,6 +288,7 @@ struct Local {
     answering: bool,
     answered: BTreeSet<OwnedEventId>,
     first_seen: BTreeMap<OwnedEventId, MilliSecondsSinceUnixEpoch>,
+    callers_left: BTreeSet<OwnedEventId>,
 }
 
 /// `None` for a room without notifications, or that the user isn't in.
@@ -270,9 +328,21 @@ fn read_room_invites(
         notifications,
         declined,
         push_notified,
+        mut joins,
     } = stored;
     if notifications.is_empty() {
         return Ok(None);
+    }
+    for rang_for in notifications.iter().filter_map(|n| n.membership.as_ref()) {
+        if joins.contains_key(rang_for) {
+            continue;
+        }
+        if let Some(fetched) = tx.event(room_id, rang_for)?
+            && !is_undecrypted(&fetched)
+        {
+            let join = joined_membership(effective_raw(&fetched)).map(|(_, join)| join);
+            joins.insert(rang_for.clone(), join);
+        }
     }
     let call = read_stored_call(tx, room_id, &sticky_senders(&sticky))?;
     let own_activity = call.own_activity(&sticky, own_user_id);
@@ -293,6 +363,7 @@ fn read_room_invites(
         declined,
         push_notified,
         members,
+        joins,
         unreadable: sticky.undecrypted_senders,
         own_activity,
         room_notifiers,
@@ -313,6 +384,8 @@ impl RoomInvites {
             declined: &self.declined,
             push_notified: &self.push_notified,
             members: &self.members,
+            joins: &self.joins,
+            callers_left: &local.callers_left,
             unreadable: &self.unreadable,
             own_activity: &self.own_activity,
             own_user_id,
@@ -418,17 +491,10 @@ pub(crate) async fn ring_status(
     event_id: &EventId,
 ) -> Result<RingStatus, StoreError> {
     let now = now();
-    let (room, own) = (room_id.to_owned(), own_user_id.to_owned());
-    let invites = session
-        .store
-        .read(move |tx| read_room_invites(tx, &room, &own, now, &[]))
-        .await?;
-    let Some(mut invites) = invites else {
+    let Some(invites) = invites_in(session, room_id, own_user_id, now).await? else {
         return Ok(RingStatus::Unknown);
     };
-    let ringing_calls = &session.calls.ringing;
-    invites.declined.extend(ringing_calls.declined_now(now));
-    let local = ringing_calls.local(session, room_id, &invites, now);
+    let local = session.calls.ringing.local(session, room_id, &invites, now);
     Ok(status_of(&invites, own_user_id, &local, event_id, now))
 }
 
@@ -513,26 +579,34 @@ pub(crate) async fn declines_of(
     Ok(decliners)
 }
 
-/// The call ringing in `room_id`, if any.
+/// The call ringing in `room_id`, if any, looking up what the memberships
+/// it rang for are when the room doesn't tell.
 async fn ringing_in(
-    session: &Session,
+    account: &Account,
+    session: &Arc<Session>,
     room_id: &RoomId,
     own_user_id: &UserId,
 ) -> Result<Option<Told>, HubError> {
     let now = now();
-    let (room, own) = (room_id.to_owned(), own_user_id.to_owned());
-    let invites = session
-        .store
-        .read(move |tx| read_room_invites(tx, &room, &own, now, &[]))
+    let Some(invites) = invites_in(session, room_id, own_user_id, now)
         .await
-        .map_err(store_failure)?;
-    let Some(mut invites) = invites else {
+        .map_err(store_failure)?
+    else {
+        let none = (BTreeMap::new(), BTreeSet::new());
+        look_up_memberships(account, session, room_id, &none.0, &none.1, now);
         return Ok(None);
     };
-    let ringing_calls = &session.calls.ringing;
-    invites.declined.extend(ringing_calls.declined_now(now));
-    let local = ringing_calls.local(session, room_id, &invites, now);
+    let local = session.calls.ringing.local(session, room_id, &invites, now);
     let rung = invites.rung(own_user_id, &local, now);
+    let references = rang_for(&invites.notifications, now);
+    look_up_memberships(
+        account,
+        session,
+        room_id,
+        &references,
+        &rung.unresolved(),
+        now,
+    );
     Ok(rung.ringing().map(|ringing| {
         let next_change = invites
             .next_change
@@ -542,6 +616,28 @@ async fn ringing_in(
             next_change,
         }
     }))
+}
+
+/// The memberships that notifications which may still ring rang for, with
+/// when the last of those expires.
+fn rang_for(
+    notifications: &[NotificationEvent],
+    now: MilliSecondsSinceUnixEpoch,
+) -> BTreeMap<OwnedEventId, MilliSecondsSinceUnixEpoch> {
+    let mut rang_for = BTreeMap::new();
+    for notification in notifications {
+        let (Some(membership), Some(invite)) = (&notification.membership, &notification.invite)
+        else {
+            continue;
+        };
+        if invite.expires_at > now {
+            let until = rang_for
+                .entry(membership.clone())
+                .or_insert(invite.expires_at);
+            *until = (*until).max(invite.expires_at);
+        }
+    }
+    rang_for
 }
 
 fn incoming_call(room_id: &RoomId, ringing: Ringing) -> IncomingCallData {
@@ -566,7 +662,7 @@ fn listed(told: &BTreeMap<OwnedRoomId, Told>) -> Vec<IncomingCallData> {
 /// the first time, and tells of the list when it changed.
 pub(crate) async fn publish_incoming_calls(
     account: &Account,
-    session: &Session,
+    session: &Arc<Session>,
     rooms: Option<&BTreeSet<OwnedRoomId>>,
 ) -> Result<Vec<IncomingCallData>, HubError> {
     let own_user_id = own_user(session)?;
@@ -584,7 +680,7 @@ pub(crate) async fn publish_incoming_calls(
     };
     let mut next = told.clone().unwrap_or_default();
     for room_id in due {
-        match ringing_in(session, &room_id, &own_user_id).await {
+        match ringing_in(account, session, &room_id, &own_user_id).await {
             Ok(Some(ringing)) => {
                 next.insert(room_id, ringing);
             }
@@ -631,7 +727,10 @@ pub async fn incoming_calls(account: &Arc<Account>) -> Result<Vec<IncomingCallDa
 pub(crate) async fn answer_ringing(session: &Session, room_id: &RoomId) -> Result<(), HubError> {
     let own_user_id = own_user(session)?;
     let now = now();
-    let Some(invites) = invites_in(session, room_id, &own_user_id, now).await? else {
+    let Some(invites) = invites_in(session, room_id, &own_user_id, now)
+        .await
+        .map_err(store_failure)?
+    else {
         return Ok(());
     };
     let ringing_calls = &session.calls.ringing;
@@ -645,23 +744,25 @@ pub(crate) async fn answer_ringing(session: &Session, room_id: &RoomId) -> Resul
     Ok(())
 }
 
-/// The notifications of `room_id` with what this device declined.
+/// The notifications of `room_id` with what this device declined and the
+/// memberships it looked up.
 async fn invites_in(
     session: &Session,
     room_id: &RoomId,
     own_user_id: &UserId,
     now: MilliSecondsSinceUnixEpoch,
-) -> Result<Option<RoomInvites>, HubError> {
+) -> Result<Option<RoomInvites>, StoreError> {
     let (room, own) = (room_id.to_owned(), own_user_id.to_owned());
     let invites = session
         .store
         .read(move |tx| read_room_invites(tx, &room, &own, now, &[]))
-        .await
-        .map_err(store_failure)?;
+        .await?;
+    let ringing_calls = &session.calls.ringing;
     Ok(invites.map(|mut invites| {
-        invites
-            .declined
-            .extend(session.calls.ringing.declined_now(now));
+        invites.declined.extend(ringing_calls.declined_now(now));
+        for (event_id, join) in ringing_calls.memberships.gone(now) {
+            invites.joins.entry(event_id).or_insert(join);
+        }
         invites
     }))
 }
@@ -682,7 +783,10 @@ pub async fn answer_call(
         EventId::parse(event_id).map_err(|_| HubError::invalid("Invalid event ID"))?;
     let own_user_id = own_user(&session)?;
     let now = now();
-    let ringing = match invites_in(&session, &room, &own_user_id, now).await? {
+    let invites = invites_in(&session, &room, &own_user_id, now)
+        .await
+        .map_err(store_failure)?;
+    let ringing = match invites {
         Some(invites) => {
             let ringing_calls = &session.calls.ringing;
             let mut local = ringing_calls.local(&session, &room, &invites, now);

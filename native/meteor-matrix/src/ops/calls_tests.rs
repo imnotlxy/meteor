@@ -2,7 +2,7 @@
 //! answers the MatrixRTC endpoints as each test scripts.
 
 use super::*;
-use crate::crypto::test_server::ALICE;
+use crate::crypto::test_server::{ALICE, TestDevice};
 use crate::ops::calls_handover;
 use crate::ops::calls_ringing::publish_incoming_calls;
 use crate::ops::support::session_of;
@@ -10,7 +10,8 @@ use crate::ops::{answer_call, decline_call, incoming_calls};
 use crate::rtc::RTC_SLOT;
 use crate::runtime::testing::{App, Heard as Told, member, new_room, state_event};
 use meteor_dto::{IncomingCallData, IncomingCallKindData, OutgoingRingStateData};
-use meteor_net::testing::Route;
+use meteor_net::testing::{HeldAnswers, Route};
+use ruma::serde::Raw;
 use serde_json::{Value, json};
 use std::sync::atomic::AtomicUsize;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -136,13 +137,7 @@ fn serve(app: &App, offered: Offered, not_found: usize) -> Heard {
             let id = sent.fetch_add(1, Ordering::Relaxed);
             return Some(Route::ok(json!({ "event_id": format!("$sticky{id}") })));
         }
-        if line.contains("/event/") {
-            let event_id = line
-                .split("/event/")
-                .nth(1)
-                .and_then(|rest| rest.split([' ', '?']).next())
-                .map(|id| id.replace("%24", "$"))
-                .unwrap_or_default();
+        if let Some(event_id) = looked_up_event(line) {
             let mut event = json!({
                 "type": "org.matrix.msc4143.rtc.member",
                 "event_id": event_id,
@@ -1349,6 +1344,17 @@ fn bobs_membership() -> Value {
     });
     let mut event = state_event(CALL_MEMBER_TYPE, &format!("_{BOB}_BOBDEV_m.call"), content);
     event["sender"] = json!(BOB);
+    event["event_id"] = json!("$bobs-membership");
+    event
+}
+
+/// Bob in the call again after he hung up, with a membership `event_id`
+/// that a new join makes, created later.
+fn bobs_membership_again(event_id: &str) -> Value {
+    let mut event = bobs_membership();
+    event["event_id"] = json!(event_id);
+    let created = u64::from(MilliSecondsSinceUnixEpoch::now().get()) + 1;
+    event["content"]["created_ts"] = json!(created);
     event
 }
 
@@ -1683,6 +1689,386 @@ async fn a_call_stops_ringing_once_its_caller_hangs_up() {
         .await;
 
     ringing(&app, false).await;
+}
+
+#[tokio::test]
+async fn a_ring_stays_silent_when_its_caller_calls_anew_and_the_new_one_is_declined() {
+    let mut state = open_slot();
+    state.push(bobs_membership());
+    let (app, account, _heard) = in_room("calls-ring-anew", state, STATE_ONLY, 0).await;
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+    assert_eq!(ringing(&app, true).await[0]["eventId"], "$ring");
+    app.sync_rooms(json!({ ROOM: { "required_state": [bob_left()], "timeline": [] } }))
+        .await;
+    ringing(&app, false).await;
+    let hung_up = app.heard.all().len();
+
+    app.sync_rooms(json!({ ROOM: {
+        "required_state": [bobs_membership_again("$bobs-membership-again")],
+        "timeline": [],
+    } }))
+    .await;
+
+    assert_eq!(ringing_now(&account).await, Vec::new());
+    let mut again = bobs_notification("$ring-again", "ring");
+    again["content"]["m.relates_to"]["event_id"] = json!("$bobs-membership-again");
+    app.sync_rooms(json!({ ROOM: { "timeline": [again] } }))
+        .await;
+    assert_eq!(ringing(&app, true).await[0]["eventId"], "$ring-again");
+    let declined = decline_call(&account, ROOM, "$ring-again").await;
+    assert!(declined.is_ok(), "{declined:?}");
+    ringing(&app, false).await;
+    assert_eq!(ringing_now(&account).await, Vec::new());
+    let rang_again: Vec<Value> = app.heard.all()[hung_up..]
+        .iter()
+        .filter(|heard| heard.name == "incoming_calls")
+        .flat_map(|heard| heard.data.as_array().cloned().unwrap_or_default())
+        .filter(|call| call["eventId"] == "$ring")
+        .collect();
+    assert_eq!(rang_again, Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn a_ring_goes_on_when_its_caller_renews_the_membership_it_rang_for() {
+    let (app, account, _heard) = in_room("calls-ring-renewed", open_slot(), STATE_ONLY, 0).await;
+    let mut joined = bobs_membership();
+    joined["origin_server_ts"] = json!(MilliSecondsSinceUnixEpoch::now());
+    let mut renewed = joined.clone();
+    renewed["event_id"] = json!("$bobs-membership-renewed");
+    app.sync_rooms(json!({ ROOM: {
+        "required_state": [joined.clone()],
+        "timeline": [joined, bobs_notification("$ring", "ring")],
+    } }))
+    .await;
+    assert_eq!(ringing(&app, true).await[0]["eventId"], "$ring");
+
+    app.sync_rooms(json!({ ROOM: { "required_state": [renewed.clone()], "timeline": [renewed] } }))
+        .await;
+
+    let ringing = ringing_now(&account).await;
+    assert_eq!(ringing.len(), 1);
+    assert_eq!(ringing[0].event_id, "$ring");
+}
+
+/// Bob's membership the ring rang for, which the room holds no more, and the
+/// one that renewed it in the call.
+fn bobs_renewed_membership() -> (Value, Value) {
+    let joined = bobs_membership();
+    let mut renewed = joined.clone();
+    renewed["event_id"] = json!("$bobs-membership-renewed");
+    (joined, renewed)
+}
+
+/// The event a request line looks up by its ID.
+fn looked_up_event(line: &str) -> Option<String> {
+    line.split("/event/")
+        .nth(1)
+        .and_then(|rest| rest.split([' ', '?']).next())
+        .map(|id| id.replace("%24", "$"))
+}
+
+fn looks_up_bobs_membership(line: &str) -> bool {
+    looked_up_event(line).is_some_and(|event_id| event_id == "$bobs-membership")
+}
+
+/// Answers the lookups of `$bobs-membership` with `answer`.
+fn answering_lookups(app: &App, mut answer: impl FnMut() -> Route + Send + 'static) {
+    answering(app, move |line, _| {
+        looks_up_bobs_membership(line).then(&mut answer)
+    });
+}
+
+/// Returns once no membership is being looked up.
+async fn until_looked_up(account: &Account) {
+    let session = match session_of(account) {
+        Ok(session) => session,
+        Err(error) => panic!("{}", error.message),
+    };
+    session.calls.ringing.memberships.until_idle().await;
+}
+
+fn bobs_message(event_id: &str) -> Value {
+    json!({
+        "type": "m.room.message",
+        "event_id": event_id,
+        "sender": BOB,
+        "origin_server_ts": MilliSecondsSinceUnixEpoch::now(),
+        "content": { "msgtype": "m.text", "body": "Pick up" },
+    })
+}
+
+fn lookups(app: &App) -> usize {
+    app.server
+        .requests
+        .lines()
+        .iter()
+        .filter(|line| looks_up_bobs_membership(line))
+        .count()
+}
+
+#[tokio::test]
+async fn a_ring_rings_while_the_membership_it_rang_for_is_looked_up_once() {
+    let (joined, renewed) = bobs_renewed_membership();
+    let (app, account, _heard) = in_room("calls-ring-lookup", vec![renewed], STATE_ONLY, 0).await;
+    answering_lookups(&app, move || Route::ok(joined.clone()));
+    let held = app.server.requests.hold("/event/");
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+
+    assert_eq!(ringing(&app, true).await[0]["eventId"], "$ring");
+    held.until_arrived().await;
+    held.release();
+    until_looked_up(&account).await;
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_message("$message")] } }))
+        .await;
+
+    let ringing = ringing_now(&account).await;
+    assert_eq!(ringing.len(), 1);
+    assert_eq!(ringing[0].event_id, "$ring");
+    assert_eq!(lookups(&app), 1);
+}
+
+#[tokio::test]
+async fn a_ring_stops_once_the_membership_it_rang_for_turns_out_to_be_of_another_join() {
+    let (mut joined, renewed) = bobs_renewed_membership();
+    joined["content"]["created_ts"] = json!(1);
+    let (app, account, _heard) =
+        in_room("calls-ring-lookup-other", vec![renewed], STATE_ONLY, 0).await;
+    answering_lookups(&app, move || Route::ok(joined.clone()));
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+
+    ringing(&app, false).await;
+    assert_eq!(ringing_now(&account).await, Vec::new());
+    assert_eq!(lookups(&app), 1);
+}
+
+#[tokio::test]
+async fn a_ring_stops_once_the_server_does_not_know_the_membership_it_rang_for() {
+    let (_, renewed) = bobs_renewed_membership();
+    let (app, account, _heard) =
+        in_room("calls-ring-lookup-gone", vec![renewed], STATE_ONLY, 0).await;
+    answering_lookups(&app, || {
+        Route::with_status(
+            "404 Not Found",
+            json!({ "errcode": "M_NOT_FOUND", "error": "Event not found." }),
+        )
+    });
+    let held = app.server.requests.hold("/event/");
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+    assert_eq!(ringing(&app, true).await[0]["eventId"], "$ring");
+
+    held.release();
+
+    ringing(&app, false).await;
+    assert_eq!(ringing_now(&account).await, Vec::new());
+    assert_eq!(lookups(&app), 1);
+}
+
+#[tokio::test]
+async fn a_ring_coming_while_its_membership_is_looked_up_does_not_look_it_up_again() {
+    let (joined, renewed) = bobs_renewed_membership();
+    let (app, account, _heard) =
+        in_room("calls-ring-lookup-again", vec![renewed], STATE_ONLY, 0).await;
+    answering_lookups(&app, move || Route::ok(joined.clone()));
+    let held = app.server.requests.hold("/event/");
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+    held.until_arrived().await;
+
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring-again", "ring")] } }))
+        .await;
+
+    let rings = ringing_now(&account).await;
+    assert_eq!(rings.len(), 1);
+    assert_eq!(rings[0].event_id, "$ring-again");
+    held.release();
+    until_looked_up(&account).await;
+    let rings = ringing_now(&account).await;
+    assert_eq!(rings.len(), 1);
+    assert_eq!(rings[0].event_id, "$ring-again");
+    assert_eq!(lookups(&app), 1);
+}
+
+fn event_not_found() -> Route {
+    Route::with_status(
+        "404 Not Found",
+        json!({ "errcode": "M_NOT_FOUND", "error": "Event not found." }),
+    )
+}
+
+#[tokio::test]
+async fn a_lookup_the_connection_broke_off_is_asked_again_while_its_ring_rings() {
+    let (_, renewed) = bobs_renewed_membership();
+    let (app, _account, _heard) =
+        in_room("calls-ring-lookup-broken", vec![renewed], STATE_ONLY, 0).await;
+    let second = HeldAnswers::default();
+    let answered = Arc::new(AtomicUsize::new(0));
+    answering_lookups(&app, {
+        let (answered, second) = (answered.clone(), second.clone());
+        move || match answered.fetch_add(1, Ordering::SeqCst) {
+            0 => Route::hang_up(),
+            _ => event_not_found().held_by(&second),
+        }
+    });
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+    assert_eq!(ringing(&app, true).await[0]["eventId"], "$ring");
+
+    second.until_arrived().await;
+    assert_eq!(ringing(&app, true).await[0]["eventId"], "$ring");
+    second.release();
+
+    ringing(&app, false).await;
+    assert_eq!(lookups(&app), 2);
+}
+
+#[tokio::test]
+async fn a_lookup_is_called_off_once_its_ring_is_declined() {
+    let (_, renewed) = bobs_renewed_membership();
+    let (app, account, _heard) =
+        in_room("calls-ring-lookup-declined", vec![renewed], STATE_ONLY, 0).await;
+    answering_lookups(&app, event_not_found);
+    let held = app.server.requests.hold("/event/");
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+    held.until_arrived().await;
+
+    let declined = decline_call(&account, ROOM, "$ring").await;
+    assert!(declined.is_ok(), "{declined:?}");
+
+    held.until_hung_up().await;
+    until_looked_up(&account).await;
+    ringing(&app, false).await;
+    assert_eq!(lookups(&app), 1);
+}
+
+#[tokio::test]
+async fn a_lookup_is_called_off_once_a_new_call_rings_instead() {
+    let (_, renewed) = bobs_renewed_membership();
+    let (app, account, _heard) =
+        in_room("calls-ring-lookup-superseded", vec![renewed], STATE_ONLY, 0).await;
+    answering_lookups(&app, event_not_found);
+    let held = app.server.requests.hold("/event/");
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+    held.until_arrived().await;
+
+    let mut again = bobs_notification("$ring-again", "ring");
+    again["content"]["m.relates_to"]["event_id"] = json!("$bobs-membership-renewed");
+    app.sync_rooms(json!({ ROOM: { "timeline": [again] } }))
+        .await;
+
+    held.until_hung_up().await;
+    let rings = ringing_now(&account).await;
+    assert_eq!(rings.len(), 1);
+    assert_eq!(rings[0].event_id, "$ring-again");
+    assert_eq!(lookups(&app), 1);
+}
+
+#[tokio::test]
+async fn a_lookup_waiting_out_a_rate_limit_is_called_off_once_the_room_is_left() {
+    let (_, renewed) = bobs_renewed_membership();
+    let (app, account, _heard) =
+        in_room("calls-ring-lookup-limited", vec![renewed], STATE_ONLY, 0).await;
+    let limited = HeldAnswers::default();
+    answering_lookups(&app, {
+        let limited = limited.clone();
+        move || {
+            Route::with_status(
+                "429 Too Many Requests",
+                json!({ "errcode": "M_LIMIT_EXCEEDED", "error": "Too many requests", "retry_after_ms": 3_600_000 }),
+            )
+            .held_by(&limited)
+        }
+    });
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+    limited.until_arrived().await;
+    limited.release();
+
+    app.sync_rooms(json!({ ROOM: {
+        "required_state": [member(ALICE, "leave", None)],
+        "timeline": [],
+    } }))
+    .await;
+
+    until_looked_up(&account).await;
+    ringing(&app, false).await;
+    assert_eq!(lookups(&app), 1);
+}
+
+/// Bob's membership the ring rang for, sent before Bob's device shares its
+/// key with Alice: the only event of its Megolm session.
+async fn bobs_encrypted_membership(bob: &TestDevice) -> Value {
+    let content = json!({
+        "slot_id": "m.call#ROOM",
+        "msc4354_sticky_key": "bobs-first-join",
+        "application": { "type": "m.call" },
+        "member": { "id": "bobs-first-join", "user_id": BOB, "device_id": "BOBDEVICE" },
+        "transports": { "published": [] },
+    });
+    let room = match RoomId::parse(ROOM) {
+        Ok(room) => room,
+        Err(error) => panic!("{error}"),
+    };
+    let guard = match bob.driver.guard().await {
+        Ok(guard) => guard,
+        Err(error) => panic!("{error}"),
+    };
+    let content = match Raw::new(&content) {
+        Ok(content) => content.cast_unchecked(),
+        Err(error) => panic!("{error}"),
+    };
+    let encrypted = match guard
+        .encrypt_room_event_raw(&room, "org.matrix.msc4143.rtc.member", &content)
+        .await
+    {
+        Ok(encrypted) => encrypted,
+        Err(error) => panic!("{error}"),
+    };
+    let content: Value = match serde_json::from_str(encrypted.content.json().get()) {
+        Ok(content) => content,
+        Err(error) => panic!("{error}"),
+    };
+    json!({
+        "type": "m.room.encrypted",
+        "event_id": "$bobs-membership",
+        "sender": BOB,
+        "room_id": ROOM,
+        "origin_server_ts": MilliSecondsSinceUnixEpoch::now(),
+        "content": content,
+    })
+}
+
+#[tokio::test]
+async fn a_ring_stops_once_the_key_of_the_membership_it_rang_for_shows_another_join() {
+    let mut state = open_slot();
+    state.push(bobs_membership_again("$bobs-membership-again"));
+    let (app, account, _heard) = in_room("calls-ring-lookup-key", state, STATE_ONLY, 0).await;
+    let bob = TestDevice::new(&app.server, BOB, "BOBDEVICE").await;
+    app.server.state().to_device_limit = Some(0);
+    let room = match RoomId::parse(ROOM) {
+        Ok(room) => room,
+        Err(error) => panic!("{error}"),
+    };
+    bob.send_room_key(ALICE, &room).await;
+    let membership = bobs_encrypted_membership(&bob).await;
+    answering_lookups(&app, move || Route::ok(membership.clone()));
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+    assert_eq!(ringing(&app, true).await[0]["eventId"], "$ring");
+    until_looked_up(&account).await;
+    let rings = ringing_now(&account).await;
+    assert_eq!(rings.len(), 1);
+    assert_eq!(rings[0].event_id, "$ring");
+
+    app.server.state().to_device_limit = None;
+
+    ringing(&app, false).await;
+    assert_eq!(lookups(&app), 1);
 }
 
 #[tokio::test]

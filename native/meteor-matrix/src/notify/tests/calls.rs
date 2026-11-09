@@ -25,6 +25,7 @@ fn bobs_membership() -> Value {
         }),
     );
     event["sender"] = json!(BOB);
+    event["event_id"] = json!("$bobs-membership");
     event
 }
 
