@@ -1981,9 +1981,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Let people see when you are typing a message';
 
   @override
-  String get settingsAdvanced => 'Advanced';
-
-  @override
   String get settingsShowMoreErrorMessages => 'Show more error messages';
 
   @override
@@ -6566,4 +6563,104 @@ class AppLocalizationsEn extends AppLocalizations {
   String invitePreviewInvitedBy(String name) {
     return '$name invited you';
   }
+
+  @override
+  String get settingsDeveloperOptions => 'Developer options';
+
+  @override
+  String get settingsDeveloperOptionsSwitch => 'Use developer options';
+
+  @override
+  String get settingsDeveloperOptionsSwitchDescription =>
+      'Turning them off also turns off the options below and hides this page';
+
+  @override
+  String get messageActionViewSource => 'View source';
+
+  @override
+  String get eventSourceTitle => 'Event source';
+
+  @override
+  String get eventSourceEventId => 'Event ID';
+
+  @override
+  String get eventSourceRoomId => 'Room ID';
+
+  @override
+  String get eventSourceSender => 'Sender';
+
+  @override
+  String get eventSourceTime => 'Time';
+
+  @override
+  String get eventSourceEvent => 'Event';
+
+  @override
+  String get eventSourceEncrypted => 'Encrypted event';
+
+  @override
+  String get eventSourceDecrypted => 'Decrypted event';
+
+  @override
+  String get eventSourceNotDecrypted => 'Not decrypted';
+
+  @override
+  String get eventSourceCopyJson => 'Copy JSON';
+
+  @override
+  String get eventSourceCopyEventId => 'Copy event ID';
+
+  @override
+  String get eventSourceJsonCopied => 'JSON copied';
+
+  @override
+  String get eventSourceEventIdCopied => 'Event ID copied';
+
+  @override
+  String get eventSourceLoadFailed => 'Could not load the event';
+
+  @override
+  String get eventSourceMissingKey =>
+      'This device does not have the key of this message.';
+
+  @override
+  String eventSourceMissingKeyOfSession(String sessionId) {
+    return 'This device does not have the key of this message\'s session $sessionId.';
+  }
+
+  @override
+  String eventSourceWithheld(String code) {
+    return 'The sender\'s device withheld the key ($code).';
+  }
+
+  @override
+  String get eventSourceUnknownMessageIndex =>
+      'The key on this device only opens later messages of this session.';
+
+  @override
+  String get eventSourceMalformedEvent => 'The encrypted event is malformed.';
+
+  @override
+  String get eventSourceDecryptionFailed =>
+      'The key on this device does not open this message.';
+
+  @override
+  String get eventSourceInvalidPayload =>
+      'The decrypted content is not a valid event.';
+
+  @override
+  String get eventSourceMismatchedIdentityKeys =>
+      'The key came from a device other than the one it names as its sender.';
+
+  @override
+  String get eventSourceSenderNotTrusted =>
+      'The sender is not trusted enough for this message to be decrypted.';
+
+  @override
+  String get eventSourceRedacted =>
+      'The message was deleted, which removed its ciphertext.';
+
+  @override
+  String get eventSourceUnknownFailure =>
+      'Decrypting failed for an unknown reason.';
 }

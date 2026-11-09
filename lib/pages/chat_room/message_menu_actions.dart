@@ -21,6 +21,7 @@ enum MessageMenuAction {
   pin,
   unpin,
   report,
+  viewSource,
 }
 
 /// The actions a message's context menu shows directly, and the less frequent
@@ -37,14 +38,15 @@ class MessageMenuActions {
   /// reaction, so those go behind "more" there.
   ///
   /// [canReplyPrivately] is false in direct chats, where the room already is
-  /// the private one, and [canCopyImages] on platforms without an image
-  /// clipboard.
+  /// the private one, [canCopyImages] on platforms without an image
+  /// clipboard, and [canViewSource] unless the developer options are on.
   factory MessageMenuActions.forMessage(
     ChatMessage message, {
     required bool canReplyInThread,
     required bool canTranscribe,
     required bool canReplyPrivately,
     required bool canCopyImages,
+    bool canViewSource = false,
   }) {
     final hasEvent = message.eventId != null;
     final isSent = hasEvent && message.sendState == null;
@@ -82,6 +84,7 @@ class MessageMenuActions {
           message.isPinned ? MessageMenuAction.unpin : MessageMenuAction.pin,
         if (!message.isMe && !message.isSystem && hasEvent)
           MessageMenuAction.report,
+        if (canViewSource && isSent) MessageMenuAction.viewSource,
       ],
     );
   }

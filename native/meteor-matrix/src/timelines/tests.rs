@@ -4,6 +4,7 @@
 mod cost;
 mod decryption;
 mod edit_history;
+mod event_source;
 mod facts;
 mod gaps;
 mod ignoring;

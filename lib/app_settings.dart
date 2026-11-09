@@ -315,6 +315,10 @@ class AppSettingsController extends ChangeNotifier {
     'showMoreErrorMessages',
     defaultValue: false,
   );
+  static final _developerOptionsEnabled = AppSetting<bool>.flag(
+    'developerOptionsEnabled',
+    defaultValue: false,
+  );
 
   /// `null` until the user picks one, so the default follows what this
   /// platform supports instead of being fixed by the first save.
@@ -359,6 +363,7 @@ class AppSettingsController extends ChangeNotifier {
     _sendReadReceipts,
     _sendTypingNotifications,
     _showMoreErrorMessages,
+    _developerOptionsEnabled,
     _pushProviderKind,
     _lastLoginServer,
   ];
@@ -462,6 +467,10 @@ class AppSettingsController extends ChangeNotifier {
   bool get sendReadReceipts => _get(_sendReadReceipts);
   bool get sendTypingNotifications => _get(_sendTypingNotifications);
   bool get showMoreErrorMessages => _get(_showMoreErrorMessages);
+
+  /// Whether settings show the developer options and messages offer "View
+  /// source". Stays on this device.
+  bool get developerOptionsEnabled => _get(_developerOptionsEnabled);
   PushProviderKind get pushProviderKind =>
       _get(_pushProviderKind) ?? PushProviderKind.platformDefault;
 
@@ -519,6 +528,7 @@ class AppSettingsController extends ChangeNotifier {
     for (final setting in _settings) {
       _values[setting] = setting.decode(settingsJson[setting.key]);
     }
+    _migrateShowMoreErrorMessages(settingsJson);
     customEmoji.restore([
       if (settingsJson[_customEmojiKey] case final List<Object?> items)
         for (final item in items) ?CustomEmoji.fromJson(item),
@@ -528,6 +538,16 @@ class AppSettingsController extends ChangeNotifier {
       for (final MapEntry(:key, :value) in settingsJson.entries)
         if (!knownKeys.contains(key) && _isEncodable(value)) key: value,
     };
+  }
+
+  /// Pre-release migration, to be removed before the official release: "Show
+  /// more error messages" moved into the developer options, which have to be
+  /// on for it to be switched off again.
+  void _migrateShowMoreErrorMessages(Map<String, Object?> settingsJson) {
+    if (!settingsJson.containsKey(_developerOptionsEnabled.key) &&
+        _get(_showMoreErrorMessages)) {
+      _values[_developerOptionsEnabled] = true;
+    }
   }
 
   /// JSON numbers too large for a double decode to infinity, which
@@ -638,6 +658,15 @@ class AppSettingsController extends ChangeNotifier {
 
   Future<void> setShowMoreErrorMessages(bool showMoreErrorMessages) =>
       _set(_showMoreErrorMessages, showMoreErrorMessages);
+
+  /// Turning them off also turns off what they hold, which could otherwise
+  /// no longer be switched back.
+  Future<void> setDeveloperOptionsEnabled(bool enabled) async {
+    if (!enabled) {
+      unawaited(_set(_showMoreErrorMessages, false));
+    }
+    return _set(_developerOptionsEnabled, enabled);
+  }
 
   Future<void> setPushProviderKind(PushProviderKind pushProviderKind) async {
     if (this.pushProviderKind == pushProviderKind) {

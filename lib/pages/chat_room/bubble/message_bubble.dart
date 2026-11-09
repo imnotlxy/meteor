@@ -1014,6 +1014,8 @@ class MessageBubble extends StatelessWidget {
       canTranscribe: MessageAudioTranscriptionRepository.isSupported,
       canReplyPrivately: actions.canReplyPrivately,
       canCopyImages: ImageClipboard.instance.isSupported,
+      canViewSource:
+          AppSettingsScope.maybeRead(context)?.developerOptionsEnabled ?? false,
     );
     AnchoredMenuAction<MessageMenuChoice> entry(MessageMenuAction action) {
       final (icon, label) = switch (action) {
@@ -1082,6 +1084,10 @@ class MessageBubble extends StatelessWidget {
         MessageMenuAction.report => (
           Icons.flag_outlined,
           l10n.messageActionReport,
+        ),
+        MessageMenuAction.viewSource => (
+          Icons.code_rounded,
+          l10n.messageActionViewSource,
         ),
       };
       return AnchoredMenuAction<MessageMenuChoice>(

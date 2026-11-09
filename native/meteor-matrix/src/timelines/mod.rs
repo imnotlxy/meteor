@@ -7,6 +7,7 @@
 mod date_jumps;
 mod decrypt;
 mod edit_history;
+mod event_source;
 mod focused;
 mod index_source;
 #[cfg(test)]
@@ -223,6 +224,10 @@ struct Inner {
     backfill_turns: Arc<BackfillTurns>,
     #[cfg(test)]
     decrypt_attempts: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    decrypt_gate: tokio::sync::RwLock<()>,
+    #[cfg(test)]
+    keeping_pause: Mutex<Option<event_source::KeepingPause>>,
     commits: mpsc::UnboundedSender<Commit>,
     commit_receiver: Mutex<Option<mpsc::UnboundedReceiver<Commit>>>,
     caught_up: mpsc::UnboundedSender<LackingKeys>,
@@ -352,6 +357,10 @@ impl Timelines {
                 backfill_turns: account.backfill_turns(),
                 #[cfg(test)]
                 decrypt_attempts: Default::default(),
+                #[cfg(test)]
+                decrypt_gate: Default::default(),
+                #[cfg(test)]
+                keeping_pause: Mutex::default(),
                 commits,
                 commit_receiver: Mutex::new(Some(commit_receiver)),
                 caught_up,

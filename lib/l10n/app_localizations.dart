@@ -3213,12 +3213,6 @@ abstract class AppLocalizations {
   /// **'Let people see when you are typing a message'**
   String get settingsSendTypingNotificationsDescription;
 
-  /// No description provided for @settingsAdvanced.
-  ///
-  /// In en, this message translates to:
-  /// **'Advanced'**
-  String get settingsAdvanced;
-
   /// No description provided for @settingsShowMoreErrorMessages.
   ///
   /// In en, this message translates to:
@@ -10568,6 +10562,180 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{name} invited you'**
   String invitePreviewInvitedBy(String name);
+
+  /// No description provided for @settingsDeveloperOptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Developer options'**
+  String get settingsDeveloperOptions;
+
+  /// No description provided for @settingsDeveloperOptionsSwitch.
+  ///
+  /// In en, this message translates to:
+  /// **'Use developer options'**
+  String get settingsDeveloperOptionsSwitch;
+
+  /// No description provided for @settingsDeveloperOptionsSwitchDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Turning them off also turns off the options below and hides this page'**
+  String get settingsDeveloperOptionsSwitchDescription;
+
+  /// No description provided for @messageActionViewSource.
+  ///
+  /// In en, this message translates to:
+  /// **'View source'**
+  String get messageActionViewSource;
+
+  /// No description provided for @eventSourceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Event source'**
+  String get eventSourceTitle;
+
+  /// No description provided for @eventSourceEventId.
+  ///
+  /// In en, this message translates to:
+  /// **'Event ID'**
+  String get eventSourceEventId;
+
+  /// No description provided for @eventSourceRoomId.
+  ///
+  /// In en, this message translates to:
+  /// **'Room ID'**
+  String get eventSourceRoomId;
+
+  /// No description provided for @eventSourceSender.
+  ///
+  /// In en, this message translates to:
+  /// **'Sender'**
+  String get eventSourceSender;
+
+  /// No description provided for @eventSourceTime.
+  ///
+  /// In en, this message translates to:
+  /// **'Time'**
+  String get eventSourceTime;
+
+  /// No description provided for @eventSourceEvent.
+  ///
+  /// In en, this message translates to:
+  /// **'Event'**
+  String get eventSourceEvent;
+
+  /// No description provided for @eventSourceEncrypted.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted event'**
+  String get eventSourceEncrypted;
+
+  /// No description provided for @eventSourceDecrypted.
+  ///
+  /// In en, this message translates to:
+  /// **'Decrypted event'**
+  String get eventSourceDecrypted;
+
+  /// No description provided for @eventSourceNotDecrypted.
+  ///
+  /// In en, this message translates to:
+  /// **'Not decrypted'**
+  String get eventSourceNotDecrypted;
+
+  /// No description provided for @eventSourceCopyJson.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy JSON'**
+  String get eventSourceCopyJson;
+
+  /// No description provided for @eventSourceCopyEventId.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy event ID'**
+  String get eventSourceCopyEventId;
+
+  /// No description provided for @eventSourceJsonCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'JSON copied'**
+  String get eventSourceJsonCopied;
+
+  /// No description provided for @eventSourceEventIdCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Event ID copied'**
+  String get eventSourceEventIdCopied;
+
+  /// No description provided for @eventSourceLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the event'**
+  String get eventSourceLoadFailed;
+
+  /// No description provided for @eventSourceMissingKey.
+  ///
+  /// In en, this message translates to:
+  /// **'This device does not have the key of this message.'**
+  String get eventSourceMissingKey;
+
+  /// No description provided for @eventSourceMissingKeyOfSession.
+  ///
+  /// In en, this message translates to:
+  /// **'This device does not have the key of this message\'s session {sessionId}.'**
+  String eventSourceMissingKeyOfSession(String sessionId);
+
+  /// No description provided for @eventSourceWithheld.
+  ///
+  /// In en, this message translates to:
+  /// **'The sender\'s device withheld the key ({code}).'**
+  String eventSourceWithheld(String code);
+
+  /// No description provided for @eventSourceUnknownMessageIndex.
+  ///
+  /// In en, this message translates to:
+  /// **'The key on this device only opens later messages of this session.'**
+  String get eventSourceUnknownMessageIndex;
+
+  /// No description provided for @eventSourceMalformedEvent.
+  ///
+  /// In en, this message translates to:
+  /// **'The encrypted event is malformed.'**
+  String get eventSourceMalformedEvent;
+
+  /// No description provided for @eventSourceDecryptionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The key on this device does not open this message.'**
+  String get eventSourceDecryptionFailed;
+
+  /// No description provided for @eventSourceInvalidPayload.
+  ///
+  /// In en, this message translates to:
+  /// **'The decrypted content is not a valid event.'**
+  String get eventSourceInvalidPayload;
+
+  /// No description provided for @eventSourceMismatchedIdentityKeys.
+  ///
+  /// In en, this message translates to:
+  /// **'The key came from a device other than the one it names as its sender.'**
+  String get eventSourceMismatchedIdentityKeys;
+
+  /// No description provided for @eventSourceSenderNotTrusted.
+  ///
+  /// In en, this message translates to:
+  /// **'The sender is not trusted enough for this message to be decrypted.'**
+  String get eventSourceSenderNotTrusted;
+
+  /// No description provided for @eventSourceRedacted.
+  ///
+  /// In en, this message translates to:
+  /// **'The message was deleted, which removed its ciphertext.'**
+  String get eventSourceRedacted;
+
+  /// No description provided for @eventSourceUnknownFailure.
+  ///
+  /// In en, this message translates to:
+  /// **'Decrypting failed for an unknown reason.'**
+  String get eventSourceUnknownFailure;
 }
 
 class _AppLocalizationsDelegate

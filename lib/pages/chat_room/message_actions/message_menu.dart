@@ -317,6 +317,18 @@ extension _MessageMenu on ChatMessageActions {
     );
   }
 
+  Future<void> _showEventSource(ChatMessage message) async {
+    final eventId = message.eventId;
+    if (eventId == null) {
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => EventSourcePage(roomId: roomId, eventId: eventId),
+      ),
+    );
+  }
+
   Future<void> _showTextSelectionSheet(ChatMessage message) {
     final colorScheme = Theme.of(context).colorScheme;
     return showModalBottomSheet<void>(
@@ -610,6 +622,8 @@ class _ChatMessageRowActions implements MessageRowActions {
         );
       case MessageMenuAction.addToMyStickers:
         await _actions._addStickerToUserPack(message);
+      case MessageMenuAction.viewSource:
+        await _actions._showEventSource(message);
     }
   }
 

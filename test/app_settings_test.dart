@@ -217,6 +217,61 @@ void main() {
     },
   );
 
+  group('developer options', () {
+    test('are off by default and the choice persists', () async {
+      final settings = AppSettingsController(dataDir: dataDir.path);
+      await settings.load();
+      expect(settings.developerOptionsEnabled, isFalse);
+
+      await settings.setDeveloperOptionsEnabled(true);
+      final saved = jsonDecode(await settingsFile().readAsString());
+      expect(saved['developerOptionsEnabled'], isTrue);
+
+      final restored = AppSettingsController(dataDir: dataDir.path);
+      await restored.load();
+      expect(restored.developerOptionsEnabled, isTrue);
+    });
+
+    test('turning them off turns off more error messages', () async {
+      final settings = AppSettingsController(dataDir: dataDir.path);
+      await settings.load();
+      await settings.setDeveloperOptionsEnabled(true);
+      await settings.setShowMoreErrorMessages(true);
+
+      await settings.setDeveloperOptionsEnabled(false);
+      await settings.pendingSave;
+
+      expect(settings.showMoreErrorMessages, isFalse);
+      final saved = jsonDecode(await settingsFile().readAsString());
+      expect(saved['showMoreErrorMessages'], isFalse);
+      expect(saved['developerOptionsEnabled'], isFalse);
+    });
+
+    test('come on for who turned on more error messages before', () async {
+      await settingsFile().writeAsString(
+        jsonEncode({'showMoreErrorMessages': true}),
+      );
+      final settings = AppSettingsController(dataDir: dataDir.path);
+      await settings.load();
+
+      expect(settings.developerOptionsEnabled, isTrue);
+      expect(settings.showMoreErrorMessages, isTrue);
+    });
+
+    test('stay off when turned off after that', () async {
+      await settingsFile().writeAsString(
+        jsonEncode({
+          'showMoreErrorMessages': true,
+          'developerOptionsEnabled': false,
+        }),
+      );
+      final settings = AppSettingsController(dataDir: dataDir.path);
+      await settings.load();
+
+      expect(settings.developerOptionsEnabled, isFalse);
+    });
+  });
+
   test('language follows the system by default and is persisted', () async {
     final settings = AppSettingsController(dataDir: dataDir.path);
     await settings.load();
@@ -623,6 +678,7 @@ void main() {
       'sendReadReceipts': false,
       'sendTypingNotifications': false,
       'showMoreErrorMessages': true,
+      'developerOptionsEnabled': true,
       'pushProviderId': PushProviderKind.disabled,
       'lastLoginServer': 'example.org',
     };

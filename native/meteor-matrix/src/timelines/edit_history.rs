@@ -57,7 +57,7 @@ impl Timelines {
             .ok_or_else(|| HubError::invalid("Only messages have an edit history"))
     }
 
-    async fn stored_event(
+    pub(super) async fn stored_event(
         &self,
         room_id: &RoomId,
         event_id: &EventId,

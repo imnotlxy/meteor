@@ -109,6 +109,13 @@ struct MessageEditHistoryArgs {
     shown_edit_event_id: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EventSourceArgs {
+    room_id: String,
+    event_id: String,
+}
+
 fn room_id(room_id: &str) -> HubResult<OwnedRoomId> {
     RoomId::parse(room_id).map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))
 }
@@ -321,6 +328,15 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
                         &event_id(&args.event_id)?,
                         shown_edit.as_deref(),
                     )
+                    .await?,
+            )
+        })),
+        "event_source" => Ok(Box::pin(async move {
+            let args: EventSourceArgs = parse(call.args)?;
+            CommandOutput::json(
+                &session_of(&call)?
+                    .timelines
+                    .event_source(&room_id(&args.room_id)?, &event_id(&args.event_id)?)
                     .await?,
             )
         })),

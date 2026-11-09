@@ -37,12 +37,14 @@ MessageMenuActions _actionsFor(
   bool canTranscribe = false,
   bool canReplyPrivately = false,
   bool canCopyImages = false,
+  bool canViewSource = false,
 }) => MessageMenuActions.forMessage(
   message,
   canReplyInThread: canReplyInThread,
   canTranscribe: canTranscribe,
   canReplyPrivately: canReplyPrivately,
   canCopyImages: canCopyImages,
+  canViewSource: canViewSource,
 );
 
 List<MessageMenuAction> _all(MessageMenuActions actions) => [
@@ -215,5 +217,48 @@ void main() {
       _all(_actionsFor(_message(content: _joined), canReplyPrivately: true)),
       isNot(contains(MessageMenuAction.replyPrivately)),
     );
+  });
+
+  group('view source', () {
+    test('is not offered without developer options', () {
+      for (final message in [
+        _message(),
+        _message(isMe: true, canEdit: true, canDelete: true),
+        _message(content: _joined),
+      ]) {
+        expect(
+          _all(_actionsFor(message)),
+          isNot(contains(MessageMenuAction.viewSource)),
+        );
+      }
+    });
+
+    test('comes last behind "more" with developer options', () {
+      final actions = _actionsFor(_message(), canViewSource: true);
+
+      expect(actions.more.last, MessageMenuAction.viewSource);
+      expect(actions.primary, isNot(contains(MessageMenuAction.viewSource)));
+    });
+
+    test('is offered for system events too', () {
+      final actions = _actionsFor(
+        _message(content: _joined),
+        canViewSource: true,
+      );
+
+      expect(actions.more, contains(MessageMenuAction.viewSource));
+    });
+
+    test('is not offered before the server has the event', () {
+      for (final message in [
+        _message(eventId: null),
+        _message(sendState: ChatMessageSendState.sending),
+      ]) {
+        expect(
+          _all(_actionsFor(message, canViewSource: true)),
+          isNot(contains(MessageMenuAction.viewSource)),
+        );
+      }
+    });
   });
 }

@@ -1981,9 +1981,6 @@ class AppLocalizationsZh extends AppLocalizations {
       'Let people see when you are typing a message';
 
   @override
-  String get settingsAdvanced => 'Advanced';
-
-  @override
   String get settingsShowMoreErrorMessages => 'Show more error messages';
 
   @override
@@ -6566,6 +6563,106 @@ class AppLocalizationsZh extends AppLocalizations {
   String invitePreviewInvitedBy(String name) {
     return '$name invited you';
   }
+
+  @override
+  String get settingsDeveloperOptions => 'Developer options';
+
+  @override
+  String get settingsDeveloperOptionsSwitch => 'Use developer options';
+
+  @override
+  String get settingsDeveloperOptionsSwitchDescription =>
+      'Turning them off also turns off the options below and hides this page';
+
+  @override
+  String get messageActionViewSource => 'View source';
+
+  @override
+  String get eventSourceTitle => 'Event source';
+
+  @override
+  String get eventSourceEventId => 'Event ID';
+
+  @override
+  String get eventSourceRoomId => 'Room ID';
+
+  @override
+  String get eventSourceSender => 'Sender';
+
+  @override
+  String get eventSourceTime => 'Time';
+
+  @override
+  String get eventSourceEvent => 'Event';
+
+  @override
+  String get eventSourceEncrypted => 'Encrypted event';
+
+  @override
+  String get eventSourceDecrypted => 'Decrypted event';
+
+  @override
+  String get eventSourceNotDecrypted => 'Not decrypted';
+
+  @override
+  String get eventSourceCopyJson => 'Copy JSON';
+
+  @override
+  String get eventSourceCopyEventId => 'Copy event ID';
+
+  @override
+  String get eventSourceJsonCopied => 'JSON copied';
+
+  @override
+  String get eventSourceEventIdCopied => 'Event ID copied';
+
+  @override
+  String get eventSourceLoadFailed => 'Could not load the event';
+
+  @override
+  String get eventSourceMissingKey =>
+      'This device does not have the key of this message.';
+
+  @override
+  String eventSourceMissingKeyOfSession(String sessionId) {
+    return 'This device does not have the key of this message\'s session $sessionId.';
+  }
+
+  @override
+  String eventSourceWithheld(String code) {
+    return 'The sender\'s device withheld the key ($code).';
+  }
+
+  @override
+  String get eventSourceUnknownMessageIndex =>
+      'The key on this device only opens later messages of this session.';
+
+  @override
+  String get eventSourceMalformedEvent => 'The encrypted event is malformed.';
+
+  @override
+  String get eventSourceDecryptionFailed =>
+      'The key on this device does not open this message.';
+
+  @override
+  String get eventSourceInvalidPayload =>
+      'The decrypted content is not a valid event.';
+
+  @override
+  String get eventSourceMismatchedIdentityKeys =>
+      'The key came from a device other than the one it names as its sender.';
+
+  @override
+  String get eventSourceSenderNotTrusted =>
+      'The sender is not trusted enough for this message to be decrypted.';
+
+  @override
+  String get eventSourceRedacted =>
+      'The message was deleted, which removed its ciphertext.';
+
+  @override
+  String get eventSourceUnknownFailure =>
+      'Decrypting failed for an unknown reason.';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -8455,9 +8552,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsSendTypingNotificationsDescription => '让他人看到你正在输入消息';
-
-  @override
-  String get settingsAdvanced => '高级';
 
   @override
   String get settingsShowMoreErrorMessages => '显示更多错误信息';
@@ -12832,4 +12926,96 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String invitePreviewInvitedBy(String name) {
     return '$name 邀请了你';
   }
+
+  @override
+  String get settingsDeveloperOptions => '开发者选项';
+
+  @override
+  String get settingsDeveloperOptionsSwitch => '使用开发者选项';
+
+  @override
+  String get settingsDeveloperOptionsSwitchDescription =>
+      '关闭后，下面的选项也会关闭，设置里不再显示此页';
+
+  @override
+  String get messageActionViewSource => '查看事件源';
+
+  @override
+  String get eventSourceTitle => '事件源';
+
+  @override
+  String get eventSourceEventId => '事件 ID';
+
+  @override
+  String get eventSourceRoomId => '房间 ID';
+
+  @override
+  String get eventSourceSender => '发送者';
+
+  @override
+  String get eventSourceTime => '时间';
+
+  @override
+  String get eventSourceEvent => '事件';
+
+  @override
+  String get eventSourceEncrypted => '加密事件';
+
+  @override
+  String get eventSourceDecrypted => '解密后的事件';
+
+  @override
+  String get eventSourceNotDecrypted => '未能解密';
+
+  @override
+  String get eventSourceCopyJson => '复制 JSON';
+
+  @override
+  String get eventSourceCopyEventId => '复制事件 ID';
+
+  @override
+  String get eventSourceJsonCopied => 'JSON 已复制';
+
+  @override
+  String get eventSourceEventIdCopied => '事件 ID 已复制';
+
+  @override
+  String get eventSourceLoadFailed => '无法加载事件';
+
+  @override
+  String get eventSourceMissingKey => '这台设备没有这条消息的密钥。';
+
+  @override
+  String eventSourceMissingKeyOfSession(String sessionId) {
+    return '这台设备没有这条消息所在会话 $sessionId 的密钥。';
+  }
+
+  @override
+  String eventSourceWithheld(String code) {
+    return '发送者的设备拒绝提供密钥（$code）。';
+  }
+
+  @override
+  String get eventSourceUnknownMessageIndex => '这台设备上的密钥只能解开这个会话里更晚的消息。';
+
+  @override
+  String get eventSourceMalformedEvent => '加密事件的格式不正确。';
+
+  @override
+  String get eventSourceDecryptionFailed => '这台设备上的密钥解不开这条消息。';
+
+  @override
+  String get eventSourceInvalidPayload => '解密后的内容不是有效的事件。';
+
+  @override
+  String get eventSourceMismatchedIdentityKeys => '密钥来自的设备与它声称的发送设备不符。';
+
+  @override
+  String get eventSourceSenderNotTrusted => '发送者的可信程度不足，因此没有解密这条消息。';
+
+  @override
+  String get eventSourceRedacted => '消息已被删除，密文也随之移除。';
+
+  @override
+  String get eventSourceUnknownFailure => '解密失败，原因未知。';
 }

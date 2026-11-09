@@ -50,6 +50,10 @@ Future<void> _saveSetting(Future<void> Function() save) async {
 Future<bool> _openInBrowser(Uri url) =>
     launchUrl(url, mode: LaunchMode.externalApplication);
 
+/// How many taps on "About" turn on the developer options.
+@visibleForTesting
+const developerOptionsTaps = 7;
+
 /// A full-screen settings page that displays user account information
 /// and various application settings.
 class SettingsPage extends StatefulWidget {
@@ -66,6 +70,7 @@ class _SettingsPageState extends State<SettingsPage> {
   AccountProfile? _accountInfo;
   bool _hasLoadedAccountInfo = false;
   bool _isLoggingOut = false;
+  int _aboutTaps = 0;
   late final Future<AccountManagement> _accountManagement =
       _loadAccountManagement();
   AccountManagement? _loadedAccountManagement;
@@ -287,16 +292,41 @@ class _SettingsPageState extends State<SettingsPage> {
                 );
               },
             ),
+          if (AppSettingsScope.maybeOf(context)?.developerOptionsEnabled ??
+              false)
+            _SettingsTile(
+              icon: Icons.developer_mode_outlined,
+              title: l10n.settingsDeveloperOptions,
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const _DeveloperOptionsPage(),
+                  ),
+                );
+              },
+            ),
           _SettingsTile(
             icon: Icons.info_outline,
             title: l10n.settingsAbout,
-            onTap: () {
-              // TODO: Implement About page
-            },
+            onTap: _countAboutTap,
           ),
         ],
       ),
     ];
+  }
+
+  /// Like Element X, a run of taps on "About" turns on the developer
+  /// options, which then show up right above it.
+  void _countAboutTap() {
+    final settings = AppSettingsScope.maybeRead(context);
+    if (settings == null || settings.developerOptionsEnabled) {
+      return;
+    }
+    _aboutTaps++;
+    if (_aboutTaps >= developerOptionsTaps) {
+      _aboutTaps = 0;
+      unawaited(_saveSetting(() => settings.setDeveloperOptionsEnabled(true)));
+    }
   }
 
   Future<void> _openProfileSettings(BuildContext context) async {
@@ -773,20 +803,6 @@ class _GeneralSettingsPage extends StatelessWidget {
               ),
             ],
           ),
-          SettingsGroup(
-            title: l10n.settingsAdvanced,
-            children: [
-              SwitchListTile(
-                secondary: const Icon(Icons.bug_report_outlined),
-                title: Text(l10n.settingsShowMoreErrorMessages),
-                subtitle: Text(l10n.settingsShowMoreErrorMessagesDescription),
-                value: settings.showMoreErrorMessages,
-                onChanged: (value) => _saveSetting(
-                  () => settings.setShowMoreErrorMessages(value),
-                ),
-              ),
-            ],
-          ),
           if (!settings.hasLoaded)
             Padding(
               padding: const EdgeInsets.only(top: 16),
@@ -800,6 +816,59 @@ class _GeneralSettingsPage extends StatelessWidget {
 
 /// Picks which Enter combination sends from a hardware keyboard, so only
 /// desktop shows it.
+/// Settings for those who work on Meteor or debug it, shown only once turned
+/// on from "About".
+class _DeveloperOptionsPage extends StatelessWidget {
+  const _DeveloperOptionsPage();
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = AppSettingsScope.of(context);
+    final l10n = context.l10n;
+    return Scaffold(
+      appBar: AppBar(title: Text(l10n.settingsDeveloperOptions)),
+      bottomNavigationBar: const _UnsavedSettingsNotice(),
+      body: SettingsListView(
+        children: [
+          SettingsGroup(
+            children: [
+              SwitchListTile(
+                secondary: const Icon(Icons.developer_mode_outlined),
+                title: Text(l10n.settingsDeveloperOptionsSwitch),
+                subtitle: Text(l10n.settingsDeveloperOptionsSwitchDescription),
+                value: settings.developerOptionsEnabled,
+                onChanged: (value) {
+                  unawaited(
+                    _saveSetting(
+                      () => settings.setDeveloperOptionsEnabled(value),
+                    ),
+                  );
+                  if (!value) {
+                    Navigator.of(context).pop();
+                  }
+                },
+              ),
+            ],
+          ),
+          SettingsGroup(
+            children: [
+              SwitchListTile(
+                secondary: const Icon(Icons.bug_report_outlined),
+                title: Text(l10n.settingsShowMoreErrorMessages),
+                subtitle: Text(l10n.settingsShowMoreErrorMessagesDescription),
+                value: settings.showMoreErrorMessages,
+                onChanged: (value) => _saveSetting(
+                  () => settings.setShowMoreErrorMessages(value),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SendMessageShortcutSetting extends StatelessWidget {
   const _SendMessageShortcutSetting({
     required this.selected,

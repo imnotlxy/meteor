@@ -8,6 +8,7 @@ use crate::rooms::{
     event_log::{is_undecrypted, with_decrypted},
 };
 use futures_util::{StreamExt, future::BoxFuture};
+use matrix_sdk_common::deserialized_responses::UnableToDecryptReason;
 use matrix_sdk_crypto::{
     DecryptionSettings, OlmMachine, RoomEventDecryptionResult, TrustRequirement,
     store::types::RoomKeyInfo, types::events::room::encrypted::EncryptedEvent,
@@ -503,11 +504,17 @@ impl Timelines {
         };
         let decrypted = self.decrypt(room_id, stored.clone()).await;
         self.ask_for_keys_lacking(room_id, stored, &decrypted, request);
-        if !decrypted.is_empty() {
-            self.show_rewritten(room_id, decrypted).await;
-            self.refresh_rooms(BTreeSet::from([room_id.to_owned()]))
-                .await;
+        self.show_decrypted(room_id, decrypted).await;
+    }
+
+    /// Takes what decrypting rewrote to the room's views and row.
+    async fn show_decrypted(&self, room_id: &RoomId, decrypted: Vec<OwnedEventId>) {
+        if decrypted.is_empty() {
+            return;
         }
+        self.show_rewritten(room_id, decrypted).await;
+        self.refresh_rooms(BTreeSet::from([room_id.to_owned()]))
+            .await;
     }
 
     /// [`Self::decrypt_page`] for a page of the index's, which takes what it
@@ -577,6 +584,8 @@ impl Timelines {
     }
 
     async fn attempt_decrypting(&self, room_id: &RoomId, events: Vec<StoredEvent>) -> Attempt {
+        #[cfg(test)]
+        let _open = self.inner.decrypt_gate.read().await;
         let machine = self.inner.crypto.machine();
         let mut decrypted = Vec::new();
         let mut lacking_key = Vec::new();
@@ -597,17 +606,13 @@ impl Timelines {
                 lacking_key,
             };
         }
-        let ids: Vec<OwnedEventId> = decrypted
-            .iter()
-            .map(|event| event.event_id.clone())
-            .collect();
         let written = self
             .inner
             .store
             .write_replayable(move |tx| write_decrypted(tx, &decrypted))
             .await;
         let decrypted = match written {
-            Ok(()) => ids,
+            Ok(stored) => stored,
             Err(error) => {
                 eprintln!("meteor: storing decrypted events failed: {error}");
                 Vec::new()
@@ -620,18 +625,48 @@ impl Timelines {
     }
 }
 
+impl Timelines {
+    /// Stores an event [`decrypt_explained`] opened outside the usual
+    /// attempts, and takes it wherever those take what they open. A
+    /// redaction that overtook the key leaves it unstored.
+    pub(super) async fn keep_decrypted(
+        &self,
+        room_id: &RoomId,
+        clear: StoredEvent,
+    ) -> Result<(), StoreError> {
+        let stored = self
+            .inner
+            .store
+            .write_replayable(move |tx| write_decrypted(tx, std::slice::from_ref(&clear)))
+            .await?;
+        self.note_decrypted(room_id, stored.clone());
+        self.show_decrypted(room_id, stored).await;
+        Ok(())
+    }
+
+    /// Holds every decryption attempt but those of "View source" until the
+    /// guard drops.
+    #[cfg(test)]
+    pub(super) async fn hold_decrypting(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
+        self.inner.decrypt_gate.write().await
+    }
+}
+
+/// Stores the clear copies and returns the IDs of those it stored.
 fn write_decrypted(
     tx: &mut meteor_store::ReplayableTx<'_>,
     decrypted: &[StoredEvent],
-) -> Result<(), StoreError> {
+) -> Result<Vec<OwnedEventId>, StoreError> {
+    let mut stored = Vec::with_capacity(decrypted.len());
     for event in decrypted {
         // A redaction may have overtaken the key.
         let current = tx.event(&event.room_id, &event.event_id)?;
         if current.is_some_and(|current| !current.redacted) {
             tx.put_event(event)?;
+            stored.push(event.event_id.clone());
         }
     }
-    Ok(())
+    Ok(stored)
 }
 
 pub(crate) async fn decrypt_event(
@@ -646,6 +681,20 @@ pub(crate) async fn decrypt_event(
 }
 
 async fn try_decrypting(machine: &OlmMachine, room_id: &RoomId, event: &StoredEvent) -> Decryption {
+    match decrypt_explained(machine, room_id, event).await {
+        Ok(clear) => Decryption::Clear(Box::new(clear)),
+        Err(Some(reason)) if reason.is_missing_room_key() => Decryption::LacksKey,
+        Err(_) => Decryption::Failed,
+    }
+}
+
+/// The clear event, or why there is none; `None` when the machine failed
+/// rather than the event.
+pub(super) async fn decrypt_explained(
+    machine: &OlmMachine,
+    room_id: &RoomId,
+    event: &StoredEvent,
+) -> Result<StoredEvent, Option<UnableToDecryptReason>> {
     let wire = event.raw.clone().cast_unchecked::<EncryptedEvent>();
     let result = machine
         .try_decrypt_room_event(&wire, room_id, &DECRYPTION)
@@ -653,20 +702,14 @@ async fn try_decrypting(machine: &OlmMachine, room_id: &RoomId, event: &StoredEv
     match result {
         Ok(RoomEventDecryptionResult::Decrypted(clear)) => {
             let Ok(info) = serde_json::to_vec(&clear.encryption_info) else {
-                return Decryption::Failed;
+                return Err(None);
             };
-            let clear = with_decrypted(event, clear.event.cast_unchecked(), info);
-            Decryption::Clear(Box::new(clear))
+            Ok(with_decrypted(event, clear.event.cast_unchecked(), info))
         }
-        Ok(RoomEventDecryptionResult::UnableToDecrypt(info)) => {
-            match info.reason.is_missing_room_key() {
-                true => Decryption::LacksKey,
-                false => Decryption::Failed,
-            }
-        }
+        Ok(RoomEventDecryptionResult::UnableToDecrypt(info)) => Err(Some(info.reason)),
         Err(error) => {
             eprintln!("meteor: decrypting an event failed: {error}");
-            Decryption::Failed
+            Err(None)
         }
     }
 }

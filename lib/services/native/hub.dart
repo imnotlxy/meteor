@@ -9,6 +9,7 @@ import 'package:meteor/models/composer_draft.dart';
 import 'package:meteor/models/created_room.dart';
 import 'package:meteor/models/device_info.dart';
 import 'package:meteor/models/discovery.dart';
+import 'package:meteor/models/event_source.dart';
 import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/models/forward_result.dart';
 import 'package:meteor/models/identity_warning.dart';
@@ -1225,6 +1226,13 @@ abstract base class AccountCommands {
     'eventId': eventId,
     'shownEditEventId': ?shownEditEventId,
   }, MessageEditHistory.fromJson);
+
+  /// Read from the store, fetching the event only if it is not there.
+  Future<EventSource> eventSource(String roomId, String eventId) => _decode(
+    'event_source',
+    {'roomId': roomId, 'eventId': eventId},
+    EventSource.fromJson,
+  );
 
   /// Updates arrive through [HubEvents.pinnedMessages] while the room's
   /// timeline is open.
