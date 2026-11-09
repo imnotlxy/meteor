@@ -66,7 +66,7 @@ class PortalCallNotifications implements CallNotifications {
 
   /// The calls whose notification should be up. The portal takes the IDs
   /// from the app, so taking one back needs nothing the portal answered.
-  final Set<String> _wanted = {};
+  final Map<String, NotifiedCall> _wanted = {};
 
   Future<void> _watchPortal(DBusClient client) async {
     _bus
@@ -94,29 +94,29 @@ class PortalCallNotifications implements CallNotifications {
   Future<void> _removeLeftovers() async {
     for (final callId in await _leftovers.take()) {
       // Still ringing, so shown again under the same ID.
-      if (!_wanted.contains(callId)) unawaited(_remove(callId));
+      if (!_wanted.containsKey(callId)) unawaited(_remove(callId));
     }
     _save();
   }
 
-  void _save() => unawaited(_leftovers.save(_wanted));
+  void _save() => unawaited(_leftovers.save(_wanted.keys));
 
   void _forgetPortal() => _features = null;
 
   void _handleAction(DBusSignal signal) {
-    final callId = signal.values[0].asString();
+    final call = _wanted[signal.values[0].asString()];
     final handlers = callHandlers;
-    if (handlers == null || !_wanted.contains(callId)) {
+    if (handlers == null || call == null) {
       return;
     }
     final token = _activationTokenOf(signal.values[2].asVariantArray());
     switch (signal.values[1].asString()) {
       case _openAction:
-        handlers.onOpened(callId, token);
+        handlers.onOpened(call, token);
       case _answerAction:
-        handlers.onAnswered(callId, token);
+        handlers.onAnswered(call, token);
       case _declineAction:
-        handlers.onDeclined(callId);
+        handlers.onDeclined(call);
     }
   }
 
@@ -161,18 +161,19 @@ class PortalCallNotifications implements CallNotifications {
 
   @override
   Future<void> showCall({
-    required String callId,
+    required NotifiedCall call,
     required String title,
     required String body,
     required CallNotificationLabels labels,
     required bool ringsHere,
   }) async {
-    _wanted.add(callId);
+    final callId = call.callId;
+    _wanted[callId] = call;
     _save();
     final added = await _bus.run((client) async {
       final features = await _featuresOf(client);
       // Taken back while the portal was asked what it offers.
-      if (!_wanted.contains(callId)) {
+      if (!_wanted.containsKey(callId)) {
         return false;
       }
       final notification = portalCallNotification(
@@ -192,14 +193,14 @@ class PortalCallNotifications implements CallNotifications {
       return reply != null;
     });
     // Taken back while on its way, after the take-back went out.
-    if (added == true && !_wanted.contains(callId)) {
+    if (added == true && !_wanted.containsKey(callId)) {
       await _remove(callId);
     }
   }
 
   @override
   Future<void> closeCall(String callId) async {
-    if (_wanted.remove(callId)) {
+    if (_wanted.remove(callId) != null) {
       _save();
       await _remove(callId);
     }

@@ -37,6 +37,8 @@ class FakeToasts implements WindowsToasts {
   ];
 }
 
+const _room = '!room:x';
+
 const _labels = CallNotificationLabels(
   open: 'Open',
   answer: 'Answer',
@@ -59,9 +61,9 @@ void main() {
   late String? front;
 
   final handlers = CallNotificationHandlers(
-    onOpened: (callId, token) => pressed.add('open $callId $token'),
-    onAnswered: (callId, token) => pressed.add('answer $callId $token'),
-    onDeclined: (callId) => pressed.add('decline $callId'),
+    onOpened: (call, token) => pressed.add('open ${call.callId} $token'),
+    onAnswered: (call, token) => pressed.add('answer ${call.callId} $token'),
+    onDeclined: (call) => pressed.add('decline ${call.callId}'),
   );
 
   setUp(() {
@@ -78,7 +80,7 @@ void main() {
 
   Future<void> showRing({String callId = r'$ring', bool ringsHere = true}) =>
       notifications.showCall(
-        callId: callId,
+        call: (accountId: front, roomId: _room, callId: callId),
         title: 'Bob & <Alice>',
         body: 'Incoming voice call',
         labels: _labels,
@@ -91,8 +93,7 @@ void main() {
   String payloadOf(String action, String callId, {String account = '@a:x'}) =>
       _payloadIn(
         WindowsCallNotifications.callToastXml(
-          accountId: account,
-          callId: callId,
+          call: (accountId: account, roomId: _room, callId: callId),
           title: 'Bob',
           body: 'Incoming voice call',
           labels: _labels,
@@ -251,7 +252,7 @@ void main() {
     );
     toasts.left.add((id: idOf(r'$ring'), launch: payloadOf('open', r'$ring')));
 
-    final calls = CallHarness();
+    final calls = CallHarness(accountId: '@a:x');
     await calls.center.start();
     final harness = AlertHarness();
     final answered = <String>[];
@@ -266,6 +267,11 @@ void main() {
       mayNotify: () => false,
       onAnswer: (call) => answered.add(call.eventId),
       onDecline: (call) => answered.add('declined ${call.eventId}'),
+      elsewhere: CallNotificationHandlers(
+        onOpened: (_, _) {},
+        onAnswered: (call, _) => answered.add('elsewhere ${call.callId}'),
+        onDeclined: (_) {},
+      ),
     );
     addTearDown(alerts.dispose);
     await pumpEventQueue();
@@ -301,34 +307,24 @@ void main() {
     );
   });
 
-  test("a press goes only to the handlers of the toast's account, and waits "
-      'while another account is in front', () async {
+  test('a press reaches the handlers set, as those of another account '
+      'switched to, naming the account and room of its call', () async {
     await showRing();
     final answerA = _payloadIn(toasts.shown[idOf(r'$ring')]!, label: 'Answer');
     expect(answerA, contains('"accountId":"@a:x"'));
 
     // The user switched to B, whose alerts took over the handlers.
     front = '@b:x';
-    final pressedForB = <String>[];
+    final pressedForB = <NotifiedCall>[];
     notifications.callHandlers = CallNotificationHandlers(
-      onOpened: (callId, _) => pressedForB.add('open $callId'),
-      onAnswered: (callId, _) => pressedForB.add('answer $callId'),
-      onDeclined: (callId) => pressedForB.add('decline $callId'),
+      onOpened: (call, _) => pressedForB.add(call),
+      onAnswered: (call, _) => pressedForB.add(call),
+      onDeclined: (call) => pressedForB.add(call),
     );
     expect(notifications.handleActivation(answerA), isTrue);
-    expect(
-      notifications.handleActivation(
-        payloadOf('decline', r'$ring', account: '@b:x'),
-      ),
-      isTrue,
-    );
-    expect(pressedForB, [r'decline $ring']);
-    expect(pressed, isEmpty);
 
-    front = '@a:x';
-    notifications.callHandlers = handlers;
-    expect(pressed, [r'answer $ring null']);
-    expect(pressedForB, [r'decline $ring']);
+    expect(pressedForB, [(accountId: '@a:x', roomId: _room, callId: r'$ring')]);
+    expect(pressed, isEmpty);
   });
 
   test(
@@ -349,8 +345,8 @@ void main() {
     },
   );
 
-  test('a press that started the app waits for the handlers of its own '
-      'account, not of the account restored first', () {
+  test('a press that started the app goes to the account restored first, '
+      'naming its own', () {
     notifications.callHandlers = null;
     expect(
       notifications.handleActivation(payloadOf('answer', r'$ring')),
@@ -358,16 +354,12 @@ void main() {
     );
 
     front = '@b:x';
-    final pressedForB = <String>[];
+    final pressedForB = <NotifiedCall>[];
     notifications.callHandlers = CallNotificationHandlers(
-      onOpened: (callId, _) => pressedForB.add('open $callId'),
-      onAnswered: (callId, _) => pressedForB.add('answer $callId'),
-      onDeclined: (callId) => pressedForB.add('decline $callId'),
+      onOpened: (call, _) => pressedForB.add(call),
+      onAnswered: (call, _) => pressedForB.add(call),
+      onDeclined: (call) => pressedForB.add(call),
     );
-    expect(pressedForB, isEmpty);
-
-    front = '@a:x';
-    notifications.callHandlers = handlers;
-    expect(pressed, [r'answer $ring null']);
+    expect(pressedForB, [(accountId: '@a:x', roomId: _room, callId: r'$ring')]);
   });
 }

@@ -31,9 +31,11 @@ void main() {
     events = [];
     notifications = PortalCallNotifications(connect: () => client)
       ..callHandlers = CallNotificationHandlers(
-        onOpened: (callId, token) => events.add('open $callId $token'),
-        onAnswered: (callId, token) => events.add('answer $callId $token'),
-        onDeclined: (callId) => events.add('decline $callId'),
+        onOpened: (call, token) => events.add('open ${call.callId} $token'),
+        onAnswered: (call, token) => events.add(
+          'answer ${call.callId} of ${call.accountId} in ${call.roomId} $token',
+        ),
+        onDeclined: (call) => events.add('decline ${call.callId}'),
       );
   });
 
@@ -53,7 +55,7 @@ void main() {
 
   Future<void> showCall(String callId, {bool ringsHere = true}) =>
       notifications.showCall(
-        callId: callId,
+        call: (accountId: '@me:x', roomId: '!room:x', callId: callId),
         title: 'Bob',
         body: 'Incoming voice call',
         labels: _labels,
@@ -187,7 +189,7 @@ void main() {
     );
 
     expect(events, [
-      r'answer $two token-2',
+      r'answer $two of @me:x in !room:x token-2',
       r'decline $one',
       r'open $one token-1',
     ]);
@@ -205,7 +207,7 @@ void main() {
       ),
     );
 
-    expect(events, [r'answer $ring null']);
+    expect(events, [r'answer $ring of @me:x in !room:x null']);
   });
 
   test('is taken back once the call stops ringing, and ignores its buttons '
@@ -267,7 +269,7 @@ void main() {
       await startPortal();
       final earlier = run();
       await earlier.showCall(
-        callId: r'$ring',
+        call: (accountId: '@me:x', roomId: '!room:x', callId: r'$ring'),
         title: 'Bob',
         body: 'Incoming voice call',
         labels: _labels,
@@ -301,7 +303,7 @@ void main() {
         final added = portal.additions.first;
 
         await run().showCall(
-          callId: r'$ringing',
+          call: (accountId: '@me:x', roomId: '!room:x', callId: r'$ringing'),
           title: 'Bob',
           body: 'Incoming voice call',
           labels: _labels,

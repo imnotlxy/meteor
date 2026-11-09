@@ -104,12 +104,14 @@ class MainApp extends StatefulWidget {
     required this.dataDir,
     required this.settings,
     required this.initialFonts,
+    @visibleForTesting this.notificationTaps,
     super.key,
   });
 
   final String dataDir;
   final AppSettingsController settings;
   final AppFonts initialFonts;
+  final NotificationTapRouter? notificationTaps;
 
   @override
   State<MainApp> createState() => _MainAppState();
@@ -125,13 +127,15 @@ class _MainAppState extends State<MainApp> {
   late final AppSettingsController _settings;
   late final NotificationCoordinator _notificationCoordinator;
   late final PushManager _pushManager;
-  final _notificationTaps = NotificationTapRouter(
-    runningAccountId: () async {
-      await AccountsStore.instance.refresh();
-      return AccountsStore.instance.active?.id;
-    },
-    switchToAccount: switchToAccount,
-  );
+  late final _notificationTaps =
+      widget.notificationTaps ??
+      NotificationTapRouter(
+        runningAccountId: () async {
+          await AccountsStore.instance.refresh();
+          return AccountsStore.instance.active?.id;
+        },
+        switchToAccount: switchToAccount,
+      );
   late final SignOutController _signOut;
   late final OwnPresenceReporter _ownPresenceReporter;
   late ThemeMode _themeMode;
@@ -143,7 +147,11 @@ class _MainAppState extends State<MainApp> {
   late AppFonts _fonts;
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _pageDepthObserver = PageDepthObserver();
-  final _pendingNotificationTarget = ValueNotifier<NotificationTarget?>(null);
+
+  /// A notifier of the session shown, as the room list of the session before
+  /// stays in the tree until the next frame and would take a target meant
+  /// for the next one.
+  var _pendingNotificationTarget = ValueNotifier<NotificationTarget?>(null);
   final _verificationFlowsNotifier = ValueNotifier<List<VerificationFlow>>(
     const [],
   );
@@ -339,6 +347,11 @@ class _MainAppState extends State<MainApp> {
       }
       if (state == AppAuthState.authenticated) {
         _sessionCount++;
+        final previousTarget = _pendingNotificationTarget;
+        _pendingNotificationTarget = ValueNotifier(null);
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => previousTarget.dispose(),
+        );
       }
     });
   }
@@ -552,6 +565,7 @@ class _MainAppState extends State<MainApp> {
                     navigatorKey: _navigatorKey,
                     pageDepth: _pageDepthObserver.depth,
                     alertOutlets: _callAlertOutlets,
+                    openInAccount: _notificationTaps.open,
                     child: child!,
                   ),
                 ),

@@ -32,6 +32,7 @@ class FakeNotificationServer extends DBusObject {
     : super(DBusObjectPath('/org/freedesktop/Notifications'));
 
   static const _name = 'org.freedesktop.Notifications';
+  static const _closedByApp = 3;
 
   static Future<FakeNotificationServer> start(DBusClient client) async {
     final server = FakeNotificationServer._(client);
@@ -59,6 +60,10 @@ class FakeNotificationServer extends DBusObject {
 
   /// While set, `Notify` calls are received but not answered.
   Completer<void>? replyGate;
+
+  /// Whether a notification the app closes is told closed, as real servers
+  /// do; unset, the server has not got round to it yet.
+  bool tellsCloses = true;
 
   Stream<ReceivedNotification> get arrivals => _arrivals.stream;
   Stream<int> get closes => _closes.stream;
@@ -123,6 +128,12 @@ class FakeNotificationServer extends DBusObject {
         final id = methodCall.values[0].asUint32();
         closedIds.add(id);
         _closes.add(id);
+        if (tellsCloses) {
+          await emitSignal(_name, 'NotificationClosed', [
+            DBusUint32(id),
+            const DBusUint32(_closedByApp),
+          ]);
+        }
         return DBusMethodSuccessResponse();
       default:
         return DBusMethodErrorResponse.unknownMethod();

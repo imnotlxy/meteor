@@ -219,7 +219,7 @@ void main() {
     final answered = <String>[];
     calls.callHandlers = CallNotificationHandlers(
       onOpened: (_, _) {},
-      onAnswered: (callId, _) => answered.add(callId),
+      onAnswered: (call, _) => answered.add(call.callId),
       onDeclined: (_) {},
     );
     final opened = <String>[];
@@ -232,7 +232,11 @@ void main() {
       NotificationResponse(
         notificationResponseType:
             NotificationResponseType.selectedNotificationAction,
-        payload: jsonEncode({'callAction': 'answer', 'callId': r'$ring'}),
+        payload: jsonEncode({
+          'callAction': 'answer',
+          'roomId': '!room:x',
+          'callId': r'$ring',
+        }),
       ),
     );
     await pumpEventQueue();

@@ -11,11 +11,11 @@ abstract interface class CallNotifications {
   /// and go with the account in front.
   CallNotificationHandlers? callHandlers;
 
-  /// Shows the notification of a call ringing, under [callId], which the
-  /// [callHandlers] are given back. [ringsHere] is for a call the app rings
-  /// for itself, which the desktop is not to add a sound to.
+  /// Shows the notification of [call] ringing, which the [callHandlers] are
+  /// given back. [ringsHere] is for a call the app rings for itself, which
+  /// the desktop is not to add a sound to.
   Future<void> showCall({
-    required String callId,
+    required NotifiedCall call,
     required String title,
     required String body,
     required CallNotificationLabels labels,
@@ -26,9 +26,14 @@ abstract interface class CallNotifications {
   Future<void> closeCall(String callId);
 }
 
+/// A ringing call as its notification names it, which outlives a switch of
+/// accounts and, on some desktops, the app itself.
+typedef NotifiedCall = ({String? accountId, String roomId, String callId});
+
 /// What the user does with the notification of a ringing call, each given
-/// the call's ID and, for what brings the app forward, the activation token
-/// a server may hand along.
+/// the call and, for what brings the app forward, the activation token a
+/// server may hand along. The call may be another account's than the one
+/// in front.
 class CallNotificationHandlers {
   const CallNotificationHandlers({
     required this.onOpened,
@@ -36,9 +41,9 @@ class CallNotificationHandlers {
     required this.onDeclined,
   });
 
-  final void Function(String callId, String? activationToken) onOpened;
-  final void Function(String callId, String? activationToken) onAnswered;
-  final void Function(String callId) onDeclined;
+  final void Function(NotifiedCall call, String? activationToken) onOpened;
+  final void Function(NotifiedCall call, String? activationToken) onAnswered;
+  final void Function(NotifiedCall call) onDeclined;
 }
 
 /// The words on the notification of a call.

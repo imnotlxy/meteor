@@ -67,7 +67,30 @@ class LinuxNotifications implements CallNotifications {
   LinuxNotificationHandlers _handlers = const LinuxNotificationHandlers();
 
   @override
-  CallNotificationHandlers? callHandlers;
+  CallNotificationHandlers? get callHandlers => _callHandlers;
+
+  @override
+  set callHandlers(CallNotificationHandlers? handlers) {
+    _callHandlers = handlers;
+    if (handlers == null) return;
+    final unhandled = _unhandledPresses.toList();
+    _unhandledPresses.clear();
+    for (final press in unhandled) {
+      press(handlers);
+    }
+  }
+
+  CallNotificationHandlers? _callHandlers;
+
+  /// The presses on calls' buttons while nobody handled them, as in the
+  /// switch of accounts, whose next account's handlers take them.
+  final List<void Function(CallNotificationHandlers handlers)>
+  _unhandledPresses = [];
+
+  /// The calls whose notifications the server shows, by their IDs. One the
+  /// app took back stays until the server tells it closed, as a press may
+  /// have come before the server heard of it.
+  final Map<int, NotifiedCall> _shownCalls = {};
 
   /// The bus name of the running server, the only one whose signals count.
   String? _serverOwner;
@@ -129,25 +152,15 @@ class LinuxNotifications implements CallNotifications {
         final id = signal.values[0].asUint32();
         final token = _activationTokens.remove(id);
         final action = signal.values[1].asString();
-        switch (_keyOf(id)) {
-          case (kind: _Kind.room, :final id):
-            switch (action) {
-              case _openAction:
-                _handlers.onOpened?.call(id);
-              case _markReadAction:
-                _handlers.onMarkedRead?.call(id);
-            }
-          case (kind: _Kind.call, :final id):
-            final handlers = callHandlers;
-            switch (action) {
-              case _openAction:
-                handlers?.onOpened(id, token);
-              case _answerAction:
-                handlers?.onAnswered(id, token);
-              case _declineAction:
-                handlers?.onDeclined(id);
-            }
-          case null:
+        if (_keyOf(id) case (kind: _Kind.room, :final id)) {
+          switch (action) {
+            case _openAction:
+              _handlers.onOpened?.call(id);
+            case _markReadAction:
+              _handlers.onMarkedRead?.call(id);
+          }
+        } else if (_shownCalls[id] case final call?) {
+          _pressCall(call, action, token);
         }
       })
       ..listen(_serverSignals(client, 'NotificationReplied', 'us'), (signal) {
@@ -162,6 +175,7 @@ class LinuxNotifications implements CallNotifications {
         final closedId = signal.values[0].asUint32();
         final key = _keyOf(closedId);
         _ids.removeWhere((_, id) => id == closedId);
+        _shownCalls.remove(closedId);
         _activationTokens.remove(closedId);
         if (key?.kind == _Kind.call) _saveCalls();
         if (key case (kind: _Kind.room, :final id)
@@ -172,6 +186,25 @@ class LinuxNotifications implements CallNotifications {
     _serverOwner = await client.getNameOwner(_serverName);
     _sendWaiting();
     unawaited(_bus.runIfConnected(_closeLeftovers));
+  }
+
+  void _pressCall(NotifiedCall call, String action, String? token) {
+    void press(CallNotificationHandlers handlers) {
+      switch (action) {
+        case _openAction:
+          handlers.onOpened(call, token);
+        case _answerAction:
+          handlers.onAnswered(call, token);
+        case _declineAction:
+          handlers.onDeclined(call);
+      }
+    }
+
+    if (_callHandlers case final handlers?) {
+      press(handlers);
+    } else {
+      _unhandledPresses.add(press);
+    }
   }
 
   /// Takes back the notifications of calls an earlier run left up on the
@@ -260,6 +293,7 @@ class LinuxNotifications implements CallNotifications {
   void _forgetIds() {
     _serverGeneration++;
     _ids.clear();
+    _shownCalls.clear();
     _activationTokens.clear();
     _capabilities = null;
   }
@@ -329,14 +363,15 @@ class LinuxNotifications implements CallNotifications {
 
   @override
   Future<void> showCall({
-    required String callId,
+    required NotifiedCall call,
     required String title,
     required String body,
     required CallNotificationLabels labels,
     required bool ringsHere,
   }) => _show(
     _Notification(
-      key: _callKey(callId),
+      key: _callKey(call.callId),
+      call: call,
       title: title,
       body: body,
       callLabels: labels,
@@ -400,8 +435,13 @@ class LinuxNotifications implements CallNotifications {
     if (!identical(_calls[key], call)) {
       // Cancelled while on its way, so it must not stay up, and above all not
       // answer clicks once another account is signed in. Of a server that has
-      // since gone, the ID means nothing.
+      // since gone, the ID means nothing. A call's buttons name its account,
+      // so they still act until the server tells it closed, as those of one
+      // taken back after it arrived do.
       if (reply != null && call.serverGeneration == _serverGeneration) {
+        if (notification.call case final shownCall?) {
+          _shownCalls[reply.id] = shownCall;
+        }
         unawaited(_closeNotification(reply.id));
       }
       return;
@@ -409,6 +449,9 @@ class LinuxNotifications implements CallNotifications {
     _calls.remove(key);
     if (reply != null) {
       _ids[key] = reply.id;
+      if (notification.call case final shownCall?) {
+        _shownCalls[reply.id] = shownCall;
+      }
       if (reply.server case final server?) {
         _callServers[key] = server;
         _saveCalls();
@@ -501,7 +544,8 @@ class LinuxNotifications implements CallNotifications {
   }
 
   /// Like [close] for every room and call, for when the account changes:
-  /// clicks on what is still up must not reach the next account.
+  /// clicks on a room's notification still up must not reach the next
+  /// account. Those on a call's name the call's account.
   Future<void> closeAll() async {
     final ids = _ids.values.toList(growable: false);
     _ids.clear();
@@ -586,10 +630,11 @@ _Key _roomKey(String roomId) => (kind: _Kind.room, id: roomId);
 _Key _callKey(String callId) => (kind: _Kind.call, id: callId);
 
 /// What [LinuxNotifications] was asked to show: a room's, with
-/// [roomLabels], or a call's, with [callLabels].
+/// [roomLabels], or a [call]'s, with [callLabels].
 class _Notification {
   const _Notification({
     required this.key,
+    this.call,
     required this.title,
     required this.body,
     this.roomLabels,
@@ -599,6 +644,7 @@ class _Notification {
   });
 
   final _Key key;
+  final NotifiedCall? call;
   final String title;
   final String body;
   final LinuxNotificationLabels? roomLabels;

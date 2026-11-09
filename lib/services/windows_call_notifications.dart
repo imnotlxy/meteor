@@ -29,17 +29,15 @@ typedef DeliveredToast = ({int id, String? launch});
 ///
 /// Only the account in front notifies of its calls, but the user may switch
 /// accounts while a toast is up or a press is on its way, and the same call
-/// may ring for two accounts in one room. So each toast is shown for the
-/// account in front, which its tag and payload name, and a press goes only
-/// to the handlers set while that account was in front; until then it
-/// waits.
+/// may ring for two accounts in one room. So each toast's tag and payload
+/// name its call's account and room, which the [callHandlers] are given.
 ///
 /// Toasts stay in the Action Center after the app ends, so those an earlier
 /// run left, by a crash or a hot restart, are found among them on [start]
 /// and taken back; nothing else has to be written down.
 class WindowsCallNotifications implements CallNotifications {
   /// [accountInFront] tells the account whose calls are notified of now,
-  /// which is the one whose `CallAlerts` sets the [callHandlers].
+  /// whose toasts of an earlier run are taken back when its calls stop.
   WindowsCallNotifications({
     required this._toasts,
     required this._accountInFront,
@@ -48,17 +46,13 @@ class WindowsCallNotifications implements CallNotifications {
   final WindowsToasts _toasts;
   final String? Function() _accountInFront;
 
-  /// The account of each call with a toast up or on its way.
-  final Map<String, String?> _wanted = {};
+  /// Each call with a toast up or on its way.
+  final Map<String, NotifiedCall> _wanted = {};
 
   /// The presses nobody could handle when they came, the last of each call.
   final Map<_CallKey, _Activation> _undelivered = {};
 
   CallNotificationHandlers? _callHandlers;
-
-  /// The account in front when the handlers were last set, for which the
-  /// app shows and takes back toasts until others are set.
-  String? _handlersAccount;
 
   @override
   CallNotificationHandlers? get callHandlers => _callHandlers;
@@ -67,17 +61,15 @@ class WindowsCallNotifications implements CallNotifications {
   set callHandlers(CallNotificationHandlers? handlers) {
     _callHandlers = handlers;
     if (handlers == null) return;
-    final account = _handlersAccount = _accountInFront();
     for (final key in _undelivered.keys.toList()) {
-      if (key.accountId != account || !identical(_callHandlers, handlers)) {
-        continue;
-      }
+      if (!identical(_callHandlers, handlers)) return;
       _deliver(handlers, _undelivered.remove(key)!);
     }
   }
 
   static const _actionKey = 'callAction';
   static const _accountIdKey = 'accountId';
+  static const _roomIdKey = 'roomId';
   static const _callIdKey = 'callId';
   static const _open = 'open';
   static const _answer = 'answer';
@@ -90,27 +82,25 @@ class WindowsCallNotifications implements CallNotifications {
       final activation = _Activation.decode(toast.launch);
       if (activation == null) continue;
       // Still ringing, so shown again under the same ID.
-      final shown =
-          _wanted.containsKey(activation.callId) &&
-          _wanted[activation.callId] == activation.accountId;
+      final wanted = _wanted[activation.callId];
+      final shown = wanted != null && wanted.accountId == activation.accountId;
       if (!shown) await _toasts.cancel(toast.id);
     }
   }
 
   @override
   Future<void> showCall({
-    required String callId,
+    required NotifiedCall call,
     required String title,
     required String body,
     required CallNotificationLabels labels,
     required bool ringsHere,
   }) async {
-    final accountId = _wanted[callId] = _handlersAccount;
+    _wanted[call.callId] = call;
     await _toasts.show(
-      toastIdOf(accountId, callId),
+      toastIdOf(call.accountId, call.callId),
       callToastXml(
-        accountId: accountId,
-        callId: callId,
+        call: call,
         title: title,
         body: body,
         labels: labels,
@@ -124,8 +114,8 @@ class WindowsCallNotifications implements CallNotifications {
   @override
   Future<void> closeCall(String callId) async {
     final accountId = _wanted.containsKey(callId)
-        ? _wanted.remove(callId)
-        : _handlersAccount;
+        ? _wanted.remove(callId)?.accountId
+        : _accountInFront();
     await _toasts.cancel(toastIdOf(accountId, callId));
   }
 
@@ -135,7 +125,7 @@ class WindowsCallNotifications implements CallNotifications {
     final activation = _Activation.decode(payload);
     if (activation == null) return false;
     final handlers = _callHandlers;
-    if (handlers != null && activation.accountId == _handlersAccount) {
+    if (handlers != null) {
       _deliver(handlers, activation);
     } else {
       _undelivered[(
@@ -151,14 +141,14 @@ class WindowsCallNotifications implements CallNotifications {
     CallNotificationHandlers handlers,
     _Activation activation,
   ) {
-    final callId = activation.callId;
+    final call = activation.call;
     switch (activation.action) {
       case _answer:
-        handlers.onAnswered(callId, null);
+        handlers.onAnswered(call, null);
       case _decline:
-        handlers.onDeclined(callId);
+        handlers.onDeclined(call);
       default:
-        handlers.onOpened(callId, null);
+        handlers.onOpened(call, null);
     }
   }
 
@@ -177,8 +167,7 @@ class WindowsCallNotifications implements CallNotifications {
   /// The toast of a ringing call. A call the app rings for itself is silent;
   /// any other sounds once, rather than with the scenario's looping ring.
   static String callToastXml({
-    required String? accountId,
-    required String callId,
+    required NotifiedCall call,
     required String title,
     required String body,
     required CallNotificationLabels labels,
@@ -186,8 +175,9 @@ class WindowsCallNotifications implements CallNotifications {
   }) {
     String payload(String action) => jsonEncode({
       _actionKey: action,
-      _accountIdKey: accountId,
-      _callIdKey: callId,
+      _accountIdKey: call.accountId,
+      _roomIdKey: call.roomId,
+      _callIdKey: call.callId,
     });
     final audio = ringsHere
         ? '<audio silent="true"/>'
@@ -220,11 +210,13 @@ class WindowsCallNotifications implements CallNotifications {
 
 /// A click on a call's toast, as its payload names it.
 class _Activation {
-  const _Activation(this.action, this.accountId, this.callId);
+  const _Activation(this.action, this.call);
 
   final String action;
-  final String? accountId;
-  final String callId;
+  final NotifiedCall call;
+
+  String? get accountId => call.accountId;
+  String get callId => call.callId;
 
   static _Activation? decode(String? payload) {
     if (payload == null || !payload.startsWith('{')) return null;
@@ -233,11 +225,19 @@ class _Activation {
       if (json is! JsonMap) return null;
       final action = json[WindowsCallNotifications._actionKey];
       final accountId = json[WindowsCallNotifications._accountIdKey];
+      final roomId = json[WindowsCallNotifications._roomIdKey];
       final callId = json[WindowsCallNotifications._callIdKey];
-      if (action is! String || accountId is! String? || callId is! String) {
+      if (action is! String ||
+          accountId is! String? ||
+          roomId is! String ||
+          callId is! String) {
         return null;
       }
-      return _Activation(action, accountId, callId);
+      return _Activation(action, (
+        accountId: accountId,
+        roomId: roomId,
+        callId: callId,
+      ));
     } on FormatException {
       return null;
     }

@@ -13,6 +13,7 @@ import '../support/memory_notification_record.dart';
 
 const _roomA = '!a:localhost';
 const _roomB = '!b:localhost';
+const _account = '@me:localhost';
 
 void main() {
   late Directory socketDir;
@@ -286,29 +287,43 @@ void main() {
 
     group('of a call', () {
       late List<String> callEvents;
+      late List<NotifiedCall> pressedCalls;
+      late CallNotificationHandlers handlers;
 
       setUp(() {
         callEvents = [];
-        notifications.callHandlers = CallNotificationHandlers(
-          onOpened: (callId, token) => callEvents.add('open $callId $token'),
-          onAnswered: (callId, token) =>
-              callEvents.add('answer $callId $token'),
-          onDeclined: (callId) => callEvents.add('decline $callId'),
+        pressedCalls = [];
+        notifications.callHandlers = handlers = CallNotificationHandlers(
+          onOpened: (call, token) {
+            pressedCalls.add(call);
+            callEvents.add('open ${call.callId} $token');
+          },
+          onAnswered: (call, token) {
+            pressedCalls.add(call);
+            callEvents.add('answer ${call.callId} $token');
+          },
+          onDeclined: (call) {
+            pressedCalls.add(call);
+            callEvents.add('decline ${call.callId}');
+          },
         );
       });
 
-      Future<void> showCall(String callId, {bool ringsHere = true}) =>
-          notifications.showCall(
-            callId: callId,
-            title: 'Bob',
-            body: 'Incoming voice call',
-            labels: const CallNotificationLabels(
-              open: 'Open',
-              answer: 'Answer',
-              decline: 'Decline',
-            ),
-            ringsHere: ringsHere,
-          );
+      Future<void> showCall(
+        String callId, {
+        bool ringsHere = true,
+        String? accountId = _account,
+      }) => notifications.showCall(
+        call: (accountId: accountId, roomId: _roomB, callId: callId),
+        title: 'Bob',
+        body: 'Incoming voice call',
+        labels: const CallNotificationLabels(
+          open: 'Open',
+          answer: 'Answer',
+          decline: 'Decline',
+        ),
+        ringsHere: ringsHere,
+      );
 
       /// Presses [action] of notification [id], which the server then
       /// closes, as real servers do.
@@ -410,6 +425,37 @@ void main() {
         expect(callEvents, isEmpty);
       });
 
+      test('a press the server sent before it heard of the take-back still '
+          'counts, with the account and room of the call', () async {
+        server.tellsCloses = false;
+        await showCall(r'$ring', accountId: '@other:x');
+        final call = server.received.single;
+        await notifications.closeCall(r'$ring');
+
+        // The server closes what was pressed, which also tells it closed.
+        await press(call.id, 'call-accept');
+        expect(callEvents, [r'answer $ring null']);
+        expect(pressedCalls, [
+          (accountId: '@other:x', roomId: _roomB, callId: r'$ring'),
+        ]);
+
+        await press(call.id, 'call-accept');
+        expect(callEvents, [r'answer $ring null']);
+      });
+
+      test('a press while nobody handles them waits for the next handlers, '
+          'as those of the account switched to', () async {
+        await showCall(r'$ring');
+        final call = server.received.single;
+        notifications.callHandlers = null;
+
+        await press(call.id, 'call-decline');
+        expect(callEvents, isEmpty);
+
+        notifications.callHandlers = handlers;
+        expect(callEvents, [r'decline $ring']);
+      });
+
       test('one taken back on its way does not stay up', () async {
         server.replyGate = Completer();
         final showing = showCall(r'$ring');
@@ -422,6 +468,29 @@ void main() {
 
         expect(await closed, server.received.single.id);
       });
+
+      test(
+        'a press on one taken back on its way, which the server has not '
+        'closed yet, reaches the handlers, as it names its account',
+        () async {
+          server
+            ..tellsCloses = false
+            ..replyGate = Completer();
+          final showing = showCall(r'$ring');
+          await server.arrivals.first;
+
+          await notifications.closeCall(r'$ring');
+          final closed = server.closes.first;
+          server.replyGate!.complete();
+          await showing;
+          await closed;
+
+          await server.invoke(server.received.single.id, 'call-decline');
+          await pumpEventQueue();
+          expect(callEvents, [r'decline $ring']);
+          expect(pressedCalls.single.accountId, _account);
+        },
+      );
     });
   });
 
@@ -448,7 +517,7 @@ void main() {
     Future<int> leaveCallUp(LinuxNotifications run, String callId) async {
       final written = record.writes.firstWhere((list) => list.isNotEmpty);
       await run.showCall(
-        callId: callId,
+        call: (accountId: _account, roomId: _roomB, callId: callId),
         title: 'Bob',
         body: 'Incoming voice call',
         labels: const CallNotificationLabels(

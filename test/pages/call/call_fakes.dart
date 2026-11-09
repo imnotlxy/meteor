@@ -460,6 +460,14 @@ class CallHarness {
   void Function(FakeCallMedia media)? configure;
 }
 
+/// The call of [callId] as its notification names it, by default one of the
+/// harness's account in the DM.
+NotifiedCall notified(
+  String callId, {
+  String roomId = dm,
+  String? accountId = me,
+}) => (accountId: accountId, roomId: roomId, callId: callId);
+
 /// The desktop's notifications of calls, which tests press the buttons of.
 class FakeCallNotifications implements CallNotifications {
   FakeCallNotifications(this.log);
@@ -474,23 +482,29 @@ class FakeCallNotifications implements CallNotifications {
   /// What each call's notification up says, by call.
   final shown = <String, ({String title, String body, bool ringsHere})>{};
 
+  /// The call each notification up names, by call.
+  final named = <String, NotifiedCall>{};
+
   @override
   Future<void> showCall({
-    required String callId,
+    required NotifiedCall call,
     required String title,
     required String body,
     required CallNotificationLabels labels,
     required bool ringsHere,
   }) async {
+    final callId = call.callId;
     log.add('notify $callId');
     lastLabels = labels;
     shown[callId] = (title: title, body: body, ringsHere: ringsHere);
+    named[callId] = call;
   }
 
   @override
   Future<void> closeCall(String callId) async {
     log.add('withdraw $callId');
     shown.remove(callId);
+    named.remove(callId);
   }
 }
 

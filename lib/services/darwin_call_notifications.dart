@@ -37,6 +37,8 @@ class DarwinCallNotifications implements CallNotifications {
   static const declineAction = 'call.decline';
 
   static const _payloadKey = 'call';
+  static const _accountKey = 'account';
+  static const _roomKey = 'room';
 
   final FlutterLocalNotificationsPlugin _plugin;
   final Future<void> Function() _ready;
@@ -96,12 +98,13 @@ class DarwinCallNotifications implements CallNotifications {
 
   @override
   Future<void> showCall({
-    required String callId,
+    required NotifiedCall call,
     required String title,
     required String body,
     required CallNotificationLabels labels,
     required bool ringsHere,
   }) {
+    final callId = call.callId;
     _wanted.add(callId);
     _closed.remove(callId);
     return _enqueue(() async {
@@ -125,7 +128,7 @@ class DarwinCallNotifications implements CallNotifications {
               interruptionLevel: InterruptionLevel.timeSensitive,
             ),
           ),
-          payload: jsonEncode({_payloadKey: callId}),
+          payload: payloadOf(call),
         );
       } on PlatformException {
         // Not allowed to notify, which the app's own view of the call makes up for.
@@ -174,20 +177,20 @@ class DarwinCallNotifications implements CallNotifications {
   }
 
   void _dispatch(NotificationResponse response) {
-    final callId = callIdOf(response.payload);
+    final call = notifiedCallOf(response.payload);
     final handlers = _handlers;
-    if (callId == null || handlers == null || _closed.contains(callId)) {
+    if (call == null || handlers == null || _closed.contains(call.callId)) {
       return;
     }
     switch (response.notificationResponseType) {
       case NotificationResponseType.selectedNotification:
-        handlers.onOpened(callId, null);
+        handlers.onOpened(call, null);
       case NotificationResponseType.selectedNotificationAction:
         switch (response.actionId) {
           case answerAction:
-            handlers.onAnswered(callId, null);
+            handlers.onAnswered(call, null);
           case declineAction:
-            handlers.onDeclined(callId);
+            handlers.onDeclined(call);
         }
       case NotificationResponseType.notificationDismissed:
         break;
@@ -204,6 +207,34 @@ class DarwinCallNotifications implements CallNotifications {
   /// and apart from the IDs of rooms' notifications.
   static int notificationIdFor(String callId) =>
       'call|$callId'.hashCode & 0x7fffffff;
+
+  /// The payload of [call]'s notification, which names its account and
+  /// room for a press that comes once another account is in front, or
+  /// starts the app with one.
+  static String payloadOf(NotifiedCall call) => jsonEncode({
+    _payloadKey: call.callId,
+    _accountKey: call.accountId,
+    _roomKey: call.roomId,
+  });
+
+  /// The call a notification's payload names in full, if it is one of a
+  /// call.
+  static NotifiedCall? notifiedCallOf(String? payload) {
+    if (payload == null) return null;
+    try {
+      return switch (jsonDecode(payload)) {
+        {
+          _payloadKey: final String callId,
+          _roomKey: final String roomId,
+          _accountKey: final String? accountId,
+        } =>
+          (accountId: accountId, roomId: roomId, callId: callId),
+        _ => null,
+      };
+    } on FormatException {
+      return null;
+    }
+  }
 
   /// The call a notification's payload names, if it is one of a call.
   static String? callIdOf(String? payload) {

@@ -41,6 +41,12 @@ void main() {
       mayNotify: () => mayNotify,
       onAnswer: (call) => actions.add('answer ${call.eventId}'),
       onDecline: (call) => actions.add('decline ${call.eventId}'),
+      elsewhere: CallNotificationHandlers(
+        onOpened: (call, token) => actions.add('open elsewhere $call $token'),
+        onAnswered: (call, token) =>
+            actions.add('answer elsewhere $call $token'),
+        onDeclined: (call) => actions.add('decline elsewhere $call'),
+      ),
     );
   });
 
@@ -152,12 +158,88 @@ void main() {
     await settle();
     outlets.log.clear();
 
-    handlers().onAnswered(r'$ring', 'token');
-    handlers().onDeclined(r'$other');
-    handlers().onOpened(r'$other', 'another');
+    handlers().onAnswered(notified(r'$ring'), 'token');
+    handlers().onDeclined(notified(r'$other', roomId: '!other:x'));
+    handlers().onOpened(notified(r'$other', roomId: '!other:x'), 'another');
 
     expect(actions, [r'answer $ring', r'decline $other']);
     expect(outlets.log, ['present token', 'present another']);
+  });
+
+  test('a notification names the call\'s account and room', () async {
+    calls.directory.ring([incoming(roomId: '!other:x', eventId: r'$other')]);
+    await settle();
+
+    expect(outlets.notifications.named, {
+      r'$other': (accountId: me, roomId: '!other:x', callId: r'$other'),
+    });
+  });
+
+  test('the buttons of another account\'s call go elsewhere, even when the '
+      'same call rings here as well', () async {
+    calls.directory.ring([incoming()]);
+    await settle();
+    outlets.log.clear();
+    final theirs = notified(r'$ring', accountId: '@them:x');
+
+    handlers().onAnswered(theirs, 'token');
+    handlers().onOpened(theirs, 'another');
+    handlers().onDeclined(theirs);
+    await settle();
+
+    expect(actions, [
+      'answer elsewhere $theirs token',
+      'open elsewhere $theirs another',
+      'decline elsewhere $theirs',
+    ]);
+    expect(outlets.log, isEmpty);
+  });
+
+  test('a call whose notification names no account is this one\'s', () async {
+    calls.directory.ring([incoming()]);
+    await settle();
+
+    handlers().onAnswered(notified(r'$ring', accountId: null), null);
+
+    expect(actions, [r'answer $ring']);
+  });
+
+  test('a call answered before a switch to this account is answered once '
+      'the account tells it rings', () async {
+    final switched = CallHarness();
+    final switchedAlerts = CallAlerts(
+      center: switched.center,
+      outlets: AlertHarness().outlets,
+      localizations: () => lookupAppLocalizations(const Locale('en')),
+      mayNotify: () => true,
+      onAnswer: (call) => actions.add('answer ${call.eventId}'),
+      onDecline: (call) => actions.add('decline ${call.eventId}'),
+      elsewhere: CallNotificationHandlers(
+        onOpened: (_, _) {},
+        onAnswered: (_, _) {},
+        onDeclined: (_) {},
+      ),
+    );
+    addTearDown(switchedAlerts.dispose);
+
+    switchedAlerts.answerOnceRinging(r'$ring');
+    await settle();
+    expect(actions, isEmpty);
+
+    switched.directory.incoming = [incoming()];
+    await switched.center.start();
+    await settle();
+    expect(actions, [r'answer $ring']);
+  });
+
+  test('a call answered before a switch to this account that has stopped '
+      'ringing here is not answered should it ring again', () async {
+    alerts.answerOnceRinging(r'$ring');
+    await settle();
+
+    calls.directory.ring([incoming()]);
+    await settle();
+    expect(actions, isEmpty);
   });
 
   test('buttons of a call no longer ringing do nothing', () async {
@@ -167,9 +249,9 @@ void main() {
     await settle();
     outlets.log.clear();
 
-    handlers().onAnswered(r'$ring', null);
-    handlers().onDeclined(r'$ring');
-    handlers().onOpened(r'$ring', null);
+    handlers().onAnswered(notified(r'$ring'), null);
+    handlers().onDeclined(notified(r'$ring'));
+    handlers().onOpened(notified(r'$ring'), null);
 
     expect(actions, isEmpty);
     expect(outlets.log, isEmpty);
@@ -179,8 +261,8 @@ void main() {
     'a button pressed before its call rings here acts once it does, as '
     'one of a notification an earlier run left that starts the app',
     () async {
-      handlers().onAnswered(r'$ring', null);
-      handlers().onDeclined(r'$other');
+      handlers().onAnswered(notified(r'$ring'), null);
+      handlers().onDeclined(notified(r'$other', roomId: '!other:x'));
       await settle();
       expect(actions, isEmpty);
 
@@ -206,7 +288,7 @@ void main() {
     calls.directory.ring([]);
     await settle();
 
-    handlers().onAnswered(r'$ring', null);
+    handlers().onAnswered(notified(r'$ring'), null);
     calls.directory.ring([incoming()]);
     await settle();
 

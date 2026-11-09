@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart'
@@ -22,9 +20,11 @@ import 'package:meteor/services/call/call_alerts.dart';
 import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/call/call_media_controller.dart';
 import 'package:meteor/services/call/call_media_devices.dart';
+import 'package:meteor/services/call/call_notifications.dart';
 import 'package:meteor/services/call/call_system.dart';
 import 'package:meteor/services/darwin_call_notifications.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/notification_target.dart';
 
 import '../../support/fake_darwin_notification_plugin.dart';
 import '../../support/test_settings.dart';
@@ -289,11 +289,16 @@ void main() {
       expect(alerts.notifications.shown.keys, [r'$ring', r'$other']);
       expect(alerts.ringtone.playing, isTrue);
 
-      alerts.notifications.callHandlers!.onDeclined(r'$other');
+      alerts.notifications.callHandlers!.onDeclined(
+        notified(r'$other', roomId: '!other:x'),
+      );
       await tester.pumpAndSettle();
       expect(harness.log, contains(r'decline !other:x $other'));
 
-      alerts.notifications.callHandlers!.onAnswered(r'$ring', 'token');
+      alerts.notifications.callHandlers!.onAnswered(
+        notified(r'$ring'),
+        'token',
+      );
       await tester.pumpAndSettle();
       expect(harness.log, contains('join $dm audio mic=true camera=false'));
       expect(find.byType(CallPage), findsOneWidget);
@@ -384,7 +389,7 @@ void main() {
           notificationResponseType:
               NotificationResponseType.selectedNotificationAction,
           actionId: DarwinCallNotifications.answerAction,
-          payload: jsonEncode({'call': r'$ring'}),
+          payload: DarwinCallNotifications.payloadOf(notified(r'$ring')),
         ),
       );
       await harness.center.start();
@@ -404,6 +409,179 @@ void main() {
       await tester.pumpAndSettle();
       expect(harness.log, contains('join $dm audio mic=true camera=false'));
       expect(find.byType(CallPage), findsOneWidget);
+    });
+
+    testWidgets('answering another account\'s call from its notification '
+        'switches to that account and answers there', (tester) async {
+      const them = '@them:x';
+      const theirRoom = '!theirs:x';
+      final mine = CallHarness();
+      final theirs = CallHarness(accountId: them);
+      final alerts = AlertHarness();
+      final opened = <NotificationTarget>[];
+      final declined = <NotifiedCall>[];
+      final switched = <String>[];
+      final center = ValueNotifier(mine.center);
+      addTearDown(center.dispose);
+      await mine.center.start();
+      final navigatorKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigatorKey,
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: appSupportedLocales,
+          builder: (context, child) => ValueListenableBuilder(
+            valueListenable: center,
+            builder: (context, center, _) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: CallLayer(
+                center: center,
+                navigatorKey: navigatorKey,
+                alertOutlets: alerts.outlets,
+                openInAccount: opened.add,
+                declineInAccount: (call) async => declined.add(call),
+                switchToAccount: (accountId) async => switched.add(accountId),
+                child: child!,
+              ),
+            ),
+          ),
+          home: const Scaffold(),
+        ),
+      );
+      final call = notified(r'$ring', roomId: theirRoom, accountId: them);
+
+      alerts.notifications.callHandlers!.onDeclined(call);
+      await tester.pumpAndSettle();
+      expect(declined, [call]);
+      expect(opened, isEmpty);
+
+      alerts.notifications.callHandlers!.onAnswered(call, 'token');
+      await tester.pumpAndSettle();
+      expect(switched, [them]);
+      expect(opened, isEmpty);
+      expect(alerts.log, contains('present token'));
+      expect(mine.log, isNot(contains(startsWith('join'))));
+
+      // The account kept running, and its call rings in the first list it
+      // tells of.
+      theirs.directory.incoming = [incoming(roomId: theirRoom)];
+      await theirs.center.start();
+      center.value = theirs.center;
+      await tester.pumpAndSettle();
+      expect(
+        theirs.log,
+        contains('join $theirRoom audio mic=true camera=false'),
+      );
+      expect(find.byType(CallPage), findsOneWidget);
+    });
+
+    testWidgets('an answer from another account\'s notification is not '
+        'carried past the switch it asked for', (tester) async {
+      const them = '@them:x';
+      final mine = CallHarness();
+      final again = CallHarness();
+      final theirs = CallHarness(accountId: them);
+      final alerts = AlertHarness();
+      final center = ValueNotifier<CallCenter?>(mine.center);
+      addTearDown(center.dispose);
+      await mine.center.start();
+      final navigatorKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigatorKey,
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: appSupportedLocales,
+          builder: (context, child) => ValueListenableBuilder(
+            valueListenable: center,
+            builder: (context, center, _) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: CallLayer(
+                center: center,
+                navigatorKey: navigatorKey,
+                alertOutlets: alerts.outlets,
+                switchToAccount: (_) async {},
+                child: child!,
+              ),
+            ),
+          ),
+          home: const Scaffold(),
+        ),
+      );
+
+      alerts.notifications.callHandlers!.onAnswered(
+        notified(r'$ring', accountId: them),
+        null,
+      );
+      // The switch fails, and the account that was in front comes back.
+      center.value = null;
+      await tester.pumpAndSettle();
+      await again.center.start();
+      center.value = again.center;
+      await tester.pumpAndSettle();
+      // The same call, in a room both accounts are in.
+      again.directory.ring([incoming()]);
+      await tester.pumpAndSettle();
+      expect(again.log, isNot(contains(startsWith('join'))));
+      again.directory.ring([]);
+      await tester.pumpAndSettle();
+      await theirs.center.start();
+      center.value = theirs.center;
+      await tester.pumpAndSettle();
+      theirs.directory.ring([incoming()]);
+      await tester.pumpAndSettle();
+
+      expect(theirs.log, isNot(contains(startsWith('join'))));
+      expect(find.text('Incoming voice call'), findsOneWidget);
+    });
+
+    testWidgets('an answer from another account\'s notification whose switch '
+        'failed is not taken by a later switch', (tester) async {
+      const them = '@them:x';
+      final mine = CallHarness();
+      final theirs = CallHarness(accountId: them);
+      final alerts = AlertHarness();
+      final center = ValueNotifier<CallCenter?>(mine.center);
+      addTearDown(center.dispose);
+      await mine.center.start();
+      final navigatorKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigatorKey,
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: appSupportedLocales,
+          builder: (context, child) => ValueListenableBuilder(
+            valueListenable: center,
+            builder: (context, center, _) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: CallLayer(
+                center: center,
+                navigatorKey: navigatorKey,
+                alertOutlets: alerts.outlets,
+                switchToAccount: (_) async => throw const HubException(
+                  'refused',
+                  code: HubErrorCode.unknown,
+                ),
+                child: child!,
+              ),
+            ),
+          ),
+          home: const Scaffold(),
+        ),
+      );
+
+      alerts.notifications.callHandlers!.onAnswered(
+        notified(r'$ring', accountId: them),
+        null,
+      );
+      await tester.pumpAndSettle();
+      // The user switches to that account later, as the call rings anew.
+      theirs.directory.incoming = [incoming()];
+      await theirs.center.start();
+      center.value = theirs.center;
+      await tester.pumpAndSettle();
+
+      expect(theirs.log, isNot(contains(startsWith('join'))));
+      expect(find.text('Incoming voice call'), findsOneWidget);
     });
 
     testWidgets('the keyboard answers and declines', (tester) async {

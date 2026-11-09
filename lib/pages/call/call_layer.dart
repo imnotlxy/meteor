@@ -13,8 +13,12 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
+import 'package:meteor/services/accounts.dart' as accounts;
 import 'package:meteor/services/call/call_alerts.dart';
 import 'package:meteor/services/call/call_center.dart';
+import 'package:meteor/services/call/call_notifications.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 
 import 'call_mini_bar.dart';
@@ -29,6 +33,9 @@ class CallLayer extends StatefulWidget {
     required this.navigatorKey,
     this.pageDepth,
     this.alertOutlets,
+    this.openInAccount,
+    this.declineInAccount = _declineInAccount,
+    this.switchToAccount = accounts.switchToAccount,
     required this.child,
   });
 
@@ -43,7 +50,23 @@ class CallLayer extends StatefulWidget {
 
   /// Where ringing calls are told of outside the app; `null` for nowhere.
   final CallAlertOutlets? alertOutlets;
+
+  /// Opens a room of another account, switching to it, as the notification
+  /// of a message there does.
+  final void Function(NotificationTarget target)? openInAccount;
+
+  /// Declines a call of another account, which keeps running in the
+  /// background on the desktop, without bringing that account in front.
+  final Future<void> Function(NotifiedCall call) declineInAccount;
+
+  /// Brings another account in front, as the account switcher does, for
+  /// answering a call of that account there.
+  final Future<void> Function(String accountId) switchToAccount;
+
   final Widget child;
+
+  static Future<void> _declineInAccount(NotifiedCall call) =>
+      AccountHub(call.accountId).declineCall(call.roomId, call.callId);
 
   @override
   State<CallLayer> createState() => _CallLayerState();
@@ -53,6 +76,10 @@ class _CallLayerState extends State<CallLayer> {
   final _placement = CallScreenPlacement();
   StreamSubscription<void>? _screenRequests;
   CallAlerts? _alerts;
+
+  /// The call of another account answered from its notification, which the
+  /// next account in front answers if it is that one.
+  NotifiedCall? _answerAfterSwitch;
   AppSettingsController? _settings;
   late final AppLifecycleListener _lifecycle;
 
@@ -109,14 +136,71 @@ class _CallLayerState extends State<CallLayer> {
     final center = widget.center;
     final outlets = widget.alertOutlets;
     if (center == null || outlets == null) return null;
-    return CallAlerts(
+    // Whichever account comes in front next, the answer was for the switch
+    // that has just ended, and not for one the user makes later. Taken
+    // before the alerts start, which may hand over a press that was waiting
+    // for them and asks for another switch.
+    final answer = _answerAfterSwitch;
+    _answerAfterSwitch = null;
+    final alerts = CallAlerts(
       center: center,
       outlets: outlets,
       localizations: () => context.l10n,
       mayNotify: _mayNotify,
       onAnswer: (call) => unawaited(_answer(call)),
       onDecline: (call) => unawaited(_declineQuietly(center, call)),
+      elsewhere: CallNotificationHandlers(
+        onOpened: (call, token) => _openElsewhere(outlets, call, token),
+        onAnswered: (call, token) {
+          unawaited(outlets.attention.present(token));
+          unawaited(_answerElsewhere(call));
+        },
+        onDeclined: (call) => unawaited(_declineElsewhere(call)),
+      ),
     );
+    if (answer != null && answer.accountId == center.accountId) {
+      // Answering shows the call's page, which cannot happen while building.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (identical(_alerts, alerts)) alerts.answerOnceRinging(answer.callId);
+      });
+    }
+    return alerts;
+  }
+
+  void _openElsewhere(
+    CallAlertOutlets outlets,
+    NotifiedCall call,
+    String? activationToken,
+  ) {
+    unawaited(outlets.attention.present(activationToken));
+    widget.openInAccount?.call(
+      NotificationTarget(roomId: call.roomId, accountId: call.accountId),
+    );
+  }
+
+  /// Answers as answering in the app does, showing the call's page without
+  /// opening its room: opening the room once the account is in front would
+  /// close that page, as it closes whatever is open over the room before.
+  Future<void> _answerElsewhere(NotifiedCall call) async {
+    final accountId = call.accountId;
+    if (accountId == null) return;
+    _answerAfterSwitch = call;
+    try {
+      await widget.switchToAccount(accountId);
+    } on HubException {
+      // Its session could not start, and the running account carries on
+      // without a switch to take the answer.
+      if (identical(_answerAfterSwitch, call)) _answerAfterSwitch = null;
+    }
+  }
+
+  /// Nothing in front shows the call, so a failure has nowhere to be told.
+  Future<void> _declineElsewhere(NotifiedCall call) async {
+    try {
+      await widget.declineInAccount(call);
+    } on Exception {
+      return;
+    }
   }
 
   void _reconsiderAlerts() => _alerts?.reconsider();

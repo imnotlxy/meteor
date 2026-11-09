@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -32,9 +31,12 @@ class _Calls {
             removePushes: (eventId) async => log.add('remove pushes $eventId'),
           )
           ..callHandlers = CallNotificationHandlers(
-            onOpened: (callId, token) => log.add('open $callId $token'),
-            onAnswered: (callId, token) => log.add('answer $callId $token'),
-            onDeclined: (callId) => log.add('decline $callId'),
+            onOpened: (call, token) => log.add('open ${call.callId} $token'),
+            onAnswered: (call, token) => log.add(
+              'answer ${call.callId} of ${call.accountId} in ${call.roomId} '
+              '$token',
+            ),
+            onDeclined: (call) => log.add('decline ${call.callId}'),
           );
   }
 
@@ -47,7 +49,7 @@ class _Calls {
     bool ringsHere = true,
     CallNotificationLabels labels = _labels,
   }) => notifications.showCall(
-    callId: callId,
+    call: _notified(callId),
     title: 'Bob',
     body: 'Incoming voice call',
     labels: labels,
@@ -66,10 +68,13 @@ class _Calls {
           : type,
       id: _idOf(callId),
       actionId: actionId,
-      payload: jsonEncode({'call': callId}),
+      payload: DarwinCallNotifications.payloadOf(_notified(callId)),
     ),
   );
 }
+
+NotifiedCall _notified(String callId) =>
+    (accountId: '@me:x', roomId: '!room:x', callId: callId);
 
 void main() {
   group('a ringing call', () {
@@ -179,7 +184,7 @@ void main() {
       expect(calls.respond(r'$ring'), isTrue);
 
       expect(calls.log, [
-        r'answer $ring null',
+        r'answer $ring of @me:x in !room:x null',
         r'decline $ring',
         r'open $ring null',
       ]);
@@ -236,7 +241,7 @@ void main() {
 
       calls.notifications.callHandlers = handlers;
       calls.notifications.callHandlers = handlers;
-      expect(calls.log, [r'answer $ring null']);
+      expect(calls.log, [r'answer $ring of @me:x in !room:x null']);
     });
 
     test(
@@ -253,6 +258,17 @@ void main() {
         expect(calls.log, isEmpty);
       },
     );
+
+    test('name their call\'s account and room, which may be unknown', () {
+      for (final call in [
+        _notified(r'$ring'),
+        (accountId: null, roomId: '!room:x', callId: r'$ring'),
+      ]) {
+        final payload = DarwinCallNotifications.payloadOf(call);
+        expect(DarwinCallNotifications.notifiedCallOf(payload), call);
+        expect(DarwinCallNotifications.callIdOf(payload), r'$ring');
+      }
+    });
 
     test('of other notifications are left to them', () {
       final calls = _Calls();
@@ -321,16 +337,16 @@ void main() {
       final calls = service.darwinCallNotifications!;
       final log = <String>[];
       calls.callHandlers = CallNotificationHandlers(
-        onOpened: (callId, token) => log.add('open $callId'),
-        onAnswered: (callId, token) => log.add('answer $callId'),
-        onDeclined: (callId) => log.add('decline $callId'),
+        onOpened: (call, token) => log.add('open ${call.callId}'),
+        onAnswered: (call, token) => log.add('answer ${call.callId}'),
+        onDeclined: (call) => log.add('decline ${call.callId}'),
       );
       final taps = <NotificationTarget>[];
       final subscription = service.onNotificationTapped.listen(taps.add);
       addTearDown(subscription.cancel);
       await service.init();
       await calls.showCall(
-        callId: r'$ring',
+        call: _notified(r'$ring'),
         title: 'Bob',
         body: 'Incoming voice call',
         labels: _labels,

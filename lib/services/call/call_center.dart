@@ -323,6 +323,11 @@ class CallCenter extends ChangeNotifier {
   );
   var _ringing = const <IncomingCall>[];
 
+  /// Whether [ringing] has come from Rust yet, rather than being empty for
+  /// not having loaded.
+  bool get ringingKnown => _ringingKnown;
+  bool _ringingKnown = false;
+
   /// Whether the call screen is up, which the ongoing call bar gives way to.
   bool get screenShown => _screenShown;
   bool _screenShown = false;
@@ -411,6 +416,7 @@ class CallCenter extends ChangeNotifier {
   void _setRinging(List<IncomingCall> calls) {
     if (_disposed) return;
     _ringing = calls;
+    _ringingKnown = true;
     for (final call in calls) {
       if (call.kind == IncomingCallKind.ring &&
           !_ringWatches.containsKey(call.eventId)) {

@@ -167,6 +167,8 @@ class CallAlerts {
   /// [mayNotify] tells whether the user's notification settings allow a
   /// notification now; [onAnswer] and [onDecline] are what the app's answer
   /// and decline buttons do, which the notification's buttons do as well.
+  /// What the user does with the notification of another account's call,
+  /// one of a switch or an earlier run, goes to [elsewhere].
   CallAlerts({
     required this._center,
     required this._outlets,
@@ -174,6 +176,7 @@ class CallAlerts {
     required this._mayNotify,
     required this._onAnswer,
     required this._onDecline,
+    required this._elsewhere,
   }) {
     _outlets.notifications?.callHandlers = _handlers;
     _center.addListener(_update);
@@ -186,16 +189,51 @@ class CallAlerts {
   final bool Function() _mayNotify;
   final void Function(IncomingCall call) _onAnswer;
   final void Function(IncomingCall call) _onDecline;
+  final CallNotificationHandlers _elsewhere;
 
   late final _handlers = CallNotificationHandlers(
-    onOpened: (callId, token) =>
-        _act(callId, (_) => unawaited(_outlets.attention.present(token))),
-    onAnswered: (callId, token) => _act(callId, (call) {
-      unawaited(_outlets.attention.present(token));
-      _onAnswer(call);
-    }),
-    onDeclined: (callId) => _act(callId, _onDecline),
+    onOpened: (call, token) => _isElsewhere(call)
+        ? _elsewhere.onOpened(call, token)
+        : _act(
+            call.callId,
+            (_) => unawaited(_outlets.attention.present(token)),
+          ),
+    onAnswered: (call, token) => _isElsewhere(call)
+        ? _elsewhere.onAnswered(call, token)
+        : _act(call.callId, (ringing) {
+            unawaited(_outlets.attention.present(token));
+            _onAnswer(ringing);
+          }),
+    onDeclined: (call) => _isElsewhere(call)
+        ? _elsewhere.onDeclined(call)
+        : _act(call.callId, _onDecline),
   );
+
+  /// A call whose notification names no account is one of an earlier
+  /// version, which only ever notified of the account in front.
+  bool _isElsewhere(NotifiedCall call) {
+    final accountId = call.accountId;
+    return accountId != null && accountId != _center.accountId;
+  }
+
+  /// Answers the call of [callId] if it rings here, as the notification of
+  /// another account's call asked of the switch to this one. The account
+  /// kept running while another was in front, so a call missing from the
+  /// first list it tells of stopped ringing before the press, and is not
+  /// answered should it ring again later.
+  void answerOnceRinging(String callId) {
+    _answerAfterSwitch = callId;
+    _answerSwitchedCall();
+  }
+
+  String? _answerAfterSwitch;
+
+  void _answerSwitchedCall() {
+    final callId = _answerAfterSwitch;
+    if (callId == null || !_center.ringingKnown) return;
+    _answerAfterSwitch = null;
+    if (_ringing[callId] case final call?) _onAnswer(call);
+  }
 
   /// What the user did with the notification of a call not ringing here
   /// yet: one an earlier run notified of, whose button started the app
@@ -246,6 +284,7 @@ class CallAlerts {
       if (_disposed || call == null) continue;
       _waitingActions.remove(callId)?.call(call);
     }
+    if (!_disposed) _answerSwitchedCall();
   }
 
   /// Notifies of the calls not notified of yet, if the settings allow it
@@ -278,7 +317,11 @@ class CallAlerts {
     }
     final l10n = _localizations();
     await notifications.showCall(
-      callId: call.eventId,
+      call: (
+        accountId: _center.accountId,
+        roomId: call.roomId,
+        callId: call.eventId,
+      ),
       title: title,
       body: body,
       labels: CallNotificationLabels(
