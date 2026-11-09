@@ -1,8 +1,9 @@
 //! Unread counts, recounted from the events.
 
 use super::{
-    BOB, Fixture, ME, ROOM, TestResult, edit_by, encrypted, event, in_thread, joined_room, member,
-    redacted_copy, redaction, room_id, rules_with_display_name, text, text_by, update,
+    BOB, Fixture, ME, ROOM, TestResult, edit_by, encrypted, encrypted_relation, event, in_thread,
+    joined_room, member, redacted_copy, redaction, room_id, rules_with_display_name, text, text_by,
+    update,
 };
 use crate::rooms::tests::state_event;
 use meteor_dto::RoomNotificationModeData;
@@ -557,6 +558,39 @@ async fn a_late_decryption_drops_what_turns_out_not_to_notify() -> TestResult {
         .await?;
     let state = fixture.model.unread_state(room_id(ROOM)).await?;
     assert_eq!(state.map(|state| state.unread_messages), Some(0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_undecrypted_reaction_is_not_unread() -> TestResult {
+    let fixture = Fixture::new("undecrypted-reaction").await?;
+    fixture
+        .joined(ROOM, vec![text("$a", "one"), text_by(ME, "$b", "two")])
+        .await?;
+    let holds = fixture
+        .sync_room_held(
+            ROOM,
+            update(vec![encrypted_relation("$r", "m.annotation", "$a")]),
+        )
+        .await?;
+    drop(holds);
+    fixture.model.refresh(BTreeSet::new()).await?;
+    let unread_messages = async || {
+        let state = fixture.model.unread_state(room_id(ROOM)).await?;
+        Ok::<_, Box<dyn std::error::Error>>(state.map(|state| state.unread_messages))
+    };
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    assert_eq!(unread_messages().await?, Some(0));
+    fixture
+        .decrypt(
+            ROOM,
+            "$r",
+            "m.reaction",
+            json!({ "m.relates_to": { "rel_type": "m.annotation", "event_id": "$a", "key": "x" } }),
+        )
+        .await?;
+    assert_eq!(fixture.counts(ROOM)?, (0, 0));
+    assert_eq!(unread_messages().await?, Some(0));
     Ok(())
 }
 

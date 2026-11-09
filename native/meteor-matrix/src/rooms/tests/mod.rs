@@ -424,6 +424,14 @@ pub(super) fn encrypted(id: &str) -> Value {
     )
 }
 
+/// An encrypted event whose wire content says what it relates to, as
+/// reactions and edits do.
+pub(super) fn encrypted_relation(id: &str, rel_type: &str, target: &str) -> Value {
+    let mut event = encrypted(id);
+    event["content"]["m.relates_to"] = json!({ "rel_type": rel_type, "event_id": target });
+    event
+}
+
 /// The default rules, with the display name rule some servers still have.
 pub(super) fn rules_with_display_name() -> Value {
     let mut ruleset =

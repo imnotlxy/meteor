@@ -156,6 +156,13 @@ pub(crate) fn is_undecrypted(event: &StoredEvent) -> bool {
     event.event_type == TimelineEventType::RoomEncrypted && event.decrypted.is_none()
 }
 
+/// An undecrypted reaction. The relation stays in the clear, so it is known
+/// for a reaction before its key arrives, and no more a message than once
+/// decrypted.
+pub(crate) fn is_undecrypted_reaction(event: &StoredEvent) -> bool {
+    is_undecrypted(event) && event.rel_type == Some(RelationType::Annotation)
+}
+
 /// The event a redaction takes away.
 pub(crate) fn redaction_target(event: &StoredEvent) -> Option<OwnedEventId> {
     if event.event_type != TimelineEventType::RoomRedaction {

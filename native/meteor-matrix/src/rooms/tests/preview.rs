@@ -1,8 +1,9 @@
 //! What a row shows of the room's last events.
 
 use super::{
-    BOB, Fixture, ME, ROOM, TestResult, edit_by, encrypted, event, in_thread, joined_room, member,
-    redaction, room_id, rules_with_display_name, state_event, text, text_by, update,
+    BOB, Fixture, ME, ROOM, TestResult, edit_by, encrypted, encrypted_relation, event, in_thread,
+    joined_room, member, redaction, room_id, rules_with_display_name, state_event, text, text_by,
+    update,
 };
 use meteor_store::SendKind;
 use ruma::OwnedTransactionId;
@@ -256,9 +257,11 @@ async fn a_decryption_revealing_something_hidden_gives_way() -> TestResult {
 #[tokio::test]
 async fn an_edit_decrypted_late_reaches_the_preview() -> TestResult {
     let fixture = Fixture::new("late-edit").await?;
-    let mut edit = encrypted("$e");
-    edit["content"]["m.relates_to"] = json!({ "rel_type": "m.replace", "event_id": "$a" });
+    let edit = encrypted_relation("$e", "m.replace", "$a");
     fixture.joined(ROOM, vec![text("$a", "one"), edit]).await?;
+    fixture.model.refresh(BTreeSet::new()).await?;
+    assert_eq!(fixture.preview_body(ROOM)?.as_deref(), Some("one"));
+    assert_eq!(fixture.row(ROOM)?["lastMessage"].get("awaitsKey"), None);
     fixture
         .decrypt(
             ROOM,
@@ -273,6 +276,36 @@ async fn an_edit_decrypted_late_reaches_the_preview() -> TestResult {
         )
         .await?;
     assert_eq!(fixture.preview_body(ROOM)?.as_deref(), Some("uno"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_undecrypted_reaction_leaves_the_preview_alone() -> TestResult {
+    let fixture = Fixture::new("undecrypted-reaction").await?;
+    fixture.joined(ROOM, vec![text("$a", "one")]).await?;
+    let holds = fixture
+        .sync_room_held(
+            ROOM,
+            update(vec![encrypted_relation("$r", "m.annotation", "$a")]),
+        )
+        .await?;
+    assert!(
+        holds.contains_key(&room_id(ROOM)),
+        "the timelines still try to decrypt it and ask for its key"
+    );
+    drop(holds);
+    fixture.model.refresh(BTreeSet::new()).await?;
+    assert_eq!(fixture.preview_event(ROOM)?.as_deref(), Some("$a"));
+    assert_eq!(fixture.row(ROOM)?["lastMessage"].get("awaitsKey"), None);
+    fixture
+        .decrypt(
+            ROOM,
+            "$r",
+            "m.reaction",
+            json!({ "m.relates_to": { "rel_type": "m.annotation", "event_id": "$a", "key": "x" } }),
+        )
+        .await?;
+    assert_eq!(fixture.preview_event(ROOM)?.as_deref(), Some("$a"));
     Ok(())
 }
 

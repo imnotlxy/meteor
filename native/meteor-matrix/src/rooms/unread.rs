@@ -19,7 +19,10 @@
 
 use super::{
     account::AccountView,
-    event_log::{Walked, effective_raw, effective_type, redaction_target, walk_newest_first},
+    event_log::{
+        Walked, effective_raw, effective_type, is_undecrypted_reaction, redaction_target,
+        walk_newest_first,
+    },
     push::{RoomPush, Verdict},
     rules::RoomRules,
 };
@@ -168,7 +171,10 @@ impl UnreadPass<'_> {
             self.redacted.insert(target);
         }
         let taken_back = self.redacted.contains(&event.event_id) || event.redacted;
-        if event.thread_root.is_none() && !self.account.ignored.contains(&event.sender) {
+        let counts = event.thread_root.is_none()
+            && !self.account.ignored.contains(&event.sender)
+            && !is_undecrypted_reaction(event);
+        if counts {
             self.walk
                 .count(event, taken_back, (!self.silent).then_some(self.push));
         }

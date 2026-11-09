@@ -10,7 +10,8 @@
 use super::{
     account::AccountView,
     event_log::{
-        Walked, effective_raw, effective_type, is_undecrypted, redaction_target, walk_newest_first,
+        Walked, effective_raw, effective_type, is_undecrypted, is_undecrypted_reaction,
+        redaction_target, walk_newest_first,
     },
     push::RoomPush,
     row::encoded,
@@ -136,18 +137,24 @@ impl Scan {
         if event.thread_root.is_some() {
             return Ok(None);
         }
-        if is_undecrypted(event) {
-            return Ok(Some(PreviewSource::Message {
-                event_id: event.event_id.clone(),
-                edit: None,
-            }));
+        if is_undecrypted_reaction(event) {
+            return Ok(None);
         }
-        let is_message = effective_type(event) == TimelineEventType::RoomMessage;
+        // An edit's relation is in the clear too: it goes to what it edits
+        // whether or not its key has come.
+        let undecrypted = is_undecrypted(event);
+        let is_message = undecrypted || effective_type(event) == TimelineEventType::RoomMessage;
         if is_message && event.rel_type == Some(RelationType::Replacement) {
             if let Some(target) = event.relates_to.clone() {
                 self.note_orphan(target, event);
             }
             return Ok(None);
+        }
+        if undecrypted {
+            return Ok(Some(PreviewSource::Message {
+                event_id: event.event_id.clone(),
+                edit: None,
+            }));
         }
         let edits = tx.related_events(
             &event.room_id,
