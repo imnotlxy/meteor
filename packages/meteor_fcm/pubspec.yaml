@@ -1,5 +1,5 @@
 name: meteor_fcm
-description: Firebase Cloud Messaging push transport, only compiled into builds that enable it with tool/enable_fcm.sh.
+description: Firebase Cloud Messaging push transport, only compiled into builds that enable it with `tool/fcm.sh enable`.
 version: 0.1.0
 publish_to: none
 
