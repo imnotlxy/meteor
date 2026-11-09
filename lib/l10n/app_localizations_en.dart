@@ -6555,4 +6555,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mediaPreviewLoadFailed => 'Could not load media preview settings';
+
+  @override
+  String get roomPreviewRecentMessages => 'Recent messages';
+
+  @override
+  String get roomPreviewJoinToTakePart => 'Join the room to take part.';
+
+  @override
+  String invitePreviewInvitedBy(String name) {
+    return '$name invited you';
+  }
 }

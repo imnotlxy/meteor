@@ -7,23 +7,25 @@ import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/new_chat/own_knocks.dart';
 import 'package:meteor/pages/room_link_sheet.dart';
+import 'package:meteor/pages/room_preview_details.dart';
 import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/directory_search_error.dart';
-import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/search_clear_button.dart';
 import 'package:meteor/widgets/status_view.dart';
 
 /// Discover page for finding public rooms and spaces from Matrix room
-/// directories, or joining one by its address or ID. Rooms that only let
-/// people in on request can be asked to join; the request's progress shows
-/// in place as sync reports it, and it can be withdrawn.
+/// directories, or one by its address or ID. A room opens in a preview first,
+/// where it is joined, or asked to join when it only lets people in on
+/// request; the request's progress shows in place as sync reports it, and it
+/// can be withdrawn.
 ///
 /// Joining a space pops the page with the joined [SpaceRoom], so the caller
-/// can show it in the spaces pane; joined rooms keep the page open and offer
-/// opening them, which pops the page with the room ID.
+/// can show it in the spaces pane, and joining a room pops it with the room
+/// ID, so the caller can open the room. Rooms joined before offer opening
+/// them.
 class DiscoverPage extends StatefulWidget {
   /// Lists only spaces, for joining a space from the spaces pane.
   final bool spacesOnly;
@@ -49,6 +51,9 @@ class DiscoverPage extends StatefulWidget {
   @visibleForTesting
   final OwnKnocks Function() ownKnocks;
 
+  @visibleForTesting
+  final RoomPreviewLoad? previewRoom;
+
   DiscoverPage({
     super.key,
     this.spacesOnly = false,
@@ -63,6 +68,7 @@ class DiscoverPage extends StatefulWidget {
     RoomLinkJoin? joinRoom,
     KnockRoom? knockRoom,
     this.ownKnocks = OwnKnocks.new,
+    this.previewRoom,
   }) : discoverRooms = discoverRooms ?? Hub.discoverRooms,
        lookupRoomAddress = lookupRoomAddress ?? Hub.lookupRoomAddress,
        joinRoom = joinRoom ?? Hub.joinDiscoveredRoom,
@@ -86,12 +92,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
   /// The inputs of the latest search; text field notifications without a
   /// change (focus, selection) must not restart it.
   (String, String)? _searchedInputs;
-  final Set<String> _pendingJoinIdentifiers = <String>{};
-
-  /// The rooms joined here, by their IDs and by the addresses they were
-  /// joined by, since an entered address that could not be previewed has no
-  /// room ID to match.
-  final Map<String, String> _joinedRoomIds = {};
   bool _homeserverExpanded = false;
 
   @override
@@ -152,71 +152,23 @@ class _DiscoverPageState extends State<DiscoverPage> {
     );
   }
 
-  Future<void> _joinRoom(DiscoverRoomEntry room) async {
-    final identifier = _joinIdentifier(room);
-    if (_pendingJoinIdentifiers.contains(identifier)) {
-      return;
-    }
-
-    setState(() {
-      _pendingJoinIdentifiers.add(identifier);
-    });
-    HubException? error;
-    String? joinedRoomId;
-    try {
-      joinedRoomId = await widget.joinRoom(identifier, via: room.via);
-    } on HubException catch (exception) {
-      error = exception;
-    }
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _pendingJoinIdentifiers.remove(identifier);
-    });
-    if (error != null) {
-      showHubErrorSnackBar(
-        context,
-        room.isSpace
-            ? context.l10n.discoverJoinSpaceFailed
-            : context.l10n.discoverJoinFailed,
-        error,
-        kind: ErrorVisibility.essential,
-      );
-      return;
-    }
-    if (room.isSpace && joinedRoomId != null) {
-      _openSpace(room, joinedRoomId);
-      return;
-    }
-    if (joinedRoomId == null) {
-      return;
-    }
-    setState(() {
-      _joinedRoomIds[identifier] = joinedRoomId!;
-      _joinedRoomIds[joinedRoomId] = joinedRoomId;
-      _ownKnocks.joined(joinedRoomId);
-    });
-  }
-
-  Future<void> _askToJoin(DiscoverRoomEntry room) async {
-    final outcome = await showKnockDialog(
+  Future<void> _preview(DiscoverRoomEntry room) async {
+    final joined = await showRoomPreviewSheet(
       context,
-      room: room,
-      roomIdOrAlias: _joinIdentifier(room),
-      via: room.via,
+      room,
+      ownKnocks: _ownKnocks,
+      join: widget.joinRoom,
       knock: widget.knockRoom,
+      previewRoom: widget.previewRoom,
     );
-    if (!mounted || outcome == null) {
+    if (!mounted || joined == null) {
       return;
     }
-    _ownKnocks.knocked(outcome);
-    if (outcome.outcome == JoinSpaceRoomOutcome.joined) {
-      if (room.isSpace) {
-        _openSpace(room, outcome.roomId);
-        return;
-      }
-      setState(() => _joinedRoomIds[outcome.roomId] = outcome.roomId);
+    _ownKnocks.joined(joined.roomId);
+    if (joined.isSpace) {
+      _openSpace(room, joined.roomId);
+    } else if (!widget.spacesOnly) {
+      Navigator.of(context).pop(joined.roomId);
     }
   }
 
@@ -235,30 +187,14 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   /// Spaces open in the spaces pane and rooms in the chat; the spaces pane,
   /// which looks for spaces only, opens no rooms.
-  VoidCallback? _openHandler(DiscoverRoomEntry room, String? joinedRoomId) {
+  VoidCallback? _openHandler(DiscoverRoomEntry room) {
     if (room.isSpace) {
-      return () => _openSpace(room, joinedRoomId ?? room.roomId);
+      return () => _openSpace(room, room.roomId);
     }
-    if (widget.spacesOnly || joinedRoomId == null) {
+    if (widget.spacesOnly) {
       return null;
     }
-    return () => Navigator.of(context).pop(joinedRoomId);
-  }
-
-  /// The room ID of [room] if the user is in it, as far as this page knows.
-  String? _joinedRoomIdOf(DiscoverRoomEntry room) {
-    if (_ownKnocks.membershipOf(room) == SpaceRoomMembership.joined &&
-        room.roomId.isNotEmpty) {
-      return room.roomId;
-    }
-    return _joinedRoomIds[room.roomId] ?? _joinedRoomIds[_joinIdentifier(room)];
-  }
-
-  String _joinIdentifier(DiscoverRoomEntry room) {
-    if (room.alias.isNotEmpty) {
-      return room.alias;
-    }
-    return room.roomId;
+    return () => Navigator.of(context).pop(room.roomId);
   }
 
   @override
@@ -391,11 +327,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
               separatorBuilder: (context, index) => const Divider(height: 1),
               itemBuilder: (context, index) {
                 final item = results[index];
-                final identifier = _joinIdentifier(item);
-                final isJoining = _pendingJoinIdentifiers.contains(identifier);
-                final joinedRoomId = _joinedRoomIdOf(item);
                 final isJoined =
-                    joinedRoomId != null ||
+                    item.roomId.isNotEmpty &&
                     _ownKnocks.membershipOf(item) == SpaceRoomMembership.joined;
                 final knockStatus = isJoined
                     ? OwnKnockStatus.none
@@ -428,17 +361,20 @@ class _DiscoverPageState extends State<DiscoverPage> {
                         ),
                     ],
                   ),
-                  trailing: _JoinButton(
-                    isJoining: isJoining || _ownKnocks.isBusy(item),
-                    isJoined: isJoined,
-                    isSpace: item.isSpace,
-                    asksToJoin: item.asksToJoin,
-                    knockStatus: knockStatus,
-                    onJoin: () => _joinRoom(item),
-                    onAskToJoin: () => unawaited(_askToJoin(item)),
-                    onWithdraw: () => unawaited(_ownKnocks.withdraw(item)),
-                    onOpen: _openHandler(item, joinedRoomId),
-                  ),
+                  onTap: isJoined
+                      ? _openHandler(item)
+                      : () => unawaited(_preview(item)),
+                  trailing: switch (knockStatus) {
+                    _ when isJoined => OutlinedButton(
+                      onPressed: _openHandler(item),
+                      child: Text(l10n.discoverOpen),
+                    ),
+                    OwnKnockStatus.pending => _WithdrawButton(
+                      isBusy: _ownKnocks.isBusy(item),
+                      onWithdraw: () => unawaited(_ownKnocks.withdraw(item)),
+                    ),
+                    _ => null,
+                  },
                 );
               },
             ),
@@ -448,69 +384,25 @@ class _DiscoverPageState extends State<DiscoverPage> {
   }
 }
 
-/// Joins a directory entry, or asks to join one that only lets people in on
-/// request; a pending request can be withdrawn, and an already joined room
-/// or space can be opened instead.
-class _JoinButton extends StatelessWidget {
-  final bool isJoining;
-  final bool isJoined;
-  final bool isSpace;
-  final bool asksToJoin;
-  final OwnKnockStatus knockStatus;
-  final VoidCallback onJoin;
-  final VoidCallback onAskToJoin;
+/// Withdraws a pending request to join right from the list, without opening
+/// the room's preview again.
+class _WithdrawButton extends StatelessWidget {
+  final bool isBusy;
   final VoidCallback onWithdraw;
 
-  /// Null for a joined room whose ID is unknown, which then cannot be
-  /// opened from here.
-  final VoidCallback? onOpen;
-
-  const _JoinButton({
-    required this.isJoining,
-    required this.isJoined,
-    required this.isSpace,
-    required this.asksToJoin,
-    required this.knockStatus,
-    required this.onJoin,
-    required this.onAskToJoin,
-    required this.onWithdraw,
-    required this.onOpen,
-  });
+  const _WithdrawButton({required this.isBusy, required this.onWithdraw});
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    if (isJoined) {
-      return OutlinedButton(onPressed: onOpen, child: Text(l10n.discoverOpen));
-    }
-    const spinner = SizedBox.square(
-      dimension: 18,
-      child: CircularProgressIndicator(strokeWidth: 2),
+    return OutlinedButton(
+      onPressed: isBusy ? null : onWithdraw,
+      child: isBusy
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : Text(context.l10n.knockWithdraw),
     );
-    return switch (knockStatus) {
-      OwnKnockStatus.pending => OutlinedButton(
-        onPressed: isJoining ? null : onWithdraw,
-        child: isJoining ? spinner : Text(l10n.knockWithdraw),
-      ),
-      OwnKnockStatus.banned => FilledButton(
-        onPressed: null,
-        child: Text(l10n.discoverJoin),
-      ),
-      OwnKnockStatus.declined => FilledButton(
-        onPressed: isJoining ? null : onAskToJoin,
-        child: Text(l10n.knockAskAgain),
-      ),
-      OwnKnockStatus.none when asksToJoin => FilledButton(
-        onPressed: isJoining ? null : onAskToJoin,
-        child: Text(l10n.spaceRoomAskToJoin),
-      ),
-      OwnKnockStatus.none ||
-      OwnKnockStatus.accepted ||
-      OwnKnockStatus.invited => FilledButton(
-        onPressed: isJoining ? null : onJoin,
-        child: isJoining ? spinner : Text(l10n.discoverJoin),
-      ),
-    };
   }
 }
 

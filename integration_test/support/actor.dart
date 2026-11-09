@@ -170,6 +170,22 @@ class Actor {
     return name['name'] as String;
   }
 
+  /// Lists the room in the server's public room directory.
+  Future<void> publishToDirectory(String roomId) => _request(
+    'PUT',
+    '$_clientApi/directory/list/room/${Uri.encodeComponent(roomId)}',
+    {'visibility': 'public'},
+  );
+
+  /// The ids of the users in the room, as the server has them.
+  Future<Set<String>> joinedMembers(String roomId) async {
+    final members = await _request(
+      'GET',
+      '${_roomPath(roomId)}/joined_members',
+    );
+    return (members['joined'] as Map<String, Object?>).keys.toSet();
+  }
+
   Future<void> join(String roomId) =>
       _request('POST', '$_clientApi/join/${Uri.encodeComponent(roomId)}', {});
 

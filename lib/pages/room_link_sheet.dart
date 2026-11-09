@@ -6,9 +6,9 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/new_chat/own_knocks.dart';
+import 'package:meteor/pages/room_preview_details.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
-import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/inline_error.dart';
 
 typedef RoomLinkLookup = Future<DiscoverRoomEntry?> Function(
@@ -26,7 +26,9 @@ typedef RoomLinkJoin = Future<String> Function(
 /// invite to it, or to ask to join a room that only lets people in on
 /// request. The offer follows the membership sync reports while the sheet is
 /// open, so a room joined on another device can be opened from here, and a
-/// request's progress shows in place and it can be withdrawn.
+/// request's progress shows in place and it can be withdrawn. A room anyone
+/// may read shows its recent messages too; none of it is kept once the sheet
+/// is closed.
 ///
 /// Resolves to the room once it is joined, so the caller can open it; a room
 /// the lookup finds joined already, by the local store or by the server's
@@ -38,18 +40,55 @@ Future<DiscoverRoomEntry?> showRoomLinkSheet(
   RoomLinkJoin? join,
   KnockRoom? knock,
   OwnKnocks Function() ownKnocks = OwnKnocks.new,
+  RoomPreviewLoad? previewRoom,
 }) {
-  return showModalBottomSheet<DiscoverRoomEntry>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (context) => _RoomLinkSheet(
+  return _showSheet(
+    context,
+    _RoomLinkSheet(
       link: link,
       lookup: lookup ?? Hub.lookupRoomAddress,
       join: join ?? Hub.joinDiscoveredRoom,
       knock: knock ?? Hub.knockRoom,
       ownKnocks: ownKnocks,
+      previewRoom: previewRoom,
     ),
+  );
+}
+
+/// [showRoomLinkSheet] for a room a directory listed, which needs no lookup.
+/// [ownKnocks] is the caller's, which then hears of requests sent from the
+/// sheet, and stays the caller's to dispose.
+Future<DiscoverRoomEntry?> showRoomPreviewSheet(
+  BuildContext context,
+  DiscoverRoomEntry room, {
+  required OwnKnocks ownKnocks,
+  RoomLinkJoin? join,
+  KnockRoom? knock,
+  RoomPreviewLoad? previewRoom,
+}) {
+  final address = room.alias.isNotEmpty ? room.alias : room.roomId;
+  return _showSheet(
+    context,
+    _RoomLinkSheet(
+      link: MatrixRoomLink(address, via: room.via),
+      listedRoom: room,
+      lookup: (_, {via = const []}) async => room,
+      join: join ?? Hub.joinDiscoveredRoom,
+      knock: knock ?? Hub.knockRoom,
+      ownKnocks: () => ownKnocks,
+      ownsKnocks: false,
+      previewRoom: previewRoom,
+    ),
+  );
+}
+
+Future<DiscoverRoomEntry?> _showSheet(BuildContext context, Widget sheet) {
+  return showModalBottomSheet<DiscoverRoomEntry>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (context) => sheet,
   );
 }
 
@@ -60,12 +99,22 @@ class _RoomLinkSheet extends StatefulWidget {
   final KnockRoom knock;
   final OwnKnocks Function() ownKnocks;
 
+  /// Whether the sheet disposes of what [ownKnocks] gives it.
+  final bool ownsKnocks;
+  final RoomPreviewLoad? previewRoom;
+
+  /// The room as a directory listed it, shown right away.
+  final DiscoverRoomEntry? listedRoom;
+
   const _RoomLinkSheet({
     required this.link,
     required this.lookup,
     required this.join,
     required this.knock,
     required this.ownKnocks,
+    this.ownsKnocks = true,
+    this.previewRoom,
+    this.listedRoom,
   });
 
   @override
@@ -73,8 +122,8 @@ class _RoomLinkSheet extends StatefulWidget {
 }
 
 class _RoomLinkSheetState extends State<_RoomLinkSheet> {
-  DiscoverRoomEntry? _room;
-  bool _isLookingUp = true;
+  late DiscoverRoomEntry? _room = widget.listedRoom;
+  late bool _isLookingUp = widget.listedRoom == null;
   bool _isJoining = false;
   HubException? _joinError;
   ModalRoute<Object?>? _route;
@@ -84,12 +133,17 @@ class _RoomLinkSheetState extends State<_RoomLinkSheet> {
   void initState() {
     super.initState();
     _ownKnocks = widget.ownKnocks()..addListener(_onOwnKnocksChanged);
-    unawaited(_lookUp());
+    if (_isLookingUp) {
+      unawaited(_lookUp());
+    }
   }
 
   @override
   void dispose() {
-    _ownKnocks.dispose();
+    _ownKnocks.removeListener(_onOwnKnocksChanged);
+    if (widget.ownsKnocks) {
+      _ownKnocks.dispose();
+    }
     super.dispose();
   }
 
@@ -212,90 +266,90 @@ class _RoomLinkSheetState extends State<_RoomLinkSheet> {
         : _ownKnocks.withdrawFailureOf(room);
 
     return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Avatar(
-              name: name,
-              avatarUrl: room?.avatarUrl,
-              radius: 40,
-              isSpace: isSpace,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  RoomPreviewHeader(
+                    name: name,
+                    avatarUrl: room?.avatarUrl,
+                    isSpace: isSpace,
+                    address: address,
+                  ),
+                  if (widget.link.eventId != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(
+                        l10n.roomLinkMessageHint,
+                        textAlign: TextAlign.center,
+                        style: textTheme.bodyMedium,
+                      ),
+                    ),
+                  if (joinError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(
+                        hubErrorMessage(
+                          l10n,
+                          isSpace
+                              ? l10n.discoverJoinSpaceFailed
+                              : l10n.discoverJoinFailed,
+                          joinError,
+                        ),
+                        textAlign: TextAlign.center,
+                        style: textTheme.bodyMedium?.copyWith(
+                          color: colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  if (statusLabel != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(
+                        statusLabel,
+                        key: const ValueKey('room-link-knock-status'),
+                        textAlign: TextAlign.center,
+                        style: textTheme.bodyMedium,
+                      ),
+                    ),
+                  if (withdrawFailure != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: InlineError(
+                        hubErrorMessage(
+                          l10n,
+                          l10n.knockWithdrawFailed,
+                          withdrawFailure,
+                        ),
+                      ),
+                    ),
+                  RoomPreviewDetails(
+                    roomIdOrAlias: widget.link.roomIdOrAlias,
+                    via: widget.link.via,
+                    roomId: switch (room?.roomId) {
+                      final roomId? when roomId.isNotEmpty => roomId,
+                      _ => widget.link.roomIdOrAlias,
+                    },
+                    load: widget.previewRoom,
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 12),
-            Text(
-              name,
-              textAlign: TextAlign.center,
-              style: textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            if (address != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: SelectableText(
-                  isSpace ? l10n.discoverSpaceSubtitle(address) : address,
-                  textAlign: TextAlign.center,
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            if (widget.link.eventId != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(
-                  l10n.roomLinkMessageHint,
-                  textAlign: TextAlign.center,
-                  style: textTheme.bodyMedium,
-                ),
-              ),
-            if (joinError != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(
-                  hubErrorMessage(
-                    l10n,
-                    isSpace
-                        ? l10n.discoverJoinSpaceFailed
-                        : l10n.discoverJoinFailed,
-                    joinError,
-                  ),
-                  textAlign: TextAlign.center,
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.error,
-                  ),
-                ),
-              ),
-            if (statusLabel != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(
-                  statusLabel,
-                  key: const ValueKey('room-link-knock-status'),
-                  textAlign: TextAlign.center,
-                  style: textTheme.bodyMedium,
-                ),
-              ),
-            if (withdrawFailure != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: InlineError(
-                  hubErrorMessage(
-                    l10n,
-                    l10n.knockWithdrawFailed,
-                    withdrawFailure,
-                  ),
-                ),
-              ),
-            const SizedBox(height: 20),
-            SizedBox(
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 4, 24, 16),
+            child: SizedBox(
               width: double.infinity,
               child: _buildAction(l10n, room, knockStatus),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

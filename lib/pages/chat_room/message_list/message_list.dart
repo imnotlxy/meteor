@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/foundation.dart';
+import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/chat_background.dart';
 import 'package:meteor/models/chat_call.dart';
@@ -31,6 +32,7 @@ part 'message_deletion_dissolve.dart';
 part 'history_extent_estimator.dart';
 part 'message_selection.dart';
 part 'jump_highlight.dart';
+part 'read_only_history.dart';
 
 /// The inputs every message row of a [MessageList] is built from, unlike the
 /// per-message ones; when any of them changes, every cached row is rebuilt.

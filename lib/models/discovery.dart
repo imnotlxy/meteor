@@ -1,3 +1,4 @@
+import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/space.dart';
 
@@ -57,6 +58,30 @@ class DiscoverRoomEntry {
         json.string('joinAction'),
       ),
       via: json.stringList('via'),
+    );
+  }
+}
+
+/// What can be seen of a room before joining it, besides what the lookup of
+/// its address told.
+class RoomPreview {
+  final String? topic;
+  final int? joinedMembers;
+
+  /// The recent messages, oldest first, of a room that lets anyone read its
+  /// history; null when it can't be read without joining.
+  final List<ChatMessage>? history;
+
+  const RoomPreview({this.topic, this.joinedMembers, this.history});
+
+  /// Decodes `RoomPreviewData` from `native/meteor-dto/src/discover.rs`.
+  factory RoomPreview.fromJson(JsonMap json) {
+    return RoomPreview(
+      topic: json.stringOrNull('topic'),
+      joinedMembers: json.integerOrNull('joinedMembers'),
+      history: json['history'] == null
+          ? null
+          : json.list('history', ChatMessage.fromJson),
     );
   }
 }

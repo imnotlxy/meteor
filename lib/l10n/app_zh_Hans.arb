@@ -1733,5 +1733,8 @@
   "mediaPreviewHideInviteAvatars": "隐藏邀请中的头像",
   "mediaPreviewHideInviteAvatarsHelp": "不显示邀请你的房间和用户的头像",
   "mediaPreviewSaveFailed": "无法更改媒体预览设置",
-  "mediaPreviewLoadFailed": "无法加载媒体预览设置"
+  "mediaPreviewLoadFailed": "无法加载媒体预览设置",
+  "roomPreviewRecentMessages": "最近的消息",
+  "roomPreviewJoinToTakePart": "加入房间后才能参与聊天。",
+  "invitePreviewInvitedBy": "{name} 邀请了你"
 }

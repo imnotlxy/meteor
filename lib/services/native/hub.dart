@@ -1508,6 +1508,17 @@ abstract base class AccountCommands {
     return json == null ? null : DiscoverRoomEntry.fromJson(json);
   }
 
+  /// The summary of a room the user is not in, and its recent history when
+  /// anyone may read it. Stores nothing: closing the preview leaves no trace
+  /// of the room.
+  Future<RoomPreview> previewRoom(
+    String roomIdOrAlias, {
+    List<String> via = const [],
+  }) => _decode('preview_room', {
+    'roomIdOrAlias': roomIdOrAlias,
+    'via': via,
+  }, RoomPreview.fromJson);
+
   /// Upgrades [roomId] to the version its details offered, and returns the
   /// id of the new room, which the user is already in.
   Future<String> upgradeRoom(String roomId) async {

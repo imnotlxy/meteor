@@ -10550,6 +10550,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not load media preview settings'**
   String get mediaPreviewLoadFailed;
+
+  /// No description provided for @roomPreviewRecentMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent messages'**
+  String get roomPreviewRecentMessages;
+
+  /// No description provided for @roomPreviewJoinToTakePart.
+  ///
+  /// In en, this message translates to:
+  /// **'Join the room to take part.'**
+  String get roomPreviewJoinToTakePart;
+
+  /// No description provided for @invitePreviewInvitedBy.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} invited you'**
+  String invitePreviewInvitedBy(String name);
 }
 
 class _AppLocalizationsDelegate

@@ -27,6 +27,7 @@ mod rooms_knocks;
 mod rooms_members;
 mod rooms_membership;
 mod rooms_power;
+mod rooms_preview;
 mod rooms_reads;
 mod rooms_settings;
 mod rooms_spaces;
@@ -89,6 +90,7 @@ pub use rooms_membership::{
 pub use rooms_power::{
     room_power_level_settings, set_room_member_power_level, set_room_power_level_threshold,
 };
+pub use rooms_preview::preview_room;
 pub use rooms_reads::{
     ReadReceipts, mark_room_as_read, retry_read_receipts, set_room_marked_unread,
 };

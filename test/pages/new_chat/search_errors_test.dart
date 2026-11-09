@@ -305,14 +305,22 @@ void main() {
             discoverRooms: discover,
             lookupRoomAddress: lookup,
             ownKnocks: _ownKnocks,
+            previewRoom: (_, {via = const []}) async => const RoomPreview(),
           ),
         ),
       );
       await _search(tester, '#club:example.org');
 
       expect(find.text('Search failed: No network connection'), findsOneWidget);
+      await tester.tap(
+        find.widgetWithText(ListTile, '#club:example.org').first,
+      );
+      await tester.pumpAndSettle();
       final join = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Join'),
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.widgetWithText(FilledButton, 'Join'),
+        ),
       );
       expect(join.onPressed, isNotNull);
     });

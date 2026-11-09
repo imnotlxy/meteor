@@ -252,13 +252,19 @@ class RoomSummary {
 class Inviter {
   final String userId;
   final String displayName;
+  final String? avatarUrl;
 
-  const Inviter({required this.userId, required this.displayName});
+  const Inviter({
+    required this.userId,
+    required this.displayName,
+    this.avatarUrl,
+  });
 
   /// Decodes `InviterData` from `native/meteor-dto/src/rooms.rs`.
   factory Inviter.fromJson(JsonMap json) => Inviter(
     userId: json.string('userId'),
     displayName: json.string('displayName'),
+    avatarUrl: json.stringOrNull('avatarUrl'),
   );
 }
 

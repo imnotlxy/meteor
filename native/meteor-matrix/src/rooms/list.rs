@@ -129,9 +129,15 @@ pub(crate) fn summary(
             .and_then(|draft| rules.draft_preview(&draft))
     };
     let inviter = if is_invited {
-        preview::inviter_of(tx, room_id, &account.user_id)?.map(|(user_id, display_name)| {
+        preview::inviter_of(tx, room_id, &account.user_id)?.map(|(user_id, profile)| {
+            let (display_name, avatar_url) = profile
+                .map(|profile| (profile.displayname, profile.avatar_url))
+                .unwrap_or_default();
             InviterData {
                 display_name: display_name.unwrap_or_else(|| user_id.to_string()),
+                avatar_url: avatar_url
+                    .filter(|_| !hides_avatar)
+                    .map(|url| url.to_string()),
                 user_id: user_id.to_string(),
             }
         })

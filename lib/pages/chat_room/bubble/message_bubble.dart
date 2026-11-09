@@ -441,6 +441,10 @@ class MessageBubble extends StatelessWidget {
   final List<ReadReceiptUser> readReceipts;
   final MessageRowActions actions;
 
+  /// Shows the message without anything that acts on it or on the room: no
+  /// menu, reactions to toggle, votes or profiles to open.
+  final bool isReadOnly;
+
   const MessageBubble({
     super.key,
     required this.roomId,
@@ -456,6 +460,7 @@ class MessageBubble extends StatelessWidget {
     required this.replyDetails,
     required this.readReceipts,
     required this.actions,
+    this.isReadOnly = false,
   });
 
   @override
@@ -572,8 +577,11 @@ class MessageBubble extends StatelessWidget {
         message: message,
         chatFontScale: chatFontScale,
         onVote: switch (message.eventId) {
-          final eventId? => (answerIds) => actions.votePoll(eventId, answerIds),
-          null => null,
+          final eventId? when !isReadOnly => (answerIds) => actions.votePoll(
+            eventId,
+            answerIds,
+          ),
+          _ => null,
         },
         onEndPoll: () {
           final eventId = message.eventId;
@@ -635,7 +643,7 @@ class MessageBubble extends StatelessWidget {
       isMe: isMe,
       style: textStyles.timestampStyle,
       overlaysImage: isImageOnly,
-      onShowEditHistory: message.hasEditHistory
+      onShowEditHistory: message.hasEditHistory && !isReadOnly
           ? () => actions.runMenuAction(
               message,
               MessageMenuAction.viewEditHistory,
@@ -683,12 +691,15 @@ class MessageBubble extends StatelessWidget {
               child: showAvatar
                   ? Padding(
                       padding: const EdgeInsets.only(top: 2),
-                      child: _ParticipantAvatar(
-                        roomId: roomId,
-                        name: message.senderName,
-                        avatarUrl: message.senderAvatarUrl,
-                        onTap: () => actions.openUserProfile(message),
-                        onMention: () => actions.mention(message),
+                      child: IgnorePointer(
+                        ignoring: isReadOnly,
+                        child: _ParticipantAvatar(
+                          roomId: roomId,
+                          name: message.senderName,
+                          avatarUrl: message.senderAvatarUrl,
+                          onTap: () => actions.openUserProfile(message),
+                          onMention: () => actions.mention(message),
+                        ),
                       ),
                     )
                   : const SizedBox.shrink(),
@@ -811,17 +822,20 @@ class MessageBubble extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 4),
                     child: ConstrainedBox(
                       constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-                      child: _MessageReactionChips(
-                        roomId: roomId,
-                        reactions: message.reactions,
-                        chatFontScale: chatFontScale,
-                        alignment: isMe
-                            ? WrapAlignment.end
-                            : WrapAlignment.start,
-                        isReactionPending: _isReactionPending,
-                        onReact: _toggleReaction,
-                        onOpenProfile: actions.openUserProfileByUserId,
-                        watchReactions: () => actions.watchReactions(message),
+                      child: IgnorePointer(
+                        ignoring: isReadOnly,
+                        child: _MessageReactionChips(
+                          roomId: roomId,
+                          reactions: message.reactions,
+                          chatFontScale: chatFontScale,
+                          alignment: isMe
+                              ? WrapAlignment.end
+                              : WrapAlignment.start,
+                          isReactionPending: _isReactionPending,
+                          onReact: _toggleReaction,
+                          onOpenProfile: actions.openUserProfileByUserId,
+                          watchReactions: () => actions.watchReactions(message),
+                        ),
                       ),
                     ),
                   ),
@@ -940,6 +954,9 @@ class MessageBubble extends StatelessWidget {
   }
 
   Future<void> _showContextMenu(BuildContext context, Offset position) async {
+    if (isReadOnly) {
+      return;
+    }
     // Read before the menu takes the focus, which clears the selection.
     final selectedText = MessageTextSelection.textIn(message.id);
     unawaited(HapticFeedback.mediumImpact());

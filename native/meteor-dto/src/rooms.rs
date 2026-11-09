@@ -125,6 +125,7 @@ pub struct InviterData {
     pub user_id: String,
     /// Falls back to the user ID when the inviter's member event is unknown.
     pub display_name: String,
+    pub avatar_url: Option<String>,
 }
 
 /// Per-room notification mode, stored as the account's Matrix push rules.

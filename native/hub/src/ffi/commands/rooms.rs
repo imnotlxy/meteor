@@ -157,6 +157,12 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             let account = call.account()?;
             CommandOutput::json(&ops::lookup_room_address(account, &args.query, &args.via).await?)
         })),
+        "preview_room" => Ok(Box::pin(async move {
+            let args: PreviewRoomArgs = parse(call.args)?;
+            let account = call.account()?;
+            let preview = ops::preview_room(account, &args.room_id_or_alias, &args.via).await?;
+            CommandOutput::json(&preview)
+        })),
         "knock_discovered_room" => Ok(Box::pin(async move {
             let args: KnockRoomArgs = parse(call.args)?;
             let outcome = ops::knock_discovered_room(
@@ -446,6 +452,14 @@ struct DiscoverRoomsArgs {
 #[serde(rename_all = "camelCase")]
 struct LookupRoomAddressArgs {
     query: String,
+    #[serde(default)]
+    via: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewRoomArgs {
+    room_id_or_alias: String,
     #[serde(default)]
     via: Vec<String>,
 }

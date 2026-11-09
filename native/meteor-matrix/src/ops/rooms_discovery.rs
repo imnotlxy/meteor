@@ -149,7 +149,7 @@ fn bare_address_room(address: &RoomOrAliasId, via: &[String]) -> DiscoverRoomDat
 
 /// The servers to ask about `address`: those a link named, then the one in
 /// the address itself.
-fn routing_servers(address: &RoomOrAliasId, via: &[String]) -> Vec<OwnedServerName> {
+pub(super) fn routing_servers(address: &RoomOrAliasId, via: &[String]) -> Vec<OwnedServerName> {
     let mut servers: Vec<OwnedServerName> = via
         .iter()
         .filter_map(|server| ServerName::parse(server).ok())

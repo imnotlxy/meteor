@@ -4646,5 +4646,15 @@
   "mediaPreviewHideInviteAvatars": "Hide avatars in invites",
   "mediaPreviewHideInviteAvatarsHelp": "Don't show the avatars of rooms and people that invite you",
   "mediaPreviewSaveFailed": "Could not change media previews",
-  "mediaPreviewLoadFailed": "Could not load media preview settings"
+  "mediaPreviewLoadFailed": "Could not load media preview settings",
+  "roomPreviewRecentMessages": "Recent messages",
+  "roomPreviewJoinToTakePart": "Join the room to take part.",
+  "invitePreviewInvitedBy": "{name} invited you",
+  "@invitePreviewInvitedBy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  }
 }

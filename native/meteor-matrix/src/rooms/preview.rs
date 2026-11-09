@@ -361,12 +361,13 @@ fn invite_source(
     Ok(PreviewSource::Invite { inviter, at })
 }
 
-/// The inviter of a pending invite.
+/// The inviter of a pending invite, with their display name and avatar as
+/// the invite's stripped state tells them.
 pub(crate) fn inviter_of(
     tx: &ReadTx<'_>,
     room_id: &RoomId,
     own_user: &UserId,
-) -> Result<Option<(OwnedUserId, Option<String>)>, StoreError> {
+) -> Result<Option<(OwnedUserId, Option<RoomMemberEventContent>)>, StoreError> {
     let Some(member) = own_stripped_member(tx, room_id, own_user)? else {
         return Ok(None);
     };
@@ -374,7 +375,7 @@ pub(crate) fn inviter_of(
         return Ok(None);
     };
     let stripped = tx.stripped_state(room_id)?;
-    let display_name = stripped
+    let profile = stripped
         .iter()
         .find(|row| {
             row.event_type == StateEventType::RoomMember && row.state_key == inviter.as_str()
@@ -384,9 +385,8 @@ pub(crate) fn inviter_of(
                 .get_field::<RoomMemberEventContent>("content")
                 .ok()
                 .flatten()
-        })
-        .and_then(|content| content.displayname);
-    Ok(Some((inviter, display_name)))
+        });
+    Ok(Some((inviter, profile)))
 }
 
 /// The display name of a user in the room, else the user ID, and their avatar.

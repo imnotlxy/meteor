@@ -96,6 +96,7 @@
     "paginate_space_room_list",
     "pin_message",
     "pinned_messages",
+    "preview_room",
     "probe_login_types",
     "recent_emoji",
     "record_recent_emoji",

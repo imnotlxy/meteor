@@ -65,19 +65,37 @@ void main() {
             changes: changes.stream,
             retract: (roomId) async => retracted.add(roomId),
           ),
+          previewRoom: (roomIdOrAlias, {via = const []}) async =>
+              const RoomPreview(),
         ),
       ),
     );
     await tester.pumpAndSettle();
   }
 
+  Future<void> openPreview(WidgetTester tester) async {
+    await tester.tap(find.widgetWithText(ListTile, 'Book Club'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> closePreview(WidgetTester tester) async {
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+  }
+
+  /// Asks from the room's preview, which stays open with the request's
+  /// progress.
   Future<void> askToJoin(WidgetTester tester, {String reason = ''}) async {
+    await openPreview(tester);
     await tester.tap(find.text('Ask to join'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('knock-reason')), reason);
     await tester.tap(find.text('Send request'));
     await tester.pumpAndSettle();
   }
+
+  Finder inPreview(Finder finder) =>
+      find.descendant(of: find.byType(BottomSheet), matching: finder);
 
   void membership(SpaceRoomMembership membership) => changes.add(
     OwnMembershipChange(roomId: _club.roomId, membership: membership),
@@ -92,6 +110,13 @@ void main() {
     expect(knocks, [
       ('#club:example.org', 'I love books', SpaceJoinAction.knock),
     ]);
+    expect(
+      inPreview(find.text('Request sent, waiting for approval')),
+      findsOneWidget,
+    );
+    expect(inPreview(find.text('Withdraw')), findsOneWidget);
+
+    await closePreview(tester);
     expect(find.text('Request sent, waiting for approval'), findsOneWidget);
     expect(find.text('Withdraw'), findsOneWidget);
   });
@@ -100,34 +125,40 @@ void main() {
     await pumpPage(tester);
     await askToJoin(tester);
 
+    await closePreview(tester);
     membership(SpaceRoomMembership.invited);
     await tester.pumpAndSettle();
 
     expect(find.text('Your request was accepted'), findsOneWidget);
-    expect(find.text('Join'), findsOneWidget);
+    await openPreview(tester);
+    expect(inPreview(find.text('Accept invite')), findsOneWidget);
   });
 
   testWidgets('a declined request can be sent again', (tester) async {
     await pumpPage(tester);
     await askToJoin(tester);
 
+    await closePreview(tester);
     membership(SpaceRoomMembership.left);
     await tester.pumpAndSettle();
 
     expect(find.text('Your request was declined'), findsOneWidget);
-    expect(find.text('Ask again'), findsOneWidget);
+    await openPreview(tester);
+    expect(inPreview(find.text('Ask again')), findsOneWidget);
   });
 
   testWidgets('a ban leaves no way to ask again', (tester) async {
     await pumpPage(tester);
     await askToJoin(tester);
 
+    await closePreview(tester);
     membership(SpaceRoomMembership.banned);
     await tester.pumpAndSettle();
 
     expect(find.text('You are banned from this room'), findsOneWidget);
+    await openPreview(tester);
     final join = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Join'),
+      inPreview(find.widgetWithText(FilledButton, 'Join')),
     );
     expect(join.onPressed, isNull);
   });
@@ -137,6 +168,7 @@ void main() {
   ) async {
     await pumpPage(tester);
     await askToJoin(tester);
+    await closePreview(tester);
 
     await tester.tap(find.text('Withdraw'));
     await tester.pumpAndSettle();
@@ -145,7 +177,8 @@ void main() {
 
     expect(retracted, ['!club:example.org']);
     expect(find.text('Your request was declined'), findsNothing);
-    expect(find.text('Ask to join'), findsOneWidget);
+    await openPreview(tester);
+    expect(inPreview(find.text('Ask to join')), findsOneWidget);
   });
 
   testWidgets('a failed request is explained in the dialog', (tester) async {
@@ -167,6 +200,7 @@ void main() {
   ) async {
     await pumpPage(tester);
     await askToJoin(tester);
+    await closePreview(tester);
 
     membership(SpaceRoomMembership.joined);
     await tester.pumpAndSettle();
@@ -174,7 +208,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Your request was declined'), findsNothing);
-    expect(find.text('Ask to join'), findsOneWidget);
+    await openPreview(tester);
+    expect(inPreview(find.text('Ask to join')), findsOneWidget);
   });
 
   group('OwnKnocks without a request sent from the page', () {

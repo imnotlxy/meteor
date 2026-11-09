@@ -45,6 +45,7 @@ import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/widgets/account_switcher.dart';
 import 'package:meteor/widgets/decline_invite_dialog.dart';
+import 'package:meteor/pages/invite_preview_sheet.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/fab_clearance.dart';
 import 'package:meteor/widgets/report_room_dialog.dart';
@@ -1072,6 +1073,7 @@ class _RoomListPageState extends State<RoomListPage>
   }) {
     if (room.isInvited) {
       return RoomTileActions(
+        onTap: () => unawaited(_previewInvite(room)),
         onPinToggle: () => _toggle(_priority, room.id),
         onAcceptInvite: () => _acceptInvite(room.id),
         onRejectInvite: () => _rejectInvite(room.id),
@@ -1135,6 +1137,13 @@ class _RoomListPageState extends State<RoomListPage>
     Hub.rejectRoomInvite,
     failureMessage: (l10n) => l10n.roomListRejectInviteFailed,
   );
+
+  Future<void> _previewInvite(RoomSummary room) async {
+    if (_pendingInviteRoomIds.contains(room.id)) {
+      return;
+    }
+    await showInvitePreviewSheet(context, room);
+  }
 
   Future<void> _declineAndBlockInvite(RoomSummary room) async {
     final choice = await showDeclineInviteDialog(context, room);

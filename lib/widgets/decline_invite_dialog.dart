@@ -26,20 +26,35 @@ Future<DeclineInviteChoice?> showDeclineInviteDialog(
 );
 
 /// Carries out [choice] for the declined invite to [roomId] and tells the
-/// user about any part that failed. Reports before blocking: blocking makes
-/// the client reload its rooms, and the report should not wait on that.
+/// user about any part that failed.
 Future<void> applyDeclineInviteChoice(
   BuildContext context, {
   required String roomId,
   required DeclineInviteChoice choice,
-}) async {
-  final messenger = ScaffoldMessenger.of(context);
-  final l10n = context.l10n;
+}) => carryOutDeclineInviteChoice(
+  Hub,
+  roomId: roomId,
+  choice: choice,
+  messenger: ScaffoldMessenger.of(context),
+  l10n: context.l10n,
+);
 
+/// Carries out [choice] for the declined invite to [roomId] on [account],
+/// telling [messenger] how it went. Needs no page, so it also completes after
+/// the one the user confirmed it on is gone. Reports before blocking:
+/// blocking makes the client reload its rooms, and the report should not
+/// wait on that.
+Future<void> carryOutDeclineInviteChoice(
+  AccountCommands account, {
+  required String roomId,
+  required DeclineInviteChoice choice,
+  required ScaffoldMessengerState messenger,
+  required AppLocalizations l10n,
+}) async {
   final reportReason = choice.reportReason;
   if (reportReason != null) {
     try {
-      await Hub.reportRoom(roomId: roomId, reason: reportReason);
+      await account.reportRoom(roomId: roomId, reason: reportReason);
       messenger.showSnackBar(SnackBar(content: Text(l10n.roomReported)));
     } on HubException catch (error) {
       showHubErrorSnackBarOn(
@@ -54,7 +69,7 @@ Future<void> applyDeclineInviteChoice(
   final blockUserId = choice.blockUserId;
   if (blockUserId == null) return;
   try {
-    await Hub.setUserIgnored(blockUserId, true);
+    await account.setUserIgnored(blockUserId, true);
   } on HubException catch (error) {
     showHubErrorSnackBarOn(
       messenger,

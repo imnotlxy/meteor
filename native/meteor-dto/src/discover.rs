@@ -1,6 +1,7 @@
 use super::{
     JoinSpaceRoomOutcomeData, SpaceJoinActionData, SpaceJoinRuleData, SpaceRoomMembershipData,
 };
+use crate::ChatMessageData;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -20,6 +21,18 @@ pub struct DiscoverRoomData {
     /// directory that listed the room, or those a link named. A room ID
     /// without a server, or one whose server left the room, needs them.
     pub via: Vec<String>,
+}
+
+/// What can be seen of a room before joining it, besides what the lookup
+/// of its address told.
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomPreviewData {
+    pub topic: Option<String>,
+    pub joined_members: Option<u64>,
+    /// The recent messages, oldest first, of a room that lets anyone read
+    /// its history; `None` when it can't be read without joining.
+    pub history: Option<Vec<ChatMessageData>>,
 }
 
 /// What a link to a room or one of its events is built from: the alias to

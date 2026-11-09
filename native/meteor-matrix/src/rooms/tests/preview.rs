@@ -375,6 +375,29 @@ async fn an_invite_is_dated_by_its_member_event_rather_than_by_its_sync() -> Tes
 }
 
 #[tokio::test]
+async fn an_invite_names_its_inviter_with_the_avatar_the_invite_carries() -> TestResult {
+    let fixture = Fixture::new("invite-inviter-profile").await?;
+    let mut entry = invite_state(Some(BOB));
+    if let Some(state) = entry["invite_state"].as_array_mut() {
+        state.push(json!({
+            "type": "m.room.member",
+            "state_key": BOB,
+            "sender": BOB,
+            "content": {
+                "membership": "join",
+                "displayname": "Bob",
+                "avatar_url": "mxc://localhost/bob",
+            },
+        }));
+    }
+    fixture.sync_room(ROOM, entry).await?;
+    let row = fixture.row(ROOM)?;
+    assert_eq!(row["inviter"]["displayName"], json!("Bob"));
+    assert_eq!(row["inviter"]["avatarUrl"], json!("mxc://localhost/bob"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_invite_without_a_date_keeps_the_time_it_was_first_seen() -> TestResult {
     let fixture = Fixture::new("invite-first-seen").await?;
     let mut entry = invite_state(Some(BOB));

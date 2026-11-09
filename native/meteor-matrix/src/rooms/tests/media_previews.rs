@@ -260,6 +260,12 @@ async fn hiding_invite_avatars_leaves_invites_without_one() -> TestResult {
                     "sender": BOB,
                     "content": { "membership": "invite" },
                 },
+                {
+                    "type": "m.room.member",
+                    "state_key": BOB,
+                    "sender": BOB,
+                    "content": { "membership": "join", "avatar_url": "mxc://localhost/bob" },
+                },
             ] }),
         )
         .await?;
@@ -276,6 +282,10 @@ async fn hiding_invite_avatars_leaves_invites_without_one() -> TestResult {
         fixture.row(invite)?["avatarUrl"],
         json!("mxc://localhost/avatar")
     );
+    assert_eq!(
+        fixture.row(invite)?["inviter"]["avatarUrl"],
+        json!("mxc://localhost/bob")
+    );
 
     fixture
         .global_data(
@@ -285,6 +295,7 @@ async fn hiding_invite_avatars_leaves_invites_without_one() -> TestResult {
         .await?;
 
     assert_eq!(fixture.row(invite)?["avatarUrl"], Value::Null);
+    assert_eq!(fixture.row(invite)?["inviter"]["avatarUrl"], Value::Null);
     assert_eq!(
         fixture.row(ROOM)?["avatarUrl"],
         json!("mxc://localhost/joined")

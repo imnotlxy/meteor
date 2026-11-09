@@ -6555,6 +6555,17 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get mediaPreviewLoadFailed => 'Could not load media preview settings';
+
+  @override
+  String get roomPreviewRecentMessages => 'Recent messages';
+
+  @override
+  String get roomPreviewJoinToTakePart => 'Join the room to take part.';
+
+  @override
+  String invitePreviewInvitedBy(String name) {
+    return '$name invited you';
+  }
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -12810,4 +12821,15 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get mediaPreviewLoadFailed => '无法加载媒体预览设置';
+
+  @override
+  String get roomPreviewRecentMessages => '最近的消息';
+
+  @override
+  String get roomPreviewJoinToTakePart => '加入房间后才能参与聊天。';
+
+  @override
+  String invitePreviewInvitedBy(String name) {
+    return '$name 邀请了你';
+  }
 }
