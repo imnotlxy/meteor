@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 
@@ -131,6 +132,50 @@ void main() {
       expect(children.first.style?.fontWeight, FontWeight.w700);
       expect(children.last.style, isNull);
     });
+
+    testWidgets('paints code in the monospace font with its fallback', (
+      tester,
+    ) async {
+      final controller = FormattingTextEditingController(text: '变量 x');
+      addTearDown(controller.dispose);
+      controller.selection = const TextSelection(
+        baseOffset: 0,
+        extentOffset: 2,
+      );
+      controller.toggleFormat(TextFormat.code);
+      late TextSpan span;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            extensions: const [
+              AppFonts(
+                emoji: 'Noto Color Emoji',
+                monospace: 'DejaVu Sans Mono',
+                monospaceFallback: ['Noto Sans Mono CJK SC'],
+              ),
+            ],
+          ),
+          localizationsDelegates: appLocalizationsDelegates,
+          home: Builder(
+            builder: (context) {
+              span = controller.buildTextSpan(
+                context: context,
+                withComposing: false,
+              );
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      final children = span.children!.cast<TextSpan>();
+      expect(children.first.text, '变量');
+      expect(children.first.style?.fontFamily, 'DejaVu Sans Mono');
+      expect(children.first.style?.fontFamilyFallback, [
+        'Noto Sans Mono CJK SC',
+        'Noto Color Emoji',
+      ]);
+      expect(children.last.style, isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
   });
 
   testWidgets('selection menu offers formatting actions', (tester) async {

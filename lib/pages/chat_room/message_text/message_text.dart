@@ -591,7 +591,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
       style,
       run,
       linkColor: widget.linkColor,
-      monospaceFamily: fonts.monospace,
+      fonts: fonts,
     );
     if (run.code &&
         run.backgroundColor == null &&
@@ -1065,7 +1065,7 @@ TextStyle _styleForMarkupRun(
   TextStyle baseStyle,
   _MessageMarkupRun run, {
   Color? linkColor,
-  required String monospaceFamily,
+  required AppFonts fonts,
 }) {
   final baseFontSize = baseStyle.fontSize ?? 14;
   final headingScale = switch (run.headingLevel) {
@@ -1086,7 +1086,10 @@ TextStyle _styleForMarkupRun(
       run.color ?? (run.link ? linkColor ?? baseStyle.color : baseStyle.color);
   final style = baseStyle.copyWith(
     color: run.spoilerLabel ? textColor?.withValues(alpha: 0.7) : textColor,
-    fontFamily: run.code ? monospaceFamily : baseStyle.fontFamily,
+    fontFamily: run.code ? fonts.monospace : baseStyle.fontFamily,
+    fontFamilyFallback: run.code
+        ? fonts.monospaceFontFamilyFallback
+        : baseStyle.fontFamilyFallback,
     fontSize:
         baseFontSize *
         headingScale *

@@ -15,7 +15,12 @@ import 'package:material_ui/material_ui.dart';
 /// Font families shared through the theme, read with [AppFonts.of].
 @immutable
 class AppFonts extends ThemeExtension<AppFonts> {
-  const AppFonts({this.text, required this.emoji, required this.monospace});
+  const AppFonts({
+    this.text,
+    required this.emoji,
+    required this.monospace,
+    this.monospaceFallback = const [],
+  });
 
   /// The theme's main font family; `null` keeps the platform default.
   final String? text;
@@ -23,14 +28,22 @@ class AppFonts extends ThemeExtension<AppFonts> {
   /// The color emoji font, set explicitly on emoji spans.
   final String emoji;
 
-  /// The font for code.
+  /// The font for code. Its Latin letters must all be the same width, which
+  /// fonts made for CJK languages do not promise.
   final String monospace;
 
+  /// Fonts for the characters of the app language that [monospace] lacks,
+  /// such as CJK ones.
+  final List<String> monospaceFallback;
+
   /// The families before or without a fontconfig lookup.
-  static AppFonts platformDefault([TargetPlatform? platform]) => AppFonts(
-    emoji: _defaultEmojiFamily(platform ?? defaultTargetPlatform),
-    monospace: 'monospace',
-  );
+  static AppFonts platformDefault([TargetPlatform? platform]) {
+    final target = platform ?? defaultTargetPlatform;
+    return AppFonts(
+      emoji: _defaultEmojiFamily(target),
+      monospace: _defaultMonospaceFamily(target),
+    );
+  }
 
   static AppFonts of(BuildContext context) =>
       Theme.of(context).extension<AppFonts>() ?? platformDefault();
@@ -41,12 +54,29 @@ class AppFonts extends ThemeExtension<AppFonts> {
   List<String>? get fontFamilyFallback =>
       defaultTargetPlatform == TargetPlatform.linux ? [emoji] : null;
 
+  /// [fontFamilyFallback] for code, after the fonts for the app language.
+  List<String>? get monospaceFontFamilyFallback => monospaceFallback.isEmpty
+      ? fontFamilyFallback
+      : [...monospaceFallback, ...?fontFamilyFallback];
+
+  /// [style] in the code font, falling back to fonts for the app language.
+  TextStyle monospaceStyle(TextStyle style) => style.copyWith(
+    fontFamily: monospace,
+    fontFamilyFallback: monospaceFontFamilyFallback,
+  );
+
   @override
-  AppFonts copyWith({String? text, String? emoji, String? monospace}) {
+  AppFonts copyWith({
+    String? text,
+    String? emoji,
+    String? monospace,
+    List<String>? monospaceFallback,
+  }) {
     return AppFonts(
       text: text ?? this.text,
       emoji: emoji ?? this.emoji,
       monospace: monospace ?? this.monospace,
+      monospaceFallback: monospaceFallback ?? this.monospaceFallback,
     );
   }
 
@@ -58,16 +88,26 @@ class AppFonts extends ThemeExtension<AppFonts> {
       other is AppFonts &&
       other.text == text &&
       other.emoji == emoji &&
-      other.monospace == monospace;
+      other.monospace == monospace &&
+      listEquals(other.monospaceFallback, monospaceFallback);
 
   @override
-  int get hashCode => Object.hash(text, emoji, monospace);
+  int get hashCode =>
+      Object.hash(text, emoji, monospace, Object.hashAll(monospaceFallback));
 }
 
 String _defaultEmojiFamily(TargetPlatform platform) => switch (platform) {
   TargetPlatform.iOS || TargetPlatform.macOS => 'Apple Color Emoji',
   TargetPlatform.windows => 'Segoe UI Emoji',
   _ => 'Noto Color Emoji',
+};
+
+/// CoreText and DirectWrite know no generic `monospace` family and would
+/// fall back to the proportional system font, so they get a real one.
+String _defaultMonospaceFamily(TargetPlatform platform) => switch (platform) {
+  TargetPlatform.iOS || TargetPlatform.macOS => 'Menlo',
+  TargetPlatform.windows => 'Consolas',
+  _ => 'monospace',
 };
 
 /// The fontconfig language for [locale], e.g. `zh-cn`.
@@ -103,6 +143,8 @@ typedef ProcessStarter = Future<Process> Function(
 /// keep it waiting forever, while the first frame waits on the result.
 const fontQueryTimeout = Duration(seconds: 2);
 
+const _latinLanguage = 'en';
+
 /// Resolves the system fonts through fontconfig for [language], a fontconfig
 /// language from [fontconfigLanguage].
 ///
@@ -116,14 +158,14 @@ Future<AppFonts> resolveLinuxFonts(
   ProcessStarter start = Process.start,
   Duration timeout = fontQueryTimeout,
 }) async {
-  Future<String?> family(String pattern) async {
+  Future<String?> family(String pattern, {String? lang}) async {
     // fontconfig also prefers fonts for the languages of the process locale,
     // so a Chinese system would keep a CJK font first even for an English
     // app.
     final starting = start(
       'fc-match',
       ['-f', '%{family[0]}', pattern],
-      environment: {'FC_LANG': language},
+      environment: {'FC_LANG': lang ?? language},
     );
     Process? started;
     Future<String?> query() async {
@@ -157,14 +199,23 @@ Future<AppFonts> resolveLinuxFonts(
   }
 
   final defaults = AppFonts.platformDefault(TargetPlatform.linux);
-  final (text, emoji, monospace) = await (
+  // fontconfig ranks covering the language above the weak `monospace`
+  // alias, so for a CJK language it answers with whichever font covers it
+  // best, even a proportional one. The Latin code font is therefore looked up
+  // for English, and the language's own font only serves as the fallback.
+  final (text, emoji, monospace, languageMonospace) = await (
     family('sans-serif:lang=$language'),
     family('emoji'),
-    family('monospace'),
+    family('monospace:lang=$_latinLanguage', lang: _latinLanguage),
+    family('monospace:lang=$language'),
   ).wait;
   return AppFonts(
     text: text,
     emoji: emoji ?? defaults.emoji,
     monospace: monospace ?? defaults.monospace,
+    monospaceFallback: [
+      if (languageMonospace != null && languageMonospace != monospace)
+        languageMonospace,
+    ],
   );
 }

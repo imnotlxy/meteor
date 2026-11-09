@@ -290,8 +290,12 @@ void main() {
       String? formattedText,
       required TextStyle Function(ThemeData theme) styleFor,
       Color? Function(ThemeData theme)? linkColorFor,
+      AppFonts? fonts,
     }) async {
-      final theme = ThemeData(colorSchemeSeed: Colors.indigo);
+      final theme = ThemeData(
+        colorSchemeSeed: Colors.indigo,
+        extensions: [?fonts],
+      );
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: appLocalizationsDelegates,
@@ -374,6 +378,35 @@ void main() {
       expect(styles['\uFE0F']!.fontFamily, emojiFamily);
       expect(styles[' ok']?.fontFamily, isNot(emojiFamily));
     });
+
+    testWidgets('sets code in the monospace font, CJK on its fallback', (
+      tester,
+    ) async {
+      const fonts = AppFonts(
+        emoji: 'Noto Color Emoji',
+        monospace: 'DejaVu Sans Mono',
+        monospaceFallback: ['Noto Sans Mono CJK SC'],
+      );
+      final styles = await pumpSpanStyles(
+        tester,
+        text: 'run x = 1 then y',
+        formattedText:
+            'run <code>x = 变量</code> then<pre><code>y = 1\n</code></pre>',
+        styleFor: (theme) => theme.textTheme.bodyMedium!,
+        fonts: fonts,
+      );
+      const codeFallback = ['Noto Sans Mono CJK SC', 'Noto Color Emoji'];
+
+      for (final code in ['x = 变量', 'y = 1']) {
+        final style = styles.entries
+            .firstWhere((entry) => entry.key.contains(code))
+            .value;
+        expect(style?.fontFamily, 'DejaVu Sans Mono', reason: code);
+        expect(style?.fontFamilyFallback, codeFallback, reason: code);
+      }
+      expect(styles['run ']?.fontFamily, isNot('DejaVu Sans Mono'));
+      expect(styles['run ']?.fontFamilyFallback, isNot(codeFallback));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('colors HTML links with the given link color', (tester) async {
       final styles = await pumpSpanStyles(

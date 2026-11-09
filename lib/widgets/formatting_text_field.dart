@@ -93,7 +93,7 @@ class FormattingTextEditingController extends TextEditingController {
   }) {
     final fonts = AppFonts.of(context);
     return withEmojiFont(
-      _buildFormattedSpan(context, style, withComposing, fonts.monospace),
+      _buildFormattedSpan(context, style, withComposing, fonts),
       fonts.emoji,
     ) as TextSpan;
   }
@@ -102,7 +102,7 @@ class FormattingTextEditingController extends TextEditingController {
     BuildContext context,
     TextStyle? style,
     bool withComposing,
-    String monospaceFamily,
+    AppFonts fonts,
   ) {
     final formatted = _formatted;
     if (!formatted.hasFormatting || formatted.text != text) {
@@ -155,7 +155,7 @@ class FormattingTextEditingController extends TextEditingController {
       children.add(
         TextSpan(
           text: text.substring(start, end),
-          style: _styleFor(formats, isComposing, colorScheme, monospaceFamily),
+          style: _styleFor(formats, isComposing, colorScheme, fonts),
         ),
       );
     }
@@ -166,7 +166,7 @@ class FormattingTextEditingController extends TextEditingController {
     Set<TextFormat> formats,
     bool isComposing,
     ColorScheme colorScheme,
-    String monospaceFamily,
+    AppFonts fonts,
   ) {
     if (formats.isEmpty && !isComposing) return null;
     final decorations = [
@@ -185,7 +185,8 @@ class FormattingTextEditingController extends TextEditingController {
     return TextStyle(
       fontWeight: formats.contains(TextFormat.bold) ? FontWeight.w700 : null,
       fontStyle: formats.contains(TextFormat.italic) ? FontStyle.italic : null,
-      fontFamily: isCode ? monospaceFamily : null,
+      fontFamily: isCode ? fonts.monospace : null,
+      fontFamilyFallback: isCode ? fonts.monospaceFontFamilyFallback : null,
       decoration: decorations.isEmpty
           ? null
           : TextDecoration.combine(decorations),
