@@ -57,7 +57,7 @@ class _AvatarState extends State<Avatar> {
   @override
   void initState() {
     super.initState();
-    _fallbackInitial = _initialForName(widget.name);
+    _fallbackInitial = avatarInitial(widget.name);
   }
 
   @override
@@ -70,7 +70,7 @@ class _AvatarState extends State<Avatar> {
   void didUpdateWidget(covariant Avatar oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.name != widget.name) {
-      _fallbackInitial = _initialForName(widget.name);
+      _fallbackInitial = avatarInitial(widget.name);
     }
     if (oldWidget.roomId != widget.roomId ||
         oldWidget.avatarUrl != widget.avatarUrl ||
@@ -215,10 +215,6 @@ class _AvatarState extends State<Avatar> {
     setState(() {
       _avatarImage = image;
     });
-  }
-
-  String _initialForName(String name) {
-    return name.isNotEmpty ? name.characters.first.toUpperCase() : '?';
   }
 }
 
@@ -434,8 +430,7 @@ class AvatarPlaceholder extends StatelessWidget {
   }
 }
 
-/// Initial on a tonal container picked from the name, so neighbouring rooms
-/// and senders without an avatar are easier to tell apart.
+/// Initial on a tonal container picked from the name.
 class _AvatarFallback extends StatelessWidget {
   final String name;
   final String initial;
@@ -451,14 +446,10 @@ class _AvatarFallback extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final tones = [
-      (colorScheme.primaryContainer, colorScheme.onPrimaryContainer),
-      (colorScheme.secondaryContainer, colorScheme.onSecondaryContainer),
-      (colorScheme.tertiaryContainer, colorScheme.onTertiaryContainer),
-    ];
-    final nameHash = name.codeUnits.fold(0, (hash, unit) => hash * 31 + unit);
-    final (background, foreground) = tones[nameHash.abs() % tones.length];
+    final (background, foreground) = avatarFallbackTones(
+      Theme.of(context).colorScheme,
+      name,
+    );
 
     return SizedBox.square(
       dimension: radius * 2,
@@ -515,3 +506,20 @@ class PickedAvatarImage extends StatelessWidget {
     );
   }
 }
+
+/// The background and the color of the initial on an avatar without a
+/// picture, picked from [name] among the theme's tonal containers, so that
+/// neighbouring rooms and senders are easier to tell apart.
+(Color, Color) avatarFallbackTones(ColorScheme colors, String name) {
+  final tones = [
+    (colors.primaryContainer, colors.onPrimaryContainer),
+    (colors.secondaryContainer, colors.onSecondaryContainer),
+    (colors.tertiaryContainer, colors.onTertiaryContainer),
+  ];
+  final nameHash = name.codeUnits.fold(0, (hash, unit) => hash * 31 + unit);
+  return tones[nameHash.abs() % tones.length];
+}
+
+/// The letter an avatar without a picture shows for [name].
+String avatarInitial(String name) =>
+    name.isNotEmpty ? name.characters.first.toUpperCase() : '?';

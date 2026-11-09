@@ -9,6 +9,8 @@ import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/call/call_media_controller.dart';
 import 'package:meteor/services/call/call_media_devices.dart';
 import 'package:meteor/services/call/call_notifications.dart';
+import 'package:meteor/services/call/call_panel.dart';
+import 'package:meteor/services/call/call_panel_alerts.dart';
 import 'package:meteor/services/call/call_session_link.dart';
 import 'package:meteor/services/call/call_system.dart';
 import 'package:meteor/services/call/ring_watch.dart';
@@ -320,6 +322,15 @@ class FakeDirectory implements CallDirectory {
     await memberGate?.future;
     return members[userId];
   }
+
+  /// The pictures served, by avatar URL.
+  var avatars = <String, Uint8List>{};
+
+  @override
+  Future<Uint8List?> avatar(String roomId, String avatarUrl, int size) async {
+    log.add('avatar $roomId $avatarUrl $size');
+    return avatars[avatarUrl];
+  }
 }
 
 class FakeMicrophone implements MicrophoneAccess {
@@ -552,15 +563,80 @@ class FakeWindowAttention implements WindowAttention {
       log.add('present $activationToken');
 }
 
+/// The panel of a ringing call on macOS, which tests press the buttons of.
+class FakeCallPanel implements CallPanel {
+  FakeCallPanel(this.log);
+
+  final List<String> log;
+
+  @override
+  CallNotificationHandlers? callHandlers;
+
+  /// What the panel shows, `null` while it is not up.
+  CallPanelContent? shown;
+
+  @override
+  Future<void> show(CallPanelContent content) async {
+    log.add('panel ${content.call.callId}');
+    shown = content;
+  }
+
+  @override
+  Future<void> close() async {
+    log.add('close panel');
+    shown = null;
+  }
+}
+
+/// The calls ringing for the accounts that run, which tests set, each
+/// account with a directory of its own.
+class FakeAccountsRinging extends ChangeNotifier implements AccountsRinging {
+  FakeAccountsRinging(this.log);
+
+  final List<String> log;
+  final directories = <String, FakeDirectory>{};
+  final _ringing = <String, List<IncomingCall>>{};
+  var disposed = false;
+
+  @override
+  Map<String, List<IncomingCall>> get ringing => Map.unmodifiable(_ringing);
+
+  void ring(String accountId, List<IncomingCall> calls) {
+    _ringing[accountId] = calls;
+    notifyListeners();
+  }
+
+  @override
+  FakeDirectory directory(String accountId) =>
+      directories.putIfAbsent(accountId, () => FakeDirectory(log));
+
+  @override
+  void dispose() {
+    disposed = true;
+    super.dispose();
+  }
+}
+
 /// Fake alert outlets, logging into one list.
 class AlertHarness {
   final log = <String>[];
   late final notifications = FakeCallNotifications(log);
   late final ringtone = FakeRingtone(log);
   late final attention = FakeWindowAttention(log);
+  late final panel = FakeCallPanel(log);
+
+  /// Without a panel, as on the desktops other than macOS.
   late final outlets = CallAlertOutlets(
     notifications: notifications,
     ringtone: ringtone,
     attention: attention,
+  );
+
+  /// With the panel, as on macOS.
+  late final outletsWithPanel = CallAlertOutlets(
+    notifications: notifications,
+    ringtone: ringtone,
+    attention: attention,
+    panel: panel,
   );
 }

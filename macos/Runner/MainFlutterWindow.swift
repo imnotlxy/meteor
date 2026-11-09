@@ -6,6 +6,7 @@ class MainFlutterWindow: NSWindow {
   private var systemLinks: SystemLinks?
   private var trackpad: Trackpad?
   private var windowAttention: WindowAttentionChannel?
+  private var callPanel: CallPanelChannel?
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -21,6 +22,10 @@ class MainFlutterWindow: NSWindow {
     self.systemLinks = systemLinks
     self.trackpad = Trackpad(messenger: flutterViewController.engine.binaryMessenger)
     self.windowAttention = WindowAttentionChannel(
+      window: self,
+      messenger: flutterViewController.engine.binaryMessenger
+    )
+    self.callPanel = CallPanelChannel(
       window: self,
       messenger: flutterViewController.engine.binaryMessenger
     )
@@ -257,6 +262,47 @@ final class WindowAttentionChannel {
   deinit {
     if let activationObserver {
       NotificationCenter.default.removeObserver(activationObserver)
+    }
+  }
+}
+
+/// The panel of a ringing call on `cc.lxy.meteor/call_panel`, which Dart
+/// shows and closes as the call rings and stops, and whose buttons it hears
+/// of as of those of the call's notification.
+final class CallPanelChannel {
+  private let channel: FlutterMethodChannel
+  private let controller = CallPanelController()
+
+  init(window: NSWindow, messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "cc.lxy.meteor/call_panel", binaryMessenger: messenger)
+    controller.onAnswer = { [channel] call in
+      channel.invokeMethod("answer", arguments: call.arguments)
+    }
+    controller.onDecline = { [channel] call in
+      channel.invokeMethod("decline", arguments: call.arguments)
+    }
+    channel.setMethodCallHandler { [controller, weak window] call, result in
+      switch call.method {
+      case "show":
+        guard var arguments = call.arguments as? [String: Any] else {
+          result(FlutterError(code: "invalid_arguments", message: "Expected the panel's content", details: nil))
+          return
+        }
+        arguments["avatar"] = (arguments["avatar"] as? FlutterStandardTypedData)?.data
+        guard let content = CallPanelContent(arguments: arguments) else {
+          result(FlutterError(code: "invalid_arguments", message: "Expected the panel's content", details: nil))
+          return
+        }
+        // The screen the user works on, which is the window's only while
+        // the app is active.
+        controller.show(content, on: NSApp.isActive ? window?.screen : nil)
+        result(nil)
+      case "close":
+        controller.close()
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
     }
   }
 }

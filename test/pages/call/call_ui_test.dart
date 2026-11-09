@@ -32,6 +32,11 @@ import 'call_fakes.dart';
 
 const _en = Locale('en');
 const _zh = Locale('zh', 'Hans');
+final lightScheme = ColorScheme.fromSeed(seedColor: const Color(0xFF00696D));
+final darkScheme = ColorScheme.fromSeed(
+  seedColor: const Color(0xFF00696D),
+  brightness: Brightness.dark,
+);
 
 /// Pumps an app with the call layer over [home]. Animations are off, as
 /// people who turn them off get them, so that the ringing avatar keeps still
@@ -45,6 +50,7 @@ Future<void> pumpCallApp(
   ValueListenable<int>? pageDepth,
   CallAlertOutlets? alertOutlets,
   AppSettingsController? settings,
+  ThemeData? theme,
 }) async {
   if (size != null) {
     tester.view.physicalSize = size;
@@ -55,6 +61,7 @@ Future<void> pumpCallApp(
   final app = MaterialApp(
     navigatorKey: navigatorKey,
     locale: locale,
+    theme: theme,
     localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: appSupportedLocales,
     builder: (context, child) => MediaQuery(
@@ -312,6 +319,87 @@ void main() {
       expect(alerts.log, contains('clear attention'));
     });
 
+    testWidgets('on macOS, the panel shows while the window is not in front, '
+        'in the app\'s colors and words, and answers as the app does', (
+      tester,
+    ) async {
+      final harness = CallHarness();
+      final alerts = AlertHarness();
+      await harness.center.start();
+      final light = ThemeData(colorScheme: lightScheme);
+      await pumpCallApp(
+        tester,
+        harness,
+        locale: _zh,
+        theme: light,
+        alertOutlets: alerts.outletsWithPanel,
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        ),
+      );
+      harness.directory.ring([incoming()]);
+      await tester.pumpAndSettle();
+
+      final shown = alerts.panel.shown!;
+      expect((shown.title, shown.subtitle), ('Bob', '语音来电'));
+      expect((shown.answer, shown.decline), ('接听', '拒绝'));
+      expect(shown.colors, light.colorScheme);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(alerts.panel.shown, isNull);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pumpAndSettle();
+      expect(alerts.panel.shown, isNotNull);
+
+      final dark = ThemeData(colorScheme: darkScheme);
+      await pumpCallApp(
+        tester,
+        harness,
+        locale: _zh,
+        theme: dark,
+        alertOutlets: alerts.outletsWithPanel,
+      );
+      expect(alerts.panel.shown!.colors, dark.colorScheme);
+
+      alerts.panel.callHandlers!.onAnswered(notified(r'$ring'), null);
+      await tester.pumpAndSettle();
+      expect(harness.log, contains('join $dm audio mic=true camera=false'));
+      expect(find.byType(CallPage), findsOneWidget);
+      expect(alerts.log, contains('present null'));
+      expect(alerts.panel.shown, isNull);
+    });
+
+    testWidgets('on macOS, the panel\'s decline declines as the app does', (
+      tester,
+    ) async {
+      final harness = CallHarness();
+      final alerts = AlertHarness();
+      await harness.center.start();
+      await pumpCallApp(tester, harness, alertOutlets: alerts.outletsWithPanel);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        ),
+      );
+      harness.directory.ring([incoming()]);
+      await tester.pumpAndSettle();
+      expect(alerts.panel.shown, isNotNull);
+
+      alerts.panel.callHandlers!.onDeclined(notified(r'$ring'));
+      await tester.pumpAndSettle();
+      expect(harness.log, contains('decline $dm \$ring'));
+
+      harness.directory.ring([]);
+      await tester.pumpAndSettle();
+      expect(alerts.panel.shown, isNull);
+    });
+
     testWidgets('on macOS, the buttons of its notification answer and '
         'decline as the app does', (tester) async {
       final harness = CallHarness();
@@ -473,6 +561,84 @@ void main() {
         contains('join $theirRoom audio mic=true camera=false'),
       );
       expect(find.byType(CallPage), findsOneWidget);
+    });
+
+    testWidgets('on macOS, the panel tells of a call of an account in the '
+        'background, and stays up through the switch its answer asks for', (
+      tester,
+    ) async {
+      const them = '@them:x';
+      const theirRoom = '!theirs:x';
+      final mine = CallHarness();
+      final theirs = CallHarness(accountId: them);
+      final alerts = AlertHarness();
+      final accounts = FakeAccountsRinging(alerts.log);
+      final declined = <NotifiedCall>[];
+      final switched = <String>[];
+      final center = ValueNotifier<CallCenter?>(mine.center);
+      addTearDown(center.dispose);
+      await mine.center.start();
+      final navigatorKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigatorKey,
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: appSupportedLocales,
+          builder: (context, child) => ValueListenableBuilder(
+            valueListenable: center,
+            builder: (context, center, _) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: CallLayer(
+                center: center,
+                navigatorKey: navigatorKey,
+                alertOutlets: alerts.outletsWithPanel,
+                accountsRinging: () => accounts,
+                declineInAccount: (call) async => declined.add(call),
+                switchToAccount: (accountId) async => switched.add(accountId),
+                child: child!,
+              ),
+            ),
+          ),
+          home: const Scaffold(),
+        ),
+      );
+      final call = notified(r'$ring', roomId: theirRoom, accountId: them);
+
+      // The window in front shows no call of that account.
+      accounts.ring(them, [incoming(roomId: theirRoom)]);
+      await tester.pumpAndSettle();
+      expect(alerts.panel.shown!.call, call);
+
+      alerts.panel.callHandlers!.onDeclined(call);
+      await tester.pumpAndSettle();
+      expect(declined, [call]);
+
+      alerts.panel.callHandlers!.onAnswered(call, null);
+      await tester.pumpAndSettle();
+      expect(switched, [them]);
+      expect(alerts.log, contains('present null'));
+      alerts.log.clear();
+
+      center.value = null;
+      await tester.pumpAndSettle();
+      // With no account in front, its buttons still reach the call's.
+      alerts.panel.callHandlers!.onDeclined(call);
+      await tester.pumpAndSettle();
+      expect(declined, [call, call]);
+      theirs.directory.incoming = [incoming(roomId: theirRoom)];
+      await theirs.center.start();
+      center.value = theirs.center;
+      await tester.pumpAndSettle();
+      expect(
+        theirs.log,
+        contains('join $theirRoom audio mic=true camera=false'),
+      );
+      expect(alerts.log.where((line) => line.contains('panel')), [
+        'close panel',
+      ]);
+
+      await tester.pumpWidget(const SizedBox());
+      expect(accounts.disposed, isTrue);
     });
 
     testWidgets('an answer from another account\'s notification is not '

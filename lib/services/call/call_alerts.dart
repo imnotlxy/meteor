@@ -1,6 +1,7 @@
 // What tells the user of a call ringing beyond the app's own window: the ring
 // itself, the window asking for attention, and a desktop notification with
-// buttons to answer and decline. All of it follows the call center's list of
+// buttons to answer and decline; on macOS also a panel over every window,
+// which `CallPanelAlerts` keeps. All of it follows the call center's list of
 // ringing calls, which Rust's ringing events keep, so each stops once the
 // call is answered, declined, taken back or answered on another device.
 import 'dart:async';
@@ -11,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
+import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/notification_record.dart';
 import 'package:meteor/services/notification_service.dart';
@@ -18,6 +20,7 @@ import 'package:meteor/services/portal_call_notifications.dart';
 
 import 'call_center.dart';
 import 'call_notifications.dart';
+import 'call_panel.dart';
 
 /// Plays the ring of a call, over and over until stopped.
 abstract interface class Ringtone {
@@ -121,12 +124,16 @@ class CallAlertOutlets {
     required this.notifications,
     required this.ringtone,
     required this.attention,
+    this.panel,
   });
 
   /// `null` where calls are not notified of.
   final CallNotifications? notifications;
   final Ringtone ringtone;
   final WindowAttention attention;
+
+  /// macOS only: its notifications leave the screen after a few seconds.
+  final CallPanel? panel;
 
   /// Linux, macOS and Windows. In a Flatpak sandbox, notifications go
   /// through the portal; elsewhere through the notification server, center
@@ -139,6 +146,9 @@ class CallAlertOutlets {
       // bouncing or the taskbar button's flashing for a call of the run
       // before.
       unawaited(attention.clear());
+      final panel = Platform.isMacOS ? RunnerCallPanel() : null;
+      // As does the panel of such a call.
+      unawaited(panel?.close());
       final service = NotificationService.instance;
       return CallAlertOutlets(
         notifications: Platform.isMacOS
@@ -146,6 +156,7 @@ class CallAlertOutlets {
             : (service.windowsCallNotifications?..start().ignore()),
         ringtone: AssetRingtone(asset: AssetRingtone.aacAsset),
         attention: attention,
+        panel: panel,
       );
     }
     if (!Platform.isLinux) return null;
@@ -190,6 +201,10 @@ class CallAlerts {
   final void Function(IncomingCall call) _onAnswer;
   final void Function(IncomingCall call) _onDecline;
   final CallNotificationHandlers _elsewhere;
+
+  /// What the buttons of a notification or the panel do with a call of
+  /// this account, or hand to `elsewhere` for one of another.
+  CallNotificationHandlers get handlers => _handlers;
 
   late final _handlers = CallNotificationHandlers(
     onOpened: (call, token) => _isElsewhere(call)
@@ -306,7 +321,7 @@ class CallAlerts {
   Future<void> _notify(IncomingCall call) async {
     final notifications = _outlets.notifications;
     if (notifications == null) return;
-    final (title, body) = await _describe(call);
+    final caller = await describeCaller(_center.directory, call);
     // The call may have stopped ringing while it was looked up.
     if (!_notified.contains(call.eventId)) return;
     // Nor may the settings or the app's state allow it any more, in which
@@ -322,8 +337,8 @@ class CallAlerts {
         roomId: call.roomId,
         callId: call.eventId,
       ),
-      title: title,
-      body: body,
+      title: caller.name,
+      body: incomingCallSubtitle(_localizations(), caller.room),
       labels: CallNotificationLabels(
         open: l10n.notificationOpenAction,
         answer: l10n.callAnswer,
@@ -331,33 +346,6 @@ class CallAlerts {
       ),
       ringsHere: call.kind == IncomingCallKind.ring,
     );
-  }
-
-  /// Who calls, and what kind of call it is, as the app tells it.
-  Future<(String, String)> _describe(IncomingCall call) async {
-    final directory = _center.directory;
-    String? callerName;
-    CallRoomInfo? room;
-    try {
-      callerName = (await directory.member(
-        call.roomId,
-        call.caller,
-      ))?.displayName;
-    } on HubException {
-      // The caller's user ID stands in for the name.
-    }
-    try {
-      room = await directory.room(call.roomId);
-    } on HubException {
-      // Without the room's name, the notification names the caller only.
-    }
-    final l10n = _localizations();
-    // As in the app: Meteor answers every call with the microphone only.
-    final kind = l10n.callIncomingVoice;
-    final body = room != null && !room.isDirect
-        ? '$kind · ${l10n.callIncomingInRoom(room.name)}'
-        : kind;
-    return (callerName ?? call.caller, body);
   }
 
   /// Also for a call never notified of here, whose push the system may
@@ -379,4 +367,44 @@ class CallAlerts {
     _ringing = const {};
     _setRingtone(false);
   }
+}
+
+/// Who calls, the room of the call and the picture to show for the caller.
+typedef CallerDescription = ({
+  String name,
+  CallRoomInfo? room,
+  String? avatarUrl,
+});
+
+/// Who calls on [call], as the app tells it.
+Future<CallerDescription> describeCaller(
+  CallDirectory directory,
+  IncomingCall call,
+) async {
+  RoomMemberProfile? member;
+  CallRoomInfo? room;
+  try {
+    member = await directory.member(call.roomId, call.caller);
+  } on HubException {
+    // The caller's user ID stands in for the name.
+  }
+  try {
+    room = await directory.room(call.roomId);
+  } on HubException {
+    // Without the room's name, the call is told of by its caller only.
+  }
+  return (
+    name: member?.displayName ?? call.caller,
+    room: room,
+    avatarUrl: member?.avatarUrl ?? room?.avatarUrl,
+  );
+}
+
+/// What kind of call it is, and where, as the app tells it.
+String incomingCallSubtitle(AppLocalizations l10n, CallRoomInfo? room) {
+  // As in the app: Meteor answers every call with the microphone only.
+  final kind = l10n.callIncomingVoice;
+  return room != null && !room.isDirect
+      ? '$kind · ${l10n.callIncomingInRoom(room.name)}'
+      : kind;
 }
