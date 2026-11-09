@@ -61,6 +61,14 @@ class FakeNotificationServer extends DBusObject {
   /// While set, `Notify` calls are received but not answered.
   Completer<void>? replyGate;
 
+  /// While set, `GetCapabilities` calls are received but not answered.
+  Completer<void>? capabilitiesGate;
+  final StreamController<void> _capabilityQuestions =
+      StreamController.broadcast(sync: true);
+
+  /// Each `GetCapabilities` call, as it comes in.
+  Stream<void> get capabilityQuestions => _capabilityQuestions.stream;
+
   /// Whether a notification the app closes is told closed, as real servers
   /// do; unset, the server has not got round to it yet.
   bool tellsCloses = true;
@@ -118,11 +126,16 @@ class FakeNotificationServer extends DBusObject {
         final replacesId = methodCall.values[1].asUint32();
         final id = replacesId != 0 ? replacesId : ++_lastId;
         final notification = ReceivedNotification(id, methodCall.values);
+        // Taken before the arrival is told, as whoever hears of it may set
+        // the gate for the next one.
+        final gate = replyGate;
         received.add(notification);
         _arrivals.add(notification);
-        await replyGate?.future;
+        await gate?.future;
         return DBusMethodSuccessResponse([DBusUint32(id)]);
       case 'GetCapabilities':
+        _capabilityQuestions.add(null);
+        await capabilitiesGate?.future;
         return DBusMethodSuccessResponse([DBusArray.string(capabilities)]);
       case 'CloseNotification':
         final id = methodCall.values[0].asUint32();

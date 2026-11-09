@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:dbus/dbus.dart';
 import 'package:meteor/services/call/call_notifications.dart';
 import 'package:meteor/services/linux_session_bus.dart';
@@ -125,6 +126,20 @@ class LinuxNotifications implements CallNotifications {
   /// on a notification, until the click itself arrives.
   final Map<int, String> _activationTokens = {};
 
+  /// The `Notify` calls sent whose answer has not been taken in yet. A
+  /// server may never answer, and the dbus client waits for as long as the
+  /// connection lasts, so the account changing and the server or the
+  /// connection going end the wait here.
+  final Set<_NotifyCall> _answersDue = {};
+
+  /// Presses on notifications whose `Notify` answer is not taken in yet: the
+  /// server shows a notification as it answers, and a busy app may take in
+  /// a press before that answer. They are kept until the answers due are in.
+  final Map<int, ({String action, String? token})> _earlyActions = {};
+
+  @visibleForTesting
+  int get earlyActionCount => _earlyActions.length;
+
   /// [handlers] receive what the user does with a notification.
   ///
   /// Connects ahead of the first notification. The returned future covers
@@ -150,18 +165,7 @@ class LinuxNotifications implements CallNotifications {
       })
       ..listen(_serverSignals(client, 'ActionInvoked', 'us'), (signal) {
         final id = signal.values[0].asUint32();
-        final token = _activationTokens.remove(id);
-        final action = signal.values[1].asString();
-        if (_keyOf(id) case (kind: _Kind.room, :final id)) {
-          switch (action) {
-            case _openAction:
-              _handlers.onOpened?.call(id);
-            case _markReadAction:
-              _handlers.onMarkedRead?.call(id);
-          }
-        } else if (_shownCalls[id] case final call?) {
-          _pressCall(call, action, token);
-        }
+        _act(id, signal.values[1].asString(), _activationTokens.remove(id));
       })
       ..listen(_serverSignals(client, 'NotificationReplied', 'us'), (signal) {
         if (_keyOf(signal.values[0].asUint32()) case (
@@ -186,6 +190,34 @@ class LinuxNotifications implements CallNotifications {
     _serverOwner = await client.getNameOwner(_serverName);
     _sendWaiting();
     unawaited(_bus.runIfConnected(_closeLeftovers));
+  }
+
+  void _act(int id, String action, String? token) {
+    if (_keyOf(id) case (kind: _Kind.room, :final id)) {
+      switch (action) {
+        case _openAction:
+          _handlers.onOpened?.call(id);
+        case _markReadAction:
+          _handlers.onMarkedRead?.call(id);
+      }
+    } else if (_shownCalls[id] case final call?) {
+      _pressCall(call, action, token);
+    } else if (_answersDue.isNotEmpty) {
+      _earlyActions[id] = (action: action, token: token);
+    }
+  }
+
+  /// Takes [call]'s answer, the notification [id], as in: a press on it
+  /// that came first acts now, and presses left once no answer is due were
+  /// on none of these.
+  void _answerTakenIn(_NotifyCall call, int? id) {
+    _answersDue.remove(call);
+    if (id != null) {
+      if (_earlyActions.remove(id) case (:final action, :final token)) {
+        _act(id, action, token);
+      }
+    }
+    if (_answersDue.isEmpty) _earlyActions.clear();
   }
 
   void _pressCall(NotifiedCall call, String action, String? token) {
@@ -295,6 +327,8 @@ class LinuxNotifications implements CallNotifications {
     _ids.clear();
     _shownCalls.clear();
     _activationTokens.clear();
+    _answersDue.clear();
+    _earlyActions.clear();
     _capabilities = null;
   }
 
@@ -402,35 +436,42 @@ class LinuxNotifications implements CallNotifications {
     final key = notification.key;
     final call = _NotifyCall();
     _calls[key] = call;
-    final reply = await _bus.run((client) async {
-      // Reconnecting takes a while, and the room may be read by then.
-      if (!identical(_calls[key], call)) {
-        return null;
-      }
-      final capabilities = await _capabilitiesOf(client);
-      if (!identical(_calls[key], call)) {
-        return null;
-      }
-      // Worked out per attempt: a new connection means the old ID is void.
-      call.serverGeneration = _serverGeneration;
-      final isCall = notification.callLabels != null;
-      final reply = await _call(client, 'Notify', [
-        const DBusString(_appName),
-        DBusUint32(_ids[key] ?? 0),
-        const DBusString(_appId),
-        DBusString(notification.title),
-        DBusString(notification.body),
-        DBusArray.string(_actionsOf(notification, capabilities)),
-        DBusDict.stringVariant(_hintsOf(notification, capabilities)),
-        // A call rings until it stops, which the app tells the server of.
-        DBusInt32(isCall ? _neverExpires : _serverDefaultTimeout),
-      ], replySignature: DBusSignature('u'));
-      if (reply == null) return null;
-      // The server that answered, unless it has just gone, in which case
-      // the ID is forgotten with it.
-      final server = isCall ? await _serverOf(client) : null;
-      return (id: reply.values.first.asUint32(), server: server);
-    });
+    final ({int id, String? server})? reply;
+    try {
+      reply = await _bus.run<({int id, String? server})?>((client) async {
+        // Reconnecting takes a while, and the room may be read by then.
+        if (!identical(_calls[key], call)) {
+          return null;
+        }
+        final capabilities = await _capabilitiesOf(client);
+        if (!identical(_calls[key], call)) {
+          return null;
+        }
+        // Worked out per attempt: a new connection means the old ID is void.
+        call.serverGeneration = _serverGeneration;
+        final isCall = notification.callLabels != null;
+        _answersDue.add(call);
+        final reply = await _call(client, 'Notify', [
+          const DBusString(_appName),
+          DBusUint32(_ids[key] ?? 0),
+          const DBusString(_appId),
+          DBusString(notification.title),
+          DBusString(notification.body),
+          DBusArray.string(_actionsOf(notification, capabilities)),
+          DBusDict.stringVariant(_hintsOf(notification, capabilities)),
+          // A call rings until it stops, which the app tells the server of.
+          DBusInt32(isCall ? _neverExpires : _serverDefaultTimeout),
+        ], replySignature: DBusSignature('u'));
+        if (reply == null) return null;
+        // The server that answered, unless it has just gone, in which case
+        // the ID is forgotten with it.
+        final server = isCall ? await _serverOf(client) : null;
+        return (id: reply.values.first.asUint32(), server: server);
+      });
+    } on Object {
+      _answerTakenIn(call, null);
+      rethrow;
+    }
 
     if (!identical(_calls[key], call)) {
       // Cancelled while on its way, so it must not stay up, and above all not
@@ -443,6 +484,9 @@ class LinuxNotifications implements CallNotifications {
           _shownCalls[reply.id] = shownCall;
         }
         unawaited(_closeNotification(reply.id));
+        _answerTakenIn(call, reply.id);
+      } else {
+        _answerTakenIn(call, null);
       }
       return;
     }
@@ -457,6 +501,7 @@ class LinuxNotifications implements CallNotifications {
         _saveCalls();
       }
     }
+    _answerTakenIn(call, reply?.id);
     if (call.next case final next?) {
       await _present(next);
     }
@@ -551,6 +596,8 @@ class LinuxNotifications implements CallNotifications {
     _ids.clear();
     _waiting.clear();
     _calls.clear();
+    _answersDue.clear();
+    _earlyActions.clear();
     _saveCalls();
     await Future.wait(ids.map(_closeNotification));
   }

@@ -20,7 +20,7 @@ void main() {
   late DBusServer bus;
   late DBusAddress address;
   late List<String> openedRooms;
-  late DBusClient client;
+  late _TestClient client;
   late LinuxNotifications notifications;
 
   setUp(() async {
@@ -28,7 +28,7 @@ void main() {
     bus = DBusServer();
     address = await bus.listenAddress(DBusAddress.unix(dir: socketDir));
     openedRooms = [];
-    client = DBusClient(address);
+    client = _TestClient(address);
     notifications = LinuxNotifications(connect: () => client);
   });
 
@@ -456,6 +456,186 @@ void main() {
         expect(callEvents, [r'decline $ring']);
       });
 
+      /// Presses [action] of notification [id] and returns once the press
+      /// has reached [notifications], which subscribed to it first.
+      Future<void> pressReached(int id, String action) async {
+        final pressed = DBusSignalStream(client, name: 'ActionInvoked').first;
+        await client.getId();
+        await server.invoke(id, action);
+        await pressed;
+        await pumpEventQueue();
+      }
+
+      test('a press that comes in before the answer naming its notification '
+          'counts once the answer is in', () async {
+        server.replyGate = Completer();
+        final showing = showCall(r'$ring');
+        final shown = await server.arrivals.first;
+
+        await pressReached(shown.id, 'call-decline');
+        server.replyGate!.complete();
+        await showing;
+        await pumpEventQueue();
+
+        expect(callEvents, [r'decline $ring']);
+      });
+
+      test('a press on a notification of none of the answers that were due '
+          'does not count for one shown later', () async {
+        await pressReached(1, 'call-decline');
+        server.replyGate = Completer();
+        final showing = showCall(r'$one');
+        await server.arrivals.first;
+        await pressReached(2, 'call-decline');
+        server.replyGate!.complete();
+        await showing;
+        server.replyGate = null;
+
+        await showCall(r'$two');
+        expect(server.received.map((notification) => notification.id), [1, 2]);
+        await pumpEventQueue();
+
+        expect(callEvents, isEmpty);
+      });
+
+      test('presses on notifications not of this app, while an answer is '
+          'due, are let go once it is in', () async {
+        server.replyGate = Completer();
+        final showing = showCall(r'$ring');
+        await server.arrivals.first;
+        for (var id = 100; id < 150; id++) {
+          await pressReached(id, 'call-decline');
+        }
+        expect(notifications.earlyActionCount, 50);
+
+        server.replyGate!.complete();
+        await showing;
+
+        expect(notifications.earlyActionCount, 0);
+        expect(callEvents, isEmpty);
+      });
+
+      test('nothing waits for an answer while the server is asked what it '
+          'can do', () async {
+        server.capabilitiesGate = Completer();
+        final showing = showCall(r'$ring');
+        await server.capabilityQuestions.first;
+
+        await pressReached(1, 'call-decline');
+        expect(notifications.earlyActionCount, 0);
+
+        server.capabilitiesGate!.complete();
+        await showing;
+        await pumpEventQueue();
+        expect(server.received.single.id, 1);
+        expect(callEvents, isEmpty);
+      });
+
+      test('the account changing ends the wait for an answer that may never '
+          'come', () async {
+        server.replyGate = Completer();
+        final showing = showCall(r'$ring');
+        await server.arrivals.first;
+        await pressReached(100, 'call-decline');
+
+        await notifications.closeAll();
+        expect(notifications.earlyActionCount, 0);
+        await pressReached(101, 'call-decline');
+        expect(notifications.earlyActionCount, 0);
+
+        server.replyGate!.complete();
+        await showing;
+        await pumpEventQueue();
+        expect(server.closedIds, [server.received.single.id]);
+      });
+
+      test('the last answer due failing lets go of the presses kept for '
+          'it', () async {
+        await showCall(r'$first');
+        server.replyGate = Completer();
+        client.garblesNameOwner = true;
+        final showing = showCall(r'$ring');
+        await server.arrivals.first;
+        await pressReached(100, 'call-decline');
+        expect(notifications.earlyActionCount, 1);
+
+        server.replyGate!.complete();
+        await expectLater(showing, throwsA(isA<DBusReplySignatureException>()));
+
+        expect(notifications.earlyActionCount, 0);
+      });
+
+      test(
+        'answers coming in the other order each take their own press',
+        () async {
+          final firstGate = server.replyGate = Completer();
+          final showingOne = showCall(r'$one');
+          final one = await server.arrivals.first;
+          final secondGate = server.replyGate = Completer();
+          final showingTwo = showCall(r'$two');
+          final two = await server.arrivals.first;
+          await pressReached(one.id, 'call-decline');
+          await pressReached(two.id, 'call-accept');
+
+          secondGate.complete();
+          await showingTwo;
+          await pumpEventQueue();
+          expect(callEvents, [r'answer $two null']);
+          expect(notifications.earlyActionCount, 1);
+
+          firstGate.complete();
+          await showingOne;
+          await pumpEventQueue();
+          expect(callEvents, [r'answer $two null', r'decline $one']);
+        },
+      );
+
+      test('a click, its token and the close all before the answer act '
+          'once, with the token', () async {
+        server.replyGate = Completer();
+        final showing = showCall(r'$ring');
+        final shown = await server.arrivals.first;
+        await press(shown.id, 'call-accept', token: 'token-1');
+        expect(notifications.earlyActionCount, 1);
+
+        server.replyGate!.complete();
+        await showing;
+        await pumpEventQueue();
+
+        expect(callEvents, [r'answer $ring token-1']);
+      });
+
+      test('a press kept for one taken back before the answer still reaches '
+          'the handlers', () async {
+        server.replyGate = Completer();
+        final showing = showCall(r'$ring');
+        final shown = await server.arrivals.first;
+        await pressReached(shown.id, 'call-decline');
+        await notifications.closeCall(r'$ring');
+
+        server.replyGate!.complete();
+        await showing;
+        await pumpEventQueue();
+
+        expect(callEvents, [r'decline $ring']);
+        expect(server.closedIds, [shown.id]);
+      });
+
+      test('a press kept for a server that went does not reach a notification '
+          'of the next one under the same ID', () async {
+        server.replyGate = Completer();
+        unawaited(showCall(r'$old'));
+        final old = await server.arrivals.first;
+        await pressReached(old.id, 'call-decline');
+
+        server = await restart(server);
+        await showCall(r'$new');
+        expect(server.received.single.id, old.id);
+        await pumpEventQueue();
+
+        expect(callEvents, isEmpty);
+      });
+
       test('one taken back on its way does not stay up', () async {
         server.replyGate = Completer();
         final showing = showCall(r'$ring');
@@ -691,4 +871,23 @@ void main() {
     await show(_roomA);
     expect(server.received, hasLength(1));
   });
+}
+
+/// A client whose bus may answer what it cannot read.
+class _TestClient extends DBusClient {
+  _TestClient(super.address);
+
+  /// Makes asking who owns a name fail as an unreadable answer does.
+  bool garblesNameOwner = false;
+
+  @override
+  Future<String?> getNameOwner(String name) async {
+    if (garblesNameOwner) {
+      throw DBusReplySignatureException(
+        'GetNameOwner',
+        DBusMethodSuccessResponse([const DBusUint32(0)]),
+      );
+    }
+    return super.getNameOwner(name);
+  }
 }
