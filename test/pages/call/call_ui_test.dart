@@ -1129,6 +1129,29 @@ void main() {
       }
     });
 
+    testWidgets('a call that keeps reconnecting says why, with a way to try '
+        'now', (tester) async {
+      final log = <String>[];
+      await pumpCallView(
+        tester,
+        status: const CallStatus(
+          CallStage.reconnecting,
+          failure: CallMediaFailed(CallMediaFailure.sfuUnreachable),
+        ),
+        media: mediaState(
+          session: talking().session,
+          phase: CallMediaPhase.reconnecting,
+          failure: CallMediaFailure.sfuUnreachable,
+        ),
+        log: log,
+      );
+      expect(find.text('Reconnecting…'), findsOneWidget);
+      expect(find.text('Could not reach the call server'), findsOneWidget);
+      expect(find.byTooltip('Hang up'), findsOneWidget);
+      await tester.tap(find.text('Try again'));
+      expect(log, ['retry']);
+    });
+
     testWidgets('asks for the microphone again', (tester) async {
       final log = <String>[];
       await pumpCallView(

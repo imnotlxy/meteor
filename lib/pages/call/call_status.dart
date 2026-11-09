@@ -72,16 +72,26 @@ CallStatus callStatusOf({
   if (session == null || session.own.state != OwnCallState.joined) {
     return const CallStatus(CallStage.connecting);
   }
+  // Media that keeps trying to connect again says why it has not yet, with
+  // the user still in the call, whoever else is.
+  final retrying = media.phase == CallMediaPhase.reconnecting
+      ? media.failure
+      : null;
+  final retryFailure = retrying == null ? null : CallMediaFailed(retrying);
   if (othersIn(session).isEmpty) {
     return CallStatus(
       direction == CallDirection.outgoing
           ? CallStage.ringing
           : CallStage.waiting,
+      failure: retryFailure,
     );
   }
   return switch (media.phase) {
     CallMediaPhase.connected => const CallStatus(CallStage.inCall),
-    CallMediaPhase.reconnecting => const CallStatus(CallStage.reconnecting),
+    CallMediaPhase.reconnecting => CallStatus(
+      CallStage.reconnecting,
+      failure: retryFailure,
+    ),
     CallMediaPhase.idle ||
     CallMediaPhase.connecting ||
     CallMediaPhase.failed => const CallStatus(CallStage.connecting),

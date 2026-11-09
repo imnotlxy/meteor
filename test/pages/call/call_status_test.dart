@@ -94,6 +94,27 @@ void main() {
       );
     });
 
+    test('stays in the call while the media tries to connect again, saying '
+        'why it has not yet', () {
+      for (final (others, stage) in [
+        ([bob], CallStage.reconnecting),
+        (<String>[], CallStage.ringing),
+      ]) {
+        final status = statusOf(
+          mediaState(
+            session: callSession(own: OwnCallState.joined, others: others),
+            phase: CallMediaPhase.reconnecting,
+            failure: CallMediaFailure.sfuUnreachable,
+          ),
+        );
+        expect(status.stage, stage);
+        expect(
+          (status.failure! as CallMediaFailed).failure,
+          CallMediaFailure.sfuUnreachable,
+        );
+      }
+    });
+
     test('ends over everything else', () {
       final status = statusOf(
         mediaState(

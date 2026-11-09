@@ -35,8 +35,8 @@ class CallMediaRoomParticipant {
 /// Why the SFU room ended without the controller ending it. Mirrors what
 /// matters of livekit_client's `DisconnectReason`.
 enum CallMediaRoomEnd {
-  /// The connection was lost and LiveKit's own reconnecting gave up; a new
-  /// connection may work.
+  /// The connection was lost, and resuming it did not work; a new
+  /// connection, with a new token, may.
   lost,
 
   /// Someone took this device's place in the room, or the room is gone:
@@ -53,7 +53,7 @@ class CallMediaRoomChanged extends CallMediaRoomEvent {
   const CallMediaRoomChanged();
 }
 
-/// LiveKit lost the connection and is getting it back by itself.
+/// LiveKit lost the connection and is resuming it by itself.
 class CallMediaRoomReconnecting extends CallMediaRoomEvent {
   const CallMediaRoomReconnecting();
 }
@@ -87,6 +87,15 @@ class CallSfuException implements Exception {
 
   @override
   String toString() => 'CallSfuException($cause)';
+}
+
+/// The SFU refused the token itself, as for a signature or grant it does
+/// not take, which a new token from the same service would not change.
+class CallSfuRefused extends CallSfuException {
+  const CallSfuRefused(super.cause);
+
+  @override
+  String toString() => 'CallSfuRefused($cause)';
 }
 
 /// An SFU room for one connection: made, connected once, then disposed.

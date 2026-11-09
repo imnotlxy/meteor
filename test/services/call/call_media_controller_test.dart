@@ -256,6 +256,7 @@ class FakeGuards implements AudioDeviceGuards {
 class FakeCatalog implements CallDeviceCatalog {
   var devices = <MediaDevice>[];
   final changed = StreamController<void>.broadcast();
+  Completer<void>? listGate;
 
   void replace(List<MediaDevice> now) {
     devices = now;
@@ -263,7 +264,10 @@ class FakeCatalog implements CallDeviceCatalog {
   }
 
   @override
-  Future<List<MediaDevice>> list() async => devices;
+  Future<List<MediaDevice>> list() async {
+    await listGate?.future;
+    return devices;
+  }
 
   @override
   Stream<void> get changes => changed.stream;
@@ -280,6 +284,7 @@ class Harness {
   Harness({
     CallSession? initial,
     this.noAudio = false,
+    Duration reconnectDelay = shortReconnectDelay,
     CallDeviceChoice choice = const CallDeviceChoice(
       audioInput: true,
       audioOutput: true,
@@ -298,7 +303,8 @@ class Harness {
       ),
       rooms: ({required encrypted, required devices}) async {
         final made = FakeRoom(log, encrypted: encrypted, devices: devices)
-          ..connectError = failConnect ? const CallSfuException('down') : null
+          ..connectError =
+              sfuError ?? (failConnect ? const CallSfuException('down') : null)
           ..connectGate = gateConnect ? Completer() : null
           ..microphoneGate = gateMicrophone ? Completer() : null;
         rooms.add(made);
@@ -307,8 +313,12 @@ class Harness {
       },
       devices: catalog,
       choice: choice,
+      firstReconnectDelay: reconnectDelay,
     );
   }
+
+  /// Short enough for tests to see the controller try again by itself.
+  static const shortReconnectDelay = Duration(milliseconds: 20);
 
   late final FakeLink link;
   final log = <String>[];
@@ -317,6 +327,7 @@ class Harness {
   final catalog = FakeCatalog();
   bool noAudio;
   var failConnect = false;
+  CallSfuException? sfuError;
   var gateConnect = false;
   var gateMicrophone = false;
   late final CallMediaController controller;
@@ -336,6 +347,13 @@ class Harness {
     return done.future.whenComplete(
       () => controller.state.removeListener(check),
     );
+  }
+
+  /// Waits for [line] in the log, for steps that publish no state.
+  Future<void> logged(String line) async {
+    while (!log.contains(line)) {
+      await pumpEventQueue(times: 1);
+    }
   }
 
   Future<CallMediaState> connected() =>
@@ -522,44 +540,295 @@ void main() {
       expect(h.room_.disposed, isTrue);
     });
 
-    test('a connection LiveKit lost for good is made again once with a new '
-        'token', () async {
+    test('a lost connection is made again with a new token, sending what '
+        'the user asked for and keeping the lease', () async {
       final h = Harness(initial: session());
       await h.controller.start();
+      await h.controller.setCameraEnabled(true);
       await h.connected();
       final first = h.room_;
+      final phases = <CallMediaPhase>[];
+      h.controller.state.addListener(
+        () => phases.add(h.controller.state.value.phase),
+      );
 
       first.end(CallMediaRoomEnd.lost);
-      await h.until((_) => h.rooms.length == 2);
-      await h.connected();
+      final state = await h.until(
+        (state) =>
+            state.phase == CallMediaPhase.connected && h.rooms.length == 2,
+      );
 
       expect(first.disposed, isTrue);
+      expect(phases, isNot(contains(CallMediaPhase.connecting)));
+      expect(phases, contains(CallMediaPhase.reconnecting));
       expect(h.log.where((line) => line.startsWith('connect')), [
         'connect ws://sfu.test jwt1',
         'connect ws://sfu.test jwt2',
       ]);
+      final sent = h.log
+          .skipWhile((line) => line != 'connect ws://sfu.test jwt2')
+          .where((line) => !line.startsWith('key'));
+      expect(sent, [
+        'connect ws://sfu.test jwt2',
+        'microphone true',
+        'camera true',
+        'mediaConnected',
+      ]);
+      expect(state.local.microphoneOn, isTrue);
+      expect(state.local.cameraOn, isTrue);
       expect(h.log.where((line) => line == 'lease'), hasLength(1));
+      expect(h.log.where((line) => line.startsWith('release')), isEmpty);
     });
 
-    test('a connection that does not get through is not tried again until '
-        'asked', () async {
+    test('every lost connection is made again, not only the first', () async {
       final h = Harness(initial: session());
       await h.controller.start();
       await h.connected();
 
+      for (final rooms in [2, 3]) {
+        h.room_.end(CallMediaRoomEnd.lost);
+        await h.until(
+          (state) =>
+              state.phase == CallMediaPhase.connected &&
+              h.rooms.length == rooms,
+        );
+      }
+      expect(h.log.where((line) => line.startsWith('connect')), hasLength(3));
+    });
+
+    test('a lost connection is tried again by itself while the SFU cannot be '
+        'reached, saying so, and at once when asked', () async {
+      final h = Harness(initial: session());
+      await h.controller.start();
+      await h.controller.setMicrophoneEnabled(false);
+      await h.controller.setCameraEnabled(true);
+      await h.connected();
+
       h.failConnect = true;
+      h.room_.end(CallMediaRoomEnd.lost);
+      final waiting = await h.until(
+        (state) => state.failure == CallMediaFailure.sfuUnreachable,
+      );
+      expect(waiting.phase, CallMediaPhase.reconnecting);
+      expect(waiting.local.microphoneWanted, isFalse);
+      expect(waiting.local.cameraWanted, isTrue);
+      expect(h.rooms[1].disposed, isTrue);
+
+      await h.until((_) => h.rooms.length == 4);
+      expect(h.state.phase, CallMediaPhase.reconnecting);
+      expect(h.state.failure, CallMediaFailure.sfuUnreachable);
+
+      h.failConnect = false;
+      final rooms = h.rooms.length;
+      await h.controller.retry();
+      expect(h.rooms, hasLength(rooms + 1));
+      expect(h.state.phase, CallMediaPhase.connected);
+      expect(h.state.failure, isNull);
+      expect(h.state.local.microphoneOn, isFalse);
+      expect(h.state.local.cameraOn, isTrue);
+      expect(h.log.where((line) => line.startsWith('release')), isEmpty);
+    });
+
+    test('a token the server cannot hand out yet is asked for again while '
+        'reconnecting', () async {
+      final h = Harness(initial: session());
+      await h.controller.start();
+      await h.connected();
+
+      h.link.tokenError = const HubException('down', code: HubErrorCode.server);
+      h.room_.end(CallMediaRoomEnd.lost);
+      await h.until(
+        (state) => state.failure == CallMediaFailure.sfuUnreachable,
+      );
+      expect(h.rooms, hasLength(1));
+
+      h.link.tokenError = null;
+      await h.until((state) => state.phase == CallMediaPhase.connected);
+      expect(h.rooms, hasLength(2));
+    });
+
+    test(
+      'a token refused for good while reconnecting fails the media',
+      () async {
+        final h = Harness(initial: session());
+        await h.controller.start();
+        await h.connected();
+
+        h.link.tokenError = const HubException(
+          'no',
+          code: HubErrorCode.forbidden,
+        );
+        h.room_.end(CallMediaRoomEnd.lost);
+        final state = await h.until(
+          (state) => state.phase == CallMediaPhase.failed,
+        );
+
+        expect(state.failure, CallMediaFailure.session);
+        expect(h.log.last, 'release guard1');
+      },
+    );
+
+    test('leaving while waiting to reconnect connects no more', () async {
+      final h = Harness(initial: session());
+      await h.controller.start();
+      await h.connected();
+      h.failConnect = true;
+      h.room_.end(CallMediaRoomEnd.lost);
+      await h.until(
+        (state) => state.failure == CallMediaFailure.sfuUnreachable,
+      );
+      final rooms = h.rooms.length;
+
+      final leaving = h.controller.leave();
+      h.link.tell(session(own: OwnCallState.idle));
+      await leaving;
+      await Future<void>.delayed(Harness.shortReconnectDelay * 5);
+
+      expect(h.rooms, hasLength(rooms));
+      expect(h.state.phase, CallMediaPhase.idle);
+      expect(h.state.failure, isNull);
+      expect(h.log.last, 'release guard1');
+    });
+
+    for (final waitingFor in ['a token', 'the SFU']) {
+      test('what the user turns off while the connection is made again is '
+          'never sent, waiting for $waitingFor', () async {
+        final h = Harness(initial: session());
+        await h.controller.start();
+        await h.controller.setCameraEnabled(true);
+        await h.connected();
+        final byToken = waitingFor == 'a token';
+        if (byToken) {
+          h.link.tokenGate = Completer();
+        } else {
+          h.gateConnect = true;
+        }
+
+        h.room_.end(CallMediaRoomEnd.lost);
+        await h.until((state) => state.phase == CallMediaPhase.reconnecting);
+        if (!byToken) {
+          await h.logged('connect ws://sfu.test jwt2');
+        }
+        await pumpEventQueue();
+        final muting = h.controller.setMicrophoneEnabled(false);
+        final hiding = h.controller.setCameraEnabled(false);
+        expect(h.state.local.microphoneWanted, isFalse);
+        expect(h.state.local.cameraWanted, isFalse);
+        if (byToken) {
+          h.link.tokenGate!.complete();
+        } else {
+          h.room_.connectGate!.complete();
+        }
+        await (muting, hiding).wait;
+        final state = await h.connected();
+
+        final again = h.log.skipWhile(
+          (line) => line != 'connect ws://sfu.test jwt2',
+        );
+        expect(again, isNot(contains('microphone true')));
+        expect(again, isNot(contains('camera true')));
+        expect(state.local.microphoneOn, isFalse);
+        expect(state.local.cameraOn, isFalse);
+      });
+    }
+
+    test('a microphone turned off while it is being turned on is off by the '
+        'time the call says it is connected', () async {
+      final h = Harness(initial: session());
+      h.gateMicrophone = true;
+      await h.controller.start();
+      await h.logged('connect ws://sfu.test jwt1');
+      await pumpEventQueue();
+
+      final muting = h.controller.setMicrophoneEnabled(false);
+      h.room_.microphoneGate!.complete();
+      final state = await h.connected();
+      await muting;
+
+      expect(state.local.microphoneOn, isFalse);
+      expect(h.log.where((line) => line.startsWith('microphone')).take(2), [
+        'microphone true',
+        'microphone false',
+      ]);
+    });
+
+    test('a retry asked for before leaving connects nothing once the call is '
+        'being left', () async {
+      final h = Harness(
+        initial: session(),
+        reconnectDelay: const Duration(hours: 1),
+      );
+      await h.controller.start();
+      await h.connected();
+      h.failConnect = true;
+      h.room_.end(CallMediaRoomEnd.lost);
+      await h.until(
+        (state) => state.failure == CallMediaFailure.sfuUnreachable,
+      );
+      final rooms = h.rooms.length;
+      final tokens = h.link.tokens;
+      bool captured(String line) =>
+          line.startsWith('microphone') || line.startsWith('camera');
+      final captures = h.log.where(captured).length;
+
+      // A device change holds the queue, so the retry waits behind it.
+      h.catalog.listGate = Completer();
+      h.catalog.replace([mic1]);
+      final retrying = h.controller.retry();
+      h.link.leaveGate = Completer();
+      final leaving = h.controller.leave();
+      h.failConnect = false;
+      h.catalog.listGate!.complete();
+      await retrying;
+
+      expect(h.rooms, hasLength(rooms));
+      expect(h.link.tokens, tokens);
+      expect(h.log.where(captured), hasLength(captures));
+
+      h.link.leaveGate!.complete();
+      h.link.tell(session(own: OwnCallState.idle));
+      await leaving;
+      expect(h.rooms, hasLength(rooms));
+      expect(h.state.phase, CallMediaPhase.idle);
+    });
+
+    test('a token the SFU refuses while reconnecting fails the media, giving '
+        'the lease back once', () async {
+      final h = Harness(initial: session());
+      await h.controller.start();
+      await h.connected();
+
+      h.sfuError = const CallSfuRefused('401');
       h.room_.end(CallMediaRoomEnd.lost);
       final state = await h.until(
         (state) => state.phase == CallMediaPhase.failed,
       );
-      expect(state.failure, CallMediaFailure.sfuUnreachable);
+      await Future<void>.delayed(Harness.shortReconnectDelay * 5);
+
+      expect(state.failure, CallMediaFailure.session);
       expect(h.rooms, hasLength(2));
+      expect(h.log.where((line) => line.startsWith('release')), [
+        'release guard1',
+      ]);
+    });
+
+    test('a connection that never got through is not tried again until '
+        'asked', () async {
+      final h = Harness(initial: session());
+      h.failConnect = true;
+      await h.controller.start();
+      final state = await h.until(
+        (state) => state.phase == CallMediaPhase.failed,
+      );
+      expect(state.failure, CallMediaFailure.sfuUnreachable);
+      await Future<void>.delayed(Harness.shortReconnectDelay * 5);
+      expect(h.rooms, hasLength(1));
       expect(h.log.last, 'release guard1');
 
       h.failConnect = false;
       await h.controller.retry();
       await h.connected();
-      expect(h.rooms, hasLength(3));
+      expect(h.rooms, hasLength(2));
     });
 
     test('a place on the SFU someone else took is not taken back by '

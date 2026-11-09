@@ -23,7 +23,10 @@ enum CallMediaPhase {
   connecting,
   connected,
 
-  /// LiveKit lost the connection and is getting it back.
+  /// The connection was lost and is being made again: by LiveKit, or once
+  /// that did not work, anew, until it gets through. Between the attempts,
+  /// [CallMediaState.failure] tells why the last one did not, and
+  /// [CallMediaController.retry] makes the next one now.
   reconnecting,
 
   /// See [CallMediaState.failure]; [CallMediaController.retry] tries again.
@@ -137,6 +140,9 @@ class CallMediaDevices {
 
 class CallMediaState {
   final CallMediaPhase phase;
+
+  /// Why the media failed, or while [CallMediaPhase.reconnecting], why the
+  /// last attempt did not get through.
   final CallMediaFailure? failure;
 
   /// The room's call as Rust last told of it, `null` until it did.
@@ -169,6 +175,12 @@ class CallMediaState {
   });
 }
 
+// Short, as every wait before connecting again, see AGENTS.md: the SFU
+// tells nothing of when it is back, and nothing waits for longer than the
+// server asked, which the token's request already waits out.
+const _firstReconnectDelay = Duration(seconds: 1);
+const _maxReconnectDelay = Duration(seconds: 10);
+
 /// The media of the call of [roomId]. [start] it to follow the call; it
 /// connects whenever this device is in the call, also when it was before,
 /// as after a hot restart, and disconnects when it is no longer.
@@ -180,7 +192,10 @@ class CallMediaController {
     CallMediaRoomFactory? rooms,
     CallDeviceCatalog? devices,
     CallDeviceChoice? choice,
-  }) : _engine = engine ?? CallMediaEngine.instance,
+    @visibleForTesting Duration firstReconnectDelay = _firstReconnectDelay,
+  }) : _firstDelay = firstReconnectDelay,
+       _reconnectDelay = firstReconnectDelay,
+       _engine = engine ?? CallMediaEngine.instance,
        _rooms = rooms ?? createLiveKitCallMediaRoom,
        _catalog = devices ?? const WebRtcDeviceCatalog(),
        _state = ValueNotifier(
@@ -198,6 +213,7 @@ class CallMediaController {
   final CallMediaRoomFactory _rooms;
   final CallDeviceCatalog _catalog;
   final ValueNotifier<CallMediaState> _state;
+  final Duration _firstDelay;
 
   ValueListenable<CallMediaState> get state => _state;
 
@@ -230,9 +246,14 @@ class CallMediaController {
   CallMediaKeyFeed? _keyFeed;
   final _unverified = <String, bool>{};
 
-  /// A connection that got through may be made again once when lost; one
-  /// that did not is not tried again by itself.
+  /// A connection that got through is made again whenever it is lost, for
+  /// as long as this device is in the call; one that did not is not tried
+  /// again by itself.
   var _mayReconnect = false;
+
+  /// The wait before the next attempt to connect again, which [retry] ends.
+  Timer? _nextAttempt;
+  Duration _reconnectDelay;
 
   /// Changes each time the connection being made or held is given up, so
   /// that the steps of one still under way stop at their next await.
@@ -281,6 +302,7 @@ class CallMediaController {
   Future<void> leave() async {
     _leaving = true;
     _connection++;
+    _cancelNextAttempt();
     try {
       await _link.leave(roomId);
     } finally {
@@ -292,28 +314,45 @@ class CallMediaController {
     }
   }
 
-  /// Tries again after [CallMediaPhase.failed].
-  Future<void> retry() => _serialized(() async {
-    if (_phase != CallMediaPhase.failed) return;
-    _setPhase(CallMediaPhase.idle);
-    await _follow();
-  });
+  /// Tries again after [CallMediaPhase.failed], or while reconnecting,
+  /// makes the next attempt now.
+  /// A retry asked for before the call was left, or before the connection
+  /// it was asked for was given up, makes none.
+  Future<void> retry() {
+    final connection = _connection;
+    return _serialized(() async {
+      if (!_current(connection) || !_inCall) return;
+      if (_nextAttempt?.isActive ?? false) return _connect(again: true);
+      if (_phase != CallMediaPhase.failed) return;
+      _setPhase(CallMediaPhase.idle);
+      await _follow();
+    });
+  }
 
-  Future<void> setMicrophoneEnabled(bool enabled) => _serialized(() async {
+  /// What the user wants holds from now on, also for a connection being
+  /// made meanwhile, which captures only once it got through; only the
+  /// capture waits its turn.
+  Future<void> setMicrophoneEnabled(bool enabled) {
+    if (_disposed) return Future.value();
     _microphoneWanted = enabled;
     _microphoneFailed = false;
     _publish();
-    final room = _connectedRoom;
-    if (room != null) await _captureMicrophone(room, _connection);
-  });
+    return _serialized(() async {
+      final room = _connectedRoom;
+      if (room != null) await _captureMicrophone(room, _connection);
+    });
+  }
 
-  Future<void> setCameraEnabled(bool enabled) => _serialized(() async {
+  Future<void> setCameraEnabled(bool enabled) {
+    if (_disposed) return Future.value();
     _cameraWanted = enabled;
     _cameraFailed = false;
     _publish();
-    final room = _connectedRoom;
-    if (room != null) await _captureCamera(room, _connection);
-  });
+    return _serialized(() async {
+      final room = _connectedRoom;
+      if (room != null) await _captureCamera(room, _connection);
+    });
+  }
 
   /// Captures from, or plays to, [device] from now on, where
   /// [CallMediaDevices.choice] lets the call choose its kind.
@@ -374,7 +413,13 @@ class CallMediaController {
   /// next await. What is left to clean up is the queue's.
   Future<void> _abandon() async {
     _connection++;
+    _cancelNextAttempt();
     await _room?.dispose();
+  }
+
+  void _cancelNextAttempt() {
+    _nextAttempt?.cancel();
+    _nextAttempt = null;
   }
 
   Future<void> _follow() async {
@@ -392,25 +437,76 @@ class CallMediaController {
     if (_phase == CallMediaPhase.idle) await _connect();
   }
 
-  Future<void> _connect() async {
+  /// Connects, or [again] after a connection that got through was lost,
+  /// which keeps the user in the call meanwhile and tries until it gets
+  /// through, as long as the SFU or the server that hands out its tokens
+  /// cannot be reached.
+  Future<void> _connect({bool again = false}) async {
     final connection = _connection;
-    _setPhase(CallMediaPhase.connecting);
+    _cancelNextAttempt();
+    if (again) {
+      // The failure of the attempt before stays until one gets through.
+      _phase = CallMediaPhase.reconnecting;
+      _publish();
+    } else {
+      _setPhase(CallMediaPhase.connecting);
+    }
     _mayReconnect = false;
     try {
       await _connectSteps(connection);
+      _reconnectDelay = _firstDelay;
     } on Exception catch (error) {
       if (!_current(connection)) {
         if (_leaving) return;
         await _closeRoom();
         return _setPhase(CallMediaPhase.idle);
       }
+      if (again && _unreachable(error)) {
+        await _closeRoom();
+        return _waitToReconnect();
+      }
       await _fail(switch (error) {
         CallMediaUnavailable() => CallMediaFailure.noAudioService,
-        HubException() => CallMediaFailure.session,
+        HubException() || CallSfuRefused() => CallMediaFailure.session,
         CallSfuException() => CallMediaFailure.sfuUnreachable,
         _ => CallMediaFailure.media,
       });
     }
+  }
+
+  /// The SFU, or the server that hands out its tokens, could not be reached
+  /// or answered with an error of its own, which may be over by the next
+  /// attempt. A token either refuses is refused again.
+  static bool _unreachable(Exception error) => switch (error) {
+    CallSfuRefused() => false,
+    CallSfuException() => true,
+    HubException(:final code) => switch (code) {
+      HubErrorCode.network ||
+      HubErrorCode.timeout ||
+      HubErrorCode.rateLimited ||
+      HubErrorCode.server => true,
+      _ => false,
+    },
+    _ => false,
+  };
+
+  void _waitToReconnect() {
+    _failure = CallMediaFailure.sfuUnreachable;
+    _publish();
+    final delay = _reconnectDelay;
+    final doubled = delay * 2;
+    _reconnectDelay = doubled > _maxReconnectDelay
+        ? _maxReconnectDelay
+        : doubled;
+    final connection = _connection;
+    _nextAttempt = Timer(delay, () {
+      _nextAttempt = null;
+      unawaited(
+        _serialized(() async {
+          if (_current(connection) && _inCall) await _connect(again: true);
+        }),
+      );
+    });
   }
 
   /// Each step's result is kept where cleaning up finds it before checking
@@ -490,10 +586,15 @@ class CallMediaController {
   }
 
   /// A capture that fails for a connection given up meanwhile tells nothing
-  /// about the device.
+  /// about the device. One the user changed their mind about while it was
+  /// under way is followed by what they want now.
   Future<void> _captureMicrophone(CallMediaRoom room, int connection) async {
     try {
-      await room.setMicrophoneEnabled(_microphoneWanted);
+      bool sent;
+      do {
+        sent = _microphoneWanted;
+        await room.setMicrophoneEnabled(sent);
+      } while (sent != _microphoneWanted && _current(connection));
     } on CallCaptureException {
       if (_current(connection)) _microphoneFailed = true;
     }
@@ -502,7 +603,11 @@ class CallMediaController {
 
   Future<void> _captureCamera(CallMediaRoom room, int connection) async {
     try {
-      await room.setCameraEnabled(_cameraWanted);
+      bool sent;
+      do {
+        sent = _cameraWanted;
+        await room.setCameraEnabled(sent);
+      } while (sent != _cameraWanted && _current(connection));
     } on CallCaptureException {
       if (_current(connection)) _cameraFailed = true;
     }
@@ -538,7 +643,7 @@ class CallMediaController {
         await _fail(CallMediaFailure.replaced);
       case CallMediaRoomEnd.lost when _mayReconnect:
         await _closeRoom();
-        await _connect();
+        await _connect(again: true);
       case CallMediaRoomEnd.lost:
         await _fail(CallMediaFailure.sfuUnreachable);
     }
@@ -567,6 +672,8 @@ class CallMediaController {
 
   /// The lease goes last, once the room's peer connections are closed.
   Future<void> _closeMedia() async {
+    _cancelNextAttempt();
+    _reconnectDelay = _firstDelay;
     await _closeRoom();
     await _deviceChanges?.cancel();
     _deviceChanges = null;

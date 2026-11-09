@@ -2,6 +2,7 @@
 // like everything else that reaches WebRTC (see call_media_engine.dart).
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:livekit_client/livekit_client.dart';
 // The engine is the only way to hand a room its peer connections, which
 // CallFrameEncryption needs to encrypt senders before they send anything.
@@ -14,6 +15,25 @@ import 'call_media_room.dart';
 import 'matrix_rtc_key_provider.dart';
 
 const _connectOptions = ConnectOptions(autoSubscribe: true);
+
+/// What livekit_client threw when connecting, told apart by whether another
+/// token may get through. The SFU answers 404 for a room it does not have,
+/// as after a restart, which the JWT service makes again with the next
+/// token, and a status of 0 when it gave none, as when it cannot be
+/// reached; any other client error is the token's own.
+@visibleForTesting
+CallSfuException sfuConnectFailure(Exception error) => switch (error) {
+  ConnectException(:final statusCode) when _refusesToken(statusCode) =>
+    CallSfuRefused(error),
+  _ => CallSfuException(error),
+};
+
+bool _refusesToken(int status) =>
+    status >= 400 &&
+    status < 500 &&
+    status != 404 &&
+    status != 408 &&
+    status != 429;
 
 /// A [CallMediaRoomFactory] for LiveKit rooms.
 Future<CallMediaRoom> createLiveKitCallMediaRoom({
@@ -61,12 +81,22 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
       if (!_disposed) _events.add(const CallMediaRoomChanged());
     };
     _listener = _room.createListener()
-      ..on<RoomReconnectingEvent>(
+      ..on<RoomResumingEvent>(
         (_) => _events.add(const CallMediaRoomReconnecting()),
       )
-      ..on<RoomReconnectedEvent>(
-        (_) => _events.add(const CallMediaRoomReconnected()),
-      )
+      // livekit_client tells of a full reconnect, not of resuming, as
+      // reconnecting.
+      ..on<RoomReconnectingEvent>((_) {
+        _rejoining = true;
+        _events.add(const CallMediaRoomReconnecting());
+      })
+      ..on<RoomReconnectedEvent>((_) {
+        _rejoining = false;
+        _events.add(const CallMediaRoomReconnected());
+      })
+      ..on<RoomAttemptReconnectEvent>((_) {
+        if (_rejoining) _rejoinFailed();
+      })
       ..on<RoomDisconnectedEvent>(_onDisconnected)
       ..on<RoomEvent>((event) {
         if (_changes(event)) _events.add(const CallMediaRoomChanged());
@@ -79,6 +109,15 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
   late final EventsListener<RoomEvent> _listener;
   final _events = StreamController<CallMediaRoomEvent>.broadcast(sync: true);
   bool _disposed = false;
+
+  /// livekit_client is joining the room anew, with the token it was first
+  /// given.
+  bool _rejoining = false;
+
+  /// livekit_client gave up and cleaned up after a connection that did not
+  /// get through, so there is nothing to disconnect.
+  bool _connectFailed = false;
+  Future<void>? _disconnecting;
 
   /// The room itself, for what the controller does not wrap, such as
   /// rendering.
@@ -111,6 +150,22 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
     }
   }
 
+  /// livekit_client tries joining anew with the same token again and again,
+  /// which can never get through once the SFU forgot the room, as a
+  /// restarted one has: only the JWT service makes it, when it hands out a
+  /// token, so the controller connects with a new one instead. Disconnecting
+  /// right away, before the next try is due, keeps livekit_client from
+  /// starting it: a disconnect during a try is undone by it, which then
+  /// joins under the same identity as the new connection.
+  void _rejoinFailed() {
+    _rejoining = false;
+    if (_disposed) return;
+    unawaited(_disconnect());
+    _events.add(const CallMediaRoomEnded(CallMediaRoomEnd.lost));
+  }
+
+  Future<void> _disconnect() => _disconnecting ??= _room.disconnect();
+
   @override
   Stream<CallMediaRoomEvent> get events => _events.stream;
 
@@ -119,7 +174,8 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
     try {
       await _room.connect(url, jwt, connectOptions: _connectOptions);
     } on Exception catch (error) {
-      throw CallSfuException(error);
+      _connectFailed = true;
+      throw sfuConnectFailure(error);
     }
   }
 
@@ -202,7 +258,7 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
     _encryption?.abandon();
     await _listener.dispose();
     try {
-      await _room.disconnect();
+      if (!_connectFailed) await _disconnect();
       await _room.dispose();
     } finally {
       await _encryption?.close();

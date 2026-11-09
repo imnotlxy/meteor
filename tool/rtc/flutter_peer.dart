@@ -28,10 +28,14 @@
 //       a controller for the call of `session` (CallSessionData), which gets
 //       `token` (CallTokenData) and the media keys `keys` (CallMediaKeyData)
 //       when it asks, and sends what `microphone` and `camera` ask for; with
-//       no `token` it waits for one when it asks
+//       no `token` it waits for one when it asks. Each later time it asks,
+//       as the hub would hand out a new token, it tells so (tokenWanted on
+//       stdout) and waits for `token` or `tokenFailed`
 //   {"op": "join", "intent", "microphone", "camera"}  joins through the
 //       controller, as the app does when someone starts or answers a call
 //   {"op": "token", "token", "keys"}  what the hub answers once joined
+//   {"op": "tokenFailed", "code"}  the hub could not get a token, failing
+//       with that HubErrorCode
 //   {"op": "session", "session"}  the call session changed
 //   {"op": "callMediaKey", "key"}  a new media key, as the hub tells of it
 //   {"op": "microphone" | "camera", "enabled"}  turns it on or off
@@ -43,8 +47,8 @@
 
 // Events on stdout: started (with `problem` if WebRTC could not start),
 // connected, e2ee, stats, error, hungUp, restarted, left; for a controller
-// also media (its state, each time it changes), mediaConnected and
-// leaveCall (what it asked of the session), and done (with the op). Anything else the process prints is
+// also media (its state, each time it changes), mediaConnected, tokenWanted
+// and leaveCall (what it asked of the session), and done (with the op). Anything else the process prints is
 // not JSON and is to be ignored.
 //
 // Where a process has no stdin and stdout to speak of, as on Android, build it
@@ -64,6 +68,7 @@ import 'package:meteor/services/call/call_media_key_feed.dart';
 import 'package:meteor/services/call/call_session_link.dart';
 import 'package:meteor/services/call/livekit_call_media_room.dart';
 import 'package:meteor/services/call/matrix_rtc_key_provider.dart';
+import 'package:meteor/services/native/hub.dart';
 
 const _control = String.fromEnvironment('RTC_PEER_CONTROL');
 
@@ -195,6 +200,14 @@ class _Peer {
           _keysOf(command),
         );
         _emit({'event': 'done', 'op': 'token'});
+      case 'tokenFailed':
+        _link!.refuse(
+          HubException(
+            'no token',
+            code: HubErrorCode.fromWire(command['code'] as String?),
+          ),
+        );
+        _emit({'event': 'done', 'op': 'tokenFailed'});
       case 'leaveCall':
         // Not awaited: the leave waits for leftCall, a later command.
         unawaited(
@@ -389,7 +402,8 @@ class _ScriptedLink implements CallSessionLink {
   _ScriptedLink(this._session, this._emit);
 
   CallSession _session;
-  final _joined = Completer<(CallToken, List<CallMediaKey>)>();
+  var _joined = Completer<(CallToken, List<CallMediaKey>)>();
+  var _asked = false;
   final left = Completer<void>();
   final void Function(Map<String, Object?>) _emit;
   final _sessions = StreamController<CallSession>.broadcast();
@@ -397,6 +411,8 @@ class _ScriptedLink implements CallSessionLink {
 
   void give(CallToken token, List<CallMediaKey> keys) =>
       _joined.complete((token, keys));
+
+  void refuse(HubException error) => _joined.completeError(error);
 
   void tell(CallSession session) {
     _session = session;
@@ -420,7 +436,14 @@ class _ScriptedLink implements CallSessionLink {
   }
 
   @override
-  Future<CallToken> token(String roomId) async => (await _joined.future).$1;
+  Future<CallToken> token(String roomId) async {
+    if (_asked) {
+      _joined = Completer();
+      _emit({'event': 'tokenWanted'});
+    }
+    _asked = true;
+    return (await _joined.future).$1;
+  }
 
   @override
   Future<List<CallMediaKey>> keys(String roomId) async =>

@@ -25,7 +25,7 @@ use std::{
     fs::{File, OpenOptions},
     io::{BufRead, BufReader, Write},
     process::{Child, ChildStdin, Command, Stdio},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
 
@@ -189,6 +189,21 @@ async fn until_decoded_both_ways(peer: &mut FlutterPeer, element_call: &mut Elem
         every.tick().await;
         if decoded_by_element_call(&element_call.stats().await) {
             break;
+        }
+    }
+}
+
+/// Waits until Element Call decoded more audio and video than it had by
+/// `before`.
+async fn until_decoded_since(element_call: &mut ElementCall, before: &Value) {
+    let mut every = tokio::time::interval(STATS_EVERY);
+    loop {
+        every.tick().await;
+        let now = element_call.stats().await;
+        let frames = number(&now["videoFramesDecoded"]) - number(&before["videoFramesDecoded"]);
+        let energy = number(&now["audioEnergy"]) - number(&before["audioEnergy"]);
+        if frames >= FRAMES && energy > 0.0 {
+            return;
         }
     }
 }
@@ -447,16 +462,7 @@ async fn controller_follows_the_session(setup: &str) {
             .await;
         peer.next(|event| event["event"] == "done" && event["op"] == "useDevice")
             .await;
-        let mut every = tokio::time::interval(STATS_EVERY);
-        loop {
-            every.tick().await;
-            let now = element_call.stats().await;
-            let frames = number(&now["videoFramesDecoded"]) - number(&before["videoFramesDecoded"]);
-            let energy = number(&now["audioEnergy"]) - number(&before["audioEnergy"]);
-            if frames >= FRAMES && energy > 0.0 {
-                break;
-            }
-        }
+        until_decoded_since(&mut element_call, &before).await;
     }
 
     until_decrypted_by_element_call(&mut element_call, &token.identity).await;
@@ -839,4 +845,141 @@ async fn media_of_element_call_in_matrix_2_0_mode_plays_once_its_late_key_arrive
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn media_of_element_call_in_compatibility_mode_plays_once_its_late_key_arrives() {
     media_plays_once_a_late_key_arrives("compatibility").await;
+}
+
+/// Well short of when livekit_client gives up rejoining with the token it
+/// has: its waits between tries alone add up to 44 s.
+const LIVEKIT_GIVES_UP: Duration = Duration::from_secs(30);
+
+/// What happens to the SFU under a call.
+#[derive(Clone, Copy, PartialEq)]
+enum SfuOutage {
+    /// It restarts at once, forgetting its rooms.
+    Restart,
+    /// It stops, and starts again only once the app said it cannot reach it.
+    Stop,
+}
+
+fn podman(args: &[&str]) {
+    let status = Command::new("podman")
+        .args(args)
+        .stdout(Stdio::null())
+        .status();
+    assert!(must(status).success(), "podman {args:?} failed");
+}
+
+/// An SFU that restarts under a call forgets its room, which only the JWT
+/// service makes, when it hands out a token. The app's call media joins
+/// again with a new token, asking for one for as long as the SFU is not
+/// back without ever giving up, sends the microphone and camera as the user
+/// left them, and someone joining then sees them.
+async fn connected_again_after(outage: SfuOutage) {
+    let setup = "matrix_2_0";
+    let KeyedCall {
+        meteor, room_id, ..
+    } = keyed_call(setup, "calls-live-sfu-outage", CallIntentData::Video).await;
+    let room = room_id.as_str();
+    let session = must(call_session(&meteor.account, room).await);
+    let token = must(call_livekit_token(&meteor.account, room).await);
+    let keys = must(call_media_keys(&meteor.account, room).await);
+    let mut peer = FlutterPeer::start();
+    peer.send(json!({
+        "op": "follow", "session": session, "token": token, "keys": keys,
+        "microphone": true, "camera": true,
+    }));
+    peer.until_media(|media| media["phase"] == "connected")
+        .await;
+    peer.next(|event| event["event"] == "mediaConnected").await;
+
+    let container = match env::var("RTC_SFU_CONTAINER") {
+        Ok(container) => container,
+        Err(_) => panic!("set RTC_SFU_CONTAINER, as `just rtc live-tests` does"),
+    };
+    let outage_began = Instant::now();
+    match outage {
+        SfuOutage::Restart => podman(&["restart", "--time", "0", &container]),
+        SfuOutage::Stop => podman(&["stop", "--time", "0", &container]),
+    }
+    peer.until_media(|media| media["phase"] != "connected")
+        .await;
+    let mut identity = token.identity;
+    let mut down = outage == SfuOutage::Stop;
+    let media = loop {
+        let event = peer
+            .next(|event| event["event"] == "tokenWanted" || event["event"] == "media")
+            .await;
+        if event["event"] == "media" {
+            // Neither given up nor started over: still in the call.
+            assert_ne!(event["phase"], "failed", "{event}");
+            assert_ne!(event["phase"], "connecting", "{event}");
+            if event["phase"] == "connected" {
+                break event;
+            }
+            if down && event["failure"] == "sfuUnreachable" {
+                assert_eq!(event["phase"], "reconnecting", "{event}");
+                podman(&["start", &container]);
+                down = false;
+            }
+            continue;
+        }
+        match call_livekit_token(&meteor.account, room).await {
+            Ok(token) => {
+                identity.clone_from(&token.identity);
+                let keys = must(call_media_keys(&meteor.account, room).await);
+                peer.send(json!({ "op": "token", "token": token, "keys": keys }));
+            }
+            Err(error) => {
+                peer.send(json!({ "op": "tokenFailed", "code": error.code.wire_name() }));
+            }
+        }
+    };
+    assert!(!down, "connected while the SFU was stopped");
+    let outage_took = outage_began.elapsed();
+    assert!(
+        outage_took < LIVEKIT_GIVES_UP,
+        "connected again only after {outage_took:?}, as if after LiveKit's own tries"
+    );
+    assert_eq!(media["microphoneOn"], true, "{media}");
+    assert_eq!(media["cameraOn"], true, "{media}");
+
+    // Element Call in the call before gets no further than the old token
+    // either, so someone else joins to look.
+    let witness = element_call_user(&homeserver_of(setup)).await;
+    must(invite_user_to_room(&meteor.account, room, &witness.user_id).await);
+    witness.joins(&room_id).await;
+    let mut element_call = ElementCall::joins(setup, &witness, &room_id);
+    let name = meteor.name.clone();
+    element_call
+        .until_media(|tiles| {
+            tile(tiles, &name).is_some_and(|tile| tile["muted"] == false && tile["video"] == true)
+        })
+        .await;
+    // The tiles show the same for media under a key that does not go with
+    // the identity it came from, which Element Call drops undecrypted. The
+    // frames that come before the key reaches someone joining late fail
+    // too, but none after.
+    let mut every = tokio::time::interval(STATS_EVERY);
+    loop {
+        every.tick().await;
+        if decoded_by_element_call(&element_call.stats().await) {
+            break;
+        }
+    }
+    let failed_before = undecryptable(&mut element_call, &identity).await.len();
+    let decoded = element_call.stats().await;
+    until_decoded_since(&mut element_call, &decoded).await;
+    let failed = undecryptable(&mut element_call, &identity).await;
+    assert_eq!(failed.len(), failed_before, "{failed:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
+async fn the_call_media_controller_connects_again_to_a_restarted_sfu() {
+    connected_again_after(SfuOutage::Restart).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
+async fn the_call_media_controller_connects_again_once_a_stopped_sfu_is_back() {
+    connected_again_after(SfuOutage::Stop).await;
 }
