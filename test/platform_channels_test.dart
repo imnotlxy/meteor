@@ -44,6 +44,7 @@ void main() {
       'video_metadata': {android, ios, macos, windows},
       'image_saver': {android, ios},
       'camera': {ios},
+      'qr_camera': {android},
     },
     'packages/meteor_speech': {
       'audio_transcription': {ios, macos},

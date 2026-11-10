@@ -29,7 +29,9 @@ class _FakeSession implements QrCameraSession {
   @override
   void close() => closed = true;
 
-  void start() => _events.add(const QrCameraStarted(Size(640, 480)));
+  void start([
+    QrCameraStarted picture = const QrCameraStarted(Size(640, 480)),
+  ]) => _events.add(picture);
 
   void fail(QrCameraProblem problem) => _events.add(QrCameraFailed(problem));
 
@@ -103,6 +105,22 @@ void _comeBack(WidgetTester tester) {
   tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
 }
 
+/// Whether the picture is drawn with left and right exchanged.
+bool _flipsSideways(WidgetTester tester) {
+  final turned = find.ancestor(
+    of: find.byType(Texture),
+    matching: find.byType(RotatedBox),
+  );
+  final picture = find.ancestor(of: turned, matching: find.byType(SizedBox));
+  final leftEdge = tester
+      .renderObject<RenderBox>(turned)
+      .localToGlobal(
+        Offset.zero,
+        ancestor: tester.renderObject<RenderBox>(picture.first),
+      );
+  return leftEdge.dx > 0;
+}
+
 const _front = QrCamera(id: '1', name: 'Front');
 const _back = QrCamera(id: '2', name: 'Back');
 
@@ -172,6 +190,117 @@ void main() {
 
     expect(backend.listings, 2);
     expect(backend.running.single.camera, _front);
+  });
+
+  testWidgets('a refusal only the settings undo offers them beside retry', (
+    tester,
+  ) async {
+    var settingsOpened = 0;
+    final backend = _FakeBackend(
+      QrCameraListing(
+        const [],
+        problem: QrCameraProblem.permissionDenied,
+        openAccessSettings: () => settingsOpened++,
+      ),
+    );
+    final l10n = await _pump(tester, backend);
+
+    expect(find.text(l10n.qrScannerPermissionDenied), findsOneWidget);
+    expect(find.text(l10n.retry), findsOneWidget);
+    await tester.tap(find.text(l10n.qrScannerOpenSettings));
+    await tester.pump();
+    expect(settingsOpened, 1);
+    expect(backend.listings, 1, reason: 'the settings are not a retry');
+
+    backend.listing = const QrCameraListing([_back]);
+    _goToBackground(tester);
+    _comeBack(tester);
+    await tester.pump();
+
+    expect(backend.running.single.camera, _back);
+    expect(find.text(l10n.qrScannerOpenSettings), findsNothing);
+  });
+
+  testWidgets('a refusal the system asks about again offers no settings', (
+    tester,
+  ) async {
+    final backend = _FakeBackend(
+      const QrCameraListing([], problem: QrCameraProblem.permissionDenied),
+    );
+    final l10n = await _pump(tester, backend);
+
+    expect(find.text(l10n.retry), findsOneWidget);
+    expect(find.text(l10n.qrScannerOpenSettings), findsNothing);
+  });
+
+  testWidgets('a camera failing later offers no settings', (tester) async {
+    final backend = _FakeBackend(
+      QrCameraListing(const [_back], openAccessSettings: () {}),
+    );
+    final l10n = await _pump(tester, backend);
+
+    backend.last.fail(QrCameraProblem.busy);
+    await tester.pump();
+
+    expect(find.text(l10n.qrScannerBusy), findsOneWidget);
+    expect(find.text(l10n.qrScannerOpenSettings), findsNothing);
+  });
+
+  testWidgets('a picture that lies as the sensor does is turned upright', (
+    tester,
+  ) async {
+    final backend = _FakeBackend(const QrCameraListing([_back]));
+    await _pump(tester, backend);
+
+    backend.last.start(const QrCameraStarted(Size(480, 640), quarterTurns: 1));
+    await tester.pump();
+
+    final texture = find.byType(Texture);
+    final turned = tester.widget<RotatedBox>(
+      find.ancestor(of: texture, matching: find.byType(RotatedBox)),
+    );
+    expect(turned.quarterTurns, 1);
+    expect(tester.getSize(texture), const Size(640, 480));
+    expect(tester.getSize(find.byWidget(turned)), const Size(480, 640));
+    expect(_flipsSideways(tester), isFalse);
+  });
+
+  testWidgets('follows the display as it turns under an open camera', (
+    tester,
+  ) async {
+    final backend = _FakeBackend(const QrCameraListing([_back]));
+    await _pump(tester, backend);
+    backend.last.start(const QrCameraStarted(Size(480, 640), quarterTurns: 1));
+    await tester.pump();
+
+    backend.last.start(const QrCameraStarted(Size(640, 480)));
+    await tester.pump();
+
+    final texture = find.byType(Texture);
+    expect(
+      tester
+          .widget<RotatedBox>(
+            find.ancestor(of: texture, matching: find.byType(RotatedBox)),
+          )
+          .quarterTurns,
+      0,
+    );
+    expect(tester.getSize(texture), const Size(640, 480));
+    expect(backend.sessions, hasLength(1), reason: 'the camera stays open');
+  });
+
+  testWidgets('a camera facing the user shows them as a mirror would', (
+    tester,
+  ) async {
+    final backend = _FakeBackend(const QrCameraListing([_front]));
+    await _pump(tester, backend);
+
+    backend.last.start(
+      const QrCameraStarted(Size(480, 640), quarterTurns: 3, mirrored: true),
+    );
+    await tester.pump();
+
+    expect(_flipsSideways(tester), isTrue);
   });
 
   testWidgets('no cameras found reads as no camera', (tester) async {

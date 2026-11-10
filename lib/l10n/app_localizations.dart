@@ -10387,6 +10387,12 @@ abstract class AppLocalizations {
   /// **'Allow Meteor to use the camera in your system settings, then try again.'**
   String get qrScannerPermissionDeniedHint;
 
+  /// No description provided for @qrScannerOpenSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Open settings'**
+  String get qrScannerOpenSettings;
+
   /// No description provided for @qrScannerNoCamera.
   ///
   /// In en, this message translates to:

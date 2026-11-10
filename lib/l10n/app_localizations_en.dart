@@ -6488,6 +6488,9 @@ class AppLocalizationsEn extends AppLocalizations {
       'Allow Meteor to use the camera in your system settings, then try again.';
 
   @override
+  String get qrScannerOpenSettings => 'Open settings';
+
+  @override
   String get qrScannerNoCamera => 'No camera found';
 
   @override

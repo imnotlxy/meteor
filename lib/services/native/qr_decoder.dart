@@ -96,6 +96,10 @@ class QrDecoder {
     ).cast(),
   );
 
+  /// Gives up a handle of [handleForCamera] that no camera took.
+  static void releaseHandle(QrDecoderHandle handle) =>
+      _meteorQrDecoderRelease(handle.decoder);
+
   void dispose() {
     if (_handle == nullptr) {
       return;

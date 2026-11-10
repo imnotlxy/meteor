@@ -1,7 +1,8 @@
 import 'dart:io';
-import 'dart:ui' show Size;
+import 'dart:ui' show Size, VoidCallback;
 
 import 'package:meteor/services/native/qr_decoder.dart';
+import 'package:meteor/widgets/qr_scanner/android_qr_camera_backend.dart';
 import 'package:meteor/widgets/qr_scanner/linux_qr_camera_backend.dart';
 
 /// Why the scanner shows no picture.
@@ -30,18 +31,31 @@ class QrCameraListing {
   final List<QrCamera> cameras;
   final QrCameraProblem? problem;
 
-  const QrCameraListing(this.cameras, {this.problem});
+  /// Shows the system's settings where the user allows the camera, on
+  /// platforms that stop asking after a refusal; null where looking again
+  /// asks again.
+  final VoidCallback? openAccessSettings;
+
+  const QrCameraListing(this.cameras, {this.problem, this.openAccessSettings});
 }
 
 sealed class QrCameraEvent {
   const QrCameraEvent();
 }
 
-/// The preview shows frames of [frameSize].
+/// The preview shows frames of [frameSize] once its texture is turned
+/// clockwise by [quarterTurns] and then, if [mirrored], flipped sideways.
+/// Reported again when that changes, as when the display turns.
 final class QrCameraStarted extends QrCameraEvent {
   final Size frameSize;
+  final int quarterTurns;
+  final bool mirrored;
 
-  const QrCameraStarted(this.frameSize);
+  const QrCameraStarted(
+    this.frameSize, {
+    this.quarterTurns = 0,
+    this.mirrored = false,
+  });
 }
 
 /// The camera stopped for good; its session still has to be closed.
@@ -84,8 +98,15 @@ abstract interface class QrCameraBackend {
   /// May ask the user for camera access.
   QrCameraLookup listCameras();
 
-  static QrCameraBackend forPlatform() =>
-      Platform.isLinux ? LinuxQrCameraBackend() : const _NoQrCameraBackend();
+  static QrCameraBackend forPlatform() {
+    if (Platform.isLinux) {
+      return LinuxQrCameraBackend();
+    }
+    if (Platform.isAndroid) {
+      return AndroidQrCameraBackend();
+    }
+    return const _NoQrCameraBackend();
+  }
 }
 
 /// Platforms whose camera backend is still to come.

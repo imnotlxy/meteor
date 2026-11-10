@@ -22,6 +22,14 @@ A workspace build turns on the features any crate asks for in every crate, so a 
 
 The app and the packages under `packages/` are one pub workspace: `flutter pub get` at the root resolves them together into the root `pubspec.lock`, so a package is analyzed and tested with the versions the app ships. Run a package's tests with `flutter test` in its directory. `packages/meteor_fcm` stays outside, as the committed tree does not depend on Firebase, and has its own `pubspec.lock`.
 
+The Kotlin of `packages/meteor_media` has JVM unit tests, run from `android/`:
+
+```sh
+./gradlew :meteor_media:testDebugUnitTest
+```
+
+The QR scanner's camera can be tried on the Android emulator: start it with `-camera-back virtualscene -virtualscene-poster wall=code.png`, and walk the camera to the poster with `adb emu automation play Walk_to_image_room`.
+
 ## Tests against a real homeserver
 
 Some Rust tests are ignored unless a homeserver is given. They run the app's stack from sign-in through sync to the timeline against any server with the accounts `tpl1` to `tpl3` (password: the name followed by `-pass`):

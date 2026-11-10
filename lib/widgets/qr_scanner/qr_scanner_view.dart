@@ -37,15 +37,16 @@ final class _Starting extends _ScannerState {
 
 final class _Previewing extends _ScannerState {
   final int textureId;
-  final Size frameSize;
+  final QrCameraStarted picture;
 
-  const _Previewing(this.textureId, this.frameSize);
+  const _Previewing(this.textureId, this.picture);
 }
 
 final class _Problem extends _ScannerState {
   final QrCameraProblem problem;
+  final VoidCallback? openAccessSettings;
 
-  const _Problem(this.problem);
+  const _Problem(this.problem, {this.openAccessSettings});
 }
 
 final class _Scanned extends _ScannerState {
@@ -102,7 +103,9 @@ class _QrScannerViewState extends State<QrScannerView> {
         (found.cameras.isEmpty ? QrCameraProblem.noCamera : null);
     if (problem != null) {
       _releaseCameras();
-      _setState(_Problem(problem));
+      _setState(
+        _Problem(problem, openAccessSettings: found.openAccessSettings),
+      );
       return;
     }
     _cameras = found.cameras;
@@ -132,12 +135,12 @@ class _QrScannerViewState extends State<QrScannerView> {
     _setState(const _Starting());
     _events = session.events.listen((event) {
       switch (event) {
-        case QrCameraStarted(:final frameSize):
+        case QrCameraStarted():
           final textureId = session.textureId;
           _setState(
             textureId == null
                 ? const _Problem(QrCameraProblem.unavailable)
-                : _Previewing(textureId, frameSize),
+                : _Previewing(textureId, event),
           );
         case QrCameraFailed(:final problem):
           _closeSession();
@@ -220,13 +223,14 @@ class _QrScannerViewState extends State<QrScannerView> {
           semanticsLabel: l10n.qrScannerStarting,
         ),
       ),
-      _Previewing(:final textureId, :final frameSize) => _Preview(
+      _Previewing(:final textureId, :final picture) => _Preview(
         textureId: textureId,
-        frameSize: frameSize,
+        picture: picture,
       ),
-      _Problem(:final problem) => _ProblemView(
+      _Problem(:final problem, :final openAccessSettings) => _ProblemView(
         problem: problem,
         onRetry: problem == QrCameraProblem.unavailable ? null : _retry,
+        onOpenSettings: openAccessSettings,
       ),
       _Scanned() => StatusView(
         icon: Icons.check_circle_outline_rounded,
@@ -259,14 +263,15 @@ class _QrScannerViewState extends State<QrScannerView> {
 
 /// The camera's picture, filling the view, with a hint to aim it.
 class _Preview extends StatelessWidget {
-  const _Preview({required this.textureId, required this.frameSize});
+  const _Preview({required this.textureId, required this.picture});
 
   final int textureId;
-  final Size frameSize;
+  final QrCameraStarted picture;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final frameSize = picture.frameSize;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -275,7 +280,13 @@ class _Preview extends StatelessWidget {
             fit: BoxFit.cover,
             child: SizedBox.fromSize(
               size: frameSize.isEmpty ? const Size(4, 3) : frameSize,
-              child: Texture(textureId: textureId),
+              child: Transform.flip(
+                flipX: picture.mirrored,
+                child: RotatedBox(
+                  quarterTurns: picture.quarterTurns,
+                  child: Texture(textureId: textureId),
+                ),
+              ),
             ),
           ),
         ),
@@ -307,10 +318,15 @@ class _Preview extends StatelessWidget {
 }
 
 class _ProblemView extends StatelessWidget {
-  const _ProblemView({required this.problem, required this.onRetry});
+  const _ProblemView({
+    required this.problem,
+    required this.onRetry,
+    required this.onOpenSettings,
+  });
 
   final QrCameraProblem problem;
   final VoidCallback? onRetry;
+  final VoidCallback? onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -347,6 +363,13 @@ class _ProblemView extends StatelessWidget {
       title: title,
       message: message,
       onRetry: onRetry,
+      secondaryAction: onOpenSettings == null
+          ? null
+          : OutlinedButton.icon(
+              onPressed: onOpenSettings,
+              icon: const Icon(Icons.settings_outlined),
+              label: Text(l10n.qrScannerOpenSettings),
+            ),
     );
   }
 }

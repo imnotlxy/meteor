@@ -6488,6 +6488,9 @@ class AppLocalizationsZh extends AppLocalizations {
       'Allow Meteor to use the camera in your system settings, then try again.';
 
   @override
+  String get qrScannerOpenSettings => 'Open settings';
+
+  @override
   String get qrScannerNoCamera => 'No camera found';
 
   @override
@@ -13083,6 +13086,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get qrScannerPermissionDeniedHint => '请在系统设置中允许 Meteor 使用相机，然后重试。';
+
+  @override
+  String get qrScannerOpenSettings => '打开设置';
 
   @override
   String get qrScannerNoCamera => '未找到相机';

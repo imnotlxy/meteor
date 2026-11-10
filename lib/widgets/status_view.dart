@@ -12,14 +12,17 @@ class StatusView extends StatelessWidget {
     super.key,
   }) : assert(title != null || message != null),
        isError = false,
-       onRetry = null;
+       onRetry = null,
+       secondaryAction = null;
 
-  /// A failed load, with a retry button when [onRetry] is given.
+  /// A failed load, with a retry button when [onRetry] is given, and
+  /// [secondaryAction] beside it as another way out.
   const StatusView.error({
     required String this.message,
     this.title,
     this.icon = Icons.error_outline_rounded,
     this.onRetry,
+    this.secondaryAction,
     super.key,
   }) : isError = true,
        action = null;
@@ -31,6 +34,7 @@ class StatusView extends StatelessWidget {
   final String? message;
   final Widget? action;
   final VoidCallback? onRetry;
+  final Widget? secondaryAction;
   final bool isError;
 
   @override
@@ -40,6 +44,7 @@ class StatusView extends StatelessWidget {
     final title = this.title;
     final message = this.message;
     final onRetry = this.onRetry;
+    final secondaryAction = this.secondaryAction;
     final action =
         this.action ??
         (onRetry == null
@@ -78,7 +83,15 @@ class StatusView extends StatelessWidget {
                   color: colorScheme.onSurfaceVariant,
                 ),
               ),
-            if (action != null) ...[const SizedBox(height: 16), action],
+            if (action != null || secondaryAction != null) ...[
+              const SizedBox(height: 16),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [?action, ?secondaryAction],
+              ),
+            ],
           ],
         ),
       ),
