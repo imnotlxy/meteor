@@ -432,6 +432,75 @@ fn a_committed_batch_clears_the_failures() -> TestResult {
 }
 
 #[test]
+fn a_batch_set_aside_moves_no_position_and_clears_no_failure() -> TestResult {
+    let mut connection = e2ee_connection(Some("pos"));
+    let first = refused(&mut connection, UNAVAILABLE)?;
+    let outgoing = connection.next_request(e2ee_input("token"))?;
+    let batch = connection.on_response(outgoing.token, v5::Response::new("next".to_owned()))?;
+
+    connection.set_aside(batch.id())?;
+
+    assert_eq!(connection.pos(), Some("pos"));
+    assert_eq!(connection.set_aside(batch.id()), Err(Stale));
+    let second = refused(&mut connection, UNAVAILABLE)?;
+    let delays = [first, second].map(|recovery| match recovery {
+        Recovery::Retry(backoff) => Some(backoff.delay),
+        _ => None,
+    });
+    assert_eq!(
+        delays,
+        [Some(Duration::from_secs(1)), Some(Duration::from_secs(2))]
+    );
+    Ok(())
+}
+
+fn progress(connection: &Connection) -> (Option<String>, bool, bool) {
+    let pos = connection.pos().map(str::to_owned);
+    (pos, connection.is_running(), connection.has_whole_list())
+}
+
+#[test]
+fn setting_aside_lets_go_of_nothing_but_the_batch_that_awaits_its_commit() -> TestResult {
+    let grown_window = Some((0, 199));
+    let connections = [
+        (rooms_connection(None), grown_window),
+        (e2ee_connection(Some("pos")), None),
+    ];
+    for (mut connection, window) in connections {
+        turn(&mut connection, answer("older", 300))?;
+        let (_, settled) = turn(&mut connection, answer("old", 300))?;
+        let before = progress(&connection);
+        assert_eq!(connection.is_running(), window.is_some());
+
+        assert_eq!(connection.set_aside(settled.id()), Err(Stale), "idle");
+        let outgoing = connection.next_request(RequestInput::default())?;
+        assert_eq!(list_range(&outgoing), window);
+
+        assert_eq!(connection.set_aside(settled.id()), Err(Stale), "asked");
+        assert_eq!(
+            connection.next_request(RequestInput::default()).err(),
+            Some(Busy::AwaitingAnswer(outgoing.token))
+        );
+        let batch = connection.on_response(outgoing.token, answer("new", 300))?;
+
+        assert_eq!(connection.set_aside(settled.id()), Err(Stale), "answered");
+        assert_eq!(
+            connection.next_request(RequestInput::default()).err(),
+            Some(Busy::AwaitingCommit(batch.id()))
+        );
+        assert_eq!(progress(&connection), before);
+
+        connection.set_aside(batch.id())?;
+
+        assert_eq!(progress(&connection), before);
+        let next = connection.next_request(RequestInput::default())?;
+        assert_eq!(next.request.pos.as_deref(), Some("old"));
+        assert_eq!(list_range(&next), window);
+    }
+    Ok(())
+}
+
+#[test]
 fn sync_failing_against_a_reachable_server_counts_as_lasting_whatever_the_failure() -> TestResult {
     let mut connection = rooms_connection(Some("pos"));
 

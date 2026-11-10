@@ -289,6 +289,7 @@ impl Walk {
         for batch in batches.collect::<Vec<_>>() {
             assert_eq!(self.connection.commit(batch), Err(Stale));
             assert_eq!(self.connection.abandon(batch), Err(Stale));
+            assert_eq!(self.connection.set_aside(batch), Err(Stale));
         }
         assert_eq!(self.connection.pos().map(str::to_owned), pos);
         Ok(())

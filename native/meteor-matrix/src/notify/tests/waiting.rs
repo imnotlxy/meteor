@@ -2,13 +2,22 @@
 //! event, the end of the session or the platform ends.
 
 use super::*;
-use crate::crypto::{VerificationHold, pause};
+use crate::crypto::{
+    VerificationHold,
+    pause::{self, Pause},
+};
 use crate::notify::STANDALONE_TURNS;
+use crate::notify::standalone::{
+    leave_alone,
+    stand_in::{self, Rest},
+};
 use crate::testing::ScratchDir;
+use futures_util::FutureExt;
 use meteor_sync::{
     PUSH_KEY_NEWS_CONNECTION, PUSH_KEYS_CONNECTION, PUSH_ROOM_CONNECTION, ROOMS_CONNECTION,
 };
-use tokio::task::JoinHandle;
+use std::time::Duration;
+use tokio::{sync::mpsc::UnboundedReceiver, task::JoinHandle};
 
 fn until_decrypted(cancel: &CancellationToken) -> Resolving {
     Resolving {
@@ -190,6 +199,128 @@ async fn the_platform_ends_a_wait_and_gets_all_that_was_taken_back() {
     assert!(lease.is_ok(), "{:?}", lease.err());
     drop(lease);
     main.close().await;
+}
+
+/// Counted as they arrive, as the server keeps no record of the ones an
+/// outage answers.
+fn key_requests(server: &TestServer) -> usize {
+    let bodies = server.requests.json_bodies("/sync");
+    let asked_for_keys = |body: &&Value| body["conn_id"] == PUSH_KEYS_CONNECTION;
+    bodies.iter().filter(asked_for_keys).count()
+}
+
+/// Both read while the wait stands still, when none is on its way.
+fn requests_of_the_wait(server: &TestServer) -> (usize, usize) {
+    (key_requests(server), news_requests(server))
+}
+
+const KEY_REQUEST_FAILED: &str = "notify.key_wait.request_failed";
+
+/// Lets the wait go on from a failed request to the rest that has to follow
+/// it, with the next failure stopped on its way: a wait that asked again
+/// without resting would get there first.
+async fn rest_after(failed: &Pause, rests: &mut UnboundedReceiver<Rest>) -> (Rest, Arc<Pause>) {
+    let failed_again = pause::arm(KEY_REQUEST_FAILED);
+    failed.release();
+    tokio::select! {
+        biased;
+        rest = rests.recv() => match rest {
+            Some(rest) => (rest, failed_again),
+            None => panic!("the wait took no rest"),
+        },
+        () = failed_again.until_arrived() => panic!("asked again without a rest"),
+    }
+}
+
+/// The server tells of the keys at once to whoever asks for news of them, so
+/// a wait that went back to asking after each failure would never rest. It
+/// asks for nothing while it rests, for longer after each failure, and for
+/// as long as the server says if that is longer still.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wait_rests_after_each_failure_to_hand_out_keys_before_it_asks_again() {
+    let mut rests = stand_in::rests();
+    let (gone, _) = pushed_without_its_key("notify-wait-keys-fail").await;
+    let fetching = start_waiting(&gone, &CancellationToken::new());
+    until_asked_for_news(&gone.server, 1, &fetching).await;
+
+    let failed = pause::arm(KEY_REQUEST_FAILED);
+    let trouble = Route::with_status("502 Bad Gateway", json!({}));
+    let keys = PUSH_KEYS_CONNECTION.to_owned();
+    gone.server.state().outages.push((keys.clone(), trouble));
+    gone.server.state().to_device_limit = None;
+    failed.until_arrived().await;
+    let (asked_for_keys, asked_for_news) = requests_of_the_wait(&gone.server);
+
+    let (rest, failed) = rest_after(&failed, &mut rests).await;
+    assert_eq!(rest.wait, Duration::from_secs(1));
+    let asked = requests_of_the_wait(&gone.server);
+    assert_eq!(asked, (asked_for_keys, asked_for_news));
+    rest.end();
+    failed.until_arrived().await;
+    let asked = requests_of_the_wait(&gone.server);
+    assert_eq!(asked, (asked_for_keys + 1, asked_for_news));
+
+    let (rest, failed) = rest_after(&failed, &mut rests).await;
+    assert_eq!(rest.wait, Duration::from_secs(2));
+    let limited = Route::with_status(
+        "429 Too Many Requests",
+        json!({ "errcode": "M_LIMIT_EXCEEDED", "error": "slow down" }),
+    )
+    .with_header("retry-after", "3600");
+    gone.server.state().outages = vec![(keys, limited)];
+    let asked = requests_of_the_wait(&gone.server);
+    assert_eq!(asked, (asked_for_keys + 1, asked_for_news));
+    rest.end();
+    failed.until_arrived().await;
+
+    let (rest, _) = rest_after(&failed, &mut rests).await;
+    assert_eq!(rest.wait, Duration::from_secs(3600));
+    let asked = requests_of_the_wait(&gone.server);
+    assert_eq!(asked, (asked_for_keys + 2, asked_for_news));
+    gone.server.state().outages.clear();
+    rest.end();
+    assert_eq!(body_of(&finished(fetching.await)), Some("at last"));
+    assert_eq!(news_requests(&gone.server), asked_for_news);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rest_lasts_for_all_of_its_wait() {
+    let mut resting = Box::pin(leave_alone(Duration::from_secs(3600)));
+    assert!((&mut resting).now_or_never().is_none());
+    let mut resting = {
+        tokio::time::sleep(Duration::from_secs(3599)).await;
+        assert!((&mut resting).now_or_never().is_none());
+        resting
+    };
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!((&mut resting).now_or_never().is_some());
+}
+
+/// No waiting changes a store that does not take the keys in, and the server
+/// would be asked for them over and over. The write that fails is the one of
+/// the whole batch: the one before it is of the Olm session alone, which the
+/// machine goes on without.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_store_that_fails_to_take_keys_in_ends_the_wait() {
+    let (gone, _) = pushed_without_its_key("notify-wait-store-fails").await;
+    let fetching = start_waiting(&gone, &CancellationToken::new());
+    until_asked_for_news(&gone.server, 1, &fetching).await;
+
+    let of_the_session = pause::arm("crypto.save.changes");
+    gone.server.state().to_device_limit = None;
+    of_the_session.until_arrived().await;
+    let of_the_batch = pause::arm("crypto.save.changes");
+    of_the_session.release();
+    of_the_batch.until_arrived().await;
+    let asked = requests_of_the_wait(&gone.server);
+    pause::fail_next("crypto.save.changes");
+    of_the_batch.release();
+
+    let data = finished(fetching.await);
+    assert!(!pause::fails("crypto.save.changes"));
+    assert!(data.awaiting_key);
+    assert_eq!(requests_of_the_wait(&gone.server), asked);
+    assert_all_given_back(&gone);
 }
 
 /// An app in the middle of a verification, which keeps the store between its

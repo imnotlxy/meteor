@@ -1,5 +1,6 @@
 use super::{
-    CryptoError, E2eeChanges, E2eeHost, E2eeSync, Holder, Round, SyncEnd,
+    CryptoError, E2eeChanges, E2eeHost, E2eeSync, Holder, KeysTrouble, Round, SyncEnd, WaitingKeys,
+    pause,
     sync::{earliest_of, sync_failure, take_in_waiting_keys},
     test_server::{
         ALICE, BOB, SyncSeen, TestDevice, TestServer, lease_as_another_process_once_free,
@@ -724,6 +725,32 @@ async fn keys_taken_in_for_a_push_do_not_come_again_to_the_main_connection() {
         "{:?}",
         changes.to_device_events
     );
+}
+
+/// The write that fails is the one of the whole batch, after the one of the
+/// Olm session alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_that_could_not_be_stored_do_not_keep_their_connection_busy() {
+    let server = TestServer::start().await;
+    let (alice, bob) = two_devices(&server).await;
+    bob.send_room_key(ALICE, room_id!("!room:localhost")).await;
+    let mut keys = WaitingKeys::default();
+    let of_the_session = pause::arm("crypto.save.changes");
+
+    let (taken, ()) = tokio::join!(keys.take_in(&alice.driver, &alice.net), async {
+        of_the_session.until_arrived().await;
+        let of_the_batch = pause::arm("crypto.save.changes");
+        of_the_session.release();
+        of_the_batch.until_arrived().await;
+        pause::fail_next("crypto.save.changes");
+        of_the_batch.release();
+    });
+    let store_failed = matches!(taken, Err(KeysTrouble::Other(CryptoError::Olm(_))));
+    assert!(store_failed, "{taken:?}");
+
+    let taken = keys.take_in(&alice.driver, &alice.net).await;
+
+    assert!(taken.is_ok(), "{taken:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

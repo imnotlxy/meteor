@@ -32,8 +32,8 @@ use super::{
 };
 use crate::accounts::layout::AccountDir;
 use crate::crypto::{
-    CryptoDriver, CryptoError, CryptoStoreAccess, Holder, LeaseLooks, keys_are_waiting, pause,
-    sync_failure, take_in_waiting_keys,
+    CryptoDriver, CryptoError, CryptoStoreAccess, Holder, KeysTrouble, LeaseLooks, WaitingKeys,
+    pause, sync_failure, take_in_waiting_keys,
 };
 use crate::import;
 use crate::ops::{RingStatus, ring_status_in};
@@ -265,6 +265,7 @@ async fn wait_for_key(
         }
     };
     let mut news = Connection::key_news(Generation::default());
+    let mut keys = WaitingKeys::default();
     let mut left_on_server = None;
     loop {
         // Before the look at the store: what that misses, the server still
@@ -279,8 +280,17 @@ async fn wait_for_key(
         if decrypt_event(&reader, room_id, event).await.is_some() {
             return Waited::KeyMayBeIn;
         }
-        if take_in_if_free(access, dir, net, room_id, event).await {
-            return Waited::KeyMayBeIn;
+        match take_in_if_free(standalone, dir, &mut keys, room_id, event).await {
+            Ok(true) => return Waited::KeyMayBeIn,
+            Ok(false) => {}
+            Err(trouble) => {
+                eprintln!("meteor: taking in keys for a push failed: {trouble}");
+                match after_trouble(net, &mut keys, trouble).await {
+                    Some(TakingIn::Again) => continue,
+                    Some(TakingIn::Over) => return Waited::SessionOver,
+                    None => {}
+                }
+            }
         }
         if left_on_server.as_ref() == Some(&token) {
             match kept_from_store(access, &token).await {
@@ -323,20 +333,123 @@ async fn kept_from_store(
 /// Takes turns with the pushes of this process, which share the name of the
 /// lease's holder.
 async fn take_in_if_free(
-    access: &CryptoStoreAccess,
+    standalone: &Standalone,
     dir: &AccountDir,
-    net: &Net,
+    keys: &mut WaitingKeys,
     room_id: &RoomId,
     event: &StoredEvent,
-) -> bool {
+) -> Result<bool, KeysTrouble> {
     let turns = STANDALONE_TURNS.of(dir.path());
     let _turn = turns.lock().await;
-    match take_in_keys(access, net, room_id, event).await {
-        Ok(clear) => clear.is_some(),
-        Err(error) => {
-            eprintln!("meteor: taking in keys for a push failed: {error}");
-            false
+    let clear = take_in_keys(standalone, keys, room_id, event).await?;
+    Ok(clear.is_some())
+}
+
+enum TakingIn {
+    /// What was in the way of taking the keys in has passed.
+    Again,
+    /// Nothing in this process gets them in.
+    Over,
+}
+
+/// The server still has the keys that were not taken in, and says so at once
+/// to whoever asks it for news, so going on as if there were none would ask
+/// it over and over. What failed decides what is worth waiting for instead:
+///
+/// - a request: what its connection says, as with any sync request;
+/// - another process at the store meanwhile: nothing, as the wait finds out
+///   by itself whether that one is still there (`None`);
+/// - anything else is of this process or of the store, and no waiting
+///   changes it.
+async fn after_trouble(
+    net: &Net,
+    keys: &mut WaitingKeys,
+    trouble: KeysTrouble,
+) -> Option<TakingIn> {
+    match trouble {
+        KeysTrouble::Request(_, recovery) => {
+            pause::at("notify.key_wait.request_failed").await;
+            match recover(net, recovery).await {
+                Recovered::Over => Some(TakingIn::Over),
+                Recovered::Reachable => {
+                    keys.on_reachable();
+                    Some(TakingIn::Again)
+                }
+                Recovered::Waited => Some(TakingIn::Again),
+            }
         }
+        KeysTrouble::Other(CryptoError::Outrun) => None,
+        KeysTrouble::Other(_) => Some(TakingIn::Over),
+    }
+}
+
+enum Recovered {
+    Waited,
+    /// The server answered a probe, which its connection is to hear of.
+    Reachable,
+    Over,
+}
+
+/// Leaves the server alone for as long as a failed sync request asks for.
+async fn recover(net: &Net, recovery: Recovery) -> Recovered {
+    match recovery {
+        Recovery::Retry(backoff) | Recovery::Rejected(backoff) => {
+            let earliest = crate::crypto::earliest_of(backoff, std::time::SystemTime::now());
+            leave_alone(earliest.max(backoff.delay)).await;
+            Recovered::Waited
+        }
+        Recovery::ResetConnection => Recovered::Waited,
+        Recovery::Offline => {
+            until_reachable(net).await;
+            Recovered::Reachable
+        }
+        Recovery::SessionInvalid => Recovered::Over,
+    }
+}
+
+/// Returns once the server has been left alone for all of `wait`.
+pub(super) async fn leave_alone(wait: Duration) {
+    #[cfg(test)]
+    if let Some(over) = stand_in::rest(wait) {
+        let _ = over.await;
+        return;
+    }
+    tokio::time::sleep(wait).await;
+}
+
+/// What the server asks for can take longer than a test may run, and a test
+/// is to tell what happens during a wait from what happens after it. So a
+/// test can have each wait handed to it instead, to end it when it likes.
+#[cfg(test)]
+pub(super) mod stand_in {
+    use super::{Duration, Mutex, PoisonError};
+    use tokio::sync::{mpsc, oneshot};
+
+    static RESTS: Mutex<Option<mpsc::UnboundedSender<Rest>>> = Mutex::new(None);
+
+    /// A wait that goes on until this ends or is dropped.
+    pub(in super::super) struct Rest {
+        pub(in super::super) wait: Duration,
+        over: oneshot::Sender<()>,
+    }
+
+    impl Rest {
+        pub(in super::super) fn end(self) {
+            let _ = self.over.send(());
+        }
+    }
+
+    pub(in super::super) fn rests() -> mpsc::UnboundedReceiver<Rest> {
+        let (sender, rests) = mpsc::unbounded_channel();
+        *RESTS.lock().unwrap_or_else(PoisonError::into_inner) = Some(sender);
+        rests
+    }
+
+    pub(super) fn rest(wait: Duration) -> Option<oneshot::Receiver<()>> {
+        let rests = RESTS.lock().unwrap_or_else(PoisonError::into_inner);
+        let (over, ended) = oneshot::channel();
+        rests.as_ref()?.send(Rest { wait, over }).ok()?;
+        Some(ended)
     }
 }
 
@@ -383,22 +496,16 @@ async fn next_news(net: &Net, news: &mut Connection, token: Option<String>) -> N
         *news = Connection::key_news(Generation::default());
         return News::Nothing;
     };
-    match recovery {
-        Recovery::Retry(backoff) | Recovery::Rejected(backoff) => {
-            let earliest = crate::crypto::earliest_of(backoff, std::time::SystemTime::now());
-            tokio::time::sleep(earliest.max(backoff.delay)).await;
-            News::Nothing
-        }
-        Recovery::ResetConnection => {
-            *news = Connection::key_news(Generation::default());
-            News::Nothing
-        }
-        Recovery::Offline => {
-            until_reachable(net).await;
+    if recovery == Recovery::ResetConnection {
+        *news = Connection::key_news(Generation::default());
+    }
+    match recover(net, recovery).await {
+        Recovered::Waited => News::Nothing,
+        Recovered::Reachable => {
             news.on_reachable();
             News::Nothing
         }
-        Recovery::SessionInvalid => News::Over(Waited::SessionOver),
+        Recovered::Over => News::Over(Waited::SessionOver),
     }
 }
 
@@ -512,8 +619,7 @@ async fn decrypted(
     room_id: &RoomId,
     event: &StoredEvent,
 ) -> Option<StoredEvent> {
-    let Standalone { net, access } = standalone;
-    let reader = match access.reader().await {
+    let reader = match standalone.access.reader().await {
         Ok(Some(reader)) => reader,
         Ok(None) => return None,
         Err(error) => {
@@ -524,7 +630,8 @@ async fn decrypted(
     if let Some(clear) = decrypt_event(&reader, room_id, event).await {
         return Some(clear);
     }
-    match take_in_keys(access, net, room_id, event).await {
+    let mut keys = WaitingKeys::default();
+    match take_in_keys(standalone, &mut keys, room_id, event).await {
         Ok(clear) => clear,
         Err(error) => {
             eprintln!("meteor: taking in keys for a push failed: {error}");
@@ -536,15 +643,16 @@ async fn decrypted(
 /// `None` also if the lease is taken: whoever has it takes in the keys. And
 /// if the server has nothing to take in, which leaves the lease alone.
 async fn take_in_keys(
-    access: &CryptoStoreAccess,
-    net: &Net,
+    standalone: &Standalone,
+    keys: &mut WaitingKeys,
     room_id: &RoomId,
     event: &StoredEvent,
-) -> Result<Option<StoredEvent>, CryptoError> {
-    let Some(driver) = driver_for_waiting_keys(access, net).await? else {
+) -> Result<Option<StoredEvent>, KeysTrouble> {
+    let Standalone { net, access } = standalone;
+    let Some(driver) = driver_for_waiting_keys(access, net, keys).await? else {
         return Ok(None);
     };
-    take_in_waiting_keys(&driver, net).await?;
+    keys.take_in(&driver, net).await?;
     let machine = driver.machine();
     let clear = decrypt_event(&machine, room_id, event).await;
     drop(machine);
@@ -554,12 +662,13 @@ async fn take_in_keys(
 async fn driver_for_waiting_keys(
     access: &CryptoStoreAccess,
     net: &Net,
-) -> Result<Option<CryptoDriver>, CryptoError> {
+    keys: &mut WaitingKeys,
+) -> Result<Option<CryptoDriver>, KeysTrouble> {
     if access.lease_is_with_another().await? {
         return Ok(None);
     }
-    match keys_are_waiting(access, net).await? {
-        true => access.free_driver().await,
+    match keys.are_waiting(access, net).await? {
+        true => Ok(access.free_driver().await?),
         false => Ok(None),
     }
 }
@@ -1058,7 +1167,9 @@ impl<'a> RingWatch<'a> {
             Ok(false) => {}
             Ok(true) => {
                 let Standalone { net, access } = &self.standalone;
-                if let Ok(Some(driver)) = driver_for_waiting_keys(access, net).await {
+                if let Ok(Some(driver)) =
+                    driver_for_waiting_keys(access, net, &mut WaitingKeys::default()).await
+                {
                     let turns = STANDALONE_TURNS.of(self.dir.path());
                     let _turn = turns.lock().await;
                     if let Err(error) = take_in_waiting_keys(&driver, &self.standalone.net).await {

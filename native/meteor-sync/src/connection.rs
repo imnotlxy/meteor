@@ -512,6 +512,19 @@ impl Connection {
         }
     }
 
+    /// The batch was only looked at. Nothing of it is taken in, so the
+    /// position stays, and it counts as no step forward: failures that came
+    /// before it still add up with those after.
+    pub fn set_aside(&mut self, batch: BatchId) -> Result<(), Stale> {
+        match self.exchange {
+            Exchange::AwaitingCommit { batch: awaited, .. } if awaited == batch => {
+                self.exchange = Exchange::Idle;
+                Ok(())
+            }
+            _ => Err(Stale),
+        }
+    }
+
     /// The batch could not be stored. The next request repeats the position,
     /// so the server sends its data again.
     pub fn abandon(&mut self, batch: BatchId) -> Result<Recovery, Stale> {

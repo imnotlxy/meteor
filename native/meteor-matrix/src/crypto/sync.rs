@@ -337,64 +337,144 @@ impl Drop for E2eeSync {
     }
 }
 
-/// Whether the server has to-device messages past the token of the crypto
-/// store, asked without the lease. Taking the lease has the app load its
-/// machine anew, which is only worth it for something to take in. Nothing is
-/// acknowledged past what the store holds, so the messages stay for whoever
-/// takes them in.
-pub async fn keys_are_waiting(access: &CryptoStoreAccess, net: &Net) -> Result<bool, CryptoError> {
-    let mut connection = Connection::push_keys(Generation::default());
-    let outgoing = connection.next_request(RequestInput {
-        to_device_since: access.to_device_token().await?,
-        quiet_for: Duration::ZERO,
-    })?;
-    let options = SendOptions::default().with_timeout(outgoing.deadline);
-    let response = net.send_with(outgoing.request, options).await?;
-    let batch = connection.on_response(outgoing.token, response)?;
-    Ok(!batch.encryption.to_device_events.is_empty())
+/// Why waiting keys were not looked for or taken in.
+#[derive(Debug, thiserror::Error)]
+pub enum KeysTrouble {
+    /// A request failed, and the connection it went over says what to wait
+    /// for before the next one.
+    #[error("{0}")]
+    Request(Box<NetError>, Recovery),
+    #[error(transparent)]
+    Other(#[from] CryptoError),
 }
 
-/// Takes in the to-device messages waiting on the server, all of them, for a
-/// process that is after a room key. Ends when the server has none left, under
-/// one lease: the main app may be sent the same ones meanwhile, but finds the
-/// token moved once it gets the lease, and drops them.
-///
-/// Leaves device lists and one-time key counts to the main app, which hears
-/// of those on its own connection. A key used up here is replaced then. Call
-/// media keys are kept for the app, whose calls they are for.
-pub async fn take_in_waiting_keys(driver: &CryptoDriver, net: &Net) -> Result<(), CryptoError> {
-    let mut connection = Connection::push_keys(Generation::default());
-    let guard = driver.guard().await?;
-    loop {
-        let outgoing = connection.next_request(RequestInput {
-            to_device_since: guard.store().next_batch_token().await?,
-            quiet_for: Duration::ZERO,
-        })?;
-        let options = SendOptions::default().with_timeout(outgoing.deadline);
-        let response = net.send_with(outgoing.request, options).await?;
-        let batch = connection.on_response(outgoing.token, response)?;
-        if !driver.machine_is_current().await? {
-            return Err(CryptoError::Outrun);
-        }
-        let none_left = batch.encryption.to_device_events.is_empty();
-        let received = driver
-            .receive_sync(
-                &guard,
-                EncryptionSyncChanges {
-                    to_device_events: batch.encryption.to_device_events.clone(),
-                    changed_devices: &Default::default(),
-                    one_time_keys_counts: &Default::default(),
-                    unused_fallback_keys: None,
-                    next_batch_token: batch.encryption.to_device_next_batch.clone(),
-                },
-            )
-            .await?;
-        park_call_keys(&guard, &received.to_device_events).await?;
-        connection.commit(batch.id())?;
-        if none_left {
-            return Ok(());
+impl From<KeysTrouble> for CryptoError {
+    fn from(trouble: KeysTrouble) -> Self {
+        match trouble {
+            KeysTrouble::Request(error, _) => (*error).into(),
+            KeysTrouble::Other(error) => error,
         }
     }
+}
+
+/// The requests of a process that is after a room key, for the to-device
+/// messages waiting on the server. Whoever goes on after a failure keeps
+/// this, so that the failures add up to how long the server is left alone.
+#[derive(Debug)]
+pub struct WaitingKeys {
+    connection: Connection,
+}
+
+impl Default for WaitingKeys {
+    fn default() -> Self {
+        Self {
+            connection: Connection::push_keys(Generation::default()),
+        }
+    }
+}
+
+impl WaitingKeys {
+    /// The probe after [`Recovery::Offline`] found the server up.
+    pub fn on_reachable(&mut self) {
+        self.connection.on_reachable();
+    }
+
+    async fn ask(&mut self, net: &Net, since: Option<String>) -> Result<SyncBatch, KeysTrouble> {
+        let outgoing = self
+            .connection
+            .next_request(RequestInput {
+                to_device_since: since,
+                quiet_for: Duration::ZERO,
+            })
+            .map_err(CryptoError::from)?;
+        let options = SendOptions::default().with_timeout(outgoing.deadline);
+        match net.send_with(outgoing.request, options).await {
+            Ok(response) => {
+                let batch = self.connection.on_response(outgoing.token, response);
+                Ok(batch.map_err(CryptoError::from)?)
+            }
+            Err(error) => {
+                let recovery = self
+                    .connection
+                    .on_failure(outgoing.token, sync_failure(&error))
+                    .map_err(CryptoError::from)?;
+                Err(KeysTrouble::Request(Box::new(error), recovery))
+            }
+        }
+    }
+
+    /// Whether the server has to-device messages past the token of the
+    /// crypto store, asked without the lease. Taking the lease has the app
+    /// load its machine anew, which is only worth it for something to take
+    /// in. Nothing is acknowledged past what the store holds, so the
+    /// messages stay for whoever takes them in.
+    pub async fn are_waiting(
+        &mut self,
+        access: &CryptoStoreAccess,
+        net: &Net,
+    ) -> Result<bool, KeysTrouble> {
+        let since = access.to_device_token().await?;
+        let batch = self.ask(net, since).await?;
+        self.connection
+            .set_aside(batch.id())
+            .map_err(CryptoError::from)?;
+        Ok(!batch.encryption.to_device_events.is_empty())
+    }
+
+    /// Takes in the to-device messages waiting on the server, all of them.
+    /// Ends when the server has none left, under one lease: the main app may
+    /// be sent the same ones meanwhile, but finds the token moved once it
+    /// gets the lease, and drops them.
+    ///
+    /// Leaves device lists and one-time key counts to the main app, which
+    /// hears of those on its own connection. A key used up here is replaced
+    /// then. Call media keys are kept for the app, whose calls they are for.
+    pub async fn take_in(&mut self, driver: &CryptoDriver, net: &Net) -> Result<(), KeysTrouble> {
+        let guard = driver.guard().await?;
+        loop {
+            let since = guard.store().next_batch_token().await;
+            let batch = self.ask(net, since.map_err(CryptoError::from)?).await?;
+            let none_left = batch.encryption.to_device_events.is_empty();
+            let stored = store_keys(driver, &guard, &batch).await;
+            let settled = match stored {
+                Ok(()) => self.connection.commit(batch.id()),
+                Err(_) => self.connection.abandon(batch.id()).map(|_| ()),
+            };
+            stored?;
+            settled.map_err(CryptoError::from)?;
+            if none_left {
+                // As before each take-in was a connection of its own, which
+                // the server is not asked to remember past it.
+                *self = Self::default();
+                return Ok(());
+            }
+        }
+    }
+}
+
+async fn store_keys(
+    driver: &CryptoDriver,
+    guard: &CryptoGuard,
+    batch: &SyncBatch,
+) -> Result<(), CryptoError> {
+    if !driver.machine_is_current().await? {
+        return Err(CryptoError::Outrun);
+    }
+    let changes = EncryptionSyncChanges {
+        to_device_events: batch.encryption.to_device_events.clone(),
+        changed_devices: &Default::default(),
+        one_time_keys_counts: &Default::default(),
+        unused_fallback_keys: None,
+        next_batch_token: batch.encryption.to_device_next_batch.clone(),
+    };
+    let received = driver.receive_sync(guard, changes).await?;
+    park_call_keys(guard, &received.to_device_events).await
+}
+
+/// [`WaitingKeys::take_in`] for whoever does not go on after a failure.
+pub async fn take_in_waiting_keys(driver: &CryptoDriver, net: &Net) -> Result<(), CryptoError> {
+    let taken = WaitingKeys::default().take_in(driver, net).await;
+    Ok(taken?)
 }
 
 /// How long from `now` the server wants no request.

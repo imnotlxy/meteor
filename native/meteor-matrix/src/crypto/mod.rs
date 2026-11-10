@@ -52,8 +52,8 @@ pub use room_messages::RoomEvents;
 pub use security::{IdentitiesChanged, Security};
 pub use security_error::SecurityError;
 pub use sync::{
-    E2eeChanges, E2eeHost, E2eeSync, Round, SyncEnd, earliest_of, keys_are_waiting, sync_failure,
-    take_in_waiting_keys,
+    E2eeChanges, E2eeHost, E2eeSync, KeysTrouble, Round, SyncEnd, WaitingKeys, earliest_of,
+    sync_failure, take_in_waiting_keys,
 };
 pub use to_device::{DeviceOf, KeyTrust, key_trust};
 pub use tracking::{RoomMembersChange, changes_key_recipients};
