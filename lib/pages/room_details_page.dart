@@ -17,10 +17,12 @@ import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/pages/room_roles/room_roles_page.dart';
 import 'package:meteor/pages/room_security/room_security_page.dart';
 import 'package:meteor/pages/room_upgrade_dialog.dart';
+import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/own_membership.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
+import 'package:meteor/services/room_member_profiles.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/report_room_dialog.dart';
@@ -65,6 +67,9 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
   late final KnockRequestsController _knockRequests;
   late final OwnMembershipNotifier _ownMembership;
 
+  /// Names the other member of a direct chat.
+  late final RoomMemberProfileStore _memberProfiles;
+
   @override
   void initState() {
     super.initState();
@@ -75,6 +80,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
         .listen((_) => unawaited(_requestDetails()));
     _knockRequests = KnockRequestsController(widget.roomId);
     _ownMembership = OwnMembershipNotifier(widget.roomId);
+    _memberProfiles = RoomMemberProfileStore.acquire(widget.roomId);
     _requestDetails();
   }
 
@@ -84,6 +90,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     unawaited(_stateChanges.cancel());
     _knockRequests.dispose();
     _ownMembership.dispose();
+    _memberProfiles.release();
     super.dispose();
   }
 
@@ -112,6 +119,9 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
       _error = error;
       _details = details ?? _details;
     });
+    if (details?.directPartner case final partner?) {
+      _memberProfiles.request([partner.userId]);
+    }
   }
 
   Future<void> _saveNickname(String? nickname) async {
@@ -159,6 +169,24 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
       ),
     );
     if (mounted) unawaited(_requestDetails());
+  }
+
+  void _openDirectPartnerProfile(DirectPartner partner) {
+    final userId = partner.userId;
+    final profile = _memberProfiles[userId];
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) => UserProfilePage(
+            userId: userId,
+            displayName: profile?.displayName ?? userId,
+            avatarUrl: profile?.avatarUrl,
+            sourceRoomId: widget.roomId,
+            fromDirectChat: partner.isPresent,
+          ),
+        ),
+      ),
+    );
   }
 
   void _openMedia() {
@@ -295,6 +323,18 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
                 ? () => unawaited(_editRoomProfile(details))
                 : null,
           ),
+          if (details.directPartner case final partner?)
+            SettingsGroup(
+              title: l10n.roomDetailsDirectUserSection,
+              children: [
+                _DirectUserTile(
+                  roomId: widget.roomId,
+                  userId: partner.userId,
+                  profiles: _memberProfiles,
+                  onTap: () => _openDirectPartnerProfile(partner),
+                ),
+              ],
+            ),
           SettingsGroup(
             title: l10n.roomDetailsYouInThisRoom,
             children: [
@@ -625,9 +665,11 @@ class _MyNicknameFieldState extends State<_MyNicknameField> {
             children: [
               Icon(Icons.badge_outlined, color: colorScheme.onSurfaceVariant),
               const SizedBox(width: 12),
-              Text(
-                l10n.roomDetailsMyNickname,
-                style: Theme.of(context).textTheme.bodyLarge,
+              Expanded(
+                child: Text(
+                  l10n.roomDetailsMyNickname,
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
               ),
             ],
           ),
@@ -688,6 +730,48 @@ class _MyNicknameFieldState extends State<_MyNicknameField> {
       );
     }
     return null;
+  }
+}
+
+/// The other member of a direct chat, leading to their profile.
+class _DirectUserTile extends StatelessWidget {
+  final String roomId;
+  final String userId;
+  final RoomMemberProfileStore profiles;
+  final VoidCallback onTap;
+
+  const _DirectUserTile({
+    required this.roomId,
+    required this.userId,
+    required this.profiles,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: profiles,
+      builder: (context, _) {
+        final profile = profiles[userId];
+        final name = profile?.displayName ?? userId;
+
+        return ListTile(
+          leading: Avatar(
+            roomId: roomId,
+            name: name,
+            avatarUrl: profile?.avatarUrl,
+            presenceUserId: userId,
+            radius: 20,
+          ),
+          title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: name == userId
+              ? null
+              : Text(userId, maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: onTap,
+        );
+      },
+    );
   }
 }
 

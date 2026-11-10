@@ -22,6 +22,10 @@ class ChatHeader extends StatelessWidget {
   final VoidCallback? onBack;
   final VoidCallback onSearch;
   final VoidCallback onOpenRoomDetails;
+
+  /// Opens the profile of the other member of a direct chat; null in any
+  /// other room.
+  final VoidCallback? onOpenDirectUserProfile;
   final VoidCallback onOpenThreads;
   final VoidCallback onOpenChatBackground;
 
@@ -39,6 +43,7 @@ class ChatHeader extends StatelessWidget {
     required this.chatFontScale,
     required this.onSearch,
     required this.onOpenRoomDetails,
+    this.onOpenDirectUserProfile,
     required this.onOpenThreads,
     required this.onOpenChatBackground,
     this.onJumpToDate,
@@ -72,6 +77,7 @@ class ChatHeader extends StatelessWidget {
               if (onBack != null) const TransfersButton(),
               _ChatHeaderMenu(
                 onOpenRoomDetails: onOpenRoomDetails,
+                onOpenDirectUserProfile: onOpenDirectUserProfile,
                 onOpenThreads: onOpenThreads,
                 onOpenChatBackground: onOpenChatBackground,
                 onJumpToDate: onJumpToDate,
@@ -203,6 +209,7 @@ class _ChatHeaderPresenceState extends State<_ChatHeaderPresence> {
 
 class _ChatHeaderMenu extends StatelessWidget {
   final VoidCallback onOpenRoomDetails;
+  final VoidCallback? onOpenDirectUserProfile;
   final VoidCallback onOpenThreads;
   final VoidCallback onOpenChatBackground;
   final VoidCallback? onJumpToDate;
@@ -211,6 +218,7 @@ class _ChatHeaderMenu extends StatelessWidget {
 
   const _ChatHeaderMenu({
     required this.onOpenRoomDetails,
+    required this.onOpenDirectUserProfile,
     required this.onOpenThreads,
     required this.onOpenChatBackground,
     required this.onJumpToDate,
@@ -225,6 +233,12 @@ class _ChatHeaderMenu extends StatelessWidget {
 
     return MenuIconButton(
       menuChildren: [
+        if (onOpenDirectUserProfile case final onOpenDirectUserProfile?)
+          _buildMenuItem(
+            icon: Icons.person_outline,
+            label: l10n.chatHeaderViewProfile,
+            onPressed: onOpenDirectUserProfile,
+          ),
         _buildMenuItem(
           icon: Icons.info_outline,
           label: l10n.chatHeaderRoomDetails,

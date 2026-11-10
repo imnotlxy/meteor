@@ -103,12 +103,17 @@ class _FakeNative extends MeteorNative {
   }
 }
 
-Widget _app({String userId = _bobId}) => MaterialApp(
-  locale: const Locale('en'),
-  localizationsDelegates: AppLocalizations.localizationsDelegates,
-  supportedLocales: AppLocalizations.supportedLocales,
-  home: UserProfilePage(userId: userId, displayName: 'Bob'),
-);
+Widget _app({String userId = _bobId, bool fromDirectChat = false}) =>
+    MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: UserProfilePage(
+        userId: userId,
+        displayName: 'Bob',
+        fromDirectChat: fromDirectChat,
+      ),
+    );
 
 Finder get _verifiedMark => find.byIcon(Icons.verified_rounded);
 
@@ -123,6 +128,26 @@ void main() {
   });
 
   tearDown(() => MeteorNative.instanceForTesting = null);
+
+  testWidgets('opened from the direct chat with the user, offers verifying '
+      'them but not the chat again', (tester) async {
+    native.status = 'unverified';
+    await tester.pumpWidget(_app(fromDirectChat: true));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Message'), findsNothing);
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.ancestor(
+              of: find.text('Verify'),
+              matching: find.bySubtype<OutlinedButton>(),
+            ),
+          )
+          .enabled,
+      isTrue,
+    );
+  });
 
   testWidgets('offers messaging and verifying others, not oneself', (
     tester,

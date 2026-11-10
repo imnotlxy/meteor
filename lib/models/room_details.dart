@@ -25,6 +25,8 @@ class RoomDetails {
   final String? roomAvatarUrl;
   final bool isEncrypted;
   final bool isDirect;
+
+  final DirectPartner? directPartner;
   final int joinedMembersCount;
   final String? myRoomNickname;
   final String? myGlobalDisplayName;
@@ -45,6 +47,7 @@ class RoomDetails {
     this.roomAvatarUrl,
     required this.isEncrypted,
     required this.isDirect,
+    this.directPartner,
     required this.joinedMembersCount,
     this.myRoomNickname,
     this.myGlobalDisplayName,
@@ -70,6 +73,7 @@ class RoomDetails {
       roomAvatarUrl: roomAvatarUrl,
       isEncrypted: isEncrypted,
       isDirect: isDirect,
+      directPartner: directPartner,
       joinedMembersCount: joinedMembersCount,
       myRoomNickname: myRoomNickname,
       myGlobalDisplayName: myGlobalDisplayName,
@@ -91,6 +95,9 @@ class RoomDetails {
       roomAvatarUrl: json.stringOrNull('roomAvatarUrl'),
       isEncrypted: json.boolean('isEncrypted'),
       isDirect: json.boolean('isDirect'),
+      directPartner: DirectPartner.fromJsonOrNull(
+        json.mapOrNull('directPartner'),
+      ),
       joinedMembersCount: json.integer('joinedMembersCount'),
       myRoomNickname: json.stringOrNull('myRoomNickname'),
       myGlobalDisplayName: json.stringOrNull('myGlobalDisplayName'),

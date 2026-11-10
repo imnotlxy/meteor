@@ -225,6 +225,7 @@ fn details_data(
         room_avatar_url: details.room_avatar_url,
         is_encrypted: details.is_encrypted,
         is_direct: summary.is_direct,
+        direct_partner: summary.direct_partner,
         joined_members_count: details.joined_members_count,
         my_room_nickname: details.my_room_nickname,
         my_global_display_name,

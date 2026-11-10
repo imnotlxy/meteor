@@ -392,6 +392,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomDetailsRoomSection => 'Room';
 
   @override
+  String get roomDetailsDirectUserSection => 'Chatting with';
+
+  @override
   String get roomDetailsMembers => 'Members';
 
   @override
@@ -1235,6 +1238,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get chatHeaderRoomDetails => 'Room details';
+
+  @override
+  String get chatHeaderViewProfile => 'View profile';
 
   @override
   String get chatHeaderLeavingRoom => 'Leaving room…';

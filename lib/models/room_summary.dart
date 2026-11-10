@@ -11,6 +11,30 @@ enum RoomNotificationMode { allMessages, mentionsOnly, mute }
 /// `m.lowpriority` tags.
 enum RoomPriority { favourite, normal, lowPriority }
 
+/// The one other person of a chat that is marked as direct with them alone.
+class DirectPartner {
+  final String userId;
+
+  /// Whether they are in the chat or invited to it. Once they left, nobody
+  /// reads what is written there, and messaging them takes another chat.
+  final bool isPresent;
+
+  const DirectPartner({required this.userId, required this.isPresent});
+
+  /// Whether the chat is where [otherUserId] gets messages, which leaves
+  /// nothing to offer for messaging them from it.
+  bool reaches(String otherUserId) => isPresent && userId == otherUserId;
+
+  /// Decodes `DirectPartnerData` from `native/meteor-dto/src/rooms.rs`.
+  static DirectPartner? fromJsonOrNull(JsonMap? json) {
+    if (json == null) return null;
+    return DirectPartner(
+      userId: json.string('userId'),
+      isPresent: json.boolean('isPresent'),
+    );
+  }
+}
+
 /// A summary of a Matrix room's current state.
 ///
 /// Contains information needed to display the room in a list, such as
@@ -50,6 +74,10 @@ class RoomSummary {
 
   /// The other member of a direct chat, whose presence the room list shows.
   final String? directUserId;
+
+  /// Set only while the room is a chat with one person; [directUserId] names
+  /// somebody in any room marked as direct, whoever else is in it.
+  final DirectPartner? directPartner;
 
   /// The canonical alias first, then the alternative ones.
   final List<String> aliases;
@@ -102,6 +130,7 @@ class RoomSummary {
     this.unreadMentionsCount = 0,
     this.isMarkedUnread = false,
     this.directUserId,
+    this.directPartner,
     this.aliases = const [],
     this.heroNames = const [],
     this.draftPreview,
@@ -141,6 +170,9 @@ class RoomSummary {
       unreadMentionsCount: json.integer('unreadMentionsCount'),
       isMarkedUnread: json.boolean('isMarkedUnread'),
       directUserId: json.stringOrNull('directUserId'),
+      directPartner: DirectPartner.fromJsonOrNull(
+        json.mapOrNull('directPartner'),
+      ),
       aliases: json.stringList('aliases'),
       heroNames: json.stringList('heroNames'),
       draftPreview: json.stringOrNull('draftPreview'),
@@ -218,6 +250,7 @@ class RoomSummary {
     int? unreadMentionsCount,
     bool? isMarkedUnread,
     String? directUserId,
+    DirectPartner? directPartner,
     List<String>? aliases,
     List<String>? heroNames,
     String? draftPreview,
@@ -248,6 +281,7 @@ class RoomSummary {
       unreadMentionsCount: unreadMentionsCount ?? this.unreadMentionsCount,
       isMarkedUnread: isMarkedUnread ?? this.isMarkedUnread,
       directUserId: directUserId ?? this.directUserId,
+      directPartner: directPartner ?? this.directPartner,
       aliases: aliases ?? this.aliases,
       heroNames: heroNames ?? this.heroNames,
       draftPreview: draftPreview ?? this.draftPreview,

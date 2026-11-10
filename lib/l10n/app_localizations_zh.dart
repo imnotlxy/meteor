@@ -392,6 +392,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomDetailsRoomSection => 'Room';
 
   @override
+  String get roomDetailsDirectUserSection => 'Chatting with';
+
+  @override
   String get roomDetailsMembers => 'Members';
 
   @override
@@ -1235,6 +1238,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get chatHeaderRoomDetails => 'Room details';
+
+  @override
+  String get chatHeaderViewProfile => 'View profile';
 
   @override
   String get chatHeaderLeavingRoom => 'Leaving room…';
@@ -7253,6 +7259,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get roomDetailsRoomSection => '房间';
 
   @override
+  String get roomDetailsDirectUserSection => '聊天对象';
+
+  @override
   String get roomDetailsMembers => '成员';
 
   @override
@@ -8058,6 +8067,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get chatHeaderRoomDetails => '房间详情';
+
+  @override
+  String get chatHeaderViewProfile => '查看对方资料';
 
   @override
   String get chatHeaderLeavingRoom => '正在退出房间…';

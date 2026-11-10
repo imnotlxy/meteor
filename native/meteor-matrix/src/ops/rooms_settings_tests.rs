@@ -1,6 +1,7 @@
 use super::*;
 use crate::crypto::test_server::ALICE;
 use crate::runtime::testing::{App, member, new_room, state_event};
+use meteor_dto::DirectPartnerData;
 use meteor_net::testing::Route;
 use ruma::room_version_id;
 use serde_json::Value;
@@ -10,6 +11,7 @@ use std::sync::Arc;
 const ROOM: &str = "!room:localhost";
 const NEW_ROOM: &str = "!new:localhost";
 const BOB: &str = "@bob:localhost";
+const CAROL: &str = "@carol:localhost";
 
 fn levels(own: i64) -> Value {
     let content = json!({
@@ -148,6 +150,125 @@ async fn the_details_tell_both_display_names() {
     assert_eq!(details.my_global_display_name.as_deref(), Some("Global"));
     assert_eq!(details.joined_members_count, 2);
     assert!(details.upgrade.is_none(), "the server did not say");
+}
+
+/// The partner the details tell of Alice's `ROOM` with `members`, which
+/// `m.direct` has as `direct`.
+async fn direct_partner(
+    test: &str,
+    members: Vec<Value>,
+    active_members: u64,
+    direct: Value,
+) -> Option<DirectPartnerData> {
+    let app = App::start(test).await;
+    let account = app.login("alice").await;
+    let mut room = new_room(members, false);
+    room["joined_count"] = json!(active_members);
+    let global = [json!({ "type": "m.direct", "content": direct })];
+    let extensions = json!({ "account_data": { "global": global } });
+    app.sync_response(json!({ ROOM: room }), extensions).await;
+    answer(&app, "/capabilities", server_error());
+    let details = details(&app, &account).await;
+    assert!(details.is_direct);
+    details.direct_partner
+}
+
+fn partner(user_id: &str, is_present: bool) -> Option<DirectPartnerData> {
+    Some(DirectPartnerData {
+        user_id: user_id.to_owned(),
+        is_present,
+    })
+}
+
+fn alice() -> Value {
+    member(ALICE, "join", Some("Alice"))
+}
+
+#[tokio::test]
+async fn the_details_name_the_partner_of_a_direct_chat() {
+    let test = "the_details_name_the_partner_of_a_direct_chat";
+    let members = vec![alice(), member(BOB, "join", Some("Bob"))];
+
+    let found = direct_partner(test, members, 2, json!({ BOB: [ROOM] })).await;
+
+    assert_eq!(found, partner(BOB, true));
+}
+
+#[tokio::test]
+async fn a_room_not_marked_as_direct_has_no_partner() {
+    let (app, account) = admin_room("a_room_not_marked_as_direct_has_no_partner", vec![]).await;
+    answer(&app, "/capabilities", server_error());
+
+    assert_eq!(details(&app, &account).await.direct_partner, None);
+}
+
+#[tokio::test]
+async fn an_invited_partner_is_in_the_direct_chat() {
+    let test = "an_invited_partner_is_in_the_direct_chat";
+    let members = vec![alice(), member(BOB, "invite", None)];
+
+    let found = direct_partner(test, members, 1, json!({ BOB: [ROOM] })).await;
+
+    assert_eq!(found, partner(BOB, true));
+}
+
+#[tokio::test]
+async fn a_partner_who_left_is_no_longer_in_the_direct_chat() {
+    let test = "a_partner_who_left_is_no_longer_in_the_direct_chat";
+    let members = vec![alice(), member(BOB, "leave", None)];
+
+    let found = direct_partner(test, members, 1, json!({ BOB: [ROOM] })).await;
+
+    assert_eq!(found, partner(BOB, false));
+}
+
+#[tokio::test]
+async fn a_direct_chat_somebody_else_joined_has_no_partner() {
+    let test = "a_direct_chat_somebody_else_joined_has_no_partner";
+    let bob = member(BOB, "join", Some("Bob"));
+    let members = vec![alice(), bob, member(CAROL, "join", None)];
+
+    let found = direct_partner(test, members, 3, json!({ BOB: [ROOM] })).await;
+
+    assert_eq!(found, None);
+}
+
+#[tokio::test]
+async fn somebody_else_counts_before_their_member_event_is_known() {
+    let test = "somebody_else_counts_before_their_member_event_is_known";
+    let members = vec![alice(), member(BOB, "join", Some("Bob"))];
+
+    let found = direct_partner(test, members, 3, json!({ BOB: [ROOM] })).await;
+
+    assert_eq!(found, None);
+}
+
+#[tokio::test]
+async fn a_direct_chat_with_several_people_has_no_partner() {
+    let test = "a_direct_chat_with_several_people_has_no_partner";
+    let members = vec![alice(), member(BOB, "join", Some("Bob"))];
+    let direct = json!({ BOB: [ROOM], CAROL: [ROOM] });
+
+    assert_eq!(direct_partner(test, members, 2, direct).await, None);
+}
+
+#[tokio::test]
+async fn a_direct_chat_marked_with_somebody_not_in_it_has_no_partner() {
+    let test = "a_direct_chat_marked_with_somebody_not_in_it_has_no_partner";
+    let members = vec![alice(), member(BOB, "join", Some("Bob"))];
+
+    let found = direct_partner(test, members, 2, json!({ CAROL: [ROOM] })).await;
+
+    assert_eq!(found, None);
+}
+
+#[tokio::test]
+async fn a_chat_with_oneself_has_no_partner() {
+    let test = "a_chat_with_oneself_has_no_partner";
+
+    let found = direct_partner(test, vec![alice()], 1, json!({ ALICE: [ROOM] })).await;
+
+    assert_eq!(found, None);
 }
 
 #[tokio::test]

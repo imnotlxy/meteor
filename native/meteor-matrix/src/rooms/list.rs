@@ -2,7 +2,7 @@
 
 use super::{
     account::AccountView,
-    media_previews, name, preview,
+    direct, media_previews, name, preview,
     push::{self, RoomPush},
     row::active_members,
     rules::RoomRules,
@@ -48,10 +48,7 @@ fn room_tags(tx: &ReadTx<'_>, room: &StoredRoom) -> Result<RoomTags, StoreError>
 }
 
 fn is_active(member: &MemberRow) -> bool {
-    matches!(
-        member.membership,
-        MembershipState::Join | MembershipState::Invite
-    )
+    direct::is_present(&member.membership)
 }
 
 /// The partner named in `m.direct`, for when the member list has not been
@@ -78,13 +75,15 @@ pub(crate) fn summary(
     let mut view = RoomStateView::read(tx, room_id, &room.membership)?;
     upgrades::drop_circular_links(tx, room_id, &mut view)?;
 
-    let direct_member = if room.is_direct {
+    let known_members = if room.is_direct {
         name::known_members(tx, room_id, &room.membership)?
-            .into_iter()
-            .find(|member| is_active(member) && member.user_id != account.user_id)
     } else {
-        None
+        Vec::new()
     };
+    let direct_partner = direct::partner(room, account, &known_members);
+    let direct_member = known_members
+        .into_iter()
+        .find(|member| is_active(member) && member.user_id != account.user_id);
     let hides_avatar =
         is_invited && media_previews::hides_invite_avatar(tx, room_id, account.media_previews)?;
     let avatar_url = direct_member
@@ -177,6 +176,7 @@ pub(crate) fn summary(
         unread_mentions_count: u32::try_from(room.highlight_count).unwrap_or(u32::MAX),
         is_marked_unread: !is_invited && room.marked_unread,
         direct_user_id,
+        direct_partner,
         aliases,
         hero_names,
         draft_preview,

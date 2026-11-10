@@ -84,10 +84,18 @@ impl AccountView {
 
     /// Whether `m.direct` has the room as a chat with `user_id` and nobody else.
     pub(crate) fn is_direct_with_only(&self, room_id: &RoomId, user_id: &UserId) -> bool {
-        !self.shared_beyond_users.contains(room_id)
-            && self
-                .direct_targets(room_id)
-                .is_some_and(|targets| targets.len() == 1 && targets.contains(user_id))
+        self.only_direct_target(room_id) == Some(user_id)
+    }
+
+    /// Whom `m.direct` has the room as a chat with, when that is one user and
+    /// nobody else.
+    pub(crate) fn only_direct_target(&self, room_id: &RoomId) -> Option<&UserId> {
+        if self.shared_beyond_users.contains(room_id) {
+            return None;
+        }
+        let mut targets = self.direct_targets(room_id)?.iter();
+        let target = targets.next()?;
+        targets.next().is_none().then_some(target.as_ref())
     }
 
     pub(crate) fn direct_targets(&self, room_id: &RoomId) -> Option<&BTreeSet<OwnedUserId>> {

@@ -7,12 +7,15 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/identity_warning.dart';
+import 'package:meteor/models/room_member_profile.dart';
+import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/request_generation.dart';
+import 'package:meteor/services/room_member_profiles.dart';
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/user_presence.dart';
@@ -22,9 +25,16 @@ import 'package:meteor/widgets/inline_error.dart';
 /// Displays a Matrix user's public profile with quick actions from a room.
 class UserProfilePage extends StatefulWidget {
   final String userId;
+
+  /// The name and avatar as the opener knew them. What [sourceRoomId] comes
+  /// to know of the member takes their place, also after the page opened.
   final String displayName;
   final String? avatarUrl;
   final String? sourceRoomId;
+
+  /// Whether the page was opened from the direct chat with this user, which
+  /// leaves nothing to offer for messaging them.
+  final bool fromDirectChat;
 
   const UserProfilePage({
     super.key,
@@ -32,6 +42,7 @@ class UserProfilePage extends StatefulWidget {
     required this.displayName,
     this.avatarUrl,
     this.sourceRoomId,
+    this.fromDirectChat = false,
   });
 
   @override
@@ -62,17 +73,34 @@ class _UserProfilePageState extends State<UserProfilePage> {
   /// than a load still in flight.
   final RequestGeneration _ignoredStateRequests = RequestGeneration();
 
+  RoomMemberProfileStore? _memberProfiles;
+
   bool get _isOwnProfile => _ownUserId == widget.userId;
 
+  RoomMemberProfile? get _memberProfile => _memberProfiles?[widget.userId];
+
   String get _profileName {
-    final name = widget.displayName.trim();
+    final name = (_memberProfile?.displayName ?? widget.displayName).trim();
     return name.isEmpty ? widget.userId : name;
   }
+
+  String? get _avatarUrl => switch (_memberProfile) {
+    final profile? => profile.avatarUrl,
+    null => widget.avatarUrl,
+  };
+
+  void _onMemberProfilesChanged() => setState(() {});
 
   @override
   void initState() {
     super.initState();
     _ownUserId = AccountInfoStore.instance.profile?.matrixId;
+    if (widget.sourceRoomId case final roomId?) {
+      // A lookup that failed for whoever opened the page is tried again here.
+      _memberProfiles = RoomMemberProfileStore.acquire(roomId)
+        ..addListener(_onMemberProfilesChanged)
+        ..request([widget.userId]);
+    }
     _verificationFlowSubscription = HubEvents.verificationStatus.listen(
       _handleVerificationFlowStatus,
     );
@@ -96,6 +124,9 @@ class _UserProfilePageState extends State<UserProfilePage> {
     _verificationFlowSubscription.cancel();
     _ignoredUsersSubscription.cancel();
     unawaited(_identityChanges.cancel());
+    _memberProfiles
+      ?..removeListener(_onMemberProfilesChanged)
+      ..release();
     super.dispose();
   }
 
@@ -188,6 +219,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
           roomId: roomId,
           roomName: _profileName,
           directUserId: widget.userId,
+          directPartner: DirectPartner(userId: widget.userId, isPresent: true),
           onBack: () => Navigator.of(context).pop(),
         ),
       ),
@@ -401,7 +433,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
                   _ProfileHero(
                     name: _profileName,
                     matrixId: widget.userId,
-                    avatarUrl: widget.avatarUrl,
+                    avatarUrl: _avatarUrl,
                     sourceRoomId: widget.sourceRoomId,
                     onCopyMatrixId: _copyMatrixId,
                     verified:
@@ -414,7 +446,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
                       verificationStatus: _verificationStatus,
                       isOpeningDirectChat: _isOpeningDirectChat,
                       isStartingVerification: _isStartingVerification,
-                      onMessage: _openDirectChat,
+                      onMessage: widget.fromDirectChat ? null : _openDirectChat,
                       onVerify: _startVerification,
                     ),
                   ],
@@ -751,7 +783,9 @@ class _ProfileActionRow extends StatelessWidget {
   final UserVerificationStatus? verificationStatus;
   final bool isOpeningDirectChat;
   final bool isStartingVerification;
-  final VoidCallback onMessage;
+
+  /// Null when there is no need for messaging the user from here.
+  final VoidCallback? onMessage;
   final VoidCallback onVerify;
 
   const _ProfileActionRow({
@@ -769,26 +803,28 @@ class _ProfileActionRow extends StatelessWidget {
 
     return Row(
       children: [
-        Expanded(
-          child: SizedBox(
-            height: 54,
-            child: FilledButton.icon(
-              onPressed: isOpeningDirectChat ? null : onMessage,
-              icon: isOpeningDirectChat
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.chat_bubble_rounded),
-              label: Text(
-                isOpeningDirectChat
-                    ? l10n.userProfileOpening
-                    : l10n.userProfileMessage,
+        if (onMessage case final onMessage?) ...[
+          Expanded(
+            child: SizedBox(
+              height: 54,
+              child: FilledButton.icon(
+                onPressed: isOpeningDirectChat ? null : onMessage,
+                icon: isOpeningDirectChat
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.chat_bubble_rounded),
+                label: Text(
+                  isOpeningDirectChat
+                      ? l10n.userProfileOpening
+                      : l10n.userProfileMessage,
+                ),
               ),
             ),
           ),
-        ),
-        const SizedBox(width: 12),
+          const SizedBox(width: 12),
+        ],
         Expanded(
           child: SizedBox(
             height: 54,

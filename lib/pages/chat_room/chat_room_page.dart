@@ -34,6 +34,7 @@ import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_banner.dart';
 import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/pages/thread_list_page.dart';
+import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/services/attachments/media_picker.dart';
 import 'package:meteor/services/incoming_shares.dart';
 import 'package:meteor/services/native/native_timeline.dart';
@@ -94,6 +95,10 @@ class ChatRoomPage extends StatefulWidget {
   /// The other member of a direct chat; the header shows their presence.
   final String? directUserId;
 
+  /// Whose profile the header leads to: unlike [directUserId], nobody once
+  /// the chat is not with one person.
+  final DirectPartner? directPartner;
+
   /// Shown under a group chat's name, as known when the page opened; sync
   /// keeps it current afterwards.
   final int? joinedMembersCount;
@@ -132,6 +137,7 @@ class ChatRoomPage extends StatefulWidget {
     this.mediaPicker = const SystemMediaPicker(),
     this.readVideoMetadata = VideoMetadataReader.read,
     this.directUserId,
+    this.directPartner,
     this.joinedMembersCount,
     this.successor,
     this.predecessor,
@@ -268,6 +274,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   String? get directUserId => widget.directUserId;
+
+  @override
+  DirectPartner? get directPartner => widget.directPartner;
 
   @override
   void openThread(
@@ -409,6 +418,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       isMentionListOpen: () => _composer.mentions.query != null,
       onLoaded: _composer.refreshMentionSuggestions,
     )..addListener(_onPartChanged);
+    _requestDirectPartnerProfile();
     _timeline.start(
       initialJumpEventId: widget.initialJumpEventId,
       unreadMentionsCount: widget.unreadMentionsCount,
@@ -441,6 +451,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   void didUpdateWidget(covariant ChatRoomPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     _status.updateOpened(_openedRoom);
+    if (oldWidget.directPartner?.userId != widget.directPartner?.userId) {
+      _requestDirectPartnerProfile();
+    }
     assert(
       oldWidget.roomId == widget.roomId &&
           oldWidget.threadRootEventId == widget.threadRootEventId,
@@ -534,6 +547,29 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
   }
 
+  /// Has the other member's name and avatar at hand by the time the user
+  /// opens their profile from the header.
+  void _requestDirectPartnerProfile() {
+    if (widget.directPartner case final partner? when !_isThread) {
+      _members.profiles.request([partner.userId]);
+    }
+  }
+
+  void _openDirectPartnerProfile(DirectPartner partner) {
+    final profile = _members.profiles[partner.userId];
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => UserProfilePage(
+          userId: partner.userId,
+          displayName: profile?.displayName ?? partner.userId,
+          avatarUrl: profile?.avatarUrl,
+          sourceRoomId: widget.roomId,
+          fromDirectChat: partner.isPresent,
+        ),
+      ),
+    );
+  }
+
   void _openRoomDetails() {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -588,6 +624,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             threadRootEventId: rootEventId,
             initialJumpEventId: jumpToEventId,
             directUserId: widget.directUserId,
+            directPartner: widget.directPartner,
             successor: _status.successor,
             timelineFactory: widget.timelineFactory,
             focusComposerOnOpen: focusComposer,
@@ -666,6 +703,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           threadRootEventId: threadRootEventId,
           initialJumpEventId: _sidePaneThreadJumpEventId,
           directUserId: widget.directUserId,
+          directPartner: widget.directPartner,
           successor: _status.successor,
           timelineFactory: widget.timelineFactory,
           focusComposerOnOpen: _focusSidePaneThreadComposer,
@@ -838,6 +876,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
               onBack: widget.onBack,
               onSearch: () => unawaited(_timeline.openMessageSearch()),
               onOpenRoomDetails: _openRoomDetails,
+              onOpenDirectUserProfile: switch (widget.directPartner) {
+                final partner? => () => _openDirectPartnerProfile(partner),
+                null => null,
+              },
               onOpenChatBackground: _openChatBackground,
               onOpenThreads: () => unawaited(_openThreadsList()),
               onJumpToDate: _timeline.canJumpToDate

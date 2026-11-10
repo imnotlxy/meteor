@@ -268,6 +268,10 @@
   "roomDetailsNicknameSaveFailed": "Could not save nickname",
   "roomDetailsYouInThisRoom": "You in this room",
   "roomDetailsRoomSection": "Room",
+  "roomDetailsDirectUserSection": "Chatting with",
+  "@roomDetailsDirectUserSection": {
+    "description": "Title above the other member of a direct chat on the room details page; the row under it opens their profile."
+  },
   "@roomDetailsRoomSection": {
     "description": "Section title for room-wide entries such as members and invites."
   },
@@ -928,6 +932,10 @@
     }
   },
   "chatHeaderRoomDetails": "Room details",
+  "chatHeaderViewProfile": "View profile",
+  "@chatHeaderViewProfile": {
+    "description": "Menu item of a direct chat's header that opens the other member's profile."
+  },
   "chatHeaderLeavingRoom": "Leaving room…",
   "chatHeaderLeaveRoom": "Leave room",
   "chatHeaderCloseThread": "Close thread",

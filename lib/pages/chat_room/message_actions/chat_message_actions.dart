@@ -9,6 +9,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/room_member.dart';
+import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/trimmed_text.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
@@ -59,6 +60,9 @@ abstract interface class ChatMessageActionsHost {
 
   /// The other member of a direct chat.
   String? get directUserId;
+
+  /// The other member while the chat is with them alone.
+  DirectPartner? get directPartner;
   void openThread(String rootEventId, {bool focusComposer});
   void jumpToEvent(String eventId);
   Future<bool> fetchReplyDetails(String replyEventId);
@@ -445,6 +449,9 @@ class ChatMessageActions extends ChangeNotifier {
     );
   }
 
+  bool _isReachedHere(String userId) =>
+      _host.directPartner?.reaches(userId) ?? false;
+
   void _openUserProfile(ChatMessage message) {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -453,6 +460,7 @@ class ChatMessageActions extends ChangeNotifier {
           displayName: message.senderName,
           avatarUrl: message.senderAvatarUrl,
           sourceRoomId: roomId,
+          fromDirectChat: _isReachedHere(message.senderId),
         ),
       ),
     );
@@ -467,6 +475,7 @@ class ChatMessageActions extends ChangeNotifier {
           displayName: member?.displayName ?? userId,
           avatarUrl: member?.avatarUrl,
           sourceRoomId: roomId,
+          fromDirectChat: _isReachedHere(userId),
         ),
       ),
     );

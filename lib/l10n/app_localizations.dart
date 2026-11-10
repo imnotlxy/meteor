@@ -663,6 +663,12 @@ abstract class AppLocalizations {
   /// **'Room'**
   String get roomDetailsRoomSection;
 
+  /// Title above the other member of a direct chat on the room details page; the row under it opens their profile.
+  ///
+  /// In en, this message translates to:
+  /// **'Chatting with'**
+  String get roomDetailsDirectUserSection;
+
   /// No description provided for @roomDetailsMembers.
   ///
   /// In en, this message translates to:
@@ -2018,6 +2024,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Room details'**
   String get chatHeaderRoomDetails;
+
+  /// Menu item of a direct chat's header that opens the other member's profile.
+  ///
+  /// In en, this message translates to:
+  /// **'View profile'**
+  String get chatHeaderViewProfile;
 
   /// No description provided for @chatHeaderLeavingRoom.
   ///

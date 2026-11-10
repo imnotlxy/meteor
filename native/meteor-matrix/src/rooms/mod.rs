@@ -16,6 +16,7 @@ mod apply;
 mod backfill;
 mod call_rules;
 mod created;
+mod direct;
 pub(crate) mod event_log;
 mod knocks;
 mod left_elsewhere;

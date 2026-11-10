@@ -47,6 +47,14 @@ class _FakeNative extends MeteorNative with FakeRoomLists {
   String? canonicalAlias;
   String? topic = 'Old topic';
   bool isDirect = false;
+
+  /// The other member of the direct chat the room details describe.
+  String? directUserId;
+  bool isDirectUserPresent = true;
+
+  /// The display name `room_member_profiles` finds for [directUserId], if
+  /// they have a member event.
+  String? directUserName;
   String? avatarUrl = 'mxc://localhost/room';
   String? roomAvatarUrl = 'mxc://localhost/room';
   int detailsRequests = 0;
@@ -126,6 +134,9 @@ class _FakeNative extends MeteorNative with FakeRoomLists {
           'roomAvatarUrl': roomAvatarUrl,
           'isEncrypted': false,
           'isDirect': isDirect,
+          'directPartner': directUserId == null
+              ? null
+              : {'userId': directUserId, 'isPresent': isDirectUserPresent},
           'joinedMembersCount': 3,
           'notificationMode': 'allMessages',
           'profilePermissions': {
@@ -135,6 +146,14 @@ class _FakeNative extends MeteorNative with FakeRoomLists {
           },
           'upgrade': upgrade,
         }),
+        'room_member_profiles' => jsonEncode({
+          'profiles': [
+            if (directUserName case final name?)
+              {'userId': directUserId, 'displayName': name, 'avatarUrl': null},
+          ],
+          'failedUserIds': <String>[],
+        }),
+        'user_presences' => jsonEncode(<Object>[]),
         'knock_requests' => jsonEncode({
           'roomId': _roomId,
           'requests': <Object>[],
@@ -339,6 +358,47 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Not allowed'), findsNothing);
+  });
+
+  group('the other member of a direct chat', () {
+    testWidgets('is named with their user ID', (tester) async {
+      native
+        ..isDirect = true
+        ..directUserId = '@bob:localhost'
+        ..directUserName = 'Bob';
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+
+      final tile = find.ancestor(
+        of: find.text('@bob:localhost'),
+        matching: find.byType(ListTile),
+      );
+      expect(
+        find.descendant(of: tile, matching: find.text('Bob')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('shows as their user ID alone while they have no profile', (
+      tester,
+    ) async {
+      native
+        ..isDirect = true
+        ..directUserId = '@bob:localhost';
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+
+      expect(find.text('Chatting with'), findsOneWidget);
+      expect(find.text('@bob:localhost'), findsOneWidget);
+    });
+
+    testWidgets('is not listed in any other room', (tester) async {
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+
+      expect(find.text('Members'), findsOneWidget);
+      expect(find.text('Chatting with'), findsNothing);
+    });
   });
 
   testWidgets('names the room by its address rather than its ID', (

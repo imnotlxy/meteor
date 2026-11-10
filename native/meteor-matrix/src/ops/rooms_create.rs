@@ -31,7 +31,6 @@ use ruma::{
         room::{
             encryption::RoomEncryptionEventContent,
             join_rules::{JoinRule, RoomJoinRulesEventContent},
-            member::MembershipState,
         },
         space::{child::SpaceChildEventContent, parent::SpaceParentEventContent},
     },
@@ -250,15 +249,12 @@ async fn live_direct_chat(
         if !chat.members_complete {
             complete_members(account, session, &chat.room_id, MEMBERS_FAILURE).await?;
         }
-        let membership = session
+        let is_present = session
             .rooms
-            .membership_of(&chat.room_id, user_id)
+            .is_present_in(&chat.room_id, user_id)
             .await
             .map_err(store_failure)?;
-        if matches!(
-            membership,
-            Some(MembershipState::Join | MembershipState::Invite)
-        ) {
+        if is_present {
             return Ok(Some(chat.room_id));
         }
     }

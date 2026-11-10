@@ -4,7 +4,7 @@
 //! right away. Everything written here comes back with the next sync, and
 //! sync then takes over the row.
 
-use super::{RoomsModel, account::AccountView, list, row, state};
+use super::{RoomsModel, account::AccountView, direct, list, row, state};
 use meteor_store::{RoomEncryption, StoreError};
 use ruma::{
     OwnedRoomId, RoomId, UserId,
@@ -121,18 +121,18 @@ impl RoomsModel {
             .await
     }
 
-    /// What the store says of `user_id` in the room.
-    pub async fn membership_of(
+    /// Whether the store has `user_id` in the room or invited to it.
+    pub async fn is_present_in(
         &self,
         room_id: &RoomId,
         user_id: &UserId,
-    ) -> Result<Option<MembershipState>, StoreError> {
+    ) -> Result<bool, StoreError> {
         let room_id = room_id.to_owned();
         let user_id = user_id.to_owned();
         self.store
             .read(move |tx| {
                 let member = tx.member(&room_id, &user_id)?;
-                Ok(member.map(|member| member.membership))
+                Ok(member.is_some_and(|member| direct::is_present(&member.membership)))
             })
             .await
     }

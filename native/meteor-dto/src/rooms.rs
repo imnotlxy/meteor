@@ -22,6 +22,16 @@ pub struct RoomListChangedData {
     pub whole_list: bool,
 }
 
+/// The one other person of a chat that `m.direct` has with them alone.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectPartnerData {
+    pub user_id: String,
+    /// Whether they are in the chat or invited to it. Once they left, nobody
+    /// reads what is written there, and messaging them takes another chat.
+    pub is_present: bool,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomSummaryData {
@@ -53,6 +63,9 @@ pub struct RoomSummaryData {
     pub is_marked_unread: bool,
     /// The other member of a direct chat, whose presence the room list shows.
     pub direct_user_id: Option<String>,
+    /// Set only while the room is a chat with one person. [`Self::direct_user_id`]
+    /// names somebody in any room marked as direct, whoever else is in it.
+    pub direct_partner: Option<DirectPartnerData>,
     /// The canonical alias first, then the alternative ones.
     pub aliases: Vec<String>,
     /// Display names of the members the server picked to describe the room.
@@ -263,6 +276,7 @@ pub struct RoomDetailsData {
     pub room_avatar_url: Option<String>,
     pub is_encrypted: bool,
     pub is_direct: bool,
+    pub direct_partner: Option<DirectPartnerData>,
     pub joined_members_count: u64,
     /// The `displayname` of the current user's `m.room.member` state in this room.
     pub my_room_nickname: Option<String>,
