@@ -1120,6 +1120,24 @@ void main() {
       expect(find.text(l10n.chatRoomJumpToDate), findsOneWidget);
     });
 
+    testWidgets('asking again while the server is asked shows one picker', (
+      tester,
+    ) async {
+      final probe = native.gates['jump_to_date_supported'] = Completer<void>();
+      await pumpPage(tester);
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(l10n.chatRoomJumpToDate));
+        await tester.pumpAndSettle();
+      }
+      expect(find.byType(DatePickerDialog), findsNothing);
+
+      probe.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+    });
+
     testWidgets('an unsupported server says so once and drops the entry', (
       tester,
     ) async {

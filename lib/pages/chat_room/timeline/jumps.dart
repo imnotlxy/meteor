@@ -52,6 +52,7 @@ class _Jumps {
   bool _areListedMentionsStale = false;
 
   bool _canJumpToDate = _isJumpToDateSupported ?? true;
+  final _datePicker = OneAtATime();
 
   bool get _hasReturnPoints => _returnPoints.isNotEmpty;
 
@@ -296,10 +297,18 @@ class _Jumps {
   }
 
   Future<void> _pickDateToJumpTo() async {
+    final picked = await _datePicker.run(_pickDate);
+    if (picked == null || !context.mounted) {
+      return;
+    }
+    await _jumpToDate(DateTime(picked.year, picked.month, picked.day));
+  }
+
+  Future<DateTime?> _pickDate() async {
     if (!_canJumpToDate ||
         !await _checkJumpToDateSupport() ||
         !context.mounted) {
-      return;
+      return null;
     }
     final now = DateTime.now();
     final shown =
@@ -311,7 +320,7 @@ class _Jumps {
         ?.timestamp
         .toLocal();
     final lastDate = DateTime(now.year, now.month, now.day);
-    final picked = await showDatePicker(
+    return showDatePicker(
       context: context,
       initialDate: shownDate == null || shownDate.isAfter(lastDate)
           ? lastDate
@@ -320,10 +329,6 @@ class _Jumps {
       lastDate: lastDate,
       confirmText: context.l10n.chatRoomJumpToDateConfirm,
     );
-    if (picked == null || !context.mounted) {
-      return;
-    }
-    await _jumpToDate(DateTime(picked.year, picked.month, picked.day));
   }
 
   /// Shows the first message from [day] on, or the newest messages when

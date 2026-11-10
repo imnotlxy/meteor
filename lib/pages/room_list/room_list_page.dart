@@ -27,6 +27,7 @@ import 'package:meteor/services/incoming_shares.dart';
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/one_at_a_time.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
@@ -192,6 +193,7 @@ class _RoomListPageState extends State<RoomListPage>
 
   /// The custom folder chosen to narrow the list along with [_filters].
   String? _folder;
+  final _folderEditor = OneAtATime();
   List<RoomSummary>? _foldersSource;
   List<RoomFolder> _folders = const [];
   List<RoomSummary>? _filterCountsSource;
@@ -2222,7 +2224,10 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   /// Creates a folder when [folderName] is null, else edits that folder.
-  Future<void> _openFolderEditor(String? folderName) async {
+  Future<void> _openFolderEditor(String? folderName) =>
+      _folderEditor.run(() => _showFolderEditor(folderName));
+
+  Future<void> _showFolderEditor(String? folderName) async {
     final interrupted = folderName == null
         ? null
         : await _interruptedFolderSave(folderName);

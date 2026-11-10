@@ -15,6 +15,7 @@ import 'package:meteor/pages/chat_room/message_menu_actions.dart';
 import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/attachments/image_size.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/one_at_a_time.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 
 /// Remembers the last pack list per room so the picker opens instantly and
@@ -113,6 +114,7 @@ class _ImagePackPickerSheetState extends State<ImagePackPickerSheet> {
   String? _selectedPackId;
   String? _error;
   bool _isBusy = false;
+  final _addingImage = OneAtATime();
 
   /// Counts refreshes, so that one that was overtaken changes nothing.
   int _refreshes = 0;
@@ -380,7 +382,7 @@ class _ImagePackPickerSheetState extends State<ImagePackPickerSheet> {
                     tab: _tab,
                     isBusy: _isBusy,
                     onSelect: _select,
-                    onAdd: _addImage,
+                    onAdd: () => unawaited(_addingImage.run(_addImage)),
                     onRemove: _removeImage,
                     onSetEnabledGlobally: (enabled) =>
                         _setEnabledGlobally(selectedPack, enabled),

@@ -22,6 +22,7 @@ import 'package:meteor/pages/full_screen_calls_setting.dart';
 import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/linux_window_frame.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/one_at_a_time.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
@@ -70,6 +71,7 @@ class _SettingsPageState extends State<SettingsPage> {
   AccountProfile? _accountInfo;
   bool _hasLoadedAccountInfo = false;
   bool _isLoggingOut = false;
+  final _logout = OneAtATime();
   int _aboutTaps = 0;
   late final Future<AccountManagement> _accountManagement =
       _loadAccountManagement();
@@ -167,7 +169,10 @@ class _SettingsPageState extends State<SettingsPage> {
           ..._buildSettingsGroups(context),
           SettingsGroup(
             children: [
-              _LogoutButton(isLoading: _isLoggingOut, onLogout: _performLogout),
+              _LogoutButton(
+                isLoading: _isLoggingOut,
+                onLogout: () => unawaited(_logout.run(_performLogout)),
+              ),
             ],
           ),
         ],
