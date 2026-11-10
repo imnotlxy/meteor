@@ -15,7 +15,7 @@
 //! is dropped. If not, nobody can move it before the answer is saved.
 
 use super::{
-    driver::{CryptoDriver, CryptoError, CryptoGuard},
+    driver::{CryptoDriver, CryptoError, CryptoGuard, CryptoStoreAccess, VerificationHold},
     parked::{park_call_keys, take_parked_call_keys},
     pause,
 };
@@ -40,6 +40,9 @@ pub struct E2eeChanges {
     /// Decrypted where possible.
     pub to_device_events: Vec<ProcessedToDeviceEvent>,
     pub room_keys: Vec<RoomKeyInfo>,
+    /// Keeps the machine that took the events in until whoever follows the
+    /// verifications among them has a hold of its own.
+    pub verification_hold: Option<VerificationHold>,
 }
 
 /// How a round ended.
@@ -289,7 +292,7 @@ impl E2eeSync {
         batch: &SyncBatch,
     ) -> Result<E2eeChanges, CryptoError> {
         let encryption = &batch.encryption;
-        let (received, room_keys) = self
+        let received = self
             .driver
             .receive_sync(
                 machine,
@@ -303,7 +306,7 @@ impl E2eeSync {
             )
             .await?;
         let mut to_device_events = take_parked_call_keys(machine).await?;
-        to_device_events.extend(received);
+        to_device_events.extend(received.to_device_events);
 
         crash_point!("crypto.sync.pos.before");
         let pos = batch.pos.clone();
@@ -313,7 +316,8 @@ impl E2eeSync {
         crash_point!("crypto.sync.pos.after");
         Ok(E2eeChanges {
             to_device_events,
-            room_keys,
+            room_keys: received.room_keys,
+            verification_hold: received.verification_hold,
         })
     }
 
@@ -331,6 +335,23 @@ impl Drop for E2eeSync {
     fn drop(&mut self) {
         self.driver.catch_up().unreachable();
     }
+}
+
+/// Whether the server has to-device messages past the token of the crypto
+/// store, asked without the lease. Taking the lease has the app load its
+/// machine anew, which is only worth it for something to take in. Nothing is
+/// acknowledged past what the store holds, so the messages stay for whoever
+/// takes them in.
+pub async fn keys_are_waiting(access: &CryptoStoreAccess, net: &Net) -> Result<bool, CryptoError> {
+    let mut connection = Connection::push_keys(Generation::default());
+    let outgoing = connection.next_request(RequestInput {
+        to_device_since: access.to_device_token().await?,
+        quiet_for: Duration::ZERO,
+    })?;
+    let options = SendOptions::default().with_timeout(outgoing.deadline);
+    let response = net.send_with(outgoing.request, options).await?;
+    let batch = connection.on_response(outgoing.token, response)?;
+    Ok(!batch.encryption.to_device_events.is_empty())
 }
 
 /// Takes in the to-device messages waiting on the server, all of them, for a
@@ -356,7 +377,7 @@ pub async fn take_in_waiting_keys(driver: &CryptoDriver, net: &Net) -> Result<()
             return Err(CryptoError::Outrun);
         }
         let none_left = batch.encryption.to_device_events.is_empty();
-        let (received, _) = driver
+        let received = driver
             .receive_sync(
                 &guard,
                 EncryptionSyncChanges {
@@ -368,7 +389,7 @@ pub async fn take_in_waiting_keys(driver: &CryptoDriver, net: &Net) -> Result<()
                 },
             )
             .await?;
-        park_call_keys(&guard, &received).await?;
+        park_call_keys(&guard, &received.to_device_events).await?;
         connection.commit(batch.id())?;
         if none_left {
             return Ok(());

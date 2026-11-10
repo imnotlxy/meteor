@@ -25,6 +25,12 @@ thiserror = "2.0.21"
 tokio = { version = "1.53.1", features = ["rt", "sync"] }
 zeroize = "1"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Performance"] }
+
 [dev-dependencies]
 assert_matches = "1.5.0"
 # Only to prove that the files stay readable both ways.

@@ -32,7 +32,8 @@ use super::{
 };
 use crate::accounts::layout::AccountDir;
 use crate::crypto::{
-    CryptoError, CryptoStoreAccess, Holder, pause, sync_failure, take_in_waiting_keys,
+    CryptoDriver, CryptoError, CryptoStoreAccess, Holder, LeaseLooks, keys_are_waiting, pause,
+    sync_failure, take_in_waiting_keys,
 };
 use crate::import;
 use crate::ops::{RingStatus, ring_status_in};
@@ -264,6 +265,7 @@ async fn wait_for_key(
         }
     };
     let mut news = Connection::key_news(Generation::default());
+    let mut left_on_server = None;
     loop {
         // Before the look at the store: what that misses, the server still
         // has past this token.
@@ -280,10 +282,42 @@ async fn wait_for_key(
         if take_in_if_free(access, dir, net, room_id, event).await {
             return Waited::KeyMayBeIn;
         }
-        if let Some(over) = next_news(net, &mut news, token).await {
-            return over;
+        if left_on_server.as_ref() == Some(&token) {
+            match kept_from_store(access, &token).await {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(error) => {
+                    eprintln!("meteor: reading the crypto store for a push failed: {error}");
+                    return Waited::SessionOver;
+                }
+            }
         }
+        left_on_server = match next_news(net, &mut news, token.clone()).await {
+            News::Over(over) => return over,
+            News::Messages => Some(token),
+            News::Nothing => None,
+        };
     }
+}
+
+/// The server has messages past `token`, which only the holder of the lease
+/// can take in, and asking it again with the same token would only bring the
+/// same answer at once. So if that holder is another process, this waits for
+/// it to take them in or to let go of the lease, and says so. Neither is
+/// signalled, so it looks at the store again like [`CryptoStoreAccess::driver`]
+/// does, and asks no server meanwhile.
+async fn kept_from_store(
+    access: &CryptoStoreAccess,
+    token: &Option<String>,
+) -> Result<bool, CryptoError> {
+    let mut waited = false;
+    let mut looks = LeaseLooks::default();
+    while access.lease_is_with_another().await? && access.to_device_token().await? == *token {
+        waited = true;
+        pause::at("notify.key_wait.kept_from_store").await;
+        looks.wait().await;
+    }
+    Ok(waited)
 }
 
 /// Takes turns with the pushes of this process, which share the name of the
@@ -306,9 +340,17 @@ async fn take_in_if_free(
     }
 }
 
+enum News {
+    /// The server has to-device messages past the token.
+    Messages,
+    Nothing,
+    /// Listening is over.
+    Over(Waited),
+}
+
 /// Returns when the server has something past `token` or has held the request
-/// for as long as it does. `Some` if listening is over.
-async fn next_news(net: &Net, news: &mut Connection, token: Option<String>) -> Option<Waited> {
+/// for as long as it does.
+async fn next_news(net: &Net, news: &mut Connection, token: Option<String>) -> News {
     let outgoing = match news.next_request(RequestInput {
         to_device_since: token,
         quiet_for: Duration::ZERO,
@@ -316,43 +358,47 @@ async fn next_news(net: &Net, news: &mut Connection, token: Option<String>) -> O
         Ok(outgoing) => outgoing,
         Err(_) => {
             *news = Connection::key_news(Generation::default());
-            return None;
+            return News::Nothing;
         }
     };
     let options = SendOptions::default().with_timeout(outgoing.deadline);
     let failure = match net.send_with(outgoing.request, options).await {
         Ok(response) => {
-            let committed = news
-                .on_response(outgoing.token, response)
-                .ok()
-                .and_then(|batch| news.commit(batch.id()).ok());
-            if committed.is_none() {
+            let Ok(batch) = news.on_response(outgoing.token, response) else {
+                *news = Connection::key_news(Generation::default());
+                return News::Nothing;
+            };
+            let has_messages = !batch.encryption.to_device_events.is_empty();
+            if news.commit(batch.id()).is_err() {
                 *news = Connection::key_news(Generation::default());
             }
-            return None;
+            return match has_messages {
+                true => News::Messages,
+                false => News::Nothing,
+            };
         }
         Err(error) => sync_failure(&error),
     };
     let Ok(recovery) = news.on_failure(outgoing.token, failure) else {
         *news = Connection::key_news(Generation::default());
-        return None;
+        return News::Nothing;
     };
     match recovery {
         Recovery::Retry(backoff) | Recovery::Rejected(backoff) => {
             let earliest = crate::crypto::earliest_of(backoff, std::time::SystemTime::now());
             tokio::time::sleep(earliest.max(backoff.delay)).await;
-            None
+            News::Nothing
         }
         Recovery::ResetConnection => {
             *news = Connection::key_news(Generation::default());
-            None
+            News::Nothing
         }
         Recovery::Offline => {
             until_reachable(net).await;
             news.on_reachable();
-            None
+            News::Nothing
         }
-        Recovery::SessionInvalid => Some(Waited::SessionOver),
+        Recovery::SessionInvalid => News::Over(Waited::SessionOver),
     }
 }
 
@@ -487,14 +533,15 @@ async fn decrypted(
     }
 }
 
-/// `None` also if the lease is taken: whoever has it takes in the keys.
+/// `None` also if the lease is taken: whoever has it takes in the keys. And
+/// if the server has nothing to take in, which leaves the lease alone.
 async fn take_in_keys(
     access: &CryptoStoreAccess,
     net: &Net,
     room_id: &RoomId,
     event: &StoredEvent,
 ) -> Result<Option<StoredEvent>, CryptoError> {
-    let Some(driver) = access.free_driver().await? else {
+    let Some(driver) = driver_for_waiting_keys(access, net).await? else {
         return Ok(None);
     };
     take_in_waiting_keys(&driver, net).await?;
@@ -502,6 +549,19 @@ async fn take_in_keys(
     let clear = decrypt_event(&machine, room_id, event).await;
     drop(machine);
     Ok(clear)
+}
+
+async fn driver_for_waiting_keys(
+    access: &CryptoStoreAccess,
+    net: &Net,
+) -> Result<Option<CryptoDriver>, CryptoError> {
+    if access.lease_is_with_another().await? {
+        return Ok(None);
+    }
+    match keys_are_waiting(access, net).await? {
+        true => access.free_driver().await,
+        false => Ok(None),
+    }
 }
 
 /// A store of one room, for one push.
@@ -997,7 +1057,8 @@ impl<'a> RingWatch<'a> {
         match decrypt_sticky_with(&self.view.store, &reader).await {
             Ok(false) => {}
             Ok(true) => {
-                if let Ok(Some(driver)) = self.standalone.access.free_driver().await {
+                let Standalone { net, access } = &self.standalone;
+                if let Ok(Some(driver)) = driver_for_waiting_keys(access, net).await {
                     let turns = STANDALONE_TURNS.of(self.dir.path());
                     let _turn = turns.lock().await;
                     if let Err(error) = take_in_waiting_keys(&driver, &self.standalone.net).await {

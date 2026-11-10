@@ -3,9 +3,11 @@
 //! fields, or JSON where the SDK chose that.
 
 use crate::{
+    clock::{Clock, SystemClock},
     connections::Connections,
     error::{Result, StoreError},
-    fence::Fence,
+    fence::{Fence, LOCK_KEY},
+    hold::{HOLD_KEY, HoldSpan, LeaseHold},
     migrations,
 };
 use async_trait::async_trait;
@@ -27,8 +29,7 @@ use matrix_sdk_crypto::{
     vodozemac::Curve25519PublicKey,
 };
 use ruma::{
-    DeviceId, MilliSecondsSinceUnixEpoch, OwnedDeviceId, RoomId, TransactionId, UserId,
-    events::secret::request::SecretName,
+    DeviceId, OwnedDeviceId, RoomId, TransactionId, UserId, events::secret::request::SecretName,
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
@@ -375,6 +376,7 @@ impl Prepared {
 struct Inner {
     connections: Connections,
     fence: Arc<Fence>,
+    clock: Arc<dyn Clock>,
     static_account: RwLock<Option<StaticAccountData>>,
     /// Pickling happens before the transaction, so saves taking turns is what
     /// keeps an older pickle from going over a newer one.
@@ -396,6 +398,15 @@ impl OlmStore {
     /// Opens the store in `dir` for `holder`, the name it takes leases under,
     /// creating it or bringing it up to date.
     pub async fn open(dir: impl AsRef<Path>, holder: &str) -> Result<Self> {
+        Self::open_with_clock(dir, holder, Arc::new(SystemClock)).await
+    }
+
+    /// [`Self::open`] for a test of what the clocks do to leases and holds.
+    pub async fn open_with_clock(
+        dir: impl AsRef<Path>,
+        holder: &str,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self> {
         let dir = dir.as_ref().to_owned();
         let path = dir.join(DATABASE_NAME);
         let creating = task::spawn_blocking(move || fs::create_dir_all(dir)).await;
@@ -421,6 +432,7 @@ impl OlmStore {
         Ok(Self(Arc::new(Inner {
             connections,
             fence: Arc::new(Fence::new(holder)),
+            clock,
             static_account: RwLock::default(),
             saving: Mutex::default(),
         })))
@@ -429,6 +441,15 @@ impl OlmStore {
     /// The turn this store's holder has on it.
     pub fn fence(&self) -> Arc<Fence> {
         self.0.fence.clone()
+    }
+
+    /// What this store's holder keeps the lease with between its guards.
+    pub fn lease_hold(&self) -> LeaseHold {
+        LeaseHold::new(self.clone(), self.0.fence.holder())
+    }
+
+    pub(crate) fn clock(&self) -> &dyn Clock {
+        &*self.0.clock
     }
 
     pub fn get_static_account(&self) -> Option<StaticAccountData> {
@@ -447,7 +468,7 @@ impl OlmStore {
             .unwrap_or_else(PoisonError::into_inner) = Some(account.static_data().clone());
     }
 
-    async fn read<T: Send + 'static>(
+    pub(crate) async fn read<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Connection) -> Result<T> + Send + 'static,
     ) -> Result<T> {
@@ -471,9 +492,9 @@ impl OlmStore {
         .await
     }
 
-    /// The only way anything but a lease reaches the file. A transaction that
-    /// changes nothing has nothing to be refused.
-    async fn write<T: Send + 'static>(
+    /// The only way anything but a lease and the end of a hold on it reaches
+    /// the file. A transaction that changes nothing has nothing to be refused.
+    pub(crate) async fn write<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
@@ -490,6 +511,13 @@ impl OlmStore {
                 Ok(value)
             })
             .await
+    }
+
+    pub(crate) async fn write_unfenced<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        self.0.connections.write(work).await
     }
 }
 
@@ -1043,9 +1071,10 @@ impl CryptoStore for OlmStore {
         .await
     }
 
-    /// The one write outside of the fence: it is how a process that lost its
-    /// turn gets a new one. See <https://sqlite.org/lang_upsert.html> for
-    /// `excluded`.
+    /// Outside of the fence: it is how a process that lost its turn gets a
+    /// new one. The lease on the store is not to be had while another holder
+    /// keeps a hold on it, see [`crate::hold`]. See
+    /// <https://sqlite.org/lang_upsert.html> for `excluded`.
     async fn try_take_leased_lock(
         &self,
         lease_duration_ms: u32,
@@ -1054,29 +1083,45 @@ impl CryptoStore for OlmStore {
     ) -> Result<Option<CrossProcessLockGeneration>> {
         let key = key.to_owned();
         let holder = holder.to_owned();
-        let now: u64 = MilliSecondsSinceUnixEpoch::now().get().into();
+        let now = self.clock().wall();
         let expiration = now + u64::from(lease_duration_ms);
-        self.0
-            .connections
-            .write(move |transaction| {
-                Ok(transaction
-                    .prepare_cached(
-                        "INSERT INTO lease_locks (key, holder, expiration)
-                         VALUES (?1, ?2, ?3)
-                         ON CONFLICT (key) DO UPDATE SET
-                             holder = excluded.holder,
-                             expiration = excluded.expiration,
-                             generation = CASE holder
-                                 WHEN excluded.holder THEN generation
-                                 ELSE generation + 1
-                             END
-                         WHERE holder = excluded.holder OR expiration < ?4
-                         RETURNING generation",
-                    )?
-                    .query_row(params![key, holder, expiration, now], |row| row.get(0))
-                    .optional()?)
-            })
-            .await
+        let hold_until = HoldSpan::at(self.clock());
+        self.write_unfenced(move |transaction| {
+            Ok(transaction
+                .prepare_cached(
+                    "INSERT INTO lease_locks (key, holder, expiration)
+                     VALUES (?1, ?2, ?3)
+                     ON CONFLICT (key) DO UPDATE SET
+                         holder = excluded.holder,
+                         expiration = excluded.expiration,
+                         generation = CASE holder
+                             WHEN excluded.holder THEN generation
+                             ELSE generation + 1
+                         END
+                     WHERE (holder = excluded.holder OR expiration < ?4)
+                         AND NOT EXISTS (
+                             SELECT 1 FROM lease_locks AS hold
+                             WHERE ?1 = ?5 AND hold.key = ?6 AND hold.holder != ?2
+                                 AND hold.expiration BETWEEN ?7 AND ?8
+                         )
+                     RETURNING generation",
+                )?
+                .query_row(
+                    params![
+                        key,
+                        holder,
+                        expiration,
+                        now,
+                        LOCK_KEY,
+                        HOLD_KEY,
+                        hold_until.earliest,
+                        hold_until.latest
+                    ],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })
+        .await
     }
 
     async fn next_batch_token(&self) -> Result<Option<String>> {

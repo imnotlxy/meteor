@@ -129,7 +129,7 @@ impl Peer {
             .get_verification(&user(other_user), flow_id)
     }
 
-    fn sas(&self, other_user: &str, flow_id: &str) -> Sas {
+    pub(super) fn sas(&self, other_user: &str, flow_id: &str) -> Sas {
         match self.verification(other_user, flow_id) {
             Some(Verification::SasV1(sas)) => *sas,
             _ => panic!("no SAS"),
@@ -138,7 +138,7 @@ impl Peer {
 
     /// Takes the start of the other side, which has sent it, and goes back
     /// and forth with `other` until both have the emoji.
-    async fn compares_with(&self, other: &Account, other_user: &str, flow_id: &str) {
+    pub(super) async fn compares_with(&self, other: &Account, other_user: &str, flow_id: &str) {
         self.synced().await;
         self.send(self.sas(other_user, flow_id).accept()).await;
         other.synced().await;
@@ -153,7 +153,7 @@ impl Peer {
 
     /// Says the emoji match, which sends its MAC, and its done if it has the
     /// other side's MAC already.
-    async fn confirms(&self, other_user: &str, flow_id: &str) {
+    pub(super) async fn confirms(&self, other_user: &str, flow_id: &str) {
         let confirmed = self.sas(other_user, flow_id).confirm().await;
         let Ok((requests, _)) = confirmed else {
             panic!("{confirmed:?}");
@@ -233,7 +233,7 @@ pub(super) fn cancel_code(verification: Option<Verification>) -> Option<CancelCo
 }
 
 /// Two devices of Alice that know of each other.
-async fn first_and_second() -> (TestServer, Account, Peer) {
+pub(super) async fn first_and_second() -> (TestServer, Account, Peer) {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
     let second = Peer::new(&server, ALICE, "SECOND").await;
@@ -242,7 +242,7 @@ async fn first_and_second() -> (TestServer, Account, Peer) {
     (server, first, second)
 }
 
-async fn first_asks(first: &Account) -> String {
+pub(super) async fn first_asks(first: &Account) -> String {
     let started = first.security.start_sas_verification("SECOND").await;
     let Ok(flow_id) = started else {
         panic!("{started:?}");
@@ -270,7 +270,7 @@ async fn first_compares_with(first: &Account, second: &Peer) -> String {
     flow_id
 }
 
-async fn first_compares_with_second() -> (TestServer, Account, Peer, String) {
+pub(super) async fn first_compares_with_second() -> (TestServer, Account, Peer, String) {
     let (server, first, second) = first_and_second().await;
     let flow_id = first_compares_with(&first, &second).await;
     (server, first, second, flow_id)
@@ -278,7 +278,7 @@ async fn first_compares_with_second() -> (TestServer, Account, Peer, String) {
 
 /// Both said the emoji match, the second device last, so its done is on the
 /// way to the first one.
-async fn both_confirmed() -> (TestServer, Account, Peer, String) {
+pub(super) async fn both_confirmed() -> (TestServer, Account, Peer, String) {
     let (server, first, second, flow_id) = first_compares_with_second().await;
     let confirmed = first.security.confirm_sas(ALICE, &flow_id).await;
     assert!(confirmed.is_ok(), "{confirmed:?}");
@@ -785,12 +785,12 @@ async fn a_done_ahead_of_its_mac_in_the_same_sync_waits_for_it() {
 
 /// Alice and Bob verify in a room, Alice with a second machine that takes
 /// Bob's steps as the server holds them.
-struct InRoom<'a> {
-    server: &'a TestServer,
-    alice: &'a Peer,
-    bob: &'a Account,
-    seen_by_alice: usize,
-    seen_by_bob: usize,
+pub(super) struct InRoom<'a> {
+    pub(super) server: &'a TestServer,
+    pub(super) alice: &'a Peer,
+    pub(super) bob: &'a Account,
+    pub(super) seen_by_alice: usize,
+    pub(super) seen_by_bob: usize,
 }
 
 impl InRoom<'_> {
@@ -837,7 +837,7 @@ impl InRoom<'_> {
         flushed(&self.alice.0).await;
     }
 
-    async fn deliver_to_bob(&mut self) {
+    pub(super) async fn deliver_to_bob(&mut self) {
         let (steps, seen) = self.steps_of(ALICE, self.seen_by_bob);
         self.seen_by_bob = seen;
         self.bob

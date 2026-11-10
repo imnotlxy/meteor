@@ -326,18 +326,22 @@ class Actor {
     {'algorithm': 'm.megolm.v1.aes-sha2'},
   );
 
-  /// Sends a message nobody can decrypt, of the Megolm session [sessionId].
-  Future<void> sendUndecryptable(String roomId, String sessionId) => _request(
-    'PUT',
-    '${_roomPath(roomId)}/send/m.room.encrypted/${_nextTransactionId++}',
-    {
-      'algorithm': 'm.megolm.v1.aes-sha2',
-      'ciphertext': 'AwgAEhAAAAAA',
-      'device_id': _login.deviceId,
-      'sender_key': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-      'session_id': sessionId,
-    },
-  );
+  /// Sends a message nobody can decrypt, of the Megolm session [sessionId],
+  /// and returns its event id.
+  Future<String> sendUndecryptable(String roomId, String sessionId) async {
+    final sent = await _request(
+      'PUT',
+      '${_roomPath(roomId)}/send/m.room.encrypted/${_nextTransactionId++}',
+      {
+        'algorithm': 'm.megolm.v1.aes-sha2',
+        'ciphertext': 'AwgAEhAAAAAA',
+        'device_id': _login.deviceId,
+        'sender_key': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        'session_id': sessionId,
+      },
+    );
+    return sent['event_id'] as String;
+  }
 
   /// Mutes [roomId], the push rule behind the app's "mute" room mode.
   Future<void> muteRoom(String roomId) => _request(

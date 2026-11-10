@@ -39,7 +39,7 @@ fn scanning_methods() -> Vec<VerificationMethod> {
 /// that would answer for it.
 impl Scanner {
     /// Asks the device of another user, the way a peer that scans does.
-    async fn requests(&self, other_user: &str, device: &str) -> String {
+    pub(super) async fn requests(&self, other_user: &str, device: &str) -> String {
         self.requests_with(other_user, device, scanning_methods())
             .await
     }
@@ -57,7 +57,7 @@ impl Scanner {
         self.send(qr.reciprocate()).await;
     }
 
-    fn qr(&self, other_user: &str, flow_id: &str) -> QrVerification {
+    pub(super) fn qr(&self, other_user: &str, flow_id: &str) -> QrVerification {
         match self.verification(other_user, flow_id) {
             Some(Verification::QrV1(qr)) => *qr,
             _ => panic!("no QR code verification"),
@@ -93,7 +93,7 @@ fn read_code(code: &VerificationQrCodeData) -> Vec<u8> {
     }
 }
 
-async fn until_state(
+pub(super) async fn until_state(
     account: &Account,
     flow_id: &str,
     state: VerificationFlowStateData,
@@ -134,7 +134,7 @@ async fn bob_shows_alice() -> (TestServer, Account, Scanner, String) {
 }
 
 /// Alice scanned Bob's code.
-async fn alice_scanned(bob: &Account, alice: &Scanner, flow_id: &str) {
+pub(super) async fn alice_scanned(bob: &Account, alice: &Scanner, flow_id: &str) {
     let flow = until_state(bob, flow_id, VerificationFlowStateData::ShowingQrCode).await;
     alice.scans(BOB, flow_id, shown_code(&flow)).await;
     bob.synced().await;

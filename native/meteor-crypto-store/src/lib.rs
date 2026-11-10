@@ -5,13 +5,17 @@
 //! byte, so stores from earlier versions open as they are. Nothing in it is
 //! encrypted: neither the SDK's store nor this one was ever given a passphrase.
 
+mod clock;
 mod connections;
 mod error;
 mod fence;
+mod hold;
 mod migrations;
 mod store;
 
+pub use clock::{Clock, SystemClock};
 pub use connections::WRITE_LOCK_NAME;
 pub use error::{LeaseFault, StoreError};
 pub use fence::{Fence, LOCK_KEY};
+pub use hold::LeaseHold;
 pub use store::{DATABASE_NAME, OlmStore};

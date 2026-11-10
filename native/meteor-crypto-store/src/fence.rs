@@ -51,6 +51,10 @@ impl Fence {
         }
     }
 
+    pub(crate) fn holder(&self) -> &str {
+        &self.holder
+    }
+
     fn turn(&self) -> MutexGuard<'_, Option<Turn>> {
         self.turn.lock().unwrap_or_else(PoisonError::into_inner)
     }

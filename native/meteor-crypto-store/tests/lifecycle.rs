@@ -1,15 +1,84 @@
 //! The fence and the store's connections coming and going.
 
 use matrix_sdk_crypto::store::CryptoStore;
-use meteor_crypto_store::{DATABASE_NAME, LOCK_KEY, OlmStore, StoreError};
+use meteor_crypto_store::{Clock, DATABASE_NAME, LOCK_KEY, LeaseHold, OlmStore, StoreError};
 use rusqlite::Connection;
-use std::{error::Error, path::Path, sync::Arc};
+use std::{
+    error::Error,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use tempfile::tempdir;
 use tokio::sync::Barrier;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 const KEY: &str = "probe";
+
+/// Clocks a test moves, for the stores of all its processes.
+#[derive(Debug)]
+struct MovedClock {
+    wall: AtomicU64,
+    uptime: AtomicU64,
+}
+
+impl MovedClock {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            wall: AtomicU64::new(1_700_000_000_000),
+            uptime: AtomicU64::new(86_400_000),
+        })
+    }
+
+    fn day_goes_on_by(&self, time: Duration) {
+        self.wall.fetch_add(millis(time), Ordering::Relaxed);
+    }
+
+    fn device_runs_for(&self, time: Duration) {
+        self.uptime.fetch_add(millis(time), Ordering::Relaxed);
+    }
+
+    fn device_restarts(&self) {
+        self.uptime.store(0, Ordering::Relaxed);
+    }
+}
+
+impl Clock for MovedClock {
+    fn wall(&self) -> u64 {
+        self.wall.load(Ordering::Relaxed)
+    }
+
+    fn uptime(&self) -> u64 {
+        self.uptime.load(Ordering::Relaxed)
+    }
+}
+
+fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The stores of the app and of a notification process on one file and one
+/// device, with a lease of the app's that ran out under its hold.
+async fn held_by_main(
+    dir: &Path,
+    clock: &Arc<MovedClock>,
+) -> Result<(OlmStore, OlmStore), StoreError> {
+    let main = OlmStore::open_with_clock(dir, "main", clock.clone()).await?;
+    let push = OlmStore::open_with_clock(dir, "push", clock.clone()).await?;
+    taken_by(&main, 500, "main").await?;
+    main.lease_hold().keep().await?;
+    clock.day_goes_on_by(Duration::from_secs(1));
+    Ok((main, push))
+}
+
+async fn is_refused(push: &OlmStore) -> Result<bool, StoreError> {
+    let taken = push.try_take_leased_lock(500, LOCK_KEY, "push").await?;
+    Ok(taken.is_none())
+}
 
 async fn taken_by(store: &OlmStore, duration_ms: u32, holder: &str) -> Result<u64, StoreError> {
     let taken = store
@@ -22,7 +91,10 @@ async fn taken_by(store: &OlmStore, duration_ms: u32, holder: &str) -> Result<u6
 
 fn lease_runs_out(dir: &Path) -> rusqlite::Result<()> {
     let connection = Connection::open(dir.join(DATABASE_NAME))?;
-    connection.execute("UPDATE lease_locks SET expiration = 0", ())?;
+    connection.execute(
+        "UPDATE lease_locks SET expiration = 0 WHERE key = ?1",
+        [LOCK_KEY],
+    )?;
     Ok(())
 }
 
@@ -191,6 +263,233 @@ async fn a_process_that_lost_its_turn_can_take_a_lease_again() -> TestResult {
     let taken = main.try_take_leased_lock(60_000, LOCK_KEY, "main").await?;
 
     assert!(taken.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn giving_up_a_lease_takes_none_that_is_free() -> TestResult {
+    let dir = tempdir()?;
+    let main = OlmStore::open(dir.path(), "main").await?;
+    let push = OlmStore::open(dir.path(), "push").await?;
+    let generation = taken_by(&main, 60_000, "main").await?;
+    lease_runs_out(dir.path())?;
+
+    push.lease_hold().give_up_lease(LOCK_KEY).await?;
+
+    assert_eq!(taken_by(&main, 60_000, "main").await?, generation);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_given_up_is_free_for_the_next() -> TestResult {
+    let dir = tempdir()?;
+    let main = OlmStore::open(dir.path(), "main").await?;
+    let push = OlmStore::open(dir.path(), "push").await?;
+    let generation = taken_by(&main, 60_000, "main").await?;
+
+    main.lease_hold().give_up_lease(LOCK_KEY).await?;
+
+    assert_eq!(taken_by(&push, 60_000, "push").await?, generation + 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_or_a_hold_of_another_holder_shows_until_it_ends() -> TestResult {
+    let dir = tempdir()?;
+    let main = OlmStore::open(dir.path(), "main").await?;
+    let push = OlmStore::open(dir.path(), "push").await?;
+    assert!(!push.lease_hold().lease_is_with_another().await?);
+
+    taken_by(&main, 60_000, "main").await?;
+    assert!(push.lease_hold().lease_is_with_another().await?);
+    assert!(!main.lease_hold().lease_is_with_another().await?);
+
+    main.lease_hold().keep().await?;
+    lease_runs_out(dir.path())?;
+    assert!(push.lease_hold().lease_is_with_another().await?);
+
+    main.lease_hold().end().await?;
+    assert!(!push.lease_hold().lease_is_with_another().await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_held_lease_stays_with_its_holder_after_it_ran_out() -> TestResult {
+    let dir = tempdir()?;
+    let main = OlmStore::open(dir.path(), "main").await?;
+    let push = OlmStore::open(dir.path(), "push").await?;
+    let generation = taken_by(&main, 60_000, "main").await?;
+    main.lease_hold().keep().await?;
+    lease_runs_out(dir.path())?;
+
+    let refused = push.try_take_leased_lock(60_000, LOCK_KEY, "push").await?;
+
+    assert_eq!(refused, None);
+    assert_eq!(taken_by(&main, 60_000, "main").await?, generation);
+    main.set_custom_value(KEY, vec![1]).await?;
+    assert!(!main.fence().is_lost());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hold_keeps_nobody_from_other_leases() -> TestResult {
+    let dir = tempdir()?;
+    let main = OlmStore::open(dir.path(), "main").await?;
+    let push = OlmStore::open(dir.path(), "push").await?;
+    taken_by(&main, 60_000, "main").await?;
+    main.lease_hold().keep().await?;
+
+    let taken = push.try_take_leased_lock(60_000, "another", "push").await?;
+
+    assert!(taken.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_lease_is_free_again_once_its_hold_ended() -> TestResult {
+    let dir = tempdir()?;
+    let main = OlmStore::open(dir.path(), "main").await?;
+    let push = OlmStore::open(dir.path(), "push").await?;
+    taken_by(&main, 60_000, "main").await?;
+    main.lease_hold().keep().await?;
+    lease_runs_out(dir.path())?;
+
+    main.lease_hold().end().await?;
+
+    assert!(taken_by(&push, 60_000, "push").await.is_ok());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hold_lasts_for_its_lifetime_past_the_last_time_it_was_written() -> TestResult {
+    let dir = tempdir()?;
+    let clock = MovedClock::new();
+    let (_main, push) = held_by_main(dir.path(), &clock).await?;
+
+    clock.device_runs_for(LeaseHold::LIFETIME);
+    assert!(is_refused(&push).await?);
+
+    clock.device_runs_for(Duration::from_millis(1));
+    assert!(!is_refused(&push).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hold_written_again_lasts_from_then() -> TestResult {
+    let dir = tempdir()?;
+    let clock = MovedClock::new();
+    let (main, push) = held_by_main(dir.path(), &clock).await?;
+    clock.device_runs_for(LeaseHold::LIFETIME - Duration::from_secs(1));
+
+    main.lease_hold().keep().await?;
+
+    clock.device_runs_for(LeaseHold::LIFETIME);
+    assert!(is_refused(&push).await?);
+    assert!(push.lease_hold().lease_is_with_another().await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hold_stays_whatever_the_time_of_day_is_set_to() -> TestResult {
+    let dir = tempdir()?;
+    let clock = MovedClock::new();
+    let (_main, push) = held_by_main(dir.path(), &clock).await?;
+
+    clock.day_goes_on_by(Duration::from_secs(86_400));
+
+    assert!(is_refused(&push).await?);
+    assert!(push.lease_hold().lease_is_with_another().await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hold_from_before_the_device_restarted_counts_no_more() -> TestResult {
+    let dir = tempdir()?;
+    let clock = MovedClock::new();
+    let (_main, push) = held_by_main(dir.path(), &clock).await?;
+
+    clock.device_restarts();
+
+    assert!(!push.lease_hold().lease_is_with_another().await?);
+    assert!(!is_refused(&push).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hold_counts_again_for_a_device_that_ran_as_long_as_the_one_before() -> TestResult {
+    let dir = tempdir()?;
+    let clock = MovedClock::new();
+    let (_main, push) = held_by_main(dir.path(), &clock).await?;
+    let written_at = clock.uptime();
+
+    clock.device_restarts();
+    clock.device_runs_for(Duration::from_millis(written_at));
+    assert!(is_refused(&push).await?);
+
+    clock.device_runs_for(LeaseHold::LIFETIME + Duration::from_millis(1));
+    assert!(!is_refused(&push).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_that_went_to_another_process_is_not_held() -> TestResult {
+    let dir = tempdir()?;
+    let main = OlmStore::open(dir.path(), "main").await?;
+    let push = OlmStore::open(dir.path(), "push").await?;
+    taken_by(&main, 60_000, "main").await?;
+    lease_runs_out(dir.path())?;
+    taken_by(&push, 60_000, "push").await?;
+
+    let kept = main.lease_hold().keep().await;
+
+    assert!(matches!(kept, Err(StoreError::LeaseLost)), "{kept:?}");
+    assert!(taken_by(&push, 60_000, "push").await.is_ok());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_that_came_back_after_another_process_had_it_is_not_held() -> TestResult {
+    let dir = tempdir()?;
+    let main = OlmStore::open(dir.path(), "main").await?;
+    let push = OlmStore::open(dir.path(), "push").await?;
+    taken_by(&main, 60_000, "main").await?;
+    lease_runs_out(dir.path())?;
+    taken_by(&push, 60_000, "push").await?;
+    lease_runs_out(dir.path())?;
+    main.try_take_leased_lock(60_000, LOCK_KEY, "main").await?;
+
+    let kept = main.lease_hold().keep().await;
+
+    assert!(matches!(kept, Err(StoreError::LeaseLost)), "{kept:?}");
+    lease_runs_out(dir.path())?;
+    assert!(taken_by(&push, 60_000, "push").await.is_ok());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_store_that_took_no_lease_holds_none() -> TestResult {
+    let dir = tempdir()?;
+    let main = OlmStore::open(dir.path(), "main").await?;
+
+    let kept = main.lease_hold().keep().await;
+
+    assert!(matches!(kept, Err(StoreError::LeaseLost)), "{kept:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ending_a_hold_leaves_that_of_another_holder() -> TestResult {
+    let dir = tempdir()?;
+    let main = OlmStore::open(dir.path(), "main").await?;
+    let push = OlmStore::open(dir.path(), "push").await?;
+    taken_by(&main, 60_000, "main").await?;
+    main.lease_hold().keep().await?;
+    lease_runs_out(dir.path())?;
+
+    push.lease_hold().end().await?;
+
+    let refused = push.try_take_leased_lock(60_000, LOCK_KEY, "push").await?;
+    assert_eq!(refused, None);
     Ok(())
 }
 

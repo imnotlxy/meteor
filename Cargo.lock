@@ -2557,6 +2557,7 @@ version = "0.1.0"
 dependencies = [
  "assert_matches",
  "async-trait",
+ "libc",
  "matrix-sdk-common",
  "matrix-sdk-crypto",
  "matrix-sdk-sqlite",
@@ -2569,6 +2570,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

@@ -37,7 +37,9 @@ mod verification_timeout;
 pub use backup::{BackedUpKey, BackupPhase, ImportedKeys};
 pub use bootstrap::OwnVerification;
 pub use catch_up::CatchUp;
-pub use driver::{CryptoDriver, CryptoError, CryptoGuard, CryptoStoreAccess, Holder};
+pub use driver::{
+    CryptoDriver, CryptoError, CryptoGuard, CryptoStoreAccess, Holder, LeaseLooks, VerificationHold,
+};
 #[cfg(test)]
 pub(crate) use key_downloads::UNDECRYPTABLE_GRACE;
 pub use key_downloads::{
@@ -50,7 +52,7 @@ pub use room_messages::RoomEvents;
 pub use security::{IdentitiesChanged, Security};
 pub use security_error::SecurityError;
 pub use sync::{
-    E2eeChanges, E2eeHost, E2eeSync, Round, SyncEnd, earliest_of, sync_failure,
+    E2eeChanges, E2eeHost, E2eeSync, Round, SyncEnd, earliest_of, keys_are_waiting, sync_failure,
     take_in_waiting_keys,
 };
 pub use to_device::{DeviceOf, KeyTrust, key_trust};
@@ -84,6 +86,8 @@ mod to_device_tests;
 mod tracking_tests;
 #[cfg(test)]
 mod verification_driving_tests;
+#[cfg(test)]
+mod verification_processes_tests;
 #[cfg(test)]
 mod verification_qr_tests;
 #[cfg(test)]

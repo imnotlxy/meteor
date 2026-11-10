@@ -55,7 +55,8 @@
 //! missed.
 
 use super::{
-    driver::CryptoError,
+    driver::{CryptoDriver, CryptoError, VerificationHold},
+    outgoing::OutgoingRequests,
     security::{Security, ToDeviceHead},
     security_error::SecurityError,
     verification_timeout,
@@ -132,6 +133,9 @@ struct Flow {
     /// shown as the user's report.
     reported_mismatch: bool,
     outcome: Option<FlowOutcome>,
+    /// Keeps the machine the flow lives in for as long as it goes on. `None`
+    /// once it is over.
+    hold: Option<VerificationHold>,
 }
 
 impl Flow {
@@ -334,6 +338,54 @@ fn guard_failure(error: impl std::fmt::Display) -> HubError {
     HubError::new(ErrorCode::Unknown, error.to_string())
 }
 
+/// The last steps of a flow, its done and the signatures it made, are only
+/// in the memory of the machine until they are out, like the flow was. So the
+/// machine is kept for as long as it has any, however long they take to get
+/// through.
+///
+/// A machine that could not be asked is taken to have some: it is asked
+/// again with the next round of sending, which is also what gets them out.
+async fn kept_until_steps_are_sent(
+    hold: VerificationHold,
+    driver: CryptoDriver,
+    outgoing: OutgoingRequests,
+) {
+    let mut rounds = outgoing.rounds();
+    loop {
+        rounds.borrow_and_update();
+        match steps_are_left(&driver).await {
+            Ok(false) => break,
+            // Nothing goes out of this machine any more.
+            Err(CryptoError::Closed | CryptoError::ShuttingDown | CryptoError::Outrun) => break,
+            Ok(true) => {}
+            Err(error) => {
+                eprintln!("meteor: looking for the last steps of a verification failed: {error}");
+            }
+        }
+        if rounds.changed().await.is_err() {
+            break;
+        }
+    }
+    drop(hold);
+}
+
+async fn steps_are_left(driver: &CryptoDriver) -> Result<bool, CryptoError> {
+    let guard = driver.guard().await?;
+    if super::pause::fails("crypto.verification.steps_left") {
+        let failure = std::io::Error::other("a test had the read fail");
+        return Err(CryptoStoreError::backend(failure).into());
+    }
+    let outgoing = guard.outgoing_requests().await?;
+    Ok(outgoing.iter().any(|outgoing| match outgoing.request() {
+        AnyOutgoingRequest::ToDeviceRequest(request) => request
+            .event_type
+            .to_string()
+            .starts_with(VERIFICATION_PREFIX),
+        AnyOutgoingRequest::SignatureUpload(_) | AnyOutgoingRequest::RoomMessage(_) => true,
+        _ => false,
+    }))
+}
+
 type StepChanges = Option<Pin<Box<dyn Stream<Item = ()> + Send>>>;
 
 impl Security {
@@ -516,25 +568,39 @@ impl Security {
             return;
         }
         self.learn_device_of_request(&event).await;
-        let taken_in = match self.driver.guard().await {
-            Ok(guard) => {
-                let mut early_dones = self.driver.inner.flow_steps.lock().await;
-                if early_dones.holds_room(&guard, &event) {
-                    return;
-                }
-                let mut taken_in = guard.receive_verification_event(&event).await;
-                if taken_in.is_ok() {
-                    for done in early_dones.took_in_room(&guard, &event) {
-                        taken_in = guard.receive_verification_event(&done).await;
-                        if taken_in.is_err() {
-                            break;
-                        }
+        let guard = match self.driver.guard().await {
+            Ok(guard) => guard,
+            Err(error) => {
+                eprintln!("meteor: taking in a verification event failed: {error}");
+                return;
+            }
+        };
+        // Before the machine has the event: a flow only starts or goes on in
+        // a machine that stays.
+        let _hold = match self.driver.keep_for_verification(&guard).await {
+            Ok(hold) => hold,
+            Err(error) => {
+                eprintln!("meteor: taking in a verification event failed: {error}");
+                return;
+            }
+        };
+        let taken_in = {
+            let mut early_dones = self.driver.inner.flow_steps.lock().await;
+            if early_dones.holds_room(&guard, &event) {
+                return;
+            }
+            let mut taken_in = guard.receive_verification_event(&event).await;
+            if taken_in.is_ok() {
+                for done in early_dones.took_in_room(&guard, &event) {
+                    taken_in = guard.receive_verification_event(&done).await;
+                    if taken_in.is_err() {
+                        break;
                     }
                 }
-                taken_in.map_err(|e| e.to_string())
             }
-            Err(error) => Err(error.to_string()),
+            taken_in
         };
+        drop(guard);
         if let Err(error) = taken_in {
             eprintln!("meteor: taking in a verification event failed: {error}");
             return;
@@ -701,7 +767,8 @@ impl Security {
     }
 
     /// The machine has the request by now, or chose to ignore it: too old,
-    /// sent by this device, or from a device it does not know.
+    /// sent by this device, or from a device it does not know. Whoever handed
+    /// it the request still has the hold it did that under.
     fn track_incoming_request(
         self: &Arc<Self>,
         user_id: OwnedUserId,
@@ -713,7 +780,8 @@ impl Security {
             .machine()
             .get_verification_request(&user_id, flow_id);
         if let Some(request) = request {
-            self.track_request(user_id, device, request);
+            let hold = self.driver.verification_hold();
+            self.track_request(user_id, device, request, hold);
         }
     }
 
@@ -725,6 +793,7 @@ impl Security {
         user_id: OwnedUserId,
         device_hint: String,
         request: VerificationRequest,
+        hold: Option<VerificationHold>,
     ) {
         if request.is_done() {
             return;
@@ -746,6 +815,7 @@ impl Security {
                 denied_scan: false,
                 reported_mismatch: false,
                 outcome: None,
+                hold,
             });
         }
         self.verification.publish_rooms();
@@ -1077,15 +1147,22 @@ impl Security {
 
     fn finish_flow(&self, request: &VerificationRequest, outcome: FlowOutcome) {
         let mut finished = false;
+        let mut hold = None;
         self.verification
             .update(request.other_user(), request.flow_id().as_str(), |flow| {
                 if flow.outcome.is_none() {
                     flow.outcome = Some(outcome.clone());
+                    hold = flow.hold.take();
                     finished = true;
                 }
             });
         if !finished {
             return;
+        }
+        if let Some(hold) = hold {
+            let (driver, outgoing) = (self.driver.clone(), self.outgoing.clone());
+            self.tasks
+                .spawn(kept_until_steps_are_sent(hold, driver, outgoing));
         }
         self.verification.publish_rooms();
         self.status_changed();
@@ -1276,6 +1353,7 @@ impl Security {
         self: &Arc<Self>,
         device_id: &str,
     ) -> Result<String, HubError> {
+        let hold = self.hold_for_new_flow().await?;
         let machine = self.driver.machine();
         let user_id = machine.user_id().to_owned();
         let device = machine
@@ -1286,7 +1364,7 @@ impl Security {
         let (request, outgoing) = device.request_verification_with_methods(our_methods());
         drop(machine);
         let flow_id = request.flow_id().as_str().to_owned();
-        self.track_request(user_id, device_id.to_owned(), request);
+        self.track_request(user_id, device_id.to_owned(), request, Some(hold));
         self.send_verification(outgoing).await?;
         // A second request of ours left the cancels of both with the machine.
         // They have to follow the request here, its device would not know
@@ -1307,6 +1385,7 @@ impl Security {
         self.query_user(user_id)
             .await
             .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+        let hold = self.hold_for_new_flow().await?;
         let machine = self.driver.machine();
         let identity = machine
             .get_identity(user_id, None)
@@ -1337,9 +1416,36 @@ impl Security {
             }
         };
         let flow_id = request.flow_id().as_str().to_owned();
-        self.track_request(user_id.to_owned(), String::new(), request);
+        self.track_request(user_id.to_owned(), String::new(), request, Some(hold));
         self.driver.wake_outgoing();
         Ok(flow_id)
+    }
+
+    /// A request is only made in a machine that is kept from then on. One
+    /// that another process outran is replaced with the next guard, once
+    /// those of its turn ended.
+    async fn hold_for_new_flow(&self) -> Result<VerificationHold, HubError> {
+        loop {
+            match self.hold_under_guard().await {
+                Err(CryptoError::Outrun) => self.driver.outrun_settled().await,
+                held => return held.map_err(guard_failure),
+            }
+        }
+    }
+
+    async fn hold_under_guard(&self) -> Result<VerificationHold, CryptoError> {
+        let guard = self.driver.guard().await?;
+        self.driver.keep_for_verification(&guard).await
+    }
+
+    /// A step of the user gives the hold its whole lifetime from here, like
+    /// one of the other side does as it is taken in: should the app stop
+    /// running right after, it is waited for as long as the flow has left.
+    async fn hold_on_for(&self, flow: &Flow) -> Result<(), HubError> {
+        if flow.outcome.is_none() {
+            self.hold_under_guard().await.map_err(guard_failure)?;
+        }
+        Ok(())
     }
 
     fn flow(&self, user_id: &str, flow_id: &str) -> Result<Flow, HubError> {
@@ -1353,6 +1459,7 @@ impl Security {
     /// module docs).
     pub async fn accept_verification(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
         let flow = self.flow(user_id, flow_id)?;
+        self.hold_on_for(&flow).await?;
         self.send_verification_if_any(flow.request.accept_with_methods(our_methods()))
             .await?;
         if let Err(error) = self.show_qr_code_if_ready(&flow.request).await {
@@ -1369,6 +1476,7 @@ impl Security {
     /// follows, or makes the machine cancel both.
     pub async fn start_sas_comparison(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
         let flow = self.flow(user_id, flow_id)?;
+        self.hold_on_for(&flow).await?;
         let started = self.start_sas_if_ready(&flow.request).await;
         let sent = match started {
             Ok(outgoing) => self.send_verification_if_any(outgoing).await,
@@ -1406,7 +1514,9 @@ impl Security {
     }
 
     pub async fn confirm_sas(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
-        let sas = self.flow(user_id, flow_id)?.sas.ok_or_else(no_sas)?;
+        let flow = self.flow(user_id, flow_id)?;
+        self.hold_on_for(&flow).await?;
+        let sas = flow.sas.ok_or_else(no_sas)?;
         let failed = |message: String| HubError::new(ErrorCode::Unknown, message);
         let guard = self
             .driver
@@ -1451,7 +1561,9 @@ impl Security {
     /// The user saw the device that scanned our QR code show success, which
     /// the other side learns from our done event.
     pub async fn confirm_qr_scanned(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
-        let qr = self.flow(user_id, flow_id)?.qr.ok_or_else(no_qr)?;
+        let flow = self.flow(user_id, flow_id)?;
+        self.hold_on_for(&flow).await?;
+        let qr = flow.qr.ok_or_else(no_qr)?;
         let guard = self.driver.guard().await.map_err(guard_failure)?;
         let flow_steps = self.driver.inner.flow_steps.lock().await;
         let confirmed = qr.confirm_scanning();

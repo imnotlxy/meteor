@@ -2,7 +2,7 @@
 //! event, the end of the session or the platform ends.
 
 use super::*;
-use crate::crypto::pause;
+use crate::crypto::{VerificationHold, pause};
 use crate::notify::STANDALONE_TURNS;
 use crate::testing::ScratchDir;
 use meteor_sync::{
@@ -190,6 +190,98 @@ async fn the_platform_ends_a_wait_and_gets_all_that_was_taken_back() {
     assert!(lease.is_ok(), "{:?}", lease.err());
     drop(lease);
     main.close().await;
+}
+
+/// An app in the middle of a verification, which keeps the store between its
+/// guards, and a message for the device on the server that only it can take
+/// in.
+async fn kept_by_the_app(
+    gone: &Stopped,
+    device: OwnedDeviceId,
+) -> (CryptoDriver, VerificationHold) {
+    let store = gone.account.store();
+    let main = CryptoDriver::open(&store, owned_user(ALICE), device, Holder::MainApp).await;
+    let main = main.unwrap_or_else(|error| panic!("{error}"));
+    let guard = main.guard().await;
+    let guard = guard.unwrap_or_else(|error| panic!("{error}"));
+    let hold = main.keep_for_verification(&guard).await;
+    let hold = hold.unwrap_or_else(|error| panic!("{error}"));
+    drop(guard);
+    gone.server.state().to_device_limit = None;
+    (main, hold)
+}
+
+async fn until_kept_from_the_store(times: usize) {
+    for _ in 0..times {
+        let kept = pause::arm("notify.key_wait.kept_from_store");
+        kept.until_arrived().await;
+        kept.release();
+    }
+}
+
+/// The server answers at once for as long as nobody takes the message in,
+/// so asking it again would never rest.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wait_asks_the_server_once_for_what_the_app_keeps_it_from_taking_in() {
+    let (gone, device) = pushed_without_its_key("notify-wait-kept").await;
+    let (main, hold) = kept_by_the_app(&gone, device).await;
+    let fetching = start_waiting(&gone, &CancellationToken::new());
+
+    until_kept_from_the_store(4).await;
+
+    assert!(!fetching.is_finished());
+    assert_eq!(news_requests(&gone.server), 1);
+    drop(hold);
+    main.close().await;
+    assert_eq!(body_of(&finished(fetching.await)), Some("at last"));
+    assert_eq!(news_requests(&gone.server), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_platform_ends_a_wait_for_a_store_the_app_keeps() {
+    let (gone, device) = pushed_without_its_key("notify-wait-kept-cancel").await;
+    let (main, hold) = kept_by_the_app(&gone, device).await;
+    let cancel = CancellationToken::new();
+    let fetching = start_waiting(&gone, &cancel);
+    until_kept_from_the_store(1).await;
+
+    cancel.cancel();
+
+    let data = finished(fetching.await);
+    assert!(data.awaiting_key);
+    assert_all_given_back(&gone);
+    drop(hold);
+    main.close().await;
+}
+
+/// Whoever takes the lease after the app has the app load its machine anew,
+/// and whatever that machine was in the middle of is gone with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_with_no_keys_waiting_leaves_the_lease_with_the_app() {
+    let (gone, _) = pushed_without_its_key("notify-no-keys-no-lease").await;
+    let of_the_app = lease_of(&gone);
+
+    let data = gone.fetch().await;
+
+    assert!(data.awaiting_key);
+    assert_eq!(lease_of(&gone), of_the_app);
+}
+
+/// Who had the lease on the crypto store last, and the count of the times it
+/// changed hands.
+fn lease_of(gone: &Stopped) -> (String, u64) {
+    let database = gone
+        .account
+        .store()
+        .join(meteor_crypto_store::DATABASE_NAME);
+    let lease = rusqlite::Connection::open(database).and_then(|connection| {
+        connection.query_row(
+            "SELECT holder, generation FROM lease_locks WHERE key = ?1",
+            [meteor_crypto_store::LOCK_KEY],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+    });
+    lease.unwrap_or_else(|error| panic!("{error}"))
 }
 
 #[tokio::test(flavor = "multi_thread")]

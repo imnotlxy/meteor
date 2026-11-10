@@ -35,7 +35,7 @@ use std::{
     sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError},
 };
 use tokio::{
-    sync::{OwnedMutexGuard, Semaphore},
+    sync::{OwnedMutexGuard, Semaphore, watch},
     task::JoinSet,
 };
 
@@ -157,6 +157,7 @@ pub struct OutgoingRequests {
     net: Net,
     host: Arc<dyn OutgoingHost>,
     owed: Arc<StdMutex<Vec<(OutgoingRequest, OwnedUserId)>>>,
+    rounds: Arc<watch::Sender<u64>>,
 }
 
 impl OutgoingRequests {
@@ -166,7 +167,19 @@ impl OutgoingRequests {
             net,
             host,
             owed: Arc::default(),
+            rounds: Arc::default(),
         }
+    }
+
+    /// Moves with every request that got through and every look for more,
+    /// for whoever waits for the machine to be rid of a request or to be
+    /// asked for its requests again.
+    pub(super) fn rounds(&self) -> watch::Receiver<u64> {
+        self.rounds.subscribe()
+    }
+
+    fn round_over(&self) {
+        self.rounds.send_modify(|rounds| *rounds += 1);
     }
 
     /// Has a request the machine handed over go out with those it keeps, so
@@ -219,6 +232,12 @@ impl OutgoingRequests {
     }
 
     async fn start_pending(&self, in_flight: &mut InFlight) -> Result<(), CryptoError> {
+        let started = self.start_pending_requests(in_flight).await;
+        self.round_over();
+        started
+    }
+
+    async fn start_pending_requests(&self, in_flight: &mut InFlight) -> Result<(), CryptoError> {
         let guard = self.driver.guard().await?;
         // No users: this is what unwedges a session that broke, which the
         // machine knows of by itself.
@@ -497,6 +516,7 @@ impl OutgoingRequests {
                 guard.mark_request_as_sent(id, &response).await?;
             }
         }
+        self.round_over();
         Ok(())
     }
 }

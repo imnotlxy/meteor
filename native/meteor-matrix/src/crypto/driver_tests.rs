@@ -2,10 +2,18 @@ use super::{CryptoDriver, Holder, pause, processes_tests::encrypt_a_message};
 use crate::testing::scratch_dir;
 use futures_util::FutureExt;
 use matrix_sdk_crypto::{OlmMachine, store::CryptoStoreError};
-use meteor_crypto_store::OlmStore;
+use meteor_crypto_store::{Clock, LeaseHold, OlmStore};
 use meteor_net::RefreshLock;
 use ruma::{device_id, owned_device_id, owned_user_id, user_id};
-use std::{path::Path, pin::pin, time::Duration};
+use std::{
+    path::Path,
+    pin::pin,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 const GENERATION_KEY: &str = "generation-counter";
 
@@ -281,4 +289,255 @@ async fn nothing_gets_a_guard_from_a_closed_driver() {
         driver.guard().await,
         Err(super::CryptoError::Closed)
     ));
+}
+
+/// Longer than a lease lasts without its holder renewing it.
+const PAST_A_LEASE: Duration = Duration::from_millis(1200);
+
+async fn access_of(dir: &Path, holder: Holder) -> super::CryptoStoreAccess {
+    let access = super::CryptoStoreAccess::open(
+        dir,
+        owned_user_id!("@alice:localhost"),
+        owned_device_id!("ALICE"),
+        holder,
+    )
+    .await;
+    match access {
+        Ok(access) => access,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+async fn kept(driver: &CryptoDriver) -> super::VerificationHold {
+    let guard = guarded(driver).await;
+    match driver.keep_for_verification(&guard).await {
+        Ok(hold) => hold,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[tokio::test]
+async fn a_kept_machine_stays_the_one_of_the_store_with_no_guard_alive() {
+    let dir = scratch_dir("kept-machine");
+    let main = opened(&dir, Holder::MainApp).await;
+    let push = access_of(&dir, Holder::Push).await;
+
+    let hold = kept(&main).await;
+
+    let waited = tokio::time::timeout(PAST_A_LEASE, push.driver()).await;
+    assert!(waited.is_err());
+    let free = push.free_driver().await;
+    assert!(matches!(free, Ok(None)), "{:?}", free.err());
+    drop(guarded(&main).await);
+    assert_eq!(*main.rebuilds().borrow(), 0);
+    drop(hold);
+}
+
+#[tokio::test]
+async fn the_store_goes_to_who_waits_once_the_last_hold_is_gone() {
+    let dir = scratch_dir("hold-gone");
+    let main = opened(&dir, Holder::MainApp).await;
+    let push = access_of(&dir, Holder::Push).await;
+    let hold = kept(&main).await;
+    let another = hold.clone();
+    drop(hold);
+    let waited = tokio::time::timeout(PAST_A_LEASE, push.driver()).await;
+    assert!(waited.is_err());
+
+    drop(another);
+
+    let taken = push.driver().await;
+    let Ok(taken) = taken else {
+        panic!("{:?}", taken.err());
+    };
+    drop(guarded(&taken).await);
+    drop(guarded(&main).await);
+    assert_eq!(*main.rebuilds().borrow(), 1);
+}
+
+#[tokio::test]
+async fn a_hold_asked_for_while_one_is_in_place_ends_with_it() {
+    let dir = scratch_dir("hold-shared");
+    let main = opened(&dir, Holder::MainApp).await;
+    let push = access_of(&dir, Holder::Push).await;
+    let first = kept(&main).await;
+    let second = kept(&main).await;
+
+    drop(first);
+    let waited = tokio::time::timeout(PAST_A_LEASE, push.driver()).await;
+    assert!(waited.is_err());
+    drop(second);
+
+    let taken = push.driver().await;
+    assert!(taken.is_ok(), "{:?}", taken.err());
+}
+
+/// The process that died with a hold has no machine left to keep.
+#[tokio::test]
+async fn opening_the_store_ends_the_hold_an_earlier_run_left_behind() {
+    let dir = scratch_dir("hold-left-behind");
+    let died = opened(&dir, Holder::MainApp).await;
+    std::mem::forget(kept(&died).await);
+    let push = access_of(&dir, Holder::Push).await;
+
+    let started_again = opened(&dir, Holder::MainApp).await;
+
+    let taken = push.driver().await;
+    assert!(taken.is_ok(), "{:?}", taken.err());
+    assert!(started_again.verification_hold().is_none());
+}
+
+#[tokio::test]
+async fn closing_ends_the_hold() {
+    let dir = scratch_dir("hold-closed");
+    let main = opened(&dir, Holder::MainApp).await;
+    let hold = kept(&main).await;
+    let push = access_of(&dir, Holder::Push).await;
+
+    main.close().await;
+
+    let taken = push.driver().await;
+    assert!(taken.is_ok(), "{:?}", taken.err());
+    drop(hold);
+}
+
+#[tokio::test]
+async fn a_machine_another_process_replaced_is_not_kept() {
+    let dir = scratch_dir("hold-outrun");
+    let main = opened(&dir, Holder::MainApp).await;
+    let guard = guarded(&main).await;
+    main.lose_turn();
+
+    let hold = main.keep_for_verification(&guard).await;
+
+    assert!(
+        matches!(hold, Err(super::CryptoError::Outrun)),
+        "{:?}",
+        hold.err()
+    );
+}
+
+/// The clocks of the stores a test opens, which it moves by hand.
+#[derive(Debug)]
+pub(super) struct MovedClock {
+    wall: AtomicU64,
+    uptime: AtomicU64,
+}
+
+/// How often a process that never gets to run writes its hold again.
+pub(super) const NEVER: Duration = Duration::from_secs(1 << 32);
+/// Often enough for a test to wait for.
+pub(super) const ALL_THE_TIME: Duration = Duration::from_millis(5);
+
+impl MovedClock {
+    /// For every store opened from here on, with a hold in use written
+    /// again every `hold_renewal` of Tokio's clock.
+    pub(super) fn set(hold_renewal: Duration) -> Arc<Self> {
+        let clock = Arc::new(Self {
+            wall: AtomicU64::new(1_700_000_000_000),
+            uptime: AtomicU64::new(86_400_000),
+        });
+        super::driver::stand_in::set_clock(clock.clone());
+        super::driver::stand_in::set_hold_renewal(hold_renewal);
+        clock
+    }
+
+    pub(super) fn time_passes(&self, time: Duration) {
+        self.day_is_set_ahead_by(time);
+        self.uptime.fetch_add(millis(time), Ordering::SeqCst);
+    }
+
+    pub(super) fn day_is_set_ahead_by(&self, time: Duration) {
+        self.wall.fetch_add(millis(time), Ordering::SeqCst);
+    }
+}
+
+impl Clock for MovedClock {
+    fn wall(&self) -> u64 {
+        self.wall.load(Ordering::SeqCst)
+    }
+
+    fn uptime(&self) -> u64 {
+        self.uptime.load(Ordering::SeqCst)
+    }
+}
+
+fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Returns once the hold was written with the clocks as they are now: the
+/// first one seen may have read them before.
+pub(super) async fn hold_written_again() {
+    for _ in 0..2 {
+        let renewed = pause::arm("crypto.hold.renewed");
+        renewed.until_arrived().await;
+        renewed.release();
+    }
+}
+
+const ALMOST_A_LIFETIME: Duration = LeaseHold::LIFETIME.saturating_sub(Duration::from_secs(1));
+
+async fn is_kept_out(push: &super::CryptoStoreAccess) -> bool {
+    let with_another = push.lease_is_with_another().await;
+    let free = push.free_driver().await;
+    match (with_another, free) {
+        (Ok(true), Ok(None)) => true,
+        (Ok(false), Ok(Some(_))) => false,
+        (with_another, free) => panic!("{with_another:?}, {:?}", free.err()),
+    }
+}
+
+#[tokio::test]
+async fn a_hold_in_use_lasts_however_long_that_is() {
+    let clock = MovedClock::set(ALL_THE_TIME);
+    let dir = scratch_dir("hold-in-use");
+    let main = opened(&dir, Holder::MainApp).await;
+    let push = access_of(&dir, Holder::Push).await;
+    let hold = kept(&main).await;
+
+    for _ in 0..3 {
+        clock.time_passes(ALMOST_A_LIFETIME);
+        hold_written_again().await;
+    }
+
+    assert!(is_kept_out(&push).await);
+    drop(guarded(&main).await);
+    assert_eq!(*main.rebuilds().borrow(), 0);
+    drop(hold);
+}
+
+/// A process that died, or is suspended for good, with a verification under
+/// way.
+#[tokio::test]
+async fn a_hold_of_a_process_that_stopped_running_is_in_the_way_for_its_lifetime() {
+    let clock = MovedClock::set(NEVER);
+    let dir = scratch_dir("hold-stopped");
+    let main = opened(&dir, Holder::MainApp).await;
+    let push = access_of(&dir, Holder::Push).await;
+    let hold = kept(&main).await;
+
+    clock.time_passes(LeaseHold::LIFETIME);
+    assert!(is_kept_out(&push).await);
+    clock.time_passes(Duration::from_millis(1));
+
+    assert!(!is_kept_out(&push).await);
+    drop(hold);
+}
+
+/// The lease ends by the time of day, which gets set. The hold must not.
+#[tokio::test]
+async fn setting_the_time_of_day_ahead_leaves_a_kept_machine_in_place() {
+    let clock = MovedClock::set(NEVER);
+    let dir = scratch_dir("hold-day-set");
+    let main = opened(&dir, Holder::MainApp).await;
+    let push = access_of(&dir, Holder::Push).await;
+    let hold = kept(&main).await;
+
+    clock.day_is_set_ahead_by(Duration::from_secs(86_400));
+
+    assert!(is_kept_out(&push).await);
+    drop(guarded(&main).await);
+    assert_eq!(*main.rebuilds().borrow(), 0);
+    drop(hold);
 }

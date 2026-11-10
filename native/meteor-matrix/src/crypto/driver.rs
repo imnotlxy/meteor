@@ -23,7 +23,9 @@ use matrix_sdk_crypto::{
     OlmMachine, OlmMachineBuilder, TrustRequirement,
     store::{CryptoStoreError, DynCryptoStore, IntoCryptoStore, types::RoomKeyInfo},
 };
-use meteor_crypto_store::{Fence, OlmStore, StoreError as OlmStoreError};
+use meteor_crypto_store::{
+    Clock, Fence, LeaseHold, OlmStore, StoreError as OlmStoreError, SystemClock,
+};
 use meteor_net::NetError;
 use meteor_store::StoreError;
 use meteor_sync::{Busy, Stale};
@@ -37,15 +39,25 @@ use std::{
     collections::BTreeMap,
     ops::Deref,
     path::Path,
-    sync::{Arc, LazyLock, PoisonError, RwLock, Weak},
+    sync::{Arc, LazyLock, Mutex as StdMutex, PoisonError, RwLock, Weak},
     time::Duration,
 };
-use tokio::sync::{Mutex, Notify, watch};
+use tokio::{
+    runtime::Handle,
+    sync::{Mutex, Notify, watch},
+};
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 pub(super) use meteor_crypto_store::LOCK_KEY;
 pub(super) const REFRESH_LOCK_KEY: &str = "oidc_session_refresh_lock";
 /// Where `OlmMachine` keeps the counter of [`CryptoDriver::machine_is_current`].
 const GENERATION_KEY: &str = "generation-counter";
+
+/// How often a hold in use is written again. Each time gives it its whole
+/// lifetime from then, so this only has to be well within that: a process
+/// that stops running, dead or suspended, is what the lifetime is for.
+const HOLD_RENEWAL: Duration = Duration::from_secs(LeaseHold::LIFETIME.as_secs() / 10);
+const VERIFICATION_PREFIX: &str = "m.key.verification.";
 
 const FIRST_LEASE_WAIT: Duration = Duration::from_millis(10);
 const LONGEST_LEASE_WAIT: Duration = Duration::from_millis(LEASE_DURATION_MS as u64);
@@ -205,6 +217,199 @@ impl Drop for Held {
     }
 }
 
+/// The hold of this process on the lease and who needs it, see
+/// [`CryptoDriver::keep_for_verification`].
+struct Holding {
+    lease_hold: LeaseHold,
+    gate: LeaseGate,
+    /// Held while the hold is written or ended, so that neither overtakes
+    /// the other.
+    changing: Mutex<()>,
+    kept: StdMutex<Weak<Kept>>,
+}
+
+impl Holding {
+    fn new(lease_hold: LeaseHold, gate: LeaseGate) -> Arc<Self> {
+        Arc::new(Self {
+            lease_hold,
+            gate,
+            changing: Mutex::default(),
+            kept: StdMutex::default(),
+        })
+    }
+
+    fn kept(&self) -> Option<VerificationHold> {
+        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.upgrade().map(VerificationHold)
+    }
+
+    /// Every call gives the hold its whole lifetime from now, so a process
+    /// that stops running right after a step of a verification is waited for
+    /// as long as that step leaves the verification to go on.
+    async fn keep(self: &Arc<Self>) -> Result<VerificationHold, OlmStoreError> {
+        let _changing = self.changing.lock().await;
+        self.lease_hold.keep().await?;
+        if let Some(kept) = self.kept() {
+            return Ok(kept);
+        }
+        let in_use = CancellationToken::new();
+        let kept = Arc::new(Kept {
+            holding: self.clone(),
+            _in_use: in_use.clone().drop_guard(),
+        });
+        *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&kept);
+        tokio::spawn(self.clone().kept_alive_until(in_use));
+        Ok(VerificationHold(kept))
+    }
+
+    /// What keeps a hold from running out on a process that is running: it
+    /// is written again all the while it is in use, however long that is.
+    async fn kept_alive_until(self: Arc<Self>, unused: CancellationToken) {
+        let renewal = hold_renewal();
+        while (unused
+            .run_until_cancelled(tokio::time::sleep(renewal))
+            .await)
+            .is_some()
+        {
+            if !self.keep_on(&unused).await {
+                return;
+            }
+            pause::at("crypto.hold.renewed").await;
+        }
+    }
+
+    /// Whether there is still a hold to write.
+    async fn keep_on(&self, unused: &CancellationToken) -> bool {
+        let _changing = self.changing.lock().await;
+        if unused.is_cancelled() {
+            return false;
+        }
+        let closed = self.gate.0.lock().await;
+        if *closed {
+            return false;
+        }
+        match self.lease_hold.keep().await {
+            Ok(()) => true,
+            // The machine went with the lease, which those who kept it learn
+            // from their next guard.
+            Err(OlmStoreError::LeaseLost) => false,
+            Err(error) => {
+                eprintln!("meteor: keeping the hold on the crypto lease failed: {error}");
+                true
+            }
+        }
+    }
+
+    async fn end_if_unused(&self) {
+        let _changing = self.changing.lock().await;
+        if self.kept().is_some() {
+            return;
+        }
+        // Closing ended the hold, and the store may be another driver's by
+        // now.
+        let closed = self.gate.0.lock().await;
+        if *closed {
+            return;
+        }
+        if let Err(error) = self.lease_hold.end().await {
+            // It runs out by itself.
+            eprintln!("meteor: ending the hold on the crypto lease failed: {error}");
+        }
+    }
+}
+
+struct Kept {
+    holding: Arc<Holding>,
+    /// Stops the hold from being written again once this is gone.
+    _in_use: DropGuard,
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        // Without a runtime the account is on its way out, and closing the
+        // driver ends the hold.
+        if let Ok(runtime) = Handle::try_current() {
+            let holding = self.holding.clone();
+            runtime.spawn(async move { holding.end_if_unused().await });
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn hold_renewal() -> Duration {
+    HOLD_RENEWAL
+}
+
+#[cfg(not(test))]
+fn store_clock() -> Arc<dyn Clock> {
+    Arc::new(SystemClock)
+}
+
+#[cfg(test)]
+pub(super) use stand_in::{hold_renewal, store_clock};
+
+/// A day and a hold's lifetime take longer than a test may run, so a test
+/// can set the clocks of the stores it opens and how often a hold is written
+/// again.
+#[cfg(test)]
+pub(super) mod stand_in {
+    use super::{Arc, Clock, Duration, HOLD_RENEWAL, PoisonError, StdMutex, SystemClock};
+
+    static CLOCK: StdMutex<Option<Arc<dyn Clock>>> = StdMutex::new(None);
+    static HOLD_RENEWAL_SET: StdMutex<Option<Duration>> = StdMutex::new(None);
+
+    pub(in super::super) fn set_clock(clock: Arc<dyn Clock>) {
+        *CLOCK.lock().unwrap_or_else(PoisonError::into_inner) = Some(clock);
+    }
+
+    pub(in super::super) fn set_hold_renewal(renewal: Duration) {
+        *HOLD_RENEWAL_SET
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(renewal);
+    }
+
+    pub(in super::super) fn store_clock() -> Arc<dyn Clock> {
+        let clock = CLOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        clock.clone().unwrap_or_else(|| Arc::new(SystemClock))
+    }
+
+    pub(in super::super) fn hold_renewal() -> Duration {
+        let renewal = HOLD_RENEWAL_SET
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        renewal.unwrap_or(HOLD_RENEWAL)
+    }
+}
+
+/// Keeps the machine from being replaced: for as long as it or a clone of it
+/// lives in a process that runs, no other process gets the lease. See
+/// [`CryptoDriver::keep_for_verification`].
+#[derive(Clone)]
+pub struct VerificationHold(#[allow(dead_code)] Arc<Kept>);
+
+impl std::fmt::Debug for VerificationHold {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("VerificationHold").finish()
+    }
+}
+
+/// What the machine made of a sync.
+pub(super) struct Received {
+    pub(super) to_device_events: Vec<ProcessedToDeviceEvent>,
+    pub(super) room_keys: Vec<RoomKeyInfo>,
+    /// There if a step of a verification was among the events, which only
+    /// the machine that took it in can go on from.
+    pub(super) verification_hold: Option<VerificationHold>,
+}
+
+fn is_verification(event: &Raw<AnyToDeviceEvent>) -> bool {
+    event
+        .get_field::<String>("type")
+        .ok()
+        .flatten()
+        .is_some_and(|event_type| event_type.starts_with(VERIFICATION_PREFIX))
+}
+
 #[derive(Default)]
 struct Slot {
     held: Weak<Held>,
@@ -220,6 +425,7 @@ pub(super) struct Inner {
     lock: CrossProcessLock<LeaseStore>,
     pub(super) lease_gate: LeaseGate,
     pub(super) fence: Arc<Fence>,
+    holding: Arc<Holding>,
     turn_ended: Arc<Notify>,
     generation: Mutex<Option<u64>>,
     machine: RwLock<OlmMachine>,
@@ -249,6 +455,7 @@ pub struct CryptoStoreAccess {
     store: Arc<DynCryptoStore>,
     gate: LeaseGate,
     fence: Arc<Fence>,
+    lease_hold: LeaseHold,
     user_id: OwnedUserId,
     device_id: OwnedDeviceId,
     holder: Holder,
@@ -268,6 +475,7 @@ impl CryptoStoreAccess {
     fn on(store: OlmStore, user_id: OwnedUserId, device_id: OwnedDeviceId, holder: Holder) -> Self {
         Self {
             fence: store.fence(),
+            lease_hold: store.lease_hold(),
             store: CrashPointStore::wrapping(store.into_crypto_store()).into_crypto_store(),
             gate: LeaseGate::default(),
             user_id,
@@ -286,6 +494,12 @@ impl CryptoStoreAccess {
         }
         let machine = build_machine(&self.store, &self.user_id, &self.device_id).await?;
         Ok(Some(machine))
+    }
+
+    /// The token of the to-device messages taken in so far, as any process
+    /// may move it the next moment.
+    pub async fn to_device_token(&self) -> Result<Option<String>, CryptoError> {
+        Ok(self.store.next_batch_token().await?)
     }
 
     /// Needs only the store, so it is there before the [`meteor_net::Net`]
@@ -307,6 +521,11 @@ impl CryptoStoreAccess {
         let lock = self.lease_lock();
         let lease = wait_for_lease(&lock, &self.gate, || {}).await?;
         self.driver_under(lock, lease).await
+    }
+
+    /// Whether [`Self::free_driver`] would get nothing right now.
+    pub async fn lease_is_with_another(&self) -> Result<bool, CryptoError> {
+        Ok(self.lease_hold.lease_is_with_another().await?)
     }
 
     /// [`Self::driver`] if the lease is free right now. Whoever has it is at
@@ -342,6 +561,9 @@ impl CryptoStoreAccess {
         lease: CrossProcessLockGuard,
     ) -> Result<CryptoDriver, CryptoError> {
         self.fence.begin_turn();
+        // A hold left by an earlier run of this holder was for a machine
+        // that went with it.
+        self.lease_hold.end().await?;
         let machine = build_machine(&self.store, &self.user_id, &self.device_id).await?;
         let generation = Mutex::new(None);
         machine
@@ -358,6 +580,7 @@ impl CryptoStoreAccess {
                 lock,
                 lease_gate: self.gate.clone(),
                 fence: self.fence.clone(),
+                holding: Holding::new(self.lease_hold.clone(), self.gate.clone()),
                 turn_ended: Arc::default(),
                 generation,
                 machine: RwLock::new(machine),
@@ -378,7 +601,7 @@ impl CryptoStoreAccess {
     /// See [`CryptoDriver::close`], which this is for a process that may not
     /// have got as far as a driver.
     pub async fn close(&self) {
-        close_leases(&self.store, &self.gate, &self.fence, self.holder).await;
+        close_leases(&self.gate, &self.fence, &self.lease_hold).await;
     }
 }
 
@@ -415,7 +638,8 @@ async fn open_store(
     holder: Holder,
 ) -> Result<OlmStore, CryptoError> {
     let dir = dir.to_owned();
-    let open = async move { OlmStore::open(dir, holder.name()).await };
+    let clock = store_clock();
+    let open = async move { OlmStore::open_with_clock(dir, holder.name(), clock).await };
     let opened = match lease {
         Some(lease) => lease.run(open).await,
         None => uninterrupted(open).await,
@@ -510,7 +734,7 @@ impl CryptoDriver {
     /// the task only finds it closed.
     pub async fn close(&self) {
         let inner = &self.inner;
-        close_leases(&inner.store, &inner.lease_gate, &inner.fence, self.holder()).await;
+        close_leases(&inner.lease_gate, &inner.fence, &inner.holding.lease_hold).await;
         // A connection left to end by itself writes its log back into the
         // database some time later, whatever has become of the file by then.
         if let Err(error) = inner.store.close().await {
@@ -546,19 +770,66 @@ impl CryptoDriver {
         self.inner.fence.lease_refused();
     }
 
+    /// Keeps the lease with this process between its guards, so that the
+    /// machine of `guard` stays the account's for as long as the hold or a
+    /// clone of it lives: what a verification is at lives in the memory of
+    /// the machine that took its steps in, and nowhere else.
+    ///
+    /// The hold is only written while the lease is still the one that machine
+    /// was loaded under, so it either covers the machine from here on or
+    /// fails with [`CryptoError::Outrun`]. Other processes find the lease
+    /// taken until the last clone is gone, whenever that is. Only a process
+    /// that no longer runs loses it: one that died or stays suspended with a
+    /// hold is waited for [`LeaseHold::LIFETIME`] from when it last ran,
+    /// which is as long as a verification goes on without a step.
+    pub async fn keep_for_verification(
+        &self,
+        _guard: &CryptoGuard,
+    ) -> Result<VerificationHold, CryptoError> {
+        self.keep_machine().await
+    }
+
+    async fn keep_machine(&self) -> Result<VerificationHold, CryptoError> {
+        match self.inner.holding.keep().await {
+            Ok(hold) => Ok(hold),
+            Err(OlmStoreError::LeaseLost) => Err(CryptoError::Outrun),
+            Err(error) => Err(CryptoError::Store(error.into())),
+        }
+    }
+
+    /// The hold that is in place, for a flow that came out of events taken
+    /// in under it.
+    pub(super) fn verification_hold(&self) -> Option<VerificationHold> {
+        self.inner.holding.kept()
+    }
+
+    /// Only the app follows verifications. A push or a notification action
+    /// that took a step in has nobody to show it to, and nothing to keep.
+    fn follows_verifications(&self) -> bool {
+        self.inner.holder == Holder::MainApp
+    }
+
     /// Hands `changes` to `machine`, which has to be of a guard. A refused
     /// write reaches the caller as a store failure at best: the machine only
     /// logs a device list change it could not write and goes on. So the turn
     /// is what tells.
+    ///
+    /// A step of a verification only goes to a machine that is kept, see
+    /// [`Self::keep_for_verification`]. One that came encrypted is only known
+    /// for a step once the machine has it.
     pub(super) async fn receive_sync(
         &self,
         machine: &OlmMachine,
         changes: EncryptionSyncChanges<'_>,
-    ) -> Result<(Vec<ProcessedToDeviceEvent>, Vec<RoomKeyInfo>), CryptoError> {
+    ) -> Result<Received, CryptoError> {
         let settings = DecryptionSettings {
             sender_device_trust_requirement: TrustRequirement::Untrusted,
         };
         let mut changes = changes;
+        let mut verification_hold = None;
+        if self.follows_verifications() && changes.to_device_events.iter().any(is_verification) {
+            verification_hold = Some(self.keep_machine().await?);
+        }
         let mut early_dones = self.inner.flow_steps.lock().await;
         pause::at("crypto.sync.taking_in").await;
         early_dones.hold_to_device(machine, &mut changes.to_device_events);
@@ -588,7 +859,25 @@ impl CryptoDriver {
         if let Some(fault) = self.inner.fence.fault() {
             return Err(CryptoError::Store(OlmStoreError::from(fault).into()));
         }
-        Ok(received?)
+        let (to_device_events, room_keys) = received?;
+        let came_encrypted = to_device_events.iter().any(|event| match event {
+            ProcessedToDeviceEvent::Decrypted { raw, .. } => is_verification(raw),
+            _ => false,
+        });
+        if verification_hold.is_none() && came_encrypted && self.follows_verifications() {
+            verification_hold = self
+                .keep_machine()
+                .await
+                .inspect_err(|error| {
+                    eprintln!("meteor: keeping the machine of a verification failed: {error}");
+                })
+                .ok();
+        }
+        Ok(Received {
+            to_device_events,
+            room_keys,
+            verification_hold,
+        })
     }
 
     /// Returns once no guard is left of the turn this process lost, which
@@ -707,19 +996,18 @@ impl Inner {
     }
 }
 
-async fn close_leases(
-    store: &Arc<DynCryptoStore>,
-    gate: &LeaseGate,
-    fence: &Fence,
-    holder: Holder,
-) {
+async fn close_leases(gate: &LeaseGate, fence: &Fence, lease_hold: &LeaseHold) {
     let mut closed = gate.0.lock().await;
     if std::mem::replace(&mut closed, true) {
         return;
     }
+    if let Err(error) = lease_hold.end().await {
+        // It is ended when this holder opens the store again, and runs out
+        // by itself before that.
+        eprintln!("meteor: ending the hold on the crypto lease failed: {error}");
+    }
     for key in [LOCK_KEY, REFRESH_LOCK_KEY] {
-        let released = store.try_take_leased_lock(0, key, holder.name()).await;
-        if let Err(error) = released {
+        if let Err(error) = lease_hold.give_up_lease(key).await {
             // It lapses by itself soon: a lease lasts half a second.
             eprintln!("meteor: giving up a crypto lease failed: {error}");
         }
@@ -744,7 +1032,9 @@ async fn build_machine(
 /// or gets suspended just stops renewing it, so looking again is the only way
 /// to learn that it ended. How often is not a matter of correctness: the steps
 /// start short for a holder that is about to let go, and need not get longer
-/// than a lease, which is the most a dead holder can stand in the way.
+/// than a lease, which is the most a dead holder can stand in the way unless
+/// it died with a hold for a verification, which is in the way for
+/// [`LeaseHold::LIFETIME`].
 ///
 /// This isn't `CrossProcessLock::spin_lock`, which gives up after about a
 /// second, and from then on after every first attempt.
@@ -753,7 +1043,7 @@ pub(super) async fn wait_for_lease(
     gate: &LeaseGate,
     refused: impl Fn(),
 ) -> Result<CrossProcessLockGuard, CryptoError> {
-    let mut wait = FIRST_LEASE_WAIT;
+    let mut looks = LeaseLooks::default();
     loop {
         if let Ok(state) = lock.try_lock_once().await? {
             return match gate.is_closed().await {
@@ -762,7 +1052,23 @@ pub(super) async fn wait_for_lease(
             };
         }
         refused();
-        tokio::time::sleep(wait).await;
-        wait = (wait * 2).min(LONGEST_LEASE_WAIT);
+        looks.wait().await;
+    }
+}
+
+/// The time between two looks at a lease another process has, see
+/// [`wait_for_lease`].
+pub struct LeaseLooks(Duration);
+
+impl Default for LeaseLooks {
+    fn default() -> Self {
+        Self(FIRST_LEASE_WAIT)
+    }
+}
+
+impl LeaseLooks {
+    pub async fn wait(&mut self) {
+        tokio::time::sleep(self.0).await;
+        self.0 = (self.0 * 2).min(LONGEST_LEASE_WAIT);
     }
 }
