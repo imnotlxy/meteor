@@ -862,35 +862,40 @@ class _MessageTextField extends StatelessWidget {
 
     return AttachmentPasteActions(
       onPasteAttachments: onPasteAttachments,
-      child: TextField(
+      child: FormattingCodeBackdrop(
         controller: textController,
-        focusNode: focusNode,
-        undoController: undoController,
-        minLines: 1,
-        maxLines: 3,
-        keyboardType: TextInputType.multiline,
-        textInputAction: TextInputAction.newline,
-        contextMenuBuilder: (context, editableTextState) =>
-            FormattingContextMenu(
-              editableTextState: editableTextState,
-              onAction: onFormatAction,
+        child: TextField(
+          controller: textController,
+          focusNode: focusNode,
+          undoController: undoController,
+          minLines: 1,
+          maxLines: 3,
+          keyboardType: TextInputType.multiline,
+          textInputAction: TextInputAction.newline,
+          contextMenuBuilder: (context, editableTextState) =>
+              FormattingContextMenu(
+                editableTextState: editableTextState,
+                onAction: onFormatAction,
+              ),
+          decoration: InputDecoration(
+            hintText: isEditing
+                ? context.l10n.composeEditMessageHint
+                : hintText,
+            border: InputBorder.none,
+            isCollapsed: true,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 14,
             ),
-        decoration: InputDecoration(
-          hintText: isEditing ? context.l10n.composeEditMessageHint : hintText,
-          border: InputBorder.none,
-          isCollapsed: true,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: 14,
+            hintStyle: scaledChatTextStyle(
+              TextStyle(color: colorScheme.onSurfaceVariant),
+              chatFontScale,
+            ),
           ),
-          hintStyle: scaledChatTextStyle(
-            TextStyle(color: colorScheme.onSurfaceVariant),
+          style: scaledChatTextStyleOrNull(
+            Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.3),
             chatFontScale,
           ),
-        ),
-        style: scaledChatTextStyleOrNull(
-          Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.3),
-          chatFontScale,
         ),
       ),
     );

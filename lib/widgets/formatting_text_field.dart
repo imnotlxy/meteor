@@ -12,6 +12,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
+import 'package:meteor/widgets/inline_code_background.dart';
 
 /// Holds the composer text together with its [FormattedText] spans.
 class FormattingTextEditingController extends TextEditingController {
@@ -57,6 +58,16 @@ class FormattingTextEditingController extends TextEditingController {
   String? get selectedLink => selection.isValid
       ? _formatted.linkAt(selection.start, selection.end)
       : null;
+
+  /// The inline code ranges, painted by [FormattingCodeBackdrop] rather than
+  /// [buildTextSpan]; empty while the text is not the formatted one, as
+  /// [buildTextSpan] then shows it without formatting.
+  List<TextRange> get codeRanges => _formatted.text == text
+      ? [
+          for (final span in _formatted.spansOf(TextFormat.code))
+            TextRange(start: span.start, end: span.end),
+        ]
+      : const [];
 
   String get selectedText =>
       hasFormattableSelection ? selection.textInside(text) : '';
@@ -199,11 +210,32 @@ class FormattingTextEditingController extends TextEditingController {
           : null,
       backgroundColor: isSpoiler
           ? colorScheme.tertiaryContainer
-          : isCode
-          ? colorScheme.surfaceContainerHighest
-          : isQuote
+          : isQuote && !isCode
           ? colorScheme.secondaryContainer
           : null,
+    );
+  }
+}
+
+/// Paints the inline code backgrounds of [controller] behind [child], the
+/// [TextField] it edits.
+class FormattingCodeBackdrop extends StatelessWidget {
+  final FormattingTextEditingController controller;
+  final Widget child;
+
+  const FormattingCodeBackdrop({
+    super.key,
+    required this.controller,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InlineCodeBackdrop(
+      ranges: () => controller.codeRanges,
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      repaint: controller,
+      child: child,
     );
   }
 }

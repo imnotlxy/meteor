@@ -25,6 +25,7 @@ import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/theme/content_colors.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
+import 'package:meteor/widgets/inline_code_background.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 
 part 'message_document.dart';
@@ -238,8 +239,8 @@ class _QuotableSelectionAreaState extends State<_QuotableSelectionArea> {
 bool get _supportsInlineMessageSelection =>
     isDesktopPlatform(defaultTargetPlatform);
 
-/// A single paragraph of message text with quote bars, code block backgrounds
-/// and mention pills painted behind a regular [Text.rich].
+/// A single paragraph of message text with quote bars, code backgrounds and
+/// mention pills painted behind a regular [Text.rich].
 class _MessageParagraph extends StatefulWidget {
   final String text;
 
@@ -428,6 +429,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
         : SelectionContainer.disabled(child: sizedText);
     if (content.quoteRanges.isEmpty &&
         content.codeBlockRanges.isEmpty &&
+        content.inlineCodeRanges.isEmpty &&
         content.mentionRanges.isEmpty &&
         content.horizontalRules.isEmpty &&
         hiddenSpoilers.isEmpty) {
@@ -443,6 +445,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
         paragraphOffset: paragraphOffset,
         content: content,
         foreground: foreground,
+        inlineCodeBackground: _inlineCodeBackground(foreground),
         mentionBackground: _mentionColors.background,
       ),
       foregroundPainter: hiddenSpoilers.isEmpty
@@ -574,6 +577,9 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     );
   }
 
+  static Color _inlineCodeBackground(Color foreground) =>
+      foreground.withValues(alpha: 0.15);
+
   MentionColors get _mentionColors =>
       widget.mentionColors ??
       MentionColors.regular(Theme.of(context).colorScheme);
@@ -593,11 +599,12 @@ class _MessageParagraphState extends State<_MessageParagraph> {
       linkColor: widget.linkColor,
       fonts: fonts,
     );
-    if (run.code &&
-        run.backgroundColor == null &&
-        !content.isInsideCodeBlock(run.start)) {
+    // A superscript or subscript is a separate paragraph in a placeholder,
+    // out of reach of the decoration painter.
+    if (run.scriptIndex != null &&
+        _hasInlineCodeBackground(content.codeBlockRanges, run)) {
       runStyle = runStyle.copyWith(
-        backgroundColor: foreground.withValues(alpha: 0.15),
+        backgroundColor: _inlineCodeBackground(foreground),
       );
     }
     if (run.mention && run.mentionUserId != null) {
@@ -757,6 +764,10 @@ class _MessageParagraphContent {
   final List<_MessageMarkupRun> runs;
   final List<_MessageTextRange> quoteRanges;
   final List<_MessageTextRange> codeBlockRanges;
+
+  /// Code outside code blocks that [_MessageParagraphDecorationPainter]
+  /// paints a background for, with adjacent runs joined.
+  final List<_MessageTextRange> inlineCodeRanges;
   final List<_MessageLinkRange> linkRanges;
   final List<_MessageMentionRange> mentionRanges;
   final List<_MessageInlineImage> inlineImages;
@@ -769,6 +780,7 @@ class _MessageParagraphContent {
     required this.runs,
     required this.quoteRanges,
     required this.codeBlockRanges,
+    this.inlineCodeRanges = const [],
     required this.linkRanges,
     required this.mentionRanges,
     required this.inlineImages,
@@ -801,6 +813,7 @@ class _MessageParagraphContent {
       runs: markup.runs,
       quoteRanges: markup.quoteRanges,
       codeBlockRanges: markup.codeBlockRanges,
+      inlineCodeRanges: _inlineCodeRanges(markup),
       linkRanges: markup.linkRanges,
       mentionRanges: markup.mentionRanges,
       inlineImages: markup.inlineImages,
@@ -808,6 +821,26 @@ class _MessageParagraphContent {
       horizontalRules: markup.horizontalRules,
       scriptSegments: markup.scriptSegments,
     );
+  }
+
+  static List<_MessageTextRange> _inlineCodeRanges(_MessageMarkup markup) {
+    final ranges = <_MessageTextRange>[];
+    for (final run in markup.runs) {
+      if (run.scriptIndex != null ||
+          !_hasInlineCodeBackground(markup.codeBlockRanges, run)) {
+        continue;
+      }
+      final last = ranges.lastOrNull;
+      if (last != null && last.end == run.start) {
+        ranges[ranges.length - 1] = _MessageTextRange(
+          start: last.start,
+          end: run.end,
+        );
+      } else {
+        ranges.add(_MessageTextRange(start: run.start, end: run.end));
+      }
+    }
+    return ranges;
   }
 
   /// Maps an offset into [text] to the laid-out paragraph, where each
@@ -839,15 +872,6 @@ class _MessageParagraphContent {
   /// Whether the last line is the empty line of an `<hr>`.
   bool get endsWithHorizontalRule =>
       horizontalRules.isNotEmpty && horizontalRules.last == text.length;
-
-  bool isInsideCodeBlock(int offset) {
-    for (final range in codeBlockRanges) {
-      if (offset >= range.start && offset < range.end) {
-        return true;
-      }
-    }
-    return false;
-  }
 }
 
 class _MessageParagraphDecorationPainter extends CustomPainter {
@@ -855,13 +879,16 @@ class _MessageParagraphDecorationPainter extends CustomPainter {
   final Offset paragraphOffset;
   final _MessageParagraphContent content;
   final Color foreground;
+  final Color inlineCodeBackground;
   final Color mentionBackground;
+  final _InlineCodeLayout _inlineCodeLayout = _InlineCodeLayout();
 
-  const _MessageParagraphDecorationPainter({
+  _MessageParagraphDecorationPainter({
     required this.paragraphKey,
     required this.paragraphOffset,
     required this.content,
     required this.foreground,
+    required this.inlineCodeBackground,
     required this.mentionBackground,
   });
 
@@ -875,6 +902,7 @@ class _MessageParagraphDecorationPainter extends CustomPainter {
     }
 
     _paintCodeBlocks(canvas, paragraph);
+    _paintInlineCode(canvas, paragraph);
     _paintMentions(canvas, paragraph);
     _paintQuotes(canvas, paragraph);
     _paintHorizontalRules(canvas, paragraph);
@@ -949,6 +977,18 @@ class _MessageParagraphDecorationPainter extends CustomPainter {
     }
   }
 
+  void _paintInlineCode(Canvas canvas, RenderParagraph paragraph) {
+    if (content.inlineCodeRanges.isEmpty) {
+      return;
+    }
+    InlineCodeBackground.paint(
+      canvas,
+      _inlineCodeLayout.linesFor(paragraph, content),
+      Paint()..color = inlineCodeBackground,
+      offset: paragraphOffset,
+    );
+  }
+
   void _paintMentions(Canvas canvas, RenderParagraph paragraph) {
     if (content.mentionRanges.isEmpty) {
       return;
@@ -999,7 +1039,38 @@ class _MessageParagraphDecorationPainter extends CustomPainter {
         oldDelegate.paragraphOffset != paragraphOffset ||
         oldDelegate.content != content ||
         oldDelegate.foreground != foreground ||
+        oldDelegate.inlineCodeBackground != inlineCodeBackground ||
         oldDelegate.mentionBackground != mentionBackground;
+  }
+}
+
+/// The inline code rects of a laid-out paragraph, kept while its size and
+/// text stay the same so that repaints don't measure the text again.
+class _InlineCodeLayout {
+  Size? _size;
+  InlineSpan? _text;
+  List<Rect> _lines = const [];
+
+  List<Rect> linesFor(
+    RenderParagraph paragraph,
+    _MessageParagraphContent content,
+  ) {
+    if (paragraph.size == _size && identical(paragraph.text, _text)) {
+      return _lines;
+    }
+    _size = paragraph.size;
+    _text = paragraph.text;
+    final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
+    _lines = [
+      for (final range in content.inlineCodeRanges)
+        ...InlineCodeBackground.lineRectsOf(
+          text: text,
+          range: content.paragraphSelection(range.start, range.end),
+          boxesFor: paragraph.getBoxesForSelection,
+          positionAt: paragraph.getPositionForOffset,
+        ),
+    ];
+    return _lines;
   }
 }
 
@@ -1103,6 +1174,20 @@ TextStyle _styleForMarkupRun(
     backgroundColor: run.backgroundColor,
   );
   return decoration.isEmpty ? style : _decoratedStyle(style, decoration);
+}
+
+/// Whether [run] is code outside a code block with no background of its own;
+/// a spoiler's tint or mask takes the place of the code background.
+bool _hasInlineCodeBackground(
+  List<_MessageTextRange> codeBlockRanges,
+  _MessageMarkupRun run,
+) {
+  return run.code &&
+      run.backgroundColor == null &&
+      run.spoilerIndex == null &&
+      !codeBlockRanges.any(
+        (range) => run.start >= range.start && run.start < range.end,
+      );
 }
 
 /// Keeps the hidden text's metrics so the line layout doesn't change when it
