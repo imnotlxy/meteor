@@ -4246,10 +4246,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get callMinimize => 'Minimize call';
 
   @override
-  String get callRouteEarpiece => 'Phone earpiece';
+  String get callRouteEarpiece => 'Earpiece';
 
   @override
-  String get callRouteSpeaker => 'Speakerphone';
+  String get callRouteSpeaker => 'Speaker';
+
+  @override
+  String get callRouteRefused => 'The call could not be played there.';
 
   @override
   String get callRouteWiredHeadset => 'Wired headset';
@@ -10945,6 +10948,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get callRouteSpeaker => '免提';
+
+  @override
+  String get callRouteRefused => '无法切换到这个音频输出。';
 
   @override
   String get callRouteWiredHeadset => '有线耳机';

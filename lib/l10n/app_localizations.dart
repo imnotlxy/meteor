@@ -7000,14 +7000,20 @@ abstract class AppLocalizations {
   /// No description provided for @callRouteEarpiece.
   ///
   /// In en, this message translates to:
-  /// **'Phone earpiece'**
+  /// **'Earpiece'**
   String get callRouteEarpiece;
 
   /// No description provided for @callRouteSpeaker.
   ///
   /// In en, this message translates to:
-  /// **'Speakerphone'**
+  /// **'Speaker'**
   String get callRouteSpeaker;
+
+  /// Notice in a call when the system did not switch the audio to the earpiece, speaker or headset the user chose.
+  ///
+  /// In en, this message translates to:
+  /// **'The call could not be played there.'**
+  String get callRouteRefused;
 
   /// No description provided for @callRouteWiredHeadset.
   ///

@@ -437,8 +437,14 @@ class FakeCallSystem implements CallSystem {
       log.add('video $roomId $video');
 
   @override
-  Future<void> route(String? accountId, String roomId, String routeId) async =>
-      log.add('route $roomId $routeId');
+  Future<void> route(String? accountId, String roomId, String routeId) async {
+    log.add('route $roomId $routeId');
+    final failure = routeFailure;
+    if (failure != null) throw failure;
+  }
+
+  /// What the system answers a route asked for with, if not by taking it.
+  Exception? routeFailure;
 
   @override
   Future<void> end(String? accountId, String roomId, TelecomEnd end) async =>

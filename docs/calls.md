@@ -67,6 +67,20 @@ Two opt-ins let other machines into calls, for checking call media on Windows, A
 - A VM on a guest bridge: forward both ports to the bridge address and set `RTC_PEER_CONTROL_HOST=<bridge address>`. On Windows use `netsh interface portproxy add v4tov4 listenaddress=127.0.0.1 listenport=<port> connectaddress=<bridge address> connectport=<port>`, since Windows' `sshd` crashes forwarding with `ssh -R`.
 - `RTC_PEER_VIDEO=none` publishes only audio, for a machine without a camera.
 
+## Phone audio
+
+On Android the call belongs to Telecom (`packages/meteor_telecom`), on iOS to `AppleCallSystem`. Both tell `CallCenter` the routes through `CallSystem.actions`, and it is the only place that decides: a voice call starts at the earpiece, one with the camera at the speaker, a headset wins over both.
+
+To check Android without hearing anything, in a call:
+
+- `adb shell dumpsys telecom`: the call is `ACTIVE`, also one answered after it rang.
+- `adb shell dumpsys audio`: the mode is `MODE_IN_COMMUNICATION`, and `adb shell input keyevent KEYCODE_VOLUME_UP` moves `streamVolume` of `STREAM_VOICE_CALL`, not of `STREAM_MUSIC`.
+- `adb shell dumpsys power | grep PROXIMITY_SCREEN_OFF_WAKE_LOCK` lists `meteor:call` while the call plays at the earpiece.
+
+On iOS LiveKit would choose the session's category by whether the microphone is captured, and a call that only listens (microphone denied, or muted) would lose the earpiece. So `AppleCallSystem` has LiveKit apply one play-and-record configuration when the call begins, which also stops LiveKit from configuring the session by itself, and turns between the earpiece, the speaker and a headset on `AVAudioSession` directly (`CallAudioRoutes` in `ios/Runner/AppDelegate.swift`). Once the call ended and LiveKit's audio engine is silent, the session is deactivated and LiveKit configures it again. LiveKit applies no second configuration during a call: WebRTC counts each as an activation, and the one deactivation at the end would not balance them. A route that is gone when chosen is left to the next list of routes; one the session refuses shows as a banner in the call.
+
+Emulators and the iOS simulator have no earpiece, so the route button and the proximity sensor need a device.
+
 ## Building blocks
 
 - `tool/rtc/probe`: a MatrixRTC peer written with the Rust `livekit` crate. `just rtc probe --homeserver <url> --user <id> --device <id> --token <token> --room <id> --mode <matrix_2_0|compatibility> [--media off]`. It has its own `[workspace]` and builds into `build/rtc-probe`, outside the app's workspace.

@@ -220,6 +220,16 @@ class ActiveCall extends ChangeNotifier {
   String? get currentRoute => _currentRoute;
   String? _currentRoute;
 
+  /// The system refused the route the user last chose, until they choose
+  /// again or the system tells its routes anew.
+  bool get routeRefused => _routeRefused;
+  bool _routeRefused = false;
+
+  /// Nobody chose where the call plays yet: neither the user, nor the call
+  /// center for them, which waits for the route it would choose to be
+  /// listed.
+  bool _routeUndecided = true;
+
   bool _othersSeen = false;
   bool _wasJoined = false;
   bool _systemActive = false;
@@ -264,6 +274,26 @@ CallEnd? callEndOf(
   }
   if (othersSeen && othersIn(session).isEmpty) return CallEnd.othersLeft;
   return null;
+}
+
+/// Whether the user wears a headset, going by the [routes] the system
+/// lists.
+bool _wearsHeadset(List<TelecomRoute> routes) => routes.any(
+  (route) =>
+      route.kind == TelecomRouteKind.bluetooth ||
+      route.kind == TelecomRouteKind.wiredHeadset,
+);
+
+/// Where a call starts to play, of the [routes] the system lists, when the
+/// user has yet to choose: a headset they wear keeps the sound, as the
+/// system has it; otherwise a voice call plays at the ear and one with the
+/// camera on aloud. `null` leaves the system's choice, for good with a
+/// headset and otherwise until the system lists the route.
+@visibleForTesting
+TelecomRoute? defaultRouteOf(List<TelecomRoute> routes, {required bool video}) {
+  if (_wearsHeadset(routes)) return null;
+  final wanted = video ? TelecomRouteKind.speaker : TelecomRouteKind.earpiece;
+  return routes.where((route) => route.kind == wanted).firstOrNull;
 }
 
 typedef CallMediaFactory = CallMediaController Function(String roomId);
@@ -327,6 +357,10 @@ class CallCenter extends ChangeNotifier {
 
   /// The rings this center holds in the system, until it let go of them.
   final _ringsInSystem = <Future<void>>{};
+
+  /// The rings the user answered here that the system has yet to hear are
+  /// answered, by their event.
+  final _answersToTell = <String, Completer<void>>{};
   final _screenRequests = StreamController<void>.broadcast();
 
   /// The user answered from outside the app, which brings up the call
@@ -466,6 +500,10 @@ class CallCenter extends ChangeNotifier {
     var why = RingEnd.untold;
     try {
       why = await end;
+      // Rust stops the ring as soon as the user answers here, before the
+      // system heard of the answer, and a ring told to stop then would end
+      // the very call the system is about to be told is answered.
+      if (why == RingEnd.answered) await _answersToTell[call.eventId]?.future;
     } finally {
       if (ring != null) {
         await (why == RingEnd.untold
@@ -548,7 +586,9 @@ class CallCenter extends ChangeNotifier {
         active._set(() {
           active._routes = routes;
           active._currentRoute = current;
+          active._routeRefused = false;
         });
+        _routeByDefault(active);
       case TelecomDecline(:final call):
         final eventId = call.eventId;
         if (eventId != null) unawaited(_declineQuietly(call.roomId, eventId));
@@ -568,11 +608,41 @@ class CallCenter extends ChangeNotifier {
     }
   }
 
-  /// Plays the call's audio where [route] is, as the system lists it.
+  void _routeByDefault(ActiveCall call) {
+    if (!call._routeUndecided || call.routes.isEmpty) return;
+    final route = defaultRouteOf(call.routes, video: call.cameraWanted);
+    // The system may list the speaker before the earpiece.
+    if (route == null && !_wearsHeadset(call.routes)) return;
+    call._routeUndecided = false;
+    if (route != null && route.id != call.currentRoute) {
+      unawaited(_route(call, route));
+    }
+  }
+
+  /// Plays the call's audio where [route] is, as the system lists it, on
+  /// the user's say. Where it then plays is what the system tells.
   Future<void> setRoute(TelecomRoute route) async {
     final call = _active;
     if (call == null) return;
-    await _system.route(accountId, call.roomId, route.id);
+    call._routeUndecided = false;
+    if (call._routeRefused) call._set(() => call._routeRefused = false);
+    final taken = await _route(call, route);
+    if (!taken && _active == call) call._set(() => call._routeRefused = true);
+  }
+
+  /// Whether the system took [route], or lost it and so tells its routes
+  /// anew.
+  Future<bool> _route(ActiveCall call, TelecomRoute route) async {
+    try {
+      await _system.route(accountId, call.roomId, route.id);
+      return true;
+    } on CallRouteGone {
+      return true;
+    } on CallRouteRefused {
+      return false;
+    } on PlatformException {
+      return false;
+    }
   }
 
   /// Starts the call of [roomId], which rings the others, or joins the one
@@ -584,15 +654,25 @@ class CallCenter extends ChangeNotifier {
   /// the camera comes on only when the user turns it on (MSC4196). Rust
   /// hears of the answer before anything else, so that the call does not
   /// ring again should the user hang up before the join gets anywhere.
-  Future<void> answer(IncomingCall call) {
+  Future<void> answer(IncomingCall call) async {
+    final first = !_answersToTell.containsKey(call.eventId);
+    if (first) _answersToTell[call.eventId] = Completer();
     unawaited(_answerHere(call));
-    return _enter(
-      call.roomId,
-      CallDirection.incoming,
-      video: false,
-      answering: call,
-    );
+    try {
+      await _enter(
+        call.roomId,
+        CallDirection.incoming,
+        video: false,
+        answering: call,
+      );
+    } finally {
+      // Also when the answer got nowhere, for the ring to stop then.
+      if (first) _answerTold(call);
+    }
   }
+
+  void _answerTold(IncomingCall call) =>
+      _answersToTell.remove(call.eventId)?.complete();
 
   /// The call stops ringing once Rust tells that it was declined.
   Future<void> decline(IncomingCall call) =>
@@ -663,6 +743,7 @@ class CallCenter extends ChangeNotifier {
     if (!_current(call)) return;
     call._set(() => call._microphoneDenied = !allowed);
     final systemAudio = await _report(call, await room, answering);
+    if (answering != null) _answerTold(answering);
     if (!_current(call)) return;
     call._set(() => call._systemAudio = systemAudio);
     try {
@@ -823,7 +904,17 @@ class CallCenter extends ChangeNotifier {
     final call = _active;
     if (call == null) return;
     call._cameraWanted = enabled;
+    if (enabled) _playAloudFromTheEar(call);
     await call.media.setCameraEnabled(enabled);
+  }
+
+  /// Nobody holds a phone to the ear to be seen, or to see the others.
+  void _playAloudFromTheEar(ActiveCall call) {
+    TelecomRoute? of(TelecomRouteKind kind) =>
+        call.routes.where((route) => route.kind == kind).firstOrNull;
+    final speaker = of(TelecomRouteKind.speaker);
+    final atTheEar = of(TelecomRouteKind.earpiece)?.id == call.currentRoute;
+    if (speaker != null && atTheEar) unawaited(_route(call, speaker));
   }
 
   /// Leaves the call and forgets it.

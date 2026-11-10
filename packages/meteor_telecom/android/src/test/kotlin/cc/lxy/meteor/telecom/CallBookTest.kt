@@ -149,16 +149,27 @@ class CallBookTest {
     }
 
     @Test
-    fun eachEndHasItsDisconnectCause() {
-        assertEquals(DisconnectCause.LOCAL, CallEnd.named("LOCAL").disconnectCode)
-        assertEquals(DisconnectCause.REMOTE, CallEnd.named("REMOTE").disconnectCode)
-        assertEquals(DisconnectCause.CANCELED, CallEnd.named("CANCELED").disconnectCode)
+    fun everyEndGoesByACauseTelecomTakes() {
+        val taken = setOf(
+            DisconnectCause.LOCAL,
+            DisconnectCause.REMOTE,
+            DisconnectCause.MISSED,
+            DisconnectCause.REJECTED,
+        )
+        for (end in CallEnd.entries) assertTrue(end.name, end.disconnectCode in taken)
         assertEquals(DisconnectCause.MISSED, CallEnd.named("MISSED").disconnectCode)
         assertEquals(DisconnectCause.REJECTED, CallEnd.named("REJECTED").disconnectCode)
-        assertEquals(DisconnectCause.ANSWERED_ELSEWHERE, CallEnd.named("ANSWERED_ELSEWHERE").disconnectCode)
-        assertEquals(DisconnectCause.ERROR, CallEnd.named("ERROR").disconnectCode)
-        assertEquals(DisconnectCause.OTHER, CallEnd.named("OTHER").disconnectCode)
+        assertNotEquals(DisconnectCause.MISSED, CallEnd.named("ANSWERED_ELSEWHERE").disconnectCode)
         assertEquals(CallEnd.OTHER, CallEnd.named("something newer"))
+    }
+
+    @Test
+    fun theScreenGoesOffAtTheEarOnlyInACallAtTheEarpiece() {
+        val answered = call().copy(phase = CallBook.Phase.ANSWERING)
+        assertTrue(atTheEar(listOf(answered), setOf(room)))
+        assertFalse(atTheEar(listOf(answered), emptySet()))
+        assertFalse(atTheEar(listOf(call()), setOf(room)))
+        assertFalse(atTheEar(emptyList(), setOf(room)))
     }
 
     private val phone = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL

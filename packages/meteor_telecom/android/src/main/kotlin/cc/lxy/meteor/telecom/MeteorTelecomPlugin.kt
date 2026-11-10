@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -59,10 +60,12 @@ class MeteorTelecomPlugin :
             "dial" -> {
                 val dialing = callOf(arguments) ?: return result.success(false)
                 Calls.dial(dialing, labels, avatarPath, this) { result.success(it) }
+                activity?.let(::takeVolumeKeys)
             }
             "answer" -> {
                 val answering = callOf(arguments) ?: return result.success(false)
                 Calls.answer(answering, labels, avatarPath, this) { result.success(it) }
+                activity?.let(::takeVolumeKeys)
             }
             "activate" -> {
                 key?.let(Calls::activate)
@@ -134,6 +137,7 @@ class MeteorTelecomPlugin :
         this.binding = binding
         activity = binding.activity
         binding.addOnNewIntentListener(this)
+        if (Calls.inCall) takeVolumeKeys(binding.activity)
         handle(binding.activity.intent)
     }
 
@@ -172,9 +176,18 @@ class MeteorTelecomPlugin :
         activity.setTurnScreenOn(true)
     }
 
+    /**
+     * The volume keys are the call's from the moment the user is in it, not
+     * only once its sound plays; until then they would turn the media volume.
+     */
+    private fun takeVolumeKeys(activity: Activity) {
+        activity.volumeControlStream = AudioManager.STREAM_VOICE_CALL
+    }
+
     override fun callsOver() {
         activity?.setShowWhenLocked(false)
         activity?.setTurnScreenOn(false)
+        activity?.volumeControlStream = AudioManager.USE_DEFAULT_STREAM_TYPE
     }
 
     companion object {

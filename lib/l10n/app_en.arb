@@ -2870,8 +2870,12 @@
   },
   "callAudioInput": "Microphone",
   "callMinimize": "Minimize call",
-  "callRouteEarpiece": "Phone earpiece",
-  "callRouteSpeaker": "Speakerphone",
+  "callRouteEarpiece": "Earpiece",
+  "callRouteSpeaker": "Speaker",
+  "callRouteRefused": "The call could not be played there.",
+  "@callRouteRefused": {
+    "description": "Notice in a call when the system did not switch the audio to the earpiece, speaker or headset the user chose."
+  },
   "callRouteWiredHeadset": "Wired headset",
   "callClose": "Close",
   "callOpenChat": "Open chat",

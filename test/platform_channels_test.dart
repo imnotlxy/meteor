@@ -28,6 +28,7 @@ void main() {
       'darwin_platform': {ios, macos},
       'trackpad': {macos},
       'call_panel': {macos},
+      'call_audio': {ios},
       'window_frame': {linux},
       'taskbar_badge': {windows},
       'window': {windows},

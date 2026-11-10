@@ -126,6 +126,7 @@ Future<void> pumpCallView(
   Locale locale = _en,
   List<TelecomRoute>? routes,
   String? currentRoute,
+  bool routeRefused = false,
 }) async {
   final calls = log ?? <String>[];
   tester.view.physicalSize = size;
@@ -154,6 +155,7 @@ Future<void> pumpCallView(
         systemAudio: routes != null,
         routes: routes ?? const [],
         currentRoute: currentRoute,
+        routeRefused: routeRefused,
         onRoute: (route) => calls.add('route ${route.id}'),
       ),
     ),
@@ -1057,45 +1059,146 @@ void main() {
       expect(log, ['use headset']);
     });
 
-    testWidgets('plays where the system lets it while the system has it', (
-      tester,
-    ) async {
-      final log = <String>[];
-      await pumpCallView(
-        tester,
-        status: const CallStatus(CallStage.inCall),
-        media: mediaState(
-          session: talking().session,
-          phase: CallMediaPhase.connected,
-          devices: const CallMediaDevices(
-            audioOutputs: [
-              MediaDevice('webrtc', 'WebRTC speaker', 'audiooutput', null),
-            ],
-            choice: CallDeviceChoice(audioInput: false, audioOutput: true),
-          ),
-        ),
-        routes: const [
-          TelecomRoute(id: 'e', name: 'x', kind: TelecomRouteKind.earpiece),
-          TelecomRoute(id: 's', name: 'x', kind: TelecomRouteKind.speaker),
-          TelecomRoute(
-            id: 'b',
-            name: 'Headphones',
-            kind: TelecomRouteKind.bluetooth,
-          ),
-        ],
-        currentRoute: 'e',
-        log: log,
+    group('where the system routes the audio', () {
+      const earpiece = TelecomRoute(
+        id: 'e',
+        name: 'x',
+        kind: TelecomRouteKind.earpiece,
       );
-      await tester.tap(find.byTooltip('Audio devices'));
-      await tester.pumpAndSettle();
-      expect(find.text('WebRTC speaker'), findsNothing);
-      expect(find.text('Phone earpiece'), findsOneWidget);
-      await tester.tap(find.text('Headphones'));
-      await tester.tap(find.byTooltip('Audio devices'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Speakerphone'));
-      await tester.pumpAndSettle();
-      expect(log, ['route b', 'route s']);
+      const speaker = TelecomRoute(
+        id: 's',
+        name: 'x',
+        kind: TelecomRouteKind.speaker,
+      );
+      const headphones = TelecomRoute(
+        id: 'b',
+        name: 'Headphones',
+        kind: TelecomRouteKind.bluetooth,
+      );
+
+      Future<List<String>> pump(
+        WidgetTester tester,
+        List<TelecomRoute> routes,
+        String? current,
+      ) async {
+        final log = <String>[];
+        await pumpCallView(
+          tester,
+          status: const CallStatus(CallStage.inCall),
+          media: mediaState(
+            session: talking().session,
+            phase: CallMediaPhase.connected,
+            devices: const CallMediaDevices(
+              audioOutputs: [
+                MediaDevice('webrtc', 'WebRTC speaker', 'audiooutput', null),
+              ],
+              choice: CallDeviceChoice(audioInput: false, audioOutput: true),
+            ),
+          ),
+          routes: routes,
+          currentRoute: current,
+          log: log,
+        );
+        return log;
+      }
+
+      testWidgets('a tap turns between the earpiece and the speaker', (
+        tester,
+      ) async {
+        var log = await pump(tester, const [earpiece, speaker], 'e');
+        expect(find.byIcon(Icons.phone_in_talk), findsOneWidget);
+        expect(find.byTooltip('Audio devices'), findsNothing);
+        await tester.tap(find.byTooltip('Earpiece'));
+        await tester.pumpAndSettle();
+        expect(log, ['route s']);
+        expect(find.byType(MenuItemButton), findsNothing);
+
+        log = await pump(tester, const [earpiece, speaker], 's');
+        expect(find.byIcon(Icons.phone_in_talk), findsNothing);
+        await tester.tap(find.byTooltip('Speaker'));
+        expect(log, ['route e']);
+      });
+
+      testWidgets('a route the system refuses is told of on the screen', (
+        tester,
+      ) async {
+        final harness = CallHarness();
+        await harness.center.start();
+        await pumpCallApp(tester, harness);
+        await tester.tap(find.byTooltip('Start voice call'));
+        await tester.pumpAndSettle();
+        harness.media.single.tell(talking());
+        harness.system.actionController.add(
+          const TelecomRoutes(
+            me,
+            dm,
+            routes: [earpiece, speaker],
+            current: 'e',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        harness.system.routeFailure = const CallRouteRefused();
+        await tester.tap(find.byTooltip('Earpiece'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('The call could not be played there.'),
+          findsOneWidget,
+        );
+        expect(find.byTooltip('Earpiece'), findsOneWidget);
+      });
+
+      testWidgets('with a headset the button lists them all', (tester) async {
+        final log = await pump(tester, const [
+          earpiece,
+          speaker,
+          headphones,
+        ], 'b');
+        expect(find.byIcon(Icons.bluetooth_audio), findsOneWidget);
+        await tester.tap(find.byTooltip('Headphones'));
+        await tester.pumpAndSettle();
+        expect(log, isEmpty);
+        expect(find.text('WebRTC speaker'), findsNothing);
+        expect(find.byType(MenuItemButton), findsNWidgets(3));
+        expect(
+          find.descendant(
+            of: find.widgetWithText(MenuItemButton, 'Headphones'),
+            matching: find.byIcon(Icons.check),
+          ),
+          findsOneWidget,
+        );
+        expect(find.byIcon(Icons.check), findsOneWidget);
+        await tester.tap(find.widgetWithText(MenuItemButton, 'Speaker'));
+        await tester.pumpAndSettle();
+        expect(log, ['route s']);
+      });
+
+      testWidgets('with one place to play there is nothing to choose', (
+        tester,
+      ) async {
+        await pump(tester, const [speaker], 's');
+        expect(find.byTooltip('Speaker'), findsNothing);
+        expect(find.byTooltip('Audio devices'), findsNothing);
+      });
+
+      testWidgets('until the system tells where it plays, the button lists', (
+        tester,
+      ) async {
+        final log = await pump(tester, const [earpiece, speaker], null);
+        await tester.tap(find.byTooltip('Audio devices'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(MenuItemButton, 'Earpiece'));
+        await tester.pumpAndSettle();
+        expect(log, ['route e']);
+      });
+
+      test('the next route is the other of the earpiece and the speaker', () {
+        expect(nextRouteOf(const [earpiece, speaker], 'e'), speaker);
+        expect(nextRouteOf(const [earpiece, speaker], 's'), earpiece);
+        expect(nextRouteOf(const [earpiece, speaker], null), isNull);
+        expect(nextRouteOf(const [earpiece, speaker, headphones], 'e'), null);
+        expect(nextRouteOf(const [speaker, headphones], 's'), isNull);
+      });
     });
 
     testWidgets('failures are told on the screen, with a way to retry', (
@@ -1491,6 +1594,44 @@ void main() {
           tester.getSize(find.byWidget(finder.widget)),
       ];
       expect(sizes.toSet(), {const Size(64, 64)});
+    });
+
+    testWidgets('a route the system refused is told of in the call only', (
+      tester,
+    ) async {
+      const routes = [
+        TelecomRoute(id: 'e', kind: TelecomRouteKind.earpiece, name: ''),
+        TelecomRoute(id: 's', kind: TelecomRouteKind.speaker, name: ''),
+      ];
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.inCall),
+        media: talking(),
+        routes: routes,
+        currentRoute: 'e',
+        routeRefused: true,
+      );
+      expect(find.text('The call could not be played there.'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.inCall),
+        media: talking(),
+        routes: routes,
+        currentRoute: 'e',
+      );
+      expect(find.text('The call could not be played there.'), findsNothing);
+
+      await pumpCallView(
+        tester,
+        status: const CallStatus(CallStage.ended, end: CallEnd.othersLeft),
+        media: talking(),
+        routes: routes,
+        currentRoute: 'e',
+        routeRefused: true,
+      );
+      expect(find.text('The call could not be played there.'), findsNothing);
     });
 
     testWidgets('unencrypted media is a banner that explains itself', (

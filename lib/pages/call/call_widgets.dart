@@ -191,6 +191,9 @@ class RoundCallAction extends StatelessWidget {
             child: Text(
               label,
               textAlign: TextAlign.center,
+              // A headset goes by the name its maker gave it.
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: theme.textTheme.labelLarge?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

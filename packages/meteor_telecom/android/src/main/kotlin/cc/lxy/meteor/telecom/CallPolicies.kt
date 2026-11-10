@@ -5,8 +5,9 @@ import android.os.Build
 import android.telecom.DisconnectCause
 
 /**
- * Why a call ends, as Dart names it. Telecom tells the user and other
- * devices of the car or watch by its [DisconnectCause].
+ * Why a call ends, as Dart names it. Telecom takes only four causes from an
+ * app that keeps its own calls and throws at any other, which would leave it
+ * with a call nothing ends any more, so every end goes by one of the four.
  */
 enum class CallEnd(val disconnectCode: Int) {
     /** The user hung up here. */
@@ -16,7 +17,7 @@ enum class CallEnd(val disconnectCode: Int) {
     REMOTE(DisconnectCause.REMOTE),
 
     /** The ring this device sent ran out with nobody answering. */
-    CANCELED(DisconnectCause.CANCELED),
+    CANCELED(DisconnectCause.LOCAL),
 
     /** The ring here stopped before the user picked it up. */
     MISSED(DisconnectCause.MISSED),
@@ -24,11 +25,12 @@ enum class CallEnd(val disconnectCode: Int) {
     /** The user declined the ring, here or on another device. */
     REJECTED(DisconnectCause.REJECTED),
 
-    ANSWERED_ELSEWHERE(DisconnectCause.ANSWERED_ELSEWHERE),
-    ERROR(DisconnectCause.ERROR),
+    /** Not missed: the user has the call, on another device. */
+    ANSWERED_ELSEWHERE(DisconnectCause.REJECTED),
+    ERROR(DisconnectCause.LOCAL),
 
     /** Another device or a moderator took this device out of the call. */
-    OTHER(DisconnectCause.OTHER);
+    OTHER(DisconnectCause.REMOTE);
 
     companion object {
         fun named(name: String?): CallEnd = entries.firstOrNull { it.name == name } ?: OTHER
@@ -59,6 +61,14 @@ fun serviceTypesOf(
     if (capturing.any { it.video } && mayFilm && mayAdd(camera)) types = types or camera
     return types
 }
+
+/**
+ * Whether the user may hold the phone to the ear: in one of [calls], with
+ * its sound at the earpiece ([atEarpiece]). A ring plays aloud whatever
+ * route Telecom has ready for it.
+ */
+fun atTheEar(calls: Collection<CallBook.Call>, atEarpiece: Set<CallBook.Key>): Boolean =
+    calls.any { it.capturing && it.key in atEarpiece }
 
 enum class RingAlert {
     /** Over whatever is on screen, and over the lock screen. */

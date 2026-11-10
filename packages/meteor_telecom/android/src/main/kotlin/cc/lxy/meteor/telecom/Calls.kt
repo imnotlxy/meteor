@@ -47,6 +47,10 @@ object Calls : TelecomEvents {
     private val avatars = HashMap<CallKey, String>()
     private val engines = LinkedHashSet<CallEngine>()
 
+    /** Where each call may play and does, as Telecom last told. */
+    private val routes = HashMap<CallKey, Routes>()
+    private var proximity: ProximityLock? = null
+
     /** The ringing call the user answered from its notification. */
     private var pendingAnswer: CallBook.Call? = null
 
@@ -68,6 +72,7 @@ object Calls : TelecomEvents {
         if (::app.isInitialized) return
         app = context.applicationContext
         notifications = CallNotifications(app)
+        proximity = ProximityLock.of(app)
         telecomManager = try {
             CallsManager(app).apply {
                 registerAppWithTelecom(
@@ -94,6 +99,9 @@ object Calls : TelecomEvents {
     }
 
     val visible: Boolean get() = startedActivities > 0
+
+    /** Whether this device is in a call, or getting into one. */
+    val inCall: Boolean get() = book.all.any { it.capturing }
 
     // Dart's reports.
 
@@ -124,6 +132,9 @@ object Calls : TelecomEvents {
         val telecomCall = telecom[call.key].takeIf { rang }
             ?: startTelecom(answered, CallAttributesCompat.DIRECTION_INCOMING)
         telecomCall?.answer(answered.video)
+        // Telecom told of the routes while the call rang, when no call screen
+        // was there to hear of them, and tells again only once they change.
+        routes[call.key]?.let { engine.send("routes", call.key.toMap() + it.toMap()) }
         refresh()
         whenAdded(telecomCall, done)
     }
@@ -241,13 +252,10 @@ object Calls : TelecomEvents {
     }
 
     override fun routes(key: CallKey, available: List<CallEndpointCompat>, current: CallEndpointCompat?) {
-        holderOf(key)?.send(
-            "routes",
-            key.toMap() + mapOf(
-                "routes" to available.map { it.toMap() },
-                "current" to current?.identifier?.toString(),
-            ),
-        )
+        val told = Routes(available, current)
+        routes[key] = told
+        holderOf(key)?.send("routes", key.toMap() + told.toMap())
+        holdProximity()
     }
 
     // The service.
@@ -280,6 +288,7 @@ object Calls : TelecomEvents {
             running != null -> show(running, primary)
             !serviceRequested -> requestService()
         }
+        holdProximity()
         lastPrimary = primary ?: lastPrimary
         val awaitingService = if (serviceRequested) primary?.key else null
         for (call in calls) {
@@ -343,6 +352,7 @@ object Calls : TelecomEvents {
 
     private fun forget(key: CallKey, end: CallEnd) {
         telecom.remove(key)?.disconnect(end)
+        routes.remove(key)
         if (pendingAnswer?.key == key) pendingAnswer = null
         notifications.cancel(key.tag)
         refresh()
@@ -352,6 +362,10 @@ object Calls : TelecomEvents {
     }
 
     private fun holderOf(key: CallKey): CallEngine? = book.holderOf(key)
+
+    private fun holdProximity() {
+        proximity?.hold(atTheEar(book.all, routes.filterValues { it.atEarpiece }.keys))
+    }
 
     private fun labelsOf(call: CallBook.Call): CallLabels =
         labels[call.key] ?: labels.values.lastOrNull() ?: CallLabels("", "", "", "", "", "", "", "")
@@ -413,6 +427,16 @@ fun CallKey.toMap(): Map<String, Any?> = mapOf("accountId" to accountId, "roomId
 fun keyOf(map: Map<*, *>): CallKey? {
     val roomId = map["roomId"] as? String ?: return null
     return CallKey(map["accountId"] as? String, roomId)
+}
+
+/** Where a call may play, and where it does. */
+class Routes(private val available: List<CallEndpointCompat>, private val current: CallEndpointCompat?) {
+    val atEarpiece: Boolean get() = current?.type == CallEndpointCompat.TYPE_EARPIECE
+
+    fun toMap(): Map<String, Any?> = mapOf(
+        "routes" to available.map { it.toMap() },
+        "current" to current?.identifier?.toString(),
+    )
 }
 
 fun CallEndpointCompat.toMap(): Map<String, Any?> = mapOf(

@@ -135,6 +135,52 @@ void main() {
     );
   });
 
+  test(
+    'a ring answered here stops only once the system heard of the answer',
+    () async {
+      await harness.center.start();
+      harness.directory.ring([incoming()]);
+      await settle();
+      final dialog = Completer<void>();
+      harness.microphone.dialog = dialog;
+      final answering = harness.center.answer(incoming());
+      await settle();
+      harness.ringWatches[r'$ring']!.complete(RingEnd.answered);
+      await settle();
+      await settle();
+      expect(harness.system.log, ['ring $dm \$ring Bob']);
+
+      dialog.complete();
+      await answering;
+      await settle();
+      expect(harness.system.log, [
+        'ring $dm \$ring Bob',
+        'answer $dm \$ring',
+        'ring stopped $dm \$ring answeredElsewhere',
+      ]);
+    },
+  );
+
+  test('a ring answered here stops when the answer got nowhere', () async {
+    await harness.center.start();
+    harness.directory.ring([incoming()]);
+    await settle();
+    final dialog = Completer<void>();
+    harness.microphone.dialog = dialog;
+    final answering = harness.center.answer(incoming());
+    await settle();
+    harness.ringWatches[r'$ring']!.complete(RingEnd.answered);
+    await harness.center.hangUp();
+    dialog.complete();
+    await answering;
+    await settle();
+    expect(harness.system.log, [
+      'ring $dm \$ring Bob',
+      'end $dm local',
+      'ring stopped $dm \$ring answeredElsewhere',
+    ]);
+  });
+
   test('a ring in a group room names the caller', () async {
     harness.directory.rooms['!group:x'] = const CallRoomInfo(
       name: 'Team',
@@ -333,6 +379,203 @@ void main() {
       await act(TelecomAnswerPending(harness.system.pending!));
       expect(harness.center.active, isNull);
       expect(harness.system.log, isEmpty);
+    });
+  });
+
+  group('a call starts to play', () {
+    const earpiece = TelecomRoute(
+      id: 'e',
+      name: 'Earpiece',
+      kind: TelecomRouteKind.earpiece,
+    );
+    const speaker = TelecomRoute(
+      id: 's',
+      name: 'Speaker',
+      kind: TelecomRouteKind.speaker,
+    );
+    const headset = TelecomRoute(
+      id: 'b',
+      name: 'Buds',
+      kind: TelecomRouteKind.bluetooth,
+    );
+    const wired = TelecomRoute(
+      id: 'w',
+      name: 'Headset',
+      kind: TelecomRouteKind.wiredHeadset,
+    );
+
+    Future<void> told(List<TelecomRoute> routes, String? current) async {
+      harness.system.actionController.add(
+        TelecomRoutes(me, dm, routes: routes, current: current),
+      );
+      await settle();
+    }
+
+    List<String> routed() => [
+      for (final entry in harness.system.log)
+        if (entry.startsWith('route ')) entry,
+    ];
+
+    test('at the ear for a voice call and aloud with the camera', () {
+      const both = [earpiece, speaker];
+      expect(defaultRouteOf(both, video: false), earpiece);
+      expect(defaultRouteOf(both, video: true), speaker);
+      expect(defaultRouteOf(const [speaker], video: false), isNull);
+      expect(defaultRouteOf(const [], video: true), isNull);
+    });
+
+    test('at the headset the user wears, whatever the call', () {
+      for (final worn in [headset, wired]) {
+        for (final video in [false, true]) {
+          expect(defaultRouteOf([earpiece, speaker, worn], video: video), null);
+        }
+      }
+    });
+
+    test('a voice call the system plays aloud goes to the ear', () async {
+      await harness.center.start();
+      await harness.center.call(dm);
+      await told(const [earpiece, speaker], 's');
+      expect(routed(), ['route $dm e']);
+    });
+
+    test('a video call the system plays at the ear goes aloud', () async {
+      await harness.center.start();
+      await harness.center.call(dm, video: true);
+      await told(const [earpiece, speaker], 'e');
+      expect(routed(), ['route $dm s']);
+    });
+
+    test('where it should play already, nothing is asked', () async {
+      await harness.center.start();
+      await harness.center.call(dm);
+      await told(const [earpiece, speaker], 'e');
+      expect(routed(), isEmpty);
+    });
+
+    test('only once: what the user chose after stays', () async {
+      await harness.center.start();
+      await harness.center.call(dm);
+      await told(const [], null);
+      await told(const [earpiece, speaker], 'e');
+      await told(const [earpiece, speaker], 's');
+      await told(const [earpiece, speaker, headset], 's');
+      await told(const [earpiece, speaker], 's');
+      expect(routed(), isEmpty);
+    });
+
+    test('a voice call waits for the earpiece listed late', () async {
+      await harness.center.start();
+      await harness.center.call(dm);
+      await told(const [speaker], 's');
+      expect(routed(), isEmpty);
+      await told(const [earpiece, speaker], 's');
+      expect(routed(), ['route $dm e']);
+      await told(const [earpiece, speaker], 's');
+      expect(routed(), ['route $dm e']);
+    });
+
+    test('a video call waits for the speaker listed late', () async {
+      await harness.center.start();
+      await harness.center.call(dm, video: true);
+      await told(const [earpiece], 'e');
+      expect(routed(), isEmpty);
+      await told(const [earpiece, speaker], 'e');
+      expect(routed(), ['route $dm s']);
+    });
+
+    test('what the user chose while it waited stays', () async {
+      await harness.center.start();
+      await harness.center.call(dm);
+      await told(const [speaker], 's');
+      await harness.center.setRoute(speaker);
+      await told(const [earpiece, speaker], 's');
+      expect(routed(), ['route $dm s']);
+    });
+
+    test('a headset worn settles it, also once taken off', () async {
+      await harness.center.start();
+      await harness.center.call(dm);
+      await told(const [speaker, headset], 'b');
+      await told(const [earpiece, speaker], 's');
+      expect(routed(), isEmpty);
+    });
+
+    test('without the microphone as with it', () async {
+      harness.microphone.allowed = false;
+      await harness.center.start();
+      await harness.center.call(dm);
+      expect(harness.center.active!.microphoneDenied, isTrue);
+      await told(const [earpiece, speaker], 's');
+      expect(routed(), ['route $dm e']);
+      await harness.center.setRoute(speaker);
+      expect(routed(), ['route $dm e', 'route $dm s']);
+    });
+
+    test('muted as speaking', () async {
+      await harness.center.start();
+      await harness.center.call(dm);
+      await harness.center.setMicrophoneEnabled(false);
+      await told(const [earpiece, speaker], 's');
+      await harness.center.setRoute(speaker);
+      expect(routed(), ['route $dm e', 'route $dm s']);
+    });
+
+    test('a route gone when chosen is the system\'s to tell', () async {
+      await harness.center.start();
+      await harness.center.call(dm);
+      await told(const [earpiece, speaker, headset], 'b');
+      harness.system.routeFailure = const CallRouteGone();
+      await harness.center.setRoute(headset);
+      expect(harness.center.active!.routeRefused, isFalse);
+    });
+
+    test('a route the system refuses is told of until the next', () async {
+      await harness.center.start();
+      await harness.center.call(dm);
+      final call = harness.center.active!;
+      await told(const [earpiece, speaker], 'e');
+      harness.system.routeFailure = const CallRouteRefused();
+      await harness.center.setRoute(speaker);
+      expect(call.routeRefused, isTrue);
+      await told(const [earpiece, speaker], 'e');
+      expect(call.routeRefused, isFalse);
+
+      await harness.center.setRoute(speaker);
+      expect(call.routeRefused, isTrue);
+      harness.system.routeFailure = null;
+      await harness.center.setRoute(speaker);
+      expect(call.routeRefused, isFalse);
+    });
+
+    test('a refusal of what nobody chose is not told of', () async {
+      await harness.center.start();
+      await harness.center.call(dm);
+      harness.system.routeFailure = const CallRouteRefused();
+      await told(const [earpiece, speaker], 's');
+      expect(routed(), ['route $dm e']);
+      expect(harness.center.active!.routeRefused, isFalse);
+    });
+
+    test('the camera going on takes the call from the ear', () async {
+      await harness.center.start();
+      await harness.center.call(dm);
+      await told(const [earpiece, speaker], 'e');
+      await harness.center.setCameraEnabled(true);
+      expect(routed(), ['route $dm s']);
+      await told(const [earpiece, speaker], 's');
+      await harness.center.setCameraEnabled(false);
+      expect(routed(), ['route $dm s']);
+    });
+
+    test('the camera going on leaves a headset or the speaker', () async {
+      await harness.center.start();
+      await harness.center.call(dm);
+      await told(const [earpiece, speaker, headset], 'b');
+      await harness.center.setCameraEnabled(true);
+      await told(const [earpiece, speaker], 's');
+      await harness.center.setCameraEnabled(true);
+      expect(routed(), isEmpty);
     });
   });
 

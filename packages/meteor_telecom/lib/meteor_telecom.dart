@@ -134,6 +134,16 @@ class TelecomRoute {
     required this.kind,
   });
 
+  /// A route as the platform's side of a channel sends it.
+  factory TelecomRoute.fromMap(Map<Object?, Object?> route) => TelecomRoute(
+    id: route['id'] as String,
+    name: route['name'] as String? ?? '',
+    kind: TelecomRouteKind.values.firstWhere(
+      (kind) => kind.name == route['kind'],
+      orElse: () => TelecomRouteKind.unknown,
+    ),
+  );
+
   final String id;
   final String name;
   final TelecomRouteKind kind;
@@ -350,15 +360,7 @@ class MeteorTelecom {
         arguments['roomId'] as String,
         routes: [
           for (final route in arguments['routes'] as List? ?? const [])
-            if (route is Map)
-              TelecomRoute(
-                id: route['id'] as String,
-                name: route['name'] as String? ?? '',
-                kind: TelecomRouteKind.values.firstWhere(
-                  (kind) => kind.name == route['kind'],
-                  orElse: () => TelecomRouteKind.unknown,
-                ),
-              ),
+            if (route is Map) TelecomRoute.fromMap(route),
         ],
         current: arguments['current'] as String?,
       ),

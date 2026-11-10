@@ -180,6 +180,7 @@ class _CallPageState extends State<CallPage> {
         systemAudio: call.systemAudio,
         routes: call.routes,
         currentRoute: call.currentRoute,
+        routeRefused: call.routeRefused,
         onRoute: (route) => unawaited(center.setRoute(route)),
       ),
     );
@@ -213,6 +214,7 @@ class CallView extends StatefulWidget {
     this.systemAudio = false,
     this.routes = const [],
     this.currentRoute,
+    this.routeRefused = false,
     this.onRoute,
   });
 
@@ -253,6 +255,9 @@ class CallView extends StatefulWidget {
   final bool systemAudio;
   final List<TelecomRoute> routes;
   final String? currentRoute;
+
+  /// The system did not play the call where the user last chose.
+  final bool routeRefused;
   final ValueChanged<TelecomRoute>? onRoute;
 
   @override
@@ -346,6 +351,7 @@ class _CallViewState extends State<CallView> {
       peer: tiles ? null : _peer,
       peerName: widget.peerName,
       microphoneDenied: widget.microphoneDenied,
+      routeRefused: widget.routeRefused,
       onRetry: widget.onRetry,
       onAllowMicrophone: widget.onAllowMicrophone,
       onRetryMicrophone: () => widget.onSetMicrophone(true),
@@ -786,6 +792,7 @@ class _CallBanners extends StatelessWidget {
     required this.peer,
     required this.peerName,
     required this.microphoneDenied,
+    required this.routeRefused,
     required this.onRetry,
     required this.onAllowMicrophone,
     required this.onRetryMicrophone,
@@ -801,6 +808,7 @@ class _CallBanners extends StatelessWidget {
   final CallMediaParticipant? peer;
   final String peerName;
   final bool microphoneDenied;
+  final bool routeRefused;
   final VoidCallback onRetry;
   final VoidCallback onAllowMicrophone;
   final VoidCallback onRetryMicrophone;
@@ -847,6 +855,11 @@ class _CallBanners extends StatelessWidget {
           action: onRetryScreenShare == null
               ? null
               : (l10n.callRetry, onRetryScreenShare),
+        ),
+      if (!ended && routeRefused)
+        _CallBanner(
+          icon: Icons.volume_off_outlined,
+          title: l10n.callRouteRefused,
         ),
       if (!ended && media.encrypted == false)
         _CallBanner(
@@ -1039,9 +1052,9 @@ class _CallControls extends StatelessWidget {
         ? nextCameraOf(devices)
         : null;
     final hasAudioDevices =
-        (systemAudio
-            ? routes.length > 1
-            : devices.choice.audioOutput && devices.audioOutputs.isNotEmpty) ||
+        (!systemAudio &&
+            devices.choice.audioOutput &&
+            devices.audioOutputs.isNotEmpty) ||
         (devices.choice.audioInput && devices.audioInputs.isNotEmpty);
     final size = compact ? 48.0 : 64.0;
     final onSetScreenShare = this.onSetScreenShare;
@@ -1078,6 +1091,13 @@ class _CallControls extends StatelessWidget {
           l10n.callSwitchCamera,
           () => onUseDevice(nextCamera),
         ),
+      if (systemAudio && routes.length > 1)
+        _RouteButton(
+          routes: routes,
+          currentRoute: currentRoute,
+          onRoute: onRoute,
+          button: tonal,
+        ),
       if (showScreenShare)
         tonal(
           screenShareOn
@@ -1093,11 +1113,9 @@ class _CallControls extends StatelessWidget {
         _DeviceMenu(
           devices: devices,
           withCameras: cameraInMenu,
+          systemAudio: systemAudio,
           onUseDevice: onUseDevice,
-          routes: systemAudio ? routes : null,
-          currentRoute: currentRoute,
-          onRoute: onRoute,
-          button: (icon, label, onPressed) => tonal(icon, label, onPressed),
+          button: tonal,
         ),
       RoundCallAction(
         icon: Icons.call_end,
@@ -1139,30 +1157,104 @@ MediaDevice? nextCameraOf(CallMediaDevices devices) {
   return cameras[(index + 1) % cameras.length];
 }
 
-/// Where the call's audio plays, which microphone it takes and, on
-/// desktops, which camera, for the kinds the platform lets the call choose.
-class _DeviceMenu extends StatelessWidget {
-  const _DeviceMenu({
-    required this.devices,
-    required this.withCameras,
-    required this.onUseDevice,
+typedef _ControlButton = Widget Function(
+  IconData icon,
+  String label,
+  VoidCallback onPressed,
+);
+
+/// Where the call plays, of the places a phone's system lists, shown as
+/// the one in use. With only the earpiece and the speaker a tap turns to
+/// the other; with a headset as well it opens the list.
+class _RouteButton extends StatelessWidget {
+  const _RouteButton({
     required this.routes,
     required this.currentRoute,
     required this.onRoute,
     required this.button,
   });
 
-  final CallMediaDevices devices;
-  final bool withCameras;
-  final ValueChanged<MediaDevice> onUseDevice;
-
-  /// Where the system lets the audio play, which stands in for WebRTC's
-  /// outputs; `null` while the call has its audio to itself.
-  final List<TelecomRoute>? routes;
+  final List<TelecomRoute> routes;
   final String? currentRoute;
   final ValueChanged<TelecomRoute>? onRoute;
-  final Widget Function(IconData icon, String label, VoidCallback onPressed)
-  button;
+  final _ControlButton button;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final current = routes
+        .where((route) => route.id == currentRoute)
+        .firstOrNull;
+    final icon = current == null ? Icons.volume_up : _routeIcon(current.kind);
+    final label = current == null
+        ? l10n.callAudioDevices
+        : _routeName(l10n, current);
+    final other = nextRouteOf(routes, currentRoute);
+    if (other != null) return button(icon, label, () => onRoute?.call(other));
+    return MenuAnchor(
+      menuChildren: [
+        for (final route in routes)
+          MenuItemButton(
+            leadingIcon: Icon(_routeIcon(route.kind), size: 20),
+            trailingIcon: route.id == currentRoute
+                ? const Icon(Icons.check, size: 20)
+                : null,
+            onPressed: () => onRoute?.call(route),
+            child: Text(_routeName(l10n, route)),
+          ),
+      ],
+      builder: (context, controller, _) => button(
+        icon,
+        label,
+        () => controller.isOpen ? controller.close() : controller.open(),
+      ),
+    );
+  }
+}
+
+/// The route a tap turns to from the one in use ([current]): the other of
+/// the earpiece and the speaker, when those are all there is. `null` when
+/// the user has more to choose from, or the system has yet to tell where
+/// the call plays.
+@visibleForTesting
+TelecomRoute? nextRouteOf(List<TelecomRoute> routes, String? current) {
+  const pair = {TelecomRouteKind.earpiece, TelecomRouteKind.speaker};
+  if (routes.length != 2 ||
+      !pair.containsAll(routes.map((route) => route.kind)) ||
+      routes.every((route) => route.id != current)) {
+    return null;
+  }
+  return routes.where((route) => route.id != current).firstOrNull;
+}
+
+IconData _routeIcon(TelecomRouteKind kind) => switch (kind) {
+  TelecomRouteKind.earpiece => Icons.phone_in_talk,
+  TelecomRouteKind.speaker => Icons.volume_up,
+  TelecomRouteKind.bluetooth => Icons.bluetooth_audio,
+  TelecomRouteKind.wiredHeadset => Icons.headset,
+  TelecomRouteKind.streaming => Icons.cast,
+  TelecomRouteKind.unknown => Icons.speaker,
+};
+
+/// Where the call's audio plays, which microphone it takes and, on
+/// desktops, which camera, for the kinds the platform lets the call choose.
+class _DeviceMenu extends StatelessWidget {
+  const _DeviceMenu({
+    required this.devices,
+    required this.withCameras,
+    required this.systemAudio,
+    required this.onUseDevice,
+    required this.button,
+  });
+
+  final CallMediaDevices devices;
+  final bool withCameras;
+
+  /// The system routes the audio, which the route button is for, so
+  /// WebRTC's outputs are not offered.
+  final bool systemAudio;
+  final ValueChanged<MediaDevice> onUseDevice;
+  final _ControlButton button;
 
   @override
   Widget build(BuildContext context) {
@@ -1200,23 +1292,9 @@ class _DeviceMenu extends StatelessWidget {
       ];
     }
 
-    final routes = this.routes;
     return MenuAnchor(
       menuChildren: [
-        if (routes != null && routes.length > 1) ...[
-          title(l10n.callAudioOutput),
-          for (final route in routes)
-            MenuItemButton(
-              leadingIcon: Icon(
-                route.id == currentRoute
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
-                size: 20,
-              ),
-              onPressed: () => onRoute?.call(route),
-              child: Text(_routeName(l10n, route)),
-            ),
-        ] else if (routes == null &&
+        if (!systemAudio &&
             devices.choice.audioOutput &&
             devices.audioOutputs.isNotEmpty)
           ...section(

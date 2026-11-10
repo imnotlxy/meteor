@@ -1,3 +1,4 @@
+import AVFoundation
 import Flutter
 import UIKit
 import UserNotifications
@@ -19,6 +20,9 @@ import UserNotifications
       let systemLinks = SystemLinks(messenger: registrar.messenger())
       registrar.addSceneDelegate(systemLinks)
       self.systemLinks = systemLinks
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MeteorCallAudioRoutes") {
+      CallAudioRoutes.register(with: registrar)
     }
     guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MeteorDarwinPlatform") else {
       return
@@ -148,5 +152,181 @@ final class SystemLinks: NSObject, FlutterSceneLifeCycleDelegate {
       pendingLink = link.absoluteString
     }
     return true
+  }
+}
+
+/// Tells Dart on the `cc.lxy.meteor/call_audio` channel where a call may
+/// play and where it does, as the audio session has it, and lets Dart choose
+/// among them. Dart has LiveKit make the session one that plays and records
+/// for the whole call; while it is anything else there is nothing to choose
+/// from. While the call plays at the earpiece the screen goes off at the ear.
+final class CallAudioRoutes: NSObject, FlutterPlugin {
+  private static let speaker = "speaker"
+
+  private let channel: FlutterMethodChannel
+  private var routeChanges: NSObjectProtocol?
+
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let channel = FlutterMethodChannel(
+      name: "cc.lxy.meteor/call_audio",
+      binaryMessenger: registrar.messenger()
+    )
+    registrar.addMethodCallDelegate(CallAudioRoutes(channel: channel), channel: channel)
+  }
+
+  private init(channel: FlutterMethodChannel) {
+    self.channel = channel
+    super.init()
+  }
+
+  deinit {
+    stop()
+  }
+
+  /// The engine is gone with a call still told of, and no Dart is left to
+  /// stop it.
+  func detachFromEngine(for registrar: FlutterPluginRegistrar) {
+    stop()
+  }
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let arguments = call.arguments as? [String: Any]
+    switch call.method {
+    case "start":
+      start()
+      result(nil)
+    case "stop":
+      stop()
+      result(nil)
+    case "aloud":
+      answer(result) {
+        try self.setAloud(
+          arguments?["aloud"] as? Bool ?? false,
+          evenWorn: arguments?["evenWorn"] as? Bool ?? false
+        )
+      }
+    case "select":
+      answer(result) { try self.select(arguments?["id"] as? String) }
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private enum RouteError: Error {
+    /// The route is no longer one of the session's.
+    case gone
+  }
+
+  /// Dart tells a route that went away, after which the session tells its
+  /// routes anew, from one the session refused.
+  private func answer(_ result: FlutterResult, _ change: () throws -> Void) {
+    do {
+      try change()
+      result(nil)
+    } catch RouteError.gone {
+      result(FlutterError(code: "route_gone", message: nil, details: nil))
+    } catch {
+      result(FlutterError(code: "session_failed", message: error.localizedDescription, details: nil))
+    }
+  }
+
+  private func start() {
+    if routeChanges == nil {
+      // A change of the category or the mode comes as a change of the route.
+      routeChanges = NotificationCenter.default.addObserver(
+        forName: AVAudioSession.routeChangeNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in self?.tell() }
+    }
+    tell()
+  }
+
+  private func stop() {
+    if let routeChanges {
+      NotificationCenter.default.removeObserver(routeChanges)
+    }
+    routeChanges = nil
+    UIDevice.current.isProximityMonitoringEnabled = false
+  }
+
+  /// A call that plays aloud leaves the speaker to a headset put on, as one
+  /// seen does, unless the user chose the speaker over the headset they wear
+  /// ([evenWorn]).
+  private func setAloud(_ aloud: Bool, evenWorn: Bool) throws {
+    let session = AVAudioSession.sharedInstance()
+    try session.setMode(aloud ? .videoChat : .voiceChat)
+    try session.overrideOutputAudioPort(aloud && evenWorn ? .speaker : .none)
+  }
+
+  /// Every way but the speaker goes with a microphone, which is what the
+  /// session lets an app prefer.
+  private func select(_ id: String?) throws {
+    let session = AVAudioSession.sharedInstance()
+    guard let input = session.availableInputs?.first(where: { $0.uid == id }) else {
+      throw RouteError.gone
+    }
+    try session.setPreferredInput(input)
+  }
+
+  private func tell() {
+    let session = AVAudioSession.sharedInstance()
+    // A session that only plays lists neither the earpiece nor a headset to
+    // talk into, and plays wherever the system has it.
+    guard session.category == .playAndRecord else {
+      UIDevice.current.isProximityMonitoringEnabled = false
+      channel.invokeMethod("routes", arguments: ["routes": [[String: String]](), "current": NSNull()])
+      return
+    }
+    let output = session.currentRoute.outputs.first
+    let inputs = session.availableInputs ?? []
+    var routes: [[String: String]] = []
+    for input in inputs {
+      guard let kind = kind(of: input, playingAt: output) else { continue }
+      routes.append(["id": input.uid, "name": input.portName, "kind": kind])
+    }
+    routes.append(["id": Self.speaker, "name": "", "kind": "speaker"])
+    let current = current(of: output, among: inputs)
+    UIDevice.current.isProximityMonitoringEnabled = output?.portType == .builtInReceiver
+    channel.invokeMethod("routes", arguments: ["routes": routes, "current": current as Any])
+  }
+
+  private func kind(
+    of input: AVAudioSessionPortDescription,
+    playingAt output: AVAudioSessionPortDescription?
+  ) -> String? {
+    switch input.portType {
+    case .builtInMic:
+      // Headphones without a microphone take the earpiece's place.
+      if output?.portType == .headphones { return "wiredHeadset" }
+      return UIDevice.current.userInterfaceIdiom == .phone ? "earpiece" : nil
+    case .headsetMic:
+      return "wiredHeadset"
+    case .bluetoothHFP, .bluetoothLE:
+      return "bluetooth"
+    default:
+      return "unknown"
+    }
+  }
+
+  private func current(
+    of output: AVAudioSessionPortDescription?,
+    among inputs: [AVAudioSessionPortDescription]
+  ) -> String? {
+    guard let output else { return nil }
+    func input(_ type: AVAudioSession.Port) -> String? {
+      inputs.first(where: { $0.portType == type })?.uid
+    }
+    switch output.portType {
+    case .builtInSpeaker:
+      return Self.speaker
+    case .builtInReceiver:
+      return input(.builtInMic)
+    case .headphones:
+      return input(.headsetMic) ?? input(.builtInMic)
+    default:
+      return inputs.first(where: { $0.uid == output.uid })?.uid
+        ?? inputs.first(where: { $0.portType == output.portType })?.uid
+    }
   }
 }
