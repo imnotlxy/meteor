@@ -7,11 +7,10 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_summary.dart';
-import 'package:meteor/pages/call/call_button.dart';
 import 'package:meteor/pages/chat_background_page.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
-import 'package:meteor/pages/chat_room/chat_text_style.dart';
+import 'package:meteor/pages/chat_room/chat_room_header.dart';
 import 'package:meteor/pages/chat_room/composer/chat_composer.dart';
 import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
 import 'package:meteor/pages/chat_room/composer/composer_attachments.dart';
@@ -39,19 +38,13 @@ import 'package:meteor/services/attachments/media_picker.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
-import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/video_metadata.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/widgets/attachment_drop_region.dart';
 import 'package:meteor/widgets/chat_background.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
-import 'package:meteor/widgets/menu_icon_button.dart';
-import 'package:meteor/widgets/transfers_button.dart';
-import 'package:meteor/widgets/user_presence.dart';
 import 'package:meteor_files/meteor_files.dart';
-
-part 'chat_room_header.dart';
 
 /// Forgets the media, previews and per-room state the chat room keeps across
 /// visits, so none of it outlives the account it was loaded for.
@@ -812,14 +805,14 @@ class _ChatRoomPageState extends State<ChatRoomPage>
               onDelete: () => unawaited(_messageActions.deleteSelected()),
             )
           : _isThread
-          ? _ThreadHeader(
+          ? ThreadHeader(
               key: const ValueKey('thread-header'),
               roomName: _roomName,
               chatFontScale: chatFontScale,
               onBack: widget.onBack,
               backIcon: widget.backIcon,
             )
-          : _ChatHeader(
+          : ChatHeader(
               key: const ValueKey('room-header'),
               roomId: widget.roomId,
               roomName: _roomName,

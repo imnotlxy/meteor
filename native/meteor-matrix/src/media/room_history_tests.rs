@@ -17,7 +17,7 @@ fn room_media_item_of(
     raw: &Raw<ruma::events::AnySyncTimelineEvent>,
     own_user: &UserId,
 ) -> Option<RoomMediaHistoryItemData> {
-    super::room_media_item(raw, own_user)
+    meteor_timeline::project::room_media_history_item(raw, own_user)
 }
 
 fn raw_event(

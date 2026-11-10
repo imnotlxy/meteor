@@ -12,7 +12,7 @@ use meteor_dto::{
     ChatMessageReactionSenderData, ChatMessageSendState, ChatPollAnswerData, ChatPollData,
     ChatPollVoterData, ChatReadReceiptData, ChatReplyDetailsData, ChatSpoilerData,
     ChatThreadSummaryData, ChatVideoData, MessageContent, MessageContentKind, MessagePreviewData,
-    ThreadEventPreviewData, plain_chat_message,
+    RoomMediaHistoryItemData, RoomMediaKind, ThreadEventPreviewData, plain_chat_message,
 };
 use meteor_rules::{
     animation::media_animation_hints,
@@ -237,7 +237,12 @@ fn fill_message(data: &mut ChatMessageData, item: &ItemModel, msgtype: &MessageT
         .filter(|html| !(item.is_edited && is_plain_text_html(html, &data.body)));
     data.body = spoiler_safe_body(&data.body, data.formatted_body.as_deref());
     let events_newest_first = || item.latest_edit.iter().chain([&item.original]);
-    let media = fill_media(data, msgtype, &item.original, events_newest_first);
+    let media = fill_media(
+        &mut data.content,
+        msgtype,
+        &item.original,
+        events_newest_first,
+    );
     data.preview = room_preview_from_msgtype(
         msgtype,
         item.is_edited,
@@ -262,7 +267,7 @@ fn keeps_reply_fallback(item: &ItemModel, msgtype: &MessageType) -> bool {
 /// caption edits rebuild the content without it. Returns what the preview
 /// shows of the media.
 fn fill_media<'a, Events>(
-    data: &mut ChatMessageData,
+    content: &mut MessageContent,
     msgtype: &MessageType,
     original: &Raw<AnySyncTimelineEvent>,
     events_newest_first: impl Fn() -> Events,
@@ -280,7 +285,7 @@ where
     let blurhash = media_blurhash(events_newest_first(), media.info_blurhash);
     let hints = media_animation_hints(events_newest_first());
     let is_spoiler = media_spoiler.is_some();
-    match &mut data.content {
+    match content {
         MessageContent::Image { image, spoiler } => {
             image.blurhash = blurhash.clone();
             image.is_animated = hints.is_animated;
@@ -629,7 +634,7 @@ pub fn search_result_to_chat_message(
     data.body = spoiler_safe_body(&data.body, data.formatted_body.as_deref());
     // Search results show plain text only.
     data.formatted_body = None;
-    let media = fill_media(&mut data, msgtype, raw, || std::iter::once(raw));
+    let media = fill_media(&mut data.content, msgtype, raw, || std::iter::once(raw));
     data.preview = room_preview_from_msgtype(
         msgtype,
         false,
@@ -639,6 +644,73 @@ pub fn search_result_to_chat_message(
         },
     );
     Some(data)
+}
+
+/// An image or video message read on its own, as the room media grid lists
+/// it: like a search result, with what the event alone says of the media.
+/// `None` for anything else, and for edits, whose original is what the grid
+/// shows. Stickers are left out like in the image gallery: they are reactions
+/// more than shared media.
+pub fn room_media_history_item(
+    raw: &Raw<AnySyncTimelineEvent>,
+    own_user_id: &UserId,
+) -> Option<RoomMediaHistoryItemData> {
+    let AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
+        SyncMessageLikeEvent::Original(event),
+    )) = crate::event::read_event(raw).ok()?
+    else {
+        return None;
+    };
+    if matches!(event.content.relates_to, Some(Relation::Replacement(_))) {
+        return None;
+    }
+    let msgtype = &event.content.msgtype;
+    let mut content = message_content(msgtype)?;
+    fill_media(&mut content, msgtype, raw, || std::iter::once(raw));
+    let event_id = event.event_id.to_string();
+    let is_me = event.sender == own_user_id;
+    let timestamp_millis = event.origin_server_ts.get().into();
+    match content {
+        MessageContent::Image { image, spoiler } => Some(RoomMediaHistoryItemData {
+            event_id,
+            kind: RoomMediaKind::Image,
+            source: image.source,
+            thumbnail_source: image.thumbnail_source,
+            blurhash: image.blurhash,
+            width: image.width,
+            height: image.height,
+            duration_millis: None,
+            file_name: image.file_name.unwrap_or_default(),
+            mime_type: image.mime_type,
+            size: image.size,
+            is_spoiler: spoiler.is_some(),
+            spoiler_reason: spoiler.and_then(|spoiler| spoiler.reason),
+            is_me,
+            timestamp_millis,
+        }),
+        MessageContent::Video {
+            file,
+            video,
+            spoiler,
+        } => Some(RoomMediaHistoryItemData {
+            event_id,
+            kind: RoomMediaKind::Video,
+            source: file.source,
+            thumbnail_source: video.thumbnail_source,
+            blurhash: video.blurhash,
+            width: video.width,
+            height: video.height,
+            duration_millis: video.duration_millis,
+            file_name: file.name,
+            mime_type: file.mime_type,
+            size: file.size,
+            is_spoiler: spoiler.is_some(),
+            spoiler_reason: spoiler.and_then(|spoiler| spoiler.reason),
+            is_me,
+            timestamp_millis,
+        }),
+        _ => None,
+    }
 }
 
 fn html_formatted_body(formatted: &FormattedBody) -> Option<String> {

@@ -1,6 +1,17 @@
-part of 'chat_room_page.dart';
+import 'dart:async';
 
-class _ChatHeader extends StatelessWidget {
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/pages/call/call_button.dart';
+import 'package:meteor/pages/chat_room/chat_text_style.dart';
+import 'package:meteor/services/presence_store.dart';
+import 'package:meteor/widgets/menu_icon_button.dart';
+import 'package:meteor/widgets/transfers_button.dart';
+import 'package:meteor/widgets/user_presence.dart';
+
+/// Header of a room's main timeline: the room's name, presence or member
+/// count, and the room's actions.
+class ChatHeader extends StatelessWidget {
   final String roomId;
   final String roomName;
   final String? directUserId;
@@ -19,7 +30,7 @@ class _ChatHeader extends StatelessWidget {
   final VoidCallback? onLeaveRoom;
   final bool isLeaveRoomPending;
 
-  const _ChatHeader({
+  const ChatHeader({
     super.key,
     required this.roomId,
     required this.roomName,
@@ -266,13 +277,13 @@ class _ChatHeaderMenu extends StatelessWidget {
 }
 
 /// Header of a thread view: names the thread's room under the title.
-class _ThreadHeader extends StatelessWidget {
+class ThreadHeader extends StatelessWidget {
   final String roomName;
   final double chatFontScale;
   final VoidCallback? onBack;
   final IconData backIcon;
 
-  const _ThreadHeader({
+  const ThreadHeader({
     super.key,
     required this.roomName,
     required this.chatFontScale,
