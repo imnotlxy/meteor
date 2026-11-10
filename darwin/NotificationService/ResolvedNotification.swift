@@ -174,8 +174,11 @@ struct NotificationPreview: Decodable {
 ///
 /// Flutter builds hub as a native asset into the containing app's
 /// `hub.framework` only after the extension is linked, so the extension
-/// loads that same library at run time through a runpath into the app's
-/// `Frameworks` directory instead of linking a copy of its own.
+/// uses that same library through a runpath into the app's `Frameworks`
+/// directory instead of linking a copy of its own. On iOS it loads it at run
+/// time. The macOS sandbox lets an extension open the app's frameworks only
+/// while the process starts, so there it is linked through `macos/hub.tbd`
+/// and its entry points are looked up among the images already loaded.
 enum MeteorHub {
   private typealias FetchNotification = @convention(c) (
     UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>, UnsafePointer<CChar>,
@@ -198,13 +201,21 @@ enum MeteorHub {
   private static let accountKey = "meteor_account"
 
   private static let libraryPath = "@rpath/hub.framework/hub"
+  #if os(macOS)
+    /// `RTLD_DEFAULT`, a macro Swift does not import.
+    private static let alreadyLoadedImages = UnsafeMutableRawPointer(bitPattern: -2)
+  #endif
   private static let log = OSLog(subsystem: "cc.lxy.meteor.NotificationService", category: "hub")
 
   private static let entryPoints: EntryPoints? = {
-    guard let library = dlopen(libraryPath, RTLD_NOW) else {
-      logLoadFailure("Cannot load \(libraryPath)")
-      return nil
-    }
+    #if os(macOS)
+      let library = alreadyLoadedImages
+    #else
+      guard let library = dlopen(libraryPath, RTLD_NOW) else {
+        logLoadFailure("Cannot load \(libraryPath)")
+        return nil
+      }
+    #endif
     guard
       let fetch = symbol("meteor_fetch_notification", in: library),
       let free = symbol("meteor_string_free", in: library),
@@ -242,7 +253,7 @@ enum MeteorHub {
     }
   }
 
-  private static func symbol(_ name: String, in library: UnsafeMutableRawPointer)
+  private static func symbol(_ name: String, in library: UnsafeMutableRawPointer?)
     -> UnsafeMutableRawPointer?
   {
     guard let symbol = dlsym(library, name) else {

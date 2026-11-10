@@ -6,7 +6,7 @@ import FlutterMacOS
 ///
 /// The sandbox lets an extension load the app's `hub.framework` only while
 /// the process starts, not when Dart asks for it, so the extension links it
-/// through `hub.tbd`, the framework itself being bundled after the extension
+/// through `macos/hub.tbd`, the framework itself being bundled after the extension
 /// is linked.
 final class ShareViewController: NSViewController {
   private var engine: FlutterEngine?
