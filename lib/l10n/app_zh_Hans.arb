@@ -1090,6 +1090,8 @@
   "messagePreviewFile": "文件：{fileName}",
   "messagePreviewAttachment": "附件",
   "messagePreviewPoll": "投票：{question}",
+  "messagePreviewReaction": "用 {reaction} 回应了你的消息“{message}”",
+  "messagePreviewReactionBy": "{sender} 用 {reaction} 回应了你的消息“{message}”",
   "messageEmote": "* {sender} {message}",
   "messagePreviewGeneric": "消息",
   "messagePreviewUnableToDecrypt": "无法解密消息",

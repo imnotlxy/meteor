@@ -818,6 +818,14 @@ class _LastMessageLine extends StatelessWidget {
     final emoteSender = preview != null && preview.isEmote
         ? message?.senderName
         : null;
+    if (preview != null && preview.type == MessagePreviewType.reaction) {
+      return _ReactionLine(
+        preview: preview,
+        senderLabel: senderLabel,
+        emoticonExtent: _emoticonExtent,
+        style: baseStyle,
+      );
+    }
     final prefix = emoteSender == null ? senderLabel : null;
     final thumbnail = preview?.thumbnail;
     final showsThumbnailOnly = thumbnail != null && !thumbnailHasFailed;
@@ -879,6 +887,66 @@ class _LastMessageLine extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: baseStyle,
+    );
+  }
+}
+
+/// Someone's reaction to a message of the user, as one sentence that names
+/// who reacted itself instead of taking the "Name: " prefix. A custom image
+/// is drawn where the sentence has the reaction.
+class _ReactionLine extends StatelessWidget {
+  /// Stands for the reaction in the localized sentence until the image takes
+  /// its place; U+FFFC is the character text uses for an embedded object.
+  static const String _imagePlaceholder = '\uFFFC';
+
+  final MessagePreview preview;
+  final String? senderLabel;
+  final double emoticonExtent;
+  final TextStyle? style;
+
+  const _ReactionLine({
+    required this.preview,
+    required this.senderLabel,
+    required this.emoticonExtent,
+    required this.style,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final label = preview.reactionLabel(l10n);
+    final imageUrl = preview.reactionImageUrl;
+    final sentence = preview.describeReaction(
+      l10n,
+      reaction: imageUrl == null ? label : _imagePlaceholder,
+      sender: senderLabel,
+    );
+    final imageAt = imageUrl == null ? -1 : sentence.indexOf(_imagePlaceholder);
+    final span = imageUrl == null || imageAt < 0
+        ? TextSpan(text: sentence)
+        : TextSpan(
+            children: [
+              TextSpan(text: sentence.substring(0, imageAt)),
+              WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: MxcImage(
+                  url: imageUrl,
+                  height: emoticonExtent,
+                  original: true,
+                  semanticLabel: label,
+                  fallback: Text(label, style: style, maxLines: 1),
+                ),
+              ),
+              TextSpan(
+                text: sentence.substring(imageAt + _imagePlaceholder.length),
+              ),
+            ],
+          );
+    return Text.rich(
+      withEmojiFont(span, AppFonts.of(context).emoji),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
     );
   }
 }

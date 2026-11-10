@@ -367,6 +367,106 @@ void main() {
       expect(find.text('Bob: hello', findRichText: true), findsOne);
     });
 
+    RoomSummary reactedRoom({
+      bool isDirect = false,
+      String key = '👍',
+      String? shortcode,
+    }) => RoomSummary(
+      id: '!r:localhost',
+      name: isDirect ? 'Bob' : 'Room',
+      isDirect: isDirect,
+      directUserId: isDirect ? '@bob:localhost' : null,
+      activeMembersCount: isDirect ? 2 : 3,
+      lastMessage: RoomMessageBrief(
+        preview: MessagePreview(
+          type: MessagePreviewType.reaction,
+          reactionKey: key,
+          reactionShortcode: shortcode,
+          reactedMessage: const MessagePreview.text('see you at 8'),
+        ),
+        timestamp: DateTime(2026, 10, 29),
+        senderId: '@bob:localhost',
+        senderName: 'Bob',
+      ),
+    );
+
+    testWidgets('a reaction names who reacted in its sentence, not as a '
+        'prefix', (tester) async {
+      await pumpPreviewTile(tester, reactedRoom());
+
+      expect(
+        find.text(
+          'Bob reacted with 👍 to your message "see you at 8"',
+          findRichText: true,
+        ),
+        findsOne,
+      );
+      expect(find.textContaining('Bob: ', findRichText: true), findsNothing);
+    });
+
+    testWidgets('a reaction in a one-to-one chat names nobody', (tester) async {
+      useFakePresence();
+      await pumpPreviewTile(tester, reactedRoom(isDirect: true));
+
+      expect(
+        find.text(
+          'Reacted with 👍 to your message "see you at 8"',
+          findRichText: true,
+        ),
+        findsOne,
+      );
+    });
+
+    testWidgets('a custom image reaction is drawn inside the sentence', (
+      tester,
+    ) async {
+      await pumpPreviewTile(
+        tester,
+        reactedRoom(key: 'mxc://localhost/party', shortcode: ':party:'),
+      );
+
+      final image = tester.widget<MxcImage>(find.byType(MxcImage));
+      expect(image.url, 'mxc://localhost/party');
+      expect(image.semanticLabel, ':party:');
+      expect(
+        find.text(
+          'Bob reacted with ￼ to your message "see you at 8"',
+          findRichText: true,
+        ),
+        findsOne,
+      );
+    });
+
+    testWidgets('a custom image reaction that cannot be fetched shows its '
+        'shortcode', (tester) async {
+      await pumpPreviewTile(
+        tester,
+        reactedRoom(key: 'mxc://localhost/party', shortcode: ':party:'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text(':party:'), findsOne);
+      expect(find.byIcon(Icons.broken_image_outlined), findsNothing);
+    });
+
+    testWidgets('a custom image reaction that cannot be decoded shows its '
+        'shortcode', (tester) async {
+      MxcImageCache.instance.fetcher = (
+        url,
+        extent, {
+        required original,
+        required refetch,
+      }) async => Uint8List.fromList([1, 2, 3]);
+      await pumpPreviewTile(
+        tester,
+        reactedRoom(key: 'mxc://localhost/undecodable', shortcode: ':party:'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text(':party:'), findsOne);
+      expect(find.byIcon(Icons.broken_image_outlined), findsNothing);
+    });
+
     testWidgets('an emote names its sender as the action, not as a prefix', (
       tester,
     ) async {

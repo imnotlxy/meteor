@@ -2050,8 +2050,8 @@ class _RoomListPageState extends State<RoomListPage>
     final lowPriority = joinedWith(RoomPriority.lowPriority);
 
     int compareByLastMessage(RoomSummary a, RoomSummary b) {
-      final aTime = a.lastMessage?.timestamp ?? DateTime(1970);
-      final bTime = b.lastMessage?.timestamp ?? DateTime(1970);
+      final aTime = a.latestMessage?.timestamp ?? DateTime(1970);
+      final bTime = b.latestMessage?.timestamp ?? DateTime(1970);
       return bTime.compareTo(aTime);
     }
 

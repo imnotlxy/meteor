@@ -197,6 +197,9 @@ pub(crate) fn summary(
 
 /// The room list would otherwise download what the timeline holds back.
 fn hide_others_thumbnail(brief: &mut RoomMessageBriefData) {
+    if let Some(covered) = &mut brief.covered {
+        hide_others_thumbnail(covered);
+    }
     if brief.is_own_message {
         return;
     }

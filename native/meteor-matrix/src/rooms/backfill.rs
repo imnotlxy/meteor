@@ -1,7 +1,7 @@
 //! Settles previews the stored events can't: a room with nothing to show in
-//! what is stored while older history exists, or whose latest event edits a
-//! message that is not stored. The original of an edit is asked for by its ID,
-//! which then has the same checks to pass as any other. Otherwise one walk
+//! what is stored while older history exists, or whose latest event edits or
+//! reacts to a message that is not stored. Such a message is asked for by its
+//! ID, and then has the same checks to pass as any other. Otherwise one walk
 //! back through `/messages` finds a message or the start of the room, and
 //! that is the end of it. Rooms that failed are for the caller to pass again,
 //! when sync next recovers.
@@ -135,11 +135,12 @@ async fn fetch_original(
         .filter(|event| event.event_id == target);
     let was_found = found.is_some();
     let write_room = room_id.to_owned();
+    let missing = target.clone();
     let own_user = model.user_id.clone();
     let copy_was_redacted = model
         .write_and_publish(room_id.to_owned(), move |tx| match found {
             Some(event) => event_log::store_unplaced(tx, &event, &own_user),
-            None => preview::note_original_unavailable(tx, &write_room).map(|()| false),
+            None => preview::note_original_unavailable(tx, &write_room, &missing).map(|()| false),
         })
         .await?;
     let mut found_in_history = FoundInHistory::default();

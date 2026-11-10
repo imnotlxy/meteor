@@ -335,7 +335,7 @@ class NotificationCoordinator {
       return;
     }
 
-    final lastMessage = room.lastMessage;
+    final lastMessage = room.latestMessage;
     if (lastMessage == null || lastMessage.isOwnMessage) {
       return;
     }
@@ -519,7 +519,7 @@ class NotificationCoordinator {
     bool notifiedUndecrypted = false,
     bool notificationShown = false,
   }) {
-    final lastMessage = room.lastMessage;
+    final lastMessage = room.latestMessage;
     return _RoomNotificationSnapshot(
       unreadCount: room.unreadCount,
       unreadMentionsCount: room.unreadMentionsCount,

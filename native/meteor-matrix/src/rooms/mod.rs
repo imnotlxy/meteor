@@ -82,7 +82,7 @@ pub use unread::{UnreadState, unread_mentions};
 use crate::crypto::pause;
 use accepted::AcceptedWrite;
 use account::AccountView;
-use meteor_dto::{AccountUnreadData, MessagePreviewData, RoomSummaryData};
+use meteor_dto::{AccountUnreadData, MessagePreviewData, RoomMessageBriefData, RoomSummaryData};
 use meteor_store::{PreviewStatus, ReadTx, ReplayableTx, Store, StoreError, SyncConnection};
 use meteor_sync::{RoomBatch, SyncBatch};
 use row::RowWork;
@@ -865,8 +865,14 @@ fn brings_encrypted(room: &RoomBatch) -> bool {
 }
 
 fn note_awaited_key(summary: &mut RoomSummaryData) {
+    let awaits_key = |message: &RoomMessageBriefData| {
+        matches!(message.preview, MessagePreviewData::UnableToDecrypt)
+    };
     if let Some(message) = &mut summary.last_message {
-        message.awaits_key = matches!(message.preview, MessagePreviewData::UnableToDecrypt);
+        message.awaits_key = awaits_key(message);
+        if let Some(covered) = &mut message.covered {
+            covered.awaits_key = awaits_key(covered);
+        }
     }
 }
 

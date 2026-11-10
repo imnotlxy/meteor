@@ -374,4 +374,51 @@ void main() {
       '* A&lt;b&gt; <b>waves</b>',
     );
   });
+
+  group('a reaction to a message of the user', () {
+    MessagePreview reaction({
+      String key = '👍',
+      String? shortcode,
+      Map<String, Object?> message = const {'type': 'text', 'body': 'hello'},
+    }) => MessagePreview.fromJson({
+      'type': 'reaction',
+      'key': key,
+      'shortcode': ?shortcode,
+      'message': message,
+    });
+
+    test('tells what it reacted with to which message', () {
+      final preview = reaction();
+      expect(preview.type, MessagePreviewType.reaction);
+      expect(preview.describe(en), 'Reacted with 👍 to your message "hello"');
+      expect(
+        preview.describeBy(en, 'Alice'),
+        'Alice reacted with 👍 to your message "hello"',
+      );
+      expect(preview.describe(zh), '用 👍 回应了你的消息“hello”');
+      expect(preview.describeBy(zh, 'Alice'), 'Alice 用 👍 回应了你的消息“hello”');
+    });
+
+    test('names a message that is no text by its kind', () {
+      expect(
+        reaction(message: {'type': 'voiceMessage'}).describe(en),
+        'Reacted with 👍 to your message "Voice message"',
+      );
+    });
+
+    test('names a custom image by its shortcode where it has one', () {
+      const url = 'mxc://localhost/party';
+      final named = reaction(key: url, shortcode: ':party:');
+      expect(named.reactionImageUrl, url);
+      expect(
+        named.describe(en),
+        'Reacted with :party: to your message "hello"',
+      );
+      expect(
+        reaction(key: url).describe(en),
+        'Reacted with Custom emoji to your message "hello"',
+      );
+      expect(reaction().reactionImageUrl, isNull);
+    });
+  });
 }

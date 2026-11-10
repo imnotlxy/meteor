@@ -2651,6 +2651,33 @@
       }
     }
   },
+  "messagePreviewReaction": "Reacted with {reaction} to your message \"{message}\"",
+  "@messagePreviewReaction": {
+    "description": "Room list preview in a one-to-one chat when the other person reacted to a message of the user.",
+    "placeholders": {
+      "reaction": {
+        "type": "String"
+      },
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "messagePreviewReactionBy": "{sender} reacted with {reaction} to your message \"{message}\"",
+  "@messagePreviewReactionBy": {
+    "description": "Room list preview when someone reacted to a message of the user.",
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      },
+      "reaction": {
+        "type": "String"
+      },
+      "message": {
+        "type": "String"
+      }
+    }
+  },
   "messageEmote": "* {sender} {message}",
   "@messageEmote": {
     "description": "An emote (/me) message, written as an action of its sender, in the timeline, previews and notifications.",

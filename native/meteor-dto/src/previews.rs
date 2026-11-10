@@ -135,6 +135,16 @@ pub enum MessagePreviewData {
     },
     Sending,
     Invitation,
+    /// Someone's reaction to a message of the user.
+    Reaction {
+        /// The emoji, or the `mxc://` URI of an MSC4027 custom image.
+        key: String,
+        /// MSC4027 shortcode of a custom image, e.g. `:party:`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        shortcode: Option<String>,
+        /// The message reacted to.
+        message: Box<MessagePreviewData>,
+    },
     /// Any message whose content has no dedicated preview.
     Message,
     RoomEvent {
@@ -187,6 +197,19 @@ mod tests {
                 name: "a.pdf".to_owned()
             })?,
             json!({ "type": "file", "name": "a.pdf" })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_reaction_carries_the_preview_of_its_message() -> Result<(), serde_json::Error> {
+        assert_eq!(
+            serde_json::to_value(MessagePreviewData::Reaction {
+                key: "👍".to_owned(),
+                shortcode: None,
+                message: Box::new(MessagePreviewData::VoiceMessage),
+            })?,
+            json!({ "type": "reaction", "key": "👍", "message": { "type": "voiceMessage" } })
         );
         Ok(())
     }

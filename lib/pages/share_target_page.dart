@@ -246,8 +246,8 @@ List<RoomSummary> shareTargetRooms(
 }
 
 int _byRecentActivity(RoomSummary left, RoomSummary right) {
-  final leftTime = left.lastMessage?.timestamp;
-  final rightTime = right.lastMessage?.timestamp;
+  final leftTime = left.latestMessage?.timestamp;
+  final rightTime = right.latestMessage?.timestamp;
   if (leftTime != null && rightTime != null && leftTime != rightTime) {
     return rightTime.compareTo(leftTime);
   }

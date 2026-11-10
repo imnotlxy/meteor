@@ -6,6 +6,10 @@
 //! room would swap its preview and reorder the list. An edit or a redaction
 //! comes after the event it applies to, so walking newest first meets it
 //! before that event and carries it along.
+//!
+//! A reaction to a message of the user shows over the room's latest message
+//! for as long as it is the newer of the two. It is no message: the one it
+//! covers stays the room's latest, for the list's order and for notifications.
 
 use super::{
     account::AccountView,
@@ -19,7 +23,7 @@ use super::{
 };
 use crate::ops::{now, ringing_kind};
 use meteor_dto::{MessagePreviewData, RoomMessageBriefData};
-use meteor_rules::highlights::current_event;
+use meteor_rules::{highlights::current_event, reactions::shortcode_from_reaction_content};
 use meteor_store::{
     MemberRow, PreviewStatus, ReadTx, ReplayableTx, RoomRow as StoredRoom, StoreError, StoredEvent,
 };
@@ -63,11 +67,86 @@ pub(crate) enum PreviewSource {
         inviter: Option<OwnedUserId>,
         at: MilliSecondsSinceUnixEpoch,
     },
+    /// Reactions of others that are newer than every message of the room.
+    Reaction {
+        /// The newest one to a message of the user, which is what shows.
+        shown: Option<ShownReaction>,
+        /// What the room shows without them.
+        under: Option<Box<PreviewSource>>,
+        /// What the newest reaction to a message that is not stored reacts
+        /// to: only the server can tell whose message that is.
+        awaited: Option<OwnedEventId>,
+        /// Reacted to as well, and the server has no such events for this
+        /// user.
+        unavailable: Vec<OwnedEventId>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ShownReaction {
+    event_id: OwnedEventId,
+    target: OwnedEventId,
 }
 
 impl PreviewSource {
     fn of(room: &StoredRoom) -> Option<Self> {
         serde_json::from_slice(room.preview.as_deref()?).ok()
+    }
+
+    /// What the room shows once reactions are left aside.
+    fn without_reactions(self) -> Option<Self> {
+        match self {
+            Self::Reaction { under, .. } => under.map(|under| *under),
+            other => Some(other),
+        }
+    }
+
+    /// The event to ask the server for, an edit's original before a
+    /// reaction's message.
+    fn awaited(&self) -> Option<&OwnedEventId> {
+        match self {
+            Self::UnresolvedEdit {
+                target,
+                original_unavailable: false,
+                ..
+            } => Some(target),
+            Self::Reaction { under, awaited, .. } => under
+                .as_deref()
+                .and_then(Self::awaited)
+                .or(awaited.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// The source knowing that the server does not have `missing`.
+    fn found_unavailable(self, missing: &EventId) -> Self {
+        match self {
+            Self::UnresolvedEdit { target, edit, .. } if target == missing => {
+                Self::UnresolvedEdit {
+                    target,
+                    edit,
+                    original_unavailable: true,
+                }
+            }
+            Self::Reaction {
+                shown,
+                under,
+                awaited,
+                mut unavailable,
+            } => {
+                let was_awaited = awaited.as_deref() == Some(missing);
+                if was_awaited {
+                    unavailable.push(missing.to_owned());
+                }
+                Self::Reaction {
+                    shown,
+                    under: under.map(|under| Box::new(under.found_unavailable(missing))),
+                    awaited: awaited.filter(|_| !was_awaited),
+                    unavailable,
+                }
+            }
+            other => other,
+        }
     }
 }
 
@@ -89,6 +168,45 @@ struct OrphanEdit {
 struct Scan {
     orphans: BTreeMap<OwnedEventId, OrphanEdit>,
     redacted: BTreeSet<OwnedEventId>,
+    /// The reactions of others the walk met, newest first.
+    reactions: Vec<ShownReaction>,
+}
+
+/// The key of a reaction and, for a custom image, its shortcode.
+fn reaction_key(event: &StoredEvent) -> Option<(String, Option<String>)> {
+    if effective_type(event) != TimelineEventType::Reaction
+        || event.rel_type != Some(RelationType::Annotation)
+    {
+        return None;
+    }
+    let content = effective_raw(event)
+        .get_field::<serde_json::Value>("content")
+        .ok()
+        .flatten()?;
+    let key = content.get("m.relates_to")?.get("key")?.as_str()?;
+    (!key.is_empty()).then(|| (key.to_owned(), shortcode_from_reaction_content(&content)))
+}
+
+/// How a message of the main timeline reads that a reaction may point at.
+/// Edits go by the same choice as for the room's latest message.
+fn reacted_message(
+    tx: &ReadTx<'_>,
+    target: &StoredEvent,
+    rules: &RoomRules,
+) -> Result<Option<MessagePreviewData>, StoreError> {
+    if target.thread_root.is_some() || is_undecrypted(target) {
+        return Ok(None);
+    }
+    let edits = tx.related_events(
+        &target.room_id,
+        &target.event_id,
+        Some(&RelationType::Replacement),
+    )?;
+    let edit = rules.latest_edit(target, edits.iter().filter(|edit| !edit.redacted));
+    Ok(match rules.preview(target, edit) {
+        Some(RenderedPreview::Message(preview)) => Some(preview),
+        Some(RenderedPreview::RoomEvent(_)) | None => None,
+    })
 }
 
 impl Scan {
@@ -140,6 +258,18 @@ impl Scan {
         if is_undecrypted_reaction(event) {
             return Ok(None);
         }
+        if effective_type(event) == TimelineEventType::Reaction {
+            if event.sender != account.user_id
+                && reaction_key(event).is_some()
+                && let Some(target) = event.relates_to.clone()
+            {
+                self.reactions.push(ShownReaction {
+                    event_id: event.event_id.clone(),
+                    target,
+                });
+            }
+            return Ok(None);
+        }
         // An edit's relation is in the clear too: it goes to what it edits
         // whether or not its key has come.
         let undecrypted = is_undecrypted(event);
@@ -179,7 +309,7 @@ impl Scan {
 
 fn was_found_unavailable(room: &StoredRoom, target: &EventId) -> bool {
     matches!(
-        PreviewSource::of(room),
+        PreviewSource::of(room).and_then(PreviewSource::without_reactions),
         Some(PreviewSource::UnresolvedEdit { target: known, original_unavailable: true, .. })
             if known == target
     )
@@ -232,7 +362,6 @@ pub(crate) fn choose(
     rules: &RoomRules,
     account: &AccountView,
 ) -> Result<PreviewChoice, StoreError> {
-    let room_id = room.room_id.as_ref();
     if room.membership == MembershipState::Invite {
         return Ok(PreviewChoice {
             source: Some(invite_source(tx, room, account)?),
@@ -240,6 +369,79 @@ pub(crate) fn choose(
         });
     }
     let mut scan = Scan::default();
+    let latest = latest_message(tx, room, &mut scan, rules, account)?;
+    under_reactions(tx, room, &scan, latest, rules, account)
+}
+
+/// Puts over `latest` what the reactions the walk met on its way there add.
+/// They are gone through newest first, up to the first that is to a message
+/// of the user or to one only the server can tell of.
+fn under_reactions(
+    tx: &ReadTx<'_>,
+    room: &StoredRoom,
+    scan: &Scan,
+    latest: PreviewChoice,
+    rules: &RoomRules,
+    account: &AccountView,
+) -> Result<PreviewChoice, StoreError> {
+    let reactions = || {
+        let is_standing = |reaction: &&ShownReaction| !scan.redacted.contains(&reaction.target);
+        scan.reactions.iter().filter(is_standing)
+    };
+    let mut unavailable = match PreviewSource::of(room) {
+        Some(PreviewSource::Reaction { unavailable, .. }) => unavailable,
+        _ => Vec::new(),
+    };
+    unavailable.retain(|missing| reactions().any(|reaction| &reaction.target == missing));
+    let mut shown = None;
+    let mut awaited = None;
+    for reaction in reactions() {
+        match tx.event(&room.room_id, &reaction.target)? {
+            Some(target) => {
+                if target.sender == account.user_id
+                    && reacted_message(tx, &target, rules)?.is_some()
+                {
+                    shown = Some(reaction.clone());
+                    break;
+                }
+            }
+            None if unavailable.contains(&reaction.target) => {}
+            // The walk ends at the latest message, so a redaction from before
+            // it is only in the store.
+            None if tx.redaction_of(&room.room_id, &reaction.target)?.is_some() => {}
+            None => {
+                awaited = Some(reaction.target.clone());
+                break;
+            }
+        }
+    }
+    if shown.is_none() && awaited.is_none() && unavailable.is_empty() {
+        return Ok(latest);
+    }
+    Ok(PreviewChoice {
+        status: if awaited.is_some() {
+            PreviewStatus::NeedsBackfill
+        } else {
+            latest.status
+        },
+        source: Some(PreviewSource::Reaction {
+            shown,
+            under: latest.source.map(Box::new),
+            awaited,
+            unavailable,
+        }),
+    })
+}
+
+/// The room's latest message, as far as the stored events tell.
+fn latest_message(
+    tx: &ReadTx<'_>,
+    room: &StoredRoom,
+    scan: &mut Scan,
+    rules: &RoomRules,
+    account: &AccountView,
+) -> Result<PreviewChoice, StoreError> {
+    let room_id = room.room_id.as_ref();
     let walked = walk_newest_first(tx, room_id, |event| {
         Ok(match scan.visit(tx, event, rules, account)? {
             Some(source) => ControlFlow::Break(source),
@@ -255,7 +457,7 @@ pub(crate) fn choose(
         }
         Walked::Finished { history_missing } => history_missing,
     };
-    if let Some(choice) = resolve_orphans(tx, room, &mut scan, history_missing, rules, account)? {
+    if let Some(choice) = resolve_orphans(tx, room, scan, history_missing, rules, account)? {
         return Ok(choice);
     }
     if !history_missing {
@@ -270,7 +472,7 @@ pub(crate) fn choose(
         });
     }
     Ok(PreviewChoice {
-        source: kept_source(tx, room, &scan, account)?,
+        source: kept_source(tx, room, scan, account)?,
         status: PreviewStatus::NeedsBackfill,
     })
 }
@@ -284,7 +486,7 @@ fn kept_source(
     scan: &Scan,
     account: &AccountView,
 ) -> Result<Option<PreviewSource>, StoreError> {
-    let source = PreviewSource::of(room);
+    let source = PreviewSource::of(room).and_then(PreviewSource::without_reactions);
     let Some(PreviewSource::Message { event_id, .. } | PreviewSource::State { event_id }) = &source
     else {
         return Ok(None);
@@ -298,34 +500,25 @@ fn kept_source(
     Ok(if is_gone { None } else { source })
 }
 
-/// The original the room's preview is waiting for, unless the server already
-/// said it does not have it.
+/// The event the room's preview is waiting for: the original of an edit, or
+/// the message a reaction is to. One the server already said it does not have
+/// is not waited for.
 pub(crate) fn awaited_original(room: &StoredRoom) -> Option<OwnedEventId> {
-    match PreviewSource::of(room)? {
-        PreviewSource::UnresolvedEdit {
-            target,
-            original_unavailable: false,
-            ..
-        } => Some(target),
-        _ => None,
-    }
+    PreviewSource::of(room)?.awaited().cloned()
 }
 
-/// Keeps a room from asking for an original the server does not have again.
+/// Keeps a room from asking again for `missing`, which the server does not
+/// have.
 pub(crate) fn note_original_unavailable(
     tx: &mut ReplayableTx<'_>,
     room_id: &RoomId,
+    missing: &EventId,
 ) -> Result<(), StoreError> {
     let Some(mut room) = tx.room(room_id)? else {
         return Ok(());
     };
-    if let Some(PreviewSource::UnresolvedEdit { target, edit, .. }) = PreviewSource::of(&room) {
-        let source = PreviewSource::UnresolvedEdit {
-            target,
-            edit,
-            original_unavailable: true,
-        };
-        room.preview = Some(encoded(&source)?);
+    if let Some(source) = PreviewSource::of(&room) {
+        room.preview = Some(encoded(&source.found_unavailable(missing))?);
         tx.put_room(&room)?;
     }
     Ok(())
@@ -415,8 +608,36 @@ pub(crate) fn brief(
     let Some(source) = PreviewSource::of(room) else {
         return Ok(None);
     };
+    source_brief(tx, room, source, rules, push, account)
+}
+
+fn source_brief(
+    tx: &ReadTx<'_>,
+    room: &StoredRoom,
+    source: PreviewSource,
+    rules: &RoomRules,
+    push: &RoomPush<'_>,
+    account: &AccountView,
+) -> Result<Option<RoomMessageBriefData>, StoreError> {
     let room_id = room.room_id.as_ref();
     match source {
+        PreviewSource::Reaction { shown, under, .. } => {
+            let covered = match under {
+                Some(under) => source_brief(tx, room, *under, rules, push, account)?,
+                None => None,
+            };
+            let reaction = match shown {
+                Some(shown) => reaction_brief(tx, room_id, &shown, rules, push, account)?,
+                None => None,
+            };
+            Ok(match reaction {
+                Some(mut reaction) => {
+                    reaction.covered = covered.map(Box::new);
+                    Some(reaction)
+                }
+                None => covered,
+            })
+        }
         PreviewSource::Invite { inviter, at } => Ok(Some(invite_brief(inviter.as_deref(), at))),
         PreviewSource::Message { event_id, edit } => {
             let Some(event) = tx.event(room_id, &event_id)? else {
@@ -454,6 +675,39 @@ pub(crate) fn brief(
             Ok(Some(brief))
         }
     }
+}
+
+/// `None` when the reaction or its message no longer reads as when it was
+/// chosen, which leaves the row to the message under it.
+fn reaction_brief(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    shown: &ShownReaction,
+    rules: &RoomRules,
+    push: &RoomPush<'_>,
+    account: &AccountView,
+) -> Result<Option<RoomMessageBriefData>, StoreError> {
+    let Some(reaction) = tx.event(room_id, &shown.event_id)? else {
+        return Ok(None);
+    };
+    let Some((key, shortcode)) = reaction_key(&reaction) else {
+        return Ok(None);
+    };
+    let Some(target) = tx.event(room_id, &shown.target)? else {
+        return Ok(None);
+    };
+    let Some(message) = reacted_message(tx, &target, rules)? else {
+        return Ok(None);
+    };
+    let preview = MessagePreviewData::Reaction {
+        key,
+        shortcode,
+        message: Box::new(message),
+    };
+    let shown = effective_raw(&reaction);
+    let mut brief = identified_brief(tx, &reaction, shown, preview, false, push, account)?;
+    brief.is_mention = false;
+    Ok(Some(brief))
 }
 
 /// An event kept for a room's walk through history may no longer read as a
@@ -554,6 +808,7 @@ fn identified_brief(
         is_replacement: false,
         awaits_key: false,
         ringing: None,
+        covered: None,
     })
 }
 
@@ -574,6 +829,7 @@ fn invite_brief(inviter: Option<&UserId>, at: MilliSecondsSinceUnixEpoch) -> Roo
         is_replacement: false,
         awaits_key: false,
         ringing: None,
+        covered: None,
     }
 }
 
@@ -598,5 +854,6 @@ fn sending_brief(
         is_replacement: false,
         awaits_key: false,
         ringing: None,
+        covered: None,
     })
 }

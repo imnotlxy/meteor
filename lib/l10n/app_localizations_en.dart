@@ -4040,6 +4040,20 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String messagePreviewReaction(String reaction, String message) {
+    return 'Reacted with $reaction to your message \"$message\"';
+  }
+
+  @override
+  String messagePreviewReactionBy(
+    String sender,
+    String reaction,
+    String message,
+  ) {
+    return '$sender reacted with $reaction to your message \"$message\"';
+  }
+
+  @override
   String messageEmote(String sender, String message) {
     return '* $sender $message';
   }

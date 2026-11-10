@@ -169,6 +169,21 @@ pub struct RoomMessageBriefData {
     /// made, which the incoming call alerts tell of in its place.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ringing: Option<IncomingCallKindData>,
+    /// Under a reaction, the room's latest message, which the reaction shows
+    /// in place of: it keeps the row's place in the list, and is what
+    /// notifications go by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub covered: Option<Box<RoomMessageBriefData>>,
+}
+
+impl RoomMessageBriefData {
+    /// The room's latest message, which a reaction is not.
+    pub fn latest_message(&self) -> Option<&Self> {
+        match self.preview {
+            MessagePreviewData::Reaction { .. } => self.covered.as_deref(),
+            _ => Some(self),
+        }
+    }
 }
 
 #[derive(Serialize)]

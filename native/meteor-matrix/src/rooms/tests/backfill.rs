@@ -1,8 +1,8 @@
 //! Previews the stored events can't settle by themselves.
 
 use super::{
-    Fixture, ROOM, TestResult, edit_by, encrypted, event, joined_room, redacted_copy, redaction,
-    room_id, text, update,
+    Fixture, ROOM, TestResult, edit_by, encrypted, event, joined_room, reaction_by, redacted_copy,
+    redaction, room_id, text, text_by, update,
 };
 use crate::rooms::backfill::backfill_previews;
 use crate::rooms::{
@@ -62,14 +62,15 @@ impl RoomHistory for FakeHistory {
         _room_id: &RoomId,
         event_id: &EventId,
     ) -> Result<Option<Raw<AnySyncTimelineEvent>>, HistoryUnavailable> {
-        self.asked_events
-            .lock()
-            .map_err(|_| HistoryUnavailable)?
-            .push(event_id.to_string());
-        let event = self
-            .events
-            .get(event_id.as_str())
-            .ok_or(HistoryUnavailable)?;
+        let mut asked = self.asked_events.lock().map_err(|_| HistoryUnavailable)?;
+        let event = self.events.get(event_id.as_str());
+        assert!(
+            event.is_none() || !asked.iter().any(|known| known == event_id.as_str()),
+            "{event_id} was asked for again after the server answered"
+        );
+        asked.push(event_id.to_string());
+        drop(asked);
+        let event = event.ok_or(HistoryUnavailable)?;
         event
             .as_ref()
             .map(|event| Raw::new(event).map(Raw::cast_unchecked))
@@ -647,5 +648,180 @@ async fn a_room_wanted_again_while_busy_gets_another_walk_after_this_one() -> Te
 
     assert_eq!(history.most_asking.load(Ordering::SeqCst), 1);
     assert_eq!(status(&fixture).await?, PreviewStatus::Known);
+    Ok(())
+}
+
+/// Bob reacted to a message from before what the user's device has of the room.
+async fn reacted_before_the_stored_history(
+    name: &str,
+) -> Result<Fixture, Box<dyn std::error::Error>> {
+    let fixture = Fixture::new(name).await?;
+    fixture
+        .joined(
+            ROOM,
+            vec![
+                text("$latest", "latest"),
+                reaction_by(super::BOB, "$r", "$gone", "👍"),
+            ],
+        )
+        .await?;
+    Ok(fixture)
+}
+
+#[tokio::test]
+async fn a_reaction_shows_once_the_own_message_it_is_to_is_fetched() -> TestResult {
+    let fixture = reacted_before_the_stored_history("reaction-fetched").await?;
+    assert_eq!(fixture.preview_event(ROOM)?.as_deref(), Some("$latest"));
+    assert_eq!(status(&fixture).await?, PreviewStatus::NeedsBackfill);
+    let counts = fixture.counts(ROOM)?;
+
+    let history = FakeHistory {
+        events: BTreeMap::from([("$gone", Some(text_by(super::ME, "$gone", "mine")))]),
+        ..FakeHistory::default()
+    };
+    let failed = backfill_previews(&fixture.model, &history, vec![room_id(ROOM)])
+        .await
+        .failed;
+
+    assert!(failed.is_empty());
+    assert_eq!(status(&fixture).await?, PreviewStatus::Known);
+    let brief = fixture.row(ROOM)?["lastMessage"].clone();
+    assert_eq!(brief["eventId"], json!("$r"));
+    assert_eq!(brief["preview"]["message"]["body"], json!("mine"));
+    assert_eq!(brief["covered"]["eventId"], json!("$latest"));
+    assert_eq!(fixture.counts(ROOM)?, counts);
+    assert_eq!(
+        *history.asked_events.lock().map_err(|_| "poisoned")?,
+        ["$gone"]
+    );
+    let fixture = fixture.reopened().await?;
+    assert_eq!(fixture.preview_event(ROOM)?.as_deref(), Some("$r"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_fetched_message_of_someone_else_leaves_its_reaction_out() -> TestResult {
+    let fixture = reacted_before_the_stored_history("reaction-not-mine").await?;
+    let history = FakeHistory {
+        events: BTreeMap::from([("$gone", Some(text("$gone", "not mine")))]),
+        ..FakeHistory::default()
+    };
+    backfill_previews(&fixture.model, &history, vec![room_id(ROOM)]).await;
+    assert_eq!(status(&fixture).await?, PreviewStatus::Known);
+    assert_eq!(fixture.preview_event(ROOM)?.as_deref(), Some("$latest"));
+    assert_eq!(fixture.row(ROOM)?["lastMessage"].get("covered"), None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reacted_message_the_server_does_not_have_is_asked_for_once() -> TestResult {
+    let fixture = reacted_before_the_stored_history("reaction-missing").await?;
+    let history = FakeHistory {
+        events: BTreeMap::from([("$gone", None)]),
+        ..FakeHistory::default()
+    };
+    let failed = backfill_previews(&fixture.model, &history, vec![room_id(ROOM)])
+        .await
+        .failed;
+    assert!(failed.is_empty());
+    assert_eq!(status(&fixture).await?, PreviewStatus::Known);
+    assert_eq!(fixture.preview_event(ROOM)?.as_deref(), Some("$latest"));
+    assert!(fixture.model.rooms_needing_backfill().await?.is_empty());
+
+    fixture
+        .sync_room(ROOM, update(vec![redaction("$x", "$unrelated")]))
+        .await?;
+    fixture.model.refresh_all().await?;
+    backfill_previews(&fixture.model, &history, vec![room_id(ROOM)]).await;
+    assert_eq!(status(&fixture).await?, PreviewStatus::Known);
+    assert_eq!(
+        history.asked_events.lock().map_err(|_| "poisoned")?.len(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_reaction_shows_when_the_newest_is_to_a_message_nobody_has() -> TestResult {
+    let fixture = Fixture::new("reaction-missing-older").await?;
+    fixture
+        .joined(
+            ROOM,
+            vec![
+                text_by(super::ME, "$mine", "mine"),
+                reaction_by(super::BOB, "$r1", "$mine", "🎉"),
+                reaction_by(super::BOB, "$r2", "$gone", "👍"),
+            ],
+        )
+        .await?;
+    assert_eq!(fixture.preview_event(ROOM)?.as_deref(), Some("$mine"));
+    let history = FakeHistory {
+        events: BTreeMap::from([("$gone", None)]),
+        ..FakeHistory::default()
+    };
+    backfill_previews(&fixture.model, &history, vec![room_id(ROOM)]).await;
+    assert_eq!(fixture.preview_event(ROOM)?.as_deref(), Some("$r1"));
+    assert_eq!(status(&fixture).await?, PreviewStatus::Known);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reaction_to_a_message_taken_back_before_the_latest_one_gives_way() -> TestResult {
+    let fixture = Fixture::new("reaction-to-redacted-earlier").await?;
+    fixture
+        .joined(
+            ROOM,
+            vec![
+                super::redaction("$x", "$gone"),
+                text_by(super::ME, "$mine", "mine"),
+                reaction_by(super::BOB, "$r1", "$mine", "🎉"),
+                reaction_by(super::BOB, "$r2", "$gone", "👍"),
+            ],
+        )
+        .await?;
+    assert_eq!(status(&fixture).await?, PreviewStatus::Known);
+    assert_eq!(fixture.preview_event(ROOM)?.as_deref(), Some("$r1"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_server_out_of_reach_leaves_the_reacted_message_to_be_asked_for_again() -> TestResult {
+    let fixture = reacted_before_the_stored_history("reaction-offline").await?;
+    let offline = FakeHistory::default();
+    let failed = backfill_previews(&fixture.model, &offline, vec![room_id(ROOM)])
+        .await
+        .failed;
+    assert_eq!(failed.len(), 1);
+    assert_eq!(status(&fixture).await?, PreviewStatus::NeedsBackfill);
+    assert_eq!(fixture.preview_event(ROOM)?.as_deref(), Some("$latest"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_newer_message_does_not_wait_for_a_reacted_message() -> TestResult {
+    let fixture = reacted_before_the_stored_history("reaction-superseded").await?;
+    fixture
+        .sync_room(ROOM, update(vec![text("$new", "newer")]))
+        .await?;
+    assert_eq!(status(&fixture).await?, PreviewStatus::Known);
+    assert_eq!(fixture.preview_event(ROOM)?.as_deref(), Some("$new"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reacted_message_known_to_be_taken_back_is_not_asked_for() -> TestResult {
+    let fixture = Fixture::new("reaction-to-redacted").await?;
+    fixture
+        .joined(
+            ROOM,
+            vec![
+                text("$latest", "latest"),
+                reaction_by(super::BOB, "$r", "$gone", "👍"),
+                super::redaction("$x", "$gone"),
+            ],
+        )
+        .await?;
+    assert_eq!(status(&fixture).await?, PreviewStatus::Known);
+    assert_eq!(fixture.preview_event(ROOM)?.as_deref(), Some("$latest"));
     Ok(())
 }

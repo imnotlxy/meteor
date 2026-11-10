@@ -176,6 +176,13 @@ class RoomSummary {
   bool get isUnread =>
       unreadCount > 0 || unreadMentionsCount > 0 || isMarkedUnread;
 
+  /// The latest message of the room, which a reaction shown as [lastMessage]
+  /// is not: the room keeps its place in lists and notifies by this one.
+  RoomMessageBrief? get latestMessage =>
+      lastMessage?.preview.type == MessagePreviewType.reaction
+      ? lastMessage?.covered
+      : lastMessage;
+
   /// The name before the room list preview of [lastMessage]. A one-to-one
   /// direct chat is already named after its partner, so their messages go
   /// unprefixed; a direct chat someone else joined, or one only marked as
@@ -347,6 +354,9 @@ class RoomMessageBrief {
   /// `null` for any other message, and a call that did not ring.
   final IncomingCallKind? ringing;
 
+  /// Under a reaction, the message the room would show without it.
+  final RoomMessageBrief? covered;
+
   const RoomMessageBrief({
     this.eventId,
     required this.preview,
@@ -360,6 +370,7 @@ class RoomMessageBrief {
     this.isReplacement = false,
     this.awaitsKey = false,
     this.ringing,
+    this.covered,
   });
 
   /// What a list shows of this message.
@@ -373,6 +384,7 @@ class RoomMessageBrief {
   }
 
   factory RoomMessageBrief.fromJson(JsonMap json) {
+    final covered = json.mapOrNull('covered');
     return RoomMessageBrief(
       eventId: json.stringOrNull('eventId'),
       preview: MessagePreview.fromJson(json.mapOrNull('preview')!),
@@ -391,6 +403,7 @@ class RoomMessageBrief {
         IncomingCallKind.values,
         json.stringOrNull('ringing'),
       ),
+      covered: covered == null ? null : RoomMessageBrief.fromJson(covered),
     );
   }
 }

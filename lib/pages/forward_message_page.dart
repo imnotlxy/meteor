@@ -281,8 +281,8 @@ int _compareRooms(RoomSummary left, RoomSummary right) {
   if (left.isPinned != right.isPinned) {
     return left.isPinned ? -1 : 1;
   }
-  final leftTime = left.lastMessage?.timestamp;
-  final rightTime = right.lastMessage?.timestamp;
+  final leftTime = left.latestMessage?.timestamp;
+  final rightTime = right.latestMessage?.timestamp;
   if (leftTime != null && rightTime != null) {
     return rightTime.compareTo(leftTime);
   }

@@ -121,6 +121,7 @@ mod tests {
             MessagePreviewData::Invitation => "invitation",
             MessagePreviewData::Message => "message",
             MessagePreviewData::RoomEvent { .. } => "roomEvent",
+            MessagePreviewData::Reaction { .. } => "reaction",
         }
     }
 
@@ -187,6 +188,15 @@ mod tests {
                     value: None,
                     previous_value: None,
                 },
+            },
+            MessagePreviewData::Reaction {
+                key: "👍".to_owned(),
+                shortcode: Some(":thumbsup:".to_owned()),
+                message: Box::new(MessagePreviewData::Text {
+                    body: "hi".to_owned(),
+                    spans: Vec::new(),
+                    is_emote: false,
+                }),
             },
         ]
     }

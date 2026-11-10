@@ -103,7 +103,11 @@ impl RoomsModel {
                     }
                     let latest_event = list::summary(tx, &room, rules.as_ref(), &account)?
                         .and_then(|summary| summary.last_message)
-                        .map(|message| message.timestamp_millis);
+                        .and_then(|message| {
+                            message
+                                .latest_message()
+                                .map(|message| message.timestamp_millis)
+                        });
                     let recency = (latest_event, room.bump_stamp);
                     let chat = DirectChat {
                         room_id: room.room_id,

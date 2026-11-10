@@ -243,6 +243,7 @@ enum MessagePreviewType {
   invitation,
   message,
   roomEvent,
+  reaction,
   unknown,
 }
 
@@ -333,6 +334,16 @@ class MessagePreview {
   /// A [MessagePreviewType.call] of a video call.
   final bool isVideo;
 
+  /// What a [MessagePreviewType.reaction] reacted with: an emoji or other
+  /// text, or the `mxc://` URL of a custom image.
+  final String? reactionKey;
+
+  /// The `:name:` of a custom image [reactionKey], when its sender gave one.
+  final String? reactionShortcode;
+
+  /// The user's message a [MessagePreviewType.reaction] is to.
+  final MessagePreview? reactedMessage;
+
   const MessagePreview({
     required this.type,
     this.body,
@@ -344,6 +355,9 @@ class MessagePreview {
     this.event,
     this.isEmote = false,
     this.isVideo = false,
+    this.reactionKey,
+    this.reactionShortcode,
+    this.reactedMessage,
   });
 
   const MessagePreview.text(
@@ -356,7 +370,10 @@ class MessagePreview {
        fileName = null,
        question = null,
        event = null,
-       isVideo = false;
+       isVideo = false,
+       reactionKey = null,
+       reactionShortcode = null,
+       reactedMessage = null;
 
   const MessagePreview.roomEvent(RoomEvent this.event)
     : type = MessagePreviewType.roomEvent,
@@ -367,11 +384,15 @@ class MessagePreview {
       fileName = null,
       question = null,
       isEmote = false,
-      isVideo = false;
+      isVideo = false,
+      reactionKey = null,
+      reactionShortcode = null,
+      reactedMessage = null;
 
   factory MessagePreview.fromJson(JsonMap json) {
     final event = json.mapOrNull('event');
     final thumbnail = json.mapOrNull('thumbnail');
+    final reactedMessage = json.mapOrNull('message');
     return MessagePreview(
       type:
           enumFromJsonOrNull(MessagePreviewType.values, json.string('type')) ??
@@ -389,6 +410,11 @@ class MessagePreview {
       event: event == null ? null : RoomEvent.fromJson(event),
       isEmote: json['isEmote'] as bool? ?? false,
       isVideo: json['isVideo'] as bool? ?? false,
+      reactionKey: json.stringOrNull('key'),
+      reactionShortcode: json.stringOrNull('shortcode'),
+      reactedMessage: reactedMessage == null
+          ? null
+          : MessagePreview.fromJson(reactedMessage),
     );
   }
 
@@ -410,9 +436,41 @@ class MessagePreview {
     _ => null,
   };
 
-  /// [describe] with an emote's [sender] in front, where the preview names
-  /// no sender otherwise.
+  /// The custom image of a reaction, drawn in place of [reactionLabel] where
+  /// pictures can be.
+  String? get reactionImageUrl => switch (reactionKey) {
+    final key? when key.startsWith('mxc://') => key,
+    _ => null,
+  };
+
+  /// What a reaction reacted with, in text.
+  String reactionLabel(AppLocalizations l10n) => reactionImageUrl == null
+      ? reactionKey ?? ''
+      : reactionShortcode ?? l10n.messageCustomEmoji;
+
+  /// A reaction worded around [reaction]. A one-to-one chat already tells who
+  /// reacted, so it passes no [sender].
+  String describeReaction(
+    AppLocalizations l10n, {
+    required String reaction,
+    String? sender,
+  }) {
+    final message = reactedMessage?.describe(l10n) ?? '';
+    return sender == null || sender.isEmpty
+        ? l10n.messagePreviewReaction(reaction, message)
+        : l10n.messagePreviewReactionBy(sender, reaction, message);
+  }
+
+  /// [describe] with an emote's or a reaction's [sender] in front, where the
+  /// preview names no sender otherwise.
   String describeBy(AppLocalizations l10n, String sender) {
+    if (type == MessagePreviewType.reaction) {
+      return describeReaction(
+        l10n,
+        reaction: reactionLabel(l10n),
+        sender: sender,
+      );
+    }
     final text = describe(l10n);
     return isEmote && sender.isNotEmpty
         ? l10n.messageEmote(sender, text)
@@ -447,6 +505,10 @@ class MessagePreview {
       MessagePreviewType.invitation => l10n.roomTileInvitedYou,
       MessagePreviewType.roomEvent =>
         event?.describe(l10n) ?? l10n.messagePreviewGeneric,
+      MessagePreviewType.reaction => describeReaction(
+        l10n,
+        reaction: reactionLabel(l10n),
+      ),
       MessagePreviewType.message ||
       MessagePreviewType.unknown => l10n.messagePreviewGeneric,
     };

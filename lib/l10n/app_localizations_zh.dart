@@ -4040,6 +4040,20 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String messagePreviewReaction(String reaction, String message) {
+    return 'Reacted with $reaction to your message \"$message\"';
+  }
+
+  @override
+  String messagePreviewReactionBy(
+    String sender,
+    String reaction,
+    String message,
+  ) {
+    return '$sender reacted with $reaction to your message \"$message\"';
+  }
+
+  @override
   String messageEmote(String sender, String message) {
     return '* $sender $message';
   }
@@ -10626,6 +10640,20 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   @override
   String messagePreviewPoll(String question) {
     return '投票：$question';
+  }
+
+  @override
+  String messagePreviewReaction(String reaction, String message) {
+    return '用 $reaction 回应了你的消息“$message”';
+  }
+
+  @override
+  String messagePreviewReactionBy(
+    String sender,
+    String reaction,
+    String message,
+  ) {
+    return '$sender 用 $reaction 回应了你的消息“$message”';
   }
 
   @override

@@ -6651,6 +6651,22 @@ abstract class AppLocalizations {
   /// **'Poll: {question}'**
   String messagePreviewPoll(String question);
 
+  /// Room list preview in a one-to-one chat when the other person reacted to a message of the user.
+  ///
+  /// In en, this message translates to:
+  /// **'Reacted with {reaction} to your message \"{message}\"'**
+  String messagePreviewReaction(String reaction, String message);
+
+  /// Room list preview when someone reacted to a message of the user.
+  ///
+  /// In en, this message translates to:
+  /// **'{sender} reacted with {reaction} to your message \"{message}\"'**
+  String messagePreviewReactionBy(
+    String sender,
+    String reaction,
+    String message,
+  );
+
   /// An emote (/me) message, written as an action of its sender, in the timeline, previews and notifications.
   ///
   /// In en, this message translates to:

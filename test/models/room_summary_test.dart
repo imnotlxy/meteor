@@ -204,4 +204,49 @@ void main() {
       expect(room.lastMessageSenderLabel(en), 'carol');
     });
   });
+
+  group('the latest message under a reaction', () {
+    Map<String, Object?> brief(
+      String eventId,
+      int timestamp,
+      Map<String, Object?> preview, {
+      Map<String, Object?>? covered,
+    }) => {
+      'eventId': eventId,
+      'preview': preview,
+      'timestampMillis': timestamp,
+      'senderId': '@bob:localhost',
+      'senderName': 'Bob',
+      'isOwnMessage': false,
+      'isSystem': false,
+      'isMention': false,
+      'isReplacement': false,
+      'covered': ?covered,
+    };
+    const text = {'type': 'text', 'body': 'hi'};
+    const reaction = {'type': 'reaction', 'key': '👍', 'message': text};
+
+    RoomSummary roomWith(Map<String, Object?> lastMessage) => RoomSummary(
+      id: '!r:localhost',
+      name: 'Room',
+      lastMessage: RoomMessageBrief.fromJson(lastMessage),
+    );
+
+    test('is the message the reaction covers', () {
+      final room = roomWith(
+        brief(r'$r', 9, reaction, covered: brief(r'$m', 1, text)),
+      );
+      expect(room.lastMessage?.eventId, r'$r');
+      expect(room.latestMessage?.eventId, r'$m');
+      expect(room.latestMessage?.timestamp.millisecondsSinceEpoch, 1);
+    });
+
+    test('is none when the reaction covers nothing', () {
+      expect(roomWith(brief(r'$r', 9, reaction)).latestMessage, isNull);
+    });
+
+    test('is the last message when that is no reaction', () {
+      expect(roomWith(brief(r'$m', 1, text)).latestMessage?.eventId, r'$m');
+    });
+  });
 }

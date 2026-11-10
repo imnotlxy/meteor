@@ -10,6 +10,7 @@ mod list;
 mod media_previews;
 mod preview;
 mod publish;
+mod reaction_preview;
 mod redacted_copies;
 mod state;
 mod sticky;
@@ -379,6 +380,15 @@ pub(super) fn edit_by(sender: &str, id: &str, target: &str, body: &str) -> Value
             "m.new_content": { "msgtype": "m.text", "body": body },
             "m.relates_to": { "rel_type": "m.replace", "event_id": target },
         }),
+    )
+}
+
+pub(super) fn reaction_by(sender: &str, id: &str, target: &str, key: &str) -> Value {
+    event(
+        sender,
+        id,
+        "m.reaction",
+        json!({ "m.relates_to": { "rel_type": "m.annotation", "event_id": target, "key": key } }),
     )
 }
 

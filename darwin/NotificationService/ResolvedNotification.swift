@@ -160,8 +160,9 @@ struct NotificationPreview: Decodable {
     case "invitation":
       return "Invited you to this room"
     // Listed so the contract test sees every Rust variant handled on purpose;
-    // room events need the localized wording only the app has.
-    case "roomEvent", "message":
+    // room events need the localized wording only the app has, and a reaction
+    // is a preview of the room list alone.
+    case "roomEvent", "message", "reaction":
       return "Message"
     default:
       return "Message"

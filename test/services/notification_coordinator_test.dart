@@ -682,6 +682,66 @@ void main() {
     expect(notifications.shown, hasLength(1));
   });
 
+  group('a reaction shown over the latest message', () {
+    Map<String, Object?> reacted(Map<String, Object?> room) {
+      final covered = room['lastMessage']! as Map<String, Object?>;
+      return {
+        ...room,
+        'lastMessage': {
+          ...covered,
+          'eventId': r'$reaction',
+          'timestampMillis': 9,
+          'preview': {
+            'type': 'reaction',
+            'key': '👍',
+            'message': {'type': 'text', 'body': 'mine'},
+          },
+          'covered': covered,
+        },
+      };
+    }
+
+    Map<String, Object?> message(String body, String eventId, int timestamp) =>
+        _room(
+          unread: 1,
+          mentions: 0,
+          body: body,
+          eventId: eventId,
+          timestamp: timestamp,
+        );
+
+    test('notifies nothing', () async {
+      final one = message('one', r'$one', 1);
+      await receive(one);
+      notifications.shown.clear();
+
+      await receive(reacted(one));
+      await receive(one);
+
+      expect(notifications.shown, isEmpty);
+    });
+
+    test('lets a message that came with it notify', () async {
+      await receive(message('one', r'$one', 1));
+      notifications.shown.clear();
+
+      await receive(reacted(message('two', r'$two', 2)));
+
+      expect(notifications.shown.map((message) => message.body), ['tpl2: two']);
+    });
+
+    test('does not hold back a message timed before it', () async {
+      final one = message('one', r'$one', 1);
+      await receive(one);
+      await receive(reacted(one));
+      notifications.shown.clear();
+
+      await receive(message('two', r'$two', 2));
+
+      expect(notifications.shown.map((message) => message.body), ['tpl2: two']);
+    });
+  });
+
   test('a newer message in an unread room notifies again', () async {
     await receive(
       _room(
