@@ -6,16 +6,16 @@ flutter_webrtc downloads a prebuilt `libwebrtc.so` that cannot reach a camera fr
 
 ```sh
 just flatpak-deps            # the GNOME SDK the build runs in, once
-just libwebrtc-deps          # the runtime used as the sysroot, once per architecture
 just libwebrtc               # for the host's architecture
-just libwebrtc x86_64        # for another one
+just libwebrtc x86_64        # for another one, which needs that architecture's GNOME SDK:
+                             # flatpak install --user flathub org.gnome.Sdk/x86_64/51
 ```
 
 writes `linux/libwebrtc/libwebrtc-linux-<arm64|x64>-release.zip`, which is not checked in. `flutter build linux` and the `just flatpak*` recipes pick the archive up from there. Without it, `flutter build linux` warns and bundles flutter_webrtc's library, and the Flatpak build fails.
 
 ## What a build takes
 
-The archive has a `manifest.json` next to the library: the architecture, the wrapper's release and commit, WebRTC's commit, a digest of `build.py`, `fetch.py`, `sources.json`, `exports.txt` and the patches, a digest of the wrapper's headers, the library's SHA-256 and `meteor_*` exports, the LLVM archive's SHA-256, and the commits of the two Flatpak SDKs it was built with.
+The archive has a `manifest.json` next to the library: the architecture, the wrapper's release and commit, WebRTC's commit, a digest of `build.py`, `fetch.py`, `sources.json`, `exports.txt` and the patches, a digest of the wrapper's headers, the library's SHA-256, `meteor_*` exports and the glibc it needs, the LLVM archive's SHA-256, and the commit of the Flatpak SDK it was built with.
 
 Every Linux build runs `tool/libwebrtc/verify.cmake` on the archive before bundling its library, and fails with `error: libwebrtc archive: …` lines unless
 
@@ -33,12 +33,9 @@ Sources and build output go to `~/.cache/meteor-libwebrtc` (about 3.5 GB for one
 - No depot_tools, gclient, or Chromium-provided compiler, Rust or sysroot. `fetch.py` fetches each repository named in `sources.json` at its pinned commit, shallow, and of the large Chromium trees only the listed directories. Git checks the commits by their hashes.
 - The upstream GN build files, run by `gn` built from its pinned source, and `ninja`.
 - clang and lld from the LLVM release archive pinned in `sources.json` (23.1.5) and checked against its SHA-256. This WebRTC's build files pass flags that need clang 23, and nothing is done to build with an older one. The same host compiler builds for both architectures; for the other one only its runtime libraries are taken from that architecture's archive.
-- The GNOME SDK 51 Flatpak runtime as the environment the build runs in (Python, git, ninja, zstd, pkg-config), so that the host's distribution does not matter.
-- The freedesktop SDK 22.08 of the target architecture as the sysroot, which makes glibc 2.35 the oldest the library runs on.
+- The GNOME SDK 51 Flatpak runtime, the one the Flatpak is built with, as the environment the build runs in (Python, git, ninja, zstd, pkg-config) and as what the library is linked against, so that the host's distribution does not matter. The library therefore needs a glibc about as new as that runtime's, which the Flatpak has. The manifest names the version, and `flutter build linux` on a system with an older one warns and bundles flutter_webrtc's library instead, as it does without an archive; the Flatpak build fails there too. For another architecture the same SDK of that architecture is the sysroot.
 
-Both SDKs are pinned in `sources.json` by the commit of their Flatpak deployment. `build.py` ends before it fetches anything when the SDK it runs in, or the one given as the sysroot, is at another commit, and says how to install the pinned one; `just libwebrtc-deps` does that for the sysroot. A Flatpak update of the GNOME SDK therefore needs either `flatpak update --commit=…` back to the pin or a new pin, which makes it another library.
-
-Two builds from empty directories on one machine gave the same bytes for both architectures. That was measured with one deployment of each SDK, and says nothing of another machine.
+The SDK is pinned in `sources.json` by the commit of its Flatpak deployment for each architecture. `build.py` ends before it fetches anything when the SDK it runs in, or the one given as the sysroot, is at another commit, and says how to install the pinned one. A Flatpak update of the GNOME SDK therefore needs either `flatpak update --commit=…` back to the pin or a new pin, which makes it another library.
 
 ## Updating
 

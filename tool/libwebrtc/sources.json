@@ -36,14 +36,6 @@
         "aarch64": "a324c7e9b7e8049f672e3113f0d0879c2ffe3bcdb8b9b7f3564753aba7e4160f",
         "x86_64": "3bb470fac9f1a83c6629c2cdd9472a444688372bbc362416e4a9b2e4386e9fad"
       }
-    },
-    "sysroot": {
-      "id": "org.freedesktop.Sdk",
-      "branch": "22.08",
-      "commits": {
-        "aarch64": "0cac76e03882eada1ed1c36976227d00fe2d6cf5bebdaab328593b4b5b33024f",
-        "x86_64": "060aaa1d5aadc14fd9fbaad837114533b151aaf52b4324a6c01b5bbb8924d79d"
-      }
     }
   },
   "gn": {

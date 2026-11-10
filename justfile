@@ -34,25 +34,22 @@ flatpak-sources:
 flatpak-sources-check:
     tool/flatpak_sources.py --check
 
-# Install the old runtime whose glibc the patched libwebrtc is linked against, at its pinned commit, once per architecture
-libwebrtc-deps cpu=arch():
-    #!/usr/bin/env bash
-    set -euo pipefail
-    ref="org.freedesktop.Sdk/{{ cpu }}/22.08"
-    flatpak install --user --or-update flathub "$ref"
-    flatpak update --user --commit="$(python3 -c 'import json, sys; print(json.load(open("tool/libwebrtc/sources.json"))["sdks"]["sysroot"]["commits"][sys.argv[1]])' {{ cpu }})" "$ref"
-
 # Build the patched libwebrtc for Linux into linux/libwebrtc, which later Linux builds bundle; see docs/libwebrtc.md
 libwebrtc cpu=arch() work=(cache_directory() / "meteor-libwebrtc"):
     #!/usr/bin/env bash
     set -euo pipefail
-    ref="org.freedesktop.Sdk/{{ cpu }}/22.08"
-    sdk="$(flatpak info --user --show-location "$ref")/files"
+    target=()
+    filesystems=()
+    if [ "{{ cpu }}" != "{{ arch() }}" ]; then
+        ref="org.gnome.Sdk/{{ cpu }}/51"
+        sdk="$(flatpak info --show-location "$ref")/files"
+        target=(--sdk-files "$sdk" --sdk-commit "$(flatpak info --show-commit "$ref")")
+        filesystems=(--filesystem="$sdk:ro")
+    fi
     mkdir -p "{{ work }}"
     flatpak run --share=network --filesystem="{{ justfile_directory() }}" --filesystem="{{ work }}" \
-        --filesystem="$sdk:ro" --cwd="{{ justfile_directory() }}" --command=python3 org.gnome.Sdk//51 \
-        tool/libwebrtc/build.py "{{ work }}" --cpu {{ cpu }} --sdk-files "$sdk" \
-        --sdk-commit "$(flatpak info --user --show-commit "$ref")" --out linux/libwebrtc
+        "${filesystems[@]}" --cwd="{{ justfile_directory() }}" --command=python3 org.gnome.Sdk//51 \
+        tool/libwebrtc/build.py "{{ work }}" --cpu {{ cpu }} "${target[@]}" --out linux/libwebrtc
 
 # Check the portal code of the built libwebrtc against a portal of the test's own; see docs/libwebrtc.md
 libwebrtc-test *checks:

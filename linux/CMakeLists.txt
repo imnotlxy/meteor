@@ -84,7 +84,31 @@ target_link_libraries(${BINARY_NAME} PRIVATE ${MIMALLOC_LIB})
 set(PATCHED_LIBWEBRTC_RELEASE "${FLUTTER_TARGET_PLATFORM}-release")
 set(PATCHED_LIBWEBRTC_ARCHIVE
   "${CMAKE_CURRENT_SOURCE_DIR}/libwebrtc/libwebrtc-${PATCHED_LIBWEBRTC_RELEASE}.zip")
+# The library is linked against the Flatpak's runtime, so a build outside of it
+# on a system with an older glibc could bundle it and not load it.
+set(PATCHED_LIBWEBRTC_USABLE FALSE)
 if(EXISTS "${PATCHED_LIBWEBRTC_ARCHIVE}")
+  set(PATCHED_LIBWEBRTC_USABLE TRUE)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PATCHED_LIBWEBRTC_ARCHIVE}")
+  file(ARCHIVE_EXTRACT INPUT "${PATCHED_LIBWEBRTC_ARCHIVE}"
+    DESTINATION "${CMAKE_BINARY_DIR}/patched_libwebrtc_manifest"
+    PATTERNS "${PATCHED_LIBWEBRTC_RELEASE}/manifest.json")
+  set(PATCHED_LIBWEBRTC_MANIFEST
+    "${CMAKE_BINARY_DIR}/patched_libwebrtc_manifest/${PATCHED_LIBWEBRTC_RELEASE}/manifest.json")
+  execute_process(COMMAND getconf GNU_LIBC_VERSION
+    OUTPUT_VARIABLE BUILD_GLIBC OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  string(REGEX REPLACE "^glibc " "" BUILD_GLIBC "${BUILD_GLIBC}")
+  # An archive without the entry is left for verify.cmake to refuse.
+  if(EXISTS "${PATCHED_LIBWEBRTC_MANIFEST}" AND BUILD_GLIBC)
+    file(READ "${PATCHED_LIBWEBRTC_MANIFEST}" PATCHED_LIBWEBRTC_NEEDS)
+    string(JSON PATCHED_LIBWEBRTC_GLIBC ERROR_VARIABLE PATCHED_LIBWEBRTC_NO_GLIBC
+      GET "${PATCHED_LIBWEBRTC_NEEDS}" library glibc)
+    if(NOT PATCHED_LIBWEBRTC_NO_GLIBC AND BUILD_GLIBC VERSION_LESS PATCHED_LIBWEBRTC_GLIBC)
+      set(PATCHED_LIBWEBRTC_USABLE FALSE)
+    endif()
+  endif()
+endif()
+if(PATCHED_LIBWEBRTC_USABLE)
   set(LIBWEBRTC_TOOL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tool/libwebrtc")
   set(FLUTTER_WEBRTC_THIRD_PARTY
     "${CMAKE_CURRENT_SOURCE_DIR}/flutter/ephemeral/.plugin_symlinks/flutter_webrtc/third_party")
@@ -123,7 +147,14 @@ if(EXISTS "${PATCHED_LIBWEBRTC_ARCHIVE}")
   list(APPEND PLUGIN_BUNDLED_LIBRARIES "${PATCHED_LIBWEBRTC}")
 elseif(DEFINED ENV{METEOR_REQUIRE_PATCHED_LIBWEBRTC})
   message(FATAL_ERROR
-    "${PATCHED_LIBWEBRTC_ARCHIVE} is missing. Build it with `just libwebrtc`.")
+    "${PATCHED_LIBWEBRTC_ARCHIVE} is missing, or needs a newer glibc than "
+    "this build has. Build it with `just libwebrtc`.")
+elseif(EXISTS "${PATCHED_LIBWEBRTC_ARCHIVE}")
+  message(WARNING
+    "Bundling flutter_webrtc's libwebrtc, which captures no camera in a "
+    "Flatpak and no screen on Wayland: the one in "
+    "${PATCHED_LIBWEBRTC_ARCHIVE} needs glibc ${PATCHED_LIBWEBRTC_GLIBC}, the "
+    "Flatpak runtime's, and this system has ${BUILD_GLIBC}.")
 else()
   message(WARNING
     "Bundling flutter_webrtc's libwebrtc, which captures no camera in a "

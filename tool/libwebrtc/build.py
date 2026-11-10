@@ -236,7 +236,8 @@ def build_sdk():
 
 
 def sysroot_sdk(cpu, commit):
-    pinned = SOURCES['sdks']['sysroot']
+    """The same runtime for the target architecture, when that is not the host's."""
+    pinned = SOURCES['sdks']['build']
     found = {'ref': f"runtime/{pinned['id']}/{cpu}/{pinned['branch']}", 'commit': commit}
     require_sdk(found, found['ref'], pinned['commits'][cpu])
     return found
@@ -261,6 +262,16 @@ def exported(work, library):
     return sorted(name for name in symbols if name.startswith('meteor_'))
 
 
+def needed_glibc(work, library):
+    """The oldest glibc that has every symbol `library` takes from it."""
+    symbols = subprocess.run(
+        [work / 'llvm' / 'bin' / 'llvm-nm', '--dynamic', '--undefined-only', '--format=just-symbols',
+         library],
+        check=True, capture_output=True, text=True).stdout.split()
+    versions = {name.rpartition('@GLIBC_')[2] for name in symbols if '@GLIBC_' in name}
+    return max(versions, key=lambda version: tuple(map(int, version.split('.'))))
+
+
 def manifest(work, cpu, library, sdks):
     exports = exported(work, library)
     if exports != sorted(EXPORTS):
@@ -272,7 +283,11 @@ def manifest(work, cpu, library, sdks):
         'webrtc': {'commit': SOURCES['webrtc']['commit']},
         'inputs': inputs_digest(),
         'interface': interface_digest(work / 'src' / 'libwebrtc' / 'include'),
-        'library': {'sha256': fetch.sha256_of(library), 'exports': exports},
+        'library': {
+            'sha256': fetch.sha256_of(library),
+            'exports': exports,
+            'glibc': needed_glibc(work, library),
+        },
         'llvm': {
             'version': llvm['version'],
             'sha256': llvm['archives'][platform.machine()]['sha256'],
@@ -307,13 +322,13 @@ def main():
     parser.add_argument('--cpu', choices=sorted(GN_CPUS), default=host,
                         help='target architecture; defaults to the host')
     parser.add_argument('--sdk-files', type=Path,
-                        help="files of the Flatpak SDK whose libraries the result is linked against")
+                        help="files of the target architecture's SDK, when building for another than the host's")
     parser.add_argument('--sdk-commit', help='the commit of the SDK that --sdk-files are of')
     parser.add_argument('--out', type=Path, help='where the zip goes; defaults to <work>/dist')
     parser.add_argument('--jobs', type=int, help='parallel ninja jobs')
     args = parser.parse_args()
-    if args.cpu != host and not args.sdk_files:
-        parser.error(f'building for {args.cpu} on {host} needs --sdk-files')
+    if (args.cpu != host) != bool(args.sdk_files):
+        parser.error(f'--sdk-files is for building for another architecture than {host}, and needed then')
     if bool(args.sdk_files) != bool(args.sdk_commit):
         parser.error('--sdk-files and --sdk-commit go together')
 
