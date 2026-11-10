@@ -18,10 +18,10 @@ import os
 import platform
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
-import time
 import zipfile
 from pathlib import Path
 
@@ -35,13 +35,14 @@ SKIPPED = 77
 # good. No check passes or fails by how long anything takes.
 HANG_SECONDS = 120
 PROGRAMS = [
-    'flatpak', 'dbus-daemon', 'gdbus', 'sway', 'swaymsg', 'swaybg', 'pipewire', 'wireplumber',
-    'xdg-desktop-portal', 'xdg-desktop-portal-wlr', 'xdg-desktop-portal-gtk',
+    'flatpak', 'dbus-daemon', 'gdbus', 'sway', 'swaymsg', 'swaybg', 'pipewire', 'pw-cli',
+    'wireplumber', 'xdg-desktop-portal', 'xdg-desktop-portal-wlr', 'xdg-desktop-portal-gtk',
     'xdg-permission-store',
 ]
 # Where distributions keep the portal programs, which are not on the PATH.
 PROGRAM_DIRECTORIES = ['/usr/libexec', '/usr/lib', '/usr/lib/xdg-desktop-portal']
 SHARED_OUTPUT = 'HEADLESS-2'
+PIPEWIRE_SOCKET = 'pipewire-0'
 
 BUS_CONFIGURATION = '''<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
@@ -127,6 +128,7 @@ class Desktop:
             'XDG_SESSION_TYPE': 'wayland',
         })
         self.outputs = outputs
+        self.pipewire_directory = self.runtime / 'pipewire'
 
     def write(self, name, text):
         path = self.directory / name
@@ -134,13 +136,13 @@ class Desktop:
         path.write_text(text)
         return path
 
-    def start(self, name, command, **environment):
+    def start(self, name, command, pass_fds=(), **environment):
         log = open(self.directory / f'{name}.log', 'ab')
         process = subprocess.Popen(
             [find_program(command[0]) or command[0], *command[1:]],
             env={**self.environment, **environment},
             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-            start_new_session=True)
+            pass_fds=pass_fds, start_new_session=True)
         log.close()
         self.processes.append((name, process))
         return process
@@ -157,18 +159,19 @@ class Desktop:
     def wait_for_name(self, name):
         subprocess.run(['gdbus', 'wait', '--session', name], env=self.environment, check=True)
 
-    def wait_for_socket(self, process, path):
-        # PipeWire and dbus-daemon say nothing when they listen.
-        while not path.is_socket():
-            if process.poll() is not None:
-                raise Failed(f'{path.name} never came: its server ended with {process.returncode}')
-            time.sleep(0.02)
-
     def start_everything(self):
-        bus = self.start('dbus', [
-            'dbus-daemon', '--nofork', '--nosyslog', '--config-file',
-            str(self.write('bus.conf', BUS_CONFIGURATION.format(socket=self.runtime / 'bus')))])
-        self.wait_for_socket(bus, self.runtime / 'bus')
+        # A socket is there from when its server binds it, which is before
+        # anyone can connect to it: dbus-daemon writes its address once it
+        # listens.
+        listens, says = os.pipe()
+        self.start('dbus', [
+            'dbus-daemon', '--nofork', '--nosyslog', f'--print-address={says}', '--config-file',
+            str(self.write('bus.conf', BUS_CONFIGURATION.format(socket=self.runtime / 'bus')))],
+            pass_fds=[says])
+        os.close(says)
+        with open(listens) as address:
+            if not address.readline():
+                raise Failed('the session bus ended before it listened')
 
         self.start('permission-store', ['xdg-permission-store'],
                    XDG_DATA_HOME=str(self.directory / 'data'))
@@ -228,15 +231,41 @@ class Desktop:
                        stdout=subprocess.DEVNULL)
 
     def start_pipewire(self):
-        self.pipewire = self.start('pipewire', ['pipewire'], XDG_CONFIG_HOME=str(self.configuration))
-        self.wait_for_socket(self.pipewire, self.runtime / 'pipewire-0')
+        """Starts PipeWire, whose socket appears once it answers.
+
+        xdg-desktop-portal connects when pipewire-0 appears and WirePlumber
+        when it starts, both once. PipeWire binds its socket before it listens
+        on it, and whoever connects in between is refused, so here it serves a
+        socket that listens already and that gets its known name afterwards.
+        """
+        self.pipewire_directory.mkdir()
+        served = self.pipewire_directory / PIPEWIRE_SOCKET
+        with socket.socket(socket.AF_UNIX) as listening:
+            listening.bind(str(served))
+            listening.listen()
+            # What systemd does for a service it starts on its socket.
+            self.pipewire = self.start(
+                'pipewire',
+                ['sh', '-c', 'exec 3<&"$0" && LISTEN_PID=$$ LISTEN_FDS=1 exec "$@"',
+                 str(listening.fileno()), find_program('pipewire')],
+                pass_fds=[listening.fileno()], XDG_CONFIG_HOME=str(self.configuration),
+                PIPEWIRE_RUNTIME_DIR=str(self.pipewire_directory))
+        # With PipeWire alone holding the socket, this ends when PipeWire has
+        # answered or has ended, which pw-cli tells apart by what it prints only.
+        answered = subprocess.run(
+            ['pw-cli', '--remote', str(served), 'info', '0'], env=self.environment,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if 'PipeWire:Interface:Core' not in answered.stdout:
+            raise Failed(f'PipeWire does not answer: {answered.stderr}')
+        os.link(served, self.runtime / PIPEWIRE_SOCKET)
         self.wireplumber = self.start(
             'wireplumber', ['wireplumber'], XDG_CONFIG_HOME=str(self.configuration))
 
     def stop_pipewire(self):
         self.stop(self.wireplumber)
         self.stop(self.pipewire)
-        (self.runtime / 'pipewire-0').unlink(missing_ok=True)
+        (self.runtime / PIPEWIRE_SOCKET).unlink()
+        shutil.rmtree(self.pipewire_directory)
 
     def wait_for_camera_presence(self, present):
         """Waits until the portal says whether there is a camera, as the app hears it."""
@@ -268,7 +297,8 @@ class Desktop:
         """A camera named after its colour, which is all it shows."""
         return self.start(f'camera-{colour}', [
             'flatpak', 'run', f'--filesystem={self.runtime}',
-            f'--env=PIPEWIRE_REMOTE={self.runtime}/pipewire-0', '--command=gst-launch-1.0', SDK,
+            f'--env=PIPEWIRE_REMOTE={self.runtime}/{PIPEWIRE_SOCKET}',
+            '--command=gst-launch-1.0', SDK,
             '-q', 'videotestsrc', 'is-live=true', f'pattern={colour}', '!',
             'video/x-raw,format=I420,width=640,height=480,framerate=30/1', '!',
             'pipewiresink', 'mode=provide',
