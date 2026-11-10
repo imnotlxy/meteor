@@ -38,9 +38,12 @@ use std::{
     fmt, fs,
     ops::Deref,
     path::Path,
-    sync::{Arc, PoisonError, RwLock},
+    sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError, RwLock},
 };
-use tokio::{sync::Mutex, task};
+use tokio::{
+    sync::{Mutex, OwnedMutexGuard},
+    task,
+};
 use zeroize::Zeroizing;
 
 /// The file in a store's folder.
@@ -373,6 +376,30 @@ impl Prepared {
     }
 }
 
+/// What a [`HeldSave`] keeps from the file until its commit: the saves from
+/// the one with the token on, in their order, and the account as last saved.
+#[derive(Default)]
+struct Stash {
+    changes: Vec<(Changes, Prepared)>,
+    account: Option<matrix_sdk_crypto::olm::PickledAccount>,
+}
+
+impl Stash {
+    fn is_empty(&self) -> bool {
+        self.changes.is_empty() && self.account.is_none()
+    }
+
+    fn save(self, transaction: &Transaction<'_>) -> Result<()> {
+        if let Some(account) = &self.account {
+            set_kv(transaction, ACCOUNT_KEY, &encode(account)?)?;
+        }
+        for (changes, prepared) in self.changes {
+            save_olm_and_rest(transaction, changes, prepared)?;
+        }
+        Ok(())
+    }
+}
+
 struct Inner {
     connections: Connections,
     fence: Arc<Fence>,
@@ -381,6 +408,75 @@ struct Inner {
     /// Pickling happens before the transaction, so saves taking turns is what
     /// keeps an older pickle from going over a newer one.
     saving: Mutex<()>,
+    /// There while a [`HeldSave`] is out.
+    stash: StdMutex<Option<Stash>>,
+    held_saves: Arc<Mutex<()>>,
+}
+
+/// A sync's save that waits for something of the caller's to be saved with
+/// it, see [`OlmStore::hold_token_save`].
+#[must_use = "a save that is held and never committed is lost"]
+pub struct HeldSave {
+    store: OlmStore,
+    _turn: OwnedMutexGuard<()>,
+}
+
+impl fmt::Debug for HeldSave {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("HeldSave").finish_non_exhaustive()
+    }
+}
+
+impl HeldSave {
+    /// Saves what was held, and with it what `edit` makes of the custom value
+    /// under `key`, in one transaction: all of it reaches the file or nothing
+    /// does. `edit` is given the value as that transaction finds it, and
+    /// `None` stands for no value on either side.
+    ///
+    /// After a failure the machine is ahead of the store, as it is after any
+    /// commit the lease refused, so the turn counts as lost.
+    pub async fn commit_with(
+        self,
+        key: &str,
+        edit: impl FnOnce(Option<Vec<u8>>) -> Result<Option<Vec<u8>>> + Send + 'static,
+    ) -> Result<()> {
+        let saving = self.store.0.saving.lock().await;
+        let stash = self.store.stash().take().unwrap_or_default();
+        let held_something = !stash.is_empty();
+        let key = key.to_owned();
+        let saved = self
+            .store
+            .write(move |transaction| {
+                stash.save(transaction)?;
+                let stored = kv(transaction, &key)?;
+                let edited = edit(stored.clone())?;
+                if edited == stored {
+                    return Ok(());
+                }
+                match edited {
+                    Some(value) => set_kv(transaction, &key, &value)?,
+                    None => {
+                        transaction.execute("DELETE FROM kv WHERE key = ?1", [&key])?;
+                    }
+                }
+                Ok(())
+            })
+            .await;
+        drop(saving);
+        if saved.is_err() && held_something {
+            self.store.0.fence.save_abandoned();
+        }
+        saved
+    }
+}
+
+impl Drop for HeldSave {
+    fn drop(&mut self) {
+        let abandoned = self.store.stash().take();
+        if abandoned.is_some_and(|stash| !stash.is_empty()) {
+            self.store.0.fence.save_abandoned();
+        }
+    }
 }
 
 /// What `OlmMachine` keeps of an account, in the file of the crypto store.
@@ -435,6 +531,8 @@ impl OlmStore {
             clock,
             static_account: RwLock::default(),
             saving: Mutex::default(),
+            stash: StdMutex::default(),
+            held_saves: Arc::default(),
         })))
     }
 
@@ -450,6 +548,31 @@ impl OlmStore {
 
     pub(crate) fn clock(&self) -> &dyn Clock {
         &*self.0.clock
+    }
+
+    fn stash(&self) -> MutexGuard<'_, Option<Stash>> {
+        self.0.stash.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Has the next save that carries a to-device token wait, with every save
+    /// that follows it and the account, until [`HeldSave::commit_with`] writes
+    /// them along with something of the caller's. That is how what a sync
+    /// brought for someone else is kept in the transaction that acknowledges
+    /// the sync: the machine saves by itself, with no place for anything of
+    /// ours.
+    ///
+    /// Saves before that one are written as they come: a new Olm session is
+    /// saved ahead of the events it decrypts, and read back from the file.
+    /// Nothing that is held shows to a read before the commit, so this is for
+    /// the one call into the machine that takes a sync in, committed right
+    /// after it. One hold is out at a time, the next waits for it.
+    pub async fn hold_token_save(&self) -> HeldSave {
+        let turn = self.0.held_saves.clone().lock_owned().await;
+        *self.stash() = Some(Stash::default());
+        HeldSave {
+            store: self.clone(),
+            _turn: turn,
+        }
     }
 
     pub fn get_static_account(&self) -> Option<StaticAccountData> {
@@ -559,6 +682,13 @@ impl CryptoStore for OlmStore {
         };
         self.remember_account(&account);
         let pickle = account.pickle();
+        let pickle = match self.stash().as_mut() {
+            Some(stash) if !stash.changes.is_empty() => {
+                stash.account = Some(pickle);
+                return Ok(());
+            }
+            _ => pickle,
+        };
         self.write(move |transaction| set_kv(transaction, ACCOUNT_KEY, &encode(&pickle)?))
             .await
     }
@@ -566,6 +696,13 @@ impl CryptoStore for OlmStore {
     async fn save_changes(&self, mut changes: Changes) -> Result<()> {
         let _saving = self.0.saving.lock().await;
         let prepared = Prepared::of(&mut changes).await;
+        let (changes, prepared) = match self.stash().as_mut() {
+            Some(stash) if changes.next_batch_token.is_some() || !stash.changes.is_empty() => {
+                stash.changes.push((changes, prepared));
+                return Ok(());
+            }
+            _ => (changes, prepared),
+        };
         self.write(move |transaction| save_olm_and_rest(transaction, changes, prepared))
             .await
     }

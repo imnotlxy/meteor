@@ -86,6 +86,12 @@ impl Fence {
         }
     }
 
+    /// A save the machine counts as done never reached the store, which
+    /// leaves the machine ahead of it just like a commit the lease refused.
+    pub(crate) fn save_abandoned(&self) {
+        self.lease_refused();
+    }
+
     pub fn is_lost(&self) -> bool {
         self.turn().as_ref().is_some_and(|turn| turn.lost)
     }

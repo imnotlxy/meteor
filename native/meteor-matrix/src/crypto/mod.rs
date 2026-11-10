@@ -13,6 +13,7 @@ mod bootstrap;
 mod catch_up;
 mod driver;
 mod early_dones;
+mod handover;
 mod identity_reset;
 mod identity_warnings;
 mod key_downloads;

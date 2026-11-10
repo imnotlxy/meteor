@@ -66,6 +66,9 @@ pub const POINTS: &[&str] = &[
     "crypto.sync.response.after",
     "crypto.sync.pos.before",
     "crypto.sync.pos.after",
+    "handover.commit.before",
+    "handover.commit.after",
+    "handover.replay.after",
 ];
 
 /// Whether `name` is in [`POINTS`]; a `const fn` for `crash_point!`'s check.

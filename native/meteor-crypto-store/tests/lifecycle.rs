@@ -1,6 +1,6 @@
 //! The fence and the store's connections coming and going.
 
-use matrix_sdk_crypto::store::CryptoStore;
+use matrix_sdk_crypto::store::{CryptoStore, types::Changes};
 use meteor_crypto_store::{Clock, DATABASE_NAME, LOCK_KEY, LeaseHold, OlmStore, StoreError};
 use rusqlite::Connection;
 use std::{
@@ -599,5 +599,138 @@ async fn saves_at_the_same_time_all_arrive() -> TestResult {
         let stored = store.get_custom_value(&format!("key-{value}")).await?;
         assert_eq!(stored, Some(vec![value]));
     }
+    Ok(())
+}
+
+const HANDED_ON: &str = "handed-on";
+
+fn sync_save(token: &str) -> Changes {
+    Changes {
+        next_batch_token: Some(token.to_owned()),
+        ..Changes::default()
+    }
+}
+
+fn appended(value: u8) -> impl FnOnce(Option<Vec<u8>>) -> Result<Option<Vec<u8>>, StoreError> {
+    move |stored| {
+        let mut stored = stored.unwrap_or_default();
+        stored.push(value);
+        Ok(Some(stored))
+    }
+}
+
+#[tokio::test]
+async fn a_held_save_reaches_the_file_with_what_is_committed_along() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open(dir.path(), "push").await?;
+    taken_by(&store, 500, "push").await?;
+    store.set_custom_value(HANDED_ON, vec![1]).await?;
+
+    let held = store.hold_token_save().await;
+    store.save_changes(sync_save("t1")).await?;
+    assert_eq!(store.next_batch_token().await?, None);
+
+    held.commit_with(HANDED_ON, appended(2)).await?;
+
+    assert_eq!(store.next_batch_token().await?.as_deref(), Some("t1"));
+    assert_eq!(store.get_custom_value(HANDED_ON).await?, Some(vec![1, 2]));
+    assert!(!store.fence().is_lost());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_save_ahead_of_the_token_is_not_held() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open(dir.path(), "push").await?;
+
+    let held = store.hold_token_save().await;
+    store.set_custom_value(KEY, vec![1]).await?;
+    let ahead = Changes {
+        backup_version: Some("1".to_owned()),
+        ..Changes::default()
+    };
+    store.save_changes(ahead).await?;
+
+    let backup = store.load_backup_keys().await?;
+    assert_eq!(backup.backup_version.as_deref(), Some("1"));
+    drop(held);
+    assert!(!store.fence().is_lost());
+    Ok(())
+}
+
+#[tokio::test]
+async fn saves_that_follow_a_held_one_wait_with_it() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open(dir.path(), "push").await?;
+
+    let held = store.hold_token_save().await;
+    store.save_changes(sync_save("t1")).await?;
+    let after = Changes {
+        backup_version: Some("1".to_owned()),
+        ..Changes::default()
+    };
+    store.save_changes(after).await?;
+    assert_eq!(store.load_backup_keys().await?.backup_version, None);
+
+    held.commit_with(HANDED_ON, Ok).await?;
+
+    let backup = store.load_backup_keys().await?;
+    assert_eq!(backup.backup_version.as_deref(), Some("1"));
+    assert_eq!(store.get_custom_value(HANDED_ON).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_held_save_that_is_dropped_saves_nothing_and_loses_the_turn() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open(dir.path(), "push").await?;
+    taken_by(&store, 500, "push").await?;
+
+    let held = store.hold_token_save().await;
+    store.save_changes(sync_save("t1")).await?;
+    drop(held);
+
+    assert_eq!(store.next_batch_token().await?, None);
+    assert!(store.fence().is_lost());
+
+    assert!(store.save_changes(sync_save("t2")).await.is_err());
+    store.fence().begin_turn();
+    store.save_changes(sync_save("t2")).await?;
+    assert_eq!(store.next_batch_token().await?.as_deref(), Some("t2"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_commit_the_lease_refuses_saves_neither_the_token_nor_what_goes_along() -> TestResult {
+    let dir = tempdir()?;
+    let push = OlmStore::open(dir.path(), "push").await?;
+    let main = OlmStore::open(dir.path(), "main").await?;
+    taken_by(&push, 500, "push").await?;
+
+    let held = push.hold_token_save().await;
+    push.save_changes(sync_save("t1")).await?;
+    lease_runs_out(dir.path())?;
+    taken_by(&main, 500, "main").await?;
+    let refused = held.commit_with(HANDED_ON, appended(1)).await;
+
+    assert!(matches!(refused, Err(StoreError::LeaseLost)));
+    assert_eq!(main.next_batch_token().await?, None);
+    assert_eq!(main.get_custom_value(HANDED_ON).await?, None);
+    assert!(push.fence().is_lost());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_commit_that_held_nothing_still_saves_what_goes_along() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open(dir.path(), "push").await?;
+
+    let held = store.hold_token_save().await;
+    held.commit_with(HANDED_ON, appended(1)).await?;
+
+    assert_eq!(store.get_custom_value(HANDED_ON).await?, Some(vec![1]));
+
+    store.save_changes(sync_save("t1")).await?;
+    assert_eq!(store.next_batch_token().await?.as_deref(), Some("t1"));
     Ok(())
 }

@@ -326,6 +326,18 @@ class Actor {
     {'algorithm': 'm.megolm.v1.aes-sha2'},
   );
 
+  /// Sends every device of this actor a to-device event that means nothing
+  /// to it, which answers the request it waits for such events with.
+  Future<void> sendOwnDevicesNothing() => _request(
+    'PUT',
+    '$_clientApi/sendToDevice/cc.lxy.meteor.e2e.nothing/${_nextTransactionId++}',
+    {
+      'messages': {
+        userId: {'*': const <String, Object?>{}},
+      },
+    },
+  );
+
   /// Sends a message nobody can decrypt, of the Megolm session [sessionId],
   /// and returns its event id.
   Future<String> sendUndecryptable(String roomId, String sessionId) async {

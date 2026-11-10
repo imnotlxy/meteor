@@ -85,6 +85,14 @@ pub trait E2eeHost: Send + Sync {
     fn deliver(&self, changes: E2eeChanges) -> impl Future<Output = ()> + Send;
 }
 
+/// What a round has to go on from.
+enum Asked {
+    Answered(Box<Answered>),
+    /// Another process left verification events for the app, which come
+    /// before anything the server has to say.
+    HandedOver(E2eeChanges),
+}
+
 /// A request that got through to its end, one way or the other.
 struct Answered {
     token: RequestToken,
@@ -175,7 +183,10 @@ impl E2eeSync {
             since,
             response,
             covered,
-        } = self.ask().await?;
+        } = match self.ask().await? {
+            Asked::Answered(answered) => *answered,
+            Asked::HandedOver(changes) => return Ok(Round::Applied(changes)),
+        };
         crash_point!("crypto.sync.response.after");
         let batch = match response {
             Ok(response) => self.connection.on_response(token, response)?,
@@ -234,9 +245,21 @@ impl E2eeSync {
     /// server holds, trades a long poll for one that the server answers right
     /// away. No lease is held through either: the token is checked again
     /// before anything of the answer is saved.
-    async fn ask(&mut self) -> Result<Answered, CryptoError> {
+    ///
+    /// What another process handed over is looked for after the token is
+    /// read. That process saves both at once, so events it hands over later
+    /// come with a token this request does not acknowledge, and the round
+    /// that follows this request finds them.
+    async fn ask(&mut self) -> Result<Asked, CryptoError> {
         loop {
             let since = self.driver.to_device_token().await?;
+            if let Some(received) = self.driver.receive_handed_over(&self.net).await? {
+                return Ok(Asked::HandedOver(E2eeChanges {
+                    to_device_events: received.to_device_events,
+                    room_keys: received.room_keys,
+                    verification_hold: received.verification_hold,
+                }));
+            }
             let outgoing = self.connection.next_request(RequestInput {
                 to_device_since: since.clone(),
                 quiet_for: self.last_heard.elapsed(),
@@ -270,12 +293,12 @@ impl E2eeSync {
                     }
                 },
             };
-            return Ok(Answered {
+            return Ok(Asked::Answered(Box::new(Answered {
                 token,
                 since,
                 response,
                 covered,
-            });
+            })));
         }
     }
 

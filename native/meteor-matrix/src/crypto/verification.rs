@@ -103,7 +103,7 @@ const VERIFICATION_PREFIX: &str = "m.key.verification.";
 const ROOM_MESSAGE: &str = "m.room.message";
 const ROOM_ENCRYPTED: &str = "m.room.encrypted";
 /// The spec's limit on how long a request stays valid.
-const VERIFICATION_LIFETIME: Duration = Duration::from_secs(10 * 60);
+pub(super) const VERIFICATION_LIFETIME: Duration = Duration::from_secs(10 * 60);
 
 const MISSED_STEPS: &str =
     "Some verification messages never arrived. Start the verification again.";

@@ -8,7 +8,8 @@ use super::{
     bootstrap::OwnVerification,
     catch_up::CatchUp,
     early_dones::EarlyDones,
-    pause,
+    handover::{self, HANDED_OVER, is_verification},
+    outgoing, pause,
     refresh_lock::{LeaseRefreshLock, RefreshTurn},
     store::CrashPointStore,
 };
@@ -26,17 +27,18 @@ use matrix_sdk_crypto::{
 use meteor_crypto_store::{
     Clock, Fence, LeaseHold, OlmStore, StoreError as OlmStoreError, SystemClock,
 };
-use meteor_net::NetError;
+use meteor_faults::crash_point;
+use meteor_net::{Net, NetError, SendOptions};
 use meteor_store::StoreError;
 use meteor_sync::{Busy, Stale};
 use ruma::{
-    OwnedDeviceId, OwnedRoomId, OwnedUserId,
+    OneTimeKeyAlgorithm, OwnedDeviceId, OwnedRoomId, OwnedUserId, UInt,
     api::client::{keys::upload_signatures::v3::Failure, sync::sync_events::DeviceLists},
     events::AnyToDeviceEvent,
     serde::Raw,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ops::Deref,
     path::Path,
     sync::{Arc, LazyLock, Mutex as StdMutex, PoisonError, RwLock, Weak},
@@ -57,7 +59,6 @@ const GENERATION_KEY: &str = "generation-counter";
 /// lifetime from then, so this only has to be well within that: a process
 /// that stops running, dead or suspended, is what the lifetime is for.
 const HOLD_RENEWAL: Duration = Duration::from_secs(LeaseHold::LIFETIME.as_secs() / 10);
-const VERIFICATION_PREFIX: &str = "m.key.verification.";
 
 const FIRST_LEASE_WAIT: Duration = Duration::from_millis(10);
 const LONGEST_LEASE_WAIT: Duration = Duration::from_millis(LEASE_DURATION_MS as u64);
@@ -402,14 +403,6 @@ pub(super) struct Received {
     pub(super) verification_hold: Option<VerificationHold>,
 }
 
-fn is_verification(event: &Raw<AnyToDeviceEvent>) -> bool {
-    event
-        .get_field::<String>("type")
-        .ok()
-        .flatten()
-        .is_some_and(|event_type| event_type.starts_with(VERIFICATION_PREFIX))
-}
-
 #[derive(Default)]
 struct Slot {
     held: Weak<Held>,
@@ -419,6 +412,8 @@ struct Slot {
 
 pub(super) struct Inner {
     pub(super) store: Arc<DynCryptoStore>,
+    /// The store itself, for what the machine's view of it has no way to do.
+    olm_store: OlmStore,
     user_id: OwnedUserId,
     device_id: OwnedDeviceId,
     holder: Holder,
@@ -453,6 +448,7 @@ pub(super) struct Inner {
 /// resolves a push often gets by without the lease.
 pub struct CryptoStoreAccess {
     store: Arc<DynCryptoStore>,
+    olm_store: OlmStore,
     gate: LeaseGate,
     fence: Arc<Fence>,
     lease_hold: LeaseHold,
@@ -476,6 +472,7 @@ impl CryptoStoreAccess {
         Self {
             fence: store.fence(),
             lease_hold: store.lease_hold(),
+            olm_store: store.clone(),
             store: CrashPointStore::wrapping(store.into_crypto_store()).into_crypto_store(),
             gate: LeaseGate::default(),
             user_id,
@@ -574,6 +571,7 @@ impl CryptoStoreAccess {
         Ok(CryptoDriver {
             inner: Arc::new(Inner {
                 store: self.store.clone(),
+                olm_store: self.olm_store.clone(),
                 user_id: self.user_id.clone(),
                 device_id: self.device_id.clone(),
                 holder: self.holder,
@@ -817,6 +815,13 @@ impl CryptoDriver {
     /// A step of a verification only goes to a machine that is kept, see
     /// [`Self::keep_for_verification`]. One that came encrypted is only known
     /// for a step once the machine has it.
+    ///
+    /// A process that follows no verifications hands the steps over to the
+    /// app, see [`handover`](super::handover). The machine's save of the sync
+    /// waits for that, so the token and the Olm changes reach the store with
+    /// the steps or not at all. The server sends a token with every event,
+    /// which is what the wait is for. The app does the same while steps wait
+    /// for it that it could not take in yet, see [`handover::joined`].
     pub(super) async fn receive_sync(
         &self,
         machine: &OlmMachine,
@@ -830,6 +835,23 @@ impl CryptoDriver {
         if self.follows_verifications() && changes.to_device_events.iter().any(is_verification) {
             verification_hold = Some(self.keep_machine().await?);
         }
+        let follows_verifications = self.follows_verifications();
+        let handing_over = match follows_verifications {
+            _ if changes.to_device_events.is_empty() => false,
+            true => machine
+                .store()
+                .get_custom_value(HANDED_OVER)
+                .await?
+                .is_some(),
+            false => true,
+        };
+        let handing_over = match handing_over {
+            true => Some((
+                changes.to_device_events.clone(),
+                self.inner.olm_store.hold_token_save().await,
+            )),
+            false => None,
+        };
         let mut early_dones = self.inner.flow_steps.lock().await;
         pause::at("crypto.sync.taking_in").await;
         early_dones.hold_to_device(machine, &mut changes.to_device_events);
@@ -860,6 +882,25 @@ impl CryptoDriver {
             return Err(CryptoError::Store(OlmStoreError::from(fault).into()));
         }
         let (to_device_events, room_keys) = received?;
+        if let Some((given, held_save)) = handing_over {
+            let steps = handover::verification_events(&given, &to_device_events);
+            let now = store_clock().wall();
+            crash_point!("handover.commit.before");
+            let committed = held_save
+                .commit_with(HANDED_OVER, move |waiting| {
+                    Ok(match follows_verifications {
+                        true => handover::joined(waiting, steps, now)?,
+                        false => handover::appended(waiting, steps, now)?,
+                    })
+                })
+                .await;
+            match committed {
+                Ok(()) => {}
+                Err(OlmStoreError::LeaseLost) => return Err(CryptoError::Outrun),
+                Err(error) => return Err(CryptoError::Store(error.into())),
+            }
+            crash_point!("handover.commit.after");
+        }
         let came_encrypted = to_device_events.iter().any(|event| match event {
             ProcessedToDeviceEvent::Decrypted { raw, .. } => is_verification(raw),
             _ => false,
@@ -878,6 +919,93 @@ impl CryptoDriver {
             room_keys,
             verification_hold,
         })
+    }
+
+    /// Takes in the verification events another process kept for the app,
+    /// which are kept no longer. `None` if there are none, as it is for every
+    /// process but the app, or if they have to go on waiting.
+    ///
+    /// The machine passes over a request of a device it has no keys of, so
+    /// the server is asked for the devices it does not know first, with no
+    /// lease held. How the events end up follows from what is known then:
+    ///
+    /// - The server could not be asked, or tells that the server of a sender
+    ///   did not answer it: they go on waiting, for the next call.
+    /// - The server answered: the machine gets them all. A device the server
+    ///   does not know either is gone, and what it sent with it.
+    /// - A flow that was cancelled, or is older than a verification lasts,
+    ///   is over whoever sent it, and is not asked about.
+    ///
+    /// They are let go of only after the machine has them. Dying in between,
+    /// or losing the lease, has a machine loaded anew take them in again,
+    /// which knows as little of them as this one did.
+    pub(super) async fn receive_handed_over(
+        &self,
+        net: &Net,
+    ) -> Result<Option<Received>, CryptoError> {
+        if !self.follows_verifications() {
+            return Ok(None);
+        }
+        // Without the lease, which taking has other processes wait and the
+        // store written: nearly every time nothing waits.
+        if self
+            .inner
+            .store
+            .get_custom_value(HANDED_OVER)
+            .await?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let mut asked_about = BTreeSet::new();
+        let mut silent_servers = BTreeSet::new();
+        loop {
+            let guard = self.guard().await?;
+            let Some(waiting) = guard.store().get_custom_value(HANDED_OVER).await? else {
+                return Ok(None);
+            };
+            let events = handover::still_mattering(&waiting, store_clock().wall());
+            let mut strangers = BTreeSet::new();
+            for (user, device) in handover::senders_to_know(&events) {
+                if guard.get_device(&user, &device, None).await?.is_none() {
+                    strangers.insert(user);
+                }
+            }
+            let to_ask: BTreeSet<OwnedUserId> =
+                strangers.difference(&asked_about).cloned().collect();
+            if to_ask.is_empty() {
+                let unanswered = strangers
+                    .iter()
+                    .any(|user| silent_servers.contains(user.server_name().as_str()));
+                if unanswered {
+                    return Ok(None);
+                }
+                let received = match events.is_empty() {
+                    true => None,
+                    false => Some(self.receive_sync(&guard, to_device_alone(events)).await?),
+                };
+                crash_point!("handover.replay.after");
+                guard.store().remove_custom_value(HANDED_OVER).await?;
+                return Ok(received);
+            }
+            let (id, request) = guard.query_keys_for_users(to_ask.iter().map(AsRef::as_ref));
+            drop(guard);
+            pause::at("handover.devices.asking").await;
+            // One attempt: the sync that follows must not wait for it, and
+            // the round after that one asks again.
+            let asked =
+                outgoing::ask_for_keys(net, request.device_keys, SendOptions::default()).await;
+            let response = match asked {
+                Ok(response) => response,
+                Err(error) => {
+                    eprintln!("meteor: handed-over verification events keep waiting: {error}");
+                    return Ok(None);
+                }
+            };
+            outgoing::take_in_keys(self, &id, &response, None).await?;
+            asked_about.extend(to_ask);
+            silent_servers.extend(response.failures.keys().cloned());
+        }
     }
 
     /// Returns once no guard is left of the turn this process lost, which
@@ -949,22 +1077,28 @@ impl CryptoDriver {
     }
 }
 
-/// Hands `events` to the machine with nothing else of a sync: no key counts
-/// and no token, which leaves those as they are.
+static NO_DEVICE_CHANGES: LazyLock<DeviceLists> = LazyLock::new(DeviceLists::default);
+static NO_KEY_COUNTS: BTreeMap<OneTimeKeyAlgorithm, UInt> = BTreeMap::new();
+
+/// `events` with nothing else of a sync: no key counts and no token, which
+/// leaves those as they are.
+fn to_device_alone(events: Vec<Raw<AnyToDeviceEvent>>) -> EncryptionSyncChanges<'static> {
+    EncryptionSyncChanges {
+        to_device_events: events,
+        changed_devices: &NO_DEVICE_CHANGES,
+        one_time_keys_counts: &NO_KEY_COUNTS,
+        unused_fallback_keys: None,
+        next_batch_token: None,
+    }
+}
+
 async fn receive_to_device_alone(
     machine: &OlmMachine,
     events: Vec<Raw<AnyToDeviceEvent>>,
     settings: &DecryptionSettings,
 ) -> Result<(Vec<ProcessedToDeviceEvent>, Vec<RoomKeyInfo>), OlmError> {
-    let changes = EncryptionSyncChanges {
-        to_device_events: events,
-        changed_devices: &DeviceLists::default(),
-        one_time_keys_counts: &BTreeMap::new(),
-        unused_fallback_keys: None,
-        next_batch_token: None,
-    };
     machine
-        .receive_sync_changes_msc4186(changes, settings)
+        .receive_sync_changes_msc4186(to_device_alone(events), settings)
         .await
 }
 

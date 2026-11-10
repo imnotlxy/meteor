@@ -18,7 +18,7 @@ use matrix_sdk_crypto::{
     },
 };
 use meteor_faults::crash_point;
-use meteor_net::{Net, SendOptions};
+use meteor_net::{Net, NetError, SendOptions};
 use ruma::{
     OwnedDeviceId, OwnedTransactionId, OwnedUserId, RoomId, TransactionId, UserId,
     api::client::{
@@ -529,23 +529,41 @@ pub(super) async fn query_keys(
     device_keys: BTreeMap<OwnedUserId, Vec<OwnedDeviceId>>,
     host: Option<&dyn OutgoingHost>,
 ) -> Result<get_keys::v3::Response, CryptoError> {
+    let response = ask_for_keys(net, device_keys, SendOptions::until_cancelled()).await?;
+    take_in_keys(driver, request_id, &response, host).await?;
+    Ok(response)
+}
+
+/// The network half of [`query_keys`], for which no lease may be held.
+pub(super) async fn ask_for_keys(
+    net: &Net,
+    device_keys: BTreeMap<OwnedUserId, Vec<OwnedDeviceId>>,
+    options: SendOptions,
+) -> Result<get_keys::v3::Response, NetError> {
     let mut request = get_keys::v3::Request::new();
     request.device_keys = device_keys;
-    let response = net
-        .send_with(request, SendOptions::until_cancelled())
-        .await?;
+    net.send_with(request, options).await
+}
+
+/// Gives the machine the answer to the key query it made as `request_id`.
+pub(super) async fn take_in_keys(
+    driver: &CryptoDriver,
+    request_id: &TransactionId,
+    response: &get_keys::v3::Response,
+    host: Option<&dyn OutgoingHost>,
+) -> Result<(), CryptoError> {
     let guard = driver.guard().await?;
     let changing = driver.identities_changing().await;
-    guard.mark_request_as_sent(request_id, &response).await?;
+    guard.mark_request_as_sent(request_id, response).await?;
     drop(changing);
 
     if response.device_keys.contains_key(guard.user_id()) {
         driver.update_own_verification().await;
     }
     if let Some(host) = host {
-        host.keys_queried(&response);
+        host.keys_queried(response);
     }
-    Ok(response)
+    Ok(())
 }
 
 /// Whom a replaced verified identity keeps a room key from.

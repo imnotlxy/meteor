@@ -25,7 +25,8 @@ class RecordedRequest {
   /// Null until the homeserver answered.
   int? status;
 
-  /// The request's JSON body. Only kept in memory: a login's holds a password,
+  /// The request's JSON body, there from before the request is held or
+  /// refused. Only kept in memory: a login's holds a password,
   /// so it stays out of the log file.
   Map<String, Object?>? jsonBody;
 
@@ -58,6 +59,17 @@ class HeldRequests {
   void release() => _released.complete();
 }
 
+/// Requests answered with a server error in the homeserver's place, as they
+/// are while the homeserver can't be reached.
+class RefusedRequests {
+  RefusedRequests._(this._matches);
+
+  final bool Function(RecordedRequest) _matches;
+  var _stopped = false;
+
+  void stop() => _stopped = true;
+}
+
 /// Changes the JSON answers to requests that match, to show the app something
 /// the homeserver cannot be made to send, such as an event from the past.
 class _JsonRewrite {
@@ -75,6 +87,7 @@ class RequestLog {
   final File _file;
   final List<RecordedRequest> _requests = [];
   final List<HeldRequests> _holds = [];
+  final List<RefusedRequests> _refusals = [];
   final List<_JsonRewrite> _rewrites = [];
 
   /// The app's requests, counted from the moment they arrive at the proxy.
@@ -93,6 +106,18 @@ class RequestLog {
     _holds.add(hold);
     return hold;
   }
+
+  /// Answers every request from now on that [matches] with a server error,
+  /// until stopped. [matches] gets to see the request's JSON body.
+  RefusedRequests refuse(bool Function(RecordedRequest) matches) {
+    final refusal = RefusedRequests._(matches);
+    _refusals.add(refusal);
+    return refusal;
+  }
+
+  bool _refuses(RecordedRequest request) => _refusals.any(
+    (refusal) => !refusal._stopped && refusal._matches(request),
+  );
 
   /// Passes every successful JSON answer from now on to a request that
   /// [matches] through [rewrite], which changes it in place.
@@ -192,6 +217,30 @@ class LoggingProxy {
     return null;
   }
 
+  /// Reads the body of a request that sends JSON, which is small, and keeps
+  /// it with [recorded]. Null for every other request, whose body is still
+  /// to be read.
+  static Future<Uint8List?> _jsonBodyOf(
+    HttpRequest request,
+    RecordedRequest recorded,
+  ) async {
+    if (request.headers.contentType?.mimeType != 'application/json') {
+      return null;
+    }
+    final body = BytesBuilder(copy: false);
+    try {
+      await request.forEach(body.add);
+    } on IOException {
+      return Uint8List(0);
+    }
+    final bytes = body.takeBytes();
+    if (bytes.isNotEmpty) {
+      recorded.jsonBody =
+          jsonDecode(utf8.decode(bytes)) as Map<String, Object?>;
+    }
+    return bytes;
+  }
+
   Future<void> _forward(HttpRequest request) async {
     final recorded = RecordedRequest(
       method: request.method,
@@ -200,6 +249,7 @@ class LoggingProxy {
       actor: request.headers.value(actorHeader),
     );
     log._add(recorded);
+    final sentJson = await _jsonBodyOf(request, recorded);
     await log._untilReleased(recorded);
     final additions = recorded.actor == null && _isLogin(request)
         ? loginResponseAdditions
@@ -210,6 +260,15 @@ class LoggingProxy {
           request.uri.path.endsWith('/auth_metadata')) {
         recorded.status = HttpStatus.notFound;
         request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+        return;
+      }
+      if (log._refuses(recorded)) {
+        recorded.status = HttpStatus.serviceUnavailable;
+        request.response
+          ..statusCode = HttpStatus.serviceUnavailable
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({'errcode': 'M_UNKNOWN', 'error': 'Unavailable'}));
         await request.response.close();
         return;
       }
@@ -251,21 +310,10 @@ class LoggingProxy {
       if (changesAnswer) {
         forwarded.headers.removeAll(HttpHeaders.acceptEncodingHeader);
       }
-      final jsonBody = BytesBuilder(copy: false);
-      final sendsJson =
-          request.headers.contentType?.mimeType == 'application/json';
-      await forwarded.addStream(
-        sendsJson
-            ? request.map((chunk) {
-                jsonBody.add(chunk);
-                return chunk;
-              })
-            : request,
-      );
-      if (jsonBody.isNotEmpty) {
-        recorded.jsonBody = jsonDecode(
-          utf8.decode(jsonBody.takeBytes()),
-        ) as Map<String, Object?>;
+      if (sentJson != null) {
+        forwarded.add(sentJson);
+      } else {
+        await forwarded.addStream(request);
       }
       final answer = await forwarded.close();
 
