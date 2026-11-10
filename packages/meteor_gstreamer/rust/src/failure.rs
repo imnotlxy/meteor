@@ -102,12 +102,7 @@ pub fn remember(missing: &mut Vec<MissingPlugin>, plugin: MissingPlugin) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn init() {
-        if let Err(error) = gst::init() {
-            panic!("GStreamer did not initialize: {error}");
-        }
-    }
+    use crate::test_init::init;
 
     fn h264_decoder_message() -> gst::Message {
         let caps = gst::Caps::builder("video/x-h264")

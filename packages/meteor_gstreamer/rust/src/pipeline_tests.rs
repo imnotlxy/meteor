@@ -33,9 +33,7 @@ impl Fixture {
         let serial = SERIAL
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Err(error) = gst::init() {
-            panic!("GStreamer did not initialize: {error}");
-        }
+        crate::test_init::init();
         let dir = scratch_dir(&format!("gst-{name}"));
         let (sender, events) = mpsc::channel();
         TEST_SINK

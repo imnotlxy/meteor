@@ -36,4 +36,6 @@ mod probe;
 #[cfg(test)]
 #[path = "../../../../native/meteor-net/src/testing/scratch.rs"]
 mod scratch;
+#[cfg(test)]
+mod test_init;
 mod texture;
