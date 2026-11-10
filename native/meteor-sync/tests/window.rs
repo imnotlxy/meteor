@@ -155,3 +155,47 @@ fn the_room_list_runs_once_the_grown_window_is_answered() -> TestResult {
     assert!(connection.is_running());
     Ok(())
 }
+
+#[test]
+fn the_whole_list_is_in_only_once_a_window_covering_it_is_answered() -> TestResult {
+    let mut connection = rooms_connection(None);
+    for position in ["1", "2", "3"] {
+        turn(&mut connection, answer(position, 250))?;
+        assert!(!connection.has_whole_list(), "after answer {position}");
+    }
+    assert!(connection.is_running(), "running says less than that");
+
+    turn(&mut connection, answer("4", 250))?;
+
+    assert!(connection.has_whole_list());
+    Ok(())
+}
+
+#[test]
+fn a_list_that_grew_past_the_window_is_no_longer_whole() -> TestResult {
+    let mut connection = rooms_connection(None);
+    expect_steps(&mut connection, 7, &[(19, false), (6, false)])?;
+    assert!(connection.has_whole_list());
+
+    turn(&mut connection, answer("more", 9))?;
+    assert!(!connection.has_whole_list());
+
+    turn(&mut connection, answer("all", 9))?;
+    assert!(connection.has_whole_list());
+    Ok(())
+}
+
+#[test]
+fn a_failure_and_a_stop_take_the_whole_list_back() -> TestResult {
+    let mut connection = rooms_connection(None);
+    expect_steps(&mut connection, 7, &[(19, false), (6, false)])?;
+    let failed = connection.next_request(RequestInput::default())?;
+    connection.on_failure(failed.token, SyncFailure::Transport)?;
+    assert!(!connection.has_whole_list());
+
+    expect_steps(&mut connection, 7, &[(19, false), (6, false)])?;
+    assert!(connection.has_whole_list());
+    connection.stop();
+    assert!(!connection.has_whole_list());
+    Ok(())
+}

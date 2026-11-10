@@ -316,6 +316,17 @@ impl AccountRuntime for NoConnections {
     fn run<'a>(&'a self, _account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
         Box::pin(std::future::ready(Ok(())))
     }
+
+    fn caught_up<'a>(&'a self, _account: &'a Arc<Account>) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::pending())
+    }
+
+    fn wind_down<'a>(
+        &'a self,
+        _account: &'a Arc<Account>,
+    ) -> BoxFuture<'a, Option<meteor_dto::AccountUnreadData>> {
+        Box::pin(std::future::pending())
+    }
 }
 
 /// Ends each run as told, and then stays up.

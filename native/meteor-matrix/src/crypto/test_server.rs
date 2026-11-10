@@ -184,6 +184,8 @@ pub(crate) struct ServerState {
     /// Answers the connection of a share's room list, and tells which rooms
     /// are joined, once a test sets it.
     pub(crate) share_list: Option<ShareList>,
+    /// The end of the range of each answered request for the room list.
+    pub(crate) listed_up_to: Vec<u64>,
     /// What the connection of the room packs gets next, and what it asked.
     pub(crate) pack_responses: VecDeque<Route>,
     pub(crate) pack_requests: Vec<Value>,
@@ -252,6 +254,7 @@ impl ServerState {
             ring_watch_responses: self.ring_watch_responses.clone(),
             listed_rooms: self.listed_rooms,
             share_list: self.share_list.clone(),
+            listed_up_to: self.listed_up_to.clone(),
             pack_responses: self.pack_responses.clone(),
             pack_requests: self.pack_requests.clone(),
             room_response_unconfirmed: self.room_response_unconfirmed.clone(),
@@ -945,6 +948,8 @@ impl ServerState {
         self.positions
             .insert(new_pos.clone(), self.last_device_change);
         if connection == ROOMS_CONNECTION {
+            let range_end = body["lists"][ALL_ROOMS_LIST]["ranges"][0][1].as_u64();
+            self.listed_up_to.extend(range_end);
             return self.room_response(pos.as_deref(), new_pos);
         }
         if connection == SHARE_ROOMS_CONNECTION

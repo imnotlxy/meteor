@@ -31,7 +31,7 @@ pub(crate) use supervision::probe_backoff;
 
 use crate::accounts::{Account, AccountRuntime};
 use futures_util::future::BoxFuture;
-use meteor_dto::{AccountId, ErrorCode, HubError};
+use meteor_dto::{AccountId, AccountUnreadData, ErrorCode, HubError};
 use std::sync::Arc;
 
 /// Told that the server ended the session of an account. Runs on one of the
@@ -81,6 +81,38 @@ impl AccountRuntime for MatrixRuntime {
             }
             supervision::start(account, session, self.on_session_over.clone());
             Ok(())
+        })
+    }
+
+    fn caught_up<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            match account.session() {
+                Some(session) => {
+                    session
+                        .sync
+                        .until_caught_up(session.crypto.catch_up(), &session.timelines)
+                        .await
+                }
+                // Only the end of the account leaves it without one.
+                None => std::future::pending().await,
+            }
+        })
+    }
+
+    fn wind_down<'a>(
+        &'a self,
+        account: &'a Arc<Account>,
+    ) -> BoxFuture<'a, Option<AccountUnreadData>> {
+        Box::pin(async move {
+            let session = account.session()?;
+            session.sync.stop_syncing().await;
+            session.timelines.settled().await;
+            if session.sync.has_whole_list() {
+                Some(multi::total_of(&session.rooms.snapshot().rows))
+            } else {
+                session.sync.start_syncing();
+                None
+            }
         })
     }
 }

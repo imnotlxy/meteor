@@ -37,13 +37,20 @@ pub(crate) struct Heard {
 pub(crate) struct Heards(
     watch::Sender<Vec<Heard>>,
     Mutex<HashMap<AccountId, RowRevisions>>,
+    /// Whether there is room for more events, as there is unless a test
+    /// plays a user interface that fell behind.
+    watch::Sender<bool>,
 );
 
 type RowRevisions = BTreeMap<OwnedRoomId, u64>;
 
 impl Default for Heards {
     fn default() -> Self {
-        Self(watch::Sender::new(Vec::new()), Mutex::default())
+        Self(
+            watch::Sender::new(Vec::new()),
+            Mutex::default(),
+            watch::Sender::new(true),
+        )
     }
 }
 
@@ -96,6 +103,11 @@ impl Heards {
                 self.add_value("room_summary", decoded(row), account);
             }
         }
+    }
+
+    /// Has everything that waits for room before telling more wait on.
+    pub(crate) fn fall_behind(&self) {
+        self.2.send_replace(false);
     }
 
     pub(crate) fn all(&self) -> Vec<Heard> {
@@ -167,6 +179,14 @@ impl EventSink for Heards {
 
     fn emit_app(&self, event: AppEvent) {
         self.add(event.name(), &event.to_json().unwrap_or_default(), None);
+    }
+
+    fn room_for_events(&self) -> futures_util::future::BoxFuture<'static, ()> {
+        let mut has_room = self.2.subscribe();
+        Box::pin(async move {
+            // Ends with the app, whose tasks end before that.
+            let _ = has_room.wait_for(|has_room| *has_room).await;
+        })
     }
 }
 

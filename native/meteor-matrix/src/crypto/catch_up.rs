@@ -12,6 +12,8 @@ use tokio::sync::watch;
 struct State {
     asked: u64,
     answered: u64,
+    /// The latest request asked for whose answer held no to-device messages.
+    drained: u64,
     /// The connection is talking to the server and has not found the lease
     /// with another process. Otherwise no answer is in sight, and nobody is
     /// to wait for one.
@@ -51,6 +53,33 @@ impl CatchUp {
         let _ = answered.await;
     }
 
+    /// Returns once an answer asked for after this was called held no
+    /// to-device messages: the server has none left for this device. Asks
+    /// again for as long as they keep coming, and waits for the connection
+    /// while it can't get at the server.
+    pub async fn drained(&self) {
+        let mut state = self.state.subscribe();
+        loop {
+            // The sender is `self`.
+            let _ = state.wait_for(|state| state.reachable).await;
+            let mut ticket = None;
+            self.state.send_if_modified(|state| {
+                if state.reachable {
+                    state.asked += 1;
+                    ticket = Some(state.asked);
+                }
+                state.reachable
+            });
+            let Some(ticket) = ticket else {
+                continue;
+            };
+            let answered = state.wait_for(|state| !state.reachable || state.answered >= ticket);
+            if answered.await.is_ok_and(|state| state.drained >= ticket) {
+                return;
+            }
+        }
+    }
+
     /// What a request sent now would answer, if anyone is waiting.
     pub(super) fn wanted(&self) -> Option<u64> {
         let state = *self.state.borrow();
@@ -64,9 +93,13 @@ impl CatchUp {
         let _ = wanted.await;
     }
 
-    pub(super) fn answer(&self, covered: u64) {
+    /// `none_left` says that the answer held no to-device messages.
+    pub(super) fn answer(&self, covered: u64, none_left: bool) {
         self.state.send_modify(|state| {
             state.answered = state.answered.max(covered);
+            if none_left {
+                state.drained = state.drained.max(covered);
+            }
         });
     }
 

@@ -235,6 +235,7 @@ class _MainAppState extends State<MainApp> {
       },
       onResume: () {
         unawaited(_reconnectSyncIfNeeded());
+        unawaited(_catchUpOtherAccounts());
         unawaited(_settings.refreshSystemAccentColor());
       },
       onExitRequested: () async {
@@ -348,6 +349,14 @@ class _MainAppState extends State<MainApp> {
       }
     } on HubException {
       // Sync reconnects on its own; this is only a shortcut.
+    }
+  }
+
+  Future<void> _catchUpOtherAccounts() async {
+    try {
+      await Hub.catchUpOtherAccounts();
+    } on HubException {
+      // The next return to the app asks again.
     }
   }
 

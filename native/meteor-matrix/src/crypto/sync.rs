@@ -199,6 +199,7 @@ impl E2eeSync {
             }
         };
         pause::at("crypto.sync.store.before").await;
+        let none_left = batch.encryption.to_device_events.is_empty();
         let changes = match self.store_batch(&guard, &batch).await {
             Ok(changes) => changes,
             Err(error) => {
@@ -209,7 +210,7 @@ impl E2eeSync {
         self.connection.commit(batch.id())?;
         drop(guard);
         if let Some(covered) = covered {
-            self.driver.catch_up().answer(covered);
+            self.driver.catch_up().answer(covered, none_left);
         }
         self.driver.wake_outgoing();
         Ok(Round::Applied(changes))

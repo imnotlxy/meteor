@@ -367,12 +367,14 @@ impl Connection {
         self.rooms.as_ref().is_some_and(|rooms| rooms.running)
     }
 
-    /// The last answer committed was to a window over every room, so the
-    /// list stored is all of it as of that answer.
+    /// The last answer committed since the connection last started over
+    /// reached the end of the room list as the server counted it then, which
+    /// the first answers of a growing window do not. Always false on the e2ee
+    /// connection.
     pub fn has_whole_list(&self) -> bool {
         self.rooms
             .as_ref()
-            .is_some_and(|rooms| rooms.window.covers_all())
+            .is_some_and(|rooms| !rooms.single_look && rooms.window.covers_all())
     }
 
     /// Sync fails although the server proved reachable after each failure,

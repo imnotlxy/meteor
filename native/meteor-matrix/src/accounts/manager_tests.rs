@@ -9,11 +9,11 @@ use crate::accounts::{
 use crate::crypto::pause;
 use crate::testing::{OtherProcess, scratch_dir};
 use futures_util::{FutureExt, future::BoxFuture};
-use meteor_dto::{AccountId, ErrorCode, HubError, SyncState, SyncStatusData};
+use meteor_dto::{AccountId, AccountUnreadData, ErrorCode, HubError, SyncState, SyncStatusData};
 use meteor_timeline::snapshot::SnapshotItems;
 use serde_json::json;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     path::Path,
     sync::{
@@ -109,6 +109,11 @@ struct Script {
     restores: AtomicUsize,
     live_tasks: Arc<AtomicUsize>,
     running: watch::Sender<Vec<String>>,
+    caught_up: watch::Sender<HashSet<String>>,
+    /// Accounts whose room list turns out longer as they wind down, once.
+    grown_lists: Mutex<HashSet<String>>,
+    wound_down_early: Notify,
+    unread_at_the_end: Mutex<HashMap<String, AccountUnreadData>>,
 }
 
 /// A restore that waits, as one does for another process to give up an
@@ -121,6 +126,13 @@ struct HeldRestore {
 }
 
 impl Script {
+    /// The server has nothing more for `id`.
+    fn catch_up(&self, id: &str) {
+        self.caught_up.send_modify(|ids| {
+            ids.insert(id.to_owned());
+        });
+    }
+
     /// Holds the next restore of `id` only.
     fn hold_restore(&self, id: &str) -> Arc<HeldRestore> {
         let held = Arc::new(HeldRestore::default());
@@ -266,6 +278,40 @@ impl AccountRuntime for Script {
             self.running
                 .send_modify(|running| running.push(account.id().to_string()));
             Self::outcome(&self.failing_runs, account)
+        })
+    }
+
+    fn caught_up<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let mut caught_up = self.caught_up.subscribe();
+            let reached = caught_up.wait_for(|ids| ids.contains(account.id().as_str()));
+            assert!(reached.await.is_ok());
+        })
+    }
+
+    fn wind_down<'a>(
+        &'a self,
+        account: &'a Arc<Account>,
+    ) -> BoxFuture<'a, Option<AccountUnreadData>> {
+        Box::pin(async move {
+            let id = account.id().as_str();
+            let grew = self
+                .grown_lists
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(id);
+            if grew {
+                self.caught_up.send_modify(|ids| {
+                    ids.remove(id);
+                });
+                self.wound_down_early.notify_one();
+                return None;
+            }
+            let unread = self
+                .unread_at_the_end
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            Some(unread.get(id).copied().unwrap_or_default())
         })
     }
 }
@@ -803,6 +849,74 @@ async fn a_failed_switch_goes_back_to_the_account_it_left() {
         [RESTORED, SWITCHING, SWITCHING, RESTORED]
     );
     assert_eq!(layout::main_account_dir(&app).id(), Some("a"));
+}
+
+#[tokio::test]
+async fn a_switch_to_an_account_that_just_failed_behind_tells_of_it_alone() {
+    let app = scratch_dir("switch-to-failed-behind");
+    signed_in(&app, "a", 1);
+    signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    let coming_up = fixture.script.hold_restore("b");
+    fixture.script.fail_restore("b", ErrorCode::NeedsSignIn);
+    fixture.manager.configure(app.to_path_buf()).await;
+    coming_up.reached.notified().await;
+    let left = account_of(&fixture.manager, "a");
+    let leaving = left.tasks().clone();
+    let creating = pause::arm(CREATING_THE_CHAT_BACKGROUNDS);
+    let created = tokio::spawn(async move { left.chat_background_dir().await });
+    creating.until_arrived().await;
+
+    let issued = fixture.manager.issue(None);
+    let manager = fixture.manager.clone();
+    let switch = tokio::spawn(async move { manager.switch_account(&issued, "b").await });
+    leaving.token().cancelled().await;
+    coming_up.released.notify_one();
+    coming_up.returning.notified().await;
+    creating.release();
+    let switched = switch.await;
+
+    assert!(matches!(&switched, Ok(Err(error)) if error.code == ErrorCode::NeedsSignIn));
+    assert!(created.await.is_ok());
+    assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("a"));
+    assert_eq!(
+        fixture.sink.app_events(),
+        [RESTORED, SWITCHING, SWITCHING, RESTORED]
+    );
+}
+
+#[tokio::test]
+async fn an_account_failing_behind_a_switch_is_told_of_after_the_switch() {
+    let app = scratch_dir("failed-behind-a-switch");
+    signed_in(&app, "a", 1);
+    signed_in(&app, "b", 2);
+    signed_in(&app, "c", 3);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    let failing = fixture.script.hold_restore("b");
+    fixture.script.fail_restore("b", ErrorCode::Unknown);
+    let coming_up = fixture.script.hold_restore("c");
+    fixture.manager.configure(app.to_path_buf()).await;
+    failing.reached.notified().await;
+    coming_up.reached.notified().await;
+    let coming_to_front = fixture.script.hold_restore("c");
+
+    let issued = fixture.manager.issue(None);
+    let manager = fixture.manager.clone();
+    let switch = tokio::spawn(async move { manager.switch_account(&issued, "c").await });
+    coming_to_front.reached.notified().await;
+    failing.released.notify_one();
+    failing.returning.notified().await;
+    let told_during_the_switch = fixture.sink.app_events();
+    coming_to_front.released.notify_one();
+    let switched = switch.await;
+    fixture.manager.background_starts_finished().await;
+
+    assert!(matches!(switched, Ok(Ok(()))), "{switched:?}");
+    assert_eq!(told_during_the_switch, [RESTORED, SWITCHING]);
+    assert_eq!(
+        fixture.sink.app_events(),
+        [RESTORED, SWITCHING, RESTORED, ACCOUNTS_CHANGED]
+    );
 }
 
 #[tokio::test]
@@ -1497,4 +1611,196 @@ async fn a_start_waiting_for_its_turn_can_be_called_off_by_the_move_ahead_of_it(
 
     assert!(fixture.manager.account(&id("b")).is_none());
     assert_eq!(fixture.script.live_tasks.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn on_a_phone_an_account_behind_comes_up_and_leaves_once_it_caught_up() {
+    let app = scratch_dir("catches-up");
+    signed_in(&app, "a", 1);
+    let b = signed_in(&app, "b", 2);
+    signed_in(&app, "c", 3);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    fixture.manager.configure(app.to_path_buf()).await;
+    fixture.script.until_running("b").await;
+    fixture.script.until_running("c").await;
+    assert_eq!(fixture.script.restores.load(Ordering::SeqCst), 3);
+
+    fixture.script.catch_up("a");
+    fixture.script.catch_up("b");
+    fixture.manager.background_start_finished(&b).await;
+
+    assert!(fixture.manager.account(&id("b")).is_none());
+    assert!(b.lock().is_ok());
+    assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("a"));
+    assert!(account_of(&fixture.manager, "a").is_running());
+    assert!(account_of(&fixture.manager, "c").is_running());
+    assert_eq!(fixture.script.live_tasks.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        fixture.sink.app_events().last().map(String::as_str),
+        Some(ACCOUNTS_CHANGED)
+    );
+}
+
+#[tokio::test]
+async fn on_a_phone_the_card_keeps_the_unread_total_the_account_wound_down_with() {
+    let app = scratch_dir("catches-up-card");
+    signed_in(&app, "a", 1);
+    let b = signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    let total = AccountUnreadData {
+        unread_count: 7,
+        unread_mentions_count: 2,
+    };
+    fixture
+        .script
+        .unread_at_the_end
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert("b".to_owned(), total);
+    fixture.manager.configure(app.to_path_buf()).await;
+    fixture.script.until_running("b").await;
+    account_of(&fixture.manager, "b").publish_unread(AccountUnreadData {
+        unread_count: 1,
+        unread_mentions_count: 0,
+    });
+
+    fixture.script.catch_up("b");
+    fixture.manager.background_start_finished(&b).await;
+
+    assert!(fixture.manager.account(&id("b")).is_none());
+    assert_eq!(b.card().unread, total);
+}
+
+#[tokio::test]
+async fn on_a_phone_an_account_whose_list_grew_as_it_wound_down_catches_up_again() {
+    let app = scratch_dir("catches-up-grew");
+    signed_in(&app, "a", 1);
+    let b = signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    fixture
+        .script
+        .grown_lists
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert("b".to_owned());
+    fixture.manager.configure(app.to_path_buf()).await;
+    fixture.script.until_running("b").await;
+
+    fixture.script.catch_up("b");
+    fixture.script.wound_down_early.notified().await;
+    let issued = fixture.manager.issue(None);
+    assert!(fixture.manager.switch_account(&issued, "a").await.is_ok());
+    assert!(account_of(&fixture.manager, "b").is_running());
+
+    fixture.script.catch_up("b");
+    fixture.manager.background_start_finished(&b).await;
+    assert!(fixture.manager.account(&id("b")).is_none());
+    assert_eq!(fixture.script.restores.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn on_a_phone_coming_back_does_not_start_an_account_that_is_still_coming_up() {
+    let app = scratch_dir("catches-up-once");
+    signed_in(&app, "a", 1);
+    let b = signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    let held = fixture.script.hold_restore("b");
+    fixture.manager.configure(app.to_path_buf()).await;
+    held.reached.notified().await;
+
+    fixture.manager.catch_up_behind().await;
+    held.released.notify_one();
+    fixture.script.until_running("b").await;
+    fixture.script.catch_up("b");
+    fixture.manager.background_start_finished(&b).await;
+
+    assert_eq!(fixture.script.restores.load(Ordering::SeqCst), 2);
+    assert!(fixture.manager.account(&id("b")).is_none());
+    assert!(b.lock().is_ok());
+}
+
+#[tokio::test]
+async fn on_a_phone_an_account_brought_to_the_front_while_catching_up_stays() {
+    let app = scratch_dir("catches-up-in-front");
+    signed_in(&app, "a", 1);
+    let b = signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    fixture.manager.configure(app.to_path_buf()).await;
+    fixture.script.until_running("b").await;
+    let behind = account_of(&fixture.manager, "b");
+
+    let issued = fixture.manager.issue(None);
+    assert!(fixture.manager.switch_account(&issued, "b").await.is_ok());
+    fixture.script.catch_up("b");
+    fixture.manager.background_start_finished(&b).await;
+
+    assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("b"));
+    assert!(Arc::ptr_eq(&behind, &account_of(&fixture.manager, "b")));
+    assert!(behind.is_running());
+    assert_eq!(fixture.script.restores.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn on_a_phone_an_account_ended_while_catching_up_is_let_go_of() {
+    let app = scratch_dir("catches-up-ended");
+    signed_in(&app, "a", 1);
+    let b = signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    fixture.manager.configure(app.to_path_buf()).await;
+    fixture.script.until_running("b").await;
+
+    let issued = fixture.manager.issue(None);
+    assert!(fixture.manager.switch_account(&issued, "b").await.is_ok());
+    let issued = fixture.manager.issue(None);
+    assert!(fixture.manager.switch_account(&issued, "a").await.is_ok());
+    fixture.manager.background_start_finished(&b).await;
+
+    assert!(fixture.manager.account(&id("b")).is_none());
+    assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("a"));
+}
+
+#[tokio::test]
+async fn on_a_phone_coming_back_lets_the_accounts_behind_catch_up_again() {
+    let app = scratch_dir("catches-up-again");
+    signed_in(&app, "a", 1);
+    let b = signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    fixture.manager.configure(app.to_path_buf()).await;
+    fixture.script.until_running("b").await;
+
+    fixture.manager.catch_up_behind().await;
+    assert_eq!(fixture.script.restores.load(Ordering::SeqCst), 2);
+    fixture.script.catch_up("b");
+    fixture.manager.background_start_finished(&b).await;
+    assert!(fixture.manager.account(&id("b")).is_none());
+
+    fixture.manager.catch_up_behind().await;
+    fixture.manager.background_start_finished(&b).await;
+
+    assert_eq!(fixture.script.restores.load(Ordering::SeqCst), 3);
+    assert!(fixture.manager.account(&id("b")).is_none());
+    assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("a"));
+}
+
+#[tokio::test]
+async fn with_all_accounts_online_one_that_caught_up_stays_and_coming_back_starts_nothing() {
+    let app = scratch_dir("stays-online");
+    signed_in(&app, "a", 1);
+    let b = signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::AllOnline);
+    fixture.script.catch_up("b");
+    fixture.script.fail_restore("b", ErrorCode::Network);
+    fixture.manager.configure(app.to_path_buf()).await;
+    fixture.manager.background_start_finished(&b).await;
+    fixture.script.allow_restore("b");
+
+    fixture.manager.catch_up_behind().await;
+    fixture.manager.background_start_finished(&b).await;
+    assert_eq!(fixture.script.restores.load(Ordering::SeqCst), 2);
+
+    let issued = fixture.manager.issue(None);
+    assert!(fixture.manager.switch_account(&issued, "b").await.is_ok());
+    let issued = fixture.manager.issue(None);
+    assert!(fixture.manager.switch_account(&issued, "a").await.is_ok());
+    assert!(account_of(&fixture.manager, "b").is_running());
 }

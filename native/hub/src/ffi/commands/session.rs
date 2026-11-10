@@ -77,6 +77,10 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             }
             unit()
         })),
+        "catch_up_other_accounts" => Ok(Box::pin(async move {
+            call.manager.catch_up_behind().await;
+            unit()
+        })),
         "list_accounts" => Ok(Box::pin(async move {
             CommandOutput::json(&call.manager.list_accounts().await)
         })),

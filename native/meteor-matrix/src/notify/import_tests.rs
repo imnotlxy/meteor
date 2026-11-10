@@ -3,6 +3,7 @@
 //! store is one upgrade behind: the push process runs out of `push_process`.
 
 use super::{ActionOutcome, NotificationScope, Resolving, fetch, perform_action};
+use crate::accounts::SyncPolicy;
 use crate::accounts::layout::AccountDir;
 use crate::crypto::{
     CryptoDriver, Holder, pause,
@@ -434,6 +435,72 @@ async fn the_app_waits_for_a_push_that_is_upgrading_the_store() {
     };
     let (app, ()) = tokio::join!(starting, upgraded);
 
+    app.stop().await;
+}
+
+/// The account of the upgraded app that is not the one in front, signed in
+/// on the server of the one that is.
+fn account_behind(account: &NotImported) -> AccountDir {
+    let accounts = must(fs::read_dir(account.root.join("accounts")));
+    let mut others = accounts
+        .map(|entry| must(entry).path())
+        .filter(|path| path != account.account.path());
+    let Some(path) = others.next() else {
+        panic!("the fixture has one account only");
+    };
+    let session_file = path.join("meteor_session.json");
+    let mut session: Value = must(serde_json::from_slice(&must(fs::read(&session_file))));
+    let matrix = &session["session"]["Matrix"];
+    let user = matrix["user_id"].as_str().unwrap_or_default().to_owned();
+    let device = matrix["device_id"].as_str().unwrap_or_default().to_owned();
+    session["homeserver_url"] = json!(format!("{}/", account.server.url));
+    session["session"]["Matrix"]["access_token"] = json!(format!("{user}/{device}"));
+    must(fs::write(&session_file, must(serde_json::to_vec(&session))));
+    let behind = AccountDir::at(path);
+    assert!(must(is_pending(&behind)));
+    behind
+}
+
+async fn start_on_a_phone(account: NotImported) -> App {
+    let NotImported { root, server, .. } = account;
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+    App::under(SyncPolicy::ForegroundOnly, server, root, runtime, ender).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_imports_the_account_behind_when_it_starts() {
+    let account = NotImported::new("import-behind").await;
+    let behind = account_behind(&account);
+    let in_front = account.account.clone();
+
+    let app = start_on_a_phone(account).await;
+    app.manager.background_start_finished(&behind).await;
+
+    assert!(!must(is_pending(&behind)));
+    assert!(behind.native().join(STATE_DATABASE).exists());
+    assert_eq!(app.foreground().dir(), &in_front);
+    assert_eq!(app.manager.accounts().len(), 1);
+    app.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_leaves_the_account_behind_to_a_push_that_is_upgrading_its_store() {
+    let account = NotImported::new("import-behind-waits").await;
+    let behind = account_behind(&account);
+    let upgrading = must(take_migration_turn(&behind).await);
+    let waiting = pause::arm("import.turn.taken");
+
+    // The account in front does not wait for the one behind.
+    let app = start_on_a_phone(account).await;
+    waiting.until_arrived().await;
+    assert!(must(is_pending(&behind)));
+    assert!(!behind.native().join(STATE_DATABASE).exists());
+    waiting.release();
+    drop(upgrading);
+    app.manager.background_start_finished(&behind).await;
+
+    assert!(!must(is_pending(&behind)));
     app.stop().await;
 }
 

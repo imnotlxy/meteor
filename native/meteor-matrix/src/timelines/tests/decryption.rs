@@ -13,7 +13,7 @@ use crate::runtime::{
     MatrixRuntime,
     testing::{App, SessionEnder},
 };
-use futures_util::StreamExt;
+use futures_util::{StreamExt, poll};
 use matrix_sdk_crypto::{
     DecryptionSettings, EncryptionSettings, EncryptionSyncChanges, RoomEventDecryptionResult,
     TrustRequirement, UserIdentity,
@@ -588,6 +588,64 @@ async fn other_news_of_a_room_does_not_tell_of_a_message_waiting_for_its_key() {
     assert!(row_awaits_key(&chat));
     at_once.release();
     chat.app.heard.until(|_| row_reads(&chat, "secret")).await;
+}
+
+#[tokio::test]
+async fn settling_waits_for_the_answer_a_message_without_its_key_waits_for() {
+    let chat = Chat::start("settled-held-key", true).await;
+    let bob = Writer::new(&chat).await;
+    let _long_polls = long_poll_under_way(&chat).await;
+    let at_once = chat.app.server.requests.hold("timeout=0");
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+    chat.say(vec![event]).await;
+    at_once.until_arrived().await;
+
+    let mut settled = std::pin::pin!(chat.session.timelines.settled());
+    assert!(poll!(&mut settled).is_pending());
+    chat.all_taken().await;
+    assert!(poll!(&mut settled).is_pending(), "the key is yet to come");
+    at_once.release();
+    settled.await;
+
+    assert!(row_reads(&chat, "secret"));
+}
+
+#[tokio::test]
+async fn settling_reads_what_a_key_opens_that_came_in_after_its_message_was_given_up() {
+    let chat = Chat::start("settled-late-key", true).await;
+    let bob = Writer::new(&chat).await;
+    chat.app.server.state().to_device_limit = Some(0);
+    bob.device.send_room_key(ALICE, room()).await;
+    let (event, _) = bob.encrypted("$a", plain("secret"), 1).await;
+    chat.say(vec![event]).await;
+    chat.app
+        .heard
+        .until(|_| row_tells_undecryptable(&chat))
+        .await;
+    // Nothing but the question below is on its way to the timelines.
+    let rooms = HeldAnswers::default();
+    let kept_back = Route::with_status("502 Bad Gateway", json!({})).held_by(&rooms);
+    let connection = ROOMS_CONNECTION.to_owned();
+    chat.app
+        .server
+        .state()
+        .outages
+        .push((connection, kept_back));
+    rooms.until_arrived().await;
+    chat.all_taken().await;
+    let taking = pause::arm("timelines.commit.taking");
+    let mut settled = std::pin::pin!(chat.session.timelines.settled());
+    assert!(poll!(&mut settled).is_pending());
+    taking.until_arrived().await;
+
+    chat.app.server.state().to_device_limit = None;
+    chat.session.crypto.catch_up().drained().await;
+    chat.session.crypto.catch_up().drained().await;
+    taking.release();
+    settled.await;
+
+    assert!(row_reads(&chat, "secret"));
 }
 
 /// A server that keeps the connection and never answers fails only after

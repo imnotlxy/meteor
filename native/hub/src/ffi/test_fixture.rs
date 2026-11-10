@@ -3,7 +3,7 @@
 
 use super::events::DartEvents;
 use futures_util::future::BoxFuture;
-use meteor_dto::{HubError, SyncState, SyncStatusData};
+use meteor_dto::{AccountUnreadData, HubError, SyncState, SyncStatusData};
 use meteor_matrix::accounts::{Account, AccountManager, AccountRuntime, SyncPolicy};
 use meteor_net::testing::{ScratchDir, scratch_dir};
 use serde_json::json;
@@ -22,6 +22,17 @@ impl AccountRuntime for StartsAnything {
         account.publish_sync_state(SyncStatusData::without_error(SyncState::Idle));
         self.0.add_permits(1);
         Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn caught_up<'a>(&'a self, _account: &'a Arc<Account>) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::pending())
+    }
+
+    fn wind_down<'a>(
+        &'a self,
+        _account: &'a Arc<Account>,
+    ) -> BoxFuture<'a, Option<AccountUnreadData>> {
+        Box::pin(std::future::pending())
     }
 }
 

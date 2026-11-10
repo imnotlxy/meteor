@@ -24,8 +24,10 @@ use tokio_util::sync::CancellationToken;
 pub enum SyncPolicy {
     /// Every account that can start runs at once.
     AllOnline,
-    /// Only the foreground account runs; the others hear of news through push
-    /// and catch up when they come to the front.
+    /// Only the foreground account stays connected; the others hear of news
+    /// through push. Each of them comes up behind it when the app starts,
+    /// comes back or signs another account in, and leaves again once it has
+    /// what the server held for it, so that switching to it finds its rooms.
     ForegroundOnly,
 }
 
@@ -56,6 +58,19 @@ pub trait AccountRuntime: Send + Sync {
 
     /// Starts the account's sync and background work, as its tasks.
     fn run<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>>;
+
+    /// Returns once the running account has all the server held for it. Takes
+    /// as long as the server stays out of reach.
+    fn caught_up<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, ()>;
+
+    /// Disconnects the account that caught up and returns its unread total,
+    /// counted from its rooms once all it took in is dealt with, so that
+    /// nothing is under way when it ends. `None` if more came up meanwhile
+    /// than it has: then it is connected again and has yet to catch up.
+    fn wind_down<'a>(
+        &'a self,
+        account: &'a Arc<Account>,
+    ) -> BoxFuture<'a, Option<AccountUnreadData>>;
 }
 
 /// The open accounts. A std lock: it is only ever held to clone or swap an
@@ -121,7 +136,7 @@ impl Issued {
 
 /// How a background start ended without failing.
 enum CameUp {
-    Yes,
+    Yes(Arc<Account>),
     CalledOff,
 }
 
@@ -258,13 +273,31 @@ impl AccountManager {
         if restored.is_err() && !continued {
             self.emit_app(AppEvent::SessionRestored(false));
         }
-        if self.policy == SyncPolicy::AllOnline {
-            self.start_in_background(&app_dir);
+        self.start_in_background(&app_dir);
+    }
+
+    /// Lets the accounts behind the one in front catch up where they do not
+    /// stay connected, which is what coming back to the app asks for. Those
+    /// that stay connected need nothing.
+    pub async fn catch_up_behind(&self) {
+        let _moves = self.moves.lock().await;
+        self.let_others_catch_up();
+    }
+
+    /// The caller holds [`Self::moves`].
+    pub(super) fn let_others_catch_up(&self) {
+        if self.policy == SyncPolicy::ForegroundOnly
+            && let Some(app_dir) = self.app_dir()
+        {
+            self.start_in_background(app_dir);
         }
     }
 
     /// The account in front cannot be held up by these, and one failing or
-    /// waiting says nothing about the others.
+    /// waiting says nothing about the others. Coming up is also what imports
+    /// an account's old data and upgrades its stores, so no account waits for
+    /// its turn in front with that. The caller holds [`Self::moves`], as
+    /// whoever needs the files of an account calls its start off under it.
     fn start_in_background(&self, app_dir: &Path) {
         let Some(this) = self.this.upgrade() else {
             return;
@@ -272,7 +305,7 @@ impl AccountManager {
         // Held throughout, so that a start ending at once finds itself listed.
         let mut starts = self.lock_background_starts();
         for (dir, card) in layout::signed_in_account_dirs(app_dir) {
-            if dir.waits_for_sign_in(&card) || self.is_open(&dir) {
+            if dir.waits_for_sign_in(&card) || self.is_open(&dir) || starts.contains_key(&dir) {
                 continue;
             }
             let called_off = CancellationToken::new();
@@ -289,14 +322,32 @@ impl AccountManager {
 
     async fn start_behind(self: Arc<Self>, dir: AccountDir, called_off: CancellationToken) {
         match self.come_up_behind(&dir, &called_off).await {
-            Ok(CameUp::Yes) => self.emit_app(AppEvent::AccountsChanged(())),
+            Ok(CameUp::Yes(account)) => {
+                if self.policy == SyncPolicy::ForegroundOnly {
+                    self.leave_once_caught_up(&account, &called_off).await;
+                }
+            }
             Ok(CameUp::CalledOff) => {}
             Err(error) => {
                 eprintln!("meteor: starting an account failed: {}", error.message);
-                self.emit_app(AppEvent::AccountsChanged(()));
+                self.tell_of_failed_start(&called_off).await;
             }
         }
         self.lock_background_starts().remove(&dir);
+    }
+
+    /// Said between moves, so that what Dart hears of a move is the same
+    /// whatever happens behind it. A move that calls the start off deals with
+    /// the account, and tells of it, itself.
+    async fn tell_of_failed_start(&self, called_off: &CancellationToken) {
+        let _moves = tokio::select! {
+            biased;
+            () = called_off.cancelled() => return,
+            moves = self.moves.lock() => moves,
+        };
+        if !called_off.is_cancelled() {
+            self.emit_app(AppEvent::AccountsChanged(()));
+        }
     }
 
     /// Ends soon once `called_off`: whoever does that holds [`Self::moves`]
@@ -335,7 +386,41 @@ impl AccountManager {
         }
         account.record_card(|card| card.needs_sign_in = false).await;
         self.install(&account, false);
-        self.run(&account).await.map(|()| CameUp::Yes)
+        self.run(&account).await?;
+        self.emit_app(AppEvent::AccountsChanged(()));
+        Ok(CameUp::Yes(account))
+    }
+
+    /// Ends `account`, which came up behind the one in front, once it has
+    /// what the server held for it, unless the user brought it to the front
+    /// meanwhile: then it just stays connected. Whoever calls this off or
+    /// ends the account deals with it from there.
+    async fn leave_once_caught_up(&self, account: &Arc<Account>, called_off: &CancellationToken) {
+        let ended = account.tasks().token();
+        loop {
+            tokio::select! {
+                biased;
+                () = called_off.cancelled() => return,
+                () = ended.cancelled() => return,
+                () = self.runtime.caught_up(account) => {}
+            }
+            // Nothing can bring the account to the front under this, and
+            // winding down waits for nothing the server has to answer.
+            let _moves = tokio::select! {
+                biased;
+                () = called_off.cancelled() => return,
+                moves = self.moves.lock() => moves,
+            };
+            if self.is_in_front(account) || !account.is_running() {
+                return;
+            }
+            if let Some(unread) = self.runtime.wind_down(account).await {
+                account.keep_on_card(unread).await;
+                self.end(account).await;
+                self.emit_app(AppEvent::AccountsChanged(()));
+                return;
+            }
+        }
     }
 
     /// For a caller holding [`Self::moves`] that needs the files of `dir`:
@@ -365,6 +450,16 @@ impl AccountManager {
             .map(|(_, start)| start)
             .collect();
         for start in starts {
+            assert!(start.finished.await.is_ok());
+        }
+    }
+
+    /// Returns once the background start of `dir` is over, with all that
+    /// follows from it.
+    #[cfg(test)]
+    pub(crate) async fn background_start_finished(&self, dir: &AccountDir) {
+        let start = self.lock_background_starts().remove(dir);
+        if let Some(start) = start {
             assert!(start.finished.await.is_ok());
         }
     }

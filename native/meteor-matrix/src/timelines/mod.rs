@@ -108,6 +108,9 @@ pub(crate) struct Commit {
     opened: Vec<OwnedRoomId>,
     /// Of the typing lists, stamped on arrival: a clear after that drops them.
     typing_epoch: u64,
+    /// Told once all that was handed over before is dealt with; see
+    /// [`Timelines::settled`].
+    settled: Option<tokio::sync::oneshot::Sender<()>>,
     /// Tells a test that all commits before it were taken.
     #[cfg(test)]
     taken: Option<tokio::sync::oneshot::Sender<()>>,
@@ -146,6 +149,7 @@ impl Commit {
             left,
             opened: Vec::new(),
             typing_epoch: 0,
+            settled: None,
             #[cfg(test)]
             taken: None,
         };
@@ -232,6 +236,9 @@ struct Inner {
     commit_receiver: Mutex<Option<mpsc::UnboundedReceiver<Commit>>>,
     caught_up: mpsc::UnboundedSender<LackingKeys>,
     caught_up_receiver: Mutex<Option<mpsc::UnboundedReceiver<LackingKeys>>>,
+    /// How many commits have events waiting for the e2ee connection's next
+    /// answer before they count as undecryptable.
+    awaiting_catch_up: std::sync::atomic::AtomicUsize,
     unbounded_receiver: Mutex<Option<mpsc::UnboundedReceiver<(OwnedRoomId, OwnedEventId)>>>,
 }
 
@@ -365,6 +372,7 @@ impl Timelines {
                 commit_receiver: Mutex::new(Some(commit_receiver)),
                 caught_up,
                 caught_up_receiver: Mutex::new(Some(caught_up_receiver)),
+                awaiting_catch_up: Default::default(),
                 unbounded_receiver: Mutex::new(Some(unbounded_receiver)),
             }),
         };
@@ -390,6 +398,22 @@ impl Timelines {
         }
         commit.typing_epoch = lock(&self.inner.typing).epoch();
         let _ = self.inner.commits.send(commit);
+    }
+
+    /// Returns once the commits handed over so far are dealt with: their
+    /// events went through decryption, those that lacked a key had the one
+    /// more answer of the e2ee connection they wait for, and whatever the
+    /// keys in the crypto store open by then is stored readable with the
+    /// room list worded from it. Keys that have yet to reach this device are
+    /// not waited for. Returns as well when the account ends.
+    pub(crate) async fn settled(&self) {
+        let (settled, all_settled) = tokio::sync::oneshot::channel();
+        self.committed(Commit {
+            settled: Some(settled),
+            ..Commit::default()
+        });
+        // Dropped unanswered only as the account ends.
+        let _ = all_settled.await;
     }
 
     fn core_of(&self, room_id: &RoomId) -> Arc<Mutex<RoomCore>> {

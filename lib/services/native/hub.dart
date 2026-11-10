@@ -2107,6 +2107,11 @@ final class ForegroundHub extends AccountCommands {
     return json == null ? const [] : AccountSummary.listFromJson(json);
   }
 
+  /// Lets the accounts behind the one in front fetch what they missed where
+  /// they do not stay connected, as on phones. Returns before they have.
+  Future<void> catchUpOtherAccounts() =>
+      _noAccount._call('catch_up_other_accounts');
+
   /// Leaves the calls of every account, as quitting does.
   Future<void> leaveAllCalls() => _noAccount._call('leave_all_calls');
 

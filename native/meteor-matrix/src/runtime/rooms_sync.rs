@@ -130,6 +130,11 @@ pub(super) async fn run(
             Ok(outgoing) => outgoing,
             Err(busy) => return PairEnd::Failed(format!("{busy:?}")),
         };
+        // Whole only here, with the commit that made it so handed on to
+        // those who work on it.
+        running
+            .control()
+            .note_whole_list(connection.has_whole_list());
         session.rooms.sync_request_leaves();
         let token = outgoing.token;
         let options = SendOptions::default().with_timeout(outgoing.deadline);
@@ -153,6 +158,11 @@ pub(super) async fn run(
                     Ok((outcome, holds)) => {
                         if let Err(stale) = connection.commit(batch.id()) {
                             return PairEnd::Failed(stale.to_string());
+                        }
+                        // A stop may drop this before the next request says so.
+                        if !connection.has_whole_list() {
+                            running.control().note_whole_list(false);
+                            pause::at("rooms.sync.list_not_whole").await;
                         }
                         publish_account_changes(&running.account, session, &batch, &outcome).await;
                         after_commit(running, &batch, outcome, holds, &mut count_watch);

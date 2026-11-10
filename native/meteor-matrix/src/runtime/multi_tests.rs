@@ -4,13 +4,18 @@
 
 use super::super::MatrixRuntime;
 use super::super::testing::{App, Heard, SessionEnder, member, new_room};
+use crate::accounts::AccountRuntime;
 use crate::accounts::{Account, PasswordLogin, SyncPolicy};
-use crate::crypto::test_server::{ALICE, BOB, TestServer, lease_as_another_process};
+use crate::crypto::pause::{self, Pause};
+use crate::crypto::test_server::{ALICE, BOB, TestDevice, TestServer, lease_as_another_process};
 use crate::ops::{TEST_HEARTBEAT, set_own_presence};
 use meteor_dto::{AccountId, AccountSummaryData, AccountUnreadData, ErrorCode};
-use meteor_net::testing::Route;
+use meteor_net::testing::{HeldAnswers, Route};
+use meteor_sync::{E2EE_CONNECTION, ROOMS_CONNECTION};
+use ruma::{RoomId, serde::Raw};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::pin::pin;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -28,9 +33,26 @@ struct TwoAccounts {
 }
 
 async fn two_accounts(name: &str, policy: SyncPolicy) -> TwoAccounts {
+    let two = bob_just_logged_in(name, policy, |_| {}).await;
+    if policy == SyncPolicy::ForegroundOnly {
+        // The login had alice catch up behind bob, which nothing is to
+        // mistake for what it does afterwards.
+        let alice = two.alice.dir();
+        two.app.manager.background_start_finished(alice).await;
+    }
+    two
+}
+
+/// `before_bob` sees the server of alice when she is alone and in front.
+async fn bob_just_logged_in(
+    name: &str,
+    policy: SyncPolicy,
+    before_bob: impl FnOnce(&TestServer),
+) -> TwoAccounts {
     let app = App::start_under(name, policy).await;
     let alice = app.login("alice").await;
     app.heard.until_idle().await;
+    before_bob(&app.server);
     let other = TestServer::start().await;
     other.state().sync_waits = true;
     let login = PasswordLogin {
@@ -337,6 +359,510 @@ async fn on_a_phone_the_switcher_shows_what_waited_when_the_account_stopped() {
 
     assert!(!alice.is_running());
     assert_eq!(two.summary_of(alice.id()).await.unread.unread_count, 1);
+}
+
+/// Keeps alice from catching up: her keys do not get through.
+fn cut_off_e2ee(server: &TestServer) {
+    let trouble = Route::with_status("502 Bad Gateway", json!({}));
+    let e2ee = E2EE_CONNECTION.to_owned();
+    server.state().outages.push((e2ee, trouble));
+}
+
+fn has_room(account: &Account, room: &str) -> bool {
+    let Some(session) = account.session() else {
+        panic!("the account has no session");
+    };
+    let rows = session.rooms.snapshot().rows;
+    rows.iter().any(|row| row.room_id == room)
+}
+
+#[tokio::test]
+async fn on_a_phone_coming_back_fetches_the_rooms_of_the_account_behind_and_stops() {
+    let two = two_accounts("phone-catch-up", SyncPolicy::ForegroundOnly).await;
+    assert!(two.app.manager.account(two.alice.id()).is_none());
+    push_rooms(
+        &two.app.server,
+        json!({ "!while-away:localhost": joined_room(ALICE) }),
+    );
+
+    two.app.manager.catch_up_behind().await;
+    two.app
+        .manager
+        .background_start_finished(two.alice.dir())
+        .await;
+
+    assert!(two.app.manager.account(two.alice.id()).is_none());
+    assert_eq!(two.app.foreground().id(), two.bob.id());
+    let rounds = two.app.server.state().syncs.len();
+    push_rooms(&two.other, json!({ "!of-bob:localhost": joined_room(BOB) }));
+    two.until_listed(&two.bob, "!of-bob:localhost").await;
+    assert_eq!(two.app.server.state().syncs.len(), rounds, "it still syncs");
+
+    // What it fetched is stored: the list is there before the server says
+    // anything.
+    let down = Route::with_status("502 Bad Gateway", json!({}));
+    let sync = "/sync".to_owned();
+    two.app.server.state().outages.push((sync, down));
+    two.switch_to(two.alice.id()).await;
+    assert!(has_room(&two.app.foreground(), "!while-away:localhost"));
+}
+
+#[tokio::test]
+async fn on_a_phone_signing_in_to_another_account_lets_the_one_now_behind_catch_up() {
+    let policy = SyncPolicy::ForegroundOnly;
+    let two = bob_just_logged_in("phone-catch-up-login", policy, cut_off_e2ee).await;
+    push_rooms(
+        &two.app.server,
+        json!({ "!after-login:localhost": joined_room(ALICE) }),
+    );
+
+    two.until_listed(&two.alice, "!after-login:localhost").await;
+
+    assert_eq!(two.app.foreground().id(), two.bob.id());
+    two.app.server.state().outages.clear();
+    two.app
+        .manager
+        .background_start_finished(two.alice.dir())
+        .await;
+    assert!(two.app.manager.account(two.alice.id()).is_none());
+}
+
+#[tokio::test]
+async fn on_a_phone_the_account_behind_stops_only_with_its_to_device_messages_taken_in() {
+    let two = two_accounts("phone-catch-up-keys", SyncPolicy::ForegroundOnly).await;
+    let session = std::fs::read(two.alice.dir().path().join("meteor_session.json"));
+    let session: Value = match session.map(|session| serde_json::from_slice(&session)) {
+        Ok(Ok(session)) => session,
+        failed => panic!("{failed:?}"),
+    };
+    let Some(device) = session["session"]["Matrix"]["device_id"].as_str() else {
+        panic!("{session}");
+    };
+    // The server keeps the long polls, so that only what asks at once gets
+    // an answer.
+    let long_polls = HeldAnswers::default();
+    {
+        let mut server = two.app.server.state();
+        server.e2ee_long_polls = Some(long_polls.clone());
+        server.to_device_limit = Some(1);
+        for _ in 0..3 {
+            server.deliver((ALICE, device), BOB, "m.dummy", json!({}));
+        }
+    }
+
+    two.app.manager.catch_up_behind().await;
+    two.app
+        .manager
+        .background_start_finished(two.alice.dir())
+        .await;
+
+    assert!(two.app.manager.account(two.alice.id()).is_none());
+    // Asking with the last token is what makes the server let go of them.
+    assert!(two.app.server.state().inbox(ALICE, device).is_empty());
+}
+
+#[tokio::test]
+async fn on_a_phone_the_account_behind_stays_until_its_room_list_is_in() {
+    let two = two_accounts("phone-catch-up-rooms", SyncPolicy::ForegroundOnly).await;
+    let room_list = HeldAnswers::default();
+    let mut kept_back = Route::with_status("502 Bad Gateway", json!({}));
+    kept_back.held = Some(room_list.clone());
+    let rooms = ROOMS_CONNECTION.to_owned();
+    two.app.server.state().outages.push((rooms, kept_back));
+    push_rooms(
+        &two.app.server,
+        json!({ "!kept-back:localhost": joined_room(ALICE) }),
+    );
+
+    two.app.manager.catch_up_behind().await;
+    room_list.until_arrived().await;
+    let Some(behind) = two.app.manager.account(two.alice.id()) else {
+        panic!("alice is not catching up");
+    };
+    let Some(session) = behind.session() else {
+        panic!("alice has no session");
+    };
+    // Two rounds, for what the first one lets go of to get its turn.
+    session.crypto.catch_up().drained().await;
+    session.crypto.catch_up().drained().await;
+    assert!(behind.is_running());
+    drop(session);
+
+    two.app.server.state().outages.clear();
+    room_list.release();
+    two.app
+        .manager
+        .background_start_finished(two.alice.dir())
+        .await;
+    assert!(!behind.is_running());
+    let down = Route::with_status("502 Bad Gateway", json!({}));
+    let sync = "/sync".to_owned();
+    two.app.server.state().outages.push((sync, down));
+    two.switch_to(two.alice.id()).await;
+    assert!(has_room(&two.app.foreground(), "!kept-back:localhost"));
+}
+
+const MANY_ROOMS: u32 = 150;
+
+#[tokio::test]
+async fn on_a_phone_the_account_behind_stays_until_the_end_of_a_long_room_list() {
+    let two = two_accounts("phone-catch-up-long-list", SyncPolicy::ForegroundOnly).await;
+    let last_window = HeldAnswers::default();
+    let mut kept_back = Route::with_status("502 Bad Gateway", json!({}));
+    kept_back.held = Some(last_window.clone());
+    let to_the_end = format!("[[0,{}]]", MANY_ROOMS - 1);
+    {
+        let mut server = two.app.server.state();
+        server.listed_rooms = MANY_ROOMS;
+        server.listed_up_to.clear();
+        server.outages.push((to_the_end, kept_back));
+    }
+
+    two.app.manager.catch_up_behind().await;
+    last_window.until_arrived().await;
+    let Some(behind) = two.app.manager.account(two.alice.id()) else {
+        panic!("alice is not catching up");
+    };
+    let Some(session) = behind.session() else {
+        panic!("alice has no session");
+    };
+    // The first hundred rooms are in, and with them the room list runs.
+    assert_eq!(two.app.server.state().listed_up_to, [19, 99]);
+    session.crypto.catch_up().drained().await;
+    session.crypto.catch_up().drained().await;
+    session.timelines.settled().await;
+    assert!(behind.is_running());
+    drop(session);
+
+    push_rooms(
+        &two.app.server,
+        json!({ "!far-down:localhost": joined_room(ALICE) }),
+    );
+    two.app.server.state().outages.clear();
+    last_window.release();
+    two.app
+        .manager
+        .background_start_finished(two.alice.dir())
+        .await;
+
+    assert!(!behind.is_running());
+    // One more start from the small window, after the failure, and none
+    // for having stopped too early.
+    let asked_for = two.app.server.state().listed_up_to.clone();
+    assert_eq!(asked_for[..4], [19, 99, 19, 99], "{asked_for:?}");
+    let to_the_end = u64::from(MANY_ROOMS - 1);
+    assert!(asked_for.len() > 4, "{asked_for:?}");
+    assert!(
+        asked_for[4..].iter().all(|end| *end == to_the_end),
+        "{asked_for:?}"
+    );
+    let down = Route::with_status("502 Bad Gateway", json!({}));
+    let sync = "/sync".to_owned();
+    two.app.server.state().outages.push((sync, down));
+    two.switch_to(two.alice.id()).await;
+    assert!(has_room(&two.app.foreground(), "!far-down:localhost"));
+}
+
+const SECRET_ROOM: &str = "!secret:localhost";
+
+fn secret_room_id() -> &'static RoomId {
+    match <&RoomId>::try_from(SECRET_ROOM) {
+        Ok(room) => room,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+/// A new encrypted room whose only message is one `writer` wrote after
+/// sending alice its key.
+async fn room_with_a_secret(writer: &TestDevice) -> Value {
+    writer.send_room_key(ALICE, secret_room_id()).await;
+    let content = json!({ "msgtype": "m.text", "body": "secret" });
+    let content = match Raw::new(&content) {
+        Ok(content) => content.cast_unchecked(),
+        Err(error) => panic!("{error}"),
+    };
+    let encrypted = match writer.driver.guard().await {
+        Ok(guard) => {
+            guard
+                .encrypt_room_event_raw(secret_room_id(), "m.room.message", &content)
+                .await
+        }
+        Err(error) => panic!("{error}"),
+    };
+    let content: Value = match encrypted.map(|encrypted| encrypted.content.deserialize_as()) {
+        Ok(Ok(content)) => content,
+        failed => panic!("{failed:?}"),
+    };
+    let members = vec![
+        member(ALICE, "join", None),
+        member(BOB, "join", Some("Bob")),
+    ];
+    let mut room = new_room(members, true);
+    room["timeline"] = json!([{
+        "type": "m.room.encrypted",
+        "sender": BOB,
+        "event_id": "$message",
+        "origin_server_ts": 2,
+        "content": content,
+    }]);
+    room
+}
+
+fn says_the_secret(heard: &[Heard], account: &AccountId) -> bool {
+    let of_account = heard
+        .iter()
+        .filter(|heard| heard.account.as_ref() == Some(account));
+    of_account
+        .flat_map(|heard| match heard.name {
+            "room_list" => heard.data.as_array().cloned().unwrap_or_default(),
+            "room_summary" => vec![heard.data.clone()],
+            _ => Vec::new(),
+        })
+        .any(|row| row["id"] == SECRET_ROOM && row["lastMessage"].to_string().contains("secret"))
+}
+
+/// Stops the timelines of the next account to start where they take their
+/// first commit. Those of bob, who is running, have nothing to take: his
+/// server keeps its answer back and what he had before is dealt with.
+async fn hold_timelines_of_the_next_account(two: &TwoAccounts) -> Arc<Pause> {
+    let quiet = HeldAnswers::default();
+    let mut kept_back = Route::with_status("502 Bad Gateway", json!({}));
+    kept_back.held = Some(quiet.clone());
+    let rooms = ROOMS_CONNECTION.to_owned();
+    two.other.state().outages.push((rooms, kept_back));
+    quiet.until_arrived().await;
+    let Some(session) = two.bob.session() else {
+        panic!("bob has no session");
+    };
+    session.timelines.settled().await;
+    pause::arm("timelines.commit.taking")
+}
+
+/// Returns alice with her whole room list and all her to-device messages in.
+async fn alice_with_everything_fetched(two: &TwoAccounts) -> Arc<Account> {
+    let Some(behind) = two.app.manager.account(two.alice.id()) else {
+        panic!("alice is not catching up");
+    };
+    let Some(session) = behind.session() else {
+        panic!("alice has no session");
+    };
+    session.sync.until_whole_list().await;
+    session.crypto.catch_up().drained().await;
+    session.crypto.catch_up().drained().await;
+    behind
+}
+
+#[tokio::test]
+async fn on_a_phone_the_account_behind_stops_only_with_its_messages_read_with_their_keys() {
+    let two = two_accounts("phone-catch-up-timelines", SyncPolicy::ForegroundOnly).await;
+    let writer = TestDevice::new(&two.app.server, BOB, "BOBDEVICE").await;
+    let room = room_with_a_secret(&writer).await;
+    push_rooms(&two.app.server, json!({ SECRET_ROOM: room }));
+    let taking = hold_timelines_of_the_next_account(&two).await;
+
+    two.app.manager.catch_up_behind().await;
+    taking.until_arrived().await;
+    let behind = alice_with_everything_fetched(&two).await;
+    assert!(behind.is_running());
+    assert!(!says_the_secret(&two.app.heard.all(), two.alice.id()));
+
+    taking.release();
+    two.app
+        .manager
+        .background_start_finished(two.alice.dir())
+        .await;
+
+    assert!(!behind.is_running());
+    assert!(says_the_secret(&two.app.heard.all(), two.alice.id()));
+}
+
+#[tokio::test]
+async fn on_a_phone_an_account_still_reading_its_messages_can_be_brought_to_the_front() {
+    let two = two_accounts("phone-catch-up-reading", SyncPolicy::ForegroundOnly).await;
+    push_rooms(
+        &two.app.server,
+        json!({ "!before:localhost": joined_room(ALICE) }),
+    );
+    let taking = hold_timelines_of_the_next_account(&two).await;
+    two.app.manager.catch_up_behind().await;
+    taking.until_arrived().await;
+    let behind = alice_with_everything_fetched(&two).await;
+
+    two.switch_to(two.alice.id()).await;
+    taking.release();
+    two.app
+        .manager
+        .background_start_finished(two.alice.dir())
+        .await;
+
+    assert!(Arc::ptr_eq(&behind, &two.app.foreground()));
+    assert!(behind.is_running());
+}
+
+#[tokio::test]
+async fn winding_down_waits_for_the_timelines_to_take_what_was_stored() {
+    let app = App::start("wind-down-timelines").await;
+    let alice = app.login("alice").await;
+    let Some(session) = alice.session() else {
+        panic!("alice has no session");
+    };
+    let writer = TestDevice::new(&app.server, BOB, "BOBDEVICE").await;
+    let room = room_with_a_secret(&writer).await;
+    session.crypto.catch_up().drained().await;
+    session.crypto.catch_up().drained().await;
+    session.timelines.settled().await;
+    let taking = pause::arm("timelines.commit.taking");
+    app.sync_rooms(json!({ SECRET_ROOM: room })).await;
+    taking.until_arrived().await;
+    session.sync.until_whole_list().await;
+    // Stopped already, winding down gets to the timelines without a wait.
+    session.sync.stop_syncing().await;
+    let runtime = MatrixRuntime::new(SessionEnder::default().callback());
+
+    let mut wound_down = pin!(runtime.wind_down(&alice));
+    assert!(futures_util::poll!(&mut wound_down).is_pending());
+    taking.release();
+    let unread = wound_down.await;
+
+    assert!(unread.is_some(), "the whole list was in");
+    assert!(says_the_secret(&app.heard.all(), alice.id()));
+}
+
+#[tokio::test]
+async fn winding_down_as_the_list_turns_out_longer_connects_again_to_fetch_the_rest() {
+    let app = App::start("wind-down-longer-list").await;
+    let alice = app.login("alice").await;
+    let Some(session) = alice.session() else {
+        panic!("alice has no session");
+    };
+    session.sync.until_whole_list().await;
+    let grown = pause::arm("rooms.sync.list_not_whole");
+    app.server.state().listed_rooms = MANY_ROOMS;
+    grown.until_arrived().await;
+    let runtime = MatrixRuntime::new(SessionEnder::default().callback());
+
+    let unread = runtime.wind_down(&alice).await;
+
+    assert_eq!(unread, None);
+    session.sync.until_connected().await;
+    session.sync.until_whole_list().await;
+    let asked_for = app.server.state().listed_up_to.clone();
+    assert_eq!(asked_for.last(), Some(&u64::from(MANY_ROOMS - 1)));
+}
+
+#[tokio::test]
+async fn a_room_list_that_starts_over_after_a_failure_is_whole_only_once_it_grew_back() {
+    let app = App::start("list-starts-over").await;
+    let alice = app.login("alice").await;
+    let Some(session) = alice.session() else {
+        panic!("alice has no session");
+    };
+    session.sync.until_whole_list().await;
+    let trouble = HeldAnswers::default();
+    let failing = Route::with_status("502 Bad Gateway", json!({})).held_by(&trouble);
+    let rooms = ROOMS_CONNECTION.to_owned();
+    app.server.state().outages.push((rooms, failing));
+    trouble.until_arrived().await;
+
+    trouble.release();
+    session.sync.until_list_not_whole().await;
+
+    app.server.state().outages.clear();
+    session.sync.until_whole_list().await;
+}
+
+#[tokio::test]
+async fn on_a_phone_the_card_counts_what_the_catch_up_brought_without_being_told() {
+    let two = two_accounts("phone-catch-up-unread", SyncPolicy::ForegroundOnly).await;
+    let mut room = joined_room(ALICE);
+    room["timeline"] = json!([message_from("@carol:localhost")]);
+    push_rooms(&two.app.server, json!({ "!news:localhost": room }));
+    // Whatever follows the rooms to tell of them gets no further than its
+    // first look.
+    two.app.heard.fall_behind();
+
+    two.app.manager.catch_up_behind().await;
+    two.app
+        .manager
+        .background_start_finished(two.alice.dir())
+        .await;
+
+    assert!(two.app.manager.account(two.alice.id()).is_none());
+    assert_eq!(two.summary_of(two.alice.id()).await.unread.unread_count, 1);
+}
+
+#[tokio::test]
+async fn on_a_phone_an_account_brought_to_the_front_while_catching_up_syncs_on() {
+    let two = two_accounts("phone-catch-up-front", SyncPolicy::ForegroundOnly).await;
+    cut_off_e2ee(&two.app.server);
+    push_rooms(
+        &two.app.server,
+        json!({ "!before:localhost": joined_room(ALICE) }),
+    );
+    two.app.manager.catch_up_behind().await;
+    two.until_listed(&two.alice, "!before:localhost").await;
+    let Some(behind) = two.app.manager.account(two.alice.id()) else {
+        panic!("alice is not catching up");
+    };
+    let rounds = two.app.server.state().syncs.len();
+
+    two.switch_to(two.alice.id()).await;
+    two.app.server.state().outages.clear();
+    push_rooms(
+        &two.app.server,
+        json!({ "!after:localhost": joined_room(ALICE) }),
+    );
+    two.until_listed(&two.alice, "!after:localhost").await;
+    two.app
+        .manager
+        .background_start_finished(two.alice.dir())
+        .await;
+
+    assert!(Arc::ptr_eq(&behind, &two.app.foreground()));
+    assert!(behind.is_running());
+    assert!(has_room(&behind, "!before:localhost"));
+    let state = two.app.server.state();
+    assert!(state.room_responses.is_empty());
+    let started_over = state.syncs[rounds..].iter().any(|sync| sync.pos.is_none());
+    assert!(!started_over, "{:?}", &state.syncs[rounds..]);
+}
+
+#[tokio::test]
+async fn on_a_phone_a_catch_up_cut_short_goes_on_from_its_position_at_the_next_start() {
+    let two = two_accounts("phone-catch-up-cut", SyncPolicy::ForegroundOnly).await;
+    let (alice, bob) = (two.alice.id().clone(), two.bob.id().clone());
+    let alice_dir = two.alice.dir().clone();
+    cut_off_e2ee(&two.app.server);
+    push_rooms(
+        &two.app.server,
+        json!({ "!before:localhost": joined_room(ALICE) }),
+    );
+    two.app.manager.catch_up_behind().await;
+    two.until_listed(&two.alice, "!before:localhost").await;
+    let _bobs_server = two.other;
+    let (server, dir) = two.app.stop().await;
+    let rounds = server.state().syncs.len();
+    server.state().outages.clear();
+    push_rooms(&server, json!({ "!after:localhost": joined_room(ALICE) }));
+
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+    let app = App::under(SyncPolicy::ForegroundOnly, server, dir, runtime, ender).await;
+    app.manager.background_start_finished(&alice_dir).await;
+
+    assert_eq!(app.foreground().id(), &bob);
+    assert!(app.manager.account(&alice).is_none());
+    let heard = app.heard.all();
+    assert!(
+        heard
+            .iter()
+            .any(|heard| listed(heard, &alice, "!after:localhost"))
+    );
+    let state = app.server.state();
+    assert!(state.room_responses.is_empty());
+    assert!(state.syncs.len() > rounds);
+    let started_over = state.syncs[rounds..].iter().any(|sync| sync.pos.is_none());
+    assert!(!started_over, "{:?}", &state.syncs[rounds..]);
 }
 
 const LONGER_THAN_ANY_TEST_MS: u32 = 600_000;

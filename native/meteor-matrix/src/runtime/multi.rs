@@ -19,7 +19,7 @@ pub(super) async fn follow_unread(account: Arc<Account>, rooms: Arc<RoomsModel>)
     }
 }
 
-fn total_of(rows: &[Arc<RoomListRow>]) -> AccountUnreadData {
+pub(super) fn total_of(rows: &[Arc<RoomListRow>]) -> AccountUnreadData {
     rows.iter()
         .fold(AccountUnreadData::default(), |total, row| {
             AccountUnreadData {

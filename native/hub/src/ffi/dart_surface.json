@@ -21,6 +21,7 @@
     "call_session",
     "cancel_identity_reset",
     "cancel_sas_verification",
+    "catch_up_other_accounts",
     "change_password",
     "chat_background_dir",
     "close_space_room_list",

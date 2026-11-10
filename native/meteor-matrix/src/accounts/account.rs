@@ -339,8 +339,12 @@ impl Account {
     /// Keeps the total for the switcher to show once the account has stopped.
     pub(super) async fn keep_unread_on_card(&self) {
         if let Some(unread) = self.unread() {
-            self.record_card(move |card| card.unread = unread).await;
+            self.keep_on_card(unread).await;
         }
+    }
+
+    pub(super) async fn keep_on_card(&self, unread: AccountUnreadData) {
+        self.record_card(move |card| card.unread = unread).await;
     }
 
     /// Tells the state a new listener has not heard of, which is also what

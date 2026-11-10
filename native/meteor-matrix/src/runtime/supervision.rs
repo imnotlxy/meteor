@@ -14,7 +14,7 @@ use super::{
 };
 use crate::accounts::{Account, AccountEvent};
 use crate::crypto::{
-    CryptoError, E2eeChanges, E2eeHost, E2eeSync, KeyRequest, OutgoingRequests, SyncEnd,
+    CatchUp, CryptoError, E2eeChanges, E2eeHost, E2eeSync, KeyRequest, OutgoingRequests, SyncEnd,
     earliest_of,
 };
 use crate::ops::{keep_own_presence_alive, push_presence_changes, retry_read_receipts};
@@ -55,6 +55,9 @@ pub struct SyncControl {
     /// Moves on with every sign of life from the server.
     reachable: watch::Sender<u64>,
     states: watch::Sender<SyncState>,
+    /// Whether what the rooms connection last committed reached the end of
+    /// the room list, and has been handed on to those who work on it.
+    whole_list: watch::Sender<bool>,
     /// Whether the connections are to run. Only `meteor-headless` ever has
     /// them not.
     wanted: watch::Sender<bool>,
@@ -79,6 +82,7 @@ impl Default for SyncControl {
             recoveries: watch::Sender::new(0),
             reachable: watch::Sender::new(0),
             states: watch::Sender::new(SyncState::Updating),
+            whole_list: watch::Sender::new(false),
             wanted: watch::Sender::new(true),
             connected: watch::Sender::new(false),
             set_up_tried: watch::Sender::new(false),
@@ -132,6 +136,50 @@ impl SyncControl {
         let mut tried = self.set_up_tried.subscribe();
         // The sender is `self`.
         let _ = tried.wait_for(|tried| *tried).await;
+    }
+
+    /// Returns once every room the server lists is stored, the server holds
+    /// no to-device messages for this device, and the timelines have dealt
+    /// with both: what the list shows is as readable as the keys make it.
+    /// [`SyncState::Idle`] is not that, as it comes with the first hundred
+    /// rooms. A list that turned out longer meanwhile starts this over.
+    pub(crate) async fn until_caught_up(&self, crypto: &CatchUp, timelines: &timelines::Timelines) {
+        let mut whole_list = self.whole_list.subscribe();
+        loop {
+            // The sender is `self`.
+            let _ = whole_list.wait_for(|whole| *whole).await;
+            crypto.drained().await;
+            timelines.settled().await;
+            if self.has_whole_list() {
+                return;
+            }
+        }
+    }
+
+    /// As of the last answer the rooms connection committed, which a stop
+    /// leaves standing.
+    pub(crate) fn has_whole_list(&self) -> bool {
+        *self.whole_list.borrow()
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn until_whole_list(&self) {
+        let mut whole_list = self.whole_list.subscribe();
+        let _ = whole_list.wait_for(|whole| *whole).await;
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn until_list_not_whole(&self) {
+        let mut whole_list = self.whole_list.subscribe();
+        let _ = whole_list.wait_for(|whole| !*whole).await;
+    }
+
+    pub(super) fn note_whole_list(&self, whole: bool) {
+        self.whole_list.send_if_modified(|known| {
+            let changed = *known != whole;
+            *known = whole;
+            changed
+        });
     }
 
     /// Looks at the server until it answers, whoever else is waiting for that:
@@ -256,7 +304,7 @@ impl Running {
         }
     }
 
-    fn control(&self) -> &SyncControl {
+    pub(super) fn control(&self) -> &SyncControl {
         &self.session.sync
     }
 

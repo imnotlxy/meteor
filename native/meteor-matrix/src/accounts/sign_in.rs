@@ -155,6 +155,7 @@ impl AccountManager {
             self.call_off_background_start(&replaced).await;
             retire_replaced_account(replaced, dir.clone()).await;
         }
+        self.let_others_catch_up();
         Ok(())
     }
 

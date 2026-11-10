@@ -18,9 +18,9 @@ use meteor_store::{StoreError, StoredEvent};
 use ruma::{OwnedEventId, OwnedRoomId, RoomId, events::AnySyncTimelineEvent, serde::Raw};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Weak,
+    sync::{Weak, atomic::Ordering},
 };
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 
 /// Only keys reaching this device count, not who it thinks sent them: what
 /// speaks against a sender is for the shield to tell.
@@ -90,11 +90,22 @@ pub async fn run(timelines: Timelines) {
         return;
     };
     timelines.retry_with_known_keys().await;
+    let mut asked_when_settled: Vec<oneshot::Sender<()>> = Vec::new();
     loop {
+        if !asked_when_settled.is_empty()
+            && timelines.inner.awaiting_catch_up.load(Ordering::SeqCst) == 0
+        {
+            // Whatever order the keys and their events came in, and whether
+            // or not the news of a key got here yet.
+            timelines.retry_with_known_keys().await;
+            for asked in asked_when_settled.drain(..) {
+                let _ = asked.send(());
+            }
+        }
         tokio::select! {
             commit = commits.recv() => {
                 let Some(commit) = commit else { return };
-                timelines.take_commit(commit).await;
+                asked_when_settled.extend(timelines.take_commit(commit).await);
             }
             changed = rebuilds.changed() => {
                 if changed.is_err() {
@@ -131,6 +142,7 @@ pub async fn run(timelines: Timelines) {
             lacking = caught_up.recv() => {
                 let Some(lacking) = lacking else { return };
                 timelines.try_after_catching_up(lacking).await;
+                timelines.inner.awaiting_catch_up.fetch_sub(1, Ordering::SeqCst);
             }
             update = send_updates.recv() => match update {
                 Ok(update) => timelines.take_send_update(update).await,
@@ -174,7 +186,8 @@ impl Timelines {
         on_screen
     }
 
-    async fn take_commit(&self, mut commit: Commit) {
+    /// Returns who is to hear when all up to this commit is settled.
+    async fn take_commit(&self, mut commit: Commit) -> Option<oneshot::Sender<()>> {
         pause::at("timelines.commit.taking").await;
         let mut tried = BTreeSet::new();
         let mut lacking = LackingKeys::new();
@@ -218,6 +231,7 @@ impl Timelines {
         if let Some(taken) = commit.taken {
             let _ = taken.send(());
         }
+        commit.settled
     }
 
     /// Lets the e2ee connection fetch what the server holds before the rooms
@@ -232,6 +246,7 @@ impl Timelines {
         }
         let crypto = self.inner.crypto.clone();
         let caught_up = self.inner.caught_up.clone();
+        self.inner.awaiting_catch_up.fetch_add(1, Ordering::SeqCst);
         self.inner.tasks.spawn(async move {
             crypto.catch_up().settled().await;
             let _ = caught_up.send(lacking);
