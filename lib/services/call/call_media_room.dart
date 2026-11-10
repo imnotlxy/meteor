@@ -121,7 +121,14 @@ abstract interface class CallMediaRoom {
   /// Throws [CallCaptureException].
   Future<void> setCameraEnabled(bool enabled);
 
-  /// Where capture and playback go, now and for tracks made later.
+  /// The camera being captured from, as [MediaDevice.deviceId] names it;
+  /// `null` while none is, or where the platform does not tell.
+  String? get cameraDeviceId;
+
+  /// Where capture and playback go, now and for tracks made later. A camera
+  /// that is off is not turned on by it. A camera being captured from that
+  /// cannot give way to [device] is off afterwards, with [device] noted for
+  /// when it is turned on, and a [CallCaptureException] tells so.
   Future<void> useDevice(MediaDevice device);
 
   /// Ends the connection; the room emits [CallMediaRoomEnded] no more.

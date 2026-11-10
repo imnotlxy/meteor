@@ -390,7 +390,7 @@ void main() {
           cameraWanted: true,
           devices: const CallMediaDevices(
             videoInputs: [front, back],
-            chosen: {CallDeviceKind.videoInput: front},
+            inUse: {CallDeviceKind.videoInput: front},
             choice: CallDeviceChoice(audioInput: false, audioOutput: true),
           ),
         ),
@@ -401,6 +401,36 @@ void main() {
       expect(log, ['use back']);
       expect(find.byTooltip('Devices'), findsNothing);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    test('the camera to turn to is the one after the camera in use, chosen '
+        'or not', () {
+      const front = MediaDevice('front', 'Front', 'videoinput', null);
+      const back = MediaDevice('back', 'Back', 'videoinput', null);
+      MediaDevice? next({MediaDevice? chosen, MediaDevice? inUse}) =>
+          nextCameraOf(
+            CallMediaDevices(
+              videoInputs: const [front, back],
+              chosen: {CallDeviceKind.videoInput: ?chosen},
+              inUse: {CallDeviceKind.videoInput: ?inUse},
+              choice: const CallDeviceChoice(
+                audioInput: false,
+                audioOutput: true,
+              ),
+            ),
+          );
+      expect(next(inUse: front), back);
+      expect(next(inUse: back), front);
+      expect(next(chosen: back, inUse: front), back);
+      expect(next(), front);
+      expect(
+        nextCameraOf(
+          const CallMediaDevices(
+            choice: CallDeviceChoice(audioInput: false, audioOutput: true),
+          ),
+        ),
+        isNull,
+      );
+    });
 
     testWidgets('desktops choose the camera from the device menu', (
       tester,
@@ -426,6 +456,43 @@ void main() {
       await tester.tap(find.text('USB camera'));
       await tester.pumpAndSettle();
       expect(log, ['use cam2']);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('the device menu marks the devices in use and no others', (
+      tester,
+    ) async {
+      const builtIn = MediaDevice('cam1', 'Built-in', 'videoinput', null);
+      const usb = MediaDevice('cam2', 'USB camera', 'videoinput', null);
+      const mic = MediaDevice('mic1', 'Microphone', 'audioinput', null);
+      const headset = MediaDevice('mic2', 'Headset', 'audioinput', null);
+      await _pumpGroup(
+        tester,
+        _group(
+          [peerMedia(), peerMedia(userId: _carol)],
+          devices: const CallMediaDevices(
+            audioInputs: [mic, headset],
+            videoInputs: [builtIn, usb],
+            inUse: {CallDeviceKind.videoInput: usb},
+            choice: CallDeviceChoice(audioInput: true, audioOutput: true),
+          ),
+        ),
+        log: [],
+      );
+      await tester.tap(find.byTooltip('Devices'));
+      await tester.pumpAndSettle();
+
+      IconData markOf(String name) => tester
+          .widget<Icon>(
+            find.descendant(
+              of: find.widgetWithText(MenuItemButton, name),
+              matching: find.byType(Icon),
+            ),
+          )
+          .icon!;
+      expect(markOf('USB camera'), Icons.radio_button_checked);
+      expect(markOf('Built-in'), Icons.radio_button_unchecked);
+      expect(markOf('Microphone'), Icons.radio_button_unchecked);
+      expect(markOf('Headset'), Icons.radio_button_unchecked);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
   });
 

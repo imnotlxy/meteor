@@ -62,21 +62,24 @@ Future<CallMediaRoom> createLiveKitCallMediaRoom({
       deviceId: deviceOf('audiooutput'),
     ),
   );
-  final room = Room(
+  final engine = Engine(
+    connectOptions: _connectOptions,
     roomOptions: options,
-    engine: Engine(
-      connectOptions: _connectOptions,
-      roomOptions: options,
-      e2eeManager: encryption,
-      peerConnectionCreate: encryption?.createPeerConnection,
-    ),
+    e2eeManager: encryption,
+    peerConnectionCreate: encryption?.createPeerConnection,
   );
+  final room = Room(roomOptions: options, engine: engine);
   await encryption?.setup(room);
-  return LiveKitCallMediaRoom._(room, keys, encryption);
+  return LiveKitCallMediaRoom._(room, engine, keys, encryption);
 }
 
 class LiveKitCallMediaRoom implements CallMediaRoom {
-  LiveKitCallMediaRoom._(this._room, this._keys, this._encryption) {
+  LiveKitCallMediaRoom._(
+    this._room,
+    this._engine,
+    this._keys,
+    this._encryption,
+  ) {
     _encryption?.onDecryptionChanged = () {
       if (!_disposed) _events.add(const CallMediaRoomChanged());
     };
@@ -104,6 +107,7 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
   }
 
   final Room _room;
+  final Engine _engine;
   final BaseKeyProvider? _keys;
   final CallFrameEncryption? _encryption;
   late final EventsListener<RoomEvent> _listener;
@@ -225,6 +229,55 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
   Future<void> setCameraEnabled(bool enabled) =>
       _capture(() => _room.localParticipant!.setCameraEnabled(enabled));
 
+  LocalTrackPublication<LocalVideoTrack>? get _camera {
+    final publication = _room.localParticipant?.getTrackPublicationBySource(
+      TrackSource.camera,
+    );
+    return publication is LocalTrackPublication<LocalVideoTrack>
+        ? publication
+        : null;
+  }
+
+  @override
+  String? get cameraDeviceId {
+    final camera = _camera;
+    final track = camera?.track;
+    if (camera == null || track == null || camera.muted) return null;
+    final deviceId = track.mediaStreamTrack.getSettings()['deviceId'];
+    return deviceId is String ? deviceId : null;
+  }
+
+  /// livekit_client starts capturing from the camera it is given whenever
+  /// there is a camera track, also one that is muted and sends nothing. A
+  /// camera that is off therefore only notes the device, for the track and
+  /// for tracks made later, and captures from it once it is turned on.
+  Future<void> _useCamera(MediaDevice device) async {
+    final track = _camera?.track;
+    final options = track?.currentOptions;
+    final roomOptions = _engine.roomOptions;
+    final noted = roomOptions.defaultCameraCaptureOptions.deviceId;
+    _engine.roomOptions = roomOptions.copyWith(
+      defaultCameraCaptureOptions: roomOptions.defaultCameraCaptureOptions
+          .copyWith(deviceId: device.deviceId),
+    );
+    if (track == null || options is! CameraCaptureOptions) return;
+    if (track.muted) {
+      track.currentOptions = options.copyWith(deviceId: device.deviceId);
+      return;
+    }
+    if (noted == device.deviceId) return;
+    // Room.setVideoInputDevice does the same but hides a camera that could
+    // not be switched to, which leaves the track stopped and still naming
+    // the camera before: restarting stops capture before it starts anew.
+    try {
+      await track.switchCamera(device.deviceId);
+    } on Object catch (error) {
+      await _room.localParticipant!.setCameraEnabled(false);
+      throw CallCaptureException(error);
+    }
+    Hardware.instance.selectedVideoInput = device;
+  }
+
   Future<void> _capture(Future<void> Function() change) async {
     // flutter_webrtc's getUserMedia throws a String when capture fails.
     try {
@@ -232,20 +285,23 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
     } on Object catch (error) {
       throw CallCaptureException(error);
     }
-    _events.add(const CallMediaRoomChanged());
+    if (!_disposed) _events.add(const CallMediaRoomChanged());
   }
 
   @override
   Future<void> useDevice(MediaDevice device) async {
-    switch (device.kind) {
-      case 'audioinput':
-        await _room.setAudioInputDevice(device);
-      case 'videoinput':
-        await _room.setVideoInputDevice(device);
-      case 'audiooutput':
-        await _room.setAudioOutputDevice(device);
+    try {
+      switch (device.kind) {
+        case 'audioinput':
+          await _room.setAudioInputDevice(device);
+        case 'videoinput':
+          await _useCamera(device);
+        case 'audiooutput':
+          await _room.setAudioOutputDevice(device);
+      }
+    } finally {
+      if (!_disposed) _events.add(const CallMediaRoomChanged());
     }
-    _events.add(const CallMediaRoomChanged());
   }
 
   @override

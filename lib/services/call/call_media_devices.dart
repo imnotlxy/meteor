@@ -57,13 +57,24 @@ class CallDeviceChoice {
   final bool audioInput;
   final bool audioOutput;
 
-  const CallDeviceChoice({required this.audioInput, required this.audioOutput});
+  /// The first microphone and the first output listed are the system's,
+  /// which is what a call uses for a kind nobody chose a device of. Where
+  /// they are not, nothing tells which of the listed ones the system uses.
+  final bool systemAudioFirst;
+
+  const CallDeviceChoice({
+    required this.audioInput,
+    required this.audioOutput,
+    this.systemAudioFirst = false,
+  });
 
   /// livekit_client picks microphones on desktops only, and outputs
-  /// everywhere but on iOS, where the system routes audio.
+  /// everywhere but on iOS, where the system routes audio. WebRTC lists
+  /// the system's device first, as "default", on Linux and macOS only.
   static CallDeviceChoice get platform => CallDeviceChoice(
     audioInput: Platform.isLinux || Platform.isMacOS || Platform.isWindows,
     audioOutput: !Platform.isIOS,
+    systemAudioFirst: Platform.isLinux || Platform.isMacOS,
   );
 }
 

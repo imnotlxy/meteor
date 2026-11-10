@@ -143,6 +143,17 @@ class FakeRoom implements CallMediaRoom {
   CallMediaRoomParticipant? local_;
   CallSfuException? connectError;
   var cameraFails = false;
+
+  /// Whether the fake tells which camera it captures from, as platforms
+  /// whose tracks name no device do not.
+  var tellsCamera = true;
+
+  /// The camera capture was told to use, and the one it runs on.
+  late String? named = devices
+      .where((device) => device.kind == 'videoinput')
+      .firstOrNull
+      ?.deviceId;
+  String? capturing;
   var disposed = false;
   Completer<void>? connectGate;
   Completer<void>? microphoneGate;
@@ -204,6 +215,13 @@ class FakeRoom implements CallMediaRoom {
     if (enabled && cameraFails) {
       throw const CallCaptureException('in use');
     }
+    capturing = !enabled
+        ? null
+        : named ??
+              listed()
+                  .where((device) => device.kind == 'videoinput')
+                  .firstOrNull
+                  ?.deviceId;
     final local = local_!;
     local_ = CallMediaRoomParticipant(
       identity: local.identity,
@@ -214,9 +232,47 @@ class FakeRoom implements CallMediaRoom {
     );
   }
 
+  /// Like WebRTC on desktops, a camera nobody named is the first one listed
+  /// when capture starts.
+  List<MediaDevice> Function() listed = () => const [];
+
   @override
-  Future<void> useDevice(MediaDevice device) async =>
-      log.add('use ${device.kind} ${device.deviceId}');
+  String? get cameraDeviceId => tellsCamera ? capturing : null;
+
+  @override
+  Future<void> useDevice(MediaDevice device) async {
+    log.add('use ${device.kind} ${device.deviceId}');
+    if (device.kind != 'videoinput') return;
+    final switching = capturing != null;
+    final gate = switchGate;
+    if (switching && gate != null) {
+      switchGate = null;
+      // As livekit_client, which stops capture before it starts anew and
+      // leaves the track naming the camera before when that fails.
+      final failed = await gate.future;
+      if (disposed) throw StateError('told after it was disposed');
+      named = device.deviceId;
+      if (failed) {
+        capturing = null;
+        final local = local_!;
+        local_ = CallMediaRoomParticipant(
+          identity: local.identity,
+          audioPublished: local.audioPublished,
+          audioMuted: local.audioMuted,
+          videoPublished: local.videoPublished,
+          videoMuted: true,
+        );
+        throw const CallCaptureException('gone');
+      }
+    }
+    if (disposed) throw StateError('told after it was disposed');
+    named = device.deviceId;
+    if (capturing != null) capturing = named;
+  }
+
+  /// Holds the next switch of a camera being captured from until it is
+  /// completed, with whether the switch fails.
+  Completer<bool>? switchGate;
 
   @override
   Future<void> dispose() async {
@@ -309,6 +365,7 @@ const cam1 = MediaDevice('cam1', 'Cam 1', 'videoinput', null);
 const cam2 = MediaDevice('cam2', 'Cam 2', 'videoinput', null);
 const mic3 = MediaDevice('mic3', 'Mic 3', 'audioinput', null);
 const out1 = MediaDevice('out1', 'Out 1', 'audiooutput', null);
+const cam3 = MediaDevice('cam3', 'Cam 3', 'videoinput', null);
 
 class Harness {
   Harness({
@@ -336,6 +393,7 @@ class Harness {
         final made = FakeRoom(log, encrypted: encrypted, devices: devices)
           ..connectError =
               sfuError ?? (failConnect ? const CallSfuException('down') : null)
+          ..listed = (() => catalog.devices)
           ..connectGate = gateConnect ? Completer() : null
           ..microphoneGate = gateMicrophone ? Completer() : null;
         rooms.add(made);
@@ -1401,6 +1459,471 @@ void main() {
       expect(h.log.last, 'use audioinput mic3');
       expect(state.devices.chosen, {CallDeviceKind.audioInput: mic3});
     });
+
+    Iterable<String> cameraLog(Harness h) => h.log.where(
+      (line) => line.startsWith('use videoinput') || line.startsWith('camera'),
+    );
+
+    Future<Harness> inVideoCall(List<MediaDevice> devices) async {
+      final h = Harness(initial: session());
+      h.catalog.devices = devices;
+      await h.controller.start();
+      await h.connected();
+      await h.controller.setCameraEnabled(true);
+      return h;
+    }
+
+    test('a camera nobody chose that is unplugged gives way to the first '
+        'one left, which does not become the choice', () async {
+      final h = await inVideoCall([cam1, cam2, mic1]);
+
+      h.catalog.replace([cam2, mic1]);
+      final state = await h.until(
+        (state) => state.devices.videoInputs.length == 1,
+      );
+
+      expect(cameraLog(h), [
+        'camera false',
+        'camera true',
+        'use videoinput cam2',
+      ]);
+      expect(state.devices.chosen, isEmpty);
+      expect(state.local.cameraWanted, isTrue);
+      expect(state.local.cameraOn, isTrue);
+
+      h.catalog.replace([cam1, cam2, mic1]);
+      await h.until((state) => state.devices.videoInputs.length == 2);
+      expect(cameraLog(h).last, 'use videoinput cam2');
+    });
+
+    test('cameras that come and go while another one is captured from '
+        'change nothing', () async {
+      final h = await inVideoCall([cam1, cam2]);
+
+      h.catalog.replace([cam1]);
+      await h.until((state) => state.devices.videoInputs.length == 1);
+      h.catalog.replace([cam2, cam1]);
+      final state = await h.until(
+        (state) => state.devices.videoInputs.length == 2,
+      );
+
+      expect(cameraLog(h), ['camera false', 'camera true']);
+      expect(state.local.cameraOn, isTrue);
+      expect(state.devices.inUse, {CallDeviceKind.videoInput: cam1});
+    });
+
+    test('once no camera is left the camera is off, and stays off when one '
+        'is plugged in', () async {
+      final h = await inVideoCall([cam1, mic1]);
+
+      h.catalog.replace([mic1]);
+      var state = await h.until((state) => !state.local.cameraWanted);
+      expect(state.local.cameraOn, isFalse);
+      expect(state.local.cameraFailed, isFalse);
+      expect(cameraLog(h).last, 'camera false');
+
+      final before = cameraLog(h).length;
+      h.catalog.replace([cam1, mic1]);
+      state = await h.until((state) => state.devices.videoInputs.isNotEmpty);
+      expect(cameraLog(h), hasLength(before));
+      expect(state.local.cameraWanted, isFalse);
+
+      await h.controller.setCameraEnabled(true);
+      expect(h.state.local.cameraOn, isTrue);
+      expect(h.room_.capturing, 'cam1');
+    });
+
+    test('turning the camera on after the last one went asks the portal '
+        'again', () async {
+      final portal = FakeCameraPortal();
+      final h = Harness(initial: session(), cameraPortal: portal);
+      h.catalog.devices = [cam1];
+      await h.controller.start();
+      await h.connected();
+      await h.controller.setCameraEnabled(true);
+      portal.asked.single.answer.complete(CameraAccess.allowed);
+      await h.until((state) => state.local.cameraOn);
+
+      h.catalog.replace([]);
+      await h.until((state) => !state.local.cameraWanted);
+      h.catalog.replace([cam1]);
+      await h.until((state) => state.devices.videoInputs.isNotEmpty);
+      expect(portal.asked, hasLength(1));
+
+      await h.controller.setCameraEnabled(true);
+      expect(portal.asked, hasLength(2));
+      portal.asked.last.answer.complete(CameraAccess.allowed);
+      await h.until((state) => state.local.cameraOn);
+    });
+
+    test('a chosen camera that is unplugged gives way and takes over again '
+        'once it is back, as other chosen devices do', () async {
+      final h = await inVideoCall([cam1, cam2]);
+      await h.controller.useDevice(cam2);
+
+      h.catalog.replace([cam1]);
+      var state = await h.until(
+        (state) => state.devices.videoInputs.length == 1,
+      );
+      expect(state.devices.chosen, {CallDeviceKind.videoInput: cam1});
+      expect(state.local.cameraOn, isTrue);
+
+      h.catalog.replace([cam1, cam2]);
+      state = await h.until((state) => state.devices.videoInputs.length == 2);
+      expect(state.devices.chosen, {CallDeviceKind.videoInput: cam2});
+      expect(cameraLog(h).skip(2), [
+        'use videoinput cam2',
+        'use videoinput cam1',
+        'use videoinput cam2',
+      ]);
+    });
+
+    test('once no camera is left a chosen camera is off too, and its return '
+        'does not turn it on', () async {
+      final h = await inVideoCall([cam1, cam2]);
+      await h.controller.useDevice(cam2);
+
+      h.catalog.replace([]);
+      var state = await h.until((state) => !state.local.cameraWanted);
+      expect(state.local.cameraOn, isFalse);
+      expect(state.devices.chosen, isEmpty);
+
+      h.catalog.replace([cam2]);
+      state = await h.until((state) => state.devices.videoInputs.isNotEmpty);
+      expect(state.devices.chosen, {CallDeviceKind.videoInput: cam2});
+      expect(state.local.cameraWanted, isFalse);
+      expect(h.room_.capturing, isNull);
+      expect(cameraLog(h).where((line) => line == 'camera true'), hasLength(1));
+    });
+
+    test('a camera that is off is left alone when cameras go', () async {
+      final h = await inVideoCall([cam1, cam2]);
+      await h.controller.setCameraEnabled(false);
+      final before = cameraLog(h).length;
+
+      h.catalog.replace([]);
+      final state = await h.until((state) => state.devices.videoInputs.isEmpty);
+
+      expect(cameraLog(h), hasLength(before));
+      expect(state.local.cameraWanted, isFalse);
+    });
+
+    test('where the platform does not tell which camera is captured from, '
+        'cameras that go change nothing', () async {
+      final h = await inVideoCall([cam1, cam2]);
+      h.room_.tellsCamera = false;
+
+      h.catalog.replace([cam2]);
+      final state = await h.until(
+        (state) => state.devices.videoInputs.length == 1,
+      );
+
+      expect(cameraLog(h), ['camera false', 'camera true']);
+      expect(state.local.cameraWanted, isTrue);
+    });
+
+    test('a camera the platform names otherwise than the catalog is never '
+        'taken for one that went away', () async {
+      final h = await inVideoCall([cam1, cam2]);
+      h.room_.capturing = 'named-otherwise';
+
+      h.catalog.replace([cam2]);
+      var state = await h.until(
+        (state) => state.devices.videoInputs.length == 1,
+      );
+      h.catalog.replace([]);
+      state = await h.until((state) => state.devices.videoInputs.isEmpty);
+
+      expect(cameraLog(h), ['camera false', 'camera true']);
+      expect(state.local.cameraWanted, isTrue);
+    });
+
+    MediaDevice? usedCamera(CallMediaState state) =>
+        state.devices.inUse[CallDeviceKind.videoInput];
+
+    test('the camera in use is the one captured from, chosen or not, also '
+        'when it is not the first one listed', () async {
+      final h = await inVideoCall([cam1, cam2, mic1]);
+      expect(usedCamera(h.state), cam1);
+
+      h.catalog.replace([cam2, mic1]);
+      var state = await h.until(
+        (state) => state.devices.videoInputs.length == 1,
+      );
+      expect(usedCamera(state), cam2);
+
+      h.catalog.replace([cam1, cam2, mic1]);
+      state = await h.until((state) => state.devices.videoInputs.length == 2);
+      expect(usedCamera(state), cam2);
+      expect(state.devices.chosen, isEmpty);
+
+      await h.controller.useDevice(cam1);
+      expect(usedCamera(h.state), cam1);
+    });
+
+    test('a camera that is off shows the one it will capture from, which '
+        'stays the one that stood in', () async {
+      final h = await inVideoCall([cam1, cam2]);
+      h.catalog.replace([cam2]);
+      await h.until((state) => state.devices.videoInputs.length == 1);
+      h.catalog.replace([cam1, cam2]);
+      await h.until((state) => state.devices.videoInputs.length == 2);
+
+      await h.controller.setCameraEnabled(false);
+      expect(usedCamera(h.state), cam2);
+
+      await h.controller.setCameraEnabled(true);
+      expect(h.room_.capturing, 'cam2');
+      expect(usedCamera(h.state), cam2);
+    });
+
+    test('a camera standing in that goes away while the camera is off gives '
+        'way to the first one left without capturing', () async {
+      final h = await inVideoCall([cam1, cam2]);
+      h.catalog.replace([cam2]);
+      await h.until((state) => state.devices.videoInputs.length == 1);
+      await h.controller.setCameraEnabled(false);
+
+      h.catalog.replace([cam1]);
+      final state = await h.until((state) => usedCamera(state) == cam1);
+      expect(state.local.cameraWanted, isFalse);
+      expect(h.room_.capturing, isNull);
+      expect(cameraLog(h).last, 'use videoinput cam1');
+
+      await h.controller.setCameraEnabled(true);
+      expect(h.room_.capturing, 'cam1');
+      expect(usedCamera(h.state), cam1);
+    });
+
+    test('choosing a camera ends the standing in of another, which may then '
+        'go unnoticed', () async {
+      final h = await inVideoCall([cam1, cam2, cam3]);
+      h.catalog.replace([cam2, cam3]);
+      await h.until((state) => state.devices.videoInputs.length == 2);
+      expect(usedCamera(h.state), cam2);
+
+      await h.controller.useDevice(cam3);
+      h.catalog.replace([cam1, cam3]);
+      final state = await h.until(
+        (state) => !state.devices.videoInputs.contains(cam2),
+      );
+      expect(usedCamera(state), cam3);
+      expect(cameraLog(h).last, 'use videoinput cam3');
+    });
+
+    test('a camera standing in that goes away with all others while the '
+        'camera is off leaves it as it is', () async {
+      final h = await inVideoCall([cam1, cam2]);
+      h.catalog.replace([cam2]);
+      await h.until((state) => state.devices.videoInputs.length == 1);
+      await h.controller.setCameraEnabled(false);
+      final before = cameraLog(h).toList();
+
+      h.catalog.replace([]);
+      final state = await h.until((state) => state.devices.videoInputs.isEmpty);
+      expect(cameraLog(h), before);
+      expect(usedCamera(state), isNull);
+    });
+
+    test('a camera that was never on will capture from the first one '
+        'listed', () async {
+      final h = Harness(initial: session());
+      h.catalog.devices = [cam1, cam2];
+      await h.controller.start();
+      await h.connected();
+      expect(usedCamera(h.state), cam1);
+    });
+
+    test('a camera standing in is the one a room made after a reconnect '
+        'captures from', () async {
+      final h = await inVideoCall([cam1, cam2]);
+      h.catalog.replace([cam2]);
+      await h.until((state) => state.devices.videoInputs.length == 1);
+      h.catalog.replace([cam1, cam2]);
+      await h.until((state) => state.devices.videoInputs.length == 2);
+
+      final rooms = h.rooms.length;
+      h.room_.end(CallMediaRoomEnd.lost);
+      final state = await h.until(
+        (state) => h.rooms.length > rooms && state.local.cameraOn,
+      );
+      expect(h.room_.devices, [cam2]);
+      expect(h.room_.capturing, 'cam2');
+      expect(usedCamera(state), cam2);
+    });
+
+    test('with no camera listed none is in use', () async {
+      final h = Harness(initial: session());
+      h.catalog.devices = [mic1];
+      await h.controller.start();
+      await h.connected();
+      expect(usedCamera(h.state), isNull);
+    });
+
+    test('audio devices nobody chose are the first ones listed where those '
+        'are the system\'s, and unknown elsewhere', () async {
+      const out2 = MediaDevice('out2', 'Headset', 'audiooutput', null);
+      Future<Harness> withAudio({required bool systemAudioFirst}) async {
+        final h = Harness(
+          initial: session(),
+          choice: CallDeviceChoice(
+            audioInput: true,
+            audioOutput: true,
+            systemAudioFirst: systemAudioFirst,
+          ),
+        );
+        h.catalog.devices = [mic1, mic2, out1, out2];
+        await h.controller.start();
+        await h.connected();
+        return h;
+      }
+
+      var h = await withAudio(systemAudioFirst: true);
+      expect(h.state.devices.inUse, {
+        CallDeviceKind.audioInput: mic1,
+        CallDeviceKind.audioOutput: out1,
+      });
+      await h.controller.useDevice(mic2);
+      expect(h.state.devices.inUse, {
+        CallDeviceKind.audioInput: mic2,
+        CallDeviceKind.audioOutput: out1,
+      });
+
+      h = await withAudio(systemAudioFirst: false);
+      expect(h.state.devices.inUse, isEmpty);
+      await h.controller.useDevice(out2);
+      expect(h.state.devices.inUse, {CallDeviceKind.audioOutput: out2});
+    });
+
+    test('a camera to switch to that goes away before it is captured from '
+        'leaves the camera failed, then off once none is left, and one '
+        'plugged in later is not captured from', () async {
+      final h = await inVideoCall([cam1, cam2]);
+      final switching = h.room_.switchGate = Completer<bool>();
+
+      h.catalog.replace([cam2]);
+      await h.logged('use videoinput cam2');
+      h.catalog.replace([]);
+      switching.complete(true);
+      var state = await h.until((state) => state.local.cameraFailed);
+      expect(state.local.cameraWanted, isTrue);
+      expect(state.local.cameraOn, isFalse);
+
+      state = await h.until((state) => !state.local.cameraWanted);
+      expect(state.devices.videoInputs, isEmpty);
+      expect(state.local.cameraFailed, isFalse);
+      expect(cameraLog(h).last, 'camera false');
+
+      h.catalog.replace([cam3]);
+      state = await h.until((state) => usedCamera(state) == cam3);
+      expect(cameraLog(h).last, 'use videoinput cam3');
+      expect(state.local.cameraWanted, isFalse);
+      expect(h.room_.capturing, isNull);
+
+      await h.controller.setCameraEnabled(true);
+      expect(h.room_.capturing, 'cam3');
+    });
+
+    test('a camera that could not be switched to is tried when the user '
+        'says so, and not when another one is plugged in', () async {
+      final h = await inVideoCall([cam1, cam2]);
+      h.room_.switchGate = Completer<bool>()..complete(true);
+
+      h.catalog.replace([cam2]);
+      var state = await h.until((state) => state.local.cameraFailed);
+      expect(state.local.cameraWanted, isTrue);
+      expect(usedCamera(state), cam2);
+
+      h.catalog.replace([cam3]);
+      state = await h.until((state) => usedCamera(state) == cam3);
+      expect(h.room_.capturing, isNull);
+      expect(state.local.cameraFailed, isTrue);
+
+      await h.controller.setCameraEnabled(true);
+      expect(h.room_.capturing, 'cam3');
+      expect(h.state.local.cameraFailed, isFalse);
+
+      h.catalog.replace([cam3, mic1]);
+      state = await h.until((state) => state.devices.audioInputs.isNotEmpty);
+      expect(state.local.cameraWanted, isTrue);
+    });
+
+    test('a chosen camera whose stand-in could not be switched to is off '
+        'once none is left', () async {
+      final h = await inVideoCall([cam1, cam2]);
+      await h.controller.useDevice(cam1);
+      h.room_.switchGate = Completer<bool>()..complete(true);
+
+      h.catalog.replace([cam2]);
+      await h.until((state) => state.local.cameraFailed);
+      h.catalog.replace([]);
+      final state = await h.until((state) => !state.local.cameraWanted);
+      expect(state.local.cameraFailed, isFalse);
+    });
+
+    test('a camera chosen by hand that cannot be captured from leaves the '
+        'camera failed', () async {
+      final h = await inVideoCall([cam1, cam2]);
+      h.room_.switchGate = Completer<bool>()..complete(true);
+
+      await h.controller.useDevice(cam2);
+      expect(h.state.local.cameraFailed, isTrue);
+      expect(h.state.local.cameraOn, isFalse);
+      expect(usedCamera(h.state), cam2);
+    });
+
+    test('turning the camera off after it could not be switched ends that: '
+        'cameras that go then change nothing', () async {
+      final h = await inVideoCall([cam1, cam2]);
+      h.room_.switchGate = Completer<bool>()..complete(true);
+      h.catalog.replace([cam2]);
+      await h.until((state) => state.local.cameraFailed);
+      await h.controller.setCameraEnabled(false);
+      final before = cameraLog(h).toList();
+
+      h.catalog.replace([]);
+      await h.until((state) => state.devices.videoInputs.isEmpty);
+      expect(cameraLog(h), before);
+    });
+
+    test('the last camera going while the call is left does not turn the '
+        'camera off', () async {
+      final h = await inVideoCall([cam1]);
+      final listing = h.catalog.listGate = Completer<void>();
+      h.catalog.replace([]);
+      await pumpEventQueue();
+      final left = h.controller.leave();
+      await h.logged('dispose');
+      listing.complete();
+      await left;
+
+      expect(h.state.local.cameraWanted, isTrue);
+    });
+
+    for (final ending in ['dispose', 'leave']) {
+      test('devices listed while the media ends ($ending) are not told to '
+          'the room that is gone', () async {
+        final h = await inVideoCall([cam1, cam2]);
+        h.catalog.replace([cam2]);
+        await h.until((state) => usedCamera(state) == cam2);
+        final room = h.room_;
+        final told = h.log.where((line) => line.startsWith('use')).length;
+
+        final listing = h.catalog.listGate = Completer<void>();
+        h.catalog.replace([cam3]);
+        await pumpEventQueue();
+        final ended = ending == 'dispose'
+            ? h.controller.dispose()
+            : h.controller.leave();
+        await h.logged('dispose');
+        expect(room.disposed, isTrue);
+        listing.complete();
+        await ended;
+        await pumpEventQueue();
+
+        expect(h.log.where((line) => line.startsWith('use')), hasLength(told));
+      });
+    }
 
     test('a device plugged in shows up', () async {
       final h = Harness(initial: session());

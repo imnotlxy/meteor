@@ -144,8 +144,10 @@ class CallScreenSummary {
       for (final device in list) (device.deviceId, device.label),
     ],
     for (final kind in CallDeviceKind.values) devices.chosen[kind]?.deviceId,
+    for (final kind in CallDeviceKind.values) devices.inUse[kind]?.deviceId,
     devices.choice.audioInput,
     devices.choice.audioOutput,
+    devices.choice.systemAudioFirst,
   ];
 
   @override

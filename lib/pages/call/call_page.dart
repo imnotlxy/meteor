@@ -990,7 +990,7 @@ class _CallControls extends StatelessWidget {
 MediaDevice? nextCameraOf(CallMediaDevices devices) {
   final cameras = devices.videoInputs;
   if (cameras.isEmpty) return null;
-  final current = devices.chosen[CallDeviceKind.videoInput]?.deviceId;
+  final current = devices.inUse[CallDeviceKind.videoInput]?.deviceId;
   final index = cameras.indexWhere((camera) => camera.deviceId == current);
   return cameras[(index + 1) % cameras.length];
 }
@@ -1039,13 +1039,13 @@ class _DeviceMenu extends StatelessWidget {
       CallDeviceKind kind,
       List<MediaDevice> list,
     ) {
-      final chosen = devices.chosen[kind]?.deviceId;
+      final inUse = devices.inUse[kind]?.deviceId;
       return [
         title(name),
-        for (final (index, device) in list.indexed)
+        for (final device in list)
           MenuItemButton(
             leadingIcon: Icon(
-              (chosen == null ? index == 0 : chosen == device.deviceId)
+              inUse == device.deviceId
                   ? Icons.radio_button_checked
                   : Icons.radio_button_unchecked,
               size: 20,

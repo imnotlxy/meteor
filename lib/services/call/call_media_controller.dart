@@ -128,6 +128,10 @@ class CallMediaDevices {
   /// user chose, or while that one is gone, the one that stands in for it.
   /// The other kinds are the system's.
   final Map<CallDeviceKind, MediaDevice> chosen;
+
+  /// The device of each kind that the call uses, chosen or not, as far as
+  /// that is known; for a camera that is off, the one it will capture from.
+  final Map<CallDeviceKind, MediaDevice> inUse;
   final CallDeviceChoice choice;
 
   const CallMediaDevices({
@@ -135,6 +139,7 @@ class CallMediaDevices {
     this.videoInputs = const [],
     this.audioOutputs = const [],
     this.chosen = const {},
+    this.inUse = const {},
     required this.choice,
   });
 }
@@ -235,6 +240,11 @@ class CallMediaController {
   var _microphoneFailed = false;
   var _cameraFailed = false;
 
+  /// The camera that was captured from went away and the one to switch to
+  /// could not be captured from, so the room captures from none though the
+  /// camera is wanted. Capturing again, or turning the camera off, ends it.
+  var _cameraLost = false;
+
   /// Whether WebRTC lists the cameras while the camera is on, which in a
   /// sandbox it does only once the user allowed them and while the portal's
   /// PipeWire connection lasts. Each time the camera is turned on the portal
@@ -252,6 +262,11 @@ class CallMediaController {
 
   /// What the call uses for each kind in [_preferred].
   final _inUse = <CallDeviceKind, MediaDevice>{};
+
+  /// The camera the room was told to capture from in place of one nobody
+  /// chose that went away, which choosing one ends. Without one, and
+  /// without a chosen one, the room captures from the first camera listed.
+  MediaDevice? _cameraStandIn;
 
   CallMediaRoom? _room;
 
@@ -428,8 +443,10 @@ class CallMediaController {
     if (kind == null || !_mayChoose(kind)) return;
     _preferred[kind] = device;
     _inUse[kind] = device;
+    if (kind == CallDeviceKind.videoInput) _cameraStandIn = null;
     _publish();
-    await _room?.useDevice(device);
+    await _tellRoom(device, _connection);
+    _publish();
   });
 
   bool _mayChoose(CallDeviceKind kind) {
@@ -596,7 +613,7 @@ class CallMediaController {
     check();
     final room = await _rooms(
       encrypted: encrypted,
-      devices: _inUse.values.toList(),
+      devices: [..._inUse.values, ?_cameraStandIn],
     );
     _room = room;
     check();
@@ -677,6 +694,7 @@ class CallMediaController {
         if (_cameraWanted && !_camerasReady) break;
         sent = _cameraWanted;
         await room.setCameraEnabled(sent);
+        _cameraLost = false;
       } while (sent != _cameraWanted && _current(connection));
     } on CallCaptureException {
       if (_current(connection)) _cameraFailed = true;
@@ -763,9 +781,13 @@ class CallMediaController {
 
   /// A chosen device that went away gives way to the first one left of its
   /// kind, which is what the system would pick, until it comes back. One
-  /// standing in that goes away too gives way the same.
+  /// standing in that goes away too gives way the same. Listing takes a
+  /// while, in which the connection may be given up: the devices are still
+  /// kept for the next room, but the room of that connection is told no more.
   Future<void> _devicesChanged() async {
     if (_lease == null) return;
+    final connection = _connection;
+    final before = _devices;
     _devices = await _catalog.list();
     for (final MapEntry(key: kind, value: preferred)
         in _preferred.entries.toList()) {
@@ -780,9 +802,68 @@ class CallMediaController {
       }
       if (target.deviceId == _inUse[kind]?.deviceId) continue;
       _inUse[kind] = target;
-      await _room?.useDevice(target);
+      await _tellRoom(target, connection);
     }
+    await _leaveGoneCamera(before, connection);
     _publish();
+  }
+
+  /// A camera that cannot be switched to leaves the room without a picture
+  /// and its camera off, which shows as a camera that failed, to be tried
+  /// again by the user. The room of a connection given up meanwhile, which
+  /// is disconnected already, is not told.
+  Future<void> _tellRoom(MediaDevice device, int connection) async {
+    final room = _room;
+    if (room == null || !_current(connection)) return;
+    try {
+      await room.useDevice(device);
+    } on CallCaptureException {
+      if (!_current(connection)) return;
+      _cameraFailed = true;
+      _cameraLost = true;
+    }
+  }
+
+  /// Nothing switches cameras as the system switches audio devices, so a
+  /// camera nobody chose gives way like a chosen one when it goes away
+  /// while it is captured from, yet without becoming the choice. With no
+  /// camera left the camera is off as if the user turned it off, so that
+  /// one plugged in later is not captured from unasked; so it is when the
+  /// last cameras go after the one to switch to could not be captured from.
+  /// Cameras that come or go while another one is captured from change
+  /// nothing, and neither does a camera the room names otherwise than the
+  /// catalog, which was never among [before]. A camera standing in that
+  /// goes away while the camera is off gives way too, so that turning it on
+  /// finds a camera.
+  Future<void> _leaveGoneCamera(
+    List<MediaDevice> before,
+    int connection,
+  ) async {
+    final room = _current(connection) ? _connectedRoom : null;
+    final capturing = room?.cameraDeviceId;
+    bool Function(MediaDevice) named(String? deviceId) =>
+        (device) =>
+            device.kind == CallDeviceKind.videoInput.wire &&
+            device.deviceId == deviceId;
+    final cameras = _ofKind(CallDeviceKind.videoInput);
+    final capturedWent =
+        capturing != null &&
+        before.any(named(capturing)) &&
+        !cameras.any(named(capturing));
+    final standIn = _cameraStandIn;
+    final standInWent =
+        standIn != null && !cameras.any(named(standIn.deviceId));
+    final next = cameras.firstOrNull;
+    if (next == null) {
+      if (room == null || !(capturedWent || _cameraLost)) return;
+      _cameraWanted = false;
+      _camerasReady = false;
+      _cameraFailed = false;
+      return _captureCamera(room, connection);
+    }
+    if (!capturedWent && !standInWent) return;
+    _cameraStandIn = next;
+    await _tellRoom(next, connection);
   }
 
   void _setPhase(CallMediaPhase phase) {
@@ -823,9 +904,35 @@ class CallMediaController {
         videoInputs: _ofKind(CallDeviceKind.videoInput),
         audioOutputs: _ofKind(CallDeviceKind.audioOutput),
         chosen: Map.unmodifiable(_inUse),
+        inUse: Map.unmodifiable(_used(room)),
         choice: _state.value.devices.choice,
       ),
     );
+  }
+
+  /// A kind nobody chose a device of uses the system's, and for cameras,
+  /// which the system does not pick, the first one listed unless the room
+  /// tells of another or was told another.
+  Map<CallDeviceKind, MediaDevice> _used(CallMediaRoom? room) {
+    final choice = _state.value.devices.choice;
+    final cameras = _ofKind(CallDeviceKind.videoInput);
+    MediaDevice? camera(String? deviceId) =>
+        cameras.where((each) => each.deviceId == deviceId).firstOrNull;
+    final unchosenCamera =
+        camera(_cameraStandIn?.deviceId) ?? cameras.firstOrNull;
+    final used = {
+      if (choice.systemAudioFirst)
+        for (final kind in const [
+          CallDeviceKind.audioInput,
+          CallDeviceKind.audioOutput,
+        ])
+          kind: ?_ofKind(kind).firstOrNull,
+      CallDeviceKind.videoInput: ?unchosenCamera,
+      ..._inUse,
+    };
+    final capturing = camera(room?.cameraDeviceId);
+    if (capturing != null) used[CallDeviceKind.videoInput] = capturing;
+    return used;
   }
 
   List<MediaDevice> _ofKind(CallDeviceKind kind) =>

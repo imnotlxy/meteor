@@ -260,6 +260,7 @@ class _Peer {
       'encrypted': state.encrypted,
       'microphoneOn': state.local.microphoneOn,
       'cameraOn': state.local.cameraOn,
+      'cameraWanted': state.local.cameraWanted,
       'participants': [
         for (final participant in state.participants)
           {
@@ -286,6 +287,10 @@ class _Peer {
       ],
       'chosen': {
         for (final MapEntry(:key, :value) in state.devices.chosen.entries)
+          key.name: value.deviceId,
+      },
+      'inUse': {
+        for (final MapEntry(:key, :value) in state.devices.inUse.entries)
           key.name: value.deviceId,
       },
     });
