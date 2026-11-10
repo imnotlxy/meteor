@@ -27,6 +27,7 @@ import 'package:meteor/services/app_data_directory.dart';
 
 import 'actor.dart';
 import 'e2e_environment.dart';
+import 'text_entry.dart';
 
 /// The real app with the real Rust hub, signed in with a seeded session and
 /// driven by Key, text or semantics label instead of pixel coordinates.
@@ -267,8 +268,7 @@ class MeteorApp {
 
   Future<void> enterText(Finder finder, String text) async {
     await waitFor(finder);
-    await _tester.enterText(finder, text);
-    await _tester.pump();
+    await typeWithKeyboard(_tester, finder, text, waitUntil: waitUntil);
   }
 
   /// Goes through the login page up to signing in as [actor] with a password.
