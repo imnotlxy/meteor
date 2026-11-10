@@ -327,6 +327,11 @@ impl ServerState {
         self.signing_keys.remove(user);
     }
 
+    /// Signs a device out, as far as the keys of its user tell.
+    pub(crate) fn forget_device(&mut self, user: &str, device: &str) {
+        self.devices.remove(&(user.to_owned(), device.to_owned()));
+    }
+
     pub(crate) fn inbox(&self, user: &str, device: &str) -> Vec<Value> {
         self.devices
             .get(&(user.to_owned(), device.to_owned()))

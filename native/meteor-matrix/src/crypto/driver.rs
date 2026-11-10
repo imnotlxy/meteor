@@ -7,6 +7,7 @@
 use super::{
     bootstrap::OwnVerification,
     catch_up::CatchUp,
+    early_dones::EarlyDones,
     pause,
     refresh_lock::{LeaseRefreshLock, RefreshTurn},
     store::CrashPointStore,
@@ -27,7 +28,10 @@ use meteor_net::NetError;
 use meteor_store::StoreError;
 use meteor_sync::{Busy, Stale};
 use ruma::{
-    OwnedDeviceId, OwnedRoomId, OwnedUserId, api::client::keys::upload_signatures::v3::Failure,
+    OwnedDeviceId, OwnedRoomId, OwnedUserId,
+    api::client::{keys::upload_signatures::v3::Failure, sync::sync_events::DeviceLists},
+    events::AnyToDeviceEvent,
+    serde::Raw,
 };
 use std::{
     collections::BTreeMap,
@@ -220,7 +224,8 @@ pub(super) struct Inner {
     /// Held while events go into the machine and while a SAS is started. The
     /// lease does not do this, everyone in this process shares it, and the
     /// machine would start a second SAS next to a start it is taking in.
-    pub(super) flow_steps: Mutex<()>,
+    /// Dones that came before what they follow wait in it.
+    pub(super) flow_steps: Mutex<EarlyDones>,
     /// Read while a room key's recipients are checked and picked, written
     /// while keys of other users go into the machine. The lease keeps other
     /// processes out of that time, not tasks of this one, and the machine
@@ -547,12 +552,30 @@ impl CryptoDriver {
         let settings = DecryptionSettings {
             sender_device_trust_requirement: TrustRequirement::Untrusted,
         };
-        let flow_steps = self.inner.flow_steps.lock().await;
+        let mut changes = changes;
+        let mut early_dones = self.inner.flow_steps.lock().await;
         pause::at("crypto.sync.taking_in").await;
+        early_dones.hold_to_device(machine, &mut changes.to_device_events);
         let received = machine
             .receive_sync_changes_msc4186(changes, &settings)
             .await;
-        drop(flow_steps);
+        let received = match received {
+            Ok((mut events, mut room_keys)) => {
+                let released = early_dones.took_in_to_device(machine, &events);
+                match released.is_empty() {
+                    true => Ok((events, room_keys)),
+                    false => receive_to_device_alone(machine, released, &settings)
+                        .await
+                        .map(|(more_events, more_room_keys)| {
+                            events.extend(more_events);
+                            room_keys.extend(more_room_keys);
+                            (events, room_keys)
+                        }),
+                }
+            }
+            Err(error) => Err(error),
+        };
+        drop(early_dones);
         if self.lost_turn() {
             return Err(CryptoError::Outrun);
         }
@@ -629,6 +652,25 @@ impl CryptoDriver {
     pub fn holder(&self) -> Holder {
         self.inner.holder
     }
+}
+
+/// Hands `events` to the machine with nothing else of a sync: no key counts
+/// and no token, which leaves those as they are.
+async fn receive_to_device_alone(
+    machine: &OlmMachine,
+    events: Vec<Raw<AnyToDeviceEvent>>,
+    settings: &DecryptionSettings,
+) -> Result<(Vec<ProcessedToDeviceEvent>, Vec<RoomKeyInfo>), OlmError> {
+    let changes = EncryptionSyncChanges {
+        to_device_events: events,
+        changed_devices: &DeviceLists::default(),
+        one_time_keys_counts: &BTreeMap::new(),
+        unused_fallback_keys: None,
+        next_batch_token: None,
+    };
+    machine
+        .receive_sync_changes_msc4186(changes, settings)
+        .await
 }
 
 impl Inner {

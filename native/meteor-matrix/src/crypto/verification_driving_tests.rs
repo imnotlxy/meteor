@@ -180,10 +180,12 @@ async fn cancelling_goes_past_a_hanging_accept_and_out_once_the_network_is_back(
     accept.until_arrived().await;
     server.state().failures.push((CANCEL, Route::hang_up()));
 
-    bob.security.cancel_verification(ALICE, REQUEST_ID);
+    let cancelled_here = bob.security.cancel_verification(ALICE, REQUEST_ID).await;
+    assert!(cancelled_here.is_ok(), "{cancelled_here:?}");
 
     until_flow(&bob, cancelled).await;
-    bob.security.cancel_verification(ALICE, REQUEST_ID);
+    let cancelled_here = bob.security.cancel_verification(ALICE, REQUEST_ID).await;
+    assert!(cancelled_here.is_ok(), "{cancelled_here:?}");
     accept.until_hung_up().await;
     until_flow_and_sends_stopped(&bob, tasks_before).await;
     let offline = bob.security.outgoing.send_pending().await;

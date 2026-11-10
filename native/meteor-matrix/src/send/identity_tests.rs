@@ -370,7 +370,12 @@ async fn the_new_identity_can_be_verified_while_messages_to_it_are_held_back() {
     chat.encrypted_on_the_server();
 
     let flow_id = must(verification_with(&chat, BOB).await);
-    chat.session.security.cancel_verification(BOB, &flow_id);
+    must(
+        chat.session
+            .security
+            .cancel_verification(BOB, &flow_id)
+            .await,
+    );
     must(chat.session.security.outgoing().send_pending().await);
 
     let events = chat.events();

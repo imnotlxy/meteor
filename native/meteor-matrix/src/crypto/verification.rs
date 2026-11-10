@@ -27,6 +27,16 @@
 //! whose key is missing is held until its key arrives, for as long as a
 //! verification can live at all: it may be a request or a step.
 //!
+//! The other side's done event moves the request to done whatever its SAS is
+//! at, so only the SAS tells whether this side is done, and a done event
+//! before this side confirmed is cancelled. One after this side confirmed but
+//! ahead of the other side's MAC is allowed, and waits in
+//! [`super::early_dones`] for the MAC. The SAS turns done before the machine
+//! writes the trust it brings, which writes nothing when what was compared
+//! changed meanwhile or the write fails, so the flow waits for the machine to
+//! let go of the guard and the flow steps and then looks whether the trust
+//! is stored. Cancels look again under both as well.
+//!
 //! A flow that timed out ends when [`verification_timeout`] says so, not with
 //! whichever sync comes next.
 //!
@@ -34,15 +44,21 @@
 //! missed.
 
 use super::{
+    driver::CryptoError,
     security::{Security, ToDeviceHead},
+    security_error::SecurityError,
     verification_timeout,
 };
 use futures_util::{Stream, StreamExt};
 use matrix_sdk_common::deserialized_responses::DecryptedRoomEvent;
 use matrix_sdk_crypto::{
     CryptoStoreError, DecryptionSettings, RoomEventDecryptionResult, Sas, SasState,
-    TrustRequirement, VerificationRequest, VerificationRequestState,
-    types::{events::room::encrypted::EncryptedEvent, requests::OutgoingVerificationRequest},
+    TrustRequirement, UserIdentity, UserIdentityData, VerificationRequest,
+    VerificationRequestState,
+    types::{
+        events::room::encrypted::EncryptedEvent,
+        requests::{AnyOutgoingRequest, OutgoingVerificationRequest},
+    },
 };
 use meteor_dto::{
     ErrorCode, HubError, VerificationCancelCodeData, VerificationCancellationData,
@@ -79,6 +95,8 @@ const VERIFICATION_LIFETIME: Duration = Duration::from_secs(10 * 60);
 
 const MISSED_STEPS: &str =
     "Some verification messages never arrived. Start the verification again.";
+const TRUST_NOT_WRITTEN: &str =
+    "The verification left neither the other device nor its identity trusted. Start it again.";
 const MACHINE_REPLACED: &str =
     "Encryption was reloaded during the verification. Start the verification again.";
 /// Pages of a gap, as big as the server likes them.
@@ -467,11 +485,20 @@ impl Security {
         self.learn_device_of_request(&event).await;
         let taken_in = match self.driver.guard().await {
             Ok(guard) => {
-                let _flow_steps = self.driver.inner.flow_steps.lock().await;
-                guard
-                    .receive_verification_event(&event)
-                    .await
-                    .map_err(|e| e.to_string())
+                let mut early_dones = self.driver.inner.flow_steps.lock().await;
+                if early_dones.holds_room(&guard, &event) {
+                    return;
+                }
+                let mut taken_in = guard.receive_verification_event(&event).await;
+                if taken_in.is_ok() {
+                    for done in early_dones.took_in_room(&guard, &event) {
+                        taken_in = guard.receive_verification_event(&done).await;
+                        if taken_in.is_err() {
+                            break;
+                        }
+                    }
+                }
+                taken_in.map_err(|e| e.to_string())
             }
             Err(error) => Err(error.to_string()),
         };
@@ -701,16 +728,16 @@ impl Security {
             // The streamed states can lag behind, so what counts is the
             // current one. Each transition may hand over another SAS, so it is
             // looked up afresh and subscribed to before its state is read.
+            super::pause::at("crypto.verification.flow_looks").await;
             let request_state = request.state();
-            let sas = match &request_state {
-                VerificationRequestState::Transitioned { verification, .. } => {
-                    verification.clone().sas_v1().map(|sas| *sas)
-                }
-                _ => None,
-            };
+            let sas = self.sas_of(&request);
             let mut sas_changes = sas.as_ref().map(|sas| Box::pin(sas.changes()));
+            let transitioned = matches!(
+                request_state,
+                VerificationRequestState::Transitioned { .. } | VerificationRequestState::Done
+            );
             match (&request_state, &sas) {
-                (VerificationRequestState::Transitioned { .. }, Some(sas)) => {
+                (_, Some(sas)) if transitioned => {
                     let current = sas.clone();
                     self.verification.update(
                         request.other_user(),
@@ -726,8 +753,9 @@ impl Security {
                     );
                     self.fail_flow(&request, error);
                 }
-                (VerificationRequestState::Done, _) => {
-                    self.finish_flow(&request, FlowOutcome::Done);
+                (VerificationRequestState::Done, None) => {
+                    let error = failure("The verification ended without a verification method");
+                    self.fail_flow(&request, error);
                 }
                 (VerificationRequestState::Cancelled(info), _) => {
                     let cancelled = self.cancellation(&request, info);
@@ -735,13 +763,10 @@ impl Security {
                 }
                 _ => {}
             }
-            if let Some(sas) = &sas {
-                if sas.is_done() {
-                    self.finish_flow(&request, FlowOutcome::Done);
-                } else if let Some(info) = sas.cancel_info() {
-                    let cancelled = self.cancellation(&request, &info);
-                    self.finish_flow(&request, FlowOutcome::Cancelled(cancelled));
-                }
+            if let Some(sas) = &sas
+                && let Err(error) = self.end_with_sas(&request, sas).await
+            {
+                self.fail_flow(&request, error);
             }
 
             let flow = self
@@ -774,6 +799,177 @@ impl Security {
         if let Err(error) = self.driver.go_over_verifications().await {
             eprintln!("meteor: going over verifications failed: {error}");
         }
+    }
+
+    /// The SAS the request transitioned into. The other side's done event
+    /// moves the request on whatever state its SAS is in, after which the
+    /// request no longer hands it out, and the machine forgets it once it
+    /// ended, so the flow keeps it.
+    fn sas_of(&self, request: &VerificationRequest) -> Option<Sas> {
+        let user_id = request.other_user();
+        let flow_id = request.flow_id().as_str();
+        let verification = match request.state() {
+            VerificationRequestState::Transitioned { verification, .. } => verification,
+            VerificationRequestState::Done => {
+                let kept = self
+                    .verification
+                    .find(user_id.as_str(), flow_id)
+                    .and_then(|flow| flow.sas);
+                if kept.is_some() {
+                    return kept;
+                }
+                self.driver.machine().get_verification(user_id, flow_id)?
+            }
+            _ => return None,
+        };
+        verification.sas_v1().map(|sas| *sas)
+    }
+
+    /// Ends the flow once its SAS ended. A done SAS only counts once the
+    /// machine wrote the trust it brings (see the module docs). A done event
+    /// the SAS ignored as too early is cancelled.
+    async fn end_with_sas(&self, request: &VerificationRequest, sas: &Sas) -> Result<(), HubError> {
+        if sas.is_done() {
+            super::pause::at("crypto.verification.done_looks_again").await;
+            self.under_flow_steps(|| ()).await?;
+            let outcome = match self.trusts_what_was_compared(sas).await? {
+                true => FlowOutcome::Done,
+                false => FlowOutcome::Cancelled(VerificationCancellationData {
+                    user_id: request.other_user().to_string(),
+                    flow_id: request.flow_id().as_str().to_owned(),
+                    is_self_verification: request.is_self_verification(),
+                    cancelled_by_us: true,
+                    code: VerificationCancelCodeData::KeyMismatch,
+                    reason: TRUST_NOT_WRITTEN.to_owned(),
+                }),
+            };
+            self.finish_flow(request, outcome);
+            return Ok(());
+        }
+        if let Some(info) = sas.cancel_info() {
+            let cancelled = self.cancellation(request, &info);
+            self.finish_flow(request, FlowOutcome::Cancelled(cancelled));
+            return Ok(());
+        }
+        let ended_early = || request.is_done() && !takes_done(sas);
+        if !ended_early() {
+            return Ok(());
+        }
+        let cancel = self
+            .under_flow_steps(|| match ended_early() {
+                true => sas.cancel_with_code(CancelCode::UnexpectedMessage),
+                false => None,
+            })
+            .await?;
+        self.send_cancel(request.other_user(), cancel);
+        Ok(())
+    }
+
+    /// Whether the machine trusts anything the SAS verified, as stored. When
+    /// what was compared changed while the flow went on, or the trust could
+    /// not be written, the SAS and the request stay done all the same. The
+    /// machine goes by the identity only for a device that is gone or
+    /// changed, so a device still there without trust means the write
+    /// failed, whatever trust in the identity was there before.
+    async fn trusts_what_was_compared(&self, sas: &Sas) -> Result<bool, HubError> {
+        let SasState::Done {
+            verified_devices,
+            verified_identities,
+        } = sas.state()
+        else {
+            return Ok(false);
+        };
+        let machine = self.driver.machine();
+        let mut device_left_untrusted = false;
+        for verified in &verified_devices {
+            let device = machine
+                .get_device(verified.user_id(), verified.device_id(), None)
+                .await
+                .map_err(|error| store_failure("Failed to load device", &error))?;
+            match device {
+                Some(device) if device.is_locally_trusted() => return Ok(true),
+                Some(device) if device.keys() == verified.keys() => device_left_untrusted = true,
+                _ => {}
+            }
+        }
+        drop(machine);
+        if device_left_untrusted {
+            return Ok(false);
+        }
+        for verified in &verified_identities {
+            if self.trusts_identity(verified).await? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The own identity is trusted once marked verified. Another user's is
+    /// once the own identity signed it, which the machine only stores when
+    /// the server hands the signature back: so the signature the SAS left
+    /// to upload goes out, and their keys are fetched again, before the
+    /// second look.
+    async fn trusts_identity(&self, verified: &UserIdentityData) -> Result<bool, HubError> {
+        if self.stored_trust_in(verified).await? {
+            return Ok(true);
+        }
+        if matches!(verified, UserIdentityData::Own(_)) {
+            return Ok(false);
+        }
+        let not_fetched = |error: CryptoError| {
+            SecurityError::from(error).to_hub("Failed to fetch the verified identity")
+        };
+        self.send_signatures().await.map_err(not_fetched)?;
+        self.outgoing
+            .query_users(std::iter::once(verified.user_id()))
+            .await
+            .map_err(not_fetched)?;
+        self.stored_trust_in(verified).await
+    }
+
+    async fn send_signatures(&self) -> Result<(), CryptoError> {
+        let outgoing = self.driver.guard().await?.outgoing_requests().await?;
+        for request in outgoing {
+            if matches!(request.request(), AnyOutgoingRequest::SignatureUpload(_)) {
+                self.outgoing.send(request).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn stored_trust_in(&self, verified: &UserIdentityData) -> Result<bool, HubError> {
+        let identity = self
+            .driver
+            .machine()
+            .get_identity(verified.user_id(), None)
+            .await
+            .map_err(|error| store_failure("Failed to load user identity", &error))?;
+        Ok(match identity {
+            Some(UserIdentity::Own(own)) => {
+                own.master_key() == verified.master_key() && own.is_verified()
+            }
+            Some(UserIdentity::Other(other)) => {
+                other.master_key() == verified.master_key() && other.is_verified()
+            }
+            None => false,
+        })
+    }
+
+    /// Runs `step` the way the machine takes in the other side's steps: under
+    /// the guard and the flow steps, so it sees what they left and not what
+    /// they are in the middle of. Whatever `step` leaves to send goes out
+    /// after both are let go.
+    async fn under_flow_steps<T>(&self, step: impl FnOnce() -> T) -> Result<T, HubError> {
+        let guard = self
+            .driver
+            .guard()
+            .await
+            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+        let flow_steps = self.driver.inner.flow_steps.lock().await;
+        let stepped = step();
+        drop(flow_steps);
+        drop(guard);
+        Ok(stepped)
     }
 
     fn finish_flow(&self, request: &VerificationRequest, outcome: FlowOutcome) {
@@ -1041,13 +1237,20 @@ impl Security {
 
     /// Declines, withdraws or aborts the flow at whatever stage it is; the
     /// other side is told either way.
-    pub fn cancel_verification(&self, user_id: &str, flow_id: &str) {
-        if let Ok(flow) = self.flow(user_id, flow_id)
-            && flow.outcome.is_none()
-            && !flow.request.is_cancelled()
-        {
-            self.send_cancel(flow.request.other_user(), flow.request.cancel());
+    pub async fn cancel_verification(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
+        let cancel = self
+            .under_flow_steps(|| {
+                let flow = self
+                    .verification
+                    .find(user_id, flow_id)
+                    .filter(|flow| flow.outcome.is_none() && !flow.request.is_cancelled())?;
+                Some((flow.request.other_user().to_owned(), flow.request.cancel()))
+            })
+            .await?;
+        if let Some((other_user, cancel)) = cancel {
+            self.send_cancel(&other_user, cancel);
         }
+        Ok(())
     }
 
     pub async fn confirm_sas(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
@@ -1076,18 +1279,20 @@ impl Security {
         Ok(())
     }
 
-    pub fn report_sas_mismatch(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
-        let flow = self.flow(user_id, flow_id)?;
-        let sas = flow.sas.ok_or_else(no_sas)?;
-        // Marked before sending: the flow's task may see the cancel first.
-        self.verification
-            .update(&flow.user_id, &flow.flow_id, |flow| {
-                flow.reported_mismatch = true;
-            });
-        self.send_cancel(
-            sas.other_user_id(),
-            sas.cancel_with_code(CancelCode::MismatchedSas),
-        );
+    pub async fn report_sas_mismatch(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
+        let sas = self.flow(user_id, flow_id)?.sas.ok_or_else(no_sas)?;
+        let cancel = self
+            .under_flow_steps(|| {
+                // Marked before cancelling: the flow's task may see the
+                // cancel first.
+                self.verification
+                    .update(sas.other_user_id(), flow_id, |flow| {
+                        flow.reported_mismatch = true;
+                    });
+                sas.cancel_with_code(CancelCode::MismatchedSas)
+            })
+            .await?;
+        self.send_cancel(sas.other_user_id(), cancel);
         Ok(())
     }
 
@@ -1111,6 +1316,12 @@ pub(super) fn parse_user_id(user_id: &str) -> Result<OwnedUserId, HubError> {
 
 fn failure(message: &str) -> HubError {
     HubError::new(ErrorCode::Unknown, message.to_owned())
+}
+
+/// Whether a done event of the other side fits where this side is: it comes
+/// once this side confirmed, and changes nothing after the end.
+fn takes_done(sas: &Sas) -> bool {
+    sas.is_done() || sas.is_cancelled() || matches!(sas.state(), SasState::Confirmed)
 }
 
 async fn next_sas_change(
@@ -1182,8 +1393,9 @@ fn flow_data(flow: &Flow) -> VerificationFlowData {
     }
 }
 
-/// The task records the outcome as soon as either object ends, so the
-/// terminal states only show up here in the instant before it does.
+/// Done comes from the outcome alone, as a done SAS only counts once the
+/// machine wrote its trust. A cancel only shows up here in the instant before
+/// the task records it.
 fn live_state(
     sas: Option<&Sas>,
     request_state: &VerificationRequestState,
@@ -1194,8 +1406,7 @@ fn live_state(
                 VerificationFlowStateData::Ready
             }
             SasState::KeysExchanged { .. } => VerificationFlowStateData::ReadyToCompare,
-            SasState::Confirmed => VerificationFlowStateData::Confirmed,
-            SasState::Done { .. } => VerificationFlowStateData::Done,
+            SasState::Confirmed | SasState::Done { .. } => VerificationFlowStateData::Confirmed,
             SasState::Cancelled(_) => VerificationFlowStateData::Cancelled,
         };
     }
@@ -1203,10 +1414,11 @@ fn live_state(
         VerificationRequestState::Created { .. } | VerificationRequestState::Requested { .. } => {
             VerificationFlowStateData::Requested
         }
-        VerificationRequestState::Ready { .. } | VerificationRequestState::Transitioned { .. } => {
-            VerificationFlowStateData::Ready
-        }
-        VerificationRequestState::Done => VerificationFlowStateData::Done,
+        // The other side saying it is done is no success of this side: only
+        // the flow's SAS and its outcome tell that.
+        VerificationRequestState::Ready { .. }
+        | VerificationRequestState::Transitioned { .. }
+        | VerificationRequestState::Done => VerificationFlowStateData::Ready,
         VerificationRequestState::Cancelled(_) => VerificationFlowStateData::Cancelled,
     }
 }

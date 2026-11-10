@@ -12,6 +12,7 @@ mod backup_stream;
 mod bootstrap;
 mod catch_up;
 mod driver;
+mod early_dones;
 mod identity_reset;
 mod identity_warnings;
 mod key_downloads;
@@ -83,3 +84,5 @@ mod to_device_tests;
 mod tracking_tests;
 #[cfg(test)]
 mod verification_driving_tests;
+#[cfg(test)]
+mod verification_sas_tests;

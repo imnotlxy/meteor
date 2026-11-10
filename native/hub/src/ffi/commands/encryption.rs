@@ -148,8 +148,10 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
         "cancel_sas_verification" => Ok(Box::pin(async move {
             let args: FlowArgs = parse(call.args)?;
             let security = security(call.account()?)?;
-            security.cancel_verification(&args.user_id, &args.flow_id);
-            unit()
+            security
+                .cancel_verification(&args.user_id, &args.flow_id)
+                .await
+                .unit()
         })),
         "confirm_sas_verification" => Ok(Box::pin(async move {
             let args: FlowArgs = parse(call.args)?;
@@ -164,6 +166,7 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             let security = security(call.account()?)?;
             security
                 .report_sas_mismatch(&args.user_id, &args.flow_id)
+                .await
                 .unit()
         })),
         "dismiss_sas_verification" => Ok(Box::pin(async move {

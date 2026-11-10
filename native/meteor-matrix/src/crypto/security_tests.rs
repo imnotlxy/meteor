@@ -115,7 +115,7 @@ impl Account {
     }
 
     /// Takes in what the server holds for this device.
-    async fn synced(&self) {
+    pub(super) async fn synced(&self) {
         let mut sync = self.device.e2ee_sync().await;
         match sync.round().await {
             Ok(super::Round::Applied(changes)) => {

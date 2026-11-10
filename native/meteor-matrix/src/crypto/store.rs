@@ -60,6 +60,12 @@ impl CryptoStore for CrashPointStore {
     }
 
     async fn save_changes(&self, changes: Changes) -> Result<()> {
+        pause::at("crypto.save.changes").await;
+        if pause::fails("crypto.save.changes") {
+            return Err(CryptoStoreError::backend(std::io::Error::other(
+                "a test had the write fail",
+            )));
+        }
         crash_point!("crypto.save.before");
         self.0.save_changes(changes).await?;
         crash_point!("crypto.save.after");
@@ -200,6 +206,7 @@ impl CryptoStore for CrashPointStore {
     }
 
     async fn get_user_identity(&self, user_id: &UserId) -> Result<Option<UserIdentityData>> {
+        pause::at("crypto.identity.read").await;
         self.0.get_user_identity(user_id).await
     }
 
