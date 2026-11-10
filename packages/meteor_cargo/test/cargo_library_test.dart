@@ -154,7 +154,10 @@ void main() {
     });
     tearDown(() => temp.deleteSync(recursive: true));
 
-    CargoLibrary library({List<Map<String, Object?>>? packages}) {
+    CargoLibrary library({
+      List<Map<String, Object?>>? packages,
+      Map<String, String> environment = const {},
+    }) {
       final metadata = jsonEncode({
         'workspace_root': workspace.resolve('.').toFilePath(),
         'target_directory': workspace.resolve('target').toFilePath(),
@@ -208,6 +211,7 @@ esac
       return CargoLibrary(
         crateDirectory: 'native/hub',
         assetName: 'hub',
+        environment: environment,
         cargo: cargo.path,
         rustc: rustc.path,
       );
@@ -317,6 +321,29 @@ esac
       );
       expect(loggedArguments(), isNot(contains('--target')));
       expect(loggedArguments(), contains('link-arg=-Wl,-soname,libhub.so'));
+    });
+
+    test('returns the library it built, for hooks that bundle more', () async {
+      final built = await library().build(
+        input(OS.windows, Architecture.arm64),
+        BuildOutputBuilder(),
+      );
+
+      expect(built, workspace.resolve('target/debug/hub.dll'));
+    });
+
+    test('adds the hook\'s variables to those of the target', () async {
+      await library(
+        environment: {
+          'PKG_CONFIG_PATH': '/gstreamer/lib/pkgconfig',
+          'MACOSX_DEPLOYMENT_TARGET': '14.0',
+        },
+      ).build(input(OS.macOS, Architecture.arm64), BuildOutputBuilder());
+
+      final environment = loggedEnvironment();
+      expect(environment['PKG_CONFIG_PATH'], '/gstreamer/lib/pkgconfig');
+      expect(environment['MACOSX_DEPLOYMENT_TARGET'], '14.0');
+      expect(environment, contains('PATH'));
     });
 
     test('passes the deployment target for macOS', () async {

@@ -12,6 +12,7 @@ builds a signed package for the host's architecture into `build/windows`.
 
 - Set `METEOR_MSIX_PFX` and `METEOR_MSIX_PFX_PASSWORD` to sign with a real certificate. Without them the package is signed with a generated test certificate, which a test machine trusts after running, in an administrator PowerShell, `Import-Certificate -FilePath meteor-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople` (the build prints the certificate's path).
 - Signing needs network access for the RFC 3161 timestamp from `http://timestamp.digicert.com` (or `METEOR_MSIX_TIMESTAMP_URL`); the build fails without it.
+- The package carries the GStreamer libraries video is played with and their licences (`licenses\gstreamer`), which the build fetches; see [Building](building.md#gstreamer-on-windows).
 - The package version is `major.minor.patch.0`, as the Microsoft Store requires, so a new package only upgrades an installed one after a `patch` bump.
 
 ## Flatpak

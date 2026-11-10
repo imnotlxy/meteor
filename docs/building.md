@@ -41,6 +41,24 @@ sccache shares dependencies between checkouts. The workspace's own crates miss i
 
 Cargo and Flutter keep every variant they ever built. `just clean-stale` deletes what no build in this checkout used in the last 2 days (`--dry-run` lists it, `--keep-days` changes the age). It tells what builds use by when they last read its files, so it refuses to clean on a file system mounted `noatime`, and it refuses directories that are links or lead out of the checkout. It stops while cargo builds or an end-to-end run goes on in the checkout, and as Flutter holds no lock, it keeps Flutter's configurations while any other process works in the checkout.
 
+## GStreamer on Windows
+
+Windows has no GStreamer, so the hook of `packages/meteor_gstreamer` gets one: it downloads the official MSVC installer of the release pinned in `hook/src/windows_gstreamer.dart` (by SHA-256, for arm64 and x64), installs it in portable mode into `%LOCALAPPDATA%\meteor-build\gstreamer`, links the crate against it, and bundles the plugins listed there with the libraries they import next to `meteor.exe`. The first build downloads 300–550 MB; later builds and other checkouts reuse the installation. Nothing outside that directory changes, and a GStreamer installed on the machine is used neither by the build nor by the app.
+
+The installation records the installer it came from and its files. A build that finds it empty, damaged or from another installer installs it again, and tells what it needs when it cannot download.
+
+The Direct3D plugins offer the decoders the graphics hardware has, and GStreamer prefers them; everything else is decoded in software. To play another format, add its plugin to `bundledPlugins`; the libraries it needs follow by themselves. An import that is neither in the installation nor in `providedByWindows` fails the build, and so does a bundled file no entry of `hook/src/licenses.dart` claims: the licence texts and the source of every project in the app are written to `licenses\gstreamer` next to `meteor.exe` (`tool/windows_licenses.dart`, run when CMake installs the app), from what the build really bundled.
+
+Cargo run by hand (`cargo nextest`, `cargo clippy`) does not go through the hook. Point it at the same installation, in the `[env]` table as above or in the shell, and put its `bin` on `PATH` to run the tests:
+
+```toml
+[env]
+PKG_CONFIG = 'C:\Users\me\AppData\Local\meteor-build\gstreamer\gstreamer-1.0-msvc-arm64-1.28.8\bin\pkg-config.exe'
+PKG_CONFIG_PATH = 'C:\Users\me\AppData\Local\meteor-build\gstreamer\gstreamer-1.0-msvc-arm64-1.28.8\lib\pkgconfig'
+```
+
+To move to another GStreamer release, change the version and both checksums.
+
 ## iOS and macOS
 
 The Apple Developer Team ID is not committed. Before opening the Xcode projects, create a git-ignored `Local.xcconfig` for each platform and fill in your Team ID:

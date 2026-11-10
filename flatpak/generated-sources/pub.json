@@ -2004,20 +2004,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://pub.dev/api/archives/video_player_win-3.3.1.tar.gz",
-        "sha256": "1616be414376aa142ca1b6360f5e1de2568c479bb14bed3d8e5011d92b112a8c",
-        "strip-components": 0,
-        "dest": ".pub-cache/hosted/pub.dev/video_player_win-3.3.1"
-    },
-    {
-        "type": "inline",
-        "contents": "1616be414376aa142ca1b6360f5e1de2568c479bb14bed3d8e5011d92b112a8c",
-        "dest": ".pub-cache/hosted-hashes/pub.dev",
-        "dest-filename": "video_player_win-3.3.1.sha256"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://pub.dev/api/archives/vm_service-15.4.0.tar.gz",
         "sha256": "89b11d62e1040ee681af3b4f1c97a803ecbf010c6e8b9c5896ee5b08c3bf7b78",
         "strip-components": 0,

@@ -1,6 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:meteor_gstreamer/meteor_gstreamer.dart';
 import 'package:meteor_gstreamer/src/backend.dart';
+import 'package:meteor_gstreamer/src/just_audio.dart';
+import 'package:meteor_gstreamer/src/video_player.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 import 'fake_rust.dart';
 
@@ -11,6 +16,34 @@ void main() {
     MeteorGstreamer.registerWith();
 
     expect(GstBackend.opened, isNotNull);
+  });
+
+  group('registering', () {
+    late JustAudioPlatform audioBefore;
+
+    setUp(() => audioBefore = JustAudioPlatform.instance);
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      JustAudioPlatform.instance = audioBefore;
+    });
+
+    test('plays video and audio on Linux', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+
+      MeteorGstreamer.registerWith();
+
+      expect(VideoPlayerPlatform.instance, isA<GstVideoPlayer>());
+      expect(JustAudioPlatform.instance, isA<GstJustAudio>());
+    });
+
+    test('plays only video on Windows, which has an audio player', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+
+      MeteorGstreamer.registerWith();
+
+      expect(VideoPlayerPlatform.instance, isA<GstVideoPlayer>());
+      expect(JustAudioPlatform.instance, same(audioBefore));
+    });
   });
 
   group('players', () {

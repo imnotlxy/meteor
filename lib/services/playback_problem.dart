@@ -6,8 +6,9 @@ import 'package:meteor_gstreamer/meteor_gstreamer.dart';
 typedef PlaybackProblemResolver = PlaybackProblem Function(String path);
 
 /// Why a local media file could not be played, as far as the platform's
-/// player tells it apart. Only Linux's GStreamer backend names missing
-/// codecs; elsewhere every failure is [MediaNotPlayable].
+/// player tells it apart. Only on Linux are missing codecs named, as only
+/// there can the user install them: Windows plays with the GStreamer the app
+/// carries. Elsewhere every failure is [MediaNotPlayable].
 sealed class PlaybackProblem {
   const PlaybackProblem();
 

@@ -33,7 +33,11 @@ class GstBackend {
     final port = ReceivePort('meteor_gstreamer');
     try {
       final bindings = GstBindings(
-        DynamicLibrary.open('libmeteor_gstreamer.so'),
+        DynamicLibrary.open(
+          defaultTargetPlatform == TargetPlatform.windows
+              ? 'meteor_gstreamer.dll'
+              : 'libmeteor_gstreamer.so',
+        ),
       );
       bindings.init(NativeApi.postCObject.cast(), port.sendPort.nativePort);
       return GstBackend._(bindings, port);
@@ -167,7 +171,7 @@ class GstBackend {
   /// Inside Flatpak, waits for the user to answer the camera portal.
   GstCameraLookup listCameras() {
     final bindings = _bindings;
-    if (bindings == null || !isAvailable) {
+    if (bindings == null || !bindings.hasCameras || !isAvailable) {
       return GstCameraLookup(
         listing: Future.value(
           const GstCameraListing([], failure: GstCameraFailure.unavailable),
@@ -204,7 +208,7 @@ class GstBackend {
   /// the camera could not be opened.
   GstCamera _openCamera(int request, String device, GstFrameSink? frames) {
     final bindings = _bindings;
-    if (bindings == null || !isAvailable) {
+    if (bindings == null || !bindings.hasCameras || !isAvailable) {
       return GstCamera(
         textureId: null,
         events: Stream.value(

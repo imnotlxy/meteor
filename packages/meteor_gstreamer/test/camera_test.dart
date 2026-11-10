@@ -39,6 +39,27 @@ void main() {
     expect((await second.listing).failure, GstCameraFailure.permissionDenied);
   });
 
+  test('a library built without cameras has none, and is not asked', () async {
+    final rust = FakeRust(hasCameras: false);
+    addTearDown(rust.close);
+
+    final lookup = rust.backend.listCameras();
+    final camera = lookup.open('4');
+
+    expect((await lookup.listing).failure, GstCameraFailure.unavailable);
+    expect(camera.textureId, isNull);
+    expect(
+      await camera.events.first,
+      isA<GstCameraFailed>().having(
+        (event) => event.failure,
+        'failure',
+        GstCameraFailure.unavailable,
+      ),
+    );
+    expect(rust.cameraListings, isEmpty);
+    expect(rust.openedCameraListings, isEmpty);
+  });
+
   test('a lookup opens its cameras from its own listing', () {
     final first = rust.backend.listCameras();
     final second = rust.backend.listCameras();

@@ -17,6 +17,7 @@ final class CargoLibrary {
     required this.assetName,
     this.targetOSes,
     this.features = const [],
+    this.environment = const {},
     this.cargo = 'cargo',
     this.rustc = 'rustc',
   });
@@ -33,17 +34,23 @@ final class CargoLibrary {
   /// Cargo features of the crate to enable.
   final List<String> features;
 
+  /// Variables added to cargo's environment, for build scripts that look
+  /// for a library the hook provides.
+  final Map<String, String> environment;
+
   /// The `cargo` and `rustc` executables, looked up on `PATH` by default.
   final String cargo;
   final String rustc;
 
-  Future<void> build(BuildInput input, BuildOutputBuilder output) async {
+  /// Builds the library and adds it to [output]. Returns the built file, or
+  /// null when the build has no use for it.
+  Future<Uri?> build(BuildInput input, BuildOutputBuilder output) async {
     if (!input.config.buildCodeAssets) {
-      return;
+      return null;
     }
     final code = input.config.code;
     if (targetOSes case final oses? when !oses.contains(code.targetOS)) {
-      return;
+      return null;
     }
 
     final crateRoot = input.packageRoot.resolve(
@@ -92,7 +99,7 @@ final class CargoLibrary {
       cargo,
       arguments,
       workingDirectory: crateRoot.toFilePath(),
-      environment: _environment(code, target),
+      environment: {..._environment(code, target), ...environment},
     );
     // Flutter reports a hook's stderr as errors, and cargo's progress goes there.
     final stderrDone = process.stderr.forEach(stdout.add);
@@ -157,6 +164,7 @@ final class CargoLibrary {
       ),
       ...await _trackCargoConfiguration(input, crateRoot),
     ]);
+    return library;
   }
 
   /// Links to every configuration file cargo reads when run in [crateRoot],

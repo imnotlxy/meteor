@@ -10,6 +10,10 @@ import 'package:meteor_gstreamer/src/bindings.dart';
 /// A player library that answers nothing by itself: the test posts what
 /// Rust would.
 class FakeRust {
+  FakeRust({this.hasCameras = true});
+
+  /// Whether the library was built with cameras, as it is on Linux only.
+  final bool hasCameras;
   final port = ReceivePort('meteor_gstreamer_test');
   final seeks = <int>[];
   final rates = <double>[];
@@ -49,6 +53,7 @@ class FakeRust {
         return ++_lastCamera;
       },
       closeCamera: closedCameras.add,
+      hasCameras: hasCameras,
     ),
     port,
   );

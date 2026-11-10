@@ -1,5 +1,5 @@
 name: meteor_gstreamer
-description: Plays video and audio on Linux through GStreamer, as the video_player and just_audio backend.
+description: Plays video and audio through GStreamer, as the video_player backend on Linux and Windows and the just_audio backend on Linux.
 version: 0.1.0
 publish_to: none
 
@@ -11,6 +11,7 @@ dependencies:
   flutter:
     sdk: flutter
   code_assets: ^2.1.0
+  crypto: ^3.0.6
   ffi: ^2.2.0
   hooks: ^2.2.0
   meteor_cargo:
@@ -28,4 +29,7 @@ flutter:
     platforms:
       linux:
         pluginClass: MeteorGstreamerPlugin
+        dartPluginClass: MeteorGstreamer
+      windows:
+        pluginClass: MeteorGstreamerPluginCApi
         dartPluginClass: MeteorGstreamer
