@@ -92,7 +92,7 @@ class _MediaProjectionShare implements ScreenCastShare {
   final MediaProjectionSystem _system;
   final int _id;
   final _picked = Completer<ScreenCastPick>();
-  final _ended = Completer<void>();
+  final _ended = Completer<ScreenCastEnd>();
   StreamSubscription<int>? _unanswered;
   StreamSubscription<int>? _endings;
 
@@ -108,7 +108,7 @@ class _MediaProjectionShare implements ScreenCastShare {
   Future<ScreenCastPick> get picked => _picked.future;
 
   @override
-  Future<void> get ended => _ended.future;
+  Future<ScreenCastEnd> get ended => _ended.future;
 
   Future<void> _ask() async {
     try {
@@ -166,7 +166,7 @@ class _MediaProjectionShare implements ScreenCastShare {
   /// what it is told to be then; one that was ready only ends.
   void _finish(ScreenCastPick pick) {
     _pick(pick);
-    if (!_ended.isCompleted) _ended.complete();
+    if (!_ended.isCompleted) _ended.complete(ScreenCastEnd.ended);
     unawaited(_unanswered?.cancel());
     unawaited(_endings?.cancel());
   }

@@ -14,6 +14,7 @@ workspace:
   - packages/meteor_media
   - packages/meteor_plugin_support
   - packages/meteor_push
+  - packages/meteor_screen_share
   - packages/meteor_speech
   - packages/meteor_telecom
 
@@ -43,6 +44,8 @@ dependencies:
     path: packages/meteor_media
   meteor_push:
     path: packages/meteor_push
+  meteor_screen_share:
+    path: packages/meteor_screen_share
   meteor_speech:
     path: packages/meteor_speech
   meteor_telecom:

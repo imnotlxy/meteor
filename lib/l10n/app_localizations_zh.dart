@@ -6861,6 +6861,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get callScreenShareFailed => 'Your screen could not be shared.';
 
   @override
+  String get callScreenShareDenied =>
+      'Meteor may not record the screen, so it cannot be shared.';
+
+  @override
+  String get callOpenScreenRecordingSettings => 'Open System Settings';
+
+  @override
   String callScreenShareOf(String name) {
     return '$name\'s screen';
   }
@@ -13441,6 +13448,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get callScreenShareFailed => '无法共享屏幕。';
+
+  @override
+  String get callScreenShareDenied => 'Meteor 没有录制屏幕的权限，无法共享屏幕。';
+
+  @override
+  String get callOpenScreenRecordingSettings => '打开系统设置';
 
   @override
   String callScreenShareOf(String name) {

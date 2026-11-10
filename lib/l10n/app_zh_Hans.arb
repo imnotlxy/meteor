@@ -1811,6 +1811,8 @@
   "callStopScreenShare": "停止共享",
   "callSharingScreen": "正在共享屏幕",
   "callScreenShareFailed": "无法共享屏幕。",
+  "callScreenShareDenied": "Meteor 没有录制屏幕的权限，无法共享屏幕。",
+  "callOpenScreenRecordingSettings": "打开系统设置",
   "callScreenShareOf": "{name} 的屏幕",
   "callTileScreenShare": "共享的屏幕",
   "callShowEveryone": "显示所有人",

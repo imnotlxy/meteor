@@ -122,6 +122,7 @@ CallMediaState mediaState({
   bool cameraFailed = false,
   bool screenShareOn = false,
   bool screenShareFailed = false,
+  bool screenShareDenied = false,
   CallMediaDevices devices = const CallMediaDevices(
     choice: CallDeviceChoice(audioInput: true, audioOutput: true),
   ),
@@ -140,6 +141,7 @@ CallMediaState mediaState({
     cameraFailed: cameraFailed,
     screenShareOn: screenShareOn,
     screenShareFailed: screenShareFailed,
+    screenShareDenied: screenShareDenied,
   ),
   participants: participants,
   devices: devices,

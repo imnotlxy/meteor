@@ -135,6 +135,7 @@ class CallScreenSummary {
     local.cameraFailed,
     local.screenShareOn,
     local.screenShareFailed,
+    local.screenShareDenied,
   ];
 
   static List<Object?> _devices(CallMediaDevices devices) => [

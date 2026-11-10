@@ -35,6 +35,7 @@ CallMediaState _call(
   CallMediaPhase phase = CallMediaPhase.connected,
   bool screenShareOn = false,
   bool screenShareFailed = false,
+  bool screenShareDenied = false,
 }) => mediaState(
   session: CallSession(
     roomId: _team,
@@ -58,6 +59,7 @@ CallMediaState _call(
   sfu: Uri.parse('wss://sfu.example.org'),
   screenShareOn: screenShareOn,
   screenShareFailed: screenShareFailed,
+  screenShareDenied: screenShareDenied,
 );
 
 Future<ValueNotifier<CallMediaState>> _pump(
@@ -99,6 +101,7 @@ Future<ValueNotifier<CallMediaState>> _pump(
           onUseDevice: (device) => calls.add('use ${device.deviceId}'),
           canShareScreen: canShareScreen,
           onSetScreenShare: (enabled) => calls.add('screen share $enabled'),
+          onOpenScreenShareSettings: () => calls.add('screen share settings'),
         ),
       ),
     ),
@@ -200,6 +203,36 @@ void main() {
 
       await tester.tap(find.text('Try again'));
       expect(log, ['screen share true']);
+    });
+
+    testWidgets('a share the system does not let the app record is told, '
+        'with the way to where it is allowed', (tester) async {
+      final log = <String>[];
+      await _pump(
+        tester,
+        _call([peerMedia()], screenShareFailed: true, screenShareDenied: true),
+        log: log,
+      );
+      expect(
+        find.text('Meteor may not record the screen, so it cannot be shared.'),
+        findsOneWidget,
+      );
+      expect(find.text('Your screen could not be shared.'), findsNothing);
+      expect(find.text('Try again'), findsNothing);
+
+      await tester.tap(find.text('Open System Settings'));
+      expect(log, ['screen share settings']);
+    });
+
+    testWidgets('the denial in Chinese', (tester) async {
+      await _pump(
+        tester,
+        _call([peerMedia()], screenShareFailed: true, screenShareDenied: true),
+        locale: _zh,
+      );
+      expect(find.text('Meteor 没有录制屏幕的权限，无法共享屏幕。'), findsOneWidget);
+      expect(find.text('打开系统设置'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('the same in Chinese', (tester) async {
@@ -922,6 +955,18 @@ void main() {
         without({'XDG_SESSION_TYPE': 'x11', 'DISPLAY': ':0'}),
         ScreenSharePicker.app,
       );
+    });
+
+    test('macOS leaves asking to the system, and shares no system audio', () {
+      final platform = ScreenSharePlatform.detect(
+        linux: false,
+        macos: true,
+        environment: const {},
+        portal: false,
+      );
+      expect(platform.picker, ScreenSharePicker.system);
+      expect(platform.systemAudio, isFalse);
+      expect(platform.supported, isTrue);
     });
 
     test('Linux shares no system audio', () {

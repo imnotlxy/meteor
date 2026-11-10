@@ -17,6 +17,7 @@ import 'package:meteor/services/call/call_media_controller.dart';
 import 'package:meteor/services/call/call_media_devices.dart';
 import 'package:meteor/services/call/call_system.dart';
 import 'package:meteor/services/call/screen_share_platform.dart';
+import 'package:meteor/services/call/system_screen_picker.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
@@ -176,6 +177,8 @@ class _CallPageState extends State<CallPage> {
         canShareScreen: call.media.screenSharing.supported,
         onSetScreenShare: (enabled) =>
             unawaited(_setScreenShare(call, enabled)),
+        onOpenScreenShareSettings: () =>
+            unawaited(SystemScreenPicker.openSettings()),
         onUseDevice: (device) => unawaited(call.media.useDevice(device)),
         systemAudio: call.systemAudio,
         routes: call.routes,
@@ -210,6 +213,7 @@ class CallView extends StatefulWidget {
     required this.onSetCamera,
     this.canShareScreen = false,
     this.onSetScreenShare,
+    this.onOpenScreenShareSettings,
     required this.onUseDevice,
     this.systemAudio = false,
     this.routes = const [],
@@ -248,6 +252,10 @@ class CallView extends StatefulWidget {
 
   /// Only ever called for the user starting or stopping a share.
   final ValueChanged<bool>? onSetScreenShare;
+
+  /// Opens the system's settings where the user lets the app record the
+  /// screen.
+  final VoidCallback? onOpenScreenShareSettings;
   final ValueChanged<MediaDevice> onUseDevice;
 
   /// The system plays the call's audio at one of [routes], which the user
@@ -359,6 +367,7 @@ class _CallViewState extends State<CallView> {
       onRetryScreenShare: onSetScreenShare == null
           ? null
           : () => onSetScreenShare(true),
+      onOpenScreenShareSettings: widget.onOpenScreenShareSettings,
     );
     final controls = _CallControls(
       microphoneOn: _microphoneOn,
@@ -798,6 +807,7 @@ class _CallBanners extends StatelessWidget {
     required this.onRetryMicrophone,
     required this.onRetryCamera,
     required this.onRetryScreenShare,
+    required this.onOpenScreenShareSettings,
   });
 
   final CallStatus status;
@@ -814,11 +824,13 @@ class _CallBanners extends StatelessWidget {
   final VoidCallback onRetryMicrophone;
   final VoidCallback onRetryCamera;
   final VoidCallback? onRetryScreenShare;
+  final VoidCallback? onOpenScreenShareSettings;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final onRetryScreenShare = this.onRetryScreenShare;
+    final onOpenScreenShareSettings = this.onOpenScreenShareSettings;
     final ended = status.stage == CallStage.ended;
     final failure = status.failure;
     final peer = this.peer;
@@ -848,7 +860,18 @@ class _CallBanners extends StatelessWidget {
           title: l10n.callCameraFailed,
           action: (l10n.callRetry, onRetryCamera),
         ),
-      if (!ended && media.local.screenShareFailed)
+      if (!ended && media.local.screenShareDenied)
+        _CallBanner(
+          icon: Icons.stop_screen_share_outlined,
+          title: l10n.callScreenShareDenied,
+          action: onOpenScreenShareSettings == null
+              ? null
+              : (
+                  l10n.callOpenScreenRecordingSettings,
+                  onOpenScreenShareSettings,
+                ),
+        )
+      else if (!ended && media.local.screenShareFailed)
         _CallBanner(
           icon: Icons.stop_screen_share_outlined,
           title: l10n.callScreenShareFailed,

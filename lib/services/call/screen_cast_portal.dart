@@ -17,8 +17,32 @@ enum ScreenCastPick {
   /// The user said no, or the app closed the share first.
   cancelled,
 
+  /// The system does not let the app record the screen.
+  denied,
+
   /// The portal or PipeWire failed.
   failed,
+}
+
+/// How a share that was ready came to its end.
+enum ScreenCastEnd {
+  /// Nothing went wrong: the app closed it, the user stopped sharing, or
+  /// what was shared is not there any more.
+  ended,
+
+  /// The system does not let the app record the screen any more.
+  denied,
+
+  failed,
+}
+
+/// The system does not let the app record the screen, which only the user
+/// can change, in the system's settings.
+class ScreenShareDenied implements Exception {
+  const ScreenShareDenied();
+
+  @override
+  String toString() => 'ScreenShareDenied';
 }
 
 /// The portal or PipeWire failed to share the screen.
@@ -38,8 +62,9 @@ abstract interface class ScreenCastShare {
   Future<ScreenCastPick> get picked;
 
   /// Completes when the share ends after it was ready, by the system, the
-  /// user or [close], and when it ends without becoming ready.
-  Future<void> get ended;
+  /// user or [close], and when it ends without becoming ready, which
+  /// [picked] tells more of.
+  Future<ScreenCastEnd> get ended;
 
   /// Closes the share, whatever it is at. The capture of a ready share
   /// closes it as well when it stops.
@@ -99,7 +124,7 @@ class _NativeShare implements ScreenCastShare {
   late final RawReceivePort _port;
   int _id = 0;
   final _picked = Completer<ScreenCastPick>();
-  final _ended = Completer<void>();
+  final _ended = Completer<ScreenCastEnd>();
 
   static const _ready = 1;
   static const _cancelled = 2;
@@ -113,7 +138,7 @@ class _NativeShare implements ScreenCastShare {
   Future<ScreenCastPick> get picked => _picked.future;
 
   @override
-  Future<void> get ended => _ended.future;
+  Future<ScreenCastEnd> get ended => _ended.future;
 
   void _receive(Object? message) {
     if (message is! int || message ~/ 8 != _id) return;
@@ -148,7 +173,8 @@ class _NativeShare implements ScreenCastShare {
   /// Nothing more comes for a share that ended, or never became ready.
   void _finish(ScreenCastPick pick) {
     _pick(pick);
-    if (!_ended.isCompleted) _ended.complete();
+    // The portal does not say why it closed a session.
+    if (!_ended.isCompleted) _ended.complete(ScreenCastEnd.ended);
     _port.close();
   }
 }

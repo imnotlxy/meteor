@@ -70,6 +70,15 @@ class CallMediaRoomReconnected extends CallMediaRoomEvent {
   const CallMediaRoomReconnected();
 }
 
+/// The system ended the screen share for something that went wrong, as
+/// when it does not let the app record any more ([denied]). A share that
+/// just ended is a [CallMediaRoomChanged].
+class CallMediaRoomScreenShareLost extends CallMediaRoomEvent {
+  const CallMediaRoomScreenShareLost({required this.denied});
+
+  final bool denied;
+}
+
 class CallMediaRoomEnded extends CallMediaRoomEvent {
   const CallMediaRoomEnded(this.end);
 

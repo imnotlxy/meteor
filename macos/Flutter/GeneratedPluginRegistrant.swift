@@ -15,6 +15,7 @@ import flutter_webrtc
 import just_audio
 import livekit_client
 import meteor_media
+import meteor_screen_share
 import meteor_speech
 import record_macos
 import url_launcher_macos
@@ -32,6 +33,7 @@ func RegisterGeneratedPlugins(registry: FlutterPluginRegistry) {
   JustAudioPlugin.register(with: registry.registrar(forPlugin: "JustAudioPlugin"))
   LiveKitPlugin.register(with: registry.registrar(forPlugin: "LiveKitPlugin"))
   MeteorMediaPlugin.register(with: registry.registrar(forPlugin: "MeteorMediaPlugin"))
+  MeteorScreenSharePlugin.register(with: registry.registrar(forPlugin: "MeteorScreenSharePlugin"))
   MeteorSpeechPlugin.register(with: registry.registrar(forPlugin: "MeteorSpeechPlugin"))
   RecordMacOsPlugin.register(with: registry.registrar(forPlugin: "RecordMacOsPlugin"))
   UrlLauncherPlugin.register(with: registry.registrar(forPlugin: "UrlLauncherPlugin"))

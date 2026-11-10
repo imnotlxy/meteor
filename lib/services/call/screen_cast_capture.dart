@@ -38,8 +38,9 @@ class ScreenCastCapturer {
   /// share still starting is given up for this one.
   ///
   /// Throws [ScreenShareCancelled] when the user picks nothing or [giveUp]
-  /// came before they picked, and [ScreenCastFailed] when the portal fails
-  /// or there is none. A share that is not captured is closed, and what is
+  /// came before they picked, [ScreenShareDenied] when the system does not
+  /// let the app record, and [ScreenCastFailed] when the portal fails or
+  /// there is none. A share that is not captured is closed, and what is
   /// captured of a share [giveUp] closed meanwhile is the caller's to
   /// release.
   Future<ScreenCastCapture<T>> capture<T>(
@@ -53,6 +54,8 @@ class ScreenCastCapturer {
       switch (await share.picked) {
         case ScreenCastPick.cancelled:
           throw const ScreenShareCancelled();
+        case ScreenCastPick.denied:
+          throw const ScreenShareDenied();
         case ScreenCastPick.failed:
           throw const ScreenCastFailed();
         case ScreenCastPick.ready:
@@ -83,6 +86,7 @@ class RoomScreenShare<T extends Object> {
     required Future<void> Function(T tracks) publish,
     required Future<void> Function(T tracks) unpublish,
     required Future<void> Function(T tracks) release,
+    this.onLost,
   }) : _portal = ScreenCastCapturer(portal) {
     _slot = ScreenShareSlot(
       publish: (shared) => publish(shared.tracks),
@@ -102,23 +106,33 @@ class RoomScreenShare<T extends Object> {
   }
 
   final ScreenCastCapturer _portal;
+
+  /// Told when the system ended what was shared for something that went
+  /// wrong, once it is not sent any more.
+  final void Function(ScreenCastEnd end)? onLost;
   late final ScreenShareSlot<_SharedScreen<T>> _slot;
+
+  /// Changes with each share asked for or stopped, so that one the system
+  /// ended is not told as lost once the user has moved on.
+  var _asked = 0;
 
   bool get sharing => _slot.sharing;
 
   /// Shares what [capture] makes of [source], or with `null` of the source
   /// of what the user picks at the portal, in place of what is shared now.
   /// A share the system ends, as when its screen goes away or the user
-  /// stops it from the desktop, is taken back like one [stop] ended.
+  /// stops it from the desktop, is taken back like one [stop] ended, and
+  /// one it ends for something that went wrong is told as lost.
   ///
   /// Sharing nothing because the user picked nothing, or because [stop] or
-  /// another start came first, is no error. Throws [ScreenCastFailed], and
-  /// what [capture] and publishing throw.
+  /// another start came first, is no error. Throws [ScreenShareDenied],
+  /// [ScreenCastFailed], and what [capture] and publishing throw.
   Future<void> start(
     Future<T> Function(String source) capture, {
     String? source,
   }) async {
     _portal.giveUp();
+    final asked = ++_asked;
     _SharedScreen<T>? shared;
     try {
       await _slot.start(() async {
@@ -132,19 +146,26 @@ class RoomScreenShare<T extends Object> {
       return;
     }
     final started = shared;
-    unawaited(started?.share?.ended.then((_) => _slot.end(started)));
+    unawaited(
+      started?.share?.ended.then((end) async {
+        await _slot.end(started);
+        if (end != ScreenCastEnd.ended && asked == _asked) onLost?.call(end);
+      }),
+    );
   }
 
   /// Ends the share there is, and gives up one still starting, whether the
   /// system asks what to share, it is being captured or being sent: its
   /// portal share is closed at once.
   Future<void> stop() {
+    _asked++;
     _portal.giveUp();
     return _slot.stop();
   }
 
   /// Like [stop], and nothing is shared from here on.
   Future<void> close() {
+    _asked++;
     _portal.giveUp();
     return _slot.close();
   }

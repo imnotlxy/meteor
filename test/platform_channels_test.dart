@@ -46,6 +46,9 @@ void main() {
       'camera': {ios},
       'qr_camera': {android},
     },
+    'packages/meteor_screen_share': {
+      'screen_share': {macos},
+    },
     'packages/meteor_speech': {
       'audio_transcription': {ios, macos},
     },

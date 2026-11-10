@@ -10,26 +10,26 @@ class _FakeShare implements ScreenCastShare {
   @override
   final String sourceId;
   final _picked = Completer<ScreenCastPick>();
-  final _ended = Completer<void>();
+  final _ended = Completer<ScreenCastEnd>();
   var closes = 0;
 
   @override
   Future<ScreenCastPick> get picked => _picked.future;
 
   @override
-  Future<void> get ended => _ended.future;
+  Future<ScreenCastEnd> get ended => _ended.future;
 
   void answer(ScreenCastPick pick) => _picked.complete(pick);
 
   /// As the system ends a share that was ready.
-  void end() => _ended.complete();
+  void end([ScreenCastEnd end = ScreenCastEnd.ended]) => _ended.complete(end);
 
   @override
   void close() {
     if (_ended.isCompleted) return;
     closes++;
     if (!_picked.isCompleted) _picked.complete(ScreenCastPick.cancelled);
-    if (!_ended.isCompleted) _ended.complete();
+    if (!_ended.isCompleted) _ended.complete(ScreenCastEnd.ended);
   }
 }
 
@@ -98,6 +98,13 @@ void main() {
       portal.shares.single.answer(ScreenCastPick.failed);
 
       await expectLater(capturing, throwsA(isA<ScreenCastFailed>()));
+    });
+
+    test('a system that does not let the app record is told apart', () async {
+      final capturing = capturer.capture((source) async => fail('captured'));
+      portal.shares.single.answer(ScreenCastPick.denied);
+
+      await expectLater(capturing, throwsA(isA<ScreenShareDenied>()));
     });
 
     test('fails where there is no portal to ask', () async {
@@ -175,15 +182,23 @@ void main() {
     late _FakePortal portal;
     late List<String> log;
     late RoomScreenShare<String> share;
+    late List<ScreenCastEnd> lost;
+    Completer<void>? unpublishing;
     Future<String> capture(String source) async => 'tracks of $source';
     setUp(() {
       portal = _FakePortal();
       log = [];
+      lost = [];
+      unpublishing = null;
       share = RoomScreenShare<String>(
         portal: portal,
         publish: (tracks) async => log.add('publish $tracks'),
-        unpublish: (tracks) async => log.add('unpublish $tracks'),
+        unpublish: (tracks) async {
+          log.add('unpublish $tracks');
+          await unpublishing?.future;
+        },
         release: (tracks) async => log.add('release $tracks'),
+        onLost: lost.add,
       );
     });
 
@@ -235,6 +250,16 @@ void main() {
       portal.shares.single.answer(ScreenCastPick.failed);
 
       await expectLater(starting, throwsA(isA<ScreenCastFailed>()));
+      expect(share.sharing, isFalse);
+    });
+
+    test('a system that does not let the app record fails the start as '
+        'that', () async {
+      final starting = share.start(capture);
+      await pumpEventQueue();
+      portal.shares.single.answer(ScreenCastPick.denied);
+
+      await expectLater(starting, throwsA(isA<ScreenShareDenied>()));
       expect(share.sharing, isFalse);
     });
 
@@ -376,7 +401,116 @@ void main() {
         'unpublish tracks of source-1',
       ]);
       expect(share.sharing, isFalse);
+      expect(lost, isEmpty, reason: 'nothing went wrong');
     });
+
+    for (final end in [ScreenCastEnd.denied, ScreenCastEnd.failed]) {
+      test('a share the system ends as ${end.name} is taken back and told as '
+          'lost once it is not sent any more', () async {
+        final starting = share.start(capture);
+        await pumpEventQueue();
+        portal.shares.single.answer(ScreenCastPick.ready);
+        await starting;
+        unpublishing = Completer();
+
+        portal.shares.single.end(end);
+        await pumpEventQueue();
+        expect(log.last, 'unpublish tracks of source-1');
+        expect(share.sharing, isFalse);
+        expect(lost, isEmpty);
+
+        unpublishing!.complete();
+        await pumpEventQueue();
+        expect(lost, [end]);
+      });
+    }
+
+    test(
+      'a share the system ends while it is published is lost as well',
+      () async {
+        final publishing = Completer<void>();
+        final share = RoomScreenShare<String>(
+          portal: portal,
+          publish: (tracks) => publishing.future,
+          unpublish: (tracks) async => log.add('unpublish $tracks'),
+          release: (tracks) async => log.add('release $tracks'),
+          onLost: lost.add,
+        );
+        final starting = share.start(capture);
+        await pumpEventQueue();
+        portal.shares.single.answer(ScreenCastPick.ready);
+        await pumpEventQueue();
+
+        portal.shares.single.end(ScreenCastEnd.denied);
+        await pumpEventQueue();
+        publishing.complete();
+        await starting;
+        await pumpEventQueue();
+
+        expect(log, ['unpublish tracks of source-1']);
+        expect(share.sharing, isFalse);
+        expect(lost, [ScreenCastEnd.denied]);
+      },
+    );
+
+    test('a share the user stopped is not lost, whatever the system says of '
+        'it', () async {
+      final starting = share.start(capture);
+      await pumpEventQueue();
+      final asked = portal.shares.single..answer(ScreenCastPick.ready);
+      await starting;
+
+      asked.end(ScreenCastEnd.failed);
+      await share.stop();
+      await pumpEventQueue();
+
+      expect(lost, isEmpty);
+    });
+
+    for (final (name, giveUp) in [
+      ('stopped', (RoomScreenShare<String> share) => share.stop()),
+      ('closed', (RoomScreenShare<String> share) => share.close()),
+    ]) {
+      test('a share $name while it is taken back from the system that ended '
+          'it is not lost', () async {
+        final starting = share.start(capture);
+        await pumpEventQueue();
+        portal.shares.single.answer(ScreenCastPick.ready);
+        await starting;
+        unpublishing = Completer();
+
+        portal.shares.single.end(ScreenCastEnd.failed);
+        await pumpEventQueue();
+        final givenUp = giveUp(share);
+        unpublishing!.complete();
+        await givenUp;
+        await pumpEventQueue();
+
+        expect(lost, isEmpty);
+      });
+    }
+
+    test(
+      'a share lost after the user asked for another tells nothing',
+      () async {
+        final starting = share.start(capture);
+        await pumpEventQueue();
+        portal.shares.single.answer(ScreenCastPick.ready);
+        await starting;
+        unpublishing = Completer();
+
+        portal.shares.first.end(ScreenCastEnd.failed);
+        await pumpEventQueue();
+        final again = share.start(capture);
+        unpublishing!.complete();
+        await pumpEventQueue();
+        portal.shares.last.answer(ScreenCastPick.ready);
+        await again;
+
+        expect(lost, isEmpty);
+        expect(share.sharing, isTrue);
+      },
+    );
 
     test('each share has a portal share of its own, closed with it', () async {
       for (var i = 0; i < 3; i++) {

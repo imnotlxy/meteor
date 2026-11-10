@@ -4865,6 +4865,14 @@
   "@callScreenShareFailed": {
     "description": "Notice in a call when starting to share the screen failed."
   },
+  "callScreenShareDenied": "Meteor may not record the screen, so it cannot be shared.",
+  "@callScreenShareDenied": {
+    "description": "Notice in a call when sharing the screen failed because the system does not allow the app to record the screen."
+  },
+  "callOpenScreenRecordingSettings": "Open System Settings",
+  "@callOpenScreenRecordingSettings": {
+    "description": "Action of the notice that the app may not record the screen, opening the system settings where the user allows it."
+  },
   "callScreenShareOf": "{name}'s screen",
   "@callScreenShareOf": {
     "description": "Name on the tile of a screen a call participant shares.",

@@ -11017,6 +11017,18 @@ abstract class AppLocalizations {
   /// **'Your screen could not be shared.'**
   String get callScreenShareFailed;
 
+  /// Notice in a call when sharing the screen failed because the system does not allow the app to record the screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Meteor may not record the screen, so it cannot be shared.'**
+  String get callScreenShareDenied;
+
+  /// Action of the notice that the app may not record the screen, opening the system settings where the user allows it.
+  ///
+  /// In en, this message translates to:
+  /// **'Open System Settings'**
+  String get callOpenScreenRecordingSettings;
+
   /// Name on the tile of a screen a call participant shares.
   ///
   /// In en, this message translates to:

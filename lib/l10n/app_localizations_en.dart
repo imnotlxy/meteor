@@ -6861,6 +6861,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get callScreenShareFailed => 'Your screen could not be shared.';
 
   @override
+  String get callScreenShareDenied =>
+      'Meteor may not record the screen, so it cannot be shared.';
+
+  @override
+  String get callOpenScreenRecordingSettings => 'Open System Settings';
+
+  @override
   String callScreenShareOf(String name) {
     return '$name\'s screen';
   }
