@@ -199,6 +199,8 @@ TelecomLabels telecomLabelsOf(AppLocalizations l10n, TelecomCall call) =>
       answer: l10n.callAnswer,
       decline: l10n.callDecline,
       hangUp: l10n.callHangUp,
+      sharing: l10n.callSharingScreen,
+      stopSharing: l10n.callStopScreenShare,
     );
 
 /// How Telecom tells of the end of a call this device was in.

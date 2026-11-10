@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Bundle
+import java.util.UUID
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.telecom.CallAttributesCompat
@@ -68,6 +69,10 @@ object Calls : TelecomEvents {
     private var shownInService: CallBook.Call? = null
     private var lastPrimary: CallBook.Call? = null
 
+    /** The screen share the service holds the screen for, and what watches its capture. */
+    private val shares = ShareRounds<CallEngine>(UUID.randomUUID().toString())
+    private var captureWatch: CaptureWatch? = null
+
     fun init(context: Context) {
         if (::app.isInitialized) return
         app = context.applicationContext
@@ -93,6 +98,7 @@ object Calls : TelecomEvents {
     /** The engine is gone, and so is what it watched and the calls it was in. */
     fun detach(engine: CallEngine) {
         engines -= engine
+        shares.current?.takeIf { it.engine == engine }?.let(::dropScreenShare)
         for (call in book.releaseAll(engine)) {
             forget(call.key, if (call.phase == CallBook.Phase.RINGING) CallEnd.MISSED else CallEnd.LOCAL)
         }
@@ -167,6 +173,54 @@ object Calls : TelecomEvents {
     fun release(key: CallKey, eventId: String, claim: RingClaim) {
         book.release(key, eventId, claim) ?: return
         forget(key, CallEnd.MISSED)
+    }
+
+    /**
+     * [engine] is about to capture the screen for its share [id], the user
+     * having agreed. Returns whether the service holds the screen for it,
+     * without which Android lets nothing capture.
+     */
+    fun startScreenShare(engine: CallEngine, id: Long): Boolean {
+        shares.current?.let(::dropScreenShare)
+        val round = shares.start(engine, id)
+        refresh()
+        if (heldTypes and ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION == 0) {
+            dropScreenShare(round)
+            return false
+        }
+        captureWatch = CaptureWatch(app) { screenShareOver(round) }.also { it.start() }
+        return true
+    }
+
+    /** [engine] stopped capturing for its share [id], or never started. */
+    fun stopScreenShare(engine: CallEngine, id: Long) {
+        shares.of(engine, id)?.let(::dropScreenShare)
+    }
+
+    /**
+     * The user stopped the share from the notification of the call [key];
+     * [token] is of the share the notification was about.
+     */
+    fun stoppedSharingHere(key: CallKey, token: String?) {
+        if (book.all.none { it.key == key && it.capturing }) return
+        shares.of(token)?.let(::screenShareOver)
+    }
+
+    /**
+     * The share ended outside the app's screens: the system stopped the
+     * capture, or the user did, there or from the call's notification. The
+     * engine stops sending what is left of it.
+     */
+    private fun screenShareOver(round: ShareRounds<CallEngine>.Round) {
+        if (dropScreenShare(round)) round.engine.send("screenShareEnded", round.id)
+    }
+
+    private fun dropScreenShare(round: ShareRounds<CallEngine>.Round): Boolean {
+        if (!shares.end(round)) return false
+        captureWatch?.stop()
+        captureWatch = null
+        refresh()
+        return true
     }
 
     fun pendingAnswer(): CallBook.Call? = pendingAnswer
@@ -313,9 +367,20 @@ object Calls : TelecomEvents {
     }
 
     private fun show(running: CallService, primary: CallBook.Call) {
-        val notification = notifications.build(primary, labelsOf(primary), avatars[primary.key], inService = true)
-        val wanted = serviceTypesOf(book.all, visible, heldTypes, mayUse(Manifest.permission.RECORD_AUDIO), mayUse(Manifest.permission.CAMERA))
-        val types = listOf(wanted, ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL).firstOrNull { startForeground(running, notification, it) }
+        val wanted = serviceTypesOf(
+            book.all,
+            visible,
+            heldTypes,
+            mayUse(Manifest.permission.RECORD_AUDIO),
+            mayUse(Manifest.permission.CAMERA),
+            sharing = shares.current != null,
+        )
+        val types = serviceTypesToTry(wanted).firstOrNull { tried ->
+            val sharing = tried and ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION != 0
+            val shared = shares.current?.token.takeIf { sharing }
+            val notification = notifications.build(primary, labelsOf(primary), avatars[primary.key], inService = true, shared)
+            startForeground(running, notification, tried)
+        }
         if (types == null) {
             stop(running)
             return
@@ -355,6 +420,7 @@ object Calls : TelecomEvents {
         routes.remove(key)
         if (pendingAnswer?.key == key) pendingAnswer = null
         notifications.cancel(key.tag)
+        if (!inCall) shares.current?.let(::screenShareOver)
         refresh()
         labels.remove(key)
         avatars.remove(key)
@@ -364,11 +430,11 @@ object Calls : TelecomEvents {
     private fun holderOf(key: CallKey): CallEngine? = book.holderOf(key)
 
     private fun holdProximity() {
-        proximity?.hold(atTheEar(book.all, routes.filterValues { it.atEarpiece }.keys))
+        proximity?.hold(atTheEar(book.all, routes.filterValues { it.atEarpiece }.keys, sharing = shares.current != null))
     }
 
     private fun labelsOf(call: CallBook.Call): CallLabels =
-        labels[call.key] ?: labels.values.lastOrNull() ?: CallLabels("", "", "", "", "", "", "", "")
+        labels[call.key] ?: labels.values.lastOrNull() ?: CallLabels("", "", "", "", "", "", "", "", "", "")
 
     private fun startTelecom(call: CallBook.Call, direction: Int): TelecomCall? {
         val manager = telecomManager ?: return null
@@ -428,6 +494,8 @@ fun keyOf(map: Map<*, *>): CallKey? {
     val roomId = map["roomId"] as? String ?: return null
     return CallKey(map["accountId"] as? String, roomId)
 }
+
+/** A screen share of [engine], which numbers its shares with [id]. */
 
 /** Where a call may play, and where it does. */
 class Routes(private val available: List<CallEndpointCompat>, private val current: CallEndpointCompat?) {

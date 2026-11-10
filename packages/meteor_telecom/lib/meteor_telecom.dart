@@ -94,6 +94,8 @@ class TelecomLabels {
     required this.answer,
     required this.decline,
     required this.hangUp,
+    required this.sharing,
+    required this.stopSharing,
   });
 
   final String ringingChannel;
@@ -105,6 +107,10 @@ class TelecomLabels {
   final String decline;
   final String hangUp;
 
+  /// What the notification of a call says while it shares the screen.
+  final String sharing;
+  final String stopSharing;
+
   Map<String, String> toMap() => {
     'ringingChannel': ringingChannel,
     'ongoingChannel': ongoingChannel,
@@ -114,6 +120,8 @@ class TelecomLabels {
     'answer': answer,
     'decline': decline,
     'hangUp': hangUp,
+    'sharing': sharing,
+    'stopSharing': stopSharing,
   };
 }
 
@@ -234,6 +242,20 @@ class MeteorTelecom {
 
   Stream<TelecomAction> get actions => _actions.stream;
 
+  final _screenSharesEnded = StreamController<int>.broadcast();
+
+  /// The shares of [startScreenShare] that ended outside the app's screens:
+  /// the system stopped capturing, or the user did, there or from the
+  /// call's notification. Nothing is left to stop for them here.
+  Stream<int> get screenSharesEnded => _screenSharesEnded.stream;
+
+  final _screenConsentsOver = StreamController<int>.broadcast();
+
+  /// The shares of [startScreenConsent] whose question is over: answered
+  /// before this tells of it, or never put, or lost with the screen it was
+  /// on, and no answer comes then.
+  Stream<int> get screenConsentsOver => _screenConsentsOver.stream;
+
   var _claims = 0;
 
   /// Rings [call], or holds the ring the process has of it.
@@ -280,6 +302,25 @@ class MeteorTelecom {
   /// No longer holds [ring], which ends it if nobody else does.
   Future<void> release(TelecomRing ring) =>
       _channel.invokeMethod('release', _ofRing(ring));
+
+  /// Whether the app's screen is where the user can be asked now if the
+  /// screen may be captured for [share], a number of the caller's choosing.
+  /// WebRTC, which asks, neither asks nor answers when it is not, nor
+  /// answers when the screen goes away; [screenConsentsOver] tells then.
+  Future<bool> startScreenConsent(int share) async =>
+      await _channel.invokeMethod<bool>('startScreenConsent', share) ?? false;
+
+  /// Has the call's foreground service hold the screen for [share], the
+  /// number of the caller's choosing, once the user agreed to the capture
+  /// and before it starts. Returns whether it does: Android lets nothing
+  /// capture the screen otherwise. The call's notification then tells of the
+  /// share and can stop it.
+  Future<bool> startScreenShare(int share) async =>
+      await _channel.invokeMethod<bool>('startScreenShare', share) ?? false;
+
+  /// The capture for [share] stopped, or never started.
+  Future<void> stopScreenShare(int share) =>
+      _channel.invokeMethod('stopScreenShare', share);
 
   Future<TelecomCall?> pendingAnswer() async =>
       TelecomCall.fromMap(await _channel.invokeMethod<Object>('pendingAnswer'));
@@ -337,6 +378,14 @@ class MeteorTelecom {
 
   Future<void> _handle(MethodCall call) async {
     final arguments = call.arguments;
+    if (call.method == 'screenShareEnded' && arguments is int) {
+      _screenSharesEnded.add(arguments);
+      return;
+    }
+    if (call.method == 'screenConsentOver' && arguments is int) {
+      _screenConsentsOver.add(arguments);
+      return;
+    }
     final action = switch (call.method) {
       'answerPending' => switch (TelecomCall.fromMap(arguments)) {
         final TelecomCall call => TelecomAnswerPending(call),

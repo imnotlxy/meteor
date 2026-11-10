@@ -6855,6 +6855,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get callStopScreenShare => 'Stop sharing';
 
   @override
+  String get callSharingScreen => 'Sharing your screen';
+
+  @override
   String get callScreenShareFailed => 'Your screen could not be shared.';
 
   @override

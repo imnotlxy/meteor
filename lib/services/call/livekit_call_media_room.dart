@@ -13,6 +13,7 @@ import 'package:meteor/models/call_session.dart';
 import 'call_frame_encryption.dart';
 import 'call_media_room.dart';
 import 'matrix_rtc_key_provider.dart';
+import 'media_projection_shares.dart';
 import 'screen_cast_capture.dart';
 import 'screen_cast_portal.dart';
 
@@ -126,7 +127,7 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
   Future<void>? _disconnecting;
 
   late final _screenShare = RoomScreenShare<List<LocalTrack>>(
-    portal: NativeScreenCastPortal.native,
+    portal: MediaProjectionShares.native ?? NativeScreenCastPortal.native,
     publish: (tracks) async {
       final participant = _room.localParticipant;
       if (_disposed || participant == null) {

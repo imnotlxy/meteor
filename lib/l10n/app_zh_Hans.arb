@@ -1809,6 +1809,7 @@
   "shareSentSoFar": "已发出 {sent} 条，共 {total} 条。已发出的会留在聊天里。",
   "callShareScreen": "共享屏幕",
   "callStopScreenShare": "停止共享",
+  "callSharingScreen": "正在共享屏幕",
   "callScreenShareFailed": "无法共享屏幕。",
   "callScreenShareOf": "{name} 的屏幕",
   "callTileScreenShare": "共享的屏幕",

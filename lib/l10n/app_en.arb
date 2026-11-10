@@ -4857,6 +4857,10 @@
   "@callStopScreenShare": {
     "description": "Call control, notice action and ongoing call bar button that stops sharing the screen."
   },
+  "callSharingScreen": "Sharing your screen",
+  "@callSharingScreen": {
+    "description": "Text of the ongoing call notification on Android while the call shares the screen."
+  },
   "callScreenShareFailed": "Your screen could not be shared.",
   "@callScreenShareFailed": {
     "description": "Notice in a call when starting to share the screen failed."

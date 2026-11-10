@@ -6855,6 +6855,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get callStopScreenShare => 'Stop sharing';
 
   @override
+  String get callSharingScreen => 'Sharing your screen';
+
+  @override
   String get callScreenShareFailed => 'Your screen could not be shared.';
 
   @override
@@ -13432,6 +13435,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get callStopScreenShare => '停止共享';
+
+  @override
+  String get callSharingScreen => '正在共享屏幕';
 
   @override
   String get callScreenShareFailed => '无法共享屏幕。';

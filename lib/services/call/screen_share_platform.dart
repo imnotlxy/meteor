@@ -18,8 +18,9 @@ enum ScreenSharePicker {
   /// Screen sharing does not work here yet.
   unsupported,
 
-  /// The system does, as the ScreenCast portal does on Wayland: the app
-  /// asks nothing itself, which would only ask twice.
+  /// The system does, as the ScreenCast portal does on Wayland and Android
+  /// does before it lets the screen be captured: the app asks nothing
+  /// itself, which would only ask twice.
   system,
 
   /// Nothing does unless the app asks, as on X11.
@@ -36,7 +37,8 @@ class ScreenSharePlatform {
   /// Whether a share also sends what the system plays. Not on Linux, where
   /// WebRTC could only take everything the default output plays, the
   /// call's own sound with it, which would play the others their own voices
-  /// back.
+  /// back, and not on Android, where WebRTC captures the screen's picture
+  /// only.
   final bool systemAudio;
 
   bool get supported => picker != ScreenSharePicker.unsupported;
@@ -44,6 +46,7 @@ class ScreenSharePlatform {
   /// The platform the app runs on.
   static final current = detect(
     linux: Platform.isLinux,
+    android: Platform.isAndroid,
     environment: Platform.environment,
     portal: NativeScreenCastPortal.native != null,
   );
@@ -55,9 +58,15 @@ class ScreenSharePlatform {
     required bool linux,
     required Map<String, String> environment,
     required bool portal,
-  }) => linux
-      ? _linux(environment, portal: portal)
-      : const ScreenSharePlatform(picker: ScreenSharePicker.unsupported);
+    bool android = false,
+  }) {
+    if (linux) return _linux(environment, portal: portal);
+    return ScreenSharePlatform(
+      picker: android
+          ? ScreenSharePicker.system
+          : ScreenSharePicker.unsupported,
+    );
+  }
 
   /// Takes the session for Wayland the way WebRTC does, also for an app
   /// that draws through XWayland. There screens are only shared through

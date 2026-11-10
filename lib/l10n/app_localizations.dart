@@ -11005,6 +11005,12 @@ abstract class AppLocalizations {
   /// **'Stop sharing'**
   String get callStopScreenShare;
 
+  /// Text of the ongoing call notification on Android while the call shares the screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Sharing your screen'**
+  String get callSharingScreen;
+
   /// Notice in a call when starting to share the screen failed.
   ///
   /// In en, this message translates to:

@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
@@ -25,6 +26,8 @@ data class CallLabels(
     val answer: String,
     val decline: String,
     val hangUp: String,
+    val sharing: String,
+    val stopSharing: String,
 ) {
     companion object {
         fun of(map: Map<*, *>?): CallLabels? {
@@ -39,6 +42,8 @@ data class CallLabels(
                 answer = text("answer"),
                 decline = text("decline"),
                 hangUp = text("hangUp"),
+                sharing = text("sharing"),
+                stopSharing = text("stopSharing"),
             )
         }
     }
@@ -72,9 +77,16 @@ class CallNotifications(private val context: Context) {
     /**
      * A call style notification needs a foreground service or a full screen
      * intent, or the system drops it; [inService] says whether it is the
-     * service's own.
+     * service's own. A call that shares the screen says so, and has a button
+     * that stops that share, [shared] being its token.
      */
-    fun build(call: CallBook.Call, labels: CallLabels, avatarPath: String?, inService: Boolean): Notification {
+    fun build(
+        call: CallBook.Call,
+        labels: CallLabels,
+        avatarPath: String?,
+        inService: Boolean,
+        shared: String? = null,
+    ): Notification {
         ensureChannels(labels)
         val person = Person.Builder()
             .setName(call.name)
@@ -84,7 +96,7 @@ class CallNotifications(private val context: Context) {
         return if (call.phase == CallBook.Phase.RINGING) {
             ringing(call, labels, person, inService)
         } else {
-            ongoing(call, labels, person)
+            ongoing(call, labels, person, shared)
         }
     }
 
@@ -114,9 +126,13 @@ class CallNotifications(private val context: Context) {
         return builder.build().apply { flags = flags or Notification.FLAG_INSISTENT }
     }
 
-    private fun ongoing(call: CallBook.Call, labels: CallLabels, person: Person): Notification {
+    private fun ongoing(call: CallBook.Call, labels: CallLabels, person: Person, shared: String?): Notification {
         val hangUp = receiverIntent(call, ACTION_HANG_UP)
-        val text = if (call.phase == CallBook.Phase.DIALING) labels.dialing else labels.ongoing
+        val text = when {
+            shared != null -> labels.sharing
+            call.phase == CallBook.Phase.DIALING -> labels.dialing
+            else -> labels.ongoing
+        }
         return NotificationCompat.Builder(context, ONGOING_CHANNEL)
             .setSmallIcon(smallIcon())
             .setContentTitle(call.name)
@@ -126,6 +142,9 @@ class CallNotifications(private val context: Context) {
             .setOnlyAlertOnce(true)
             .setContentIntent(activityIntent(call, ACTION_SHOW_CALL))
             .setStyle(NotificationCompat.CallStyle.forOngoingCall(person, hangUp).setIsVideo(call.video))
+            .apply {
+                if (shared != null) addAction(0, labels.stopSharing, receiverIntent(call, ACTION_STOP_SHARING, shared))
+            }
             .build()
     }
 
@@ -156,9 +175,15 @@ class CallNotifications(private val context: Context) {
         return PendingIntent.getActivity(context, requestCode(call, action), intent, PENDING_FLAGS)
     }
 
-    private fun receiverIntent(call: CallBook.Call, action: String): PendingIntent {
+    /**
+     * [share] goes as the intent's data, which makes the button of each
+     * share an intent of its own: extras alone would change under a button
+     * the user pressed already.
+     */
+    private fun receiverIntent(call: CallBook.Call, action: String, share: String? = null): PendingIntent {
         val intent = Intent(context, CallActionReceiver::class.java)
             .setAction(action)
+            .setData(share?.let { Uri.fromParts(SHARE_SCHEME, it, null) })
             .putExtras(extrasOf(call))
         return PendingIntent.getBroadcast(context, requestCode(call, action), intent, PENDING_FLAGS)
     }
@@ -175,6 +200,8 @@ class CallNotifications(private val context: Context) {
         const val ACTION_SHOW_CALL = "cc.lxy.meteor.telecom.SHOW_CALL"
         const val ACTION_DECLINE = "cc.lxy.meteor.telecom.DECLINE"
         const val ACTION_HANG_UP = "cc.lxy.meteor.telecom.HANG_UP"
+        const val ACTION_STOP_SHARING = "cc.lxy.meteor.telecom.STOP_SHARING"
+        private const val SHARE_SCHEME = "meteor-screen-share"
         private const val EXTRA_CALL = "cc.lxy.meteor.telecom.CALL."
         private const val PENDING_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
@@ -196,6 +223,9 @@ class CallNotifications(private val context: Context) {
                 .associate { it.removePrefix(EXTRA_CALL) to extras.get(it) }
             return if (call.isEmpty()) null else callOf(call)
         }
+
+        /** The token of the share a stop sharing intent is about. */
+        fun shareOf(intent: Intent): String? = intent.data?.takeIf { it.scheme == SHARE_SCHEME }?.schemeSpecificPart
 
         /** Handled once: a recreated activity keeps its intent. */
         fun forgetCall(intent: Intent) {

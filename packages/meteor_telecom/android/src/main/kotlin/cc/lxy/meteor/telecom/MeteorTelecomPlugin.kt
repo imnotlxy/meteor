@@ -1,12 +1,16 @@
 package cc.lxy.meteor.telecom
 
 import android.app.Activity
+import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -29,6 +33,9 @@ class MeteorTelecomPlugin :
     private var context: Context? = null
     private var activity: Activity? = null
     private var binding: ActivityPluginBinding? = null
+    private var resumed = false
+    private val consent = ScreenConsent()
+    private val main = Handler(Looper.getMainLooper())
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
@@ -96,6 +103,12 @@ class MeteorTelecomPlugin :
                 if (key != null && eventId != null) Calls.release(key, eventId, claimOf(arguments))
                 result.success(null)
             }
+            "startScreenConsent" -> result.success(consent.begin(shareOf(call), resumed))
+            "startScreenShare" -> result.success(Calls.startScreenShare(this, shareOf(call)))
+            "stopScreenShare" -> {
+                Calls.stopScreenShare(this, shareOf(call))
+                result.success(null)
+            }
             "pendingAnswer" -> result.success(Calls.pendingAnswer()?.toMap())
             "setDeclineHandler" -> {
                 val handle = (arguments["handle"] as? Number)?.toLong()
@@ -109,6 +122,8 @@ class MeteorTelecomPlugin :
             else -> result.notImplemented()
         }
     }
+
+    private fun shareOf(call: MethodCall) = (call.arguments as? Number)?.toLong() ?: 0
 
     private fun claimOf(arguments: Map<*, *>) = RingClaim(this, (arguments["claim"] as? Number)?.toLong() ?: 0)
 
@@ -137,6 +152,7 @@ class MeteorTelecomPlugin :
         this.binding = binding
         activity = binding.activity
         binding.addOnNewIntentListener(this)
+        binding.activity.application.registerActivityLifecycleCallbacks(host)
         if (Calls.inCall) takeVolumeKeys(binding.activity)
         handle(binding.activity.intent)
     }
@@ -148,8 +164,38 @@ class MeteorTelecomPlugin :
 
     override fun onDetachedFromActivity() {
         binding?.removeOnNewIntentListener(this)
+        activity?.application?.unregisterActivityLifecycleCallbacks(host)
         binding = null
         activity = null
+        resumed = false
+        screenConsentOver()
+    }
+
+    /**
+     * Posted, as the answer is: Android hands it to the activity right
+     * before resuming it, and WebRTC posts it on from there, so this comes
+     * after it.
+     */
+    private fun screenConsentOver() {
+        main.post { consent.over()?.let { send("screenConsentOver", it) } }
+    }
+
+    private val host = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityResumed(resumedActivity: Activity) {
+            if (resumedActivity !== activity) return
+            resumed = true
+            screenConsentOver()
+        }
+
+        override fun onActivityPaused(pausedActivity: Activity) {
+            if (pausedActivity === activity) resumed = false
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+        override fun onActivityStarted(activity: Activity) {}
+        override fun onActivityStopped(activity: Activity) {}
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+        override fun onActivityDestroyed(activity: Activity) {}
     }
 
     override fun onNewIntent(intent: Intent): Boolean = handle(intent)
