@@ -7,7 +7,7 @@ use super::runtime::post_event;
 use super::runtime::room_for_events;
 #[cfg(feature = "headless")]
 use futures_util::future::BoxFuture;
-use meteor_dto::{AccountId, CommandTroubleData, HubError};
+use meteor_dto::{AccountId, CommandTroubleData, HubError, ShareProgressData};
 use meteor_matrix::accounts::{AccountEvent, AppEvent, EventSink};
 
 /// The [`EventSink`] of the app.
@@ -36,6 +36,11 @@ pub(super) fn emit_command_trouble(request_id: u64, error: HubError) {
         message: error.message,
     };
     post("command_trouble", serde_json::to_string(&trouble), None);
+}
+
+/// How far the share the extension is sending has got.
+pub(super) fn emit_share_progress(progress: ShareProgressData) {
+    post("share_progress", serde_json::to_string(&progress), None);
 }
 
 fn post(name: &str, json: serde_json::Result<String>, account: Option<&AccountId>) {

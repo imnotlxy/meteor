@@ -4791,7 +4791,49 @@
       }
     }
   },
+  "sharePreparing": "Getting ready…",
   "shareNothingToSend": "Nothing of this can be sent",
   "shareSignInNotice": "Sign in to send what you shared with Meteor. It waits here until then.",
-  "shareDiscard": "Discard"
+  "shareDiscard": "Discard",
+  "shareMessageHint": "Message",
+  "shareSendFailed": "Could not send",
+  "shareNeedsSignInTitle": "Not signed in",
+  "shareNeedsSignIn": "Sign in to Meteor first, then share again.",
+  "shareLoadingChats": "Loading chats…",
+  "shareChatsUnavailable": "Couldn't load chats",
+  "shareSendingTo": "Sending to {name}",
+  "@shareSendingTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "shareSendingCount": "{current} of {total}",
+  "@shareSendingCount": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "shareCancelling": "Cancelling",
+  "shareCancelledTitle": "Sending cancelled",
+  "shareItemSent": "Sent",
+  "shareItemNotSent": "Not sent",
+  "shareSentSoFar": "{sent} of {total} sent. What was sent stays in the chat.",
+  "@shareSentSoFar": {
+    "description": "Shown when sending several messages stopped part of the way.",
+    "placeholders": {
+      "sent": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  }
 }

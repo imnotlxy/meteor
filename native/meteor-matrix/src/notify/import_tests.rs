@@ -4,7 +4,10 @@
 
 use super::{ActionOutcome, NotificationScope, Resolving, fetch, perform_action};
 use crate::accounts::layout::AccountDir;
-use crate::crypto::{CryptoDriver, Holder, pause, test_server::TestServer};
+use crate::crypto::{
+    CryptoDriver, Holder, pause,
+    test_server::{ShareList, TestServer},
+};
 use crate::import::{check_old_stores, import_account, is_pending, take_migration_turn};
 use crate::rooms::RoomRules;
 use crate::runtime::{
@@ -12,9 +15,10 @@ use crate::runtime::{
     testing::{App, SessionEnder, member, new_room},
 };
 use crate::send::draft_wording;
+use crate::share::{self, ShareRequest};
 use crate::testing::{ScratchDir, copy_tree, scratch_dir};
 use crate::uninterrupted::AccountLease;
-use meteor_dto::{MessagePreviewData, PushNotificationStatus};
+use meteor_dto::{MessagePreviewData, PushNotificationStatus, ShareRoomsState};
 use meteor_net::testing::Route;
 use meteor_store::{Store, SyncConnection};
 use ruma::{OwnedDeviceId, OwnedUserId};
@@ -504,4 +508,69 @@ async fn after_the_import_a_push_opens_the_store_again() {
         connections.iter().any(|name| name == "meteor-nse"),
         "{connections:?}"
     );
+}
+
+#[tokio::test]
+async fn a_share_before_the_import_lists_and_sends_and_leaves_the_import_to_the_app() {
+    let account = NotImported::new("share-before-import").await;
+    let room = account.plain_room();
+    let joined = new_room(vec![member(account.user_id.as_str(), "join", None)], false);
+    account.server.state().share_list = Some(ShareList::of([(room.clone(), joined)]));
+
+    let stored = must(share::rooms(&account.root, &account.id).await);
+    assert_eq!(stored.state, ShareRoomsState::NotFetched);
+    let fetched = must(share::refresh_rooms(&account.root, &account.id).await);
+    let ids: Vec<_> = fetched.rooms.iter().map(|room| room.id.as_str()).collect();
+    assert_eq!(ids, [room.as_str()]);
+    let request = ShareRequest {
+        share_id: "before-import".to_owned(),
+        account_id: account.id.clone(),
+        room_id: must(room.as_str().try_into()),
+        text: Some("hello".to_owned()),
+        files: Vec::new(),
+    };
+    let sent = share::send(&account.root, request, Arc::new(|_| {})).await;
+    share::close().await;
+
+    must(sent);
+    let bodies: Vec<_> = {
+        let state = account.server.state();
+        let events = state.room_events.iter();
+        events.map(|event| event.content["body"].clone()).collect()
+    };
+    assert_eq!(bodies, [json!("hello")]);
+    assert!(must(is_pending(&account.account)));
+    account.app_upgrades_and_imports().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_waits_for_the_app_to_let_go_of_the_store() {
+    let account = NotImported::new("share-waits-for-import").await;
+    let room = account.plain_room();
+    let joined = new_room(vec![member(account.user_id.as_str(), "join", None)], false);
+    account.server.state().share_list = Some(ShareList::of([(room.clone(), joined)]));
+    let importing = must(take_migration_turn(&account.account).await);
+    assert!(importing.is_some());
+    let waiting = pause::arm("import.turn.taken");
+    let request = ShareRequest {
+        share_id: "waits-for-import".to_owned(),
+        account_id: account.id.clone(),
+        room_id: must(room.as_str().try_into()),
+        text: Some("hello".to_owned()),
+        files: Vec::new(),
+    };
+    let root = account.root.to_path_buf();
+    let sharing = tokio::spawn(async move {
+        share::refresh_rooms(&root, &request.account_id).await?;
+        share::send(&root, request, Arc::new(|_| {})).await
+    });
+
+    waiting.until_arrived().await;
+    waiting.release();
+    assert_eq!(account.server.requests.count("/sync"), 0);
+    drop(importing);
+
+    must(must(sharing.await));
+    share::close().await;
+    assert_eq!(account.server.state().room_events.len(), 1);
 }

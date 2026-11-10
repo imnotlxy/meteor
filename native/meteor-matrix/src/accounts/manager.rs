@@ -759,7 +759,7 @@ pub(super) fn other_accounts(account: &AccountDir) -> Vec<AccountDir> {
     accounts
 }
 
-fn account_summary(
+pub(crate) fn account_summary(
     dir: &AccountDir,
     card: AccountCard,
     foreground: Option<&AccountDir>,

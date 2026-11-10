@@ -18,7 +18,7 @@ use meteor_net::{
 use meteor_store::Store;
 use meteor_sync::{
     ALL_ROOMS_LIST, Generation, PUSH_KEY_NEWS_CONNECTION, PUSH_ROOM_CONNECTION,
-    RING_WATCH_CONNECTION, ROOMS_CONNECTION,
+    RING_WATCH_CONNECTION, ROOMS_CONNECTION, SHARE_ROOMS_CONNECTION,
 };
 use ruma::{
     OwnedDeviceId, OwnedUserId, RoomId, UserId,
@@ -85,6 +85,56 @@ pub(crate) struct SyncSeen {
     pub(crate) since: Option<String>,
 }
 
+/// The rooms of the account as the server lists them to the connection a
+/// share has of its own: a window at a time, and to each position only what
+/// it has not had.
+#[derive(Clone, Default)]
+pub(crate) struct ShareList {
+    /// Latest first: the id, a number that goes up with every change, and
+    /// what a response carries of the room.
+    pub(crate) rooms: Vec<(String, u64, Value)>,
+    /// What each position has had, by room.
+    had: HashMap<String, BTreeMap<String, u64>>,
+    /// Every room as it went out, with the number it had then.
+    pub(crate) deliveries: Vec<(String, u64)>,
+    /// The index each request asked up to.
+    pub(crate) range_ends: Vec<u64>,
+}
+
+impl ShareList {
+    pub(crate) fn of(rooms: impl IntoIterator<Item = (String, Value)>) -> Self {
+        Self {
+            rooms: rooms.into_iter().map(|(id, room)| (id, 1, room)).collect(),
+            ..Self::default()
+        }
+    }
+
+    fn answer(&mut self, asked_from: Option<&str>, pos: String, body: &Value) -> Route {
+        let end = body["lists"][ALL_ROOMS_LIST]["ranges"][0][1]
+            .as_u64()
+            .unwrap_or_default();
+        self.range_ends.push(end);
+        let mut had = asked_from
+            .and_then(|asked_from| self.had.get(asked_from).cloned())
+            .unwrap_or_default();
+        let mut rooms = Map::new();
+        let in_range = usize::try_from(end).map_or(usize::MAX, |end| end.saturating_add(1));
+        for (id, revision, room) in self.rooms.iter().take(in_range) {
+            if had.get(id) != Some(revision) {
+                had.insert(id.clone(), *revision);
+                self.deliveries.push((id.clone(), *revision));
+                rooms.insert(id.clone(), room.clone());
+            }
+        }
+        self.had.insert(pos.clone(), had);
+        Route::ok(json!({
+            "pos": pos,
+            "lists": { ALL_ROOMS_LIST: { "count": self.rooms.len() } },
+            "rooms": rooms,
+        }))
+    }
+}
+
 pub(crate) type RoomsApi = Box<dyn FnMut(&str, &Value) -> Option<Route> + Send>;
 
 #[derive(Default)]
@@ -131,6 +181,9 @@ pub(crate) struct ServerState {
     /// What the ring watch of a push process gets, in turn.
     pub(crate) ring_watch_responses: VecDeque<Value>,
     pub(crate) listed_rooms: u32,
+    /// Answers the connection of a share's room list, and tells which rooms
+    /// are joined, once a test sets it.
+    pub(crate) share_list: Option<ShareList>,
     /// What the connection of the room packs gets next, and what it asked.
     pub(crate) pack_responses: VecDeque<Route>,
     pub(crate) pack_requests: Vec<Value>,
@@ -145,6 +198,9 @@ pub(crate) struct ServerState {
     pub(crate) room_state: BTreeMap<(String, String, String), Value>,
     /// How many of the next events go in with their answer lost on the way.
     pub(crate) answers_lost: usize,
+    /// As many room events are taken in with the connection closed on them
+    /// instead of an answer.
+    pub(crate) answers_cut: usize,
     /// The bodies of the reports that came in, with the path they came to.
     pub(crate) reports: Vec<(String, Value)>,
     /// The devices that logged in and out, in that order.
@@ -195,6 +251,7 @@ impl ServerState {
             push_room_responses: self.push_room_responses.clone(),
             ring_watch_responses: self.ring_watch_responses.clone(),
             listed_rooms: self.listed_rooms,
+            share_list: self.share_list.clone(),
             pack_responses: self.pack_responses.clone(),
             pack_requests: self.pack_requests.clone(),
             room_response_unconfirmed: self.room_response_unconfirmed.clone(),
@@ -202,6 +259,7 @@ impl ServerState {
             room_events: self.room_events.clone(),
             room_state: self.room_state.clone(),
             answers_lost: self.answers_lost,
+            answers_cut: self.answers_cut,
             reports: self.reports.clone(),
             logins: self.logins,
             logouts: self.logouts.clone(),
@@ -428,6 +486,11 @@ impl ServerState {
         } else if line.contains("/logout") {
             self.logouts.push(identity.1);
             Route::ok(json!({}))
+        } else if line.contains("/joined_rooms")
+            && let Some(list) = &self.share_list
+        {
+            let joined: Vec<_> = list.rooms.iter().map(|(id, ..)| id).collect();
+            Route::ok(json!({ "joined_rooms": joined }))
         } else if line.contains("/members") {
             self.members_of(line)
         } else if line.contains("/createRoom") {
@@ -610,6 +673,10 @@ impl ServerState {
             txn_id,
             content,
         });
+        if self.answers_cut > 0 {
+            self.answers_cut -= 1;
+            return Route::hang_up();
+        }
         if self.answers_lost > 0 {
             self.answers_lost -= 1;
             return Route::with_status("502 Bad Gateway", json!({}));
@@ -879,6 +946,11 @@ impl ServerState {
             .insert(new_pos.clone(), self.last_device_change);
         if connection == ROOMS_CONNECTION {
             return self.room_response(pos.as_deref(), new_pos);
+        }
+        if connection == SHARE_ROOMS_CONNECTION
+            && let Some(list) = &mut self.share_list
+        {
+            return list.answer(pos.as_deref(), new_pos, body);
         }
         if connection.starts_with(RING_WATCH_CONNECTION) {
             let mut response = self

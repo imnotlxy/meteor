@@ -9,7 +9,14 @@ class MainFlutterWindow: NSWindow {
   private var callPanel: CallPanelChannel?
 
   override func awakeFromNib() {
-    let flutterViewController = FlutterViewController()
+    // Flutter and the Dart code are in the share extension, the only place
+    // its sandbox lets it read them from, so that the app holds them once.
+    let dartCode = Bundle.main.builtInPlugInsURL.flatMap {
+      Bundle(
+        url: $0.appendingPathComponent("ShareExtension.appex/Contents/Frameworks/App.framework"))
+    }
+    let flutterViewController = FlutterViewController(
+      project: FlutterDartProject(precompiledDartBundle: dartCode))
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)

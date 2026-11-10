@@ -1786,7 +1786,21 @@
   "shareMemberCount": "{count, plural, other{{count} 位成员}}",
   "shareFileCount": "{count, plural, other{{count} 个文件}}",
   "shareUnreadableFiles": "{count, plural, other{有 {count} 个文件无法读取}}",
+  "sharePreparing": "正在准备…",
   "shareNothingToSend": "分享的内容无法发送",
   "shareSignInNotice": "登录后即可发送分享到 Meteor 的内容，在此之前会一直保留。",
-  "shareDiscard": "放弃"
+  "shareDiscard": "放弃",
+  "shareMessageHint": "消息",
+  "shareSendFailed": "发送失败",
+  "shareNeedsSignInTitle": "尚未登录",
+  "shareNeedsSignIn": "请先在 Meteor 中登录，然后再分享。",
+  "shareLoadingChats": "正在加载聊天…",
+  "shareChatsUnavailable": "无法加载聊天",
+  "shareSendingTo": "正在发送到 {name}",
+  "shareSendingCount": "第 {current} 条，共 {total} 条",
+  "shareCancelling": "正在取消",
+  "shareCancelledTitle": "已取消发送",
+  "shareItemSent": "已发出",
+  "shareItemNotSent": "未发出",
+  "shareSentSoFar": "已发出 {sent} 条，共 {total} 条。已发出的会留在聊天里。"
 }

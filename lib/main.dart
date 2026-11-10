@@ -47,12 +47,18 @@ import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/linux_header_bar_sync.dart';
 import 'package:meteor/widgets/menu_row.dart';
 import 'package:meteor/theme/app_fonts.dart';
+import 'package:meteor/share_extension/main.dart' as share_extension;
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/verification_flows_dialog.dart';
 
 // Keeps the entrypoint of the debug build's DebugPushReceiver in the program,
 // which nothing else refers to.
 export 'package:meteor/services/push/debug_push.dart' show debugPushMain;
+
+/// What the share extensions of iOS and macOS start instead of [main]. It is
+/// here because the macOS engine only finds entrypoints of the root library.
+@pragma('vm:entry-point')
+void shareExtensionMain() => share_extension.runShareExtension();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

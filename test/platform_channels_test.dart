@@ -23,6 +23,7 @@ void main() {
     '.': {
       'system_links': {android, ios, macos, linux, windows},
       'shared_content': {android},
+      'share_extension': {ios, macos},
       'window_attention': {linux, macos, windows},
       'darwin_platform': {ios, macos},
       'trackpad': {macos},

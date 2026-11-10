@@ -32,6 +32,8 @@ import 'package:meteor/models/room_power_levels.dart';
 import 'package:meteor/models/room_security.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/room_thread.dart';
+import 'package:meteor/models/share_send.dart';
+import 'package:meteor/models/shared_content.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/timeline_lifecycle.dart';
@@ -1961,6 +1963,92 @@ final class AccountHub extends AccountCommands {
 
 const _noAccount = AccountHub(null);
 
+/// What the share extension asks, in its own process beside the app with no
+/// account running: each command names the app's data directory, and the
+/// account it is about.
+final class ShareHub extends AccountCommands {
+  const ShareHub(this.dataDir);
+
+  final String dataDir;
+
+  @override
+  String? get accountId => null;
+
+  /// The signed-in accounts, the one the app shows first.
+  Future<List<AccountSummary>> accounts() => _decode('share_accounts', {
+    'dataDir': dataDir,
+  }, AccountSummary.listFromJson);
+
+  /// The rooms of [account] as they were last stored, without asking the
+  /// server.
+  Future<ShareRooms> rooms(String account) => _decode('share_rooms', {
+    'dataDir': dataDir,
+    'accountId': account,
+  }, ShareRooms.fromJson);
+
+  /// The rooms of [account] as the server has them now. Fails without the
+  /// server, which leaves what [rooms] gives as it was.
+  Future<ShareRooms> refreshRooms(String account) => _decode(
+    'share_refresh_rooms',
+    {'dataDir': dataDir, 'accountId': account},
+    ShareRooms.fromJson,
+  );
+
+  /// The file of an avatar's thumbnail, `null` if it can't be had.
+  Future<String?> avatar(String account, String url) async {
+    final result = await _run('share_avatar', {
+      'dataDir': dataDir,
+      'accountId': account,
+      'url': url,
+    });
+    return result.value as String?;
+  }
+
+  /// Sends [text] and [files] to [roomId] and completes once all of it is
+  /// through; [HubEvents.shareProgress] tells how far it is. After a failure
+  /// the same [shareId] sends only what is still missing. [cancel] ends it
+  /// with [HubErrorCode.cancelled].
+  Future<void> send({
+    required String shareId,
+    required String account,
+    required String roomId,
+    String? text,
+    List<SharedFile> files = const [],
+  }) => _call('share_send', {
+    'dataDir': dataDir,
+    'shareId': shareId,
+    'accountId': account,
+    'roomId': roomId,
+    'text': ?text,
+    'files': [
+      for (final file in files)
+        {
+          'path': file.path,
+          'fileName': file.name,
+          'mimeType': file.mimeType ?? 'application/octet-stream',
+          'width': ?file.width,
+          'height': ?file.height,
+          'durationMillis': ?file.durationMillis,
+          'isAnimated': file.isAnimated,
+          if (file.thumbnail case final thumbnail?)
+            'thumbnail': {
+              'path': thumbnail.path,
+              'mimeType': thumbnail.mimeType,
+              'width': thumbnail.width,
+              'height': thumbnail.height,
+            },
+        },
+    ],
+  });
+
+  Future<void> cancel(String shareId) =>
+      _call('share_cancel', {'shareId': shareId});
+
+  /// Lets go of every account once no share is under way, so that the
+  /// process can end.
+  Future<void> close() => _call('share_close');
+}
+
 /// The commands of whichever account is in front when they are called, and
 /// those of the app as a whole, which belong to no account.
 final class ForegroundHub extends AccountCommands {
@@ -2379,6 +2467,12 @@ final class ForegroundEvents extends AccountEventStreams {
   Stream<MediaFileProgress> get mediaFileProgress => _on(
     'media_file_progress',
     (payload) => MediaFileProgress.fromJson(payload as JsonMap),
+  );
+
+  /// How far a [ShareHub.send] has got.
+  Stream<ShareProgress> get shareProgress => _on(
+    'share_progress',
+    (payload) => ShareProgress.fromJson(payload as JsonMap),
   );
 
   /// What [Hub.listAccounts] said no longer holds: an account other than the

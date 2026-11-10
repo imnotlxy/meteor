@@ -51,6 +51,7 @@ pub struct MachineMessages {
     store: Arc<Store>,
     gates: Arc<RoomGates>,
     sending: Mutex<()>,
+    asks_for_devices: bool,
 }
 
 impl RoomEvents for MachineMessages {
@@ -93,7 +94,16 @@ impl MachineMessages {
             store,
             gates,
             sending: Mutex::default(),
+            asks_for_devices: false,
         }
+    }
+
+    /// For a process that doesn't sync, and so hears of no device that came
+    /// or went: it asks the server for the devices of everyone in the room
+    /// before each message.
+    pub(crate) fn asking_for_devices(mut self) -> Self {
+        self.asks_for_devices = true;
+        self
     }
 
     /// Sends `content` through the request `request` makes of the type and
@@ -128,6 +138,12 @@ impl MachineMessages {
         Ok(sent)
     }
 
+    /// Whether a message to the room goes out encrypted, as the server has
+    /// it now.
+    pub(crate) async fn encrypts(&self, room_id: &RoomId) -> Result<bool, CryptoError> {
+        Ok(self.encryption_of(room_id).await?.is_some())
+    }
+
     /// Sends `request`, which carries nothing to encrypt, like a state event,
     /// past the same rate limits as the messages.
     pub(crate) async fn send_plain<R>(&self, request: R) -> Result<R::IncomingResponse, NetError>
@@ -157,6 +173,11 @@ impl MachineMessages {
             return Ok((event_type.into(), content));
         };
         let users = self.active_members(room_id).await?;
+        if self.asks_for_devices {
+            outgoing
+                .query_users(users.iter().map(AsRef::as_ref))
+                .await?;
+        }
         let visibility = self
             .state_of::<RoomHistoryVisibilityEventContent>(
                 room_id,

@@ -12,6 +12,7 @@ pub mod rtc;
 pub mod runtime;
 pub mod search;
 pub mod send;
+pub mod share;
 #[cfg(test)]
 mod testing;
 pub mod timelines;

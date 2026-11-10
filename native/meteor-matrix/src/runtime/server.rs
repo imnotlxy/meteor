@@ -21,7 +21,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 /// [`ServerRooms`] and [`RoomHistory`] over the account's connection.
 #[derive(Clone)]
-pub(super) struct ServerApi(pub(super) Net);
+pub(crate) struct ServerApi(pub(crate) Net);
 
 impl ServerRooms for ServerApi {
     async fn joined_rooms(&self) -> Result<BTreeSet<OwnedRoomId>, JoinedRoomsUnknown> {

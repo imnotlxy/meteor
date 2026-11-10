@@ -34,8 +34,8 @@ pub use images::MessageImageFormat;
 pub(crate) use imported::{ImportedAttachment, stage_imported};
 pub use outbox::Recipe;
 pub use outgoing::{
-    AttachmentBytes, Destination, FileAttachment, ImageAttachment, VideoAttachment,
-    VideoThumbnailFile, VoiceAttachment,
+    AttachmentBytes, Destination, FileAttachment, ImageAttachment, PictureAttachment,
+    VideoAttachment, VideoThumbnailFile, VoiceAttachment,
 };
 
 use crate::accounts::{Account, AccountEvent, AccountTasks, events::MediaFileProgress};
@@ -86,7 +86,6 @@ impl Emitter {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn new(
         event: impl Fn(AccountEvent) + Send + Sync + 'static,
         progress: impl Fn(MediaFileProgress) + Send + Sync + 'static,

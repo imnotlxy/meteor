@@ -1,0 +1,11 @@
+// Base configuration for the ShareExtension target, which draws its sheet
+// with Flutter: an app extension links the engine built without the APIs
+// extensions may not use, and loads the app's copy at run time.
+#include "Generated.xcconfig"
+#include? "Local.xcconfig"
+FLUTTER_ENGINE_ARTIFACT_Debug = ios
+FLUTTER_ENGINE_ARTIFACT_Profile = ios-profile
+FLUTTER_ENGINE_ARTIFACT_Release = ios-release
+FLUTTER_EXTENSION_SAFE_ENGINE = $(FLUTTER_ROOT)/bin/cache/artifacts/engine/$(FLUTTER_ENGINE_ARTIFACT_$(CONFIGURATION))/extension_safe/Flutter.xcframework
+FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*] = $(FLUTTER_EXTENSION_SAFE_ENGINE)/ios-arm64 $(inherited)
+FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*] = $(FLUTTER_EXTENSION_SAFE_ENGINE)/ios-arm64_x86_64-simulator $(inherited)

@@ -129,7 +129,7 @@ fn remove_with_dependents(
 
 /// What an upload learned replaces what a message said until then, at any
 /// depth, and a null takes a field out: an encrypted file has no `url`.
-fn merge_fields(content: &mut Value, fields: &Value) {
+pub(crate) fn merge_fields(content: &mut Value, fields: &Value) {
     let (Some(content), Some(fields)) = (content.as_object_mut(), fields.as_object()) else {
         return;
     };

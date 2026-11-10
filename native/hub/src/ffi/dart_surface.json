@@ -171,6 +171,13 @@
     "set_room_topic",
     "set_send_read_receipts",
     "set_user_ignored",
+    "share_accounts",
+    "share_avatar",
+    "share_cancel",
+    "share_close",
+    "share_refresh_rooms",
+    "share_rooms",
+    "share_send",
     "space_list",
     "sso_login",
     "sso_provider_icon",
@@ -232,6 +239,7 @@
     "room_list_changed",
     "search_index_coverage",
     "session_restored",
+    "share_progress",
     "space_list",
     "space_room_list",
     "sync_state",
@@ -245,6 +253,7 @@
   ],
   "unresolved": {},
   "eventsWithoutProducer": {
-    "command_trouble": "Posted by the FFI runtime for a running command, not an AppEvent of the account"
+    "command_trouble": "Posted by the FFI runtime for a running command, not an AppEvent of the account",
+    "share_progress": "Posted by the share commands of the share extension, where no account runs to emit an AppEvent"
   }
 }

@@ -31,7 +31,9 @@ mod standalone;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use avatar::cached_avatar;
 pub(crate) use inbox::INBOX_DIR;
+pub(crate) use standalone::crypto_store_of;
 
 pub use crate::rtc::Silence;
 pub use actions::ActionOutcome;
@@ -103,7 +105,7 @@ async fn locate(scope: &NotificationScope) -> io::Result<(File, Option<AccountDi
 }
 
 /// Settings of the device, for a process that has not been told them.
-fn settings_of(app_dir: Option<&Path>) -> GlobalSettings {
+pub(crate) fn settings_of(app_dir: Option<&Path>) -> GlobalSettings {
     let bytes = app_dir
         .and_then(|dir| std::fs::read(dir.join(SETTINGS_FILE)).ok())
         .unwrap_or_default();

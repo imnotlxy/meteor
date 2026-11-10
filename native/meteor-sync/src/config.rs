@@ -20,6 +20,10 @@ pub const PUSH_KEYS_CONNECTION: &str = "meteor-nse";
 pub const PUSH_ROOM_CONNECTION: &str = "meteor-push-room";
 /// Watches the room of a call ringing in a process that resolved its push.
 pub const RING_WATCH_CONNECTION: &str = "meteor-ring-watch";
+/// The room list of a process that offers the rooms to share into, which has
+/// a store of its own for it. Apart from [`ROOMS_CONNECTION`], whose position
+/// belongs to the main app.
+pub const SHARE_ROOMS_CONNECTION: &str = "meteor-share-rooms";
 /// Listens for to-device messages beside whoever takes them in.
 pub const PUSH_KEY_NEWS_CONNECTION: &str = "meteor-push-key-news";
 
@@ -96,6 +100,13 @@ pub(crate) fn rooms_extensions() -> v5::request::Extensions {
     // Sticky events older than a room's timeline only come this way, and
     // calls are made of them.
     extensions.sticky_events.enabled = Some(true);
+    extensions
+}
+
+/// Direct chats are what a list of rooms to choose from needs of these.
+pub(crate) fn room_choice_extensions() -> v5::request::Extensions {
+    let mut extensions = v5::request::Extensions::default();
+    extensions.account_data.enabled = Some(true);
     extensions
 }
 

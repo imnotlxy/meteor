@@ -151,6 +151,7 @@ pub struct FileAttachment {
 }
 
 /// A JPEG or PNG still frame the platform took from a video.
+#[derive(Clone)]
 pub struct VideoThumbnailFile {
     pub path: PathBuf,
     pub mime_type: String,
@@ -165,6 +166,16 @@ pub struct VideoAttachment {
     pub height: u32,
     pub duration_millis: Option<u64>,
     pub thumbnail: Option<VideoThumbnailFile>,
+}
+
+/// A picture the platform made ready to send: scaled down, with its size
+/// read and a smaller copy made, so that nothing here decodes it.
+pub struct PictureAttachment {
+    pub file: FileAttachment,
+    pub width: u32,
+    pub height: u32,
+    pub is_animated: bool,
+    pub thumbnail: VideoThumbnailFile,
 }
 
 /// What the app says about a voice message it sends.
@@ -263,6 +274,27 @@ fn mime_or_fallback(mime_type: &str) -> String {
         |_| MIMETYPE_FALLBACK.to_owned(),
         |mime| mime.essence_str().to_owned(),
     )
+}
+
+/// The small picture the platform made, with its blurhash. One that cannot
+/// be read is left out.
+async fn platform_thumbnail(
+    thumbnail: VideoThumbnailFile,
+) -> (Option<ThumbnailInfo>, Option<String>) {
+    match tokio::fs::read(&thumbnail.path).await {
+        Ok(bytes) if !bytes.is_empty() => {
+            let (bytes, blurhash) = compute_image_blurhash(bytes).await;
+            let mime_type = thumbnail.mime_type.parse().unwrap_or(mime::IMAGE_JPEG);
+            let thumbnail = ThumbnailInfo {
+                bytes,
+                mime_type: mime_type.essence_str().to_owned(),
+                width: thumbnail.width,
+                height: thumbnail.height,
+            };
+            (Some(thumbnail), blurhash)
+        }
+        _ => (None, None),
+    }
 }
 
 /// Where the staged attachment goes, for its recipe.
@@ -569,6 +601,29 @@ impl Media {
         file: FileAttachment,
         frame: Value,
     ) -> Result<Recipe, HubError> {
+        self.stage_file_as(destination, file, frame, None).await
+    }
+
+    /// Stages a file for a message that says no more of it than that it is a
+    /// file, whatever its type: a picture nothing could make a smaller copy
+    /// of, which a chat should not try to show in place either.
+    pub async fn stage_document(
+        &self,
+        destination: Destination,
+        file: FileAttachment,
+        frame: Value,
+    ) -> Result<Recipe, HubError> {
+        self.stage_file_as(destination, file, frame, Some("m.file"))
+            .await
+    }
+
+    async fn stage_file_as(
+        &self,
+        destination: Destination,
+        file: FileAttachment,
+        frame: Value,
+        msgtype: Option<&str>,
+    ) -> Result<Recipe, HubError> {
         let staged = self.staged_file(&file).await?;
         let mime_type = mime_or_fallback(&file.mime_type);
         let is_large = file.size >= LARGE_FILE_BYTES;
@@ -576,10 +631,10 @@ impl Media {
         info.insert("mimetype".into(), mime_type.clone().into());
         info.insert("size".into(), file.size.into());
         let shape = MessageShape {
-            msgtype: if is_large {
-                "m.file"
-            } else {
-                msgtype_of(&mime_type)
+            msgtype: match msgtype {
+                Some(msgtype) => msgtype,
+                None if is_large => "m.file",
+                None => msgtype_of(&mime_type),
             },
             file_name: &file.file_name,
             caption: file.caption.as_deref(),
@@ -600,6 +655,50 @@ impl Media {
         .await
     }
 
+    /// Stages a picture as the platform made it. Its file is copied or read
+    /// in place like any other, and only the small copy is ever decoded, for
+    /// its blurhash.
+    pub async fn stage_picture(
+        &self,
+        destination: Destination,
+        picture: PictureAttachment,
+        frame: Value,
+    ) -> Result<Recipe, HubError> {
+        let (thumbnail, blurhash) = platform_thumbnail(picture.thumbnail).await;
+        let file = picture.file;
+        let staged = self.staged_file(&file).await?;
+        let mime_type = mime_or_fallback(&file.mime_type);
+        let mut info = Map::new();
+        info.insert("mimetype".into(), mime_type.clone().into());
+        info.insert("size".into(), file.size.into());
+        insert_some(&mut info, "w", positive(picture.width));
+        insert_some(&mut info, "h", positive(picture.height));
+        insert_some(&mut info, "xyz.amorgan.blurhash", blurhash);
+        info.insert(
+            "org.matrix.msc4230.is_animated".into(),
+            picture.is_animated.into(),
+        );
+        let shape = MessageShape {
+            msgtype: "m.image",
+            file_name: &file.file_name,
+            caption: file.caption.as_deref(),
+            always_named: false,
+            info,
+            extra: Map::new(),
+        };
+        self.stage(Prepared {
+            destination,
+            file_name: file.file_name.clone(),
+            mime_type,
+            size: file.size,
+            file: staged,
+            thumbnail,
+            shape,
+            frame,
+        })
+        .await
+    }
+
     /// Stages a video with what the platform could read of it. A still frame
     /// that cannot be read leaves the video without one rather than unsent.
     pub async fn stage_video(
@@ -609,20 +708,7 @@ impl Media {
         frame: Value,
     ) -> Result<Recipe, HubError> {
         let (thumbnail, blurhash) = match video.thumbnail {
-            Some(thumbnail) => match tokio::fs::read(&thumbnail.path).await {
-                Ok(bytes) if !bytes.is_empty() => {
-                    let (bytes, blurhash) = compute_image_blurhash(bytes).await;
-                    let mime_type = thumbnail.mime_type.parse().unwrap_or(mime::IMAGE_JPEG);
-                    let thumbnail = ThumbnailInfo {
-                        bytes,
-                        mime_type: mime_type.essence_str().to_owned(),
-                        width: thumbnail.width,
-                        height: thumbnail.height,
-                    };
-                    (Some(thumbnail), blurhash)
-                }
-                _ => (None, None),
-            },
+            Some(thumbnail) => platform_thumbnail(thumbnail).await,
             None => (None, None),
         };
         let file = video.file;

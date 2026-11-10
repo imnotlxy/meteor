@@ -4,7 +4,7 @@ use crate::media::thumbnail_bytes;
 use meteor_dto::{PushNotificationData, PushNotificationStatus};
 use meteor_net::Net;
 use ruma::OwnedMxcUri;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 
 const AVATAR_THUMBNAIL_SIZE: u32 = 128;
@@ -29,25 +29,32 @@ pub(super) async fn attach_room_avatar(
     else {
         return;
     };
+    let caching = cached_avatar(net, app_dir, avatar_url);
+    if let Some(Some(path)) = cancel.run_until_cancelled(caching).await {
+        data.room_avatar_path = Some(path.to_string_lossy().into_owned());
+    }
+}
+
+/// The thumbnail of `avatar_url` as a file in the app's directory, fetched
+/// unless it is there. `None` if it can't be had.
+pub(crate) async fn cached_avatar(net: &Net, app_dir: &Path, avatar_url: &str) -> Option<PathBuf> {
     let cache_dir = app_dir.join(AVATAR_CACHE_DIR);
     let path = cache_dir.join(cache_file_name(avatar_url));
     if path.is_file() {
-        data.room_avatar_path = Some(path.to_string_lossy().into_owned());
-        return;
+        return Some(path);
     }
     let uri = OwnedMxcUri::from(avatar_url.to_owned());
-    let downloading = thumbnail_bytes(net, &uri, AVATAR_THUMBNAIL_SIZE);
-    let Some(Some(bytes)) = cancel.run_until_cancelled(downloading).await else {
-        return;
-    };
-    if std::fs::create_dir_all(&cache_dir).is_err() {
-        return;
+    let bytes = thumbnail_bytes(net, &uri, AVATAR_THUMBNAIL_SIZE).await?;
+    std::fs::create_dir_all(&cache_dir).ok()?;
+    // Written aside, so that whoever reads it at the same time gets all or
+    // nothing. Aside under a name of this process, as another may fetch it too.
+    let aside = path.with_extension(format!("{}.tmp", std::process::id()));
+    let written = std::fs::write(&aside, &bytes).and_then(|()| std::fs::rename(&aside, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&aside);
+        return None;
     }
-    // Written aside, so that a notification at the same time gets all or nothing.
-    let aside = path.with_extension("tmp");
-    if std::fs::write(&aside, &bytes).is_ok() && std::fs::rename(&aside, &path).is_ok() {
-        data.room_avatar_path = Some(path.to_string_lossy().into_owned());
-    }
+    Some(path)
 }
 
 fn cache_file_name(avatar_url: &str) -> String {

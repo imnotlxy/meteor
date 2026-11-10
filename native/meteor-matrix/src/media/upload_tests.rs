@@ -266,6 +266,26 @@ fn is_changed(outcome: &ReadOutcome) -> bool {
 }
 
 #[test]
+fn a_chunk_reaches_the_connection_in_pieces_that_count_as_they_go() {
+    let mut pieces = Pieces {
+        rest: Bytes::from(vec![7; CHUNK_SIZE + 5]),
+        handed_on: 0,
+    };
+    let mut steps = Vec::new();
+
+    while !pieces.rest.is_empty() {
+        let before = pieces.handed_on;
+        let piece = pieces.next();
+        assert_eq!(pieces.handed_on - before, piece.len() as u64);
+        steps.push(piece.len());
+    }
+
+    assert_eq!(steps.iter().sum::<usize>(), CHUNK_SIZE + 5);
+    assert_eq!(steps.iter().max(), Some(&PIECE_SIZE));
+    assert_eq!(steps.last(), Some(&5));
+}
+
+#[test]
 fn a_file_shorter_than_it_was_ends_the_body_with_an_error() {
     let dir = crate::testing::scratch_dir("upload-short");
     let path = dir.join("file");

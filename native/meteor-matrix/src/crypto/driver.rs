@@ -37,7 +37,7 @@ use std::{
     collections::BTreeMap,
     ops::Deref,
     path::Path,
-    sync::{Arc, PoisonError, RwLock, Weak},
+    sync::{Arc, LazyLock, PoisonError, RwLock, Weak},
     time::Duration,
 };
 use tokio::sync::{Mutex, Notify, watch};
@@ -58,7 +58,12 @@ pub enum Holder {
     MainApp,
     Push,
     NotificationAction,
+    /// A share extension. The system may run several of them, one per app
+    /// that shares, so each goes by a name of its own.
+    Share,
 }
+
+static SHARE_HOLDER: LazyLock<String> = LazyLock::new(|| format!("share-{}", std::process::id()));
 
 impl Holder {
     pub(super) fn name(self) -> &'static str {
@@ -66,6 +71,7 @@ impl Holder {
             Self::MainApp => "main",
             Self::Push => "push",
             Self::NotificationAction => "notification-action",
+            Self::Share => &SHARE_HOLDER,
         }
     }
 }

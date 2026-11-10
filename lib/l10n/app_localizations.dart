@@ -10867,6 +10867,12 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 file could not be read} other{{count} files could not be read}}'**
   String shareUnreadableFiles(int count);
 
+  /// No description provided for @sharePreparing.
+  ///
+  /// In en, this message translates to:
+  /// **'Getting ready…'**
+  String get sharePreparing;
+
   /// No description provided for @shareNothingToSend.
   ///
   /// In en, this message translates to:
@@ -10884,6 +10890,84 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Discard'**
   String get shareDiscard;
+
+  /// No description provided for @shareMessageHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Message'**
+  String get shareMessageHint;
+
+  /// No description provided for @shareSendFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not send'**
+  String get shareSendFailed;
+
+  /// No description provided for @shareNeedsSignInTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Not signed in'**
+  String get shareNeedsSignInTitle;
+
+  /// No description provided for @shareNeedsSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to Meteor first, then share again.'**
+  String get shareNeedsSignIn;
+
+  /// No description provided for @shareLoadingChats.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading chats…'**
+  String get shareLoadingChats;
+
+  /// No description provided for @shareChatsUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load chats'**
+  String get shareChatsUnavailable;
+
+  /// No description provided for @shareSendingTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending to {name}'**
+  String shareSendingTo(String name);
+
+  /// No description provided for @shareSendingCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{current} of {total}'**
+  String shareSendingCount(int current, int total);
+
+  /// No description provided for @shareCancelling.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelling'**
+  String get shareCancelling;
+
+  /// No description provided for @shareCancelledTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending cancelled'**
+  String get shareCancelledTitle;
+
+  /// No description provided for @shareItemSent.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent'**
+  String get shareItemSent;
+
+  /// No description provided for @shareItemNotSent.
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent'**
+  String get shareItemNotSent;
+
+  /// Shown when sending several messages stopped part of the way.
+  ///
+  /// In en, this message translates to:
+  /// **'{sent} of {total} sent. What was sent stays in the chat.'**
+  String shareSentSoFar(int sent, int total);
 }
 
 class _AppLocalizationsDelegate

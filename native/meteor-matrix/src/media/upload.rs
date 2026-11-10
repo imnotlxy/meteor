@@ -15,6 +15,7 @@ use super::{
 };
 use crate::rooms::is_known_encrypted;
 use crate::send::{MediaUploader, SendFailure, UploadError, unsent_attachment};
+use bytes::Bytes;
 use futures_util::{
     future::{AbortHandle, Abortable, BoxFuture},
     stream,
@@ -47,6 +48,10 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 
 const CHUNK_SIZE: usize = 256 * 1024;
+/// What the connection gets at a time. It takes more whenever its buffers
+/// have room, and what it has taken counts as sent, so the pieces are small:
+/// the less it holds, the closer that count is to what has left.
+const PIECE_SIZE: usize = 16 * 1024;
 /// Bounds what an upload holds in memory, whatever the file's size: one
 /// megabyte keeps the network fed while the disk catches up.
 const CHUNKS_IN_FLIGHT: usize = 4;
@@ -118,6 +123,22 @@ enum ReadFailure {
     /// Whoever consumed the chunks went away, which they report themselves.
     Stopped,
     Failed(io::Error),
+}
+
+/// A chunk on its way to the connection, a piece at a time.
+#[derive(Default)]
+pub(super) struct Pieces {
+    pub(super) rest: Bytes,
+    /// The bytes of all the pieces so far.
+    pub(super) handed_on: u64,
+}
+
+impl Pieces {
+    pub(super) fn next(&mut self) -> Bytes {
+        let piece = self.rest.split_to(self.rest.len().min(PIECE_SIZE));
+        self.handed_on += piece.len() as u64;
+        piece
+    }
 }
 
 type ChunkSender = mpsc::Sender<io::Result<Vec<u8>>>;
@@ -346,14 +367,19 @@ impl Media {
                 });
                 let report = report.clone();
                 report(0);
-                let mut sent = 0;
+                let mut pieces = Pieces::default();
                 let stream = stream::poll_fn(move |context| {
-                    let chunk = received.poll_recv(context);
-                    if let Poll::Ready(Some(Ok(chunk))) = &chunk {
-                        sent += chunk.len() as u64;
-                        report(sent);
+                    if pieces.rest.is_empty() {
+                        match received.poll_recv(context) {
+                            Poll::Ready(Some(Ok(chunk))) => pieces.rest = Bytes::from(chunk),
+                            Poll::Ready(Some(Err(error))) => return Poll::Ready(Some(Err(error))),
+                            Poll::Ready(None) => return Poll::Ready(None),
+                            Poll::Pending => return Poll::Pending,
+                        }
                     }
-                    chunk
+                    let piece = pieces.next();
+                    report(pieces.handed_on);
+                    Poll::Ready(Some(Ok(piece)))
                 });
                 let request = client
                     .post(url.clone())

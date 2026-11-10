@@ -87,7 +87,7 @@ struct Standalone {
 /// The crypto store of `dir` for a process that doesn't hold the account's
 /// `.lock`. Upgrading can't be cut short, so only the wait for the turn ends
 /// with `cancel`.
-async fn crypto_store_of(
+pub(crate) async fn crypto_store_of(
     dir: &AccountDir,
     stored: &StoredSession,
     holder: Holder,

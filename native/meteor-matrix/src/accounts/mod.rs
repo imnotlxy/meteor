@@ -19,6 +19,7 @@ mod standalone;
 
 pub use account::{Account, AccountOpenError};
 pub use events::{AccountEvent, AppEvent, EventSink, TimelineChanged, TimelineHistoryGap};
+pub(crate) use manager::account_summary;
 pub use manager::{AccountManager, AccountRuntime, Issued, SyncPolicy};
 pub use meteor_net::AccountTasks;
 pub use settings::GlobalSettings;

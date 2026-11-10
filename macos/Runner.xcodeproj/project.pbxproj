@@ -32,6 +32,11 @@
 		5D829C26EE9FB4EEAD12EBA1 /* ResolvedNotification.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC94B6415914791E67004D25 /* ResolvedNotification.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		89991F993055C75B00425720 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 89991F923055C75B00425720 /* NotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C403BAA64D612B954CB1B578 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 89B2DEEED959E597B760B235 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		3DBA1D2842BD296FC6A248CF /* ShareStaging.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BD660DC21D0626E7E325E65 /* ShareStaging.swift */; };
+		C9159F90A78A8E800BE79AB4 /* ShareItemLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 446AE2E7E91D026080A3B933 /* ShareItemLoader.swift */; };
+		57CAA1D4767E11C11371DE7B /* ShareMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2642B856742D149D2FF8765F /* ShareMedia.swift */; };
+		B737B632013490BAEB45808A /* ShareExtensionHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BCA1B9E4C3899D99DFFB8D9 /* ShareExtensionHost.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -49,12 +54,26 @@
 			remoteGlobalIDString = 33CC111A2044C6BA0003C045;
 			remoteInfo = FLX;
 		};
+		A1D0660C2F5E4C0B9D3E7A12 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 33CC10E52044A3C60003C045 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 33CC111A2044C6BA0003C045;
+			remoteInfo = FLX;
+		};
 		89991F973055C75B00425720 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 33CC10E52044A3C60003C045 /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 89991F913055C75B00425720;
 			remoteInfo = NotificationService;
+		};
+		FBB03321951F3AA156B2A4B0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 33CC10E52044A3C60003C045 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 966BC45E87534ACBFBF8739D;
+			remoteInfo = ShareExtension;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -76,6 +95,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				89991F993055C75B00425720 /* NotificationService.appex in Embed Foundation Extensions */,
+				C403BAA64D612B954CB1B578 /* ShareExtension.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -106,6 +126,11 @@
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		F41591DCF54AE4A59D452358 /* GoogleService-Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; name = "GoogleService-Info.plist"; path = "Runner/GoogleService-Info.plist"; sourceTree = "<group>"; };
 		FC94B6415914791E67004D25 /* ResolvedNotification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResolvedNotification.swift; sourceTree = "<group>"; };
+		89B2DEEED959E597B760B235 /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		3BD660DC21D0626E7E325E65 /* ShareStaging.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareStaging.swift; sourceTree = "<group>"; };
+		5BCA1B9E4C3899D99DFFB8D9 /* ShareExtensionHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareExtensionHost.swift; sourceTree = "<group>"; };
+		446AE2E7E91D026080A3B933 /* ShareItemLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareItemLoader.swift; sourceTree = "<group>"; };
+		2642B856742D149D2FF8765F /* ShareMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareMedia.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -116,10 +141,18 @@
 			);
 			target = 89991F913055C75B00425720 /* NotificationService */;
 		};
+		9BBD7FD521ED5065198BB417 /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 966BC45E87534ACBFBF8739D /* ShareExtension */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		89991F933055C75B00425720 /* NotificationService */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (89991F9A3055C75B00425720 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = NotificationService; sourceTree = "<group>"; };
+		081D4FE462819CE8808E96CB /* ShareExtension */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (9BBD7FD521ED5065198BB417 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = ShareExtension; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -139,6 +172,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		89991F8F3055C75B00425720 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		56D52714BDCC6406BCFC938A /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -177,6 +217,8 @@
 				BA71AAD3F076807E87A5CEA1 /* SharedNotificationService */,
 				33CC10EE2044A3C60003C045 /* Products */,
 				F41591DCF54AE4A59D452358 /* GoogleService-Info.plist */,
+				081D4FE462819CE8808E96CB /* ShareExtension */,
+				20222EB52169FA59F0DD1528 /* SharedSharing */,
 			);
 			sourceTree = "<group>";
 		};
@@ -186,6 +228,7 @@
 				33CC10ED2044A3C60003C045 /* Meteor.app */,
 				331C80D5294CF71000263BE5 /* RunnerTests.xctest */,
 				89991F923055C75B00425720 /* NotificationService.appex */,
+				89B2DEEED959E597B760B235 /* ShareExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -236,6 +279,18 @@
 			path = ../darwin/NotificationService;
 			sourceTree = SOURCE_ROOT;
 		};
+		20222EB52169FA59F0DD1528 /* SharedSharing */ = {
+			isa = PBXGroup;
+			children = (
+				3BD660DC21D0626E7E325E65 /* ShareStaging.swift */,
+				5BCA1B9E4C3899D99DFFB8D9 /* ShareExtensionHost.swift */,
+				446AE2E7E91D026080A3B933 /* ShareItemLoader.swift */,
+				2642B856742D149D2FF8765F /* ShareMedia.swift */,
+			);
+			name = SharedSharing;
+			path = ../darwin/Sharing;
+			sourceTree = SOURCE_ROOT;
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -267,12 +322,14 @@
 				33CC110E2044A8840003C045 /* Bundle Framework */,
 				3399D490228B24CF009A79C7 /* ShellScript */,
 				89991F9F3055C75B00425720 /* Embed Foundation Extensions */,
+				A1D0660C2F5E4C0B9D3E7A13 /* Give Flutter to the Share Extension */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				33CC11202044C79F0003C045 /* PBXTargetDependency */,
 				89991F983055C75B00425720 /* PBXTargetDependency */,
+				67A64B1CE780DE7484B10759 /* PBXTargetDependency */,
 			);
 			name = Runner;
 			packageProductDependencies = (
@@ -302,6 +359,29 @@
 			);
 			productName = NotificationService;
 			productReference = 89991F923055C75B00425720 /* NotificationService.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		966BC45E87534ACBFBF8739D /* ShareExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EF9F5EED672A269542E59543 /* Build configuration list for PBXNativeTarget "ShareExtension" */;
+			buildPhases = (
+				18453420AAA56605EA9BB6BA /* Sources */,
+				56D52714BDCC6406BCFC938A /* Frameworks */,
+				E8326C1B0A4576E83BEEE4D0 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A1D0660C2F5E4C0B9D3E7A11 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				081D4FE462819CE8808E96CB /* ShareExtension */,
+			);
+			name = ShareExtension;
+			packageProductDependencies = (
+			);
+			productName = ShareExtension;
+			productReference = 89B2DEEED959E597B760B235 /* ShareExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
@@ -336,6 +416,9 @@
 					89991F913055C75B00425720 = {
 						CreatedOnToolsVersion = 26.6;
 					};
+					966BC45E87534ACBFBF8739D = {
+						CreatedOnToolsVersion = 26.6;
+					};
 				};
 			};
 			buildConfigurationList = 33CC10E82044A3C60003C045 /* Build configuration list for PBXProject "Runner" */;
@@ -345,6 +428,7 @@
 			knownRegions = (
 				en,
 				Base,
+				"zh-Hans",
 			);
 			mainGroup = 33CC10E42044A3C60003C045;
 			packageReferences = (
@@ -358,6 +442,7 @@
 				331C80D4294CF70F00263BE5 /* RunnerTests */,
 				33CC111A2044C6BA0003C045 /* Flutter Assemble */,
 				89991F913055C75B00425720 /* NotificationService */,
+				966BC45E87534ACBFBF8739D /* ShareExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -387,9 +472,35 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E8326C1B0A4576E83BEEE4D0 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		A1D0660C2F5E4C0B9D3E7A13 /* Give Flutter to the Share Extension */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Give Flutter to the Share Extension";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# The share extension draws its sheet with Flutter, and its sandbox lets an\n# engine read its resources and the Dart code only inside the extension. The\n# app may read all of its own bundle, so the one copy of both lives in the\n# extension and the app runs from there.\nset -e\nframeworks=\"$BUILT_PRODUCTS_DIR/$FRAMEWORKS_FOLDER_PATH\"\nappex=\"$BUILT_PRODUCTS_DIR/$PLUGINS_FOLDER_PATH/ShareExtension.appex\"\nmkdir -p \"$appex/Contents/Frameworks\"\nfor framework in App FlutterMacOS; do\n  rsync -a --delete \"$frameworks/$framework.framework\" \"$appex/Contents/Frameworks/\"\n  rm -rf \"$frameworks/$framework.framework\"\ndone\nif [ -n \"$EXPANDED_CODE_SIGN_IDENTITY\" ]; then\n  codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" $OTHER_CODE_SIGN_FLAGS --preserve-metadata=entitlements,identifier,flags \"$appex\"\nfi\n";
+		};
 		3399D490228B24CF009A79C7 /* ShellScript */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -458,6 +569,17 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		18453420AAA56605EA9BB6BA /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3DBA1D2842BD296FC6A248CF /* ShareStaging.swift in Sources */,
+				C9159F90A78A8E800BE79AB4 /* ShareItemLoader.swift in Sources */,
+				57CAA1D4767E11C11371DE7B /* ShareMedia.swift in Sources */,
+				B737B632013490BAEB45808A /* ShareExtensionHost.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -471,10 +593,20 @@
 			target = 33CC111A2044C6BA0003C045 /* Flutter Assemble */;
 			targetProxy = 33CC111F2044C79F0003C045 /* PBXContainerItemProxy */;
 		};
+		A1D0660C2F5E4C0B9D3E7A11 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 33CC111A2044C6BA0003C045 /* Flutter Assemble */;
+			targetProxy = A1D0660C2F5E4C0B9D3E7A12 /* PBXContainerItemProxy */;
+		};
 		89991F983055C75B00425720 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 89991F913055C75B00425720 /* NotificationService */;
 			targetProxy = 89991F973055C75B00425720 /* PBXContainerItemProxy */;
+		};
+		67A64B1CE780DE7484B10759 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 966BC45E87534ACBFBF8739D /* ShareExtension */;
+			targetProxy = FBB03321951F3AA156B2A4B0 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -596,6 +728,7 @@
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
+					"@executable_path/../PlugIns/ShareExtension.appex/Contents/Frameworks",
 				);
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
@@ -730,6 +863,7 @@
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
+					"@executable_path/../PlugIns/ShareExtension.appex/Contents/Frameworks",
 				);
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
@@ -752,6 +886,7 @@
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
+					"@executable_path/../PlugIns/ShareExtension.appex/Contents/Frameworks",
 				);
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
@@ -909,6 +1044,152 @@
 			};
 			name = Profile;
 		};
+		E08FB48E1EF29DEEFAD7D440 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Meteor;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-Wl,-needed_library,$(SRCROOT)/ShareExtension/hub.tbd",
+				);
+				MARKETING_VERSION = 1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = cc.lxy.meteor.ShareExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		7F893F974F2785B3E494AA93 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Meteor;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-Wl,-needed_library,$(SRCROOT)/ShareExtension/hub.tbd",
+				);
+				MARKETING_VERSION = 1.0;
+				MTL_FAST_MATH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = cc.lxy.meteor.ShareExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		2A3CFEB95D3BD705EB58E04C /* Profile */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Meteor;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-Wl,-needed_library,$(SRCROOT)/ShareExtension/hub.tbd",
+				);
+				MARKETING_VERSION = 1.0;
+				MTL_FAST_MATH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = cc.lxy.meteor.ShareExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Profile;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -958,6 +1239,16 @@
 				89991F9C3055C75B00425720 /* Debug */,
 				89991F9D3055C75B00425720 /* Release */,
 				89991F9E3055C75B00425720 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EF9F5EED672A269542E59543 /* Build configuration list for PBXNativeTarget "ShareExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E08FB48E1EF29DEEFAD7D440 /* Debug */,
+				7F893F974F2785B3E494AA93 /* Release */,
+				2A3CFEB95D3BD705EB58E04C /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

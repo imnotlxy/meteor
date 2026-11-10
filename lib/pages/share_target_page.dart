@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/constants/layout.dart';
@@ -154,7 +155,18 @@ class _ShareTargetPageState extends State<ShareTargetPage> {
   List<Widget> _buildChoices(BuildContext context) {
     final l10n = context.l10n;
     return [
-      _AccountChoice(enabled: !_isSwitchingAccount, onSelected: _switchAccount),
+      ValueListenableBuilder(
+        valueListenable: AccountsStore.instance,
+        builder: (context, accounts, _) => ShareAccountChoice(
+          accounts: accounts,
+          selectedId: accounts
+              .where((account) => account.isActive)
+              .firstOrNull
+              ?.id,
+          enabled: !_isSwitchingAccount,
+          onSelected: _switchAccount,
+        ),
+      ),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
         child: SearchBar(
@@ -208,7 +220,7 @@ class _ShareTargetPageState extends State<ShareTargetPage> {
           );
         }
         final room = rooms[index - 1];
-        return _ShareTargetTile(
+        return ShareTargetTile(
           room: room,
           onTap: () => Navigator.of(context).pop(room),
         );
@@ -275,6 +287,10 @@ class SharePreviewCard extends StatelessWidget {
         : files.every((file) => file.mimeType?.startsWith('image/') ?? false)
         ? Icons.image_outlined
         : Icons.insert_drive_file_outlined;
+    final iconWidget = Icon(icon, color: colorScheme.onSecondaryContainer);
+    // Only the small copy the platform made is drawn, never the file: a
+    // share extension has no memory to decode a photo with.
+    final preview = files.firstOrNull?.previewPath;
     final details = [
       if (files.isNotEmpty) files.map((file) => file.name).join(', '),
       if (hasText && files.isNotEmpty) text,
@@ -292,11 +308,20 @@ class SharePreviewCard extends StatelessWidget {
             Container(
               width: 44,
               height: 44,
+              clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
                 color: colorScheme.secondaryContainer,
                 borderRadius: BorderRadius.circular(14),
               ),
-              child: Icon(icon, color: colorScheme.onSecondaryContainer),
+              child: preview == null
+                  ? iconWidget
+                  : Image.file(
+                      File(preview),
+                      fit: BoxFit.cover,
+                      cacheWidth: (44 * MediaQuery.devicePixelRatioOf(context))
+                          .round(),
+                      errorBuilder: (_, _, _) => iconWidget,
+                    ),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -333,55 +358,70 @@ class SharePreviewCard extends StatelessWidget {
 }
 
 /// The signed-in accounts to share from, shown when there is more than one.
-class _AccountChoice extends StatelessWidget {
-  const _AccountChoice({required this.enabled, required this.onSelected});
+class ShareAccountChoice extends StatelessWidget {
+  const ShareAccountChoice({
+    required this.accounts,
+    required this.selectedId,
+    required this.enabled,
+    required this.onSelected,
+    super.key,
+  });
 
+  final List<AccountSummary> accounts;
+  final String? selectedId;
   final bool enabled;
   final ValueChanged<AccountSummary> onSelected;
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder(
-      valueListenable: AccountsStore.instance,
-      builder: (context, accounts, _) {
-        final usable = accounts.where((account) => !account.needsSignIn);
-        if (usable.length < 2) {
-          return const SizedBox.shrink();
-        }
-        return SizedBox(
-          height: 56,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            children: [
-              for (final account in usable)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: ChoiceChip(
-                    avatar: AccountAvatar(account: account, radius: 12),
-                    label: Text(account.name),
-                    tooltip: account.userId,
-                    selected: account.isActive,
-                    onSelected: enabled ? (_) => onSelected(account) : null,
-                  ),
-                ),
-            ],
-          ),
-        );
-      },
+    final usable = accounts.where((account) => !account.needsSignIn);
+    if (usable.length < 2) {
+      return const SizedBox.shrink();
+    }
+    return SizedBox(
+      height: 56,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        children: [
+          for (final account in usable)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 8),
+              child: ChoiceChip(
+                avatar: AccountAvatar(account: account, radius: 12),
+                label: Text(account.name),
+                tooltip: account.userId,
+                selected: account.id == selectedId,
+                onSelected: enabled ? (_) => onSelected(account) : null,
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
 
-class _ShareTargetTile extends StatelessWidget {
-  const _ShareTargetTile({required this.room, required this.onTap});
+/// One chat a share can go to. [showsPresence] is off where no account runs
+/// to tell it; [isSelected] marks the chat picked where picking alone does
+/// not send yet.
+class ShareTargetTile extends StatelessWidget {
+  const ShareTargetTile({
+    required this.room,
+    required this.onTap,
+    this.showsPresence = true,
+    this.isSelected = false,
+    super.key,
+  });
 
   final RoomSummary room;
   final VoidCallback onTap;
+  final bool showsPresence;
+  final bool isSelected;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final colorScheme = Theme.of(context).colorScheme;
     final subtitle = room.isDirect
         ? l10n.shareDirectChat
         : room.joinedMembersCount > 0
@@ -391,15 +431,19 @@ class _ShareTargetTile extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       child: ListTile(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        selected: isSelected,
+        selectedTileColor: colorScheme.secondaryContainer,
+        selectedColor: colorScheme.onSecondaryContainer,
         leading: Avatar(
           name: room.name,
           avatarUrl: room.avatarUrl,
           roomId: room.id,
-          presenceUserId: room.directUserId,
+          presenceUserId: showsPresence ? room.directUserId : null,
           radius: 22,
         ),
         title: Text(room.name, maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: subtitle == null ? null : Text(subtitle),
+        trailing: isSelected ? const Icon(Icons.check_circle) : null,
         onTap: onTap,
       ),
     );

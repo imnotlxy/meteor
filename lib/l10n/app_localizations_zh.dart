@@ -6779,6 +6779,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get sharePreparing => 'Getting ready…';
+
+  @override
   String get shareNothingToSend => 'Nothing of this can be sent';
 
   @override
@@ -6787,6 +6790,51 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get shareDiscard => 'Discard';
+
+  @override
+  String get shareMessageHint => 'Message';
+
+  @override
+  String get shareSendFailed => 'Could not send';
+
+  @override
+  String get shareNeedsSignInTitle => 'Not signed in';
+
+  @override
+  String get shareNeedsSignIn => 'Sign in to Meteor first, then share again.';
+
+  @override
+  String get shareLoadingChats => 'Loading chats…';
+
+  @override
+  String get shareChatsUnavailable => 'Couldn\'t load chats';
+
+  @override
+  String shareSendingTo(String name) {
+    return 'Sending to $name';
+  }
+
+  @override
+  String shareSendingCount(int current, int total) {
+    return '$current of $total';
+  }
+
+  @override
+  String get shareCancelling => 'Cancelling';
+
+  @override
+  String get shareCancelledTitle => 'Sending cancelled';
+
+  @override
+  String get shareItemSent => 'Sent';
+
+  @override
+  String get shareItemNotSent => 'Not sent';
+
+  @override
+  String shareSentSoFar(int sent, int total) {
+    return '$sent of $total sent. What was sent stays in the chat.';
+  }
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -13254,6 +13302,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   }
 
   @override
+  String get sharePreparing => '正在准备…';
+
+  @override
   String get shareNothingToSend => '分享的内容无法发送';
 
   @override
@@ -13261,4 +13312,49 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get shareDiscard => '放弃';
+
+  @override
+  String get shareMessageHint => '消息';
+
+  @override
+  String get shareSendFailed => '发送失败';
+
+  @override
+  String get shareNeedsSignInTitle => '尚未登录';
+
+  @override
+  String get shareNeedsSignIn => '请先在 Meteor 中登录，然后再分享。';
+
+  @override
+  String get shareLoadingChats => '正在加载聊天…';
+
+  @override
+  String get shareChatsUnavailable => '无法加载聊天';
+
+  @override
+  String shareSendingTo(String name) {
+    return '正在发送到 $name';
+  }
+
+  @override
+  String shareSendingCount(int current, int total) {
+    return '第 $current 条，共 $total 条';
+  }
+
+  @override
+  String get shareCancelling => '正在取消';
+
+  @override
+  String get shareCancelledTitle => '已取消发送';
+
+  @override
+  String get shareItemSent => '已发出';
+
+  @override
+  String get shareItemNotSent => '未发出';
+
+  @override
+  String shareSentSoFar(int sent, int total) {
+    return '已发出 $sent 条，共 $total 条。已发出的会留在聊天里。';
+  }
 }

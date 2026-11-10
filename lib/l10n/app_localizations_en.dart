@@ -6779,6 +6779,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get sharePreparing => 'Getting ready…';
+
+  @override
   String get shareNothingToSend => 'Nothing of this can be sent';
 
   @override
@@ -6787,4 +6790,49 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get shareDiscard => 'Discard';
+
+  @override
+  String get shareMessageHint => 'Message';
+
+  @override
+  String get shareSendFailed => 'Could not send';
+
+  @override
+  String get shareNeedsSignInTitle => 'Not signed in';
+
+  @override
+  String get shareNeedsSignIn => 'Sign in to Meteor first, then share again.';
+
+  @override
+  String get shareLoadingChats => 'Loading chats…';
+
+  @override
+  String get shareChatsUnavailable => 'Couldn\'t load chats';
+
+  @override
+  String shareSendingTo(String name) {
+    return 'Sending to $name';
+  }
+
+  @override
+  String shareSendingCount(int current, int total) {
+    return '$current of $total';
+  }
+
+  @override
+  String get shareCancelling => 'Cancelling';
+
+  @override
+  String get shareCancelledTitle => 'Sending cancelled';
+
+  @override
+  String get shareItemSent => 'Sent';
+
+  @override
+  String get shareItemNotSent => 'Not sent';
+
+  @override
+  String shareSentSoFar(int sent, int total) {
+    return '$sent of $total sent. What was sent stays in the chat.';
+  }
 }

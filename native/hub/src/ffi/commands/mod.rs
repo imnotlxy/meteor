@@ -19,6 +19,7 @@ mod push;
 mod rooms;
 mod search;
 mod session;
+mod share;
 #[allow(
     dead_code,
     reason = "the domains use these as their commands are ported"
@@ -144,6 +145,7 @@ fn route(call: Call<'_>) -> Routed<'_> {
         .or_else(search::dispatch)
         .or_else(push::dispatch)
         .or_else(calls::dispatch)
+        .or_else(share::dispatch)
 }
 
 fn not_ported<'a>(name: &str) -> BoxFuture<'a, CommandResult> {

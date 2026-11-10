@@ -39,6 +39,7 @@ pub use echo::{LocalEcho, SendUpdate, apply_to_aggregator};
 pub use limits::RoomGates;
 pub use machine_messages::MachineMessages;
 pub use pipeline::{MediaUploader, NoUploader, RoomMessages, UploadError};
+pub(crate) use queue::merge_fields;
 pub use queue::{SendOutcome, SendQueue};
 pub use request::{ChangedIdentity, SendFailure, unsent_attachment};
 pub(crate) use request::{QueuedRequest, Target};

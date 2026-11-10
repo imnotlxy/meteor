@@ -7,9 +7,9 @@ use common::{
     turn,
 };
 use meteor_sync::{
-    Backoff, Busy, Connection, EarliestRetry, Generation, MAX_OPENED_ROOMS, NETWORK_TIMEOUT,
-    POLL_TIMEOUT, PUSH_KEYS_CONNECTION, PUSH_ROOM_CONNECTION, RING_WATCH_CONNECTION, Recovery,
-    RequestInput, Stale, SyncFailure,
+    ALL_ROOMS_LIST, Backoff, Busy, Connection, EarliestRetry, Generation, MAX_OPENED_ROOMS,
+    NETWORK_TIMEOUT, POLL_TIMEOUT, PUSH_KEYS_CONNECTION, PUSH_ROOM_CONNECTION,
+    RING_WATCH_CONNECTION, Recovery, RequestInput, SHARE_ROOMS_CONNECTION, Stale, SyncFailure,
 };
 use ruma::{
     api::{
@@ -929,6 +929,40 @@ fn a_push_looks_at_one_room_with_its_own_connection_and_no_wait() -> TestResult 
             .enabled
             .is_none_or(|on| !on)
     );
+    Ok(())
+}
+
+#[test]
+fn the_rooms_to_share_into_are_listed_to_the_end_without_ever_waiting() -> TestResult {
+    let mut connection =
+        Connection::share_rooms(some_user(), Some("7".to_owned()), Generation::default());
+    let mut ends = Vec::new();
+    let mut pos = 7;
+    while !connection.has_whole_list() {
+        let outgoing = connection.next_request(RequestInput::default())?;
+        let request = &outgoing.request;
+        assert_eq!(request.conn_id.as_deref(), Some(SHARE_ROOMS_CONNECTION));
+        assert_eq!(request.pos, Some(pos.to_string()));
+        assert_eq!(request.timeout, Some(Duration::ZERO));
+        let extensions = &request.extensions;
+        assert_eq!(extensions.account_data.enabled, Some(true));
+        assert_eq!(extensions.to_device.enabled, None);
+        assert_eq!(extensions.e2ee.enabled, None);
+        assert_eq!(extensions.receipts.enabled, None);
+        assert_eq!(extensions.typing.enabled, None);
+        ends.extend(
+            request.lists[ALL_ROOMS_LIST]
+                .ranges
+                .iter()
+                .map(|range| range.1),
+        );
+        pos += 1;
+        let batch = connection.on_response(outgoing.token, answer(&pos.to_string(), 250))?;
+        connection.commit(batch.id())?;
+    }
+
+    let ends: Vec<u64> = ends.into_iter().map(u64::from).collect();
+    assert_eq!(ends, [19, 99, 199, 249]);
     Ok(())
 }
 
