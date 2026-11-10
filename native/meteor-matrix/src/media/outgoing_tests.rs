@@ -28,6 +28,7 @@ fn file_attachment(
         path: path.to_owned(),
         size,
         caption: caption.map(str::to_owned),
+        is_temporary: false,
     }
 }
 
@@ -137,6 +138,27 @@ async fn a_large_file_stays_where_it_is_and_says_what_it_is() {
     );
     assert_eq!(recipe.message()["msgtype"], "m.file");
     assert_eq!(recipe.message()["filename"], "report.pdf");
+}
+
+/// The app deletes a shared file's copy once it is queued, so however large
+/// it is, the outbox keeps its own.
+#[tokio::test]
+async fn a_large_temporary_file_is_copied_into_the_outbox() {
+    let rig = Rig::start("stage-temporary").await;
+    let picked = rig.path("shared");
+    let created = File::create(&picked).and_then(|file| file.set_len(LARGE_FILE_BYTES));
+    assert!(created.is_ok());
+    let file = FileAttachment {
+        is_temporary: true,
+        ..file_attachment(&picked, "video/mp4", LARGE_FILE_BYTES, None)
+    };
+
+    let recipe = expect(rig.media.stage_file(destination(), file, json!({})).await);
+    assert!(std::fs::remove_file(&picked).is_ok());
+
+    assert_eq!(recipe.source, None);
+    let kept = std::fs::metadata(rig.media.inner.outbox.file_path(&recipe));
+    assert_eq!(kept.ok().map(|kept| kept.len()), Some(LARGE_FILE_BYTES));
 }
 
 #[tokio::test]

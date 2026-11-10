@@ -32,7 +32,15 @@ final class AttachmentFile extends AttachmentData {
   final String path;
   final int size;
 
-  const AttachmentFile({required this.path, required this.size});
+  /// A copy only kept until it is sent, such as a file shared from another
+  /// app, which Rust then copies however large it is.
+  final bool isTemporary;
+
+  const AttachmentFile({
+    required this.path,
+    required this.size,
+    this.isTemporary = false,
+  });
 }
 
 /// Content that only exists in memory, like a pasted screenshot or an

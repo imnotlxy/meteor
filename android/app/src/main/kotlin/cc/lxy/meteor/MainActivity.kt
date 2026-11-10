@@ -8,32 +8,39 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val systemLinks = SystemLinks()
+    private val incomingShares by lazy { IncomingShares.of(this) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         systemLinks.attach(flutterEngine)
+        incomingShares.attach(flutterEngine)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // A recreated activity, or one relaunched from Recents, still carries
-        // the intent of a link that was already handed over; a recreated one
-        // gets the link that was still unopened from its saved state instead.
+        // the intent of a link or share that was already handed over; a
+        // recreated one gets what was still unhandled from its saved state
+        // instead.
         if (savedInstanceState != null) {
             systemLinks.restore(savedInstanceState)
+            incomingShares.restore(savedInstanceState)
         } else if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
             systemLinks.receive(intent)
+            incomingShares.receive(intent)
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         systemLinks.save(outState)
+        incomingShares.save(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         systemLinks.receive(intent)
+        incomingShares.receive(intent)
     }
 }
 

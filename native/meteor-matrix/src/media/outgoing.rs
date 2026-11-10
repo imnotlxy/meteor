@@ -145,6 +145,9 @@ pub struct FileAttachment {
     /// What the app showed for it.
     pub size: u64,
     pub caption: Option<String>,
+    /// A copy the app made, such as a file shared from another app, which it
+    /// deletes once the message is queued.
+    pub is_temporary: bool,
 }
 
 /// A JPEG or PNG still frame the platform took from a video.
@@ -551,7 +554,7 @@ impl Media {
     async fn staged_file(&self, file: &FileAttachment) -> Result<StagedFile, HubError> {
         let (opened, found_size) = open_attachment_file(&file.path, &file.file_name)?;
         self.ensure_sendable(found_size, Some(file.size)).await?;
-        if file.size < LARGE_FILE_BYTES {
+        if file.size < LARGE_FILE_BYTES || file.is_temporary {
             return Ok(StagedFile::Copied(opened));
         }
         SourceFile::inspect(&file.path)

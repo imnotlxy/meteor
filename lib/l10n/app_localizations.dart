@@ -10790,6 +10790,84 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Decrypting failed for an unknown reason.'**
   String get eventSourceUnknownFailure;
+
+  /// No description provided for @shareTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Share to'**
+  String get shareTitle;
+
+  /// No description provided for @shareSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search chats'**
+  String get shareSearchHint;
+
+  /// No description provided for @shareRecentChats.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent chats'**
+  String get shareRecentChats;
+
+  /// No description provided for @shareSearchResults.
+  ///
+  /// In en, this message translates to:
+  /// **'Results'**
+  String get shareSearchResults;
+
+  /// No description provided for @shareNoChats.
+  ///
+  /// In en, this message translates to:
+  /// **'No chats you can send to'**
+  String get shareNoChats;
+
+  /// No description provided for @shareNoMatchingChats.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching chats'**
+  String get shareNoMatchingChats;
+
+  /// No description provided for @shareDirectChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct chat'**
+  String get shareDirectChat;
+
+  /// No description provided for @shareMemberCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 member} other{{count} members}}'**
+  String shareMemberCount(int count);
+
+  /// No description provided for @shareFileCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 file} other{{count} files}}'**
+  String shareFileCount(int count);
+
+  /// Shown with a share when the app that shared it gave no access to some of its files.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 file could not be read} other{{count} files could not be read}}'**
+  String shareUnreadableFiles(int count);
+
+  /// No description provided for @shareNothingToSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing of this can be sent'**
+  String get shareNothingToSend;
+
+  /// No description provided for @shareSignInNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to send what you shared with Meteor. It waits here until then.'**
+  String get shareSignInNotice;
+
+  /// No description provided for @shareDiscard.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard'**
+  String get shareDiscard;
 }
 
 class _AppLocalizationsDelegate

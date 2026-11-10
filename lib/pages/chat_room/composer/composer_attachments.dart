@@ -8,12 +8,14 @@ import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/shared_content.dart';
 import 'package:meteor/pages/chat_room/composer/attachment_send_sheet.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/services/attachments/file_transfer.dart';
 import 'package:meteor/services/attachments/image_size.dart';
 import 'package:meteor/services/attachments/media_picker.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
+import 'package:meteor/services/incoming_shares.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/video_metadata.dart';
 import 'package:meteor_files/meteor_files.dart';
@@ -25,6 +27,9 @@ abstract interface class ComposerAttachmentsHost {
   void returnToLive();
   void endReplyAfterSending(String? replyToEventId);
   bool get isClosedToSending;
+  bool get isThread;
+  IncomingShares get shares;
+  void setEditAside();
   MediaPicker get mediaPicker;
   VideoMetadataRead get readVideoMetadata;
 }
@@ -160,6 +165,78 @@ class ComposerAttachments extends ChangeNotifier {
     return true;
   }
 
+  void watchSharedFiles() {
+    if (_host.isThread) {
+      return;
+    }
+    _host.shares.delivered.addListener(takeSharedFilesAfterFrame);
+    takeSharedFilesAfterFrame();
+  }
+
+  @override
+  void dispose() {
+    _host.shares.delivered.removeListener(takeSharedFilesAfterFrame);
+    super.dispose();
+  }
+
+  /// Takes the files shared to this room once the composer is free for
+  /// them; until then they stay with [IncomingShares], and this runs again
+  /// when the composer is done with what kept it busy. An edit, which
+  /// attachments can't join, is set aside for them, as it is for shared
+  /// text: it waits as pending, to be continued after.
+  // The sheet goes up once whatever opened this room has closed the routes
+  // above it, which would otherwise close the sheet too.
+  void takeSharedFilesAfterFrame() {
+    if (_host.isThread) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!context.mounted) {
+        return;
+      }
+      if (_host.shares.peekDelivered(
+            accountId: Hub.accountId,
+            roomId: roomId,
+          ) ==
+          null) {
+        return;
+      }
+      if (_editingMessage != null) {
+        _host.setEditAside();
+        return;
+      }
+      if (!canAdd) {
+        return;
+      }
+      final content = _host.shares.takeDelivered(
+        accountId: Hub.accountId,
+        roomId: roomId,
+      );
+      if (content != null) {
+        unawaited(_previewSharedFiles(content));
+      }
+    });
+  }
+
+  /// Files shared from another app go through the same preview as picked
+  /// ones; whatever the user does there, their copies go afterwards.
+  Future<void> _previewSharedFiles(SharedContent content) async {
+    try {
+      await _addAttachments(
+        () async => [
+          for (final file in content.files)
+            await inspectAttachmentPath(
+              file.path,
+              mimeType: file.mimeType,
+              isTemporary: true,
+            ),
+        ],
+      );
+    } finally {
+      await _host.shares.finish(content);
+    }
+  }
+
   void dismissFailure() {
     _update(() {
       _attachmentFailure = null;
@@ -183,6 +260,18 @@ class ComposerAttachments extends ChangeNotifier {
     if (!canAdd) {
       return;
     }
+    try {
+      await _collectAndPreviewAttachments(collect);
+    } finally {
+      if (context.mounted) {
+        takeSharedFilesAfterFrame();
+      }
+    }
+  }
+
+  Future<void> _collectAndPreviewAttachments(
+    Future<List<PendingAttachment>> Function() collect,
+  ) async {
     _update(() {
       _isPreparingAttachments = true;
       _attachmentFailure = null;
@@ -304,7 +393,8 @@ class ComposerAttachments extends ChangeNotifier {
       return;
     }
     switch (data) {
-      case AttachmentFile(:final path, :final size) when attachment.isVideo:
+      case AttachmentFile(:final path, :final size, :final isTemporary)
+          when attachment.isVideo:
         // One the platform could not read still goes out, only without a size
         // or still frame for the timeline to show before it is played.
         await Hub.sendVideo(
@@ -320,8 +410,9 @@ class ComposerAttachments extends ChangeNotifier {
           thumbnail: video?.thumbnail,
           caption: caption,
           replyToEventId: replyToEventId,
+          isTemporary: isTemporary,
         );
-      case AttachmentFile(:final path, :final size):
+      case AttachmentFile(:final path, :final size, :final isTemporary):
         await Hub.sendFile(
           roomId: roomId,
           threadRootEventId: threadRootEventId,
@@ -331,6 +422,7 @@ class ComposerAttachments extends ChangeNotifier {
           fileSize: size,
           caption: caption,
           replyToEventId: replyToEventId,
+          isTemporary: isTemporary,
         );
       case AttachmentBytes():
         throw ArgumentError.value(

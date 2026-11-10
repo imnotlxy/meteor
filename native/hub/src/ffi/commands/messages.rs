@@ -110,6 +110,8 @@ struct SendFileArgs {
     file_size: u64,
     caption: Option<String>,
     reply_to_event_id: Option<String>,
+    #[serde(default)]
+    is_temporary: bool,
 }
 
 #[derive(Deserialize)]
@@ -136,6 +138,8 @@ struct SendVideoArgs {
     thumbnail: Option<VideoThumbnailArgs>,
     caption: Option<String>,
     reply_to_event_id: Option<String>,
+    #[serde(default)]
+    is_temporary: bool,
 }
 
 #[derive(Deserialize)]
@@ -359,6 +363,7 @@ async fn send_file(messages: RoomMessages, args: &str) -> CommandResult {
         path: args.source_path.into(),
         size: args.file_size,
         caption: non_blank(args.caption),
+        is_temporary: args.is_temporary,
     };
     messages
         .send_file(&target, file, reply_to.as_deref())
@@ -378,6 +383,7 @@ async fn send_video(messages: RoomMessages, args: &str) -> CommandResult {
             path: args.source_path.into(),
             size: args.file_size,
             caption: non_blank(args.caption),
+            is_temporary: args.is_temporary,
         },
         width: args.width,
         height: args.height,

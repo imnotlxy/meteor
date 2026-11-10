@@ -1123,6 +1123,8 @@ abstract base class AccountCommands {
     'replyToEventId': replyToEventId,
   });
 
+  /// Like [sendVideo], a file [isTemporary] may be deleted once this
+  /// returns.
   Future<void> sendFile({
     required String roomId,
     String? threadRootEventId,
@@ -1132,6 +1134,7 @@ abstract base class AccountCommands {
     required int fileSize,
     String? caption,
     String? replyToEventId,
+    bool isTemporary = false,
   }) => _call('send_file', {
     'roomId': roomId,
     'threadRootEventId': threadRootEventId,
@@ -1141,10 +1144,14 @@ abstract base class AccountCommands {
     'fileSize': fileSize,
     'caption': caption,
     'replyToEventId': replyToEventId,
+    'isTemporary': isTemporary,
   });
 
   /// Sends a video with the size, length and still frame the platform read
   /// of it. Without a [thumbnail] it is sent without a still frame.
+  ///
+  /// A file [isTemporary] is copied before this returns, so the caller may
+  /// delete it then; others may be read from where they are until uploaded.
   Future<void> sendVideo({
     required String roomId,
     String? threadRootEventId,
@@ -1158,6 +1165,7 @@ abstract base class AccountCommands {
     VideoThumbnailFile? thumbnail,
     String? caption,
     String? replyToEventId,
+    bool isTemporary = false,
   }) => _call('send_video', {
     'roomId': roomId,
     'threadRootEventId': threadRootEventId,
@@ -1171,6 +1179,7 @@ abstract base class AccountCommands {
     'thumbnail': thumbnail?.toJson(),
     'caption': caption,
     'replyToEventId': replyToEventId,
+    'isTemporary': isTemporary,
   });
 
   Future<void> editMessage({

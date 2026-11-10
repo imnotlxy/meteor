@@ -33,6 +33,7 @@ import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/own_presence_reporter.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/emoji_preferences.dart';
+import 'package:meteor/services/incoming_shares.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/typing_store.dart';
 import 'package:meteor/services/transfers.dart';
@@ -59,6 +60,7 @@ Future<void> main() async {
   final systemFonts = _resolveFonts(systemFontLanguage);
   await LinuxWindowFrame.initialize();
   unawaited(SystemLinks(MatrixLinkRouter.instance).listen());
+  unawaited(IncomingShares.instance.listen());
   final dataDir = await AppDataDirectory.resolve();
   MeteorNative.initialize();
   await NotificationService.instance.init();

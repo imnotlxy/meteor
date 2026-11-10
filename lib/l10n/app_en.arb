@@ -4731,5 +4731,40 @@
   "eventSourceMismatchedIdentityKeys": "The key came from a device other than the one it names as its sender.",
   "eventSourceSenderNotTrusted": "The sender is not trusted enough for this message to be decrypted.",
   "eventSourceRedacted": "The message was deleted, which removed its ciphertext.",
-  "eventSourceUnknownFailure": "Decrypting failed for an unknown reason."
+  "eventSourceUnknownFailure": "Decrypting failed for an unknown reason.",
+  "shareTitle": "Share to",
+  "shareSearchHint": "Search chats",
+  "shareRecentChats": "Recent chats",
+  "shareSearchResults": "Results",
+  "shareNoChats": "No chats you can send to",
+  "shareNoMatchingChats": "No matching chats",
+  "shareDirectChat": "Direct chat",
+  "shareMemberCount": "{count, plural, =1{1 member} other{{count} members}}",
+  "@shareMemberCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "shareFileCount": "{count, plural, =1{1 file} other{{count} files}}",
+  "@shareFileCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "shareUnreadableFiles": "{count, plural, =1{1 file could not be read} other{{count} files could not be read}}",
+  "@shareUnreadableFiles": {
+    "description": "Shown with a share when the app that shared it gave no access to some of its files.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "shareNothingToSend": "Nothing of this can be sent",
+  "shareSignInNotice": "Sign in to send what you shared with Meteor. It waits here until then.",
+  "shareDiscard": "Discard"
 }

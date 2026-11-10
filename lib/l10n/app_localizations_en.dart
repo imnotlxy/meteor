@@ -6709,4 +6709,68 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get eventSourceUnknownFailure =>
       'Decrypting failed for an unknown reason.';
+
+  @override
+  String get shareTitle => 'Share to';
+
+  @override
+  String get shareSearchHint => 'Search chats';
+
+  @override
+  String get shareRecentChats => 'Recent chats';
+
+  @override
+  String get shareSearchResults => 'Results';
+
+  @override
+  String get shareNoChats => 'No chats you can send to';
+
+  @override
+  String get shareNoMatchingChats => 'No matching chats';
+
+  @override
+  String get shareDirectChat => 'Direct chat';
+
+  @override
+  String shareMemberCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count members',
+      one: '1 member',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String shareFileCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count files',
+      one: '1 file',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String shareUnreadableFiles(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count files could not be read',
+      one: '1 file could not be read',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get shareNothingToSend => 'Nothing of this can be sent';
+
+  @override
+  String get shareSignInNotice =>
+      'Sign in to send what you shared with Meteor. It waits here until then.';
+
+  @override
+  String get shareDiscard => 'Discard';
 }

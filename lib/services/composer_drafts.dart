@@ -407,6 +407,14 @@ class ComposerDraftController extends ChangeNotifier {
     _changed(ComposerDraftSlot.edit, writeNow: true);
   }
 
+  /// Shows the message being written; the edit shown so far waits as
+  /// pending.
+  void setEditAside() {
+    if (!_isEditing) return;
+    _isEditing = false;
+    _changed(ComposerDraftSlot.message, writeNow: true);
+  }
+
   /// Shows the pending edit.
   void resumeEdit() {
     if (!hasPendingEdit) return;

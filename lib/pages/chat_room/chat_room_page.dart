@@ -35,6 +35,7 @@ import 'package:meteor/pages/knock_requests/knock_requests_banner.dart';
 import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/pages/thread_list_page.dart';
 import 'package:meteor/services/attachments/media_picker.dart';
+import 'package:meteor/services/incoming_shares.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
@@ -117,6 +118,10 @@ class ChatRoomPage extends StatefulWidget {
   /// Set on a thread shown next to its room's main timeline.
   final bool isBesideRoomTimeline;
 
+  /// Where files shared from other apps come from once they were sent to this
+  /// room; [IncomingShares.instance] unless a test passes its own.
+  final IncomingShares? shares;
+
   const ChatRoomPage({
     super.key,
     required this.roomId,
@@ -138,6 +143,7 @@ class ChatRoomPage extends StatefulWidget {
     this.isLeaveRoomPending = false,
     this.focusComposerOnOpen = false,
     this.isBesideRoomTimeline = false,
+    this.shares,
   });
 
   @override
@@ -311,6 +317,15 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   bool get isClosedToSending => _status.isClosedToSending;
 
   @override
+  IncomingShares get shares => widget.shares ?? IncomingShares.instance;
+
+  @override
+  void setEditAside() => _composer.setEditAside();
+
+  @override
+  void takeSharedFilesAfterFrame() => _attachments.takeSharedFilesAfterFrame();
+
+  @override
   MediaPicker get mediaPicker => widget.mediaPicker;
 
   @override
@@ -405,6 +420,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         }
       });
     }
+    _attachments.watchSharedFiles();
   }
 
   @override

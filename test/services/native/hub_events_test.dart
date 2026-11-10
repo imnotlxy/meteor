@@ -25,6 +25,7 @@ Map<String, Object?> _room(String id, String name) => {
   'notificationMode': 'allMessages',
   'isOutdatedVersion': false,
   'showsMediaPreviews': true,
+  'canSendMessages': true,
 };
 
 void main() {

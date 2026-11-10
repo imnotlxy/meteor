@@ -36,6 +36,7 @@ Map<String, Object?> _room(
   'isMarkedUnread': false,
   'isOutdatedVersion': false,
   'showsMediaPreviews': true,
+  'canSendMessages': true,
   'aliases': <String>[],
   'folders': folders,
   'heroNames': <String>[],

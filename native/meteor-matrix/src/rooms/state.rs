@@ -156,6 +156,17 @@ impl RoomStateView {
             .collect()
     }
 
+    fn power_levels(&self, content: Option<RoomPowerLevelsEventContent>) -> RoomPowerLevels {
+        let rules = self
+            .create
+            .as_ref()
+            .map_or(RoomVersionRules::V11, |create| {
+                rules_of(&create.room_version)
+            });
+        let source = content.map_or(RoomPowerLevelsSource::None, RoomPowerLevelsSource::Original);
+        RoomPowerLevels::new(source, &rules.authorization, self.creators())
+    }
+
     pub(crate) fn is_space(&self) -> bool {
         self.create
             .as_ref()
@@ -205,16 +216,15 @@ pub(crate) fn power_levels_from(
     content: Option<RoomPowerLevelsEventContent>,
 ) -> Result<RoomPowerLevels, StoreError> {
     let view = RoomStateView::read(tx, room_id, &MembershipState::Join)?;
-    let rules = view
-        .create
-        .as_ref()
-        .map_or(RoomVersionRules::V11, |create| {
-            rules_of(&create.room_version)
-        });
-    let source = content.map_or(RoomPowerLevelsSource::None, RoomPowerLevelsSource::Original);
-    Ok(RoomPowerLevels::new(
-        source,
-        &rules.authorization,
-        view.creators(),
-    ))
+    Ok(view.power_levels(content))
+}
+
+/// [`power_levels`] for a room whose state view was read already.
+pub(crate) fn power_levels_in(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    view: &RoomStateView,
+) -> Result<RoomPowerLevels, StoreError> {
+    let stored = content(tx, room_id, &StateEventType::RoomPowerLevels, "")?;
+    Ok(view.power_levels(stored))
 }

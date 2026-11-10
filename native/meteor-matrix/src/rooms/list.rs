@@ -6,7 +6,7 @@ use super::{
     push::{self, RoomPush},
     row::active_members,
     rules::RoomRules,
-    state::RoomStateView,
+    state::{RoomStateView, power_levels_in},
     tags::{FAVOURITE_TAG, LOW_PRIORITY_TAG, USER_TAG_PREFIX, stored_tags},
     upgrades,
 };
@@ -15,7 +15,10 @@ use meteor_dto::{
     RoomNotificationModeData, RoomSummaryData,
 };
 use meteor_store::{DraftKind, MemberRow, ReadTx, RoomRow as StoredRoom, StoreError};
-use ruma::{OwnedUserId, events::room::member::MembershipState};
+use ruma::{
+    OwnedUserId,
+    events::{MessageLikeEventType, room::member::MembershipState},
+};
 use serde_json::Value;
 
 struct RoomTags {
@@ -145,6 +148,9 @@ pub(crate) fn summary(
         None
     };
 
+    let can_send_messages = !is_invited
+        && power_levels_in(tx, room_id, &view)?
+            .user_can_send_message(&account.user_id, MessageLikeEventType::RoomMessage);
     let shows_media_previews =
         media_previews::shows_media_previews(tx, room_id, account.media_previews)?;
     let mut last_message = preview::brief(tx, room, rules, &push, account)?;
@@ -185,6 +191,7 @@ pub(crate) fn summary(
         predecessor: links.predecessor,
         is_outdated_version: links.is_outdated_version,
         shows_media_previews,
+        can_send_messages,
     }))
 }
 

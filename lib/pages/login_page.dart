@@ -8,6 +8,7 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/models/login_types.dart';
+import 'package:meteor/pages/share_target_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/account_switcher.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -52,9 +53,16 @@ class LoginPage extends StatelessWidget {
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 400),
-              child: _ServerInputStep(
-                isAddingAccount: isAddingAccount,
-                signInAgainTo: signInAgainTo,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!isAddingAccount && signInAgainTo == null)
+                    const PendingShareNotice(),
+                  _ServerInputStep(
+                    isAddingAccount: isAddingAccount,
+                    signInAgainTo: signInAgainTo,
+                  ),
+                ],
               ),
             ),
           ),

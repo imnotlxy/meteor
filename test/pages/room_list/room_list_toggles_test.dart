@@ -31,6 +31,7 @@ Map<String, Object?> _room([Map<String, Object?> changes = const {}]) => {
   'isMarkedUnread': false,
   'isOutdatedVersion': false,
   'showsMediaPreviews': true,
+  'canSendMessages': true,
   'aliases': <String>[],
   'folders': <String>[],
   'heroNames': <String>[],

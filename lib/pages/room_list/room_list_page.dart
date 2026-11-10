@@ -20,8 +20,10 @@ import 'package:meteor/pages/new_chat/new_direct_chat_page.dart';
 import 'package:meteor/pages/new_chat/new_room_page.dart';
 import 'package:meteor/pages/room_link_sheet.dart';
 import 'package:meteor/pages/settings_page.dart';
+import 'package:meteor/pages/share_target_page.dart';
 import 'package:meteor/pages/spaces/spaces_pane.dart';
 import 'package:meteor/pages/user_profile_page.dart';
+import 'package:meteor/services/incoming_shares.dart';
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -59,16 +61,21 @@ import 'package:meteor/widgets/transfers_button.dart';
 /// chat route normally, while resize transitions can still restore the selected
 /// room inside the two-pane layout.
 ///
-/// While shown, it opens the links [MatrixLinkRouter] routes.
+/// While shown, it opens the links [MatrixLinkRouter] routes, and asks
+/// where to send what other apps share, which [shares] holds.
 class RoomListPage extends StatefulWidget {
   const RoomListPage({
     this.pendingNotificationTarget,
     this.timelineFactory = NativeTimeline.new,
+    this.shares,
     super.key,
   });
 
   final ValueNotifier<NotificationTarget?>? pendingNotificationTarget;
   final ChatTimelineFactory timelineFactory;
+
+  /// [IncomingShares.instance] unless a test passes its own.
+  final IncomingShares? shares;
 
   @override
   State<RoomListPage> createState() => _RoomListPageState();
@@ -199,6 +206,9 @@ class _RoomListPageState extends State<RoomListPage>
   /// page stays open and says why instead of vanishing with the room.
   RoomSummary? _selectedRoomNoLongerJoined;
   String? _focusComposerOnOpenRoomId;
+  bool _isSharePickerOpen = false;
+
+  IncomingShares get _shares => widget.shares ?? IncomingShares.instance;
   RoomSummary? _roomToOpenAfterRouteClose;
   String? _activeRoomRouteId;
   GlobalKey? _activeRoomRouteKey;
@@ -240,10 +250,13 @@ class _RoomListPageState extends State<RoomListPage>
       _takeServerRooms(rooms);
       _handlePendingOpenRoomAfterFrame();
     }
-    // Links waiting for a session open once the page can navigate.
+    // Links and shares waiting for a session open once the page can
+    // navigate.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         MatrixLinkRouter.instance.attach(this);
+        _shares.pending.addListener(_handlePendingShare);
+        _handlePendingShare();
       }
     });
   }
@@ -397,6 +410,7 @@ class _RoomListPageState extends State<RoomListPage>
     _callPlacement?.detach(_callScreenNavigator);
     _tagWrites.cancelAll();
     MatrixLinkRouter.instance.detach(this);
+    _shares.pending.removeListener(_handlePendingShare);
     widget.pendingNotificationTarget?.removeListener(_handlePendingOpenRoom);
     _notificationCoordinator?.setActiveRoom(null);
     _roomSummaryUpdateSubscription.cancel();
@@ -888,6 +902,7 @@ class _RoomListPageState extends State<RoomListPage>
       predecessor: selectedRoom.predecessor,
       unreadMentionsCount: selectedRoom.unreadMentionsCount,
       timelineFactory: widget.timelineFactory,
+      shares: _shares,
       focusComposerOnOpen: _takeFocusComposerOnOpen(selectedRoom.id),
       onBack: isTwoPane ? null : _closeSinglePaneInlineRoom,
       onLeaveRoom: ({bool confirmed = false}) =>
@@ -1290,6 +1305,39 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   // ---------------------------------------------------------------------------
+  // Shares from other apps
+  // ---------------------------------------------------------------------------
+
+  void _handlePendingShare() {
+    if (!mounted || _isSharePickerOpen || _shares.pending.value == null) {
+      return;
+    }
+    unawaited(_pickShareTarget());
+  }
+
+  Future<void> _pickShareTarget() async {
+    _isSharePickerOpen = true;
+    final RoomSummary? room;
+    try {
+      room = await showShareTargetPage(context, shares: _shares);
+    } finally {
+      _isSharePickerOpen = false;
+    }
+    // Without a room, the share was dropped, or is left for the next
+    // account's room list after an account switch closed the picker.
+    final content = _shares.pending.value;
+    if (!mounted || room == null || content == null) {
+      return;
+    }
+    if (content.text?.trim().isNotEmpty ?? false) {
+      _focusComposerOnOpenRoomId = room.id;
+    }
+    _showLinkedRoom(room);
+    await _shares.deliver(content, accountId: Hub.accountId, roomId: room.id);
+    _handlePendingShare();
+  }
+
+  // ---------------------------------------------------------------------------
   // Matrix links
   // ---------------------------------------------------------------------------
 
@@ -1564,6 +1612,7 @@ class _RoomListPageState extends State<RoomListPage>
             predecessor: room.predecessor,
             unreadMentionsCount: room.unreadMentionsCount,
             timelineFactory: widget.timelineFactory,
+            shares: _shares,
             focusComposerOnOpen: focusComposerOnOpen,
             onBack: () => Navigator.of(routeContext).pop(),
             onEnterTwoPane: () =>

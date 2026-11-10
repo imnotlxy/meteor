@@ -6709,6 +6709,70 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get eventSourceUnknownFailure =>
       'Decrypting failed for an unknown reason.';
+
+  @override
+  String get shareTitle => 'Share to';
+
+  @override
+  String get shareSearchHint => 'Search chats';
+
+  @override
+  String get shareRecentChats => 'Recent chats';
+
+  @override
+  String get shareSearchResults => 'Results';
+
+  @override
+  String get shareNoChats => 'No chats you can send to';
+
+  @override
+  String get shareNoMatchingChats => 'No matching chats';
+
+  @override
+  String get shareDirectChat => 'Direct chat';
+
+  @override
+  String shareMemberCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count members',
+      one: '1 member',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String shareFileCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count files',
+      one: '1 file',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String shareUnreadableFiles(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count files could not be read',
+      one: '1 file could not be read',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get shareNothingToSend => 'Nothing of this can be sent';
+
+  @override
+  String get shareSignInNotice =>
+      'Sign in to send what you shared with Meteor. It waits here until then.';
+
+  @override
+  String get shareDiscard => 'Discard';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -13109,4 +13173,64 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get eventSourceUnknownFailure => '解密失败，原因未知。';
+
+  @override
+  String get shareTitle => '分享到';
+
+  @override
+  String get shareSearchHint => '搜索聊天';
+
+  @override
+  String get shareRecentChats => '最近的聊天';
+
+  @override
+  String get shareSearchResults => '搜索结果';
+
+  @override
+  String get shareNoChats => '没有可以发送的聊天';
+
+  @override
+  String get shareNoMatchingChats => '没有匹配的聊天';
+
+  @override
+  String get shareDirectChat => '私聊';
+
+  @override
+  String shareMemberCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 位成员',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String shareFileCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个文件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String shareUnreadableFiles(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '有 $count 个文件无法读取',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get shareNothingToSend => '分享的内容无法发送';
+
+  @override
+  String get shareSignInNotice => '登录后即可发送分享到 Meteor 的内容，在此之前会一直保留。';
+
+  @override
+  String get shareDiscard => '放弃';
 }

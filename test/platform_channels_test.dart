@@ -22,6 +22,7 @@ void main() {
   const manifest = <String, Map<String, Set<Target>>>{
     '.': {
       'system_links': {android, ios, macos, linux, windows},
+      'shared_content': {android},
       'window_attention': {linux, macos, windows},
       'darwin_platform': {ios, macos},
       'trackpad': {macos},

@@ -130,10 +130,12 @@ class AttachmentEnvironment {
 }
 
 /// Checks that [path] is a readable, non-empty file and describes it as an
-/// attachment, or explains why it cannot be sent.
+/// attachment, or explains why it cannot be sent. See [AttachmentFile] for
+/// [isTemporary].
 Future<PendingAttachment> inspectAttachmentPath(
   String path, {
   String? mimeType,
+  bool isTemporary = false,
   bool portalFailed = false,
   AttachmentEnvironment? environment,
 }) async {
@@ -172,7 +174,7 @@ Future<PendingAttachment> inspectAttachmentPath(
   return PendingAttachment(
     name: name,
     mimeType: attachmentMimeType(name, provided: mimeType),
-    data: AttachmentFile(path: path, size: size),
+    data: AttachmentFile(path: path, size: size, isTemporary: isTemporary),
   );
 }
 

@@ -80,6 +80,9 @@ class RoomSummary {
   /// the user asks for each of them.
   final bool showsMediaPreviews;
 
+  /// Whether the user's power level lets them send messages here.
+  final bool canSendMessages;
+
   const RoomSummary({
     required this.id,
     required this.name,
@@ -108,6 +111,7 @@ class RoomSummary {
     this.predecessor,
     this.isOutdatedVersion = false,
     this.showsMediaPreviews = true,
+    this.canSendMessages = true,
   });
 
   /// Decodes `RoomSummaryData` from `native/meteor-dto/src/rooms.rs`.
@@ -151,6 +155,7 @@ class RoomSummary {
           : RoomPredecessor.fromJson(predecessor),
       isOutdatedVersion: json.boolean('isOutdatedVersion'),
       showsMediaPreviews: json.boolean('showsMediaPreviews'),
+      canSendMessages: json.boolean('canSendMessages'),
     );
   }
 
@@ -215,6 +220,7 @@ class RoomSummary {
     RoomPredecessor? predecessor,
     bool? isOutdatedVersion,
     bool? showsMediaPreviews,
+    bool? canSendMessages,
   }) {
     return RoomSummary(
       id: id ?? this.id,
@@ -244,6 +250,7 @@ class RoomSummary {
       predecessor: predecessor ?? this.predecessor,
       isOutdatedVersion: isOutdatedVersion ?? this.isOutdatedVersion,
       showsMediaPreviews: showsMediaPreviews ?? this.showsMediaPreviews,
+      canSendMessages: canSendMessages ?? this.canSendMessages,
     );
   }
 }

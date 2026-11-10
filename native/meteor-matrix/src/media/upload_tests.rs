@@ -33,6 +33,7 @@ fn attachment(path: &Path, size: u64) -> FileAttachment {
         path: path.to_owned(),
         size,
         caption: None,
+        is_temporary: false,
     }
 }
 

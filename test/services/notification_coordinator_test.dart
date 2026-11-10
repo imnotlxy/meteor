@@ -209,6 +209,7 @@ Map<String, Object?> _room({
     'isMarkedUnread': false,
     'isOutdatedVersion': isOutdatedVersion,
     'showsMediaPreviews': true,
+    'canSendMessages': true,
     'directUserId': null,
     'aliases': <String>[],
     'folders': <String>[],
@@ -421,6 +422,7 @@ void main() {
         ..._room(id: other, unread: 3, mentions: 0),
         'isOutdatedVersion': true,
         'showsMediaPreviews': true,
+        'canSendMessages': true,
       });
       expect(badge.counts.last, 2);
     });

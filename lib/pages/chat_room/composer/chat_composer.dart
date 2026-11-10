@@ -49,6 +49,7 @@ abstract interface class ChatComposerHost {
   bool get roomMembersLoaded;
   bool get canNotifyRoom;
   Future<void> requestRoomMembers();
+  void takeSharedFilesAfterFrame();
 }
 
 /// The composer of a chat room: its text and drafts, mentions, emoticons,
@@ -333,6 +334,7 @@ class ChatComposer extends ChangeNotifier {
         ? targetMessage
         : _draftTargetMessage(target.eventId);
     final isEditing = target?.kind == ComposerDraftTargetKind.edit;
+    final endsEdit = _editingMessage != null && !isEditing;
     _update(() {
       mentions.update(null);
       emoji.update(null);
@@ -345,6 +347,9 @@ class ChatComposer extends ChangeNotifier {
     });
     if (_unresolvedDraftTargetEventId case final eventId?) {
       unawaited(_fetchDraftTargetPreview(eventId));
+    }
+    if (endsEdit) {
+      _host.takeSharedFilesAfterFrame();
     }
   }
 
@@ -1120,6 +1125,10 @@ class ChatComposer extends ChangeNotifier {
     }
     _clearReplyTarget();
   }
+
+  /// Shows the message being written; the edit shown so far waits as
+  /// pending.
+  void setEditAside() => _drafts.controller.setEditAside();
 
   void cancelEdit() {
     _clearSendFailure();

@@ -1773,5 +1773,18 @@
   "eventSourceMismatchedIdentityKeys": "密钥来自的设备与它声称的发送设备不符。",
   "eventSourceSenderNotTrusted": "发送者的可信程度不足，因此没有解密这条消息。",
   "eventSourceRedacted": "消息已被删除，密文也随之移除。",
-  "eventSourceUnknownFailure": "解密失败，原因未知。"
+  "eventSourceUnknownFailure": "解密失败，原因未知。",
+  "shareTitle": "分享到",
+  "shareSearchHint": "搜索聊天",
+  "shareRecentChats": "最近的聊天",
+  "shareSearchResults": "搜索结果",
+  "shareNoChats": "没有可以发送的聊天",
+  "shareNoMatchingChats": "没有匹配的聊天",
+  "shareDirectChat": "私聊",
+  "shareMemberCount": "{count, plural, other{{count} 位成员}}",
+  "shareFileCount": "{count, plural, other{{count} 个文件}}",
+  "shareUnreadableFiles": "{count, plural, other{有 {count} 个文件无法读取}}",
+  "shareNothingToSend": "分享的内容无法发送",
+  "shareSignInNotice": "登录后即可发送分享到 Meteor 的内容，在此之前会一直保留。",
+  "shareDiscard": "放弃"
 }

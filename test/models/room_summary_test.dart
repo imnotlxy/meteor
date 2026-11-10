@@ -27,6 +27,7 @@ void main() {
     'isMarkedUnread': isMarkedUnread,
     'isOutdatedVersion': false,
     'showsMediaPreviews': true,
+    'canSendMessages': true,
     'directUserId': null,
     'aliases': <String>[],
     'folders': <String>[],
@@ -121,6 +122,7 @@ void main() {
       },
       'isOutdatedVersion': true,
       'showsMediaPreviews': true,
+      'canSendMessages': true,
     });
     expect(room.successor, const RoomSuccessor(roomId: '!new:localhost'));
     expect(

@@ -649,3 +649,161 @@ async fn an_accepted_write_shows_without_waiting_for_sync() -> TestResult {
     assert_eq!(fixture.row(ROOM)?["isMarkedUnread"], json!(true));
     Ok(())
 }
+
+/// Sharing from other apps offers only rooms the user may write in.
+#[tokio::test]
+async fn a_row_tells_whether_the_user_may_send_messages() -> TestResult {
+    let fixture = Fixture::new("may-send").await?;
+    fixture.joined(ROOM, Vec::new()).await?;
+    assert_eq!(fixture.row(ROOM)?["canSendMessages"], json!(true));
+
+    let announcements = |events_default: i64| {
+        state_event(
+            "m.room.power_levels",
+            "",
+            json!({ "users": { BOB: 100 }, "events_default": events_default }),
+        )
+    };
+    let mut changes = fixture.model.subscribe();
+    fixture
+        .sync_room(ROOM, json!({ "required_state": [announcements(50)] }))
+        .await?;
+    next_change(&mut changes).await?;
+    assert_eq!(fixture.row(ROOM)?["canSendMessages"], json!(false));
+
+    fixture
+        .sync_room(ROOM, json!({ "required_state": [announcements(0)] }))
+        .await?;
+    next_change(&mut changes).await?;
+    assert_eq!(fixture.row(ROOM)?["canSendMessages"], json!(true));
+    Ok(())
+}
+
+fn create_event(sender: &str, content: serde_json::Value) -> serde_json::Value {
+    let mut create = state_event("m.room.create", "", content);
+    create["sender"] = json!(sender);
+    create
+}
+
+fn power_levels(content: serde_json::Value) -> serde_json::Value {
+    state_event("m.room.power_levels", "", content)
+}
+
+#[tokio::test]
+async fn who_may_send_messages_follows_the_rules_of_the_room_version() -> TestResult {
+    let restricted = json!({ "events_default": 100, "users": { BOB: 100 } });
+    let cases = [
+        (
+            "users_default lifts everyone without a level of their own",
+            vec![power_levels(
+                json!({ "users_default": 50, "events_default": 50 }),
+            )],
+            true,
+        ),
+        (
+            "a level of their own is not lifted by users_default",
+            vec![power_levels(json!({
+                "users_default": 50,
+                "users": { ME: 0 },
+                "events_default": 50,
+            }))],
+            false,
+        ),
+        (
+            "m.room.message in events outranks a lower events_default",
+            vec![power_levels(json!({
+                "events_default": 0,
+                "events": { "m.room.message": 50 },
+            }))],
+            false,
+        ),
+        (
+            "m.room.message in events outranks a higher events_default",
+            vec![power_levels(json!({
+                "events_default": 100,
+                "events": { "m.room.message": 0 },
+            }))],
+            true,
+        ),
+        (
+            "since version 12 the creator holds power the levels do not list",
+            vec![
+                create_event(ME, json!({ "room_version": "12" })),
+                power_levels(restricted.clone()),
+            ],
+            true,
+        ),
+        (
+            "since version 12 additional creators hold it too",
+            vec![
+                create_event(
+                    BOB,
+                    json!({ "room_version": "12", "additional_creators": [ME] }),
+                ),
+                power_levels(json!({ "events_default": 100 })),
+            ],
+            true,
+        ),
+        (
+            "before version 12 the creator holds only the power listed",
+            vec![
+                create_event(ME, json!({ "room_version": "11" })),
+                power_levels(restricted.clone()),
+            ],
+            false,
+        ),
+        (
+            "before version 12 additional creators mean nothing",
+            vec![
+                create_event(
+                    BOB,
+                    json!({ "room_version": "11", "additional_creators": [ME] }),
+                ),
+                power_levels(restricted.clone()),
+            ],
+            false,
+        ),
+        // The share picker leaves out replaced rooms by their successor, so
+        // the tombstone changes nothing about what the levels allow.
+        (
+            "a tombstone leaves sending as the levels allow it",
+            vec![
+                power_levels(json!({ "events_default": 0 })),
+                state_event(
+                    "m.room.tombstone",
+                    "",
+                    json!({ "body": "moved", "replacement_room": NEW_ROOM }),
+                ),
+            ],
+            true,
+        ),
+        (
+            "a tombstone grants nothing the levels do not",
+            vec![
+                power_levels(restricted.clone()),
+                state_event(
+                    "m.room.tombstone",
+                    "",
+                    json!({ "body": "moved", "replacement_room": NEW_ROOM }),
+                ),
+            ],
+            false,
+        ),
+    ];
+
+    let fixture = Fixture::new("may-send-rules").await?;
+    for (index, (case, state, may_send)) in cases.into_iter().enumerate() {
+        let room = format!("!case{index}:localhost");
+        let mut entry = joined_room(Vec::new());
+        if let Some(required_state) = entry["required_state"].as_array_mut() {
+            required_state.extend(state);
+        }
+        fixture.sync_room(&room, entry).await?;
+        let row = fixture.row(&room)?;
+        assert_eq!(row["canSendMessages"], json!(may_send), "{case}");
+        if case.contains("tombstone") {
+            assert_eq!(row["successor"]["roomId"], json!(NEW_ROOM), "{case}");
+        }
+    }
+    Ok(())
+}

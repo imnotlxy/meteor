@@ -41,6 +41,7 @@ fn picked(chat: &Chat, bytes: &[u8]) -> FileAttachment {
         path,
         size: bytes.len() as u64,
         caption: None,
+        is_temporary: false,
     }
 }
 
@@ -55,6 +56,7 @@ fn large_file(chat: &Chat) -> FileAttachment {
         path,
         size: LARGE,
         caption: None,
+        is_temporary: false,
     }
 }
 

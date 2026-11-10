@@ -73,6 +73,9 @@ pub struct RoomSummaryData {
     /// MSC4278: whether the timeline shows others' images and videos here
     /// before the user asks for each of them.
     pub shows_media_previews: bool,
+    /// Whether the user's power level lets them send messages; false for an
+    /// invite.
+    pub can_send_messages: bool,
 }
 
 /// A favourite room's new place in the favourites, written to the `order`
