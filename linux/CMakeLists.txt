@@ -76,6 +76,61 @@ include(flutter/generated_plugins.cmake)
 
 target_link_libraries(${BINARY_NAME} PRIVATE ${MIMALLOC_LIB})
 
+# === Patched libwebrtc ===
+# flutter_webrtc bundles the libwebrtc its build downloads. The one that
+# `just libwebrtc` built takes its place in the bundle, once verify.cmake
+# found it to be built from this checkout for the interface the plugin is
+# compiled and linked against, which stays the download's.
+set(PATCHED_LIBWEBRTC_RELEASE "${FLUTTER_TARGET_PLATFORM}-release")
+set(PATCHED_LIBWEBRTC_ARCHIVE
+  "${CMAKE_CURRENT_SOURCE_DIR}/libwebrtc/libwebrtc-${PATCHED_LIBWEBRTC_RELEASE}.zip")
+if(EXISTS "${PATCHED_LIBWEBRTC_ARCHIVE}")
+  set(LIBWEBRTC_TOOL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tool/libwebrtc")
+  set(FLUTTER_WEBRTC_THIRD_PARTY
+    "${CMAKE_CURRENT_SOURCE_DIR}/flutter/ephemeral/.plugin_symlinks/flutter_webrtc/third_party")
+  set(PATCHED_LIBWEBRTC_DIR "${CMAKE_BINARY_DIR}/patched_libwebrtc")
+  set(PATCHED_LIBWEBRTC "${PATCHED_LIBWEBRTC_DIR}/libwebrtc.so")
+  string(REPLACE "linux-" "" PATCHED_LIBWEBRTC_CPU "${FLUTTER_TARGET_PLATFORM}")
+  file(GLOB LIBWEBRTC_PATCHES CONFIGURE_DEPENDS "${LIBWEBRTC_TOOL_DIR}/patches/*.patch")
+  add_custom_command(
+    OUTPUT "${PATCHED_LIBWEBRTC}"
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${PATCHED_LIBWEBRTC_RELEASE}" libwebrtc.so
+    COMMAND ${CMAKE_COMMAND} -E tar xf "${PATCHED_LIBWEBRTC_ARCHIVE}"
+    COMMAND ${CMAKE_COMMAND}
+      "-DUNPACKED=${PATCHED_LIBWEBRTC_DIR}/${PATCHED_LIBWEBRTC_RELEASE}"
+      "-DTARGET_CPU=${PATCHED_LIBWEBRTC_CPU}"
+      "-DPLUGIN_THIRD_PARTY=${FLUTTER_WEBRTC_THIRD_PARTY}"
+      "-DNM=${CMAKE_NM}"
+      -P "${LIBWEBRTC_TOOL_DIR}/verify.cmake"
+    # Only what passed is there to bundle.
+    COMMAND ${CMAKE_COMMAND} -E copy
+      "${PATCHED_LIBWEBRTC_RELEASE}/lib/libwebrtc.so" libwebrtc.so
+    WORKING_DIRECTORY "${PATCHED_LIBWEBRTC_DIR}"
+    DEPENDS
+      "${PATCHED_LIBWEBRTC_ARCHIVE}"
+      "${FLUTTER_WEBRTC_THIRD_PARTY}/libwebrtc_version.ini"
+      "${LIBWEBRTC_TOOL_DIR}/verify.cmake"
+      "${LIBWEBRTC_TOOL_DIR}/build.py"
+      "${LIBWEBRTC_TOOL_DIR}/fetch.py"
+      "${LIBWEBRTC_TOOL_DIR}/sources.json"
+      "${LIBWEBRTC_TOOL_DIR}/exports.txt"
+      ${LIBWEBRTC_PATCHES}
+    VERBATIM)
+  file(MAKE_DIRECTORY "${PATCHED_LIBWEBRTC_DIR}")
+  add_custom_target(patched_libwebrtc DEPENDS "${PATCHED_LIBWEBRTC}")
+  add_dependencies(${BINARY_NAME} patched_libwebrtc)
+  list(FILTER PLUGIN_BUNDLED_LIBRARIES EXCLUDE REGEX "/libwebrtc\\.so$")
+  list(APPEND PLUGIN_BUNDLED_LIBRARIES "${PATCHED_LIBWEBRTC}")
+elseif(DEFINED ENV{METEOR_REQUIRE_PATCHED_LIBWEBRTC})
+  message(FATAL_ERROR
+    "${PATCHED_LIBWEBRTC_ARCHIVE} is missing. Build it with `just libwebrtc`.")
+else()
+  message(WARNING
+    "Bundling flutter_webrtc's libwebrtc, which captures no camera in a "
+    "Flatpak and no screen on Wayland, as ${PATCHED_LIBWEBRTC_ARCHIVE} is "
+    "missing. Build it with `just libwebrtc`.")
+endif()
+
 
 # === Installation ===
 # By default, "installing" just makes a relocatable bundle in the build

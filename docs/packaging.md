@@ -20,6 +20,7 @@ builds a signed package for the host's architecture into `build/windows`.
 Run from the repository root with [just](https://github.com/casey/just):
 
 - `just flatpak-deps` installs the runtimes the build needs; run it once.
+- `just libwebrtc` builds the patched libwebrtc the Flatpak must bundle ([libwebrtc.md](libwebrtc.md)); run it once, and again when `tool/libwebrtc` changes.
 - `just flatpak-install` builds and installs Meteor for the current user; then `flatpak run cc.lxy.meteor`.
 - `just flatpak` only builds, and `just flatpak-bundle` packages a single-file `meteor.flatpak`.
 - `just flatpak-download`, then `just flatpak-offline`, builds without network.

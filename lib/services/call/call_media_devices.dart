@@ -4,24 +4,51 @@ import 'dart:io';
 
 import 'package:livekit_client/livekit_client.dart';
 
+import 'camera_portal.dart';
+
 /// Lists devices and tells when they change. WebRTC's own enumeration, so
 /// only to be used under a CallMediaLease.
 abstract interface class CallDeviceCatalog {
   Future<List<MediaDevice>> list();
 
-  /// Each time a device comes or goes, as the platform tells WebRTC: no
-  /// polling. Linux's WebRTC only tells of audio devices.
+  /// Each time a device comes or goes, as the platform tells: no polling.
   Stream<void> get changes;
 }
 
 class WebRtcDeviceCatalog implements CallDeviceCatalog {
-  const WebRtcDeviceCatalog();
+  const WebRtcDeviceCatalog({this.cameraPortal});
+
+  /// Tells of the cameras of a Flatpak sandbox. Linux's WebRTC only tells
+  /// of audio devices, and outside a sandbox nothing tells of cameras.
+  final CameraPortal? cameraPortal;
 
   @override
   Future<List<MediaDevice>> list() => Hardware.instance.enumerateDevices();
 
   @override
-  Stream<void> get changes => Hardware.instance.onDeviceChange.stream;
+  Stream<void> get changes => mergeDeviceChanges([
+    Hardware.instance.onDeviceChange.stream,
+    ?cameraPortal?.changes,
+  ]);
+}
+
+/// One stream of the changes that any of [sources] tells of, which listens
+/// to them for as long as it is listened to.
+Stream<void> mergeDeviceChanges(List<Stream<void>> sources) {
+  final listening = <StreamSubscription<void>>[];
+  late final StreamController<void> merged;
+  merged = StreamController<void>(
+    onListen: () {
+      for (final source in sources) {
+        listening.add(source.listen((_) => merged.add(null)));
+      }
+    },
+    onCancel: () async {
+      await [for (final each in listening) each.cancel()].wait;
+      listening.clear();
+    },
+  );
+  return merged.stream;
 }
 
 /// Which kinds of device the platform lets a call choose; the others follow

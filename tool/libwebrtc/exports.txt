@@ -1,0 +1,8 @@
+meteor_camera_access
+meteor_camera_cancel
+meteor_camera_forget
+meteor_camera_watch
+meteor_camera_when_answered
+meteor_screencast_close
+meteor_screencast_forget
+meteor_screencast_open

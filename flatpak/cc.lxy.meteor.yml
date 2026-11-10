@@ -36,6 +36,9 @@ modules:
         # so cargo finds its source replacement through HOME.
         HOME: /run/build/meteor
         PUB_CACHE: /run/build/meteor/.pub-cache
+        # The sandbox reaches cameras and screens only with the libwebrtc of
+        # `just libwebrtc`, which comes along in linux/libwebrtc.
+        METEOR_REQUIRE_PATCHED_LIBWEBRTC: '1'
     build-commands:
       - install -Dm644 cargo/config.toml -t .cargo
       - setup-flutter.sh

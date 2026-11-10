@@ -1,0 +1,70 @@
+# The patched libwebrtc for Linux
+
+flutter_webrtc downloads a prebuilt `libwebrtc.so` that cannot reach a camera from inside a Flatpak or a screen on Wayland. `tool/libwebrtc` builds the same library from the same sources with the patches in `tool/libwebrtc/patches`, and Linux builds bundle that one instead. The plugin itself is unchanged: it still compiles and links against its download, and `linux/CMakeLists.txt` only swaps the file that goes into the bundle. What the patches add is described in [calls.md](calls.md#linux-capture).
+
+## Building it
+
+```sh
+just flatpak-deps            # the GNOME SDK the build runs in, once
+just libwebrtc-deps          # the runtime used as the sysroot, once per architecture
+just libwebrtc               # for the host's architecture
+just libwebrtc x86_64        # for another one
+```
+
+writes `linux/libwebrtc/libwebrtc-linux-<arm64|x64>-release.zip`, which is not checked in. `flutter build linux` and the `just flatpak*` recipes pick the archive up from there. Without it, `flutter build linux` warns and bundles flutter_webrtc's library, and the Flatpak build fails.
+
+## What a build takes
+
+The archive has a `manifest.json` next to the library: the architecture, the wrapper's release and commit, WebRTC's commit, a digest of `build.py`, `fetch.py`, `sources.json`, `exports.txt` and the patches, a digest of the wrapper's headers, the library's SHA-256 and `meteor_*` exports, the LLVM archive's SHA-256, and the commits of the two Flatpak SDKs it was built with.
+
+Every Linux build runs `tool/libwebrtc/verify.cmake` on the archive before bundling its library, and fails with `error: libwebrtc archive: …` lines unless
+
+- the architecture is the build's,
+- the release is the `binary_version` of the flutter_webrtc in use, and the headers are the ones that flutter_webrtc has,
+- the digest of the files under `tool/libwebrtc` is that of the checkout,
+- the library has the SHA-256 the manifest names, and exports every function in `exports.txt`.
+
+So an archive from before a change to the patches or to flutter_webrtc, one built elsewhere from other sources, or flutter_webrtc's own, is refused, and `just libwebrtc` has to run again. The check tells that an archive belongs to this checkout, not who built it: the archive has no signature.
+
+Sources and build output go to `~/.cache/meteor-libwebrtc` (about 3.5 GB for one architecture, 4.7 GB for both), or to the directory given as the second argument. A second run only fetches and builds what changed. It trusts what the directory holds: a checkout is taken by the commit its `HEAD` names and the unpacked LLVM by the stamp left when it was unpacked, neither is read again. A build that is to be checked against its pins starts from an empty directory.
+
+## What the build uses
+
+- No depot_tools, gclient, or Chromium-provided compiler, Rust or sysroot. `fetch.py` fetches each repository named in `sources.json` at its pinned commit, shallow, and of the large Chromium trees only the listed directories. Git checks the commits by their hashes.
+- The upstream GN build files, run by `gn` built from its pinned source, and `ninja`.
+- clang and lld from the LLVM release archive pinned in `sources.json` (23.1.5) and checked against its SHA-256. This WebRTC's build files pass flags that need clang 23, and nothing is done to build with an older one. The same host compiler builds for both architectures; for the other one only its runtime libraries are taken from that architecture's archive.
+- The GNOME SDK 51 Flatpak runtime as the environment the build runs in (Python, git, ninja, zstd, pkg-config), so that the host's distribution does not matter.
+- The freedesktop SDK 22.08 of the target architecture as the sysroot, which makes glibc 2.35 the oldest the library runs on.
+
+Both SDKs are pinned in `sources.json` by the commit of their Flatpak deployment. `build.py` ends before it fetches anything when the SDK it runs in, or the one given as the sysroot, is at another commit, and says how to install the pinned one; `just libwebrtc-deps` does that for the sysroot. A Flatpak update of the GNOME SDK therefore needs either `flatpak update --commit=…` back to the pin or a new pin, which makes it another library.
+
+Two builds from empty directories on one machine gave the same bytes for both architectures. That was measured with one deployment of each SDK, and says nothing of another machine.
+
+## Updating
+
+`sources.json` pins the commits of the wrapper (webrtc-sdk/libwebrtc), of its WebRTC branch and of every entry of that WebRTC's `DEPS` file that a Linux build reads. When flutter_webrtc moves to another libwebrtc release, set the wrapper and WebRTC commits to that release's, copy the commits of the listed paths from the new `DEPS`, and rebase the patches. The library must stay the one the plugin was compiled against, as only the bundled file is swapped.
+
+`build.py` applies the wrapper's own WebRTC patches first, in the order of its release build, then `patches/*.patch` in name order:
+
+- `0001` leaves the wrapper's tests out of a build without tests.
+- `0002` changes WebRTC's PipeWire camera capture: a session over a given connection, cameras chosen by node, cameras that come and go, formats with one data block per plane.
+- `0003` closes a ScreenCast session whose creation was not answered yet.
+- `0004` adds the Camera and ScreenCast portal code and the `meteor_*` functions to the wrapper.
+
+The functions the app looks up are listed in `exports.txt`. The build fails when the library exports others, and a Dart test when the app looks up others.
+
+## Tests
+
+```sh
+tool/libwebrtc/test/gate.py     # verify.cmake against archives made for the test
+just libwebrtc-test             # the built library against a portal the test plays
+just libwebrtc-desktop-test     # the built library against a headless desktop
+```
+
+Each takes the names of checks to run only those, exits with 77 and a reason where it cannot run, and is also run by `flutter test` (`test/tool/libwebrtc_test.dart`), which shows the reason as a skip.
+
+- `gate.py` needs `cmake`, `cc` and `nm`, and no built library.
+- `libwebrtc-test` (`run.py`, `portal_test.cc`) needs the archive for the host's architecture and the GNOME SDK. Inside the SDK's sandbox it compiles the test against the library and gives every check a session bus on which the test itself is `org.freedesktop.portal.Desktop`. It covers how a request ends when the portal denies, has no camera, is not there, goes away at each step, or the bus goes away, when PipeWire goes away before the cameras are listed, and when a share is closed or loses its portal while opening.
+- `libwebrtc-desktop-test` (`desktop.py`, `desktop_test.cc`) also needs `sway`, `swaybg`, `pipewire`, `wireplumber`, `xdg-desktop-portal` with its wlr and GTK backends, and `gdbus` on the host. Every check gets a desktop that has nothing of the user's session. It covers the picture of a camera and of a shared screen by its colour, cameras that come and go, a camera after PipeWire restarted, and a share whose output is unplugged.
+
+The library for the other architecture is not run by any of these.

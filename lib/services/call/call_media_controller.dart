@@ -11,6 +11,7 @@ import 'package:meteor/models/call_session.dart';
 import 'package:meteor/services/native/hub.dart';
 
 import 'call_media_devices.dart';
+import 'camera_portal.dart';
 import 'call_media_engine.dart';
 import 'call_media_key_feed.dart';
 import 'call_media_room.dart';
@@ -193,11 +194,17 @@ class CallMediaController {
     CallDeviceCatalog? devices,
     CallDeviceChoice? choice,
     @visibleForTesting Duration firstReconnectDelay = _firstReconnectDelay,
+    CameraPortal? cameraPortal,
   }) : _firstDelay = firstReconnectDelay,
        _reconnectDelay = firstReconnectDelay,
        _engine = engine ?? CallMediaEngine.instance,
        _rooms = rooms ?? createLiveKitCallMediaRoom,
-       _catalog = devices ?? const WebRtcDeviceCatalog(),
+       _catalog =
+           devices ??
+           WebRtcDeviceCatalog(
+             cameraPortal: cameraPortal ?? NativeCameraPortal.native,
+           ),
+       _cameraPortal = cameraPortal ?? NativeCameraPortal.native,
        _state = ValueNotifier(
          CallMediaState(
            phase: CallMediaPhase.idle,
@@ -212,6 +219,7 @@ class CallMediaController {
   final CallMediaEngine _engine;
   final CallMediaRoomFactory _rooms;
   final CallDeviceCatalog _catalog;
+  final CameraPortal? _cameraPortal;
   final ValueNotifier<CallMediaState> _state;
   final Duration _firstDelay;
 
@@ -226,6 +234,14 @@ class CallMediaController {
   var _cameraWanted = false;
   var _microphoneFailed = false;
   var _cameraFailed = false;
+
+  /// Whether WebRTC lists the cameras while the camera is on, which in a
+  /// sandbox it does only once the user allowed them and while the portal's
+  /// PipeWire connection lasts. Each time the camera is turned on the portal
+  /// is asked again, which only takes a moment once the user allowed the
+  /// cameras, and connects anew where the connection was lost.
+  var _camerasReady = false;
+  CameraRequest? _cameraRequest;
 
   CallMediaLease? _lease;
   StreamSubscription<void>? _deviceChanges;
@@ -290,7 +306,9 @@ class CallMediaController {
     if (_disposed) return;
     _microphoneWanted = microphone;
     _cameraWanted = camera;
+    _camerasReady = false;
     _leaving = false;
+    _askForCameras();
     _publish();
     await _link.join(roomId, intent);
   }
@@ -301,6 +319,7 @@ class CallMediaController {
   /// holds, and Rust would publish the membership again before its own leave.
   Future<void> leave() async {
     _leaving = true;
+    _giveUpCameraRequest();
     _connection++;
     _cancelNextAttempt();
     try {
@@ -346,12 +365,60 @@ class CallMediaController {
   Future<void> setCameraEnabled(bool enabled) {
     if (_disposed) return Future.value();
     _cameraWanted = enabled;
+    if (!enabled) {
+      _giveUpCameraRequest();
+      _camerasReady = false;
+    }
     _cameraFailed = false;
+    _askForCameras();
     _publish();
     return _serialized(() async {
       final room = _connectedRoom;
       if (room != null) await _captureCamera(room, _connection);
     });
+  }
+
+  /// Asks for the cameras where the user must allow them first, once the
+  /// camera is wanted. The answer is not waited for here, as the user takes
+  /// their time and the queue must not: the camera is captured once it
+  /// comes.
+  void _askForCameras() {
+    if (!_cameraWanted || _camerasReady || _cameraRequest != null) return;
+    if (_disposed) return;
+    final request = _cameraPortal?.ask();
+    if (request == null) {
+      _camerasReady = true;
+      return;
+    }
+    _cameraRequest = request;
+    unawaited(
+      request.answered.then(
+        (access) => _serialized(() => _camerasAnswered(request, access)),
+      ),
+    );
+  }
+
+  Future<void> _camerasAnswered(
+    CameraRequest request,
+    CameraAccess access,
+  ) async {
+    if (!identical(request, _cameraRequest) || _disposed) return;
+    _cameraRequest = null;
+    if (access != CameraAccess.allowed) {
+      _cameraFailed = true;
+      _publish();
+      return;
+    }
+    _camerasReady = true;
+    await _devicesChanged();
+    final room = _connectedRoom;
+    if (room != null) await _captureCamera(room, _connection);
+    _publish();
+  }
+
+  void _giveUpCameraRequest() {
+    _cameraRequest?.cancel();
+    _cameraRequest = null;
   }
 
   /// Captures from, or plays to, [device] from now on, where
@@ -378,6 +445,7 @@ class CallMediaController {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _giveUpCameraRequest();
     await _sessions?.cancel();
     await _abandon();
     await _serialized(_closeMedia);
@@ -605,6 +673,8 @@ class CallMediaController {
     try {
       bool sent;
       do {
+        // Captured once the user allowed the cameras.
+        if (_cameraWanted && !_camerasReady) break;
         sent = _cameraWanted;
         await room.setCameraEnabled(sent);
       } while (sent != _cameraWanted && _current(connection));

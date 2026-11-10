@@ -84,6 +84,16 @@ abstract final class LinuxWindowFrame {
     }
   }
 
+  /// Takes the window off the screen, with the app still running. Launching
+  /// the app again shows it.
+  static Future<void> hide() async {
+    try {
+      await _channel.invokeMethod<void>('hide');
+    } on MissingPluginException {
+      // Test hosts and embedders other than the Meteor runner.
+    }
+  }
+
   static Future<void> setUseSystemTitleBar(bool useSystemTitleBar) async {
     final current = state.value;
     if (current == null || current.useSystemTitleBar == useSystemTitleBar) {

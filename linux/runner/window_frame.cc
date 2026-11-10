@@ -30,6 +30,7 @@ struct HeaderBarColors {
 };
 
 struct WindowFrame {
+  GtkWindow* window;
   gboolean is_header_bar_active;
   gboolean has_colors;
   HeaderBarColors colors;
@@ -276,6 +277,11 @@ void method_call_cb(FlMethodChannel* channel, FlMethodCall* method_call,
     response = set_use_system_title_bar(args);
   } else if (strcmp(method, "setHeaderBarColors") == 0) {
     response = set_header_bar_colors(frame, args);
+  } else if (strcmp(method, "hide") == 0) {
+    // The app goes on without its window, see CameraQuestionExit. Launching
+    // it again presents the window.
+    gtk_widget_hide(GTK_WIDGET(frame->window));
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }
@@ -290,6 +296,7 @@ void method_call_cb(FlMethodChannel* channel, FlMethodCall* method_call,
 
 void window_frame_install(GtkWindow* window) {
   auto* frame = g_new0(WindowFrame, 1);
+  frame->window = window;
   g_object_set_data_full(G_OBJECT(window), kFrameDataKey, frame,
                          window_frame_free);
 

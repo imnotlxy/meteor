@@ -1,0 +1,50 @@
+diff --git a/libwebrtc/BUILD.gn b/libwebrtc/BUILD.gn
+index 33a8a63..19ac6d6 100644
+--- a/libwebrtc/BUILD.gn
++++ b/libwebrtc/BUILD.gn
+@@ -325,25 +325,27 @@ rtc_shared_library("libwebrtc") {
+   }
+ }
+ 
+-rtc_test("libwebrtc_cpp_api_unittests") {
+-  testonly = true
++if (rtc_include_tests) {
++  rtc_test("libwebrtc_cpp_api_unittests") {
++    testonly = true
+ 
+-  sources = [
+-     "test/field_trials.test.cc",
+-     "test/peerconnection_factory.test.cc",
+-     "test/video_processor.test.cc",
+-  ]
++    sources = [
++       "test/field_trials.test.cc",
++       "test/peerconnection_factory.test.cc",
++       "test/video_processor.test.cc",
++    ]
+ 
+-  if (is_clang) {
+-    # See the comment in the "libwebrtc" target above.
+-    suppressed_configs = [ "//build/config/clang:unsafe_buffers" ]
+-    cflags = [ "-Wno-deprecated-declarations" ]
+-  }
++    if (is_clang) {
++      # See the comment in the "libwebrtc" target above.
++      suppressed_configs = [ "//build/config/clang:unsafe_buffers" ]
++      cflags = [ "-Wno-deprecated-declarations" ]
++    }
+ 
+-   deps = [
+-    ":libwebrtc",
+-    "//testing/gtest",
+-    "//test:test_support",
+-    "//test:test_main",
+-  ]
++     deps = [
++      ":libwebrtc",
++      "//testing/gtest",
++      "//test:test_support",
++      "//test:test_main",
++    ]
++  }
+ }

@@ -1,0 +1,43 @@
+A ScreenCast portal that is stopped before CreateSession was answered has no
+session handle to close yet, so the session would stay open for as long as
+the app runs. Closing the request makes the portal close it.
+
+diff --git a/modules/desktop_capture/linux/wayland/screencast_portal.cc b/modules/desktop_capture/linux/wayland/screencast_portal.cc
+index ed35bfd..2b5deb8 100644
+--- a/modules/desktop_capture/linux/wayland/screencast_portal.cc
++++ b/modules/desktop_capture/linux/wayland/screencast_portal.cc
+@@ -99,9 +99,34 @@ void ScreenCastPortal::Stop() {
+     guard_->portal = nullptr;
+   }
+ 
++  // Until the response to CreateSession arrives there is no session handle to
++  // close, so the session the portal is still creating would outlive us.
++  // Closing the request makes the portal close that session itself.
++  if (session_request_signal_id_ && connection_ && !portal_handle_.empty()) {
++    Scoped<GDBusMessage> message(g_dbus_message_new_method_call(
++        xdg_portal::kDesktopBusName, portal_handle_.c_str(),
++        xdg_portal::kRequestInterfaceName,
++        "Close"));
++    if (message.get()) {
++      g_dbus_connection_send_message(connection_, message.get(),
++                                     G_DBUS_SEND_MESSAGE_FLAGS_NONE,
++                                     /*out_serial=*/nullptr, /*error=*/nullptr);
++    }
++  }
++
+   UnsubscribeSignalHandlers();
++  // The proxy may hold the last reference to the connection, which drops what
++  // it has not written yet when it goes: the calls closing the request and
++  // the session are only sure to reach the portal once flushed.
++  GDBusConnection* connection =
++      connection_ ? G_DBUS_CONNECTION(g_object_ref(connection_)) : nullptr;
+   TearDownSession(std::move(session_handle_), proxy_, cancellable_,
+                   connection_);
++  if (connection) {
++    g_dbus_connection_flush_sync(connection, /*cancellable=*/nullptr,
++                                 /*error=*/nullptr);
++    g_object_unref(connection);
++  }
+   session_handle_ = "";
+   cancellable_ = nullptr;
+   proxy_ = nullptr;

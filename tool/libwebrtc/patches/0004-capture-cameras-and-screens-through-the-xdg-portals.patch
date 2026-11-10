@@ -1,0 +1,1855 @@
+Cameras inside a Flatpak sandbox come from the xdg Camera portal, and screens
+in a Wayland session from the ScreenCast portal, both asked by the app through
+the exported meteor_* functions (src/internal/portal_dart_api.cc) instead of
+by the calls that list and open devices, which come on the app's UI thread.
+What a portal was asked fails when the portal or the session bus goes away,
+as no answer comes then. The app can hear of cameras that come or go, and of
+the user having answered the question for the cameras, until when its process
+has to stay.
+A portal share is sent as screen content: a frame only when the screen
+changed, which lets the encoder keep the resolution and repeat the last frame
+by itself for a receiver that needs one.
+
+diff --git a/libwebrtc/BUILD.gn b/libwebrtc/BUILD.gn
+index 19ac6d6..72d9d26 100644
+--- a/libwebrtc/BUILD.gn
++++ b/libwebrtc/BUILD.gn
+@@ -314,15 +314,34 @@ rtc_shared_library("libwebrtc") {
+         "../rtc_base/win:scoped_com_initializer",
+       ]
+     }
+-    if (is_linux) {
+-      configs += [ ":gio" ]
+-    }
+     if(is_mac || is_win || is_linux) {
+       deps += [
+         "//third_party/libjpeg_turbo:libjpeg",
+       ]
+     }
+   }
++
++  # Cameras and screens from the xdg portals, see src/internal/portal_*.h.
++  if (is_linux) {
++    sources += [
++      "src/internal/portal_camera.cc",
++      "src/internal/portal_camera.h",
++      "src/internal/portal_dart_api.cc",
++      "src/internal/portal_screencast.cc",
++      "src/internal/portal_screencast.h",
++      "src/internal/portal_thread.cc",
++      "src/internal/portal_thread.h",
++    ]
++    configs += [
++      ":gio",
++      "../modules/portal:pipewire_base",
++      "../modules/portal:pipewire_config",
++    ]
++    deps += [
++      "../modules/portal",
++      "../modules/video_capture:video_capture_internal_impl",
++    ]
++  }
+ }
+ 
+ if (rtc_include_tests) {
+diff --git a/libwebrtc/src/internal/desktop_capturer.h b/libwebrtc/src/internal/desktop_capturer.h
+index be024c8..363359b 100644
+--- a/libwebrtc/src/internal/desktop_capturer.h
++++ b/libwebrtc/src/internal/desktop_capturer.h
+@@ -43,6 +43,11 @@ class ScreenCapturerTrackSource : public webrtc::VideoTrackSource {
+       : VideoTrackSource(/*remote=*/false), capturer_(std::move(capturer)) {}
+   virtual ~ScreenCapturerTrackSource() { capturer_->Stop(); }
+ 
++  bool is_screencast() const override {
++    return static_cast<RTCDesktopCapturerImpl*>(capturer_.get())
++        ->IsPortalShare();
++  }
++
+  private:
+   webrtc::VideoSourceInterface<webrtc::VideoFrame>* source() override {
+     return static_cast<RTCDesktopCapturerImpl*>(capturer_.get());
+diff --git a/libwebrtc/src/internal/portal_camera.cc b/libwebrtc/src/internal/portal_camera.cc
+new file mode 100644
+index 0000000..8b96787
+--- /dev/null
++++ b/libwebrtc/src/internal/portal_camera.cc
+@@ -0,0 +1,404 @@
++#include "src/internal/portal_camera.h"
++
++#include <gio/gio.h>
++#include <gio/gunixfdlist.h>
++#include <unistd.h>
++
++#include <map>
++#include <mutex>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "modules/video_capture/linux/pipewire_session.h"
++#include "src/internal/portal_thread.h"
++
++namespace libwebrtc {
++
++namespace {
++
++constexpr char kDesktop[] = "org.freedesktop.portal.Desktop";
++constexpr char kDesktopPath[] = "/org/freedesktop/portal/desktop";
++constexpr char kCameraInterface[] = "org.freedesktop.portal.Camera";
++constexpr char kRequestInterface[] = "org.freedesktop.portal.Request";
++
++using Access = PortalCamera::Access;
++using Status = webrtc::VideoCaptureOptions::Status;
++
++// Who waits for the cameras, and the connection they were allowed. Any thread.
++std::mutex g_lock;
++std::map<int64_t, PortalCamera::Answer> g_waiting;
++int64_t g_next_request = 1;
++std::shared_ptr<webrtc::VideoCaptureOptions> g_session;
++// Which attempt made g_session, who hears of its cameras changing, and who
++// hears of the user's answer while the question is on screen.
++uint64_t g_session_attempt = 0;
++std::function<void()> g_watcher;
++bool g_asking = false;
++std::vector<std::function<void()>> g_when_answered;
++
++// A PipeWire connection until it listed its cameras. Portal thread only.
++struct Connecting : public webrtc::VideoCaptureOptions::Callback {
++  explicit Connecting(uint64_t attempt) : attempt(attempt) {}
++  ~Connecting() override {
++    // The connection that serves keeps telling of its cameras.
++    if (auto session = options->pipewire_session(); session && !serves) {
++      session->SetChangeCallback(nullptr);
++    }
++    // The session calls this object until it is gone.
++    options.reset();
++  }
++
++  // On the PipeWire thread, or inside Init().
++  void OnInitialized(Status status) override;
++
++  const uint64_t attempt;
++  bool serves = false;
++  std::shared_ptr<webrtc::VideoCaptureOptions> options =
++      std::make_shared<webrtc::VideoCaptureOptions>();
++};
++
++// The one question the portal is asked at a time. Portal thread only.
++//
++// It is never closed before the user answers: for an app whose permission
++// is unset, xdg-desktop-portal stores any answer but "allow" as "deny",
++// including the one a closed dialog gives, so closing it would never let
++// the app ask again. A question nobody waits for any more stays on screen,
++// and its answer is dropped.
++struct Question {
++  bool open = false;
++  // Which one it is, for the answers to what an earlier one called.
++  gsize number = 0;
++  // The bus connection it is asked on, which a later question may not share.
++  GDBusConnection* bus = nullptr;
++  std::string request_path;
++  guint response_signal = 0;
++  guint presence_signal = 0;
++  std::unique_ptr<Connecting> connecting;
++};
++Question g_question;
++uint64_t g_attempts = 0;
++gsize g_questions = 0;
++
++gpointer QuestionTag() {
++  return GSIZE_TO_POINTER(g_question.number);
++}
++
++bool OfThisQuestion(gpointer tag) {
++  return g_question.open && GPOINTER_TO_SIZE(tag) == g_question.number;
++}
++
++bool AnyoneWaits() {
++  std::lock_guard<std::mutex> guard(g_lock);
++  return !g_waiting.empty();
++}
++
++// The question is off the screen, if it was on.
++void Answered() {
++  std::vector<std::function<void()>> told;
++  {
++    std::lock_guard<std::mutex> guard(g_lock);
++    g_asking = false;
++    told.swap(g_when_answered);
++  }
++  for (const auto& answered : told) answered();
++}
++
++// Lets the next request ask anew, and drops a connection being made.
++void Forget() {
++  Answered();
++  GDBusConnection* bus = g_question.bus;
++  if (g_question.response_signal) {
++    g_dbus_connection_signal_unsubscribe(bus, g_question.response_signal);
++  }
++  if (g_question.presence_signal) {
++    g_dbus_connection_signal_unsubscribe(bus, g_question.presence_signal);
++  }
++  g_question = Question();
++  if (bus) g_object_unref(bus);
++}
++
++// Tells everyone waiting the outcome, and lets the next request ask anew.
++void Finish(Access access) {
++  Forget();
++  // Under the lock, so that a cancelled request hears nothing.
++  std::lock_guard<std::mutex> guard(g_lock);
++  for (auto& entry : g_waiting) entry.second(entry.first, access);
++  g_waiting.clear();
++}
++
++// The connection serves once it lists a camera. The portal said there is
++// one, but the session manager shows it to a new connection in its own time,
++// which may be after the first listing came back empty.
++void OnCamerasChanged(uint64_t attempt) {
++  if (!g_question.connecting || g_question.connecting->attempt != attempt) {
++    std::lock_guard<std::mutex> guard(g_lock);
++    // Otherwise a connection given up meanwhile, or one that was replaced.
++    if (attempt == g_session_attempt && g_watcher) g_watcher();
++    return;
++  }
++  std::shared_ptr<webrtc::VideoCaptureOptions> listed =
++      g_question.connecting->options;
++  if (listed->pipewire_session()->lost()) return Finish(Access::kFailed);
++  if (listed->pipewire_session()->Cameras().empty()) return;
++  {
++    std::lock_guard<std::mutex> guard(g_lock);
++    std::swap(g_session, listed);
++    g_session_attempt = attempt;
++  }
++  g_question.connecting->serves = true;
++  Finish(Access::kAllowed);
++}
++
++void OnPresenceChanged(GDBusConnection*,
++                       const char*,
++                       const char*,
++                       const char*,
++                       const char*,
++                       GVariant* parameters,
++                       gpointer tag) {
++  if (!OfThisQuestion(tag)) return;
++  GVariant* changed = nullptr;
++  g_variant_get(parameters, "(s@a{sv}@as)", nullptr, &changed, nullptr);
++  gboolean present = TRUE;
++  g_variant_lookup(changed, "IsCameraPresent", "b", &present);
++  g_variant_unref(changed);
++  // The last camera went before this connection got to see it.
++  if (!present && g_question.connecting) Finish(Access::kFailed);
++}
++
++void OnConnected(uint64_t attempt, Status status) {
++  // Given up meanwhile.
++  if (!g_question.connecting || g_question.connecting->attempt != attempt) {
++    return;
++  }
++  if (status != Status::SUCCESS) return Finish(Access::kFailed);
++  g_question.presence_signal = g_dbus_connection_signal_subscribe(
++      g_question.bus, kDesktop, "org.freedesktop.DBus.Properties",
++      "PropertiesChanged", kDesktopPath, kCameraInterface,
++      G_DBUS_SIGNAL_FLAGS_NONE, OnPresenceChanged, QuestionTag(), nullptr);
++  g_question.connecting->options->pipewire_session()->SetChangeCallback(
++      [attempt] {
++        PortalThread::Get().Post([attempt] { OnCamerasChanged(attempt); });
++      });
++  OnCamerasChanged(attempt);
++}
++
++void Connecting::OnInitialized(Status status) {
++  // Not handled here: the session holds a lock while it calls, which
++  // destroying it from within would wait for forever.
++  PortalThread::Get().Post(
++      [attempt = attempt, status] { OnConnected(attempt, status); });
++}
++
++void OnRemote(GObject* source, GAsyncResult* result, gpointer tag) {
++  GError* error = nullptr;
++  GUnixFDList* fds = nullptr;
++  GVariant* reply = g_dbus_connection_call_with_unix_fd_list_finish(
++      G_DBUS_CONNECTION(source), &fds, result, &error);
++  if (!OfThisQuestion(tag)) {
++    // The list closes the connection it holds.
++    if (reply) g_variant_unref(reply);
++    if (fds) g_object_unref(fds);
++    g_clear_error(&error);
++    return;
++  }
++  if (!reply) {
++    g_error_free(error);
++    return Finish(Access::kFailed);
++  }
++  gint32 index = -1;
++  g_variant_get(reply, "(h)", &index);
++  g_variant_unref(reply);
++  const int fd = fds ? g_unix_fd_list_get(fds, index, nullptr) : -1;
++  if (fds) g_object_unref(fds);
++  if (fd < 0) return Finish(Access::kFailed);
++  // Nobody waits for the connection any more.
++  if (!AnyoneWaits()) {
++    close(fd);
++    return Forget();
++  }
++  g_question.connecting = std::make_unique<Connecting>(++g_attempts);
++  webrtc::VideoCaptureOptions& options = *g_question.connecting->options;
++  options.set_allow_pipewire(true);
++  options.set_pipewire_fd(fd);
++  options.Init(g_question.connecting.get());
++}
++
++void OpenRemote() {
++  if (PortalCamera::Session()) return Finish(Access::kAllowed);
++  GVariantBuilder options;
++  g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
++  g_dbus_connection_call_with_unix_fd_list(
++      g_question.bus, kDesktop, kDesktopPath, kCameraInterface,
++      "OpenPipeWireRemote", g_variant_new("(a{sv})", &options),
++      G_VARIANT_TYPE("(h)"), G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr,
++      OnRemote, QuestionTag());
++}
++
++void OnResponse(GDBusConnection*,
++                const char*,
++                const char*,
++                const char*,
++                const char*,
++                GVariant* parameters,
++                gpointer tag) {
++  if (!OfThisQuestion(tag)) return;
++  uint32_t response = 2;
++  g_variant_get(parameters, "(u@a{sv})", &response, nullptr);
++  Answered();
++  if (response == 0) {
++    // The portal stored the permission; whoever asks next opens the remote.
++    if (!AnyoneWaits()) return Forget();
++    return OpenRemote();
++  }
++  Finish(response == 1 ? Access::kDenied : Access::kFailed);
++}
++
++void OnAccessCalled(GObject* source, GAsyncResult* result, gpointer tag) {
++  GError* error = nullptr;
++  GVariant* reply =
++      g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error);
++  if (reply) {
++    g_variant_unref(reply);
++    return;
++  }
++  g_error_free(error);
++  if (!OfThisQuestion(tag)) return;
++  // Without the portal, or the camera interface, there are no cameras.
++  Finish(Access::kFailed);
++}
++
++void AskPortal() {
++  GDBusConnection* bus = g_question.bus;
++  const std::string token = PortalThread::Get().NewToken();
++  g_question.request_path = PortalThread::Get().RequestPath(bus, token);
++  {
++    std::lock_guard<std::mutex> guard(g_lock);
++    g_asking = true;
++  }
++  // Before the call, as the response can come before its reply.
++  g_question.response_signal = g_dbus_connection_signal_subscribe(
++      bus, kDesktop, kRequestInterface, "Response",
++      g_question.request_path.c_str(), nullptr,
++      G_DBUS_SIGNAL_FLAGS_NO_MATCH_RULE, OnResponse, QuestionTag(), nullptr);
++  GVariantBuilder options;
++  g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add(&options, "{sv}", "handle_token",
++                        g_variant_new_string(token.c_str()));
++  g_dbus_connection_call(bus, kDesktop, kDesktopPath, kCameraInterface,
++                         "AccessCamera", g_variant_new("(a{sv})", &options),
++                         G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, -1,
++                         nullptr, OnAccessCalled, QuestionTag());
++}
++
++void OnPresence(GObject* source, GAsyncResult* result, gpointer tag) {
++  GError* error = nullptr;
++  GVariant* reply =
++      g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error);
++  if (!OfThisQuestion(tag)) {
++    if (reply) g_variant_unref(reply);
++    g_clear_error(&error);
++    return;
++  }
++  if (!reply) {
++    g_error_free(error);
++    return Finish(Access::kFailed);
++  }
++  GVariant* present = nullptr;
++  g_variant_get(reply, "(v)", &present);
++  const bool any = g_variant_is_of_type(present, G_VARIANT_TYPE_BOOLEAN) &&
++                   g_variant_get_boolean(present);
++  g_variant_unref(present);
++  g_variant_unref(reply);
++  // Nobody is asked for cameras there are none of.
++  if (!any) return Finish(Access::kFailed);
++  AskPortal();
++}
++
++// Asks the portal, where no question is open yet; the open one answers
++// every request made while it is. The connection the user allowed before
++// serves until it is lost, and is then opened anew, which asks the user no
++// more.
++void Begin() {
++  static bool watches_portal = false;
++  if (!watches_portal) {
++    watches_portal = true;
++    // No answer comes from a portal that went away, and what a new one is
++    // asked has nothing to do with it.
++    PortalThread::Get().OnPortalGone([] {
++      if (g_question.open) Finish(Access::kFailed);
++    });
++  }
++  if (g_question.open || !AnyoneWaits()) return;
++  if (PortalCamera::Session()) return Finish(Access::kAllowed);
++  GDBusConnection* bus = PortalThread::Get().bus();
++  if (!bus) return Finish(Access::kFailed);
++  g_question.open = true;
++  g_question.number = ++g_questions;
++  g_question.bus = G_DBUS_CONNECTION(g_object_ref(bus));
++  g_dbus_connection_call(
++      bus, kDesktop, kDesktopPath, "org.freedesktop.DBus.Properties", "Get",
++      g_variant_new("(ss)", kCameraInterface, "IsCameraPresent"),
++      G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, -1, nullptr, OnPresence,
++      QuestionTag());
++}
++
++// Stops connecting for nobody. A question the user is still asked stays.
++void GiveUp() {
++  if (g_question.connecting && !AnyoneWaits()) Forget();
++}
++
++}  // namespace
++
++bool PortalCamera::InSandbox() {
++  static const bool sandboxed = access("/.flatpak-info", F_OK) == 0;
++  return sandboxed;
++}
++
++int64_t PortalCamera::Ask(Answer answer) {
++  int64_t request;
++  {
++    std::lock_guard<std::mutex> guard(g_lock);
++    request = g_next_request++;
++    g_waiting[request] = std::move(answer);
++  }
++  PortalThread::Get().Post(Begin);
++  return request;
++}
++
++void PortalCamera::Cancel(int64_t request) {
++  {
++    std::lock_guard<std::mutex> guard(g_lock);
++    g_waiting.erase(request);
++  }
++  PortalThread::Get().Post(GiveUp);
++}
++
++void PortalCamera::CancelAll() {
++  {
++    std::lock_guard<std::mutex> guard(g_lock);
++    g_waiting.clear();
++  }
++  PortalThread::Get().Post(GiveUp);
++}
++
++void PortalCamera::Watch(std::function<void()> changed) {
++  std::lock_guard<std::mutex> guard(g_lock);
++  g_watcher = std::move(changed);
++}
++
++bool PortalCamera::WhenAnswered(std::function<void()> answered) {
++  std::lock_guard<std::mutex> guard(g_lock);
++  if (!g_asking) return false;
++  g_when_answered.push_back(std::move(answered));
++  return true;
++}
++
++std::shared_ptr<webrtc::VideoCaptureOptions> PortalCamera::Session() {
++  std::lock_guard<std::mutex> guard(g_lock);
++  if (!g_session || g_session->pipewire_session()->lost()) return nullptr;
++  return g_session;
++}
++
++}  // namespace libwebrtc
+diff --git a/libwebrtc/src/internal/portal_camera.h b/libwebrtc/src/internal/portal_camera.h
+new file mode 100644
+index 0000000..9ce0e97
+--- /dev/null
++++ b/libwebrtc/src/internal/portal_camera.h
+@@ -0,0 +1,67 @@
++// Cameras inside a Flatpak sandbox, which has no V4L2 devices: the xdg
++// Camera portal is asked for them, and they are captured over the PipeWire
++// remote it hands out.
++//
++// Nothing here is asked on behalf of a caller that merely lists or opens
++// cameras, as those calls come on the app's UI thread, which must not wait
++// for the user. The app asks with Ask() when the user turns the camera on,
++// and lists and opens cameras once it heard that they are allowed.
++#ifndef LIB_WEBRTC_INTERNAL_PORTAL_CAMERA_H_
++#define LIB_WEBRTC_INTERNAL_PORTAL_CAMERA_H_
++
++#include <cstdint>
++#include <functional>
++#include <memory>
++
++#include "modules/video_capture/video_capture_options.h"
++
++namespace libwebrtc {
++
++class PortalCamera {
++ public:
++  enum class Access : int32_t {
++    // The cameras can be listed and captured.
++    kAllowed = 1,
++    // The user said no, now or earlier.
++    kDenied = 2,
++    // There is no camera, no portal, the portal went away while it asked,
++    // or PipeWire failed.
++    kFailed = 3,
++  };
++
++  using Answer = std::function<void(int64_t request, Access access)>;
++
++  // Whether cameras come from the portal: inside a Flatpak sandbox.
++  static bool InSandbox();
++
++  // Asks for the cameras and returns the request's number. |answer| hears
++  // the outcome once, on a thread of its own, unless the request is
++  // cancelled first. The user is asked at most one question at a time, which
++  // answers every request made while it is open.
++  static int64_t Ask(Answer answer);
++
++  // Gives up a request, or all of them. The question the user is being
++  // asked stays open, see portal_camera.cc.
++  static void Cancel(int64_t request);
++  static void CancelAll();
++
++  // Has |changed| called, on a thread of its own, whenever the cameras of
++  // the allowed connection may be other ones than before, or the connection
++  // was lost. There is one watcher: a later one takes the earlier one's
++  // place, and null ends it.
++  static void Watch(std::function<void()> changed);
++
++  // Whether the user is being asked right now. Then |answered| is called
++  // once, on a thread of its own, when the question is off the screen.
++  // Until then the process must stay: the portal takes a question whose
++  // asker left for answered with no, for good.
++  static bool WhenAnswered(std::function<void()> answered);
++
++  // The PipeWire connection the user allowed, or null where there is none or
++  // the PipeWire server it led to went away.
++  static std::shared_ptr<webrtc::VideoCaptureOptions> Session();
++};
++
++}  // namespace libwebrtc
++
++#endif  // LIB_WEBRTC_INTERNAL_PORTAL_CAMERA_H_
+diff --git a/libwebrtc/src/internal/portal_dart_api.cc b/libwebrtc/src/internal/portal_dart_api.cc
+new file mode 100644
+index 0000000..8a52d27
+--- /dev/null
++++ b/libwebrtc/src/internal/portal_dart_api.cc
+@@ -0,0 +1,108 @@
++// What the app calls through dart:ffi. Outcomes reach Dart on a native port,
++// which takes messages without a running isolate, so that one that went away
++// in a hot restart is never called.
++#include <cstdint>
++
++#include "src/internal/portal_camera.h"
++#include "src/internal/portal_screencast.h"
++
++namespace {
++
++// The part of dart_api.h's Dart_CObject this posts: an int64, which is laid
++// out after the type at the union's 8 byte alignment.
++struct DartInt64Message {
++  int32_t type;
++  int64_t value;
++};
++constexpr int32_t kDartCObjectNull = 0;
++constexpr int32_t kDartCObjectInt64 = 3;
++
++using PostCObject = bool (*)(int64_t port, DartInt64Message* message);
++
++}  // namespace
++
++extern "C" {
++
++// Opens a share of the screen, see portal_screencast.h, and returns its
++// number, or 0 where screens are not shared through the portal. Its outcomes
++// go to |port| as share * 8 + outcome.
++__attribute__((visibility("default"))) int64_t meteor_screencast_open(
++    void* post_cobject,
++    int64_t port,
++    int32_t show_cursor) {
++  if (!libwebrtc::PortalScreenCast::Available()) return 0;
++  auto post = reinterpret_cast<PostCObject>(post_cobject);
++  return libwebrtc::PortalScreenCast::Open(
++      show_cursor != 0,
++      [post, port](int64_t share, libwebrtc::PortalScreenCast::Outcome outcome) {
++        DartInt64Message message{kDartCObjectInt64,
++                                 share * 8 + static_cast<int32_t>(outcome)};
++        post(port, &message);
++      });
++}
++
++// Closes a share at whatever point it is.
++__attribute__((visibility("default"))) void meteor_screencast_close(
++    int64_t share) {
++  libwebrtc::PortalScreenCast::Close(share);
++}
++
++// Closes the shares an earlier run of the app's Dart code opened and no
++// capturer took, which nobody would close otherwise.
++__attribute__((visibility("default"))) void meteor_screencast_forget() {
++  libwebrtc::PortalScreenCast::CloseUntaken();
++}
++
++// Asks for the cameras, see portal_camera.h, and returns the request's
++// number, or 0 outside a Flatpak sandbox. Its outcome goes to |port| as
++// request * 8 + outcome.
++__attribute__((visibility("default"))) int64_t meteor_camera_access(
++    void* post_cobject,
++    int64_t port) {
++  if (!libwebrtc::PortalCamera::InSandbox()) return 0;
++  auto post = reinterpret_cast<PostCObject>(post_cobject);
++  return libwebrtc::PortalCamera::Ask(
++      [post, port](int64_t request, libwebrtc::PortalCamera::Access access) {
++        DartInt64Message message{kDartCObjectInt64,
++                                 request * 8 + static_cast<int32_t>(access)};
++        post(port, &message);
++      });
++}
++
++// Has a null message sent to |port| whenever the cameras that were allowed
++// may be other ones than before. Takes the place of an earlier call's port.
++__attribute__((visibility("default"))) void meteor_camera_watch(
++    void* post_cobject,
++    int64_t port) {
++  auto post = reinterpret_cast<PostCObject>(post_cobject);
++  libwebrtc::PortalCamera::Watch([post, port] {
++    DartInt64Message message{kDartCObjectNull, 0};
++    post(port, &message);
++  });
++}
++
++// Returns 1 while the user is being asked for the cameras, and then calls
++// |answered| with |data| once, on a thread of its own, when the question is
++// off the screen. The app's process has to stay until then, see
++// portal_camera.h.
++__attribute__((visibility("default"))) int32_t meteor_camera_when_answered(
++    void (*answered)(void* data),
++    void* data) {
++  return libwebrtc::PortalCamera::WhenAnswered(
++             [answered, data] { answered(data); })
++             ? 1
++             : 0;
++}
++
++// Gives up a request for the cameras.
++__attribute__((visibility("default"))) void meteor_camera_cancel(
++    int64_t request) {
++  libwebrtc::PortalCamera::Cancel(request);
++}
++
++// Gives up the requests an earlier run of the app's Dart code made.
++__attribute__((visibility("default"))) void meteor_camera_forget() {
++  libwebrtc::PortalCamera::CancelAll();
++}
++
++}  // extern "C"
+diff --git a/libwebrtc/src/internal/portal_screencast.cc b/libwebrtc/src/internal/portal_screencast.cc
+new file mode 100644
+index 0000000..0c8609e
+--- /dev/null
++++ b/libwebrtc/src/internal/portal_screencast.cc
+@@ -0,0 +1,222 @@
++#include "src/internal/portal_screencast.h"
++
++#include <fcntl.h>
++
++#include <cstdlib>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <optional>
++#include <vector>
++#include <utility>
++
++#include "modules/desktop_capture/desktop_capturer.h"
++#include "modules/desktop_capture/linux/wayland/screencast_portal.h"
++#include "modules/portal/portal_request_response.h"
++#include "src/internal/portal_thread.h"
++
++namespace libwebrtc {
++
++namespace {
++
++constexpr char kSourceIdPrefix[] = "meteor-screencast-";
++
++using Outcome = PortalScreenCast::Outcome;
++using webrtc::xdg_portal::RequestResponse;
++
++enum class Step { kOpening, kReady, kTaken };
++
++// One share. Its portal lives on the portal thread, and so do its answers;
++// the rest is guarded by g_lock.
++struct Share : public webrtc::ScreenCastPortal::PortalNotifier {
++  void OnScreenCastRequestResult(RequestResponse result,
++                                 uint32_t stream_node_id,
++                                 int fd) override;
++  void OnScreenCastSessionClosed() override;
++
++  int64_t id = 0;
++  PortalScreenCast::Listener listener;
++  Step step = Step::kOpening;
++  uint32_t node = 0;
++  // The portal's, which closes it.
++  int fd = -1;
++  std::function<void()> on_closed;
++  std::unique_ptr<webrtc::ScreenCastPortal> portal;
++};
++
++std::mutex g_lock;
++std::map<int64_t, std::shared_ptr<Share>> g_shares;
++int64_t g_next_share = 1;
++
++// Ends everything |share| holds at the portal: the request or session it is
++// at, and the connection to its stream. Portal thread, and never from within
++// one of the portal's own calls, which this waits for.
++void TearDown(std::shared_ptr<Share> share) {
++  share->portal.reset();
++}
++
++// What a share's listener hears when it is taken out: one outcome while it
++// is still opening, another once it was ready, or nothing.
++struct Told {
++  std::optional<Outcome> opening;
++  std::optional<Outcome> ready;
++};
++constexpr Told kUntold{};
++// A share is only ever heard of as ended after it was heard of as ready.
++constexpr Told kFailedOrEnded{Outcome::kFailed, Outcome::kEnded};
++
++// Takes |id| out of the shares, where it still is one, telling its listener
++// what |told| has for the step it is at, and its taker that it closed. Any
++// thread.
++std::shared_ptr<Share> Remove(int64_t id, Told told) {
++  std::lock_guard<std::mutex> guard(g_lock);
++  auto found = g_shares.find(id);
++  if (found == g_shares.end()) return nullptr;
++  std::shared_ptr<Share> share = found->second;
++  g_shares.erase(found);
++  const std::optional<Outcome> outcome =
++      share->step == Step::kOpening ? told.opening : told.ready;
++  // Under the lock, so that neither is called after Close() or Release().
++  if (outcome) share->listener(id, *outcome);
++  if (share->on_closed) share->on_closed();
++  share->on_closed = nullptr;
++  return share;
++}
++
++void RemoveAndTearDown(int64_t id, Told told) {
++  std::shared_ptr<Share> share = Remove(id, told);
++  if (!share) return;
++  PortalThread::Get().Post([share] { TearDown(share); });
++}
++
++// A share the portal was still asked about is never answered. One that was
++// ready has its stream, which does not need the portal.
++void FailOpening() {
++  std::vector<int64_t> opening;
++  {
++    std::lock_guard<std::mutex> guard(g_lock);
++    for (const auto& [id, share] : g_shares) {
++      if (share->step == Step::kOpening) opening.push_back(id);
++    }
++  }
++  for (int64_t id : opening) RemoveAndTearDown(id, kFailedOrEnded);
++}
++
++void Share::OnScreenCastRequestResult(RequestResponse result,
++                                      uint32_t stream_node_id,
++                                      int stream_fd) {
++  if (result != RequestResponse::kSuccess) {
++    const Outcome outcome = result == RequestResponse::kUserCancelled
++                                ? Outcome::kCancelled
++                                : Outcome::kFailed;
++    return RemoveAndTearDown(id, Told{outcome, outcome});
++  }
++  std::lock_guard<std::mutex> guard(g_lock);
++  // Closed meanwhile, and about to be torn down.
++  if (g_shares.find(id) == g_shares.end()) return;
++  node = stream_node_id;
++  fd = stream_fd;
++  step = Step::kReady;
++  listener(id, Outcome::kReady);
++}
++
++void Share::OnScreenCastSessionClosed() {
++  RemoveAndTearDown(id, kFailedOrEnded);
++}
++
++}  // namespace
++
++bool PortalScreenCast::Available() {
++  return webrtc::DesktopCapturer::IsRunningUnderWayland();
++}
++
++int64_t PortalScreenCast::Open(bool show_cursor, Listener listener) {
++  auto share = std::make_shared<Share>();
++  share->listener = std::move(listener);
++  {
++    std::lock_guard<std::mutex> guard(g_lock);
++    share->id = g_next_share++;
++    g_shares[share->id] = share;
++  }
++  PortalThread::Get().Post([share, show_cursor] {
++    static bool watches_portal = false;
++    if (!watches_portal) {
++      watches_portal = true;
++      PortalThread::Get().OnPortalGone(FailOpening);
++    }
++    // Watches the portal on the connection the share's portal calls on.
++    PortalThread::Get().bus();
++    {
++      std::lock_guard<std::mutex> guard(g_lock);
++      // Closed before it began.
++      if (g_shares.find(share->id) == g_shares.end()) return;
++    }
++    share->portal = std::make_unique<webrtc::ScreenCastPortal>(
++        webrtc::CaptureType::kAnyScreenContent, share.get(), show_cursor);
++    share->portal->Start();
++  });
++  return share->id;
++}
++
++void PortalScreenCast::Close(int64_t share) {
++  RemoveAndTearDown(share, kUntold);
++}
++
++void PortalScreenCast::CloseUntaken() {
++  std::vector<int64_t> untaken;
++  {
++    std::lock_guard<std::mutex> guard(g_lock);
++    for (const auto& [id, share] : g_shares) {
++      if (share->step != Step::kTaken) untaken.push_back(id);
++    }
++  }
++  for (int64_t id : untaken) Close(id);
++}
++
++std::vector<int64_t> PortalScreenCast::Ready() {
++  std::vector<int64_t> ready;
++  std::lock_guard<std::mutex> guard(g_lock);
++  for (const auto& [id, share] : g_shares) {
++    if (share->step == Step::kReady) ready.push_back(id);
++  }
++  return ready;
++}
++
++std::optional<PortalScreenCast::Stream> PortalScreenCast::Take(
++    int64_t id,
++    std::function<void()> on_closed) {
++  std::lock_guard<std::mutex> guard(g_lock);
++  auto found = g_shares.find(id);
++  if (found == g_shares.end() || found->second->step != Step::kReady) {
++    return std::nullopt;
++  }
++  Share& share = *found->second;
++  // The portal closes its own once the share ends, which may be at any time.
++  const int fd = fcntl(share.fd, F_DUPFD_CLOEXEC, 0);
++  if (fd < 0) return std::nullopt;
++  share.step = Step::kTaken;
++  share.on_closed = std::move(on_closed);
++  return Stream{.fd = fd, .node = share.node};
++}
++
++void PortalScreenCast::Release(int64_t id) {
++  {
++    std::lock_guard<std::mutex> guard(g_lock);
++    auto found = g_shares.find(id);
++    if (found == g_shares.end()) return;
++    found->second->on_closed = nullptr;
++  }
++  RemoveAndTearDown(id, kFailedOrEnded);
++}
++
++std::string PortalScreenCast::SourceId(int64_t share) {
++  return kSourceIdPrefix + std::to_string(share);
++}
++
++int64_t PortalScreenCast::ShareOf(const std::string& source_id) {
++  const std::string prefix = kSourceIdPrefix;
++  if (source_id.compare(0, prefix.size(), prefix) != 0) return 0;
++  return std::strtoll(source_id.c_str() + prefix.size(), nullptr, 10);
++}
++
++}  // namespace libwebrtc
+diff --git a/libwebrtc/src/internal/portal_screencast.h b/libwebrtc/src/internal/portal_screencast.h
+new file mode 100644
+index 0000000..79df758
+--- /dev/null
++++ b/libwebrtc/src/internal/portal_screencast.h
+@@ -0,0 +1,81 @@
++// Screen sharing on Wayland through the xdg ScreenCast portal, one portal
++// session per share.
++//
++// The app opens a share before it asks for the screen, as only the portal
++// knows what the user picked, and when, and the screen is asked for on the
++// app's UI thread, which must not wait for the user. Once the share is
++// ready, its source is among the screens the media list shows, and the
++// capturer made for it reads the share's stream. Closing the share, at any
++// point, closes its portal request or session and its stream.
++#ifndef LIB_WEBRTC_INTERNAL_PORTAL_SCREENCAST_H_
++#define LIB_WEBRTC_INTERNAL_PORTAL_SCREENCAST_H_
++
++#include <cstdint>
++#include <functional>
++#include <optional>
++#include <string>
++#include <vector>
++
++namespace libwebrtc {
++
++class PortalScreenCast {
++ public:
++  // What became of a share, as the app hears it.
++  enum class Outcome : int32_t {
++    // The user picked what to share; the share's source can be captured.
++    kReady = 1,
++    // The user said no.
++    kCancelled = 2,
++    // The portal failed, went away, or closed the share before it was ready.
++    kFailed = 3,
++    // The share ended after it was ready: the system or the user ended it,
++    // or its capturer stopped.
++    kEnded = 4,
++  };
++
++  using Listener = std::function<void(int64_t share, Outcome outcome)>;
++
++  // Whether screens are captured through the portal: in a Wayland session.
++  static bool Available();
++
++  // Opens a share and returns its number. |listener| hears what becomes of
++  // it, once for each of ready, cancelled or failed, and then ended, on a
++  // thread of its own, and never after the share was closed.
++  static int64_t Open(bool show_cursor, Listener listener);
++
++  // Closes |share| where it is still open. Any thread.
++  static void Close(int64_t share);
++
++  // Closes every share no capturer took, for an app that started over and
++  // forgot them.
++  static void CloseUntaken();
++
++  // The shares that are ready and that no capturer took yet.
++  static std::vector<int64_t> Ready();
++
++  // The PipeWire stream of a ready share.
++  struct Stream {
++    // The taker's to close.
++    int fd = -1;
++    uint32_t node = 0;
++  };
++
++  // Takes the stream of |share|, so that no other capturer can, or nothing
++  // where the share is not ready or was taken. |on_closed| is called, on a
++  // thread of its own, when the share closes before Release().
++  static std::optional<Stream> Take(int64_t share,
++                                    std::function<void()> on_closed);
++
++  // Closes the share whose taker stopped, which its listener hears as ended.
++  // |on_closed| is not called once this returned.
++  static void Release(int64_t share);
++
++  // The id the media list shows |share| under, and back: 0 for the id of
++  // anything else.
++  static std::string SourceId(int64_t share);
++  static int64_t ShareOf(const std::string& source_id);
++};
++
++}  // namespace libwebrtc
++
++#endif  // LIB_WEBRTC_INTERNAL_PORTAL_SCREENCAST_H_
+diff --git a/libwebrtc/src/internal/portal_thread.cc b/libwebrtc/src/internal/portal_thread.cc
+new file mode 100644
+index 0000000..d22dabc
+--- /dev/null
++++ b/libwebrtc/src/internal/portal_thread.cc
+@@ -0,0 +1,105 @@
++#include "src/internal/portal_thread.h"
++
++#include <unistd.h>
++
++#include <thread>
++#include <utility>
++
++namespace libwebrtc {
++
++namespace {
++
++constexpr char kBus[] = "org.freedesktop.DBus";
++constexpr char kDesktop[] = "org.freedesktop.portal.Desktop";
++
++}  // namespace
++
++PortalThread& PortalThread::Get() {
++  // Never destroyed: the thread runs as long as the process.
++  static PortalThread* thread = new PortalThread();
++  return *thread;
++}
++
++PortalThread::PortalThread() : context_(g_main_context_new()) {
++  std::thread([context = context_] {
++    g_main_context_push_thread_default(context);
++    GMainLoop* loop = g_main_loop_new(context, false);
++    g_main_loop_run(loop);
++  }).detach();
++}
++
++void PortalThread::Post(std::function<void()> task) {
++  // A source rather than g_main_context_invoke(), which runs the task at once
++  // when called on the thread, inside whatever is calling.
++  GSource* source = g_idle_source_new();
++  g_source_set_priority(source, G_PRIORITY_DEFAULT);
++  g_source_set_callback(
++      source,
++      [](gpointer data) -> gboolean {
++        (*static_cast<std::function<void()>*>(data))();
++        return G_SOURCE_REMOVE;
++      },
++      new std::function<void()>(std::move(task)),
++      [](gpointer data) { delete static_cast<std::function<void()>*>(data); });
++  g_source_attach(source, context_);
++  g_source_unref(source);
++}
++
++GDBusConnection* PortalThread::bus() {
++  if (bus_ && g_dbus_connection_is_closed(bus_)) {
++    g_dbus_connection_signal_unsubscribe(bus_, owner_signal_);
++    g_signal_handler_disconnect(bus_, closed_signal_);
++    g_clear_object(&bus_);
++  }
++  if (bus_) return bus_;
++  bus_ = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
++  if (!bus_) return nullptr;
++  // The process may share the connection, and so get the closed one again.
++  if (g_dbus_connection_is_closed(bus_)) {
++    g_clear_object(&bus_);
++    return nullptr;
++  }
++  owner_signal_ = g_dbus_connection_signal_subscribe(
++      bus_, kBus, kBus, "NameOwnerChanged", "/org/freedesktop/DBus", kDesktop,
++      G_DBUS_SIGNAL_FLAGS_NONE,
++      [](GDBusConnection*, const char*, const char*, const char*, const char*,
++         GVariant* parameters, gpointer) {
++        const char* owner_before = nullptr;
++        g_variant_get(parameters, "(&s&s&s)", nullptr, &owner_before, nullptr);
++        // A portal that only now starts was not asked anything yet.
++        if (*owner_before) PortalThread::Get().PortalGone();
++      },
++      nullptr, nullptr);
++  // Emitted on whichever thread made the connection.
++  closed_signal_ = g_signal_connect(
++      bus_, "closed",
++      G_CALLBACK(+[](GDBusConnection*, gboolean, GError*, gpointer) {
++        PortalThread::Get().Post([] { PortalThread::Get().PortalGone(); });
++      }),
++      nullptr);
++  return bus_;
++}
++
++void PortalThread::OnPortalGone(std::function<void()> listener) {
++  gone_listeners_.push_back(std::move(listener));
++}
++
++void PortalThread::PortalGone() {
++  for (const auto& listener : gone_listeners_) listener();
++}
++
++std::string PortalThread::NewToken() {
++  return "meteor" + std::to_string(getpid()) + "_" +
++         std::to_string(next_token_++);
++}
++
++std::string PortalThread::RequestPath(GDBusConnection* bus,
++                                      const std::string& token) {
++  std::string sender = g_dbus_connection_get_unique_name(bus) + 1;
++  for (char& c : sender) {
++    if (c == '.') c = '_';
++  }
++  return "/org/freedesktop/portal/desktop/request/" + sender + "/" + token;
++}
++
++}  // namespace libwebrtc
+diff --git a/libwebrtc/src/internal/portal_thread.h b/libwebrtc/src/internal/portal_thread.h
+new file mode 100644
+index 0000000..df6a986
+--- /dev/null
++++ b/libwebrtc/src/internal/portal_thread.h
+@@ -0,0 +1,51 @@
++// The thread the xdg portals are talked to on, with a GLib main context of
++// its own, so that their answers never wait for the app's UI thread.
++#ifndef LIB_WEBRTC_INTERNAL_PORTAL_THREAD_H_
++#define LIB_WEBRTC_INTERNAL_PORTAL_THREAD_H_
++
++#include <gio/gio.h>
++
++#include <cstdint>
++#include <functional>
++#include <string>
++#include <vector>
++
++namespace libwebrtc {
++
++class PortalThread {
++ public:
++  static PortalThread& Get();
++
++  // Runs |task| on the thread, always after the caller returned to it.
++  void Post(std::function<void()> task);
++
++  // The session bus, or null where there is none. Only on the thread.
++  GDBusConnection* bus();
++
++  // A handle token no other request of the process has. Only on the thread.
++  std::string NewToken();
++
++  // The path the portal gives the request named |token| of the connection
++  // |bus|.
++  std::string RequestPath(GDBusConnection* bus, const std::string& token);
++
++  // Has |listener| called on the thread, from then on, whenever whatever was
++  // asked of the portal will not be answered any more: the process that had
++  // the portal's name on the bus went away, or the bus did.
++  void OnPortalGone(std::function<void()> listener);
++
++ private:
++  PortalThread();
++  void PortalGone();
++
++  GMainContext* context_ = nullptr;
++  GDBusConnection* bus_ = nullptr;
++  guint owner_signal_ = 0;
++  gulong closed_signal_ = 0;
++  std::vector<std::function<void()>> gone_listeners_;
++  uint64_t next_token_ = 1;
++};
++
++}  // namespace libwebrtc
++
++#endif  // LIB_WEBRTC_INTERNAL_PORTAL_THREAD_H_
+diff --git a/libwebrtc/src/internal/vcm_capturer.cc b/libwebrtc/src/internal/vcm_capturer.cc
+index a72bc63..13a781a 100644
+--- a/libwebrtc/src/internal/vcm_capturer.cc
++++ b/libwebrtc/src/internal/vcm_capturer.cc
+@@ -15,6 +15,14 @@
+ #include <memory>
+ 
+ #include "modules/video_capture/video_capture_factory.h"
++#ifdef WEBRTC_USE_PIPEWIRE
++#include <tuple>
++
++#include "api/make_ref_counted.h"
++#include "modules/video_capture/linux/video_capture_pipewire.h"
++#include "modules/video_capture/video_capture_options.h"
++#include "system_wrappers/include/clock.h"
++#endif
+ #include "rtc_base/checks.h"
+ #include "rtc_base/logging.h"
+ 
+@@ -71,6 +79,62 @@ std::shared_ptr<VcmCapturer> VcmCapturer::Create(webrtc::Thread* worker_thread,
+   return vcm_capturer;
+ }
+ 
++#ifdef WEBRTC_USE_PIPEWIRE
++namespace {
++
++// How well a capability serves a request, smaller being better: first by
++// size, the smallest that covers what is asked or else the largest there is,
++// then by rate in the same way, and then raw frames before compressed ones.
++// A camera only gives the formats it lists, so one of them is asked for as
++// it is, and the frames are scaled to the request further on.
++std::tuple<int, int64_t, int, int64_t, int> Distance(
++    const VideoCaptureCapability& capability, size_t width, size_t height,
++    size_t fps) {
++  const int64_t area = int64_t{capability.width} * capability.height;
++  const bool covers = capability.width >= static_cast<int32_t>(width) &&
++                      capability.height >= static_cast<int32_t>(height);
++  // A rate of 0 is one the camera does not state.
++  const bool fast = capability.maxFPS == 0 ||
++                    capability.maxFPS >= static_cast<int32_t>(fps);
++  const int64_t rate = capability.maxFPS == 0 ? static_cast<int64_t>(fps)
++                                              : capability.maxFPS;
++  return {covers ? 0 : 1, covers ? area : -area, fast ? 0 : 1,
++          fast ? rate : -rate, capability.videoType == VideoType::kMJPEG};
++}
++
++}  // namespace
++
++std::shared_ptr<VcmCapturer> VcmCapturer::CreateForPipeWire(
++    webrtc::Thread* worker_thread,
++    std::shared_ptr<VideoCaptureOptions> options, uint32_t node,
++    const std::string& unique_id,
++    const std::vector<VideoCaptureCapability>& capabilities, size_t width,
++    size_t height, size_t target_fps) {
++  const VideoCaptureCapability* nearest = nullptr;
++  for (const VideoCaptureCapability& capability : capabilities) {
++    if (!nearest || Distance(capability, width, height, target_fps) <
++                        Distance(*nearest, width, height, target_fps)) {
++      nearest = &capability;
++    }
++  }
++  if (!nearest) {
++    return nullptr;
++  }
++  auto capturer = std::make_shared<VcmCapturer>(worker_thread);
++  auto module =
++      webrtc::make_ref_counted<videocapturemodule::VideoCaptureModulePipeWire>(
++          Clock::GetRealTimeClock(), options.get());
++  if (module->InitNode(node, unique_id.c_str()) != 0) {
++    return nullptr;
++  }
++  capturer->pipewire_options_ = std::move(options);
++  capturer->vcm_ = module;
++  capturer->vcm_->RegisterCaptureDataCallback(capturer.get());
++  capturer->capability_ = *nearest;
++  return capturer;
++}
++#endif
++
+ bool VcmCapturer::StartCapture() {
+   int32_t result = worker_thread_->BlockingCall(
+       [&] { return vcm_->StartCapture(capability_); });
+diff --git a/libwebrtc/src/internal/vcm_capturer.h b/libwebrtc/src/internal/vcm_capturer.h
+index 57b3f6e..db0d9c1 100644
+--- a/libwebrtc/src/internal/vcm_capturer.h
++++ b/libwebrtc/src/internal/vcm_capturer.h
+@@ -11,6 +11,7 @@
+ #define INTERNAL_VCM_CAPTURER_H_
+ 
+ #include <memory>
++#include <string>
+ #include <vector>
+ 
+ #include "api/scoped_refptr.h"
+@@ -19,6 +20,9 @@
+ #include "src/internal/video_capturer.h"
+ 
+ namespace webrtc {
++
++class VideoCaptureOptions;
++
+ namespace internal {
+ 
+ class VcmCapturer : public VideoCapturer,
+@@ -28,6 +32,16 @@ class VcmCapturer : public VideoCapturer,
+                                              size_t width, size_t height,
+                                              size_t target_fps,
+                                              size_t capture_device_index);
++#ifdef WEBRTC_USE_PIPEWIRE
++  // Captures the camera that is |node| of the PipeWire connection of
++  // |options|, in the one of its |capabilities| nearest to what is asked.
++  static std::shared_ptr<VcmCapturer> CreateForPipeWire(
++      webrtc::Thread* worker_thread,
++      std::shared_ptr<VideoCaptureOptions> options, uint32_t node,
++      const std::string& unique_id,
++      const std::vector<VideoCaptureCapability>& capabilities, size_t width,
++      size_t height, size_t target_fps);
++#endif
+   VcmCapturer(webrtc::Thread* worker_thread);
+ 
+   virtual ~VcmCapturer();
+@@ -45,6 +59,8 @@ class VcmCapturer : public VideoCapturer,
+             size_t capture_device_index);
+   void Destroy();
+ 
++  // The PipeWire connection vcm_ captures from, which it does not keep.
++  std::shared_ptr<VideoCaptureOptions> pipewire_options_;
+   webrtc::scoped_refptr<VideoCaptureModule> vcm_;
+   webrtc::Thread* worker_thread_ = nullptr;
+   VideoCaptureCapability capability_;
+diff --git a/libwebrtc/src/internal/video_capturer.cc b/libwebrtc/src/internal/video_capturer.cc
+index 88ef99b..b50a4c6 100644
+--- a/libwebrtc/src/internal/video_capturer.cc
++++ b/libwebrtc/src/internal/video_capturer.cc
+@@ -16,6 +16,7 @@
+ #include "api/video/i420_buffer.h"
+ #include "api/video/video_frame_buffer.h"
+ #include "api/video/video_rotation.h"
++#include "api/video_track_source_constraints.h"
+ #include "src/rtc_video_frame_impl.h"
+ 
+ namespace webrtc {
+@@ -104,6 +105,11 @@ bool VideoCapturer::ApplyProcessors(VideoFrame& frame) {
+   return true;
+ }
+ 
++void VideoCapturer::DeliverOnChangeOnly(double max_fps) {
++  broadcaster_.ProcessConstraints(
++      webrtc::VideoTrackSourceConstraints{.min_fps = 0, .max_fps = max_fps});
++}
++
+ webrtc::VideoSinkWants VideoCapturer::GetSinkWants() {
+   return broadcaster_.wants();
+ }
+diff --git a/libwebrtc/src/internal/video_capturer.h b/libwebrtc/src/internal/video_capturer.h
+index 4f951a3..41bbc6d 100644
+--- a/libwebrtc/src/internal/video_capturer.h
++++ b/libwebrtc/src/internal/video_capturer.h
+@@ -54,6 +54,9 @@ class VideoCapturer : public webrtc::VideoSourceInterface<VideoFrame> {
+ 
+  protected:
+   webrtc::VideoSinkWants GetSinkWants();
++  // Tells the sinks that frames come only when the picture changes, at most
++  // `max_fps` a second, so that an encoder repeats the last one by itself.
++  void DeliverOnChangeOnly(double max_fps);
+ 
+  private:
+   void UpdateVideoAdapter();
+diff --git a/libwebrtc/src/rtc_desktop_capturer_impl.cc b/libwebrtc/src/rtc_desktop_capturer_impl.cc
+index 84da594..34d15ca 100644
+--- a/libwebrtc/src/rtc_desktop_capturer_impl.cc
++++ b/libwebrtc/src/rtc_desktop_capturer_impl.cc
+@@ -23,6 +23,14 @@
+ #include "rtc_base/checks.h"
+ #include "rtc_base/logging.h"
+ #include "third_party/libyuv/include/libyuv.h"
++#ifdef WEBRTC_USE_PIPEWIRE
++#include <unistd.h>
++
++#include "modules/desktop_capture/linux/wayland/base_capturer_pipewire.h"
++#include "modules/desktop_capture/linux/wayland/screen_capture_portal_interface.h"
++#include "modules/desktop_capture/linux/wayland/screencast_portal.h"
++#include "src/internal/portal_screencast.h"
++#endif
+ #ifdef WEBRTC_WIN
+ #include "modules/desktop_capture/win/window_capture_utils.h"
+ #if defined(RTC_ENABLE_WIN_WGC)
+@@ -52,6 +60,42 @@ RTCDesktopCapturerOptions OptionsWithCursor(bool show_cursor) {
+   return options;
+ }
+ 
++#ifdef WEBRTC_USE_PIPEWIRE
++// Gives a PipeWire capturer the stream of a share the app opened, where the
++// capturer would otherwise ask the portal itself, on the thread that started
++// it and with no way to give up the question.
++class ShareStream : public webrtc::xdg_portal::ScreenCapturePortalInterface {
++ public:
++  ShareStream(int64_t share, std::function<void()> on_closed)
++      : share_(share), on_closed_(std::move(on_closed)) {}
++  ~ShareStream() override { PortalScreenCast::Release(share_); }
++
++  void set_notifier(webrtc::ScreenCastPortal::PortalNotifier* notifier) {
++    notifier_ = notifier;
++  }
++
++  void Start() override {
++    using webrtc::xdg_portal::RequestResponse;
++    std::optional<PortalScreenCast::Stream> stream =
++        PortalScreenCast::Take(share_, std::move(on_closed_));
++    if (!stream) {
++      notifier_->OnScreenCastRequestResult(RequestResponse::kError, 0, -1);
++      return;
++    }
++    notifier_->OnScreenCastRequestResult(RequestResponse::kSuccess,
++                                         stream->node, stream->fd);
++    // The capturer connected with a duplicate of its own, and the server
++    // only lets go of the stream once every one of them is closed.
++    close(stream->fd);
++  }
++
++ private:
++  const int64_t share_;
++  std::function<void()> on_closed_;
++  webrtc::ScreenCastPortal::PortalNotifier* notifier_ = nullptr;
++};
++#endif
++
+ #if defined(WEBRTC_WIN) && defined(RTC_ENABLE_WIN_WGC)
+ // Whether Windows lets this app capture without the WGC capture border: the
+ // system has GraphicsCaptureSession.IsBorderRequired (Windows 11) and
+@@ -174,6 +218,11 @@ RTCDesktopCapturerImpl::RTCDesktopCapturerImpl(
+   if (type == kScreen) {
+     options_.set_allow_pipewire(true);
+   }
++#endif
++#ifdef WEBRTC_USE_PIPEWIRE
++  if (type == kScreen && source.get() && PortalScreenCast::Available()) {
++    share_ = PortalScreenCast::ShareOf(source->id().std_string());
++  }
+ #endif
+   const bool showCursor = options.show_cursor;
+   const bool wants_borderless = !options.wgc_border_required;
+@@ -202,6 +251,26 @@ RTCDesktopCapturerImpl::RTCDesktopCapturerImpl(
+     }
+ #else
+     (void)wants_borderless;
++#endif
++#ifdef WEBRTC_USE_PIPEWIRE
++    if (share_ != 0) {
++      // The portal draws the cursor into the frames or leaves it out.
++      options_.set_prefer_cursor_embedded(showCursor);
++      auto stream = std::make_unique<ShareStream>(share_, [this] {
++        thread_->PostTask([this] {
++          if (stop_share_stream_) stop_share_stream_();
++        });
++      });
++      ShareStream* share_stream = stream.get();
++      auto capturer = std::make_unique<webrtc::BaseCapturerPipeWire>(
++          options_, std::move(stream));
++      share_stream->set_notifier(capturer.get());
++      stop_share_stream_ = [reader = capturer.get()] {
++        reader->OnScreenCastSessionClosed();
++      };
++      capturer_ = std::move(capturer);
++      return;
++    }
+ #endif
+     if (type == kScreen) {
+       if (showCursor) {
+@@ -264,7 +333,14 @@ RTCDesktopCapturerImpl::CaptureState RTCDesktopCapturerImpl::Start(
+     capture_delay_ = uint32_t(1000.0 / fps);
+   }
+ 
+-  if (source_id_ != -1) {
++  if (share_ != 0) {
++    if (share_started_) {
++      capture_state_ = CS_FAILED;
++      return capture_state_;
++    }
++    share_started_ = true;
++    DeliverOnChangeOnly(fps);
++  } else if (source_id_ != -1) {
+     // WGC creates its capture item when the source is selected: do it on
+     // the thread it captures on.
+     const bool selected = use_wgc_ ? thread_->BlockingCall([this] {
+@@ -301,6 +377,16 @@ void RTCDesktopCapturerImpl::Stop() {
+     }
+   }
+   capture_state_ = CS_STOPPED;
++#ifdef WEBRTC_USE_PIPEWIRE
++  if (share_ != 0) {
++    // Ends the share now, where the capturer may stay around for long, and
++    // without waiting for thread_, which may be waiting for this thread.
++    PortalScreenCast::Release(share_);
++    thread_->PostTask([this] {
++      if (stop_share_stream_) stop_share_stream_();
++    });
++  }
++#endif
+ }
+ 
+ bool RTCDesktopCapturerImpl::IsRunning() {
+@@ -313,6 +399,13 @@ int filterException(int code, PEXCEPTION_POINTERS ex) {
+ }
+ #endif
+ 
++void RTCDesktopCapturerImpl::AddOrUpdateSink(
++    webrtc::VideoSinkInterface<webrtc::VideoFrame>* sink,
++    const webrtc::VideoSinkWants& wants) {
++  webrtc::internal::VideoCapturer::AddOrUpdateSink(sink, wants);
++  sink_awaits_frame_ = true;
++}
++
+ void RTCDesktopCapturerImpl::OnCaptureResult(
+     webrtc::DesktopCapturer::Result result,
+     std::unique_ptr<webrtc::DesktopFrame> frame) {
+@@ -353,6 +446,13 @@ void RTCDesktopCapturerImpl::OnCaptureResult(
+     return;
+   }
+ 
++  // The portal's stream is read at the capture rate whether or not a new
++  // buffer came, and an unchanged screen is nothing to encode again.
++  if (share_ != 0 && !sink_awaits_frame_.exchange(false) &&
++      frame->updated_region().is_empty()) {
++    return;
++  }
++
+   int width = frame->size().width();
+   int height = frame->size().height();
+ #ifdef WEBRTC_WIN
+@@ -367,7 +467,11 @@ void RTCDesktopCapturerImpl::OnCaptureResult(
+   {
+     width = w_ > 0 ? w_ : width;
+     height = h_ > 0 ? h_ : height;
+-    if (!i420_buffer_ || !i420_buffer_.get() ||
++    if (share_ != 0) {
++      // An encoder keeps a share's last frame to repeat it, so the next one
++      // must not be written over it.
++      i420_buffer_ = share_buffers_.CreateI420Buffer(width, height);
++    } else if (!i420_buffer_ || !i420_buffer_.get() ||
+         i420_buffer_->width() * i420_buffer_->height() != width * height) {
+       i420_buffer_ = webrtc::I420Buffer::Create(width, height);
+     }
+diff --git a/libwebrtc/src/rtc_desktop_capturer_impl.h b/libwebrtc/src/rtc_desktop_capturer_impl.h
+index 43827c9..18e3d7a 100644
+--- a/libwebrtc/src/rtc_desktop_capturer_impl.h
++++ b/libwebrtc/src/rtc_desktop_capturer_impl.h
+@@ -17,8 +17,12 @@
+ #ifndef LIBWEBRTC_RTC_DESKTOP_CAPTURER_IMPL_HXX
+ #define LIBWEBRTC_RTC_DESKTOP_CAPTURER_IMPL_HXX
+ 
++#include <atomic>
++#include <functional>
++
+ #include "api/video/i420_buffer.h"
+ #include "api/video/video_frame.h"
++#include "common_video/include/video_frame_buffer_pool.h"
+ #include "include/rtc_desktop_capturer.h"
+ #include "include/rtc_desktop_device.h"
+ #include "include/rtc_types.h"
+@@ -69,6 +73,13 @@ class RTCDesktopCapturerImpl : public RTCDesktopCapturer,
+ 
+   bool IsCaptureBorderHidden() override { return border_hidden_; }
+ 
++  // Whether this captures a share of the ScreenCast portal, whose frames are
++  // sent as screen content and only when the screen changed.
++  bool IsPortalShare() const { return share_ != 0; }
++
++  void AddOrUpdateSink(webrtc::VideoSinkInterface<webrtc::VideoFrame>* sink,
++                       const webrtc::VideoSinkWants& wants) override;
++
+  protected:
+   virtual void OnCaptureResult(
+       webrtc::DesktopCapturer::Result result,
+@@ -96,6 +107,17 @@ class RTCDesktopCapturerImpl : public RTCDesktopCapturer,
+   uint32_t w_ = 0;
+   uint32_t h_ = 0;
+   bool focus_window_ = true;
++  // The share of the ScreenCast portal this captures, see
++  // internal/portal_screencast.h, or 0 for any other source.
++  int64_t share_ = 0;
++  // A share's stream is taken by the first start, and is over with its stop.
++  bool share_started_ = false;
++  webrtc::VideoFrameBufferPool share_buffers_;
++  // Set when a sink came or changed what it wants, which must not wait for
++  // the screen to change to see a frame of a share.
++  std::atomic<bool> sink_awaits_frame_{false};
++  // Stops reading the stream of share_. Set and called on thread_.
++  std::function<void()> stop_share_stream_;
+   // Whether capturer_ captures with Windows.Graphics.Capture. Set on thread_
+   // in the constructor.
+   bool use_wgc_ = false;
+diff --git a/libwebrtc/src/rtc_desktop_media_list_impl.cc b/libwebrtc/src/rtc_desktop_media_list_impl.cc
+index a777bcb..0b863d4 100644
+--- a/libwebrtc/src/rtc_desktop_media_list_impl.cc
++++ b/libwebrtc/src/rtc_desktop_media_list_impl.cc
+@@ -24,11 +24,24 @@
+ #include "modules/desktop_capture/win/window_capture_utils.h"
+ #endif
+ 
++#ifdef WEBRTC_USE_PIPEWIRE
++#include "src/internal/portal_screencast.h"
++#endif
++
+ #include <fstream>
+ #include <iostream>
+ 
+ namespace libwebrtc {
+ 
++string MediaSourceImpl::id() const {
++#ifdef WEBRTC_USE_PIPEWIRE
++  if (is_portal_share) {
++    return string(PortalScreenCast::SourceId(source.id));
++  }
++#endif
++  return string(std::to_string(source.id));
++}
++
+ RTCDesktopMediaListImpl::RTCDesktopMediaListImpl(DesktopType type,
+                                                  webrtc::Thread* signaling_thread)
+     : thread_(webrtc::Thread::Create()),
+@@ -45,6 +58,12 @@ RTCDesktopMediaListImpl::RTCDesktopMediaListImpl(DesktopType type,
+   if (type == kScreen) {
+     options_.set_allow_pipewire(true);
+   }
++#endif
++#ifdef WEBRTC_USE_PIPEWIRE
++  portal_shares_ = type == kScreen && PortalScreenCast::Available();
++  if (portal_shares_) {
++    return;
++  }
+ #endif
+   callback_ = std::make_unique<CallbackProxy>();
+   thread_->BlockingCall([this, type] {
+@@ -73,8 +92,18 @@ int32_t RTCDesktopMediaListImpl::UpdateSourceList(bool force_reload,
+   }
+ 
+   webrtc::DesktopCapturer::SourceList new_sources;
+-  thread_->BlockingCall(
+-      [this, &new_sources] { capturer_->GetSourceList(&new_sources); });
++  if (portal_shares_) {
++#ifdef WEBRTC_USE_PIPEWIRE
++    for (int64_t share : PortalScreenCast::Ready()) {
++      webrtc::DesktopCapturer::Source source;
++      source.id = static_cast<webrtc::DesktopCapturer::SourceId>(share);
++      new_sources.push_back(source);
++    }
++#endif
++  } else {
++    thread_->BlockingCall(
++        [this, &new_sources] { capturer_->GetSourceList(&new_sources); });
++  }
+ 
+   typedef std::set<webrtc::DesktopCapturer::SourceId> SourceSet;
+   SourceSet new_source_set;
+@@ -106,6 +135,7 @@ int32_t RTCDesktopMediaListImpl::UpdateSourceList(bool force_reload,
+       if (old_source_set.find(new_sources[i].id) == old_source_set.end()) {
+         auto source =
+             new RefCountedObject<MediaSourceImpl>(this, new_sources[i], type_);
++        source->is_portal_share = portal_shares_;
+         sources_.insert(sources_.begin() + i, source);
+         GetThumbnail(source, true);
+         if (observer_) {
+@@ -158,6 +188,9 @@ int32_t RTCDesktopMediaListImpl::UpdateSourceList(bool force_reload,
+ 
+ bool RTCDesktopMediaListImpl::GetThumbnail(scoped_refptr<MediaSource> source,
+                                            bool notify) {
++  if (portal_shares_) {
++    return true;
++  }
+   thread_->PostTask([this, source, notify] {
+     MediaSourceImpl* source_impl = static_cast<MediaSourceImpl*>(source.get());
+     if (capturer_->SelectSource(source_impl->source_id())) {
+diff --git a/libwebrtc/src/rtc_desktop_media_list_impl.h b/libwebrtc/src/rtc_desktop_media_list_impl.h
+index 230a03e..9da6a46 100644
+--- a/libwebrtc/src/rtc_desktop_media_list_impl.h
++++ b/libwebrtc/src/rtc_desktop_media_list_impl.h
+@@ -39,9 +39,11 @@ class MediaSourceImpl : public MediaSource {
+ 
+   webrtc::DesktopCapturer::Source source;
+ 
+-  virtual string id() const override {
+-    return string(std::to_string(source.id));
+-  }
++  // Whether the source is a share of the ScreenCast portal, see
++  // internal/portal_screencast.h, which source.id is then the number of.
++  bool is_portal_share = false;
++
++  virtual string id() const override;
+ 
+   // source id
+   webrtc::DesktopCapturer::SourceId source_id() const { return source.id; }
+@@ -117,6 +119,9 @@ class RTCDesktopMediaListImpl : public RTCDesktopMediaList {
+   };
+ 
+  private:
++  // Whether the sources are the shares of the ScreenCast portal that are
++  // ready, of which only the portal has the names and the pictures.
++  bool portal_shares_ = false;
+   std::unique_ptr<CallbackProxy> callback_;
+   webrtc::DesktopCaptureOptions options_;
+   std::unique_ptr<webrtc::DesktopCapturer> capturer_;
+diff --git a/libwebrtc/src/rtc_video_device_impl.cc b/libwebrtc/src/rtc_video_device_impl.cc
+index 9f059a3..ec57158 100644
+--- a/libwebrtc/src/rtc_video_device_impl.cc
++++ b/libwebrtc/src/rtc_video_device_impl.cc
+@@ -1,14 +1,96 @@
+ #include "rtc_video_device_impl.h"
+ 
++#include <algorithm>
++#include <cstring>
++#include <vector>
++
+ #include "modules/video_capture/video_capture_factory.h"
++#ifdef WEBRTC_USE_PIPEWIRE
++#include "modules/video_capture/linux/pipewire_session.h"
++#include "src/internal/portal_camera.h"
++#endif
+ 
+ namespace libwebrtc {
+ 
++#ifdef WEBRTC_USE_PIPEWIRE
++namespace {
++
++using Camera = webrtc::videocapturemodule::PipeWireSession::Camera;
++
++// The cameras of the connection the Camera portal gave, or none without one:
++// listing never asks the user, see portal_camera.h.
++std::vector<Camera> PortalCameras(
++    std::shared_ptr<webrtc::VideoCaptureOptions>* connection = nullptr) {
++  std::shared_ptr<webrtc::VideoCaptureOptions> session =
++      PortalCamera::Session();
++  if (connection) *connection = session;
++  if (!session) return {};
++  return session->pipewire_session()->Cameras();
++}
++
++void CopyTruncated(const std::string& from, char* to, uint32_t size) {
++  if (!to || size == 0) return;
++  const size_t length = std::min<size_t>(from.size(), size - 1);
++  memcpy(to, from.data(), length);
++  to[length] = 0;
++}
++
++// Whether |name| is what the caller was given for |camera|, in full or cut
++// down to its buffer.
++bool Named(const std::string& unique_id,
++           const std::string& display_name,
++           const std::string& name) {
++  for (const std::string* known : {&unique_id, &display_name}) {
++    if (name.empty() || known->empty()) continue;
++    if (*known == name) return true;
++    if (name.size() >= 255 && known->compare(0, name.size(), name) == 0) {
++      return true;
++    }
++  }
++  return false;
++}
++
++bool Named(const Camera& camera, const std::string& name) {
++  return Named(camera.unique_id, camera.display_name, name);
++}
++
++// The camera a caller means by |index| and |name|. Where the index was
++// listed under that name it is that very camera, or none once it is gone,
++// rather than another one that has the index or the name by now.
++const Camera* ChooseCamera(const std::vector<Camera>& cameras,
++                           const ListedCamera* listed,
++                           uint32_t index,
++                           const std::string& name) {
++  if (listed && Named(listed->unique_id, listed->display_name, name)) {
++    for (const Camera& camera : cameras) {
++      if (camera.id == listed->node && camera.unique_id == listed->unique_id) {
++        return &camera;
++      }
++    }
++    return nullptr;
++  }
++  if (index < cameras.size() && Named(cameras[index], name)) {
++    return &cameras[index];
++  }
++  for (const Camera& camera : cameras) {
++    if (Named(camera, name)) return &camera;
++  }
++  return index < cameras.size() ? &cameras[index] : nullptr;
++}
++
++}  // namespace
++#endif
++
+ RTCVideoDeviceImpl::RTCVideoDeviceImpl(webrtc::Thread* worker_thread)
+     : device_info_(webrtc::VideoCaptureFactory::CreateDeviceInfo()),
+       worker_thread_(worker_thread) {}
+ 
+ uint32_t RTCVideoDeviceImpl::NumberOfDevices() {
++#ifdef WEBRTC_USE_PIPEWIRE
++  if (PortalCamera::InSandbox()) {
++    return static_cast<uint32_t>(PortalCameras().size());
++  }
++#endif
+   if (!device_info_) {
+     return 0;
+   }
+@@ -20,6 +102,25 @@ int32_t RTCVideoDeviceImpl::GetDeviceName(
+     char* deviceUniqueIdUTF8, uint32_t deviceUniqueIdUTF8Length,
+     char* productUniqueIdUTF8 /*= 0*/,
+     uint32_t productUniqueIdUTF8Length /*= 0*/) {
++#ifdef WEBRTC_USE_PIPEWIRE
++  if (PortalCamera::InSandbox()) {
++    const std::vector<Camera> cameras = PortalCameras();
++    if (deviceNumber >= cameras.size()) {
++      return -1;
++    }
++    const Camera& camera = cameras[deviceNumber];
++    {
++      std::lock_guard<std::mutex> guard(listed_lock_);
++      listed_[deviceNumber] =
++          ListedCamera{camera.id, camera.unique_id, camera.display_name};
++    }
++    CopyTruncated(camera.display_name, deviceNameUTF8, deviceNameLength);
++    CopyTruncated(camera.unique_id, deviceUniqueIdUTF8,
++                  deviceUniqueIdUTF8Length);
++    CopyTruncated("", productUniqueIdUTF8, productUniqueIdUTF8Length);
++    return 0;
++  }
++#endif
+   if (!device_info_) {
+     return -1;
+   }
+@@ -37,6 +138,34 @@ scoped_refptr<RTCVideoCapturer> RTCVideoDeviceImpl::Create(const char* name,
+                                                            size_t width,
+                                                            size_t height,
+                                                            size_t target_fps) {
++#ifdef WEBRTC_USE_PIPEWIRE
++  if (PortalCamera::InSandbox()) {
++    std::shared_ptr<webrtc::VideoCaptureOptions> connection;
++    const std::vector<Camera> cameras = PortalCameras(&connection);
++    const std::string wanted = name ? name : "";
++    const Camera* chosen = nullptr;
++    {
++      std::lock_guard<std::mutex> guard(listed_lock_);
++      auto found = listed_.find(index);
++      chosen = ChooseCamera(cameras,
++                            found == listed_.end() ? nullptr : &found->second,
++                            index, wanted);
++    }
++    if (!chosen) {
++      return nullptr;
++    }
++    auto capturer = worker_thread_->BlockingCall([&] {
++      return webrtc::internal::VcmCapturer::CreateForPipeWire(
++          worker_thread_, connection, chosen->id, chosen->unique_id,
++          chosen->capabilities, width, height, target_fps);
++    });
++    if (capturer == nullptr) {
++      return nullptr;
++    }
++    return scoped_refptr<RTCVideoCapturerImpl>(
++        new RefCountedObject<RTCVideoCapturerImpl>(capturer));
++  }
++#endif
+   auto vcm = worker_thread_->BlockingCall([&, width, height, target_fps]{
+     return webrtc::internal::VcmCapturer::Create(worker_thread_, width, height,
+                                                  target_fps, index);
+diff --git a/libwebrtc/src/rtc_video_device_impl.h b/libwebrtc/src/rtc_video_device_impl.h
+index 2f28cb5..228c04d 100644
+--- a/libwebrtc/src/rtc_video_device_impl.h
++++ b/libwebrtc/src/rtc_video_device_impl.h
+@@ -1,7 +1,10 @@
+ #ifndef LIB_WEBRTC_VIDEO_DEVICE_IMPL_HXX
+ #define LIB_WEBRTC_VIDEO_DEVICE_IMPL_HXX
+ 
++#include <map>
+ #include <memory>
++#include <mutex>
++#include <string>
+ 
+ #include "modules/video_capture/video_capture.h"
+ #include "rtc_base/thread.h"
+@@ -36,6 +39,13 @@ class RTCVideoCapturerImpl : public RTCVideoCapturer {
+   std::shared_ptr<webrtc::internal::VideoCapturer> video_capturer_;
+ };
+ 
++// A camera of the Camera portal as it was listed.
++struct ListedCamera {
++  uint32_t node;
++  std::string unique_id;
++  std::string display_name;
++};
++
+ class RTCVideoDeviceImpl : public RTCVideoDevice {
+  public:
+   RTCVideoDeviceImpl(webrtc::Thread* worker_thread);
+@@ -54,6 +64,11 @@ class RTCVideoDeviceImpl : public RTCVideoDevice {
+                                          size_t target_fps) override;
+ 
+  private:
++  // What an index named when the cameras of the Camera portal were last
++  // listed. They come and go between listing and opening, which moves the
++  // indexes, and several of them may have one name.
++  std::mutex listed_lock_;
++  std::map<uint32_t, ListedCamera> listed_;
+   std::unique_ptr<webrtc::VideoCaptureModule::DeviceInfo> device_info_;
+   webrtc::Thread* worker_thread_ = nullptr;
+ };

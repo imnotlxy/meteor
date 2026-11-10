@@ -9,6 +9,7 @@ import 'package:meteor/services/call/call_media_engine.dart';
 import 'package:meteor/services/call/call_media_guard_record.dart';
 import 'package:meteor/services/call/call_media_room.dart';
 import 'package:meteor/services/call/call_session_link.dart';
+import 'package:meteor/services/call/camera_portal.dart';
 import 'package:meteor/services/call/pulse_audio_probe.dart';
 import 'package:meteor/services/native/hub.dart';
 
@@ -273,6 +274,35 @@ class FakeCatalog implements CallDeviceCatalog {
   Stream<void> get changes => changed.stream;
 }
 
+class FakeCameraRequest implements CameraRequest {
+  final answer = Completer<CameraAccess>();
+  var cancelled = false;
+
+  @override
+  Future<CameraAccess> get answered => answer.future;
+
+  @override
+  void cancel() => cancelled = true;
+}
+
+/// A sandbox's portal: each question waits for the test to answer it.
+class FakeCameraPortal implements CameraPortal {
+  final asked = <FakeCameraRequest>[];
+
+  @override
+  CameraRequest? ask() {
+    final request = FakeCameraRequest();
+    asked.add(request);
+    return request;
+  }
+
+  @override
+  Stream<void> get changes => const Stream.empty();
+
+  @override
+  Future<void>? get questionAnswered => null;
+}
+
 const mic1 = MediaDevice('mic1', 'Mic 1', 'audioinput', null);
 const mic2 = MediaDevice('mic2', 'Mic 2', 'audioinput', null);
 const cam1 = MediaDevice('cam1', 'Cam 1', 'videoinput', null);
@@ -289,6 +319,7 @@ class Harness {
       audioInput: true,
       audioOutput: true,
     ),
+    CameraPortal? cameraPortal,
   }) {
     link = FakeLink(initial ?? session(own: OwnCallState.idle), log);
     controller = CallMediaController(
@@ -314,6 +345,7 @@ class Harness {
       devices: catalog,
       choice: choice,
       firstReconnectDelay: reconnectDelay,
+      cameraPortal: cameraPortal,
     );
   }
 
@@ -940,6 +972,127 @@ void main() {
       await h.connected();
 
       expect(h.log, containsAllInOrder(['microphone false', 'camera true']));
+    });
+  });
+
+  group('cameras of the portal', () {
+    test('the camera is captured once the user allows the cameras, which are '
+        'listed from then on, and the call goes on meanwhile', () async {
+      final portal = FakeCameraPortal();
+      final h = Harness(initial: session(), cameraPortal: portal);
+      await h.controller.start();
+      await h.connected();
+
+      await h.controller.setCameraEnabled(true);
+      await h.controller.setMicrophoneEnabled(false);
+      expect(portal.asked, hasLength(1));
+      expect(h.log, isNot(contains('camera true')));
+      expect(h.log.last, 'microphone false');
+
+      h.catalog.devices = [cam1];
+      portal.asked.single.answer.complete(CameraAccess.allowed);
+      await h.until((state) => state.local.cameraOn);
+
+      expect(h.state.devices.videoInputs, [cam1]);
+      expect(h.state.local.cameraFailed, isFalse);
+    });
+
+    test(
+      'turning the camera on again asks the portal again, so that a '
+      'PipeWire connection lost meanwhile is made anew before capturing',
+      () async {
+        final portal = FakeCameraPortal();
+        final h = Harness(initial: session(), cameraPortal: portal);
+        await h.controller.start();
+        await h.connected();
+        await h.controller.setCameraEnabled(true);
+        portal.asked.single.answer.complete(CameraAccess.allowed);
+        await h.until((state) => state.local.cameraOn);
+        await h.controller.setCameraEnabled(false);
+        h.log.clear();
+
+        await h.controller.setCameraEnabled(true);
+        expect(portal.asked, hasLength(2));
+        expect(h.log, isNot(contains('camera true')));
+        portal.asked.last.answer.complete(CameraAccess.allowed);
+        await h.until((state) => state.local.cameraOn);
+        expect(h.log, contains('camera true'));
+
+        await h.controller.leave();
+        await h.controller.join(CallIntent.video, camera: true);
+        expect(portal.asked, hasLength(3));
+      },
+    );
+
+    test('cameras the user does not allow, or that fail, fail the camera '
+        'without capturing', () async {
+      for (final access in [CameraAccess.denied, CameraAccess.failed]) {
+        final portal = FakeCameraPortal();
+        final h = Harness(initial: session(), cameraPortal: portal);
+        await h.controller.start();
+        await h.connected();
+
+        await h.controller.setCameraEnabled(true);
+        portal.asked.single.answer.complete(access);
+        await h.until((state) => state.local.cameraFailed);
+
+        expect(h.log, isNot(contains('camera true')));
+        expect(h.state.local.cameraOn, isFalse);
+        expect(h.state.phase, CallMediaPhase.connected);
+      }
+    });
+
+    test('a video call asks when joining, and captures once connected and '
+        'allowed', () async {
+      final portal = FakeCameraPortal();
+      final h = Harness(cameraPortal: portal);
+      await h.controller.start();
+
+      await h.controller.join(CallIntent.video, camera: true);
+      expect(portal.asked, hasLength(1));
+      h.link.tell(session());
+      await h.connected();
+      expect(h.log, isNot(contains('camera true')));
+
+      portal.asked.single.answer.complete(CameraAccess.allowed);
+      await h.until((state) => state.local.cameraOn);
+    });
+
+    test('a voice call never asks', () async {
+      final portal = FakeCameraPortal();
+      final h = Harness(cameraPortal: portal);
+      await h.controller.start();
+
+      await h.controller.join(CallIntent.audio);
+      h.link.tell(session());
+      await h.connected();
+
+      expect(portal.asked, isEmpty);
+    });
+
+    test('turning the camera off, leaving or closing while the user is '
+        'asked stops waiting for the answer', () async {
+      final portal = FakeCameraPortal();
+      final h = Harness(initial: session(), cameraPortal: portal);
+      await h.controller.start();
+      await h.connected();
+
+      await h.controller.setCameraEnabled(true);
+      await h.controller.setCameraEnabled(false);
+      expect(portal.asked.single.cancelled, isTrue);
+      portal.asked.single.answer.complete(CameraAccess.allowed);
+      await pumpEventQueue();
+      expect(h.log, isNot(contains('camera true')));
+
+      await h.controller.setCameraEnabled(true);
+      expect(portal.asked, hasLength(2));
+      await h.controller.leave();
+      expect(portal.asked.last.cancelled, isTrue);
+
+      await h.controller.join(CallIntent.video, camera: true);
+      expect(portal.asked, hasLength(3));
+      await h.controller.dispose();
+      expect(portal.asked.last.cancelled, isTrue);
     });
   });
 

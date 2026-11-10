@@ -58,6 +58,9 @@ app.*.map.json
 /flatpak-repo/
 /meteor.flatpak
 
+# The patched libwebrtc `just libwebrtc` builds
+/linux/libwebrtc/
+
 # SwiftPM pins exist only with FCM enabled; tool/fcm.sh copies them in from
 # packages/meteor_fcm/apple
 /ios/**/xcshareddata/swiftpm/Package.resolved

@@ -21,6 +21,8 @@ import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/call/call_alerts.dart';
 import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/call/call_system.dart';
+import 'package:meteor/services/call/camera_portal.dart';
+import 'package:meteor/services/call/camera_question_exit.dart';
 import 'package:meteor/services/chat_backgrounds.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/linux_window_frame.dart';
@@ -167,6 +169,9 @@ class _MainAppState extends State<MainApp> {
   );
   StreamSubscription<TelecomAction>? _callSystemActions;
   final _callAlertOutlets = CallAlertOutlets.forPlatform();
+  final _cameraQuestionExit = CameraQuestionExit(
+    portal: NativeCameraPortal.native,
+  );
   HubException? _startupFailure;
 
   /// Counts the sessions shown, so that the next account's room list starts
@@ -216,6 +221,7 @@ class _MainAppState extends State<MainApp> {
     _listener = AppLifecycleListener(
       onStateChange: (state) {
         _notificationCoordinator.setLifecycle(state);
+        _cameraQuestionExit.lifecycleChanged(state);
         _ownPresenceReporter.setLifecycle(state);
         if (state != AppLifecycleState.resumed) {
           unawaited(ComposerDraftRegistry.instance.flushAll());
@@ -228,6 +234,7 @@ class _MainAppState extends State<MainApp> {
       onExitRequested: () async {
         await ComposerDraftRegistry.instance.flushAll();
         await _leaveCalls();
+        if (!await _cameraQuestionExit.mayExit()) return AppExitResponse.cancel;
         await _notificationCoordinator.stop();
         return AppExitResponse.exit;
       },

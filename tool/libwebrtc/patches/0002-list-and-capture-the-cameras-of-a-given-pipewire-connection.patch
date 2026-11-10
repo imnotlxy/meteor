@@ -1,0 +1,337 @@
+Lets a caller that holds a PipeWire connection of the Camera portal list its
+cameras from any thread, tell that the PipeWire server went away, and capture
+one camera by its node where several have one name. A capability's rate is a
+whole number, so 30000/1001 is asked for as the range 29 to 30. A camera that
+hands over every plane as a data block of its own, as I420 and NV12 ones do,
+gets its planes packed, where only the first block was read. Whoever holds the
+session can hear of cameras that come or go after the first listing. A server
+that goes away before the first listing fails the initialisation, which
+nothing ended then.
+
+diff --git a/modules/video_capture/linux/pipewire_session.cc b/modules/video_capture/linux/pipewire_session.cc
+index ba841a7..66905ac 100644
+--- a/modules/video_capture/linux/pipewire_session.cc
++++ b/modules/video_capture/linux/pipewire_session.cc
+@@ -24,6 +24,7 @@
+ #include <spa/utils/type.h>
+ 
+ #include <algorithm>
++#include <cerrno>
+ #include <cstdint>
+ #include <cstdio>
+ #include <cstring>
+@@ -88,14 +89,20 @@ PipeWireNode::PipeWireNodePtr PipeWireNode::Create(PipeWireSession* session,
+   return PipeWireNodePtr(new PipeWireNode(session, id, props));
+ }
+ 
++// A node need not have every property.
++static std::string PropertyOrEmpty(const spa_dict* props, const char* key) {
++  const char* value = spa_dict_lookup(props, key);
++  return value ? value : "";
++}
++
+ RTC_NO_SANITIZE("cfi-icall")
+ PipeWireNode::PipeWireNode(PipeWireSession* session,
+                            uint32_t id,
+                            const spa_dict* props)
+     : session_(session),
+       id_(id),
+-      display_name_(spa_dict_lookup(props, PW_KEY_NODE_DESCRIPTION)),
+-      unique_id_(spa_dict_lookup(props, PW_KEY_NODE_NAME)) {
++      display_name_(PropertyOrEmpty(props, PW_KEY_NODE_DESCRIPTION)),
++      unique_id_(PropertyOrEmpty(props, PW_KEY_NODE_NAME)) {
+   RTC_LOG(LS_VERBOSE) << "Found Camera: " << display_name_;
+ 
+   proxy_ = static_cast<pw_proxy*>(pw_registry_bind(
+@@ -416,6 +423,50 @@ void PipeWireSession::OnCoreError(void* data,
+                                   int res,
+                                   const char* message) {
+   RTC_LOG(LS_ERROR) << "PipeWire remote error: " << message;
++
++  if (id != PW_ID_CORE)
++    return;
++
++  PipeWireSession* that = static_cast<PipeWireSession*>(data);
++  if (that->status_ == VideoCaptureOptions::Status::UNINITIALIZED) {
++    // Nothing answers the first listing any more, so whoever waits for
++    // Init() would wait forever.
++    that->lost_ = true;
++    that->Finish(VideoCaptureOptions::Status::ERROR);
++  } else if (res == -EPIPE) {
++    that->lost_ = true;
++    that->NotifyChange();
++  }
++}
++
++void PipeWireSession::SetChangeCallback(std::function<void()> callback) {
++  webrtc::MutexLock lock(&callback_lock_);
++  change_callback_ = std::move(callback);
++}
++
++void PipeWireSession::NotifyChange() {
++  webrtc::MutexLock lock(&callback_lock_);
++  if (change_callback_)
++    change_callback_();
++}
++
++std::vector<PipeWireSession::Camera> PipeWireSession::Cameras() {
++  std::vector<Camera> cameras;
++  if (!pw_main_loop_)
++    return cameras;
++
++  PipeWireThreadLoopLock thread_loop_lock(pw_main_loop_);
++  for (const auto& node : nodes_) {
++    std::vector<VideoCaptureCapability> capabilities = node->capabilities();
++    if (capabilities.empty())
++      continue;
++    cameras.push_back({.id = node->id(),
++                       .display_name = node->display_name(),
++                       .unique_id = node->unique_id(),
++                       .model_id = node->model_id(),
++                       .capabilities = std::move(capabilities)});
++  }
++  return cameras;
+ }
+ 
+ // static
+@@ -433,6 +484,7 @@ void PipeWireSession::OnCoreDone(void* data, uint32_t id, int seq) {
+                     });
+ 
+       that->Finish(VideoCaptureOptions::Status::SUCCESS);
++      that->NotifyChange();
+     }
+   }
+ }
+@@ -475,6 +527,7 @@ void PipeWireSession::OnRegistryGlobalRemove(void* data, uint32_t id) {
+   std::erase_if(that->nodes_, [id](const PipeWireNode::PipeWireNodePtr& node) {
+     return node->id() == id;
+   });
++  that->NotifyChange();
+ }
+ 
+ void PipeWireSession::Finish(VideoCaptureOptions::Status status) {
+diff --git a/modules/video_capture/linux/pipewire_session.h b/modules/video_capture/linux/pipewire_session.h
+index f03ada7..6bc557a 100644
+--- a/modules/video_capture/linux/pipewire_session.h
++++ b/modules/video_capture/linux/pipewire_session.h
+@@ -16,6 +16,8 @@
+ #include <spa/utils/dict.h>
+ #include <spa/utils/hook.h>
+ 
++#include <atomic>
++#include <functional>
+ #include <cstdint>
+ #include <deque>
+ #include <memory>
+@@ -111,6 +113,27 @@ class PipeWireSession : public webrtc::RefCountedNonVirtual<PipeWireSession> {
+     return nodes_;
+   }
+ 
++  // A camera as it was when Cameras() was called.
++  struct Camera {
++    uint32_t id;
++    std::string display_name;
++    std::string unique_id;
++    std::string model_id;
++    std::vector<VideoCaptureCapability> capabilities;
++  };
++  // The cameras that have formats to capture, copied under the loop's lock:
++  // nodes() is only safe to read on the PipeWire thread, which keeps adding
++  // and removing cameras after Init() finished.
++  std::vector<Camera> Cameras();
++  // Whether the PipeWire server went away, which this session never recovers
++  // from: a new one needs a new connection.
++  bool lost() const { return lost_.load(); }
++  // Has `callback` called on the PipeWire thread, from then on, whenever
++  // Cameras() may give something else or lost() turned true. Cameras show up
++  // when the session manager lets this connection see them, which may be
++  // after Init() finished with none.
++  void SetChangeCallback(std::function<void()> callback);
++
+   friend class CameraPortalNotifier;
+   friend class PipeWireNode;
+   friend class VideoCaptureModulePipeWire;
+@@ -143,6 +166,9 @@ class PipeWireSession : public webrtc::RefCountedNonVirtual<PipeWireSession> {
+   VideoCaptureOptions::Callback* callback_ RTC_GUARDED_BY(&callback_lock_) =
+       nullptr;
+ 
++  void NotifyChange();
++  std::function<void()> change_callback_ RTC_GUARDED_BY(&callback_lock_);
++
+   VideoCaptureOptions::Status status_;
+ 
+   std::unique_ptr<PipeWireInitializer> pw_initializer_;
+@@ -155,6 +181,7 @@ class PipeWireSession : public webrtc::RefCountedNonVirtual<PipeWireSession> {
+   struct spa_hook registry_listener_;
+ 
+   int sync_seq_ = 0;
++  std::atomic<bool> lost_{false};
+ 
+   std::deque<PipeWireNode::PipeWireNodePtr> nodes_;
+   std::unique_ptr<CameraPortal> portal_;
+diff --git a/modules/video_capture/linux/video_capture_pipewire.cc b/modules/video_capture/linux/video_capture_pipewire.cc
+index c83867e..1458900 100644
+--- a/modules/video_capture/linux/video_capture_pipewire.cc
++++ b/modules/video_capture/linux/video_capture_pipewire.cc
+@@ -127,6 +127,20 @@ int32_t VideoCaptureModulePipeWire::Init(const char* deviceUniqueId) {
+   return 0;
+ }
+ 
++int32_t VideoCaptureModulePipeWire::InitNode(uint32_t node_id,
++                                             const char* deviceUniqueId) {
++  RTC_CHECK_RUNS_SERIALIZED(&capture_checker_);
++  RTC_DCHECK_RUN_ON(&api_checker_);
++
++  node_id_ = node_id;
++
++  const int len = strlen(deviceUniqueId);
++  _deviceUniqueId = new (std::nothrow) char[len + 1];
++  memcpy(_deviceUniqueId, deviceUniqueId, len + 1);
++
++  return 0;
++}
++
+ static spa_pod* BuildFormat(spa_pod_builder* builder,
+                             VideoType video_type,
+                             uint32_t width,
+@@ -158,10 +172,16 @@ static spa_pod* BuildFormat(spa_pod_builder* builder,
+ 
+   // Framerate can be also set to 0 to be unspecified
+   if (frame_rate) {
++    // A capability holds its rate cut down to a whole number, so 30000/1001
++    // is asked for as 29, which matches it only as a range.
+     spa_fraction framerate =
+         spa_fraction{.num = static_cast<uint32_t>(frame_rate), .denom = 1};
+-    spa_pod_builder_add(builder, SPA_FORMAT_VIDEO_framerate,
+-                        SPA_POD_Fraction(&framerate), 0);
++    spa_fraction next_framerate =
++        spa_fraction{.num = static_cast<uint32_t>(frame_rate) + 1, .denom = 1};
++    spa_pod_builder_add(
++        builder, SPA_FORMAT_VIDEO_framerate,
++        SPA_POD_CHOICE_RANGE_Fraction(&framerate, &framerate, &next_framerate),
++        0);
+   } else {
+     // Default to some reasonable values
+     spa_fraction preferred_frame_rate =
+@@ -450,6 +470,74 @@ static VideoRotation VideorotationFromPipeWireTransform(uint32_t transform) {
+   }
+ }
+ 
++namespace {
++
++struct PlaneRows {
++  size_t row_bytes;
++  size_t rows;
++};
++
++std::vector<PlaneRows> PlanesOf(const VideoCaptureCapability& format) {
++  const size_t width = format.width;
++  const size_t height = format.height;
++  const size_t chroma_width = (width + 1) / 2;
++  const size_t chroma_height = (height + 1) / 2;
++  switch (format.videoType) {
++    case VideoType::kI420:
++      return {{width, height},
++              {chroma_width, chroma_height},
++              {chroma_width, chroma_height}};
++    case VideoType::kNV12:
++      return {{width, height}, {2 * chroma_width, chroma_height}};
++    default:
++      return {};
++  }
++}
++
++// A source may hand over every plane as a data block of its own, with rows
++// as long as it likes, where IncomingFrame takes one block of unpadded rows.
++bool PackPlanes(const spa_buffer& buffer,
++                const VideoCaptureCapability& format,
++                std::vector<uint8_t>* packed) {
++  const std::vector<PlaneRows> planes = PlanesOf(format);
++  if (planes.empty() || buffer.n_datas != planes.size()) {
++    return false;
++  }
++  packed->clear();
++  for (size_t plane = 0; plane < planes.size(); plane++) {
++    const spa_data& data = buffer.datas[plane];
++    const size_t row_bytes = planes[plane].row_bytes;
++    const size_t rows = planes[plane].rows;
++    const size_t stride =
++        data.chunk->stride > 0 ? data.chunk->stride : row_bytes;
++    if (stride < row_bytes ||
++        data.chunk->size < stride * (rows - 1) + row_bytes ||
++        data.chunk->offset + data.chunk->size > data.maxsize) {
++      return false;
++    }
++    ScopedBuf map;
++    const uint8_t* bytes = static_cast<const uint8_t*>(data.data);
++    if (data.type == SPA_DATA_DmaBuf || data.type == SPA_DATA_MemFd) {
++      map.initialize(
++          static_cast<uint8_t*>(mmap(nullptr, data.maxsize, PROT_READ,
++                                     MAP_SHARED, data.fd, data.mapoffset)),
++          data.maxsize, data.fd, data.type == SPA_DATA_DmaBuf);
++      bytes = map ? map.get() : nullptr;
++    }
++    if (!bytes) {
++      return false;
++    }
++    bytes += data.chunk->offset;
++    for (size_t row = 0; row < rows; row++) {
++      packed->insert(packed->end(), bytes + row * stride,
++                     bytes + row * stride + row_bytes);
++    }
++  }
++  return true;
++}
++
++}  // namespace
++
+ RTC_NO_SANITIZE("cfi-icall")
+ void VideoCaptureModulePipeWire::ProcessBuffers() {
+   RTC_CHECK_RUNS_SERIALIZED(&capture_checker_);
+@@ -477,8 +565,13 @@ void VideoCaptureModulePipeWire::ProcessBuffers() {
+       continue;
+     }
+ 
+-    if (spaBuffer->datas[0].type == SPA_DATA_DmaBuf ||
+-        spaBuffer->datas[0].type == SPA_DATA_MemFd) {
++    if (spaBuffer->n_datas > 1) {
++      if (PackPlanes(*spaBuffer, configured_capability_, &packed_planes_)) {
++        IncomingFrame(packed_planes_.data(), packed_planes_.size(),
++                      configured_capability_);
++      }
++    } else if (spaBuffer->datas[0].type == SPA_DATA_DmaBuf ||
++               spaBuffer->datas[0].type == SPA_DATA_MemFd) {
+       ScopedBuf frame;
+       frame.initialize(
+           static_cast<uint8_t*>(
+diff --git a/modules/video_capture/linux/video_capture_pipewire.h b/modules/video_capture/linux/video_capture_pipewire.h
+index 9be4979..85bc9e8 100644
+--- a/modules/video_capture/linux/video_capture_pipewire.h
++++ b/modules/video_capture/linux/video_capture_pipewire.h
+@@ -17,6 +17,8 @@
+ 
+ #include <cstdint>
+ 
++#include <vector>
++
+ #include "api/scoped_refptr.h"
+ #include "common_video/libyuv/include/webrtc_libyuv.h"
+ #include "modules/video_capture/linux/pipewire_session.h"
+@@ -32,6 +34,9 @@ class VideoCaptureModulePipeWire : public VideoCaptureImpl {
+   VideoCaptureModulePipeWire(Clock* clock, VideoCaptureOptions* options);
+   ~VideoCaptureModulePipeWire() override;
+   int32_t Init(const char* deviceUniqueId);
++  // Captures the node with this id, which tells cameras of the same name
++  // apart where Init() takes the first of them.
++  int32_t InitNode(uint32_t node_id, const char* deviceUniqueId);
+   int32_t StartCapture(const VideoCaptureCapability& capability) override;
+   int32_t StopCapture() override;
+   bool CaptureStarted() override;
+@@ -61,6 +66,7 @@ class VideoCaptureModulePipeWire : public VideoCaptureImpl {
+   int node_id_ RTC_GUARDED_BY(capture_checker_);
+   VideoCaptureCapability configured_capability_
+       RTC_GUARDED_BY(capture_checker_);
++  std::vector<uint8_t> packed_planes_ RTC_GUARDED_BY(capture_checker_);
+ 
+   struct pw_stream* stream_ RTC_GUARDED_BY(capture_checker_) = nullptr;
+   struct spa_hook stream_listener_ RTC_GUARDED_BY(api_checker_) = {};
