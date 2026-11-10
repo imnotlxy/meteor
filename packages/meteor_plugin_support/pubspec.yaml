@@ -2,6 +2,7 @@ name: meteor_plugin_support
 description: What Meteor's own plugins share, the typed errors their platform calls throw and, on iOS, the view controller to present system dialogs over.
 version: 0.1.0
 publish_to: none
+resolution: workspace
 
 environment:
   sdk: ^3.13.0

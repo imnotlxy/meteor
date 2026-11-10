@@ -2,6 +2,7 @@ name: meteor_media
 description: Reads video metadata, opens the iOS camera for photos and videos together, and saves edited images to the photo library.
 version: 0.1.0
 publish_to: none
+resolution: workspace
 
 environment:
   sdk: ^3.13.0

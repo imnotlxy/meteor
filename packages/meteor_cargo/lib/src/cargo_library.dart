@@ -224,18 +224,28 @@ final class CargoLibrary {
         return _androidEnvironment(code, target);
       case OS.iOS:
         return {
-          'IPHONEOS_DEPLOYMENT_TARGET': '${code.iOS.targetVersion}.0',
+          'IPHONEOS_DEPLOYMENT_TARGET': _deploymentTarget(
+            code.iOS.deploymentVersion,
+          ),
           ..._withoutXcodePath(),
         };
       case OS.macOS:
         return {
-          'MACOSX_DEPLOYMENT_TARGET': '${code.macOS.targetVersion}.0',
+          'MACOSX_DEPLOYMENT_TARGET': _deploymentTarget(
+            code.macOS.deploymentVersion,
+          ),
           ..._withoutXcodePath(),
         };
       default:
         return const {};
     }
   }
+
+  static String _deploymentTarget(AppleVersion version) => [
+    version.major,
+    version.minor,
+    if (version.patch != 0) version.patch,
+  ].join('.');
 
   /// Points cargo and the `cc` crate at the NDK clang wrapper for the app's
   /// minimum API level, which also selects the matching sysroot libraries.

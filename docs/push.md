@@ -20,4 +20,4 @@ just fcm-off                  # back to the build without Firebase
 - Don't build Windows with FCM enabled: `firebase_core`'s Windows plugin fails to link on ARM64.
 - Builds with FCM are pinned: `packages/meteor_fcm/app.pubspec.lock` is the app's lockfile with FCM, and `packages/meteor_fcm/apple/Package.resolved` pins the Firebase Swift packages; enabling copies it into the Xcode workspaces.
 - When `just fcm` warns that the recorded lockfile is stale, or after upgrading `firebase_core` or `firebase_messaging`, let Xcode resolve once with FCM enabled, run `just fcm-lock` and commit both files.
-- Test the FCM package on its own: `cd packages/meteor_fcm && flutter analyze && flutter test`.
+- Test the FCM package on its own: `cd packages/meteor_fcm && flutter analyze && flutter test`. Its `pubspec.lock` pins that; after `just fcm-lock`, copy `app.pubspec.lock` over it and run `flutter pub get` there to keep the two at the same versions.

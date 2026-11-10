@@ -18,6 +18,10 @@ just stress 'test(reconnect)' 50
 
 A workspace build turns on the features any crate asks for in every crate, so a crate can build there and still fail on its own. After changing a manifest or what a crate uses of a dependency, run `just crates-check`, which checks each crate alone, with its tests, without default features and with all features.
 
+## Package tests
+
+The app and the packages under `packages/` are one pub workspace: `flutter pub get` at the root resolves them together into the root `pubspec.lock`, so a package is analyzed and tested with the versions the app ships. Run a package's tests with `flutter test` in its directory. `packages/meteor_fcm` stays outside, as the committed tree does not depend on Firebase, and has its own `pubspec.lock`.
+
 ## Tests against a real homeserver
 
 Some Rust tests are ignored unless a homeserver is given. They run the app's stack from sign-in through sync to the timeline against any server with the accounts `tpl1` to `tpl3` (password: the name followed by `-pass`):

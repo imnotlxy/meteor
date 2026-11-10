@@ -2,6 +2,7 @@ name: meteor_gstreamer
 description: Plays video and audio through GStreamer, as the video_player backend on Linux and Windows and the just_audio backend on Linux.
 version: 0.1.0
 publish_to: none
+resolution: workspace
 
 environment:
   sdk: ^3.13.0
@@ -10,7 +11,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  code_assets: ^2.1.0
+  code_assets: ^2.2.0
   crypto: ^3.0.6
   ffi: ^2.2.0
   hooks: ^2.2.0

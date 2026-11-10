@@ -85,10 +85,10 @@ packages:
     dependency: "direct main"
     description:
       name: code_assets
-      sha256: "828110d598123b5ea96c00c9f3c72105bf79f8ee36c20a39b26209ade421ec57"
+      sha256: "1ef22a0be3af9370bd9481ac76db114db92bfe75d5ca2b2d7bc911764478a4d9"
       url: "https://pub.dev"
     source: hosted
-    version: "2.1.0"
+    version: "2.2.0"
   collection:
     dependency: transitive
     description:
@@ -692,62 +692,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.19.0"
-  meteor_cargo:
-    dependency: "direct main"
-    description:
-      path: "packages/meteor_cargo"
-      relative: true
-    source: path
-    version: "0.1.0"
-  meteor_files:
-    dependency: "direct main"
-    description:
-      path: "packages/meteor_files"
-      relative: true
-    source: path
-    version: "0.1.0"
-  meteor_gstreamer:
-    dependency: "direct main"
-    description:
-      path: "packages/meteor_gstreamer"
-      relative: true
-    source: path
-    version: "0.1.0"
-  meteor_media:
-    dependency: "direct main"
-    description:
-      path: "packages/meteor_media"
-      relative: true
-    source: path
-    version: "0.1.0"
-  meteor_plugin_support:
-    dependency: transitive
-    description:
-      path: "packages/meteor_plugin_support"
-      relative: true
-    source: path
-    version: "0.1.0"
-  meteor_push:
-    dependency: "direct main"
-    description:
-      path: "packages/meteor_push"
-      relative: true
-    source: path
-    version: "0.1.0"
-  meteor_speech:
-    dependency: "direct main"
-    description:
-      path: "packages/meteor_speech"
-      relative: true
-    source: path
-    version: "0.1.0"
-  meteor_telecom:
-    dependency: "direct main"
-    description:
-      path: "packages/meteor_telecom"
-      relative: true
-    source: path
-    version: "0.1.0"
   mime:
     dependency: "direct main"
     description:

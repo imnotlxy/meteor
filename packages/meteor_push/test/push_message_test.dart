@@ -1,5 +1,5 @@
 import 'package:meteor_push/meteor_push.dart';
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('PushMessage.fromData', () {
