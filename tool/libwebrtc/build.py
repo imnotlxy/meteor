@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,7 @@ SOURCES = fetch.SOURCES
 # What the app looks up in the library besides flutter_webrtc's interface.
 EXPORTS = (TOOL_DIR / 'exports.txt').read_text().split()
 FLATPAK_INFO = Path('/.flatpak-info')
+COMMIT = re.compile('[0-9a-f]{64}')
 GN_CPUS = {'aarch64': 'arm64', 'x86_64': 'x64'}
 WRAPPER_PARTS = ['include', 'src', 'BUILD.gn', 'LICENSE']
 # The patches the wrapper's own release build applies to WebRTC, in its order.
@@ -221,36 +223,40 @@ def interface_digest(include):
         for header in include.rglob('*') if header.is_file()})
 
 
-def build_sdk():
-    """The Flatpak runtime this runs in, which has to be the pinned one."""
-    pinned = SOURCES['sdks']['build']
+def sdk_ref(cpu):
+    """The Flatpak runtime sources.json names, by its branch and at any commit of it."""
+    sdk = SOURCES['sdks']['build']
+    return f"runtime/{sdk['id']}/{cpu}/{sdk['branch']}"
+
+
+def build_sdk(flatpak_info=FLATPAK_INFO):
+    """The Flatpak runtime this runs in."""
     host = platform.machine()
-    ref = f"runtime/{pinned['id']}/{host}/{pinned['branch']}"
-    if not FLATPAK_INFO.exists():
-        sys.exit(f'not running inside {ref}; see docs/libwebrtc.md')
+    if not flatpak_info.exists():
+        sys.exit(f'not running inside {sdk_ref(host)}; see docs/libwebrtc.md')
     info = configparser.ConfigParser(interpolation=None)
-    info.read(FLATPAK_INFO)
+    info.read(flatpak_info)
     found = {'ref': info['Runtime']['runtime'], 'commit': info['Instance']['runtime-commit']}
-    require_sdk(found, ref, pinned['commits'][host])
-    return found
+    return require_sdk(found, host, 'this runs in')
 
 
-def sysroot_sdk(cpu, commit):
+def sysroot_sdk(cpu, deployment):
     """The same runtime for the target architecture, when that is not the host's."""
-    pinned = SOURCES['sdks']['build']
-    found = {'ref': f"runtime/{pinned['id']}/{cpu}/{pinned['branch']}", 'commit': commit}
-    require_sdk(found, found['ref'], pinned['commits'][cpu])
+    # Flatpak deploys to runtime/<id>/<architecture>/<branch>/<commit>.
+    *ref, commit = deployment.parts[-5:]
+    if (len(ref) != 4 or ref[0] != 'runtime' or not COMMIT.fullmatch(commit)
+            or not (deployment / 'files').is_dir()):
+        sys.exit(f'{deployment} is not where Flatpak has a runtime;\n'
+                 f'take it from: flatpak info --show-location {sdk_ref(cpu)}')
+    found = {'ref': '/'.join(ref), 'commit': commit}
+    return require_sdk(found, cpu, f'{deployment} is')
+
+
+def require_sdk(found, cpu, where):
+    ref = sdk_ref(cpu)
+    if found['ref'] != ref:
+        sys.exit(f"sources.json names {ref},\nbut {where} {found['ref']}.")
     return found
-
-
-def require_sdk(found, ref, commit):
-    if found == {'ref': ref, 'commit': commit}:
-        return
-    sys.exit(
-        f"sources.json pins {ref} at {commit},\n"
-        f"but this is {found['ref']} at {found['commit']}.\n"
-        f"Either install the pinned one: flatpak update --commit={commit} {ref}\n"
-        'or pin this one in sources.json, which makes it another library.')
 
 
 def exported(work, library):
@@ -321,26 +327,25 @@ def main():
     parser.add_argument('work', type=Path, help='directory for sources and build output')
     parser.add_argument('--cpu', choices=sorted(GN_CPUS), default=host,
                         help='target architecture; defaults to the host')
-    parser.add_argument('--sdk-files', type=Path,
-                        help="files of the target architecture's SDK, when building for another than the host's")
-    parser.add_argument('--sdk-commit', help='the commit of the SDK that --sdk-files are of')
+    parser.add_argument('--sdk', type=Path,
+                        help="where Flatpak has the target architecture's SDK (flatpak info "
+                             "--show-location), when building for another than the host's")
     parser.add_argument('--out', type=Path, help='where the zip goes; defaults to <work>/dist')
     parser.add_argument('--jobs', type=int, help='parallel ninja jobs')
     args = parser.parse_args()
-    if (args.cpu != host) != bool(args.sdk_files):
-        parser.error(f'--sdk-files is for building for another architecture than {host}, and needed then')
-    if bool(args.sdk_files) != bool(args.sdk_commit):
-        parser.error('--sdk-files and --sdk-commit go together')
+    if (args.cpu != host) != bool(args.sdk):
+        parser.error(f'--sdk is for building for another architecture than {host}, and needed then')
+    deployment = args.sdk.resolve() if args.sdk else None
 
     sdks = {
         'build': build_sdk(),
-        'sysroot': sysroot_sdk(args.cpu, args.sdk_commit) if args.sdk_files else None,
+        'sysroot': sysroot_sdk(args.cpu, deployment) if deployment else None,
     }
     work = args.work.resolve()
     fetch.fetch_all(work, work / 'downloads', [args.cpu])
     gn = build_gn(work)
     prepare_sources(work)
-    sysroot = make_sysroot(work, args.cpu, args.sdk_files.resolve()) if args.sdk_files else None
+    sysroot = make_sysroot(work, args.cpu, deployment / 'files') if deployment else None
     library = build(work, gn, args.cpu, sysroot, args.jobs)
     package(work, args.cpu, library, sdks, (args.out or work / 'dist').resolve())
 

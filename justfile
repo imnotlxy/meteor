@@ -42,8 +42,8 @@ libwebrtc cpu=arch() work=(cache_directory() / "meteor-libwebrtc"):
     filesystems=()
     if [ "{{ cpu }}" != "{{ arch() }}" ]; then
         ref="org.gnome.Sdk/{{ cpu }}/51"
-        sdk="$(flatpak info --show-location "$ref")/files"
-        target=(--sdk-files "$sdk" --sdk-commit "$(flatpak info --show-commit "$ref")")
+        sdk="$(flatpak info --show-location "$ref")"
+        target=(--sdk "$sdk")
         filesystems=(--filesystem="$sdk:ro")
     fi
     mkdir -p "{{ work }}"

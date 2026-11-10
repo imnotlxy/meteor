@@ -44,6 +44,12 @@ void main() {
   );
 
   test(
+    'the build takes the SDK of its branch at any commit',
+    () => passes('tool/libwebrtc/test/sdk.py'),
+    skip: Platform.isLinux ? null : linuxOnly,
+  );
+
+  test(
     'the built library answers the portal',
     () => passes('tool/libwebrtc/test/run.py'),
     skip: Platform.isLinux ? null : linuxOnly,

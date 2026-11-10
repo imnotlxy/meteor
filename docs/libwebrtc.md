@@ -15,7 +15,7 @@ writes `linux/libwebrtc/libwebrtc-linux-<arm64|x64>-release.zip`, which is not c
 
 ## What a build takes
 
-The archive has a `manifest.json` next to the library: the architecture, the wrapper's release and commit, WebRTC's commit, a digest of `build.py`, `fetch.py`, `sources.json`, `exports.txt` and the patches, a digest of the wrapper's headers, the library's SHA-256, `meteor_*` exports and the glibc it needs, the LLVM archive's SHA-256, and the commit of the Flatpak SDK it was built with.
+The archive has a `manifest.json` next to the library: the architecture, the wrapper's release and commit, WebRTC's commit, a digest of `build.py`, `fetch.py`, `sources.json`, `exports.txt` and the patches, a digest of the wrapper's headers, the library's SHA-256, `meteor_*` exports and the glibc it needs, the LLVM archive's SHA-256, and the ref and commit of each Flatpak SDK it was built with.
 
 Every Linux build runs `tool/libwebrtc/verify.cmake` on the archive before bundling its library, and fails with `error: libwebrtc archive: …` lines unless
 
@@ -35,7 +35,7 @@ Sources and build output go to `~/.cache/meteor-libwebrtc` (about 3.5 GB for one
 - clang and lld from the LLVM release archive pinned in `sources.json` (23.1.5) and checked against its SHA-256. This WebRTC's build files pass flags that need clang 23, and nothing is done to build with an older one. The same host compiler builds for both architectures; for the other one only its runtime libraries are taken from that architecture's archive.
 - The GNOME SDK 51 Flatpak runtime, the one the Flatpak is built with, as the environment the build runs in (Python, git, ninja, zstd, pkg-config) and as what the library is linked against, so that the host's distribution does not matter. The library therefore needs a glibc about as new as that runtime's, which the Flatpak has. The manifest names the version, and `flutter build linux` on a system with an older one warns and bundles flutter_webrtc's library instead, as it does without an archive; the Flatpak build fails there too. For another architecture the same SDK of that architecture is the sysroot.
 
-The SDK is pinned in `sources.json` by the commit of its Flatpak deployment for each architecture. `build.py` ends before it fetches anything when the SDK it runs in, or the one given as the sysroot, is at another commit, and says how to install the pinned one. A Flatpak update of the GNOME SDK therefore needs either `flatpak update --commit=…` back to the pin or a new pin, which makes it another library.
+`sources.json` names the SDK by its branch, not by a commit: the branch is what the Flatpak runs on, and Flatpak updates it in place. `build.py` ends before it fetches anything when the SDK it runs in, or the one given as the sysroot, is another runtime or of another branch or architecture. The manifest names the ref and the commit of each SDK a library was built with.
 
 ## Updating
 
@@ -55,6 +55,7 @@ The functions the app looks up are listed in `exports.txt`. The build fails when
 
 ```sh
 tool/libwebrtc/test/gate.py     # verify.cmake against archives made for the test
+tool/libwebrtc/test/sdk.py      # which SDKs build.py takes
 just libwebrtc-test             # the built library against a portal the test plays
 just libwebrtc-desktop-test     # the built library against a headless desktop
 ```
@@ -62,6 +63,7 @@ just libwebrtc-desktop-test     # the built library against a headless desktop
 Each takes the names of checks to run only those, exits with 77 and a reason where it cannot run, and is also run by `flutter test` (`test/tool/libwebrtc_test.dart`), which shows the reason as a skip.
 
 - `gate.py` needs `cmake`, `cc` and `nm`, and no built library.
+- `sdk.py` needs nothing but Python. It covers that the SDK is taken at any commit of its branch, and refused when it is another runtime, branch or architecture.
 - `libwebrtc-test` (`run.py`, `portal_test.cc`) needs the archive for the host's architecture and the GNOME SDK. Inside the SDK's sandbox it compiles the test against the library and gives every check a session bus on which the test itself is `org.freedesktop.portal.Desktop`. It covers how a request ends when the portal denies, has no camera, is not there, goes away at each step, or the bus goes away, when PipeWire goes away before the cameras are listed, when a share is closed or loses its portal while opening, and when the user or an error refuses a share at each step. It also covers the source types a share asks for by those the portal has, and a shared window that is closed.
 - `libwebrtc-desktop-test` (`desktop.py`, `desktop_test.cc`) also needs `sway`, `swaybg`, `pipewire` with `pw-cli`, `wireplumber`, `xdg-desktop-portal` with its wlr and GTK backends, and `gdbus` on the host. Every check gets a desktop that has nothing of the user's session. It covers the picture of a camera and of a shared screen by its colour, cameras that come and go, a camera after PipeWire restarted, and a share whose output is unplugged.
 
