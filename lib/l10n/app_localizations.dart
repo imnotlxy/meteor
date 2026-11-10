@@ -10968,6 +10968,84 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{sent} of {total} sent. What was sent stays in the chat.'**
   String shareSentSoFar(int sent, int total);
+
+  /// Call control that starts sharing the screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Share screen'**
+  String get callShareScreen;
+
+  /// Call control, notice action and ongoing call bar button that stops sharing the screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop sharing'**
+  String get callStopScreenShare;
+
+  /// Notice in a call when starting to share the screen failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your screen could not be shared.'**
+  String get callScreenShareFailed;
+
+  /// Name on the tile of a screen a call participant shares.
+  ///
+  /// In en, this message translates to:
+  /// **'{name}\'s screen'**
+  String callScreenShareOf(String name);
+
+  /// Tooltip on the icon of a tile that shows a shared screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Shared screen'**
+  String get callTileScreenShare;
+
+  /// Call top bar button that takes shared screens out of the spotlight, back to the grid.
+  ///
+  /// In en, this message translates to:
+  /// **'Show everyone'**
+  String get callShowEveryone;
+
+  /// Call top bar button that puts a shared screen in the spotlight.
+  ///
+  /// In en, this message translates to:
+  /// **'Show shared screen'**
+  String get callShowScreenShare;
+
+  /// Title of the dialog that asks which screen or window to share.
+  ///
+  /// In en, this message translates to:
+  /// **'Share your screen'**
+  String get callScreenSharePickerTitle;
+
+  /// Section of the screen share dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Screens'**
+  String get callScreenShareScreens;
+
+  /// Section of the screen share dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Windows'**
+  String get callScreenShareWindows;
+
+  /// Name of a screen without a name of its own in the screen share dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Screen {number}'**
+  String callScreenShareScreen(int number);
+
+  /// Screen share dialog with nothing to list.
+  ///
+  /// In en, this message translates to:
+  /// **'There is no screen or window to share.'**
+  String get callScreenShareNoSources;
+
+  /// Screen share dialog when listing failed.
+  ///
+  /// In en, this message translates to:
+  /// **'The screens and windows could not be listed.'**
+  String get callScreenShareSourcesFailed;
 }
 
 class _AppLocalizationsDelegate

@@ -11,6 +11,7 @@ import 'package:meteor/services/call/call_media_room.dart';
 import 'package:meteor/services/call/call_session_link.dart';
 import 'package:meteor/services/call/camera_portal.dart';
 import 'package:meteor/services/call/pulse_audio_probe.dart';
+import 'package:meteor/services/call/screen_share_platform.dart';
 import 'package:meteor/services/native/hub.dart';
 
 const room = '!call:x';
@@ -154,6 +155,10 @@ class FakeRoom implements CallMediaRoom {
       .firstOrNull
       ?.deviceId;
   String? capturing;
+  var screenShareFails = false;
+
+  /// Holds a share back, as the system asking what to share does.
+  Completer<void>? screenShareGate;
   var disposed = false;
   Completer<void>? connectGate;
   Completer<void>? microphoneGate;
@@ -205,6 +210,7 @@ class FakeRoom implements CallMediaRoom {
       audioMuted: !enabled,
       videoPublished: local.videoPublished,
       videoMuted: local.videoMuted,
+      screenSharePublished: local.screenSharePublished,
     );
   }
 
@@ -229,6 +235,38 @@ class FakeRoom implements CallMediaRoom {
       audioMuted: local.audioMuted,
       videoPublished: local.videoPublished || enabled,
       videoMuted: !enabled,
+      screenSharePublished: local.screenSharePublished,
+    );
+  }
+
+  /// Each share asked for or stopped, as ScreenShareSlot counts them.
+  var shareAttempt = 0;
+
+  @override
+  Future<void> setScreenShareEnabled(
+    bool enabled, {
+    String? source,
+    bool audio = false,
+  }) async {
+    if (disposed) throw const CallCaptureException('disconnected');
+    final attempt = ++shareAttempt;
+    log.add('screen $enabled ${source ?? 'system'} audio=$audio');
+    if (enabled) await screenShareGate?.future;
+    if (enabled && screenShareFails) {
+      throw const CallCaptureException('refused');
+    }
+    if (enabled && (attempt != shareAttempt || disposed)) {
+      log.add('screen released');
+      return;
+    }
+    final local = local_!;
+    local_ = CallMediaRoomParticipant(
+      identity: local.identity,
+      audioPublished: local.audioPublished,
+      audioMuted: local.audioMuted,
+      videoPublished: local.videoPublished,
+      videoMuted: local.videoMuted,
+      screenSharePublished: enabled,
     );
   }
 
@@ -367,6 +405,23 @@ const mic3 = MediaDevice('mic3', 'Mic 3', 'audioinput', null);
 const out1 = MediaDevice('out1', 'Out 1', 'audiooutput', null);
 const cam3 = MediaDevice('cam3', 'Cam 3', 'videoinput', null);
 
+class FakeScreenSources implements ScreenShareSourceCatalog {
+  var listed = 0;
+
+  @override
+  Future<List<ScreenShareSource>> list() async {
+    listed++;
+    return [
+      ScreenShareSource(
+        id: 'screen:0',
+        name: 'screen',
+        kind: ScreenShareSourceKind.screen,
+        thumbnails: Stream.empty,
+      ),
+    ];
+  }
+}
+
 class Harness {
   Harness({
     CallSession? initial,
@@ -377,6 +432,9 @@ class Harness {
       audioOutput: true,
     ),
     CameraPortal? cameraPortal,
+    ScreenSharePlatform screenSharing = const ScreenSharePlatform(
+      picker: ScreenSharePicker.app,
+    ),
   }) {
     link = FakeLink(initial ?? session(own: OwnCallState.idle), log);
     controller = CallMediaController(
@@ -404,6 +462,8 @@ class Harness {
       choice: choice,
       firstReconnectDelay: reconnectDelay,
       cameraPortal: cameraPortal,
+      screenSharing: screenSharing,
+      screenSources: screenSources,
     );
   }
 
@@ -411,6 +471,7 @@ class Harness {
   static const shortReconnectDelay = Duration(milliseconds: 20);
 
   late final FakeLink link;
+  final screenSources = FakeScreenSources();
   final log = <String>[];
   final rooms = <FakeRoom>[];
   final record = FakeRecord();
@@ -1938,6 +1999,250 @@ void main() {
 
       expect(state.devices.audioInputs, [mic1, mic2]);
       expect(h.log.where((line) => line.startsWith('use')), isEmpty);
+    });
+  });
+
+  group('screen share', () {
+    test('shares the source picked, without system audio on Linux, and '
+        'stops', () async {
+      final h = Harness(initial: session());
+      await h.controller.start();
+      await h.connected();
+
+      await h.controller.setScreenShareEnabled(true, source: 'screen:0');
+      expect(h.state.local.screenShareOn, isTrue);
+      await h.controller.setScreenShareEnabled(false);
+      expect(h.state.local.screenShareOn, isFalse);
+      expect(h.log.where((line) => line.startsWith('screen')), [
+        'screen true screen:0 audio=false',
+        'screen false system audio=false',
+      ]);
+    });
+
+    test('passes on system audio where the platform has it', () async {
+      final h = Harness(
+        initial: session(),
+        screenSharing: const ScreenSharePlatform(
+          picker: ScreenSharePicker.system,
+          systemAudio: true,
+        ),
+      );
+      await h.controller.start();
+      await h.connected();
+
+      await h.controller.setScreenShareEnabled(true);
+      expect(h.log.last, 'screen true system audio=true');
+    });
+
+    test('nothing is shared before the call is connected, nor where the '
+        'platform cannot', () async {
+      final idle = Harness(initial: session(own: OwnCallState.idle));
+      await idle.controller.start();
+      await idle.controller.setScreenShareEnabled(true, source: 'screen:0');
+      expect(await idle.controller.screenShareSources(), isEmpty);
+      expect(idle.screenSources.listed, 0);
+
+      final unsupported = Harness(
+        initial: session(),
+        screenSharing: const ScreenSharePlatform(
+          picker: ScreenSharePicker.unsupported,
+        ),
+      );
+      await unsupported.controller.start();
+      await unsupported.connected();
+      await unsupported.controller.setScreenShareEnabled(true);
+
+      for (final h in [idle, unsupported]) {
+        expect(h.log.where((line) => line.startsWith('screen')), isEmpty);
+        expect(h.state.local.screenShareOn, isFalse);
+      }
+    });
+
+    test('lists sources only where the app asks which', () async {
+      final app = Harness(initial: session());
+      await app.controller.start();
+      await app.connected();
+      expect(
+        [for (final s in await app.controller.screenShareSources()) s.id],
+        ['screen:0'],
+      );
+
+      final system = Harness(
+        initial: session(),
+        screenSharing: const ScreenSharePlatform(
+          picker: ScreenSharePicker.system,
+        ),
+      );
+      await system.controller.start();
+      await system.connected();
+      expect(await system.controller.screenShareSources(), isEmpty);
+      expect(system.screenSources.listed, 0);
+    });
+
+    test('a share that does not start leaves the call connected and says '
+        'so until asked again', () async {
+      final h = Harness(initial: session());
+      await h.controller.start();
+      await h.connected();
+      h.room_.screenShareFails = true;
+
+      await h.controller.setScreenShareEnabled(true, source: 'screen:0');
+      expect(h.state.local.screenShareFailed, isTrue);
+      expect(h.state.local.screenShareOn, isFalse);
+      expect(h.state.phase, CallMediaPhase.connected);
+
+      h.room_.screenShareFails = false;
+      await h.controller.setScreenShareEnabled(true, source: 'screen:0');
+      expect(h.state.local.screenShareFailed, isFalse);
+      expect(h.state.local.screenShareOn, isTrue);
+    });
+
+    test('a new connection does not share again by itself', () async {
+      final h = Harness(initial: session());
+      await h.controller.start();
+      await h.connected();
+      await h.controller.setScreenShareEnabled(true, source: 'screen:0');
+      expect(h.state.local.screenShareOn, isTrue);
+
+      h.room_.end(CallMediaRoomEnd.lost);
+      await h.until((_) => h.rooms.length == 2);
+      await h.connected();
+
+      expect(h.state.local.screenShareOn, isFalse);
+      expect(h.log.where((line) => line.startsWith('screen')), [
+        'screen true screen:0 audio=false',
+      ]);
+    });
+    test('losing the connection ends the share, which does not come back '
+        'once reconnected', () async {
+      final h = Harness(initial: session());
+      await h.controller.start();
+      await h.connected();
+      await h.controller.setScreenShareEnabled(true, source: 'screen:0');
+      expect(h.state.local.screenShareOn, isTrue);
+
+      h.room_.events_.add(const CallMediaRoomReconnecting());
+      await h.until((state) => !state.local.screenShareOn);
+      h.room_.events_.add(const CallMediaRoomReconnected());
+      await h.connected();
+
+      expect(h.state.local.screenShareOn, isFalse);
+      expect(h.state.local.screenShareFailed, isFalse);
+      expect(h.log.where((line) => line.startsWith('screen')), [
+        'screen true screen:0 audio=false',
+        'screen false system audio=false',
+      ]);
+      expect(h.rooms, hasLength(1));
+    });
+
+    test('a share the system still asks about when the connection is lost '
+        'is given up, and released once it comes', () async {
+      final h = Harness(initial: session());
+      await h.controller.start();
+      await h.connected();
+      final room = h.room_..screenShareGate = Completer();
+      unawaited(h.controller.setScreenShareEnabled(true));
+      await pumpEventQueue();
+
+      room.events_.add(const CallMediaRoomReconnecting());
+      await pumpEventQueue();
+      room.events_.add(const CallMediaRoomReconnected());
+      await h.connected();
+      room.screenShareGate!.complete();
+      await pumpEventQueue();
+
+      expect(h.log.where((line) => line.startsWith('screen')), [
+        'screen true system audio=false',
+        'screen false system audio=false',
+        'screen released',
+      ]);
+      expect(h.state.local.screenShareOn, isFalse);
+      expect(h.state.local.screenShareFailed, isFalse);
+    });
+
+    test(
+      'a share started while reconnecting waits for the connection',
+      () async {
+        final h = Harness(initial: session());
+        await h.controller.start();
+        await h.connected();
+        h.room_.events_.add(const CallMediaRoomReconnecting());
+        await h.until((state) => state.phase == CallMediaPhase.reconnecting);
+
+        await h.controller.setScreenShareEnabled(true, source: 'screen:0');
+        expect(h.log.where((line) => line.startsWith('screen')), isEmpty);
+      },
+    );
+
+    test('leaving does not wait for the system to ask what to share, and '
+        'what it shares later is released', () async {
+      final h = Harness(initial: session());
+      await h.controller.start();
+      await h.connected();
+      final room = h.room_..screenShareGate = Completer();
+      unawaited(h.controller.setScreenShareEnabled(true));
+      await pumpEventQueue();
+
+      var left = false;
+      unawaited(h.controller.leave().then((_) => left = true));
+      await pumpEventQueue();
+      expect(left, isTrue);
+      expect(room.disposed, isTrue);
+      expect(h.log, contains('release guard1'));
+      expect(h.state.phase, CallMediaPhase.idle);
+
+      room.screenShareGate!.complete();
+      await pumpEventQueue();
+      expect(h.state.local.screenShareFailed, isFalse);
+    });
+
+    test('nothing else waits for the system to ask what to share', () async {
+      final h = Harness(initial: session());
+      await h.controller.start();
+      await h.connected();
+      final room = h.room_..screenShareGate = Completer();
+      unawaited(h.controller.setScreenShareEnabled(true));
+      await pumpEventQueue();
+
+      var muted = false;
+      unawaited(
+        h.controller.setMicrophoneEnabled(false).then((_) => muted = true),
+      );
+      await pumpEventQueue();
+      expect(muted, isTrue);
+
+      var disposed = false;
+      unawaited(h.controller.dispose().then((_) => disposed = true));
+      await pumpEventQueue();
+      expect(disposed, isTrue);
+      expect(room.disposed, isTrue);
+      room.screenShareGate!.complete();
+      await pumpEventQueue();
+    });
+
+    test('a share stopped while the system still asks is released when it '
+        'comes, and its failure tells nothing', () async {
+      final h = Harness(initial: session());
+      await h.controller.start();
+      await h.connected();
+      final room = h.room_..screenShareGate = Completer();
+      unawaited(h.controller.setScreenShareEnabled(true));
+      await pumpEventQueue();
+      await h.controller.setScreenShareEnabled(false);
+      room.screenShareGate!.complete();
+      await pumpEventQueue();
+      expect(h.log.last, 'screen released');
+      expect(h.state.local.screenShareOn, isFalse);
+
+      room
+        ..screenShareGate = Completer()
+        ..screenShareFails = true;
+      unawaited(h.controller.setScreenShareEnabled(true));
+      await pumpEventQueue();
+      await h.controller.setScreenShareEnabled(false);
+      room.screenShareGate!.complete();
+      await pumpEventQueue();
+      expect(h.state.local.screenShareFailed, isFalse);
     });
   });
 }

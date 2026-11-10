@@ -1,0 +1,63 @@
+A ScreenCast portal reported every refused CreateSession and SelectSources as
+an error, also the user's "no" where the portal asks at SelectSources, as
+xdg-desktop-portal-wlr may. They now report the response the portal gave, as
+Start already did. SelectSources also asks only for the source types the
+portal names in AvailableSourceTypes, where it has any of those wanted.
+
+diff --git a/modules/desktop_capture/linux/wayland/screen_capture_portal_interface.cc b/modules/desktop_capture/linux/wayland/screen_capture_portal_interface.cc
+--- a/modules/desktop_capture/linux/wayland/screen_capture_portal_interface.cc
++++ b/modules/desktop_capture/linux/wayland/screen_capture_portal_interface.cc
+@@ -81,10 +81,11 @@
+   g_variant_get(parameters, /*format_string=*/"(u@a{sv})", &portal_response,
+                 response_data.receive());
+ 
+-  if (RequestResponseFromPortalResponse(portal_response) !=
+-      RequestResponse::kSuccess) {
++  const RequestResponse response =
++      RequestResponseFromPortalResponse(portal_response);
++  if (response != RequestResponse::kSuccess) {
+     RTC_LOG(LS_ERROR) << "Failed to request the session subscription.";
+-    OnPortalDone(RequestResponse::kError);
++    OnPortalDone(response);
+     return;
+   }
+ 
+diff --git a/modules/desktop_capture/linux/wayland/screencast_portal.cc b/modules/desktop_capture/linux/wayland/screencast_portal.cc
+--- a/modules/desktop_capture/linux/wayland/screencast_portal.cc
++++ b/modules/desktop_capture/linux/wayland/screencast_portal.cc
+@@ -276,10 +276,20 @@
+   Scoped<char> variant_string;
+ 
+   g_variant_builder_init(&builder, G_VARIANT_TYPE_VARDICT);
+-  // We want to record monitor content.
+-  g_variant_builder_add(
+-      &builder, "{sv}", "types",
+-      g_variant_new_uint32(static_cast<uint32_t>(capture_source_type_)));
++  uint32_t types = static_cast<uint32_t>(capture_source_type_);
++  Scoped<GVariant> sourceTypesVariant(
++      g_dbus_proxy_get_cached_property(proxy_, "AvailableSourceTypes"));
++  if (sourceTypesVariant.get()) {
++    uint32_t available = 0;
++    g_variant_get(sourceTypesVariant.get(), "u", &available);
++    // Ask only for the types the portal implementation has, where it has any
++    // of those wanted: its picker then offers monitors, windows or both.
++    if (types & available) {
++      types &= available;
++    }
++  }
++  g_variant_builder_add(&builder, "{sv}", "types",
++                        g_variant_new_uint32(types));
+   // We don't want to allow selection of multiple sources.
+   g_variant_builder_add(&builder, "{sv}", "multiple",
+                         g_variant_new_boolean(false));
+@@ -396,7 +406,9 @@
+   if (portal_response) {
+     RTC_LOG(LS_ERROR)
+         << "Failed to select sources for the screen cast session.";
+-    that->OnPortalDone(RequestResponse::kError);
++    // Some portals ask the user here rather than at Start, and one who says
++    // no has not met an error.
++    that->OnPortalDone(RequestResponseFromPortalResponse(portal_response));
+     return;
+   }
+ 

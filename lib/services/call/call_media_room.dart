@@ -15,6 +15,11 @@ class CallMediaRoomParticipant {
 
   /// The camera's track once subscribed to, `null` in fakes.
   final VideoTrack? video;
+  final bool screenSharePublished;
+  final bool screenShareMuted;
+
+  /// The shared screen's track once subscribed to, `null` in fakes.
+  final VideoTrack? screenShare;
   final bool speaking;
 
   /// One of its tracks failed to decrypt, or its key is missing.
@@ -27,6 +32,9 @@ class CallMediaRoomParticipant {
     this.videoPublished = false,
     this.videoMuted = false,
     this.video,
+    this.screenSharePublished = false,
+    this.screenShareMuted = false,
+    this.screenShare,
     this.speaking = false,
     this.undecryptable = false,
   });
@@ -124,6 +132,18 @@ abstract interface class CallMediaRoom {
   /// The camera being captured from, as [MediaDevice.deviceId] names it;
   /// `null` while none is, or where the platform does not tell.
   String? get cameraDeviceId;
+
+  /// Shares the screen or window [source] names, as listed by the screen
+  /// share sources of the platform, or with `null`, the one the system asks
+  /// the user for, with what the system plays if [audio]; or stops
+  /// sharing.
+  ///
+  /// Throws [CallCaptureException].
+  Future<void> setScreenShareEnabled(
+    bool enabled, {
+    String? source,
+    bool audio = false,
+  });
 
   /// Where capture and playback go, now and for tracks made later. A camera
   /// that is off is not turned on by it. A camera being captured from that

@@ -13,6 +13,8 @@ import 'package:meteor/models/call_session.dart';
 import 'call_frame_encryption.dart';
 import 'call_media_room.dart';
 import 'matrix_rtc_key_provider.dart';
+import 'screen_cast_capture.dart';
+import 'screen_cast_portal.dart';
 
 const _connectOptions = ConnectOptions(autoSubscribe: true);
 
@@ -123,6 +125,44 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
   bool _connectFailed = false;
   Future<void>? _disconnecting;
 
+  late final _screenShare = RoomScreenShare<List<LocalTrack>>(
+    portal: NativeScreenCastPortal.native,
+    publish: (tracks) async {
+      final participant = _room.localParticipant;
+      if (_disposed || participant == null) {
+        throw StateError('The room is gone.');
+      }
+      for (final track in tracks) {
+        switch (track) {
+          case LocalVideoTrack():
+            await participant.publishVideoTrack(track);
+          case LocalAudioTrack():
+            await participant.publishAudioTrack(track);
+        }
+      }
+    },
+    unpublish: (tracks) async {
+      final participant = _room.localParticipant;
+      for (final track in tracks) {
+        final publication = participant?.trackPublications.values
+            .where((publication) => identical(publication.track, track))
+            .firstOrNull;
+        // Taken out of the publications at once, so that a reconnect
+        // under way does not publish it again.
+        if (publication != null) {
+          await participant!.removePublishedTrack(publication.sid);
+        }
+        await track.stop();
+      }
+      if (!_disposed) _events.add(const CallMediaRoomChanged());
+    },
+    release: (tracks) async {
+      for (final track in tracks) {
+        await track.stop();
+      }
+    },
+  );
+
   /// The room itself, for what the controller does not wrap, such as
   /// rendering.
   Room get room => _room;
@@ -191,6 +231,10 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
     final video = camera?.track;
     final undecryptable =
         _encryption?.undecryptable(participant.identity) ?? false;
+    final screen = participant.getTrackPublicationBySource(
+      TrackSource.screenShareVideo,
+    );
+    final screenTrack = screen?.track;
     return CallMediaRoomParticipant(
       identity: participant.identity,
       audioPublished: audio != null,
@@ -198,6 +242,9 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
       videoPublished: camera != null,
       videoMuted: camera?.muted ?? false,
       video: video is VideoTrack ? video : null,
+      screenSharePublished: screen != null,
+      screenShareMuted: screen?.muted ?? false,
+      screenShare: screenTrack is VideoTrack ? screenTrack : null,
       // The SFU tells who speaks from what they send, which is not played
       // while it cannot be decrypted.
       speaking: participant.isSpeaking && !undecryptable,
@@ -278,6 +325,26 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
     Hardware.instance.selectedVideoInput = device;
   }
 
+  @override
+  Future<void> setScreenShareEnabled(
+    bool enabled, {
+    String? source,
+    bool audio = false,
+  }) async {
+    if (!enabled) return _screenShare.stop();
+    await _capture(
+      () => _screenShare.start((source) async {
+        final options = ScreenShareCaptureOptions(
+          sourceId: source,
+          captureScreenAudio: audio,
+        );
+        return audio
+            ? await LocalVideoTrack.createScreenShareTracksWithAudio(options)
+            : [await LocalVideoTrack.createScreenShareTrack(options)];
+      }, source: source),
+    );
+  }
+
   Future<void> _capture(Future<void> Function() change) async {
     // flutter_webrtc's getUserMedia throws a String when capture fails.
     try {
@@ -285,7 +352,10 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
     } on Object catch (error) {
       throw CallCaptureException(error);
     }
-    if (!_disposed) _events.add(const CallMediaRoomChanged());
+    // A screen share is not waited for when the room goes, and has
+    // released what it captured by now.
+    if (_disposed) return;
+    _events.add(const CallMediaRoomChanged());
   }
 
   @override
@@ -313,6 +383,7 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
     // peer connections are closed, so nothing is sent unencrypted meanwhile.
     _encryption?.abandon();
     await _listener.dispose();
+    await _screenShare.close();
     try {
       if (!_connectFailed) await _disconnect();
       await _room.dispose();

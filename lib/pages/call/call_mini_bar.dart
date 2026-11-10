@@ -175,6 +175,20 @@ class CallMiniBar extends StatelessWidget {
                         ),
                       ),
                     ),
+                    if (!ended && media.local.screenShareOn)
+                      IconButton(
+                        key: const ValueKey('call-bar-stop-screen-share'),
+                        color: foreground,
+                        tooltip: tooltips ? l10n.callStopScreenShare : null,
+                        onPressed: () =>
+                            unawaited(call.media.setScreenShareEnabled(false)),
+                        icon: Icon(
+                          Icons.stop_screen_share_outlined,
+                          semanticLabel: tooltips
+                              ? null
+                              : l10n.callStopScreenShare,
+                        ),
+                      ),
                     if (!ended)
                       IconButton(
                         color: foreground,

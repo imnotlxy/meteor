@@ -138,6 +138,10 @@ constexpr char kInterfaces[] = R"(
       <arg type="o" direction="in"/><arg type="s" direction="in"/>
       <arg type="a{sv}" direction="in"/><arg type="o" direction="out"/>
     </method>
+    <method name="OpenPipeWireRemote">
+      <arg type="o" direction="in"/><arg type="a{sv}" direction="in"/>
+      <arg type="h" direction="out"/>
+    </method>
     <property name="AvailableSourceTypes" type="u" access="read"/>
     <property name="AvailableCursorModes" type="u" access="read"/>
     <property name="version" type="u" access="read"/>
@@ -150,6 +154,8 @@ constexpr char kInterfaces[] = R"(
 class Portal {
  public:
   bool camera_present = true;
+  // What AvailableSourceTypes says: monitors are 1, windows 2, virtual 4.
+  uint32_t source_types = 7;
 
   Portal() {
     std::thread([this] { Run(); }).detach();
@@ -163,13 +169,32 @@ class Portal {
     return request_;
   }
 
-  void Respond(uint32_t response) {
+  // The types the last SelectSources asked for.
+  uint32_t selected_types() {
+    std::lock_guard<std::mutex> guard(lock_);
+    return selected_types_;
+  }
+
+  // With |stream_type|, the response is that of a Start whose one stream is
+  // of that source type.
+  void Respond(uint32_t response, uint32_t stream_type = 0) {
     const std::string path = request();
-    Call([this, path, response] {
+    Call([this, path, response, stream_type] {
       GVariantBuilder results;
       g_variant_builder_init(&results, G_VARIANT_TYPE_VARDICT);
       g_variant_builder_add(&results, "{sv}", "session_handle",
                             g_variant_new_string(session_.c_str()));
+      if (stream_type) {
+        GVariantBuilder stream;
+        g_variant_builder_init(&stream, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&stream, "{sv}", "source_type",
+                              g_variant_new_uint32(stream_type));
+        GVariantBuilder streams;
+        g_variant_builder_init(&streams, G_VARIANT_TYPE("a(ua{sv})"));
+        g_variant_builder_add(&streams, "(ua{sv})", 42, &stream);
+        g_variant_builder_add(&results, "{sv}", "streams",
+                              g_variant_builder_end(&streams));
+      }
       g_dbus_connection_emit_signal(
           bus_, caller_.c_str(), path.c_str(), "org.freedesktop.portal.Request",
           "Response", g_variant_new("(ua{sv})", response, &results), nullptr);
@@ -303,6 +328,10 @@ class Portal {
         that->session_ = base + "session/" + caller + "/" +
                          Token(options, "session_handle_token");
       }
+      if (name == "SelectSources") {
+        that->selected_types_ = 0;
+        g_variant_lookup(options, "types", "u", &that->selected_types_);
+      }
       g_dbus_method_invocation_return_value(
           invocation, g_variant_new("(o)", that->request_.c_str()));
     }
@@ -320,7 +349,10 @@ class Portal {
     if (std::string(property) == "IsCameraPresent") {
       return g_variant_new_boolean(static_cast<Portal*>(data)->camera_present);
     }
-    // Monitors and windows, every cursor mode, a current version.
+    if (std::string(property) == "AvailableSourceTypes") {
+      return g_variant_new_uint32(static_cast<Portal*>(data)->source_types);
+    }
+    // Every cursor mode, a current version.
     return g_variant_new_uint32(std::string(property) == "version" ? 5 : 7);
   }
 
@@ -332,6 +364,7 @@ class Portal {
   std::string caller_;
   std::string request_;
   std::string session_;
+  uint32_t selected_types_ = 0;
   int pipewire_ = -1;
 };
 
@@ -519,16 +552,82 @@ void CameraQuestionEndsWhenAllowed() {
   g_events.Expect(Outcome(request, kFailed));
 }
 
+constexpr const char* kShareSteps[] = {"CreateSession", "SelectSources",
+                                       "Start"};
+constexpr uint32_t kMonitors = 1, kWindows = 2, kVirtual = 4;
+
+// Opens a share and answers the portal's steps with success up to |step|,
+// which is left to the check.
+int64_t OpenShareUntil(Portal& portal, const std::string& step) {
+  const int64_t share = OpenShare();
+  for (const char* reached : kShareSteps) {
+    g_events.Expect(reached);
+    if (step == reached) return share;
+    portal.Respond(0);
+  }
+  Fail("no step is " + step);
+}
+
+// Opens a share of a stream of |stream_type| and waits for it to be ready.
+int64_t OpenShareUntilReady(Portal& portal, uint32_t stream_type) {
+  const int64_t share = OpenShareUntil(portal, "Start");
+  portal.Respond(0, stream_type);
+  g_events.Expect("OpenPipeWireRemote");
+  g_events.Expect(Outcome(share, kReady));
+  return share;
+}
+
+// A portal asks the user at the step its picker belongs to, which is not
+// the same for every one of them.
 void ShareCancelledByUser() {
   Portal portal;
-  const int64_t share = OpenShare();
-  g_events.Expect("CreateSession");
-  portal.Respond(0);
-  g_events.Expect("SelectSources");
-  portal.Respond(0);
-  g_events.Expect("Start");
-  portal.Respond(1);
-  g_events.Expect(Outcome(share, kCancelled));
+  for (const char* step : kShareSteps) {
+    const int64_t share = OpenShareUntil(portal, step);
+    portal.Respond(1);
+    g_events.Expect(Outcome(share, kCancelled));
+  }
+}
+
+void ShareRefusedByPortal() {
+  Portal portal;
+  for (const char* step : kShareSteps) {
+    // "Ended in some other way", and a response the portal has no name for.
+    for (uint32_t response : {2, 3}) {
+      const int64_t share = OpenShareUntil(portal, step);
+      portal.Respond(response);
+      g_events.Expect(Outcome(share, kShareFailed));
+    }
+  }
+}
+
+// The picker offers what the share asks for: monitors and windows, as far
+// as the portal has them.
+void ShareAsksForSourceTypesPortalHas() {
+  Portal portal;
+  const std::map<uint32_t, uint32_t> asked_of = {
+      {kMonitors | kWindows | kVirtual, kMonitors | kWindows},
+      {kMonitors | kWindows, kMonitors | kWindows},
+      {kMonitors, kMonitors},
+      {kWindows | kVirtual, kWindows},
+      // Nothing to pick from: left to the portal to refuse.
+      {kVirtual, kMonitors | kWindows},
+  };
+  for (const auto& [available, asked] : asked_of) {
+    portal.source_types = available;
+    const int64_t share = OpenShareUntil(portal, "SelectSources");
+    Check(portal.selected_types() == asked,
+          "of the types " + std::to_string(available) + " asked for " +
+              std::to_string(portal.selected_types()));
+    meteor_screencast_close(share);
+  }
+}
+
+// A window that is closed takes its stream and its session with it.
+void ShareOfWindowEndsWithIt() {
+  Portal portal;
+  const int64_t share = OpenShareUntilReady(portal, kWindows);
+  portal.CloseSession();
+  g_events.Expect(Outcome(share, kEnded));
 }
 
 // The system closes the session before the user picked anything.
@@ -574,6 +673,9 @@ const std::map<std::string, void (*)()> kChecks = {
     {"camera_question_is_told_of", CameraQuestionIsToldOf},
     {"camera_question_ends_when_allowed", CameraQuestionEndsWhenAllowed},
     {"share_cancelled_by_user", ShareCancelledByUser},
+    {"share_refused_by_portal", ShareRefusedByPortal},
+    {"share_asks_for_source_types_portal_has", ShareAsksForSourceTypesPortalHas},
+    {"share_of_window_ends_with_it", ShareOfWindowEndsWithIt},
     {"share_closed_while_opening", ShareClosedWhileOpening},
     {"share_portal_gone_while_opening", SharePortalGoneWhileOpening},
 };

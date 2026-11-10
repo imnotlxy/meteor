@@ -6835,4 +6835,49 @@ class AppLocalizationsEn extends AppLocalizations {
   String shareSentSoFar(int sent, int total) {
     return '$sent of $total sent. What was sent stays in the chat.';
   }
+
+  @override
+  String get callShareScreen => 'Share screen';
+
+  @override
+  String get callStopScreenShare => 'Stop sharing';
+
+  @override
+  String get callScreenShareFailed => 'Your screen could not be shared.';
+
+  @override
+  String callScreenShareOf(String name) {
+    return '$name\'s screen';
+  }
+
+  @override
+  String get callTileScreenShare => 'Shared screen';
+
+  @override
+  String get callShowEveryone => 'Show everyone';
+
+  @override
+  String get callShowScreenShare => 'Show shared screen';
+
+  @override
+  String get callScreenSharePickerTitle => 'Share your screen';
+
+  @override
+  String get callScreenShareScreens => 'Screens';
+
+  @override
+  String get callScreenShareWindows => 'Windows';
+
+  @override
+  String callScreenShareScreen(int number) {
+    return 'Screen $number';
+  }
+
+  @override
+  String get callScreenShareNoSources =>
+      'There is no screen or window to share.';
+
+  @override
+  String get callScreenShareSourcesFailed =>
+      'The screens and windows could not be listed.';
 }

@@ -57,7 +57,8 @@ class CallTileView {
   /// claims.
   final String? userId;
 
-  /// The camera, while it sends.
+  /// The camera, or the shared screen of [CallTileId.isScreenShare], while
+  /// it sends and, for the screen, decrypts.
   final VideoTrack? video;
 
   /// Whether the device is on the SFU yet.
@@ -68,6 +69,7 @@ class CallTileView {
   final bool undecryptable;
 
   bool get unknown => !id.isSelf && userId == null;
+  bool get screenShare => id.isScreenShare;
 
   @override
   bool operator ==(Object other) =>
@@ -106,6 +108,18 @@ CallTileView? callTileViewOf(CallMediaState state, CallTileId id) {
   }
   final participant = state.participants.where(id.matches).firstOrNull;
   if (participant == null) return null;
+  if (id.isScreenShare) {
+    if (!participant.hasScreenShare) return null;
+    return CallTileView(
+      id: id,
+      userId: participant.member?.userId,
+      // A screen that does not decrypt shows nothing of it, not even what
+      // got through before its key went missing.
+      video: participant.undecryptable ? null : participant.screenShare,
+      unverified: participant.unverifiedDevice,
+      undecryptable: participant.undecryptable,
+    );
+  }
   final hasMedia = participant.identity != null;
   return CallTileView(
     id: id,
@@ -180,9 +194,10 @@ class _TileProfile extends StatelessWidget {
     final l10n = context.l10n;
     final userId = view.userId;
     if (userId == null) {
+      final name = view.id.isSelf ? l10n.callSelf : l10n.callUnknownParticipant;
       return CallTileContent(
         view: view,
-        name: view.id.isSelf ? l10n.callSelf : l10n.callUnknownParticipant,
+        name: view.screenShare ? l10n.callScreenShareOf(name) : name,
         pinned: pinned,
         compact: compact,
         onTogglePin: onTogglePin,
@@ -192,7 +207,9 @@ class _TileProfile extends StatelessWidget {
       valueListenable: profileOf(userId),
       builder: (context, profile, _) => CallTileContent(
         view: view,
-        name: profile?.displayName ?? userId,
+        name: view.screenShare
+            ? l10n.callScreenShareOf(profile?.displayName ?? userId)
+            : profile?.displayName ?? userId,
         avatarUrl: profile?.avatarUrl,
         pinned: pinned,
         compact: compact,
@@ -247,7 +264,14 @@ class CallTileContent extends StatelessWidget {
                 : colorScheme.surfaceContainerHighest,
           ),
           if (video != null)
-            _TileVideo(track: video)
+            _TileVideo(
+              track: video,
+              // A screen is read, so all of it shows, where a face may be
+              // cropped to fill the tile.
+              fit: view.screenShare ? VideoViewFit.contain : VideoViewFit.cover,
+            )
+          else if (view.screenShare)
+            _ScreenPlaceholder(view: view)
           else
             _TileAvatar(view: view, name: name, avatarUrl: avatarUrl),
           PositionedDirectional(
@@ -348,13 +372,36 @@ class _PinTarget extends StatelessWidget {
 }
 
 class _TileVideo extends StatelessWidget {
-  const _TileVideo({required this.track});
+  const _TileVideo({required this.track, required this.fit});
 
   final VideoTrack track;
+  final VideoViewFit fit;
 
   @override
-  Widget build(BuildContext context) =>
-      VideoTrackRenderer(track, fit: VideoViewFit.cover);
+  Widget build(BuildContext context) => VideoTrackRenderer(track, fit: fit);
+}
+
+/// A shared screen with nothing to show yet, or that does not decrypt.
+class _ScreenPlaceholder extends StatelessWidget {
+  const _ScreenPlaceholder({required this.view});
+
+  final CallTileView view;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+      builder: (context, constraints) => Center(
+        child: Icon(
+          view.undecryptable ? Icons.lock_outline : Icons.screen_share_outlined,
+          size: (constraints.biggest.shortestSide * 0.3).clamp(16.0, 64.0),
+          color: view.undecryptable
+              ? colorScheme.error
+              : colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
 }
 
 class _TileAvatar extends StatelessWidget {
@@ -434,6 +481,12 @@ class _TileLabel extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (view.screenShare)
+              indicator(
+                Icons.screen_share_outlined,
+                l10n.callTileScreenShare,
+                foreground,
+              ),
             if (view.muted)
               indicator(Icons.mic_off, l10n.callPeerMuted, foreground),
             if (view.undecryptable)

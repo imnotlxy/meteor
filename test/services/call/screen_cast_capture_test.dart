@@ -1,0 +1,393 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/services/call/screen_cast_capture.dart';
+import 'package:meteor/services/call/screen_cast_portal.dart';
+
+class _FakeShare implements ScreenCastShare {
+  _FakeShare(this.sourceId);
+
+  @override
+  final String sourceId;
+  final _picked = Completer<ScreenCastPick>();
+  final _ended = Completer<void>();
+  var closes = 0;
+
+  @override
+  Future<ScreenCastPick> get picked => _picked.future;
+
+  @override
+  Future<void> get ended => _ended.future;
+
+  void answer(ScreenCastPick pick) => _picked.complete(pick);
+
+  /// As the system ends a share that was ready.
+  void end() => _ended.complete();
+
+  @override
+  void close() {
+    if (_ended.isCompleted) return;
+    closes++;
+    if (!_picked.isCompleted) _picked.complete(ScreenCastPick.cancelled);
+    if (!_ended.isCompleted) _ended.complete();
+  }
+}
+
+class _FakePortal implements ScreenCastPortal {
+  final shares = <_FakeShare>[];
+
+  @override
+  ScreenCastShare? open({bool showCursor = true}) {
+    final share = _FakeShare('source-${shares.length + 1}');
+    shares.add(share);
+    return share;
+  }
+}
+
+void main() {
+  group('capturer', () {
+    late _FakePortal portal;
+    late ScreenCastCapturer capturer;
+    setUp(() {
+      portal = _FakePortal();
+      capturer = ScreenCastCapturer(portal);
+    });
+
+    test(
+      'captures what the user picked, under the share it lasts with',
+      () async {
+        final sources = <String>[];
+        final capturing = capturer.capture((source) async {
+          sources.add(source);
+          return 'tracks of $source';
+        });
+        await pumpEventQueue();
+        expect(sources, isEmpty, reason: 'nothing is captured before the pick');
+
+        portal.shares.single.answer(ScreenCastPick.ready);
+        final capture = await capturing;
+
+        expect(capture.tracks, 'tracks of source-1');
+        expect(capture.share, same(portal.shares.single));
+        expect(portal.shares.single.closes, 0);
+      },
+    );
+
+    test('each capture asks the portal for a share of its own', () async {
+      for (var i = 0; i < 2; i++) {
+        final capturing = capturer.capture((source) async => source);
+        portal.shares.last.answer(ScreenCastPick.ready);
+        await capturing;
+      }
+
+      expect(
+        [for (final share in portal.shares) share.sourceId],
+        ['source-1', 'source-2'],
+      );
+    });
+
+    test('a user who picks nothing cancelled, which is no failure', () async {
+      final capturing = capturer.capture((source) async => fail('captured'));
+      portal.shares.single.answer(ScreenCastPick.cancelled);
+
+      await expectLater(capturing, throwsA(isA<ScreenShareCancelled>()));
+    });
+
+    test('a portal that fails is a failure', () async {
+      final capturing = capturer.capture((source) async => fail('captured'));
+      portal.shares.single.answer(ScreenCastPick.failed);
+
+      await expectLater(capturing, throwsA(isA<ScreenCastFailed>()));
+    });
+
+    test('fails where there is no portal to ask', () async {
+      await expectLater(
+        ScreenCastCapturer(null).capture((source) async => source),
+        throwsA(isA<ScreenCastFailed>()),
+      );
+    });
+
+    test('giving up closes the question the user has not answered', () async {
+      final capturing = capturer.capture((source) async => fail('captured'));
+      final cancelled = expectLater(
+        capturing,
+        throwsA(isA<ScreenShareCancelled>()),
+      );
+      await pumpEventQueue();
+
+      capturer.giveUp();
+
+      expect(portal.shares.single.closes, 1);
+      await cancelled;
+    });
+
+    test('asking again closes the question before', () async {
+      final first = capturer.capture((source) async => fail('captured'));
+      final cancelled = expectLater(
+        first,
+        throwsA(isA<ScreenShareCancelled>()),
+      );
+      final second = capturer.capture((source) async => source);
+
+      expect(portal.shares.first.closes, 1);
+      await cancelled;
+      portal.shares.last.answer(ScreenCastPick.ready);
+      expect((await second).tracks, 'source-2');
+      expect(portal.shares.last.closes, 0);
+    });
+
+    test('giving up leaves a share alone once it was captured', () async {
+      final capturing = capturer.capture((source) async => source);
+      portal.shares.single.answer(ScreenCastPick.ready);
+      await capturing;
+
+      capturer.giveUp();
+
+      expect(portal.shares.single.closes, 0);
+    });
+
+    test('giving up closes a share that is still being captured', () async {
+      final captured = Completer<String>();
+      final capturing = capturer.capture((source) => captured.future);
+      portal.shares.single.answer(ScreenCastPick.ready);
+      await pumpEventQueue();
+
+      capturer.giveUp();
+
+      expect(portal.shares.single.closes, 1);
+      captured.complete('late');
+      expect((await capturing).tracks, 'late');
+    });
+
+    test('a share that cannot be captured is closed', () async {
+      final capturing = capturer.capture<String>(
+        (source) async => throw StateError('no capturer'),
+      );
+      final failed = expectLater(capturing, throwsStateError);
+      portal.shares.single.answer(ScreenCastPick.ready);
+
+      await failed;
+      expect(portal.shares.single.closes, 1);
+    });
+  });
+
+  group('room share', () {
+    late _FakePortal portal;
+    late List<String> log;
+    late RoomScreenShare<String> share;
+    Future<String> capture(String source) async => 'tracks of $source';
+    setUp(() {
+      portal = _FakePortal();
+      log = [];
+      share = RoomScreenShare<String>(
+        portal: portal,
+        publish: (tracks) async => log.add('publish $tracks'),
+        unpublish: (tracks) async => log.add('unpublish $tracks'),
+        release: (tracks) async => log.add('release $tracks'),
+      );
+    });
+
+    test(
+      'a source the app names is shared without asking the portal',
+      () async {
+        await share.start(capture, source: 'window-7');
+
+        expect(log, ['publish tracks of window-7']);
+        expect(portal.shares, isEmpty);
+        expect(share.sharing, isTrue);
+      },
+    );
+
+    test('stopping closes the share the user picked', () async {
+      final starting = share.start(capture);
+      await pumpEventQueue();
+      portal.shares.single.answer(ScreenCastPick.ready);
+      await starting;
+      expect(log, ['publish tracks of source-1']);
+      expect(portal.shares.single.closes, 0);
+
+      await share.stop();
+
+      expect(log, [
+        'publish tracks of source-1',
+        'unpublish tracks of source-1',
+      ]);
+      expect(portal.shares.single.closes, 1);
+      expect(share.sharing, isFalse);
+    });
+
+    test(
+      'a user who picks nothing shares nothing, and nothing failed',
+      () async {
+        final starting = share.start(capture);
+        await pumpEventQueue();
+        portal.shares.single.answer(ScreenCastPick.cancelled);
+
+        await starting;
+        expect(log, isEmpty);
+        expect(share.sharing, isFalse);
+      },
+    );
+
+    test('a portal that fails fails the start', () async {
+      final starting = share.start(capture);
+      await pumpEventQueue();
+      portal.shares.single.answer(ScreenCastPick.failed);
+
+      await expectLater(starting, throwsA(isA<ScreenCastFailed>()));
+      expect(share.sharing, isFalse);
+    });
+
+    test('stopping while the portal asks closes its question', () async {
+      final starting = share.start(capture);
+      await pumpEventQueue();
+
+      await share.stop();
+
+      expect(portal.shares.single.closes, 1);
+      await starting;
+      expect(log, isEmpty);
+    });
+
+    test('closing while the portal asks closes its question', () async {
+      final starting = share.start(capture);
+      await pumpEventQueue();
+
+      await share.close();
+
+      expect(portal.shares.single.closes, 1);
+      await starting;
+      expect(log, isEmpty);
+    });
+
+    for (final (name, giveUp) in [
+      ('stopping', (RoomScreenShare<String> share) => share.stop()),
+      ('closing', (RoomScreenShare<String> share) => share.close()),
+    ]) {
+      test('$name closes a share at once while it is captured', () async {
+        final captured = Completer<String>();
+        final starting = share.start((source) => captured.future);
+        await pumpEventQueue();
+        portal.shares.single.answer(ScreenCastPick.ready);
+        await pumpEventQueue();
+
+        await giveUp(share);
+
+        expect(portal.shares.single.closes, 1);
+        expect(log, isEmpty);
+
+        captured.complete('late');
+        await starting;
+        expect(log, ['release late']);
+        expect(portal.shares.single.closes, 1);
+        expect(share.sharing, isFalse);
+      });
+
+      test('$name closes a share at once while it is published', () async {
+        final published = Completer<void>();
+        final publishing = RoomScreenShare<String>(
+          portal: portal,
+          publish: (tracks) {
+            log.add('publish $tracks');
+            return published.future;
+          },
+          unpublish: (tracks) async => log.add('unpublish $tracks'),
+          release: (tracks) async => log.add('release $tracks'),
+        );
+        final starting = publishing.start(capture);
+        await pumpEventQueue();
+        portal.shares.single.answer(ScreenCastPick.ready);
+        await pumpEventQueue();
+        expect(log, ['publish tracks of source-1']);
+
+        await giveUp(publishing);
+
+        expect(portal.shares.single.closes, 1);
+        expect(log, [
+          'publish tracks of source-1',
+          'release tracks of source-1',
+        ]);
+
+        published.complete();
+        await starting;
+        expect(log, [
+          'publish tracks of source-1',
+          'release tracks of source-1',
+          'unpublish tracks of source-1',
+        ]);
+        expect(portal.shares.single.closes, 1);
+        expect(publishing.sharing, isFalse);
+      });
+    }
+
+    test('a share given up while it is published is closed before its '
+        'tracks have stopped', () async {
+      final stopped = Completer<void>();
+      final publishing = RoomScreenShare<String>(
+        portal: portal,
+        publish: (tracks) => Completer<void>().future,
+        unpublish: (tracks) async {},
+        release: (tracks) => stopped.future,
+      );
+      unawaited(publishing.start(capture));
+      await pumpEventQueue();
+      portal.shares.single.answer(ScreenCastPick.ready);
+      await pumpEventQueue();
+
+      final stopping = publishing.stop();
+
+      expect(portal.shares.single.closes, 1);
+      stopped.complete();
+      await stopping;
+    });
+
+    test('a capture that fails after its share was given up tells nothing, '
+        'and the next share is left alone', () async {
+      final captured = Completer<String>();
+      final first = share.start((source) => captured.future);
+      await pumpEventQueue();
+      portal.shares.single.answer(ScreenCastPick.ready);
+      await pumpEventQueue();
+      await share.stop();
+
+      final second = share.start(capture);
+      await pumpEventQueue();
+      portal.shares.last.answer(ScreenCastPick.ready);
+      await second;
+      captured.completeError(StateError('its source is gone'));
+      await first;
+
+      expect(log, ['publish tracks of source-2']);
+      expect([for (final share in portal.shares) share.closes], [1, 0]);
+      expect(share.sharing, isTrue);
+    });
+
+    test('a share the system ends is taken back', () async {
+      final starting = share.start(capture);
+      await pumpEventQueue();
+      portal.shares.single.answer(ScreenCastPick.ready);
+      await starting;
+
+      portal.shares.single.end();
+      await pumpEventQueue();
+
+      expect(log, [
+        'publish tracks of source-1',
+        'unpublish tracks of source-1',
+      ]);
+      expect(share.sharing, isFalse);
+    });
+
+    test('each share has a portal share of its own, closed with it', () async {
+      for (var i = 0; i < 3; i++) {
+        final starting = share.start(capture);
+        await pumpEventQueue();
+        portal.shares.last.answer(ScreenCastPick.ready);
+        await starting;
+        await share.stop();
+      }
+
+      expect([for (final share in portal.shares) share.closes], [1, 1, 1]);
+    });
+  });
+}

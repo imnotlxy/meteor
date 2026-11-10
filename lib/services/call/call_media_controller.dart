@@ -17,6 +17,7 @@ import 'call_media_key_feed.dart';
 import 'call_media_room.dart';
 import 'call_session_link.dart';
 import 'livekit_call_media_room.dart';
+import 'screen_share_platform.dart';
 
 enum CallMediaPhase {
   /// This device is not in the call, or not yet.
@@ -70,6 +71,11 @@ class CallMediaParticipant {
 
   /// The camera's track, once there is one to show.
   final VideoTrack? video;
+  final bool screenSharePublished;
+  final bool screenShareMuted;
+
+  /// The shared screen's track, once there is one to show.
+  final VideoTrack? screenShare;
   final bool speaking;
 
   /// Its media does not decrypt, or its key is missing.
@@ -84,12 +90,16 @@ class CallMediaParticipant {
     this.videoPublished = false,
     this.videoMuted = false,
     this.video,
+    this.screenSharePublished = false,
+    this.screenShareMuted = false,
+    this.screenShare,
     this.speaking = false,
     this.undecryptable = false,
   });
 
   bool get hasAudio => audioPublished && !audioMuted;
   bool get hasVideo => videoPublished && !videoMuted;
+  bool get hasScreenShare => screenSharePublished && !screenShareMuted;
 }
 
 /// What this device sends.
@@ -103,10 +113,15 @@ class CallMediaLocal {
   final bool cameraOn;
   final VideoTrack? video;
 
+  /// The screen goes to the SFU. Only ever on the user's say, each time:
+  /// a share ends with the connection it was made on.
+  final bool screenShareOn;
+
   /// The last attempt to capture failed, such as for a device in use or
   /// access the user did not allow.
   final bool microphoneFailed;
   final bool cameraFailed;
+  final bool screenShareFailed;
 
   const CallMediaLocal({
     this.microphoneWanted = false,
@@ -114,8 +129,10 @@ class CallMediaLocal {
     this.microphoneOn = false,
     this.cameraOn = false,
     this.video,
+    this.screenShareOn = false,
     this.microphoneFailed = false,
     this.cameraFailed = false,
+    this.screenShareFailed = false,
   });
 }
 
@@ -200,6 +217,8 @@ class CallMediaController {
     CallDeviceChoice? choice,
     @visibleForTesting Duration firstReconnectDelay = _firstReconnectDelay,
     CameraPortal? cameraPortal,
+    ScreenSharePlatform? screenSharing,
+    ScreenShareSourceCatalog? screenSources,
   }) : _firstDelay = firstReconnectDelay,
        _reconnectDelay = firstReconnectDelay,
        _engine = engine ?? CallMediaEngine.instance,
@@ -210,6 +229,8 @@ class CallMediaController {
              cameraPortal: cameraPortal ?? NativeCameraPortal.native,
            ),
        _cameraPortal = cameraPortal ?? NativeCameraPortal.native,
+       screenSharing = screenSharing ?? ScreenSharePlatform.current,
+       _screenSources = screenSources ?? const WebRtcScreenShareSources(),
        _state = ValueNotifier(
          CallMediaState(
            phase: CallMediaPhase.idle,
@@ -225,6 +246,10 @@ class CallMediaController {
   final CallMediaRoomFactory _rooms;
   final CallDeviceCatalog _catalog;
   final CameraPortal? _cameraPortal;
+
+  /// What sharing the screen can do here.
+  final ScreenSharePlatform screenSharing;
+  final ScreenShareSourceCatalog _screenSources;
   final ValueNotifier<CallMediaState> _state;
   final Duration _firstDelay;
 
@@ -239,6 +264,14 @@ class CallMediaController {
   var _cameraWanted = false;
   var _microphoneFailed = false;
   var _cameraFailed = false;
+  var _screenShareFailed = false;
+
+  /// Changes with each share asked for or ended, so that a start that fails
+  /// after it is no longer wanted tells nothing.
+  var _screenShareAttempt = 0;
+
+  /// The room a share was started on and not stopped since.
+  CallMediaRoom? _screenShareRoom;
 
   /// The camera that was captured from went away and the one to switch to
   /// could not be captured from, so the room captures from none though the
@@ -434,6 +467,65 @@ class CallMediaController {
   void _giveUpCameraRequest() {
     _cameraRequest?.cancel();
     _cameraRequest = null;
+  }
+
+  /// Shares [source], one of [screenShareSources], or with `null` where the
+  /// system asks, what the user picks there; or stops sharing. A share
+  /// starts only on a connection there is, and ends with it: the user
+  /// agreed to share on that one.
+  ///
+  /// Not in the queue, as the system may ask what to share for as long as
+  /// the user likes, and leaving must not wait for that. The room releases
+  /// a share that comes after it was given up.
+  Future<void> setScreenShareEnabled(bool enabled, {String? source}) async {
+    if (_disposed) return;
+    final attempt = ++_screenShareAttempt;
+    _screenShareFailed = false;
+    _publish();
+    final room = enabled
+        ? (_phase == CallMediaPhase.connected ? _room : null)
+        : _connectedRoom;
+    if (room == null || !screenSharing.supported) return;
+    _screenShareRoom = enabled ? room : null;
+    try {
+      await room.setScreenShareEnabled(
+        enabled,
+        source: source,
+        audio: screenSharing.systemAudio,
+      );
+    } on CallCaptureException {
+      if (enabled && attempt == _screenShareAttempt && identical(room, _room)) {
+        _screenShareFailed = true;
+      }
+    }
+    _publish();
+  }
+
+  /// A connection lost takes the share started on it along, also one the
+  /// system still asks about, and nothing shares again by itself.
+  void _endScreenShare(CallMediaRoom room) {
+    if (!identical(room, _screenShareRoom)) return;
+    _screenShareRoom = null;
+    _screenShareAttempt++;
+    _screenShareFailed = false;
+    unawaited(() async {
+      try {
+        await room.setScreenShareEnabled(false);
+      } on CallCaptureException {
+        // Stopping only releases what was captured.
+      }
+      _publish();
+    }());
+  }
+
+  /// The screens and windows there are to share where the app asks which,
+  /// none while not connected.
+  Future<List<ScreenShareSource>> screenShareSources() async {
+    if (_connectedRoom == null ||
+        screenSharing.picker != ScreenSharePicker.app) {
+      return const [];
+    }
+    return _screenSources.list();
   }
 
   /// Captures from, or plays to, [device] from now on, where
@@ -708,6 +800,7 @@ class CallMediaController {
       case CallMediaRoomChanged():
         _publish();
       case CallMediaRoomReconnecting():
+        _endScreenShare(room);
         if (_phase == CallMediaPhase.connected) {
           _setPhase(CallMediaPhase.reconnecting);
         }
@@ -750,6 +843,9 @@ class CallMediaController {
     _roomEncrypted = null;
     _token = null;
     _mayReconnect = false;
+    _screenShareFailed = false;
+    _screenShareRoom = null;
+    _screenShareAttempt++;
     await _keyFeed?.stop();
     _keyFeed = null;
     await _roomEvents?.cancel();
@@ -891,8 +987,13 @@ class CallMediaController {
             local != null && local.audioPublished && !local.audioMuted,
         cameraOn: local != null && local.videoPublished && !local.videoMuted,
         video: local?.video,
+        screenShareOn:
+            local != null &&
+            local.screenSharePublished &&
+            !local.screenShareMuted,
         microphoneFailed: _microphoneFailed,
         cameraFailed: _cameraFailed,
+        screenShareFailed: _screenShareFailed,
       ),
       participants: participantsOf(
         session?.participants ?? const [],
@@ -976,6 +1077,9 @@ List<CallMediaParticipant> participantsOf(
       videoPublished: found?.videoPublished ?? false,
       videoMuted: found?.videoMuted ?? false,
       video: found?.video,
+      screenSharePublished: found?.screenSharePublished ?? false,
+      screenShareMuted: found?.screenShareMuted ?? false,
+      screenShare: found?.screenShare,
       speaking: found?.speaking ?? false,
       undecryptable: found?.undecryptable ?? false,
     );

@@ -47,6 +47,7 @@ The SDK is pinned in `sources.json` by the commit of its Flatpak deployment for 
 - `0002` changes WebRTC's PipeWire camera capture: a session over a given connection, cameras chosen by node, cameras that come and go, formats with one data block per plane.
 - `0003` closes a ScreenCast session whose creation was not answered yet.
 - `0004` adds the Camera and ScreenCast portal code and the `meteor_*` functions to the wrapper.
+- `0005` makes a ScreenCast portal say whether the user or an error refused CreateSession and SelectSources, as it did for Start, and ask for the source types the portal has: monitors, windows or both.
 
 The functions the app looks up are listed in `exports.txt`. The build fails when the library exports others, and a Dart test when the app looks up others.
 
@@ -61,7 +62,7 @@ just libwebrtc-desktop-test     # the built library against a headless desktop
 Each takes the names of checks to run only those, exits with 77 and a reason where it cannot run, and is also run by `flutter test` (`test/tool/libwebrtc_test.dart`), which shows the reason as a skip.
 
 - `gate.py` needs `cmake`, `cc` and `nm`, and no built library.
-- `libwebrtc-test` (`run.py`, `portal_test.cc`) needs the archive for the host's architecture and the GNOME SDK. Inside the SDK's sandbox it compiles the test against the library and gives every check a session bus on which the test itself is `org.freedesktop.portal.Desktop`. It covers how a request ends when the portal denies, has no camera, is not there, goes away at each step, or the bus goes away, when PipeWire goes away before the cameras are listed, and when a share is closed or loses its portal while opening.
+- `libwebrtc-test` (`run.py`, `portal_test.cc`) needs the archive for the host's architecture and the GNOME SDK. Inside the SDK's sandbox it compiles the test against the library and gives every check a session bus on which the test itself is `org.freedesktop.portal.Desktop`. It covers how a request ends when the portal denies, has no camera, is not there, goes away at each step, or the bus goes away, when PipeWire goes away before the cameras are listed, when a share is closed or loses its portal while opening, and when the user or an error refuses a share at each step. It also covers the source types a share asks for by those the portal has, and a shared window that is closed.
 - `libwebrtc-desktop-test` (`desktop.py`, `desktop_test.cc`) also needs `sway`, `swaybg`, `pipewire`, `wireplumber`, `xdg-desktop-portal` with its wlr and GTK backends, and `gdbus` on the host. Every check gets a desktop that has nothing of the user's session. It covers the picture of a camera and of a shared screen by its colour, cameras that come and go, a camera after PipeWire restarted, and a share whose output is unplugged.
 
 The library for the other architecture is not run by any of these.

@@ -1802,5 +1802,18 @@
   "shareCancelledTitle": "已取消发送",
   "shareItemSent": "已发出",
   "shareItemNotSent": "未发出",
-  "shareSentSoFar": "已发出 {sent} 条，共 {total} 条。已发出的会留在聊天里。"
+  "shareSentSoFar": "已发出 {sent} 条，共 {total} 条。已发出的会留在聊天里。",
+  "callShareScreen": "共享屏幕",
+  "callStopScreenShare": "停止共享",
+  "callScreenShareFailed": "无法共享屏幕。",
+  "callScreenShareOf": "{name} 的屏幕",
+  "callTileScreenShare": "共享的屏幕",
+  "callShowEveryone": "显示所有人",
+  "callShowScreenShare": "显示共享的屏幕",
+  "callScreenSharePickerTitle": "共享屏幕",
+  "callScreenShareScreens": "屏幕",
+  "callScreenShareWindows": "窗口",
+  "callScreenShareScreen": "屏幕 {number}",
+  "callScreenShareNoSources": "没有可以共享的屏幕或窗口。",
+  "callScreenShareSourcesFailed": "无法列出屏幕和窗口。"
 }

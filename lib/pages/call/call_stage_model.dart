@@ -9,10 +9,11 @@ import 'package:flutter/foundation.dart';
 import 'package:meteor/services/call/call_media_controller.dart';
 
 /// A tile's key: the membership of a member, the SFU identity of media no
-/// membership claims, or this device.
+/// membership claims, or this device; and for the screen one of the first
+/// two shares, the same with [isScreenShare].
 @immutable
 class CallTileId {
-  const CallTileId._(this._kind, this._value);
+  const CallTileId._(this._kind, this._value, {this.isScreenShare = false});
 
   /// This device's own camera.
   static const self = CallTileId._(_TileKind.self, '');
@@ -32,24 +33,41 @@ class CallTileId {
     return CallTileId._(_TileKind.unknown, participant.identity ?? '');
   }
 
+  /// The screen [participant] shares.
+  factory CallTileId.screenOf(CallMediaParticipant participant) {
+    final person = CallTileId.of(participant);
+    return CallTileId._(person._kind, person._value, isScreenShare: true);
+  }
+
   final _TileKind _kind;
   final Object _value;
 
+  /// The tile shows a shared screen rather than its device's camera.
+  final bool isScreenShare;
+
   bool get isSelf => _kind == _TileKind.self;
 
-  /// Whether [participant] is the one this tile shows.
+  /// Whether [participant] is the one this tile shows, its camera or its
+  /// screen.
   bool matches(CallMediaParticipant participant) =>
-      CallTileId.of(participant) == this;
+      (isScreenShare
+          ? CallTileId.screenOf(participant)
+          : CallTileId.of(participant)) ==
+      this;
 
   @override
   bool operator ==(Object other) =>
-      other is CallTileId && other._kind == _kind && other._value == _value;
+      other is CallTileId &&
+      other._kind == _kind &&
+      other._value == _value &&
+      other.isScreenShare == isScreenShare;
 
   @override
-  int get hashCode => Object.hash(_kind, _value);
+  int get hashCode => Object.hash(_kind, _value, isScreenShare);
 
   @override
-  String toString() => 'CallTileId(${_kind.name}, $_value)';
+  String toString() =>
+      'CallTileId(${_kind.name}, $_value${isScreenShare ? ', screen' : ''})';
 }
 
 enum _TileKind { self, member, unknown }
@@ -86,7 +104,8 @@ class CallStageModel {
   /// The big tile of [CallLayout.spotlight], not among [tiles].
   final CallTileId? spotlight;
 
-  /// The user put [spotlight] there, and can take it back out.
+  /// The user put [spotlight] there, or it is a shared screen that went
+  /// there by itself, and either can be taken back out.
   final bool pinned;
 
   /// The own camera floats over the spotlight rather than taking a tile.
@@ -113,21 +132,35 @@ class CallStageModel {
 
 /// The layout of a call with [participants] besides this device, whose own
 /// camera is on if [selfVideo], with [pinned] chosen by the user if still
-/// there.
+/// there. A shared screen goes into the spotlight by itself unless the user
+/// [dismissed] it, or pinned another tile.
 CallStageModel callStageOf({
   required List<CallMediaParticipant> participants,
   required bool selfVideo,
   CallTileId? pinned,
+  Set<CallTileId> dismissed = const {},
 }) {
-  final others = [for (final p in participants) CallTileId.of(p)];
-  final anyVideo = selfVideo || participants.any((p) => p.hasVideo);
+  final screens = [
+    for (final p in participants)
+      if (p.hasScreenShare) CallTileId.screenOf(p),
+  ];
+  final others = [
+    for (final p in participants) ...[
+      if (p.hasScreenShare) CallTileId.screenOf(p),
+      CallTileId.of(p),
+    ],
+  ];
+  final anyVideo =
+      selfVideo || screens.isNotEmpty || participants.any((p) => p.hasVideo);
   if (others.length <= 1 && !anyVideo) {
     return CallStageModel(layout: CallLayout.voice, tiles: others);
   }
   final everyone = [...others, if (selfVideo) CallTileId.self];
   // With one tile, there is nothing else to take the spotlight from.
-  final spotlight = everyone.length > 1 && everyone.contains(pinned)
-      ? pinned
+  final spotlight = everyone.length > 1
+      ? everyone.contains(pinned)
+            ? pinned
+            : screens.where((id) => !dismissed.contains(id)).firstOrNull
       : null;
   if (spotlight != null) {
     return CallStageModel(

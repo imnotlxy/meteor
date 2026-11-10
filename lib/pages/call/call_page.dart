@@ -16,6 +16,7 @@ import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/call/call_media_controller.dart';
 import 'package:meteor/services/call/call_media_devices.dart';
 import 'package:meteor/services/call/call_system.dart';
+import 'package:meteor/services/call/screen_share_platform.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
@@ -28,6 +29,7 @@ import 'call_status.dart';
 import 'call_tile.dart';
 import 'call_video_stage.dart';
 import 'call_widgets.dart';
+import 'screen_share_picker.dart';
 
 class CallPage extends StatefulWidget {
   const CallPage({super.key});
@@ -46,6 +48,9 @@ class _CallPageState extends State<CallPage> {
   ActiveCall? _call;
   CallProfiles? _profiles;
   var _closing = false;
+
+  /// The source picker open for [_call], which goes when the call does.
+  Route<String>? _picker;
 
   CallProfiles _profilesOf(ActiveCall call) => _profiles ??= CallProfiles(
     (userId) async => _center?.directory.member(call.roomId, userId),
@@ -68,7 +73,10 @@ class _CallPageState extends State<CallPage> {
     final call = _call;
     center?.removeListener(_onCenterChanged);
     _profiles?.dispose();
+    final picker = _picker;
+    _picker = null;
     // The tree is locked now, and the call layer listens to the center.
+    if (picker != null) scheduleMicrotask(() => _remove(picker));
     if (center != null) {
       scheduleMicrotask(() {
         center.screenShown = false;
@@ -84,6 +92,7 @@ class _CallPageState extends State<CallPage> {
   void _onCenterChanged() {
     final active = _center?.active;
     if (active == _call || _closing) return;
+    _closePicker();
     if (active != null) {
       // Answering another call hangs this one up and goes on with that.
       _profiles?.dispose();
@@ -98,6 +107,34 @@ class _CallPageState extends State<CallPage> {
     if (route != null && route.isActive) {
       Navigator.of(context).removeRoute(route);
     }
+  }
+
+  void _closePicker() {
+    final picker = _picker;
+    _picker = null;
+    if (picker != null) _remove(picker);
+  }
+
+  static void _remove(Route<String> route) {
+    if (route.isActive) route.navigator?.removeRoute(route);
+  }
+
+  /// Asks what to share only where the system would not.
+  Future<void> _setScreenShare(ActiveCall call, bool enabled) async {
+    final media = call.media;
+    if (!enabled) return media.setScreenShareEnabled(false);
+    String? source;
+    if (media.screenSharing.picker == ScreenSharePicker.app) {
+      _closePicker();
+      final picker = _picker = screenSharePickerRoute(
+        context,
+        sources: media.screenShareSources,
+      );
+      source = await Navigator.of(context).push(picker);
+      if (identical(_picker, picker)) _picker = null;
+      if (source == null || !mounted || _call != call) return;
+    }
+    await media.setScreenShareEnabled(true, source: source);
   }
 
   @override
@@ -136,6 +173,9 @@ class _CallPageState extends State<CallPage> {
         onSetMicrophone: (enabled) =>
             unawaited(center.setMicrophoneEnabled(enabled)),
         onSetCamera: (enabled) => unawaited(center.setCameraEnabled(enabled)),
+        canShareScreen: call.media.screenSharing.supported,
+        onSetScreenShare: (enabled) =>
+            unawaited(_setScreenShare(call, enabled)),
         onUseDevice: (device) => unawaited(call.media.useDevice(device)),
         systemAudio: call.systemAudio,
         routes: call.routes,
@@ -167,6 +207,8 @@ class CallView extends StatefulWidget {
     required this.onAllowMicrophone,
     required this.onSetMicrophone,
     required this.onSetCamera,
+    this.canShareScreen = false,
+    this.onSetScreenShare,
     required this.onUseDevice,
     this.systemAudio = false,
     this.routes = const [],
@@ -198,6 +240,12 @@ class CallView extends StatefulWidget {
 
   /// Only ever called for the user turning the camera on or off.
   final ValueChanged<bool> onSetCamera;
+
+  /// Whether screens can be shared here at all.
+  final bool canShareScreen;
+
+  /// Only ever called for the user starting or stopping a share.
+  final ValueChanged<bool>? onSetScreenShare;
   final ValueChanged<MediaDevice> onUseDevice;
 
   /// The system plays the call's audio at one of [routes], which the user
@@ -227,8 +275,43 @@ class _CallViewState extends State<CallView> {
 
   bool get _cameraOn => widget.media.local.cameraWanted;
 
-  void _togglePin(CallTileId id) =>
-      setState(() => _pinned = _pinned == id ? null : id);
+  bool get _screenShareOn => widget.media.local.screenShareOn;
+
+  /// Shared screens the user took out of the spotlight; one shared anew
+  /// comes back in.
+  final _dismissed = <CallTileId>{};
+  CallStageModel? _model;
+
+  @override
+  void didUpdateWidget(covariant CallView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _dismissed.retainAll(_sharedScreens());
+  }
+
+  Set<CallTileId> _sharedScreens() => {
+    for (final p in widget.media.participants)
+      if (p.hasScreenShare) CallTileId.screenOf(p),
+  };
+
+  void _togglePin(CallTileId id) => setState(() {
+    final model = _model;
+    if (model != null && model.spotlight == id && model.pinned) {
+      if (id.isScreenShare) _dismissed.add(id);
+      if (_pinned == id) _pinned = null;
+      return;
+    }
+    _pinned = id;
+  });
+
+  /// Every shared screen out of the spotlight, or the first back in.
+  void _showScreens(bool show) => setState(() {
+    _pinned = null;
+    if (show) {
+      _dismissed.clear();
+    } else {
+      _dismissed.addAll(_sharedScreens());
+    }
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -242,12 +325,17 @@ class _CallViewState extends State<CallView> {
     final ended = status.stage == CallStage.ended;
     final session = media.session;
     final since = session == null ? null : callConnectedSince(session);
-    final model = callStageOf(
+    final model = _model = callStageOf(
       participants: media.participants,
       selfVideo: media.local.cameraOn,
       pinned: _pinned,
+      dismissed: _dismissed,
     );
     final tiles = !ended && model.layout != CallLayout.voice;
+    final onSetScreenShare = widget.onSetScreenShare;
+    final sharedScreens =
+        tiles && media.participants.any((p) => p.hasScreenShare);
+    final screensShown = model.spotlight?.isScreenShare ?? false;
     final size = MediaQuery.sizeOf(context);
     final sideConsole =
         tiles && size.height < _sideConsoleHeight && size.width > size.height;
@@ -262,14 +350,24 @@ class _CallViewState extends State<CallView> {
       onAllowMicrophone: widget.onAllowMicrophone,
       onRetryMicrophone: () => widget.onSetMicrophone(true),
       onRetryCamera: () => widget.onSetCamera(true),
+      onRetryScreenShare: onSetScreenShare == null
+          ? null
+          : () => onSetScreenShare(true),
     );
     final controls = _CallControls(
       microphoneOn: _microphoneOn,
       cameraOn: _cameraOn,
+      screenShareOn: _screenShareOn,
       devices: media.devices,
       compact: sideConsole,
       onSetMicrophone: widget.onSetMicrophone,
       onSetCamera: widget.onSetCamera,
+      showScreenShare: widget.canShareScreen && onSetScreenShare != null,
+      // A share starts on a connection there is, and stops at any time.
+      onSetScreenShare:
+          media.phase == CallMediaPhase.connected || _screenShareOn
+          ? onSetScreenShare
+          : null,
       onUseDevice: widget.onUseDevice,
       onHangUp: widget.onHangUp,
       systemAudio: widget.systemAudio,
@@ -353,6 +451,19 @@ class _CallViewState extends State<CallView> {
                     overflow: TextOverflow.ellipsis,
                   ),
             actions: [
+              if (sharedScreens)
+                IconButton(
+                  key: const ValueKey('call-screens-toggle'),
+                  tooltip: screensShown
+                      ? l10n.callShowEveryone
+                      : l10n.callShowScreenShare,
+                  icon: Icon(
+                    screensShown
+                        ? Icons.grid_view
+                        : Icons.screen_share_outlined,
+                  ),
+                  onPressed: () => _showScreens(!screensShown),
+                ),
               IconButton(
                 tooltip: l10n.callOpenChat,
                 icon: const Icon(Icons.chat_outlined),
@@ -679,6 +790,7 @@ class _CallBanners extends StatelessWidget {
     required this.onAllowMicrophone,
     required this.onRetryMicrophone,
     required this.onRetryCamera,
+    required this.onRetryScreenShare,
   });
 
   final CallStatus status;
@@ -693,10 +805,12 @@ class _CallBanners extends StatelessWidget {
   final VoidCallback onAllowMicrophone;
   final VoidCallback onRetryMicrophone;
   final VoidCallback onRetryCamera;
+  final VoidCallback? onRetryScreenShare;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final onRetryScreenShare = this.onRetryScreenShare;
     final ended = status.stage == CallStage.ended;
     final failure = status.failure;
     final peer = this.peer;
@@ -725,6 +839,14 @@ class _CallBanners extends StatelessWidget {
           icon: Icons.videocam_off_outlined,
           title: l10n.callCameraFailed,
           action: (l10n.callRetry, onRetryCamera),
+        ),
+      if (!ended && media.local.screenShareFailed)
+        _CallBanner(
+          icon: Icons.stop_screen_share_outlined,
+          title: l10n.callScreenShareFailed,
+          action: onRetryScreenShare == null
+              ? null
+              : (l10n.callRetry, onRetryScreenShare),
         ),
       if (!ended && media.encrypted == false)
         _CallBanner(
@@ -867,10 +989,13 @@ class _CallControls extends StatelessWidget {
   const _CallControls({
     required this.microphoneOn,
     required this.cameraOn,
+    required this.screenShareOn,
     required this.devices,
     required this.compact,
     required this.onSetMicrophone,
     required this.onSetCamera,
+    required this.showScreenShare,
+    required this.onSetScreenShare,
     required this.onUseDevice,
     required this.onHangUp,
     required this.systemAudio,
@@ -881,12 +1006,17 @@ class _CallControls extends StatelessWidget {
 
   final bool microphoneOn;
   final bool cameraOn;
+  final bool screenShareOn;
   final CallMediaDevices devices;
 
   /// In a column at the side, without labels.
   final bool compact;
   final ValueChanged<bool> onSetMicrophone;
   final ValueChanged<bool> onSetCamera;
+  final bool showScreenShare;
+
+  /// `null` while the button does nothing.
+  final ValueChanged<bool>? onSetScreenShare;
   final ValueChanged<MediaDevice> onUseDevice;
   final VoidCallback onHangUp;
   final bool systemAudio;
@@ -914,11 +1044,14 @@ class _CallControls extends StatelessWidget {
             : devices.choice.audioOutput && devices.audioOutputs.isNotEmpty) ||
         (devices.choice.audioInput && devices.audioInputs.isNotEmpty);
     final size = compact ? 48.0 : 64.0;
+    final onSetScreenShare = this.onSetScreenShare;
     RoundCallAction tonal(
       IconData icon,
       String label,
-      VoidCallback onPressed,
-    ) => RoundCallAction(
+      VoidCallback? onPressed, {
+      Key? key,
+    }) => RoundCallAction(
+      key: key,
       icon: icon,
       label: label,
       background: colorScheme.secondaryContainer,
@@ -944,6 +1077,17 @@ class _CallControls extends StatelessWidget {
           Icons.flip_camera_android,
           l10n.callSwitchCamera,
           () => onUseDevice(nextCamera),
+        ),
+      if (showScreenShare)
+        tonal(
+          screenShareOn
+              ? Icons.stop_screen_share_outlined
+              : Icons.screen_share_outlined,
+          screenShareOn ? l10n.callStopScreenShare : l10n.callShareScreen,
+          onSetScreenShare == null
+              ? null
+              : () => onSetScreenShare(!screenShareOn),
+          key: const ValueKey('call-screen-share'),
         ),
       if (hasAudioDevices || cameraInMenu)
         _DeviceMenu(

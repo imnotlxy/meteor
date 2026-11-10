@@ -14,6 +14,7 @@ import 'package:meteor/services/call/call_panel_alerts.dart';
 import 'package:meteor/services/call/call_session_link.dart';
 import 'package:meteor/services/call/call_system.dart';
 import 'package:meteor/services/call/ring_watch.dart';
+import 'package:meteor/services/call/screen_share_platform.dart';
 import 'package:meteor/services/native/hub.dart';
 
 const dm = '!dm:x';
@@ -84,6 +85,8 @@ CallMediaParticipant peerMedia({
   bool undecryptable = false,
   bool speaking = false,
   bool video = false,
+  bool screenShare = false,
+  bool screenShareMuted = false,
 }) => CallMediaParticipant(
   member: participant(userId),
   identity: '$userId-identity',
@@ -93,6 +96,8 @@ CallMediaParticipant peerMedia({
   videoPublished: video,
   speaking: speaking,
   undecryptable: undecryptable,
+  screenSharePublished: screenShare,
+  screenShareMuted: screenShareMuted,
 );
 
 /// Media on the SFU that no membership of the call claims.
@@ -115,6 +120,8 @@ CallMediaState mediaState({
   bool microphoneFailed = false,
   bool cameraWanted = false,
   bool cameraFailed = false,
+  bool screenShareOn = false,
+  bool screenShareFailed = false,
   CallMediaDevices devices = const CallMediaDevices(
     choice: CallDeviceChoice(audioInput: true, audioOutput: true),
   ),
@@ -131,6 +138,8 @@ CallMediaState mediaState({
     cameraWanted: cameraWanted,
     cameraOn: cameraWanted && !cameraFailed,
     cameraFailed: cameraFailed,
+    screenShareOn: screenShareOn,
+    screenShareFailed: screenShareFailed,
   ),
   participants: participants,
   devices: devices,
@@ -198,6 +207,23 @@ class FakeCallMedia implements CallMediaController {
   @override
   Future<void> useDevice(MediaDevice device) async =>
       log.add('use ${device.deviceId}');
+
+  @override
+  ScreenSharePlatform screenSharing = const ScreenSharePlatform(
+    picker: ScreenSharePicker.app,
+  );
+
+  var screenSources = <ScreenShareSource>[];
+
+  @override
+  Future<List<ScreenShareSource>> screenShareSources() async {
+    log.add('list screens');
+    return screenSources;
+  }
+
+  @override
+  Future<void> setScreenShareEnabled(bool enabled, {String? source}) async =>
+      log.add('screen share $enabled${source == null ? '' : ' $source'}');
 
   @override
   Future<void> dispose() async {

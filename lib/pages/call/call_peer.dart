@@ -120,6 +120,7 @@ class CallScreenSummary {
         p.member?.userId,
         p.identity != null,
         p.hasVideo,
+        p.hasScreenShare,
         p.unverifiedDevice,
         p.undecryptable,
       ),
@@ -132,6 +133,8 @@ class CallScreenSummary {
     local.cameraOn,
     local.microphoneFailed,
     local.cameraFailed,
+    local.screenShareOn,
+    local.screenShareFailed,
   ];
 
   static List<Object?> _devices(CallMediaDevices devices) => [

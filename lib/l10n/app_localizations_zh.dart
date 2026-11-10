@@ -6835,6 +6835,51 @@ class AppLocalizationsZh extends AppLocalizations {
   String shareSentSoFar(int sent, int total) {
     return '$sent of $total sent. What was sent stays in the chat.';
   }
+
+  @override
+  String get callShareScreen => 'Share screen';
+
+  @override
+  String get callStopScreenShare => 'Stop sharing';
+
+  @override
+  String get callScreenShareFailed => 'Your screen could not be shared.';
+
+  @override
+  String callScreenShareOf(String name) {
+    return '$name\'s screen';
+  }
+
+  @override
+  String get callTileScreenShare => 'Shared screen';
+
+  @override
+  String get callShowEveryone => 'Show everyone';
+
+  @override
+  String get callShowScreenShare => 'Show shared screen';
+
+  @override
+  String get callScreenSharePickerTitle => 'Share your screen';
+
+  @override
+  String get callScreenShareScreens => 'Screens';
+
+  @override
+  String get callScreenShareWindows => 'Windows';
+
+  @override
+  String callScreenShareScreen(int number) {
+    return 'Screen $number';
+  }
+
+  @override
+  String get callScreenShareNoSources =>
+      'There is no screen or window to share.';
+
+  @override
+  String get callScreenShareSourcesFailed =>
+      'The screens and windows could not be listed.';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -13357,4 +13402,47 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String shareSentSoFar(int sent, int total) {
     return '已发出 $sent 条，共 $total 条。已发出的会留在聊天里。';
   }
+
+  @override
+  String get callShareScreen => '共享屏幕';
+
+  @override
+  String get callStopScreenShare => '停止共享';
+
+  @override
+  String get callScreenShareFailed => '无法共享屏幕。';
+
+  @override
+  String callScreenShareOf(String name) {
+    return '$name 的屏幕';
+  }
+
+  @override
+  String get callTileScreenShare => '共享的屏幕';
+
+  @override
+  String get callShowEveryone => '显示所有人';
+
+  @override
+  String get callShowScreenShare => '显示共享的屏幕';
+
+  @override
+  String get callScreenSharePickerTitle => '共享屏幕';
+
+  @override
+  String get callScreenShareScreens => '屏幕';
+
+  @override
+  String get callScreenShareWindows => '窗口';
+
+  @override
+  String callScreenShareScreen(int number) {
+    return '屏幕 $number';
+  }
+
+  @override
+  String get callScreenShareNoSources => '没有可以共享的屏幕或窗口。';
+
+  @override
+  String get callScreenShareSourcesFailed => '无法列出屏幕和窗口。';
 }
