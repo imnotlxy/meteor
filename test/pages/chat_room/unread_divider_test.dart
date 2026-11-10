@@ -9,6 +9,7 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 

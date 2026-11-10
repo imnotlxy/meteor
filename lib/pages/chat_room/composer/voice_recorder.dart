@@ -1,4 +1,19 @@
-part of 'chat_room_page.dart';
+import 'dart:async';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/pages/chat_room/audio/message_audio.dart';
+import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
+import 'package:meteor/services/attachments/voice_recording_merge.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/formatting_text_field.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 
 class _VoiceRecordingFormat {
   final AudioEncoder encoder;
@@ -24,6 +39,16 @@ enum _VoiceRecordingEnd { keep, send, discard }
 @visibleForTesting
 Future<void>? voiceJoinGateForTesting;
 
+/// What a [VoiceRecorder] needs from the composer it records for.
+abstract interface class VoiceRecorderHost {
+  FormattingTextEditingController get textController;
+  FocusNode get inputFocusNode;
+  ChatMessage? get replyingToMessage;
+  ChatMessage? get editingMessage;
+  void returnToLive();
+  void endReplyAfterSending(String? replyToEventId);
+}
+
 /// Records a voice message in the composer and sends it once the user
 /// confirms it.
 ///
@@ -38,15 +63,44 @@ Future<void>? voiceJoinGateForTesting;
 /// anything asynchronous happens, and every ending goes through
 /// [_requestVoiceRecordingEnd], so the files of a recording have one owner
 /// while the recorder starts and stops.
-mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
+class VoiceRecorder extends ChangeNotifier {
+  VoiceRecorder(
+    this._host, {
+    required this.context,
+    required this.roomId,
+    required this.threadRootEventId,
+  }) {
+    _voiceLifecycle = AppLifecycleListener(
+      onHide: _pauseVoiceRecordingOnPhones,
+    );
+  }
+
+  final VoiceRecorderHost _host;
+  final BuildContext context;
+  final String roomId;
+  final String? threadRootEventId;
+
+  FormattingTextEditingController get _textController => _host.textController;
+  FocusNode get _inputFocusNode => _host.inputFocusNode;
+  ChatMessage? get _replyingToMessage => _host.replyingToMessage;
+  ChatMessage? get _editingMessage => _host.editingMessage;
+  void _returnToLive() => _host.returnToLive();
+  void _endReplyAfterSending(String? replyToEventId) =>
+      _host.endReplyAfterSending(replyToEventId);
+
+  void _update(VoidCallback change) {
+    change();
+    notifyListeners();
+  }
+
   /// Below this a press was a tap rather than something said.
   static const _shortestVoiceSegment = Duration(milliseconds: 300);
 
   final AudioRecorder _audioRecorder = AudioRecorder();
 
   VoiceRecordingStage _voiceRecordingStage = VoiceRecordingStage.idle;
-  bool get _isRecordingVoice =>
-      _voiceRecordingStage != VoiceRecordingStage.idle;
+  VoiceRecordingStage get stage => _voiceRecordingStage;
+  bool get isRecording => _voiceRecordingStage != VoiceRecordingStage.idle;
 
   bool _isStartingVoiceRecording = false;
   bool _lockOnceVoiceRecordingStarted = false;
@@ -69,20 +123,14 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
   /// comes to nothing.
   PendingVoiceRecording? _continuedVoiceRecording;
   PendingVoiceRecording? _pendingVoiceRecording;
+  PendingVoiceRecording? get pending => _pendingVoiceRecording;
 
   /// The recording stays in the composer until the send queue has stored it,
   /// so a recording that could not be queued is still there to send again.
   /// Its file belongs to the send until then.
   PendingVoiceRecording? _queueingVoiceRecording;
 
-  FormattingTextEditingController get _textController;
-  FocusNode get _inputFocusNode;
-  ChatMessage? get _replyingToMessage;
-  ChatMessage? get _editingMessage;
-  void _returnToLive();
-  void _endReplyAfterSending(String? replyToEventId);
-
-  VoiceComposer get _voiceComposer => VoiceComposer(
+  VoiceComposer get composer => VoiceComposer(
     stage: _voiceRecordingStage,
     pending: _pendingVoiceRecording,
     slide: _voiceSlide,
@@ -93,14 +141,6 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     onResume: _resumeVoiceRecording,
     onClearPending: _clearPendingVoiceRecording,
   );
-
-  @override
-  void initState() {
-    super.initState();
-    _voiceLifecycle = AppLifecycleListener(
-      onHide: _pauseVoiceRecordingOnPhones,
-    );
-  }
 
   void _pauseVoiceRecordingOnPhones() {
     final isPhone =
@@ -116,7 +156,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
       (_voiceRecordingStopwatch?.elapsed ?? Duration.zero);
 
   Future<void> _startVoiceRecording({required bool locked}) async {
-    if (_isRecordingVoice ||
+    if (isRecording ||
         _isStartingVoiceRecording ||
         _editingMessage != null ||
         _textController.text.trim().isNotEmpty ||
@@ -154,7 +194,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     _lockOnceVoiceRecordingStarted = false;
     _voiceRecordingEnd = null;
     if (continuing != null) {
-      setState(() {
+      _update(() {
         _voiceRecordingStage = stage;
         _continuedVoiceRecording = continuing;
         _pendingVoiceRecording = null;
@@ -164,7 +204,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     var isRunning = false;
     try {
       final hasPermission = await _audioRecorder.hasPermission();
-      if (!mounted) {
+      if (!context.mounted) {
         return;
       }
       if (!hasPermission) {
@@ -177,12 +217,12 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
         // Answering the permission prompt takes the finger off the button,
         // which is why an ending may have been asked for by now.
         isRunning = await _startVoiceRecorder(stage);
-        if (!mounted) {
+        if (!context.mounted) {
           return;
         }
       }
     } catch (error) {
-      if (!mounted) {
+      if (!context.mounted) {
         return;
       }
       showErrorSnackBar(
@@ -223,13 +263,13 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
       ),
       path: path,
     );
-    if (!mounted) {
+    if (!context.mounted) {
       await _audioRecorder.stop();
       unawaited(_deleteFileIfExists(path));
       return false;
     }
 
-    setState(() {
+    _update(() {
       _voiceRecordingStage = stage;
       _voiceRecordingPath = path;
       _voiceRecordingStopwatch = Stopwatch()..start();
@@ -253,7 +293,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
       return;
     }
     _voiceSlide.value = Offset.zero;
-    setState(() => _voiceRecordingStage = VoiceRecordingStage.locked);
+    _update(() => _voiceRecordingStage = VoiceRecordingStage.locked);
   }
 
   Future<_VoiceRecordingFormat> _preferredVoiceRecordingFormat() async {
@@ -294,7 +334,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
         discard ? _VoiceRecordingEnd.discard : _VoiceRecordingEnd.keep,
       );
 
-  Future<void> _finishAndSendVoiceRecording() =>
+  Future<void> finishAndSend() =>
       _requestVoiceRecordingEnd(_VoiceRecordingEnd.send);
 
   /// While the recorder starts, this leaves [end] for when it has. While it
@@ -308,7 +348,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     if (_isStartingVoiceRecording) {
       return;
     }
-    if (!_isRecordingVoice) {
+    if (!isRecording) {
       _voiceRecordingEnd = null;
       return;
     }
@@ -328,7 +368,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
         ? null
         : await _audioRecorder.stop();
     final path = recordedPath ?? startedPath;
-    if (!mounted) {
+    if (!context.mounted) {
       if (path != null) {
         unawaited(_deleteFileIfExists(path));
       }
@@ -345,7 +385,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     final exists = await file.exists();
     final size = exists ? await file.length() : 0;
     final duration = stopwatch?.elapsed ?? Duration.zero;
-    if (!mounted) {
+    if (!context.mounted) {
       unawaited(_deleteFileIfExists(path));
       return;
     }
@@ -359,7 +399,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
         );
       }
       await _deleteFileIfExists(path);
-      if (!mounted) {
+      if (!context.mounted) {
         return;
       }
       await _concludeVoiceRecording(continued);
@@ -375,7 +415,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     final finished = continued == null
         ? segment
         : await _joinVoiceSegment(continued, segment);
-    if (!mounted) {
+    if (!context.mounted) {
       unawaited(_deleteFileIfExists(finished.path));
       return;
     }
@@ -401,7 +441,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     }
     _showFinishedVoiceRecording(finished);
     if (end == _VoiceRecordingEnd.send) {
-      await _sendPendingVoiceRecording();
+      await sendPending();
     }
   }
 
@@ -409,7 +449,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
   /// step so that the text field does not flash up in between.
   void _showFinishedVoiceRecording(PendingVoiceRecording? pending) {
     _voiceSlide.value = Offset.zero;
-    setState(() {
+    _update(() {
       _voiceRecordingStage = VoiceRecordingStage.idle;
       _voiceRecordingPath = null;
       _voiceRecordingStopwatch = null;
@@ -445,7 +485,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
         _deleteFileIfExists(output),
         _deleteFileIfExists(segment.path),
       ]);
-      if (mounted) {
+      if (context.mounted) {
         showErrorSnackBar(
           context,
           context.l10n.chatRoomContinueRecordingFailed,
@@ -475,7 +515,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     }
 
     _deleteUnqueuedVoiceRecording(pending);
-    setState(() => _pendingVoiceRecording = null);
+    _update(() => _pendingVoiceRecording = null);
     _inputFocusNode.requestFocus();
   }
 
@@ -485,7 +525,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     }
   }
 
-  Future<void> _sendPendingVoiceRecording() async {
+  Future<void> sendPending() async {
     final pending = _pendingVoiceRecording;
     if (pending == null || identical(_queueingVoiceRecording, pending)) {
       return;
@@ -497,8 +537,8 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     _queueingVoiceRecording = pending;
     try {
       await Hub.sendAudio(
-        roomId: widget.roomId,
-        threadRootEventId: widget.threadRootEventId,
+        roomId: roomId,
+        threadRootEventId: threadRootEventId,
         fileName: pending.fileName,
         mimeType: pending.mimeType,
         sourcePath: pending.path,
@@ -506,7 +546,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
         replyToEventId: replyToEventId,
       );
     } on HubException catch (error) {
-      if (mounted) {
+      if (context.mounted) {
         showHubErrorSnackBar(context, failureMessage, error);
       }
       return;
@@ -514,15 +554,15 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
       _queueingVoiceRecording = null;
     }
     unawaited(_deleteFileIfExists(pending.path));
-    if (!mounted || !identical(_pendingVoiceRecording, pending)) {
+    if (!context.mounted || !identical(_pendingVoiceRecording, pending)) {
       return;
     }
-    setState(() => _pendingVoiceRecording = null);
+    _update(() => _pendingVoiceRecording = null);
     _endReplyAfterSending(replyToEventId);
     _inputFocusNode.requestFocus();
   }
 
-  void _discardPendingVoiceRecording() {
+  void discardPending() {
     final pendingVoiceRecording = _pendingVoiceRecording;
     if (pendingVoiceRecording != null) {
       _deleteUnqueuedVoiceRecording(pendingVoiceRecording);
@@ -530,7 +570,8 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     _pendingVoiceRecording = null;
   }
 
-  void _disposeVoiceRecording() {
+  @override
+  void dispose() {
     _voiceLifecycle.dispose();
     _voiceSlide.dispose();
     for (final recording in [
@@ -542,7 +583,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
       }
     }
     // Cancelling removes the running segment once the recorder let go of it.
-    if (_isRecordingVoice || _isStartingVoiceRecording) {
+    if (isRecording || _isStartingVoiceRecording) {
       unawaited(
         _audioRecorder
             .cancel()
@@ -552,6 +593,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     } else {
       unawaited(_audioRecorder.dispose());
     }
+    super.dispose();
   }
 
   Future<void> _deleteFileIfExists(String path) async {

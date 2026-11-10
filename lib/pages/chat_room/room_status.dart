@@ -1,0 +1,196 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/models/space.dart';
+import 'package:meteor/models/typing_users.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/own_membership.dart';
+
+/// What the chat room was opened with, before sync reported anything newer.
+typedef OpenedRoom = ({
+  String name,
+  int? joinedMembersCount,
+  RoomSuccessor? successor,
+  RoomPredecessor? predecessor,
+});
+
+/// What sync tells the open chat room about the room: its name and versions,
+/// the user's own membership, who is typing and how far a key backup
+/// download got.
+class ChatRoomStatus extends ChangeNotifier {
+  ChatRoomStatus({
+    required this.context,
+    required this.roomId,
+    required this.isThread,
+    required this._opened,
+    required this._onUnreadMentionsCount,
+  }) {
+    _keyDownloadSubscription = HubEvents.roomKeyDownload.listen(
+      _onRoomKeyDownload,
+    );
+    _typingUsersSubscription = HubEvents.typingUsers.listen((typing) {
+      if (context.mounted && !isThread && typing.roomId == roomId) {
+        _hasTypingUsersUpdate = true;
+        _typingUsers = typing.displayNames;
+        notifyListeners();
+      }
+    });
+    _listenToRoomUpdates();
+    _ownMembership = OwnMembershipNotifier(roomId)
+      ..addListener(_onOwnMembershipChanged);
+    unawaited(_loadTypingUsers());
+  }
+
+  final BuildContext context;
+  final String roomId;
+  final bool isThread;
+  final ValueChanged<int> _onUnreadMentionsCount;
+  OpenedRoom _opened;
+
+  late final StreamSubscription<RoomKeyDownload> _keyDownloadSubscription;
+  late final StreamSubscription<TypingUsers> _typingUsersSubscription;
+  late final StreamSubscription<RoomSummary> _roomUpdatesSubscription;
+  late final OwnMembershipNotifier _ownMembership;
+
+  /// The room's name as sync last reported it, which may be newer than the
+  /// one this page was opened with.
+  String? _syncedRoomName;
+
+  /// The room's latest summary from sync, once one arrived.
+  RoomSummary? _syncedRoom;
+
+  List<String> _typingUsers = const [];
+  bool _hasTypingUsersUpdate = false;
+
+  /// The latest incomplete key backup download, or `null` once dismissed.
+  RoomKeyDownload? _keyDownload;
+  bool _isRetryingDecryption = false;
+
+  String get roomName => _syncedRoomName ?? _opened.name;
+
+  int? get joinedMembersCount =>
+      _syncedRoom?.joinedMembersCount ?? _opened.joinedMembersCount;
+
+  RoomSuccessor? get successor =>
+      _syncedRoom == null ? _opened.successor : _syncedRoom!.successor;
+
+  RoomPredecessor? get predecessor =>
+      _syncedRoom == null ? _opened.predecessor : _syncedRoom!.predecessor;
+
+  bool get _isReplaced => successor != null;
+
+  bool get allowsTakingPart => _ownMembership.allowsTakingPart;
+
+  /// The user's own membership once it no longer lets them take part.
+  SpaceRoomMembership? get lostMembership =>
+      _ownMembership.allowsTakingPart ? null : _ownMembership.value;
+
+  /// Nothing can be sent to a room that was replaced or that the user is no
+  /// longer in.
+  bool get isClosedToSending => _isReplaced || lostMembership != null;
+
+  List<String> get typingUsers => _typingUsers;
+  RoomKeyDownload? get keyDownload => _keyDownload;
+  bool get isRetryingDecryption => _isRetryingDecryption;
+
+  /// The page was opened anew with [opened]; a new name replaces the one
+  /// sync reported.
+  void updateOpened(OpenedRoom opened) {
+    if (opened.name != _opened.name) {
+      _syncedRoomName = null;
+    }
+    _opened = opened;
+  }
+
+  @override
+  void dispose() {
+    _keyDownloadSubscription.cancel();
+    _typingUsersSubscription.cancel();
+    unawaited(_roomUpdatesSubscription.cancel());
+    _ownMembership.dispose();
+    super.dispose();
+  }
+
+  void _listenToRoomUpdates() {
+    _roomUpdatesSubscription = HubEvents.roomUpdates(roomId).listen((room) {
+      if (!context.mounted) {
+        return;
+      }
+      _onUnreadMentionsCount(room.unreadMentionsCount);
+      final versionsChanged =
+          room.successor != successor || room.predecessor != predecessor;
+      if (room.name != roomName ||
+          room.joinedMembersCount != joinedMembersCount ||
+          versionsChanged) {
+        _syncedRoomName = room.name;
+        _syncedRoom = room;
+        notifyListeners();
+      } else {
+        _syncedRoom = room;
+      }
+    });
+  }
+
+  void _onOwnMembershipChanged() {
+    if (context.mounted) {
+      notifyListeners();
+    }
+  }
+
+  /// Typing is room-wide, so a thread view shows none; it would suggest a
+  /// reply in this very thread.
+  Future<void> _loadTypingUsers() async {
+    if (isThread) {
+      return;
+    }
+    try {
+      final typing = await Hub.typingUsers(roomId);
+      if (context.mounted && !_hasTypingUsersUpdate) {
+        _typingUsers = typing.displayNames;
+        notifyListeners();
+      }
+    } on HubException {
+      // The indicator appears with the next `typing_users` event instead.
+    }
+  }
+
+  void _onRoomKeyDownload(RoomKeyDownload result) {
+    if (!context.mounted || result.roomId != roomId) {
+      return;
+    }
+    _keyDownload = result.isComplete ? null : result;
+    notifyListeners();
+  }
+
+  Future<void> retryDecryption() async {
+    _isRetryingDecryption = true;
+    notifyListeners();
+    HubException? error;
+    try {
+      // On success the outcome arrives as a `roomKeyDownload` event.
+      await Hub.retryRoomDecryption(roomId);
+    } on HubException catch (exception) {
+      error = exception;
+    }
+    if (!context.mounted) {
+      return;
+    }
+    _isRetryingDecryption = false;
+    if (error != null) {
+      _keyDownload = RoomKeyDownload(
+        roomId: roomId,
+        status: RoomKeyDownloadStatus.failed,
+        errorCode: error.code,
+        details: error.details,
+      );
+    }
+    notifyListeners();
+  }
+
+  void dismissKeyDownload() {
+    _keyDownload = null;
+    notifyListeners();
+  }
+}

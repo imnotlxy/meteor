@@ -1,26 +1,127 @@
-part of 'chat_room_page.dart';
+import 'dart:async';
+import 'dart:collection';
+
+import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/hub_errors.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/composer_draft.dart';
+import 'package:meteor/models/image_pack.dart';
+import 'package:meteor/models/room_member.dart';
+import 'package:meteor/models/room_thread.dart';
+import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
+import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
+import 'package:meteor/pages/chat_room/composer/voice_recorder.dart';
+import 'package:meteor/pages/chat_room/composer_completion.dart';
+import 'package:meteor/pages/chat_room/composer_key_handler.dart';
+import 'package:meteor/pages/chat_room/emoji_completion.dart';
+import 'package:meteor/pages/chat_room/mention_suggestion.dart';
+import 'package:meteor/pages/chat_room/message_text/message_text.dart';
+import 'package:meteor/pages/chat_room/room_command.dart';
+import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/composer_drafts.dart';
+import 'package:meteor/services/emoji_preferences.dart';
+import 'package:meteor/services/formatting/formatted_text.dart';
+import 'package:meteor/services/formatting/html_import.dart';
+import 'package:meteor/services/formatting/message_composer.dart';
+import 'package:meteor/services/formatting/message_html.dart';
+import 'package:meteor/services/formatting/message_quote.dart';
+import 'package:meteor/services/formatting/shortcodes.dart';
+import 'package:meteor/services/formatting/slash_commands.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/native/native_timeline.dart';
+import 'package:meteor/services/typing_notice_sender.dart';
+import 'package:meteor/shortcuts/app_shortcuts.dart';
+import 'package:meteor/shortcuts/send_message_shortcut.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/formatting_text_field.dart';
+
+/// What a [ChatComposer] needs from the page it composes for.
+abstract interface class ChatComposerHost {
+  VoiceRecorder get voiceRecorder;
+  void returnToLive();
+  bool editLastOwnMessage();
+  List<ChatMessage> get timelineMessages;
+  ChatTimelineSource? get focusedTimeline;
+  List<RoomMember> get roomMembers;
+  bool get roomMembersLoaded;
+  bool get canNotifyRoom;
+  Future<void> requestRoomMembers();
+}
 
 /// The composer of a chat room: its text and drafts, mentions, emoticons,
 /// and the message it replies to or edits, and sending what it holds.
-mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
-  @override
-  final FormattingTextEditingController _textController =
+class ChatComposer extends ChangeNotifier {
+  ChatComposer(
+    this._host, {
+    required this.context,
+    required this.roomId,
+    required this.threadRootEventId,
+  }) : _typingNotices = TypingNoticeSender(roomId) {
+    textController.addListener(_onTextChanged);
+    EmojiPreferences.instance.recentEmoji.addListener(_refreshEmojiSuggestions);
+    inputFocusNode = FocusNode(
+      onKeyEvent: ComposerKeyHandler(
+        controller: textController,
+        onSend: submit,
+        onFormatAction: (action) => unawaited(applyFormat(action)),
+        onCancel: _cancelReplyOrEdit,
+        enterAction: (event) => messageEnterActionIn(context, event),
+        onUndo: _undoShortcodeConversion,
+        suggestions: ComposerSuggestionKeys(
+          isShown: () => _showsComposerSuggestions,
+          onMoveHighlight: _moveSuggestionHighlight,
+          onPickHighlighted: _pickHighlightedSuggestion,
+          onDismiss: _dismissComposerSuggestions,
+        ),
+        onEditLastMessage: _host.editLastOwnMessage,
+      ).handle,
+    );
+    inputFocusNode.addListener(_prepareEmojiCompletion);
+    _imagePackChanges = HubEvents.imagePacksChanged.listen(_reloadImagePacks);
+    _drafts = _attachDrafts();
+  }
+
+  final ChatComposerHost _host;
+  final BuildContext context;
+  final String roomId;
+  final String? threadRootEventId;
+
+  VoiceRecorder get _voiceRecorder => _host.voiceRecorder;
+  void _returnToLive() => _host.returnToLive();
+  List<ChatMessage> get _timelineMessages => _host.timelineMessages;
+  ChatTimelineSource? get _focusedTimeline => _host.focusedTimeline;
+  List<RoomMember> get _roomMembers => _host.roomMembers;
+  bool get _roomMembersLoaded => _host.roomMembersLoaded;
+  bool get _canNotifyRoom => _host.canNotifyRoom;
+  Future<void> _requestRoomMembers() => _host.requestRoomMembers();
+
+  void _update(VoidCallback change) {
+    change();
+    notifyListeners();
+  }
+
+  final FormattingTextEditingController textController =
       FormattingTextEditingController();
 
-  @override
-  late final FocusNode _inputFocusNode;
+  late final FocusNode inputFocusNode;
 
   /// The text field's undo history, which [_undoShortcodeConversion] steps
   /// back in.
-  final UndoHistoryController _composerUndoController = UndoHistoryController();
+  final UndoHistoryController undoController = UndoHistoryController();
+
+  final TypingNoticeSender _typingNotices;
 
   /// Why the content the composer got back could not be queued.
   String? _sendFailure;
+  String? get sendFailure => _sendFailure;
 
-  @override
   ChatMessage? _replyingToMessage;
-  @override
+  ChatMessage? get replyingToMessage => _replyingToMessage;
   ChatMessage? _editingMessage;
+  ChatMessage? get editingMessage => _editingMessage;
   FormattedText? _editingOriginalText;
 
   /// The reply or edit target of a restored draft while it is shown as a
@@ -37,8 +138,9 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   bool _isShowingDraft = false;
   bool _hasShownInitialDraft = false;
   bool _isShowingPendingEdit = false;
+  bool get isShowingPendingEdit => _isShowingPendingEdit;
 
-  /// The message just picked for editing, which may not be in [_messages].
+  /// The message just picked for editing, which may not be loaded.
   ChatMessage? _editTargetMessage;
 
   final List<MentionTarget> _mentionEntries = [];
@@ -47,15 +149,15 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   /// The `@` being typed, at `start`, and the members it suggests, after
   /// `@room` when the user may notify the whole room.
   late final ComposerCompletion<({int start, String query}), MentionSuggestion>
-  _mentions = ComposerCompletion(_suggestMentions);
+  mentions = ComposerCompletion(_suggestMentions);
 
   /// The `:shortcode` being typed and the emoji it suggests, computed as the
   /// text changes rather than while building.
-  late final ComposerCompletion<ShortcodeQuery, EmojiSuggestion> _emoji =
+  late final ComposerCompletion<ShortcodeQuery, EmojiSuggestion> emoji =
       ComposerCompletion(_suggestEmoji);
 
   /// The command name being typed after a slash that starts the message.
-  final ComposerCompletion<String, SlashCommand> _commands = ComposerCompletion(
+  final ComposerCompletion<String, SlashCommand> commands = ComposerCompletion(
     slashCommandSuggestions,
   );
 
@@ -84,26 +186,39 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
 
   final ImagePicker _imagePicker = ImagePicker();
 
-  TypingNoticeSender get _typingNotices;
-  List<ChatMessage> get _timelineMessages;
-  ChatTimelineSource? get _focusedTimeline;
-  List<RoomMember> get _roomMembers;
-  bool get _roomMembersLoaded;
-  bool get _canNotifyRoom;
-  Future<void> _requestRoomMembers();
-  Future<void> _runRoomCommand(
-    Future<void> Function() command,
-    String failureMessage, {
-    ErrorVisibility kind,
-  });
+  /// Follows the settings and shows the draft once the page's dependencies
+  /// are there; showing a draft may resolve its target with localized text.
+  void didChangeDependencies() {
+    _typingNotices.isEnabled =
+        AppSettingsScope.maybeOf(context)?.sendTypingNotifications ?? true;
+    if (!_hasShownInitialDraft) {
+      _hasShownInitialDraft = true;
+      _showDrafts();
+    }
+  }
+
+  @override
+  void dispose() {
+    _detachDrafts();
+    unawaited(_imagePackChanges.cancel());
+    _typingNotices.stop();
+    EmojiPreferences.instance.recentEmoji.removeListener(
+      _refreshEmojiSuggestions,
+    );
+    textController.dispose();
+    undoController.dispose();
+    inputFocusNode.removeListener(_prepareEmojiCompletion);
+    inputFocusNode.dispose();
+    super.dispose();
+  }
 
   bool _cancelReplyOrEdit() {
     if (_editingMessage != null) {
-      _cancelEdit();
+      cancelEdit();
       return true;
     }
     if (_replyingToMessage != null) {
-      _cancelReply();
+      cancelReply();
       return true;
     }
     return false;
@@ -111,7 +226,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
 
   void _onTextChanged() {
     final previousText = _previousComposerText;
-    final text = _textController.text;
+    final text = textController.text;
     _previousComposerText = text;
     if (!_isShowingDraft && text != previousText) {
       _clearSendFailure();
@@ -129,18 +244,19 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     _updateEmojiQuery();
     _updateCommandQuery();
     if (_isShowingDraft) {
-      _typingNotices.reset(_textController.text);
+      _typingNotices.reset(textController.text);
     } else {
-      _typingNotices.composerChanged(_textController.text);
+      _typingNotices.composerChanged(textController.text);
     }
     _reportComposerChange();
   }
 
   ComposerDraftAttachment _attachDrafts() {
     final attachment = ComposerDraftRegistry.instance.attach(
-      widget.roomId,
-      widget.threadRootEventId,
-      isComposerBusy: () => _pendingVoiceRecording != null || _isRecordingVoice,
+      roomId,
+      threadRootEventId,
+      isComposerBusy: () =>
+          _voiceRecorder.pending != null || _voiceRecorder.isRecording,
     );
     attachment.controller.addListener(_showDrafts);
     return attachment;
@@ -163,7 +279,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   /// Shows what the draft controller holds, unless the composer already does,
   /// so that typing is not interrupted by changes it caused itself.
   void _showDrafts() {
-    if (!mounted) {
+    if (!context.mounted) {
       return;
     }
     final drafts = _drafts.controller;
@@ -178,7 +294,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
       _shownDraft = shown;
     }
     if (drafts.hasPendingEdit != _isShowingPendingEdit) {
-      setState(() => _isShowingPendingEdit = drafts.hasPendingEdit);
+      _update(() => _isShowingPendingEdit = drafts.hasPendingEdit);
     }
     _editTargetMessage = null;
   }
@@ -187,7 +303,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     final editEventId = _editingMessage?.eventId;
     final replyEventId = _replyingToMessage?.eventId;
     return composerDraftOf(
-      _textController.formattedText,
+      textController.formattedText,
       mentions: _mentionEntries,
       emoticonUrlsByShortcode: _emoticonUrls(
         _imagePacks,
@@ -201,10 +317,10 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     );
   }
 
-  void _resumePendingEdit() {
-    _discardPendingVoiceRecording();
+  void resumePendingEdit() {
+    _voiceRecorder.discardPending();
     _drafts.controller.resumeEdit();
-    _inputFocusNode.requestFocus();
+    inputFocusNode.requestFocus();
   }
 
   void _applyDraft(ComposerDraft draft, {ChatMessage? targetMessage}) {
@@ -217,10 +333,10 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
         ? targetMessage
         : _draftTargetMessage(target.eventId);
     final isEditing = target?.kind == ComposerDraftTargetKind.edit;
-    setState(() {
-      _mentions.update(null);
-      _emoji.update(null);
-      _commands.update(null);
+    _update(() {
+      mentions.update(null);
+      emoji.update(null);
+      commands.update(null);
       _replyingToMessage = isEditing ? null : resolvedTarget;
       _editingMessage = isEditing ? resolvedTarget : null;
       _editingOriginalText = isEditing && _unresolvedDraftTargetEventId == null
@@ -248,7 +364,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     _rememberEmoticonsIn(formattedBody);
     _lastShortcodeConversion = null;
     _declinedShortcodeText = null;
-    _textController.formattedText = content.text;
+    textController.formattedText = content.text;
   }
 
   FormattedText _editableTextOf(ChatMessage message) {
@@ -281,11 +397,11 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   Future<void> _fetchDraftTargetPreview(String eventId) async {
     ThreadEventPreview? preview;
     try {
-      preview = await Hub.roomEventPreview(widget.roomId, eventId);
+      preview = await Hub.roomEventPreview(roomId, eventId);
     } on HubException {
       return;
     }
-    if (!mounted ||
+    if (!context.mounted ||
         preview == null ||
         _unresolvedDraftTargetEventId != eventId) {
       return;
@@ -308,7 +424,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
 
   /// Swaps the stand-in of a restored draft's target for the timeline's
   /// message once it has been loaded.
-  void _resolveDraftTargetFromTimeline() {
+  void resolveDraftTargetFromTimeline() {
     final eventId = _unresolvedDraftTargetEventId;
     if (eventId == null) {
       return;
@@ -322,7 +438,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   }
 
   void _replaceDraftTarget(ChatMessage message, {required bool isResolved}) {
-    setState(() {
+    _update(() {
       if (_replyingToMessage?.eventId == message.eventId) {
         _replyingToMessage = message;
       } else if (_editingMessage?.eventId == message.eventId) {
@@ -338,8 +454,8 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   }
 
   void _updateMentionQuery() {
-    final text = _textController.text;
-    final selection = _textController.selection;
+    final text = textController.text;
+    final selection = textController.selection;
     if (!selection.isValid || !selection.isCollapsed) {
       _setMentionQuery(null);
       return;
@@ -389,9 +505,9 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
       await command();
     } on HubException catch (error) {
       send.failed();
-      if (!mounted) return;
+      if (!context.mounted) return;
       final message = hubErrorMessage(context.l10n, failureMessage, error);
-      setState(() => _sendFailure = message);
+      _update(() => _sendFailure = message);
       return;
     }
     send.succeeded();
@@ -399,12 +515,12 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
 
   void _clearSendFailure() {
     if (_sendFailure != null) {
-      setState(() => _sendFailure = null);
+      _update(() => _sendFailure = null);
     }
   }
 
   void _setMentionQuery(({int start, String query})? query) =>
-      _updateCompletion(_mentions, query);
+      _updateCompletion(mentions, query);
 
   /// Applies [query] to [completion], rebuilding when its list changed.
   void _updateCompletion<Q extends Object>(
@@ -412,7 +528,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     Q? query,
   ) {
     if (completion.update(query)) {
-      setState(() {});
+      notifyListeners();
     }
   }
 
@@ -439,13 +555,13 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   }
 
   /// The room members were loaded under an open @mention.
-  void _refreshMentionSuggestions() {
-    if (_mentions.refresh()) {
-      setState(() {});
+  void refreshMentionSuggestions() {
+    if (mentions.refresh()) {
+      notifyListeners();
     }
   }
 
-  void _selectMention(MentionSuggestion suggestion) {
+  void selectMention(MentionSuggestion suggestion) {
     final target = switch (suggestion) {
       RoomMentionSuggestion() => const MentionTarget.room(),
       MemberMentionSuggestion(:final member) => MentionTarget(
@@ -455,8 +571,8 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
             : member.userId,
       ),
     };
-    final text = _textController.text;
-    final selection = _textController.selection;
+    final text = textController.text;
+    final selection = textController.selection;
     if (!selection.isValid || !selection.isCollapsed) {
       return;
     }
@@ -469,21 +585,21 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     final replacement = '@${target.displayName} ';
     final newText =
         text.substring(0, atIndex) + replacement + text.substring(cursor);
-    _textController.text = newText;
-    _textController.selection = TextSelection.collapsed(
+    textController.text = newText;
+    textController.selection = TextSelection.collapsed(
       offset: atIndex + replacement.length,
     );
     _addMentionTarget(target);
     _setMentionQuery(null);
-    _inputFocusNode.requestFocus();
+    inputFocusNode.requestFocus();
   }
 
-  void _onMentionMessage(ChatMessage message) {
+  void mentionSender(ChatMessage message) {
     final displayName = message.senderName.isNotEmpty
         ? message.senderName
         : message.senderId;
-    final text = _textController.text;
-    final selection = _textController.selection;
+    final text = textController.text;
+    final selection = textController.selection;
     final cursor = selection.isValid && selection.isCollapsed
         ? selection.baseOffset
         : text.length;
@@ -494,12 +610,12 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     final insertion = '$prefix@$displayName ';
     final newText =
         text.substring(0, cursor) + insertion + text.substring(cursor);
-    _textController.text = newText;
+    textController.text = newText;
     final newCursor = cursor + insertion.length;
-    _textController.selection = TextSelection.collapsed(offset: newCursor);
+    textController.selection = TextSelection.collapsed(offset: newCursor);
     _addMentionEntry(message.senderId, displayName);
     _setMentionQuery(null);
-    _inputFocusNode.requestFocus();
+    inputFocusNode.requestFocus();
   }
 
   void _addMentionEntry(String userId, String displayName) => _addMentionTarget(
@@ -519,30 +635,30 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   /// The list shown above the composer; at most one is, the first of
   /// these with suggestions.
   ComposerCompletion<Object, Object?>? get _shownCompletion =>
-      [_commands, _emoji, _mentions].where((c) => c.isShown).firstOrNull;
+      [commands, emoji, mentions].where((c) => c.isShown).firstOrNull;
 
   bool get _showsComposerSuggestions => _shownCompletion != null;
 
   void _moveSuggestionHighlight(int delta) {
     if (_shownCompletion?.moveHighlight(delta) ?? false) {
-      setState(() {});
+      notifyListeners();
     }
   }
 
   void _pickHighlightedSuggestion() {
     switch (_shownCompletion?.highlighted) {
       case final SlashCommand command:
-        _selectCommand(command);
+        selectCommand(command);
       case final EmojiSuggestion emoji:
-        _selectEmoji(emoji);
+        selectEmoji(emoji);
       case final MentionSuggestion mention:
-        _selectMention(mention);
+        selectMention(mention);
     }
   }
 
   void _dismissComposerSuggestions() {
     if (_shownCompletion?.dismiss() ?? false) {
-      setState(() {});
+      notifyListeners();
     }
   }
 
@@ -551,31 +667,31 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   void _updateCommandQuery() {
     // The IME may still turn the name into something else, so the list
     // waits for the commit; an Esc stays in effect.
-    if (_textController.value.isImeComposing) {
-      if (_commands.hide()) {
-        setState(() {});
+    if (textController.value.isImeComposing) {
+      if (commands.hide()) {
+        notifyListeners();
       }
       return;
     }
-    final selection = _textController.selection;
+    final selection = textController.selection;
     if (_editingMessage != null ||
         !selection.isValid ||
         !selection.isCollapsed) {
-      _updateCompletion(_commands, null);
+      _updateCompletion(commands, null);
       return;
     }
     _updateCompletion(
-      _commands,
-      slashCommandQueryAt(_textController.text, selection.baseOffset),
+      commands,
+      slashCommandQueryAt(textController.text, selection.baseOffset),
     );
   }
 
-  void _selectCommand(SlashCommand command) {
-    final query = _commands.query;
-    final selection = _textController.selection;
-    final text = _textController.text;
+  void selectCommand(SlashCommand command) {
+    final query = commands.query;
+    final selection = textController.selection;
+    final text = textController.text;
     if (query == null ||
-        _textController.value.isImeComposing ||
+        textController.value.isImeComposing ||
         !selection.isValid ||
         !selection.isCollapsed ||
         selection.baseOffset != query.length + 1) {
@@ -585,16 +701,16 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     // The name ends the slash command query, so the rest is empty or starts
     // with whitespace; the cursor goes past the space the argument follows.
     final insertion = rest.isEmpty ? '${command.trigger} ' : command.trigger;
-    _updateCompletion(_commands, null);
-    _textController.value = TextEditingValue(
+    _updateCompletion(commands, null);
+    textController.value = TextEditingValue(
       text: insertion + rest,
       selection: TextSelection.collapsed(offset: command.trigger.length + 1),
     );
-    _inputFocusNode.requestFocus();
+    inputFocusNode.requestFocus();
   }
 
   void _prepareEmojiCompletion() {
-    if (_inputFocusNode.hasFocus) {
+    if (inputFocusNode.hasFocus) {
       unawaited(EmojiShortcodeIndex.prepare());
     }
   }
@@ -603,15 +719,15 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
       AppSettingsScope.of(context).treatMessagesAsMarkdown;
 
   void _updateEmojiQuery() {
-    if (_textController.value.isImeComposing) {
+    if (textController.value.isImeComposing) {
       _hideEmojiSuggestionsWhileComposing();
       return;
     }
-    final selection = _textController.selection;
-    final formatted = _textController.formattedText;
+    final selection = textController.selection;
+    final formatted = textController.formattedText;
     if (!selection.isValid ||
         !selection.isCollapsed ||
-        formatted.text != _textController.text) {
+        formatted.text != textController.text) {
       _setEmojiQuery(null);
       return;
     }
@@ -622,7 +738,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     );
     // Whichever trigger is closer to the cursor is the one being typed, as in
     // `@bob:lo`, which is part of a user ID.
-    final mention = _mentions.query;
+    final mention = mentions.query;
     if (query == null || (mention != null && query.start < mention.start)) {
       _setEmojiQuery(null);
       return;
@@ -636,13 +752,12 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   /// The IME may still turn `:thu` into something else, so the list waits
   /// for the commit, which updates the query again; an Esc stays in effect.
   void _hideEmojiSuggestionsWhileComposing() {
-    if (_emoji.hide()) {
-      setState(() {});
+    if (emoji.hide()) {
+      notifyListeners();
     }
   }
 
-  void _setEmojiQuery(ShortcodeQuery? query) =>
-      _updateCompletion(_emoji, query);
+  void _setEmojiQuery(ShortcodeQuery? query) => _updateCompletion(emoji, query);
 
   List<EmojiSuggestion> _suggestEmoji(ShortcodeQuery query) => emojiSuggestions(
     query.query,
@@ -652,8 +767,8 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
 
   /// Packs or recent emoji changed under an open list.
   void _refreshEmojiSuggestions() {
-    if (mounted && _emoji.refresh()) {
-      setState(() {});
+    if (context.mounted && emoji.refresh()) {
+      notifyListeners();
     }
   }
 
@@ -662,7 +777,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     if (_imagePacksLoad != null || !mayContainShortcode(text)) {
       return;
     }
-    _imagePacks = ImagePackStore.instance.cached(widget.roomId) ?? const [];
+    _imagePacks = ImagePackStore.instance.cached(roomId) ?? const [];
     _imagePacksLoad = _loadImagePacks();
   }
 
@@ -672,7 +787,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   /// waiting for the reload.
   void _reloadImagePacks(String? changedRoomId) {
     if (_imagePacksLoad != null &&
-        packChangeConcerns(changedRoomId, widget.roomId, _imagePacks)) {
+        packChangeConcerns(changedRoomId, roomId, _imagePacks)) {
       unawaited(_loadImagePacks());
     }
   }
@@ -682,7 +797,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     final load = ++_imagePackLoads;
     final List<ImagePack> packs;
     try {
-      packs = await Hub.imagePacks(roomId: widget.roomId);
+      packs = await Hub.imagePacks(roomId: roomId);
     } on HubException {
       // Completion and sending still have standard emoji and cached packs.
       return _imagePacks;
@@ -690,8 +805,8 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     if (load != _imagePackLoads) {
       return packs;
     }
-    ImagePackStore.instance.store(widget.roomId, packs, requestedIn: session);
-    if (!mounted || !session.isCurrent) {
+    ImagePackStore.instance.store(roomId, packs, requestedIn: session);
+    if (!context.mounted || !session.isCurrent) {
       return packs;
     }
     _imagePacks = packs;
@@ -710,12 +825,12 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     for (final emoticon in picked.values) emoticon.shortcode: emoticon.url,
   };
 
-  void _selectEmoji(EmojiSuggestion suggestion) {
-    final query = _emoji.query;
-    final selection = _textController.selection;
-    final text = _textController.text;
+  void selectEmoji(EmojiSuggestion suggestion) {
+    final query = emoji.query;
+    final selection = textController.selection;
+    final text = textController.text;
     if (query == null ||
-        _textController.value.isImeComposing ||
+        textController.value.isImeComposing ||
         !selection.isValid ||
         !selection.isCollapsed) {
       return;
@@ -727,13 +842,13 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     }
     final insertion = _emojiInsertion(suggestion);
     _setEmojiQuery(null);
-    _textController.value = TextEditingValue(
+    textController.value = TextEditingValue(
       text: text.replaceRange(query.start, cursor, insertion),
       selection: TextSelection.collapsed(
         offset: query.start + insertion.length,
       ),
     );
-    _inputFocusNode.requestFocus();
+    inputFocusNode.requestFocus();
   }
 
   /// Registers emoticons the way the picker inserts them.
@@ -754,7 +869,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   /// standard emoji replaces its shortcode. Returns whether the text was
   /// replaced, which notifies the listeners again.
   bool _completeTypedShortcode(String previousText) {
-    final value = _textController.value;
+    final value = textController.value;
     final selection = value.selection;
     if (value.isImeComposing ||
         value.text == _declinedShortcodeText ||
@@ -770,7 +885,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
         text.replaceRange(cursor - 1, cursor, '') != previousText) {
       return false;
     }
-    final formatted = _textController.formattedText;
+    final formatted = textController.formattedText;
     if (formatted.text != text) {
       return false;
     }
@@ -793,7 +908,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     );
     final convertedText = text.replaceRange(token.start, token.end, emoji);
     _lastShortcodeConversion = (before: value, afterText: convertedText);
-    _textController.value = TextEditingValue(
+    textController.value = TextEditingValue(
       text: convertedText,
       selection: TextSelection.collapsed(offset: token.start + emoji.length),
     );
@@ -805,7 +920,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   /// something else, which the text field undoes itself.
   bool _undoShortcodeConversion() {
     final conversion = _lastShortcodeConversion;
-    if (conversion == null || _textController.text != conversion.afterText) {
+    if (conversion == null || textController.text != conversion.afterText) {
       return false;
     }
     _lastShortcodeConversion = null;
@@ -815,20 +930,20 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
       // The field's history coalesces the shortcode with its emoji; undoing
       // there first drops the emoji from it, so the next undo goes on to
       // what was typed before.
-      _composerUndoController.undo();
-      _textController.value = conversion.before;
+      undoController.undo();
+      textController.value = conversion.before;
     } finally {
       _isUndoingShortcodeConversion = false;
     }
     return true;
   }
 
-  Future<void> _applyFormatAction(FormatAction action) {
+  Future<void> applyFormat(FormatAction action) {
     return applyFormatAction(
       context,
-      _textController,
+      textController,
       action,
-      focusNode: _inputFocusNode,
+      focusNode: inputFocusNode,
     );
   }
 
@@ -839,7 +954,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     FormattedText? text,
     bool? markdownOverride,
   ]) {
-    text ??= _textController.formattedText;
+    text ??= textController.formattedText;
     final mentions = List.of(_mentionEntries);
     final picked = Map.of(_emoticonsByShortcode);
     final markdown = markdownOverride ?? _treatsMessagesAsMarkdown;
@@ -858,19 +973,19 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     );
   }
 
-  void _submitComposeAction() {
+  void submit() {
     if (_editingMessage != null) {
       _submitMessageEdit();
       return;
     }
 
-    if (_voiceRecordingStage == VoiceRecordingStage.locked) {
-      unawaited(_finishAndSendVoiceRecording());
+    if (_voiceRecorder.stage == VoiceRecordingStage.locked) {
+      unawaited(_voiceRecorder.finishAndSend());
       return;
     }
 
-    if (_pendingVoiceRecording != null) {
-      unawaited(_sendPendingVoiceRecording());
+    if (_voiceRecorder.pending != null) {
+      unawaited(_voiceRecorder.sendPending());
       return;
     }
 
@@ -878,21 +993,21 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   }
 
   void _sendMessage() {
-    final rawText = _textController.text.trim();
+    final rawText = textController.text.trim();
     if (rawText.isEmpty) {
       return;
     }
 
     _returnToLive();
-    final command = parseSlashCommand(_textController.formattedText);
+    final command = parseSlashCommand(textController.formattedText);
     final composition = _messageComposition(command.text, command.markdown);
     final replyToEventId = _replyingToMessage?.eventId;
     unawaited(
       _sendComposerContent(() async {
         final processed = applySlashCommand(command, await composition());
         await Hub.sendMessage(
-          roomId: widget.roomId,
-          threadRootEventId: widget.threadRootEventId,
+          roomId: roomId,
+          threadRootEventId: threadRootEventId,
           body: processed.body,
           formattedBody: processed.formattedBody,
           mentions: processed.mentionUserIds,
@@ -903,28 +1018,28 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
         EmojiPreferences.instance.recordMessage(rawText);
       }, context.l10n.chatRoomSendMessageFailed),
     );
-    _inputFocusNode.requestFocus();
+    inputFocusNode.requestFocus();
   }
 
   void _submitMessageEdit() {
     final message = _editingMessage;
     final eventId = message?.eventId;
-    final rawText = _textController.text.trim();
+    final rawText = textController.text.trim();
     if (message == null ||
         eventId == null ||
         (rawText.isEmpty && !message.hasAttachment)) {
       return;
     }
 
-    if (_textController.formattedText.trimmed() != _editingOriginalText) {
+    if (textController.formattedText.trimmed() != _editingOriginalText) {
       final composition = _messageComposition();
       final focusedEventId = _focusedTimeline?.focusedEventId;
       unawaited(
         _sendComposerContent(() async {
           final processed = await composition();
           await Hub.editMessage(
-            roomId: widget.roomId,
-            threadRootEventId: widget.threadRootEventId,
+            roomId: roomId,
+            threadRootEventId: threadRootEventId,
             focusedEventId: focusedEventId,
             eventId: eventId,
             body: processed.body,
@@ -937,41 +1052,41 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     } else {
       _drafts.controller.closeEdit();
     }
-    _inputFocusNode.requestFocus();
+    inputFocusNode.requestFocus();
   }
 
   /// Replies to [message]; with [quotedText], the part of it the user
   /// selected, the composer starts with a quote of that part.
-  void _replyToMessage(ChatMessage message, {String? quotedText}) {
+  void replyTo(ChatMessage message, {String? quotedText}) {
     if (message.eventId == null) {
       return;
     }
 
     _drafts.controller.closeEdit();
-    setState(() {
+    _update(() {
       _replyingToMessage = message;
       _unresolvedDraftTargetEventId = null;
     });
     if (quotedText != null && quotedText.trim().isNotEmpty) {
-      _textController.formattedText = quoteInFront(
+      textController.formattedText = quoteInFront(
         FormattedText(quotedText),
-        _textController.formattedText,
+        textController.formattedText,
       );
     }
     _reportComposerChange();
-    _inputFocusNode.requestFocus();
+    inputFocusNode.requestFocus();
   }
 
-  void _editMessage(ChatMessage message) {
+  void edit(ChatMessage message) {
     final eventId = message.eventId;
     if (eventId == null || !message.canEdit) {
       return;
     }
 
-    _discardPendingVoiceRecording();
+    _voiceRecorder.discardPending();
     _editTargetMessage = message;
     _drafts.controller.startEdit(_editDraftOf(message, eventId));
-    _inputFocusNode.requestFocus();
+    inputFocusNode.requestFocus();
   }
 
   ComposerDraft _editDraftOf(ChatMessage message, String eventId) =>
@@ -981,13 +1096,13 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
         target: ComposerDraftTarget.edit(eventId),
       );
 
-  void _cancelReply() {
+  void cancelReply() {
     _clearReplyTarget();
-    _inputFocusNode.requestFocus();
+    inputFocusNode.requestFocus();
   }
 
   void _clearReplyTarget() {
-    setState(() {
+    _update(() {
       _replyingToMessage = null;
       _unresolvedDraftTargetEventId = null;
     });
@@ -997,9 +1112,8 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   /// Media are sent as replies of their own, so the composer stops replying
   /// to [replyToEventId] once one went out; a reply picked meanwhile, e.g.
   /// in another room, is kept.
-  @override
-  void _endReplyAfterSending(String? replyToEventId) {
-    if (!mounted ||
+  void endReplyAfterSending(String? replyToEventId) {
+    if (!context.mounted ||
         replyToEventId == null ||
         _replyingToMessage?.eventId != replyToEventId) {
       return;
@@ -1007,10 +1121,10 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     _clearReplyTarget();
   }
 
-  void _cancelEdit() {
+  void cancelEdit() {
     _clearSendFailure();
     _drafts.controller.closeEdit();
-    _inputFocusNode.requestFocus();
+    inputFocusNode.requestFocus();
   }
 
   /// Edits and restored drafts come back as HTML, so emoticons already in it
@@ -1032,24 +1146,23 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     }
   }
 
-  Future<void> _openImagePackPicker() async {
+  Future<void> openImagePackPicker() async {
     final selection = await showModalBottomSheet<ImagePackSelection>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       useSafeArea: true,
       builder: (context) => ImagePackPickerSheet(
-        roomId: widget.roomId,
+        roomId: roomId,
         imagePicker: _imagePicker,
         canSendStickers: _editingMessage == null,
       ),
     );
-    if (!mounted) {
+    if (!context.mounted) {
       return;
     }
     if (_imagePacksLoad != null) {
-      _imagePacks =
-          ImagePackStore.instance.cached(widget.roomId) ?? _imagePacks;
+      _imagePacks = ImagePackStore.instance.cached(roomId) ?? _imagePacks;
     }
     if (selection == null) {
       return;
@@ -1066,10 +1179,11 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     final replyToEventId = _replyingToMessage?.eventId;
     _returnToLive();
     unawaited(
-      _runRoomCommand(
+      runRoomCommand(
+        context,
         () => Hub.sendSticker(
-          roomId: widget.roomId,
-          threadRootEventId: widget.threadRootEventId,
+          roomId: roomId,
+          threadRootEventId: threadRootEventId,
           image: sticker,
           replyToEventId: replyToEventId,
         ),
@@ -1077,12 +1191,12 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
         kind: ErrorVisibility.essential,
       ),
     );
-    _endReplyAfterSending(replyToEventId);
+    endReplyAfterSending(replyToEventId);
   }
 
   void _insertEmoticon(ImagePackImage emoticon) {
-    final text = _textController.text;
-    final selection = _textController.selection;
+    final text = textController.text;
+    final selection = textController.selection;
     final start = selection.isValid ? selection.start : text.length;
     final end = selection.isValid ? selection.end : text.length;
     final shortcode = _registerEmoticon(emoticon);
@@ -1091,10 +1205,10 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
         canOpenShortcode(text.replaceRange(start, end, shortcode), start)
         ? shortcode
         : ' $shortcode';
-    _textController.value = TextEditingValue(
+    textController.value = TextEditingValue(
       text: text.replaceRange(start, end, insertion),
       selection: TextSelection.collapsed(offset: start + insertion.length),
     );
-    _inputFocusNode.requestFocus();
+    inputFocusNode.requestFocus();
   }
 }

@@ -1,120 +1,57 @@
 import 'dart:async';
-import 'dart:collection';
-import 'dart:io';
-import 'dart:isolate';
-import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart';
-
-import 'package:file_selector/file_selector.dart' as file_selector;
-import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:record/record.dart';
-import 'package:intl/intl.dart' show DateFormat;
-
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/hub_errors.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/constants/layout.dart';
-import 'package:meteor/services/media_preview_policy.dart';
-import 'package:meteor/widgets/chat_background.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/models/composer_draft.dart';
-import 'package:meteor/models/focused_timeline.dart';
-import 'package:meteor/models/image_pack.dart';
-import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_summary.dart';
-import 'package:meteor/models/room_thread.dart';
-import 'package:meteor/models/space.dart';
-import 'package:meteor/models/sync_state.dart';
-import 'package:meteor/models/trimmed_text.dart';
-import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/pages/call/call_button.dart';
 import 'package:meteor/pages/chat_background_page.dart';
-import 'package:meteor/pages/chat_room/composer_key_handler.dart';
-import 'package:meteor/pages/chat_room/create_poll_dialog.dart';
-import 'package:meteor/pages/chat_room/composer_completion.dart';
-import 'package:meteor/pages/chat_room/emoji_completion.dart';
+import 'package:meteor/pages/chat_room/audio/message_audio.dart';
+import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
+import 'package:meteor/pages/chat_room/chat_text_style.dart';
+import 'package:meteor/pages/chat_room/composer/chat_composer.dart';
+import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
+import 'package:meteor/pages/chat_room/composer/composer_attachments.dart';
+import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
+import 'package:meteor/pages/chat_room/composer/voice_recorder.dart';
 import 'package:meteor/pages/chat_room/identity_warning_banner.dart';
 import 'package:meteor/pages/chat_room/key_download_banner.dart';
-import 'package:meteor/pages/chat_room/mention_suggestion.dart';
-import 'package:meteor/pages/chat_room/message_menu_actions.dart';
-import 'package:meteor/pages/chat_room/message_search.dart';
+import 'package:meteor/pages/chat_room/message_actions/chat_message_actions.dart';
+import 'package:meteor/pages/chat_room/message_keys.dart';
+import 'package:meteor/pages/chat_room/message_list/message_list.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
+import 'package:meteor/pages/chat_room/message_text/message_text.dart';
+import 'package:meteor/pages/chat_room/pinned/pinned_messages_page.dart';
 import 'package:meteor/pages/chat_room/room_left_banner.dart';
+import 'package:meteor/pages/chat_room/room_members.dart';
 import 'package:meteor/pages/chat_room/room_replaced_banner.dart';
+import 'package:meteor/pages/chat_room/room_status.dart';
+import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
+import 'package:meteor/pages/chat_room/timeline/jump_buttons.dart';
 import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_banner.dart';
-import 'package:meteor/pages/forward_message_page.dart';
 import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/pages/thread_list_page.dart';
-import 'package:meteor/pages/user_profile_page.dart';
-import 'package:meteor/services/account_session.dart';
-import 'package:meteor/services/attachments/file_transfer.dart';
-import 'package:meteor/services/attachments/image_size.dart';
 import 'package:meteor/services/attachments/media_picker.dart';
-import 'package:meteor/services/attachments/pending_attachment.dart';
-import 'package:meteor/services/attachments/voice_recording_merge.dart';
-import 'package:meteor/services/composer_drafts.dart';
-import 'package:meteor/services/emoji_preferences.dart';
-import 'package:meteor/services/file_downloads.dart';
-import 'package:meteor/services/formatting/formatted_text.dart';
-import 'package:meteor/services/formatting/html_import.dart';
-import 'package:meteor/services/formatting/message_composer.dart';
-import 'package:meteor/services/formatting/message_html.dart';
-import 'package:meteor/services/formatting/message_quote.dart';
-import 'package:meteor/services/formatting/shortcodes.dart';
-import 'package:meteor/services/formatting/slash_commands.dart';
 import 'package:meteor/services/native/native_timeline.dart';
-import 'package:meteor/services/message_image_repository.dart';
-import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/services/own_membership.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
-import 'package:meteor/services/room_member_profiles.dart';
 import 'package:meteor/services/presence_store.dart';
-import 'package:meteor/services/typing_notice_sender.dart';
 import 'package:meteor/services/video_metadata.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
-import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/widgets/attachment_drop_region.dart';
-import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/chat_background.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
-import 'package:meteor/widgets/report_message_dialog.dart';
-import 'package:meteor/widgets/route_on_top.dart';
 import 'package:meteor/widgets/transfers_button.dart';
 import 'package:meteor/widgets/user_presence.dart';
 import 'package:meteor_files/meteor_files.dart';
-import 'package:meteor/pages/chat_room/chat_text_style.dart';
-import 'package:meteor/pages/chat_room/message_text/message_text.dart';
-import 'package:meteor/pages/chat_room/audio/message_audio.dart';
-import 'package:meteor/pages/chat_room/media/message_media.dart';
-import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
-import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
-import 'package:meteor/pages/chat_room/message_list/message_list.dart';
-import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
-import 'package:meteor/pages/chat_room/composer/attachment_send_sheet.dart';
-import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
-import 'package:meteor/pages/chat_room/pinned/pinned_messages_page.dart';
-import 'package:meteor/pages/chat_room/timeline_pagination.dart';
 
 part 'chat_room_header.dart';
-part 'chat_room_timeline.dart';
-part 'chat_room_reading_position.dart';
-part 'chat_room_jumps.dart';
-part 'chat_room_composer.dart';
-part 'chat_room_voice_recording.dart';
-part 'chat_room_attachments.dart';
-part 'chat_room_message_actions.dart';
-part 'chat_room_message_menu.dart';
-part 'chat_room_message_keys.dart';
 
 /// Forgets the media, previews and per-room state the chat room keeps across
 /// visits, so none of it outlives the account it was loaded for.
@@ -126,8 +63,7 @@ void clearChatRoomCaches() {
   ExpandedDetails.instance.clear();
   ImagePackStore.instance.clear();
   ThreadLatestReply.clearCache();
-  _ReadingPositions.clear();
-  _ChatRoomJumps._forgetJumpToDateSupport();
+  clearTimelineCaches();
 }
 
 /// A pure chat content widget that displays messages and a compose bar.
@@ -219,122 +155,6 @@ class ChatRoomPage extends StatefulWidget {
 /// elsewhere, e.g. in the report dialog.
 typedef LeaveRoomCallback = void Function({bool confirmed});
 
-/// Creates the timelines a [ChatRoomPage] shows; tests substitute fakes.
-typedef ChatTimelineFactory = ChatTimelineSource Function(
-  String roomId, {
-  String? threadRootEventId,
-  String? focusedEventId,
-});
-
-/// A message to scroll to once it shows up in the list.
-class _PendingJump {
-  final String? eventId;
-  final String? messageId;
-
-  /// Off right after swapping timelines, where there is no position to
-  /// animate from.
-  final bool animate;
-
-  /// Set to put the viewport back there instead of showing the message.
-  final ReadingPosition? restoring;
-
-  /// Places the message at the top of the viewport, unhighlighted, instead
-  /// of showing it off.
-  final bool isUnreadStart;
-
-  /// Set to show the first message sent at or after this time instead of a
-  /// given one.
-  final DateTime? since;
-
-  /// Set to put the message's row back where it was before a jump away
-  /// from it: this far above the viewport's bottom edge.
-  final double? returnOffset;
-
-  const _PendingJump.event(String this.eventId, {this.animate = true})
-    : messageId = null,
-      restoring = null,
-      isUnreadStart = false,
-      since = null,
-      returnOffset = null;
-
-  const _PendingJump.message(String this.messageId)
-    : eventId = null,
-      animate = true,
-      restoring = null,
-      isUnreadStart = false,
-      since = null,
-      returnOffset = null;
-
-  const _PendingJump.unreadStart(String this.messageId)
-    : eventId = null,
-      animate = false,
-      restoring = null,
-      isUnreadStart = true,
-      since = null,
-      returnOffset = null;
-
-  _PendingJump.restore(ReadingPosition this.restoring)
-    : eventId = null,
-      messageId = restoring.messageId,
-      animate = false,
-      isUnreadStart = false,
-      since = null,
-      returnOffset = null;
-
-  const _PendingJump.since(DateTime this.since)
-    : eventId = null,
-      animate = true,
-      messageId = null,
-      restoring = null,
-      isUnreadStart = false,
-      returnOffset = null;
-
-  /// Back to [point], by its event where it has one, as another timeline
-  /// gives the same event another message id.
-  _PendingJump.returnTo(_ReturnPoint point)
-    : eventId = point.eventId,
-      messageId = point.messageId,
-      animate = false,
-      restoring = null,
-      isUnreadStart = false,
-      since = null,
-      returnOffset = point.pixelsAboveRow;
-
-  bool matches(ChatMessage message) {
-    if (since case final since?) {
-      return !message.timestamp.isBefore(since);
-    }
-    return eventId != null
-        ? message.eventId == eventId
-        : message.id == messageId;
-  }
-}
-
-/// Where the viewport was before a jump away from it, which the
-/// button above the jump-to-bottom one leads back to.
-class _ReturnPoint {
-  final String messageId;
-  final String? eventId;
-
-  /// See [ReadingPosition.pixelsAboveRow].
-  final double pixelsAboveRow;
-
-  const _ReturnPoint({
-    required this.messageId,
-    required this.eventId,
-    required this.pixelsAboveRow,
-  });
-}
-
-/// A focused timeline already opened around [eventId].
-class _PreparedFocus {
-  final String eventId;
-  final ChatTimelineSource timeline;
-  final FocusedTimelineOpening opening;
-
-  const _PreparedFocus(this.eventId, this.timeline, this.opening);
-}
-
 /// What the room list's shortcuts ask of the open chat room while focus is
 /// outside of it, e.g. in the room list's search field.
 abstract interface class ChatRoomShortcutTarget {
@@ -354,69 +174,24 @@ abstract interface class ChatRoomLinkTarget {
 }
 
 class _ChatRoomPageState extends State<ChatRoomPage>
-    with
-        _ChatRoomMessageMenu,
-        _ChatRoomVoiceRecording,
-        _ChatRoomComposer,
-        _ChatRoomAttachments,
-        _ChatRoomMessageActions,
-        _ChatRoomTimelineView,
-        _ChatRoomJumps,
-        _ChatRoomReadingPosition,
-        _ChatRoomMessageKeys
-    implements ChatRoomShortcutTarget, ChatRoomLinkTarget {
+    implements
+        ChatRoomShortcutTarget,
+        ChatRoomLinkTarget,
+        VoiceRecorderHost,
+        ComposerAttachmentsHost,
+        ChatComposerHost,
+        ChatMessageActionsHost,
+        ChatTimelineHost {
   static const double _threadSidePaneMinRoomWidth = 820;
 
-  late final StreamSubscription<RoomKeyDownload> _keyDownloadSubscription;
-  late final StreamSubscription<PinnedMessages> _pinnedMessagesSubscription;
-  late final StreamSubscription<SyncStatus> _syncStatusSubscription;
+  late final ChatRoomStatus _status;
+  late final ChatRoomMembers _members;
 
-  late final StreamSubscription<TypingUsers> _typingUsersSubscription;
-  late final StreamSubscription<String> _roomStateSubscription;
-  late StreamSubscription<RoomSummary> _roomUpdatesSubscription;
-  late final OwnMembershipNotifier _ownMembership;
-
-  /// The room's name as sync last reported it, which may be newer than the
-  /// one this page was opened with.
-  String? _syncedRoomName;
-
-  @override
-  String get _roomName => _syncedRoomName ?? widget.roomName;
-
-  /// The room's latest summary from sync, once one arrived.
-  RoomSummary? _syncedRoom;
-
-  int? get _joinedMembersCount =>
-      _syncedRoom?.joinedMembersCount ?? widget.joinedMembersCount;
-
-  RoomSuccessor? get _successor =>
-      _syncedRoom == null ? widget.successor : _syncedRoom!.successor;
-
-  RoomPredecessor? get _predecessor =>
-      _syncedRoom == null ? widget.predecessor : _syncedRoom!.predecessor;
-
-  bool get _isReplaced => _successor != null;
-
-  /// The user's own membership once it no longer lets them take part.
-  SpaceRoomMembership? get _lostMembership =>
-      _ownMembership.allowsTakingPart ? null : _ownMembership.value;
-
-  /// Nothing can be sent to a room that was replaced or that the user is no
-  /// longer in.
-  @override
-  bool get _isClosedToSending => _isReplaced || _lostMembership != null;
+  String get _roomName => _status.roomName;
 
   /// Leaving is only offered while the user is in the room.
   LeaveRoomCallback? get _onLeaveRoom =>
-      _ownMembership.allowsTakingPart ? widget.onLeaveRoom : null;
-  List<String> _typingUsers = const [];
-  bool _hasTypingUsersUpdate = false;
-  @override
-  late TypingNoticeSender _typingNotices;
-
-  /// The latest incomplete key backup download, or `null` once dismissed.
-  RoomKeyDownload? _keyDownload;
-  bool _isRetryingDecryption = false;
+      _status.allowsTakingPart ? widget.onLeaveRoom : null;
 
   bool _hasHandledTwoPaneTransition = false;
 
@@ -426,13 +201,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   bool _focusSidePaneThreadComposer = false;
   final GlobalKey _roomContentKey = GlobalKey();
 
-  @override
-  @override
   bool get _isThread => widget.threadRootEventId != null;
-
-  late final MessageRowActions _messageRowActions = _PageMessageRowActions(
-    this,
-  );
 
   /// Captured once, as tests replace the controller between pages.
   final MessageAudioPlaybackController _voicePlayback =
@@ -441,101 +210,205 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     roomId: widget.roomId,
     threadRootEventId: widget.threadRootEventId,
     readRoomName: () => _roomName,
-    readMessages: () => _timelineMessages,
-    readTimeline: () => _timeline,
+    readMessages: () => _timeline.timelineMessages,
+    readTimeline: () => _timeline.source,
   );
 
-  int _roomMembersRevision = 0;
-  int _readReceiptsMessageRevision = -1;
-  int _readReceiptsMembersRevision = -1;
-  int? _readReceiptsJoinedMembersCount;
-  Map<String, List<ReadReceiptUser>> _cachedReadReceiptsByMessageId = const {};
-
-  @override
-  List<RoomMember> _roomMembers = [];
-  Future<void>? _roomMembersLoad;
-
-  /// Who reacted is named from these, not [_roomMembers], whose full load
-  /// is slow in big rooms.
-  late final RoomMemberProfileStore _memberProfiles =
-      RoomMemberProfileStore.acquire(widget.roomId);
-
-  /// Bumped after every snapshot that changed [_messages], for what follows
+  /// Bumped after every snapshot that changed the messages, for what follows
   /// one message outside the list, like the open list of who reacted.
-  @override
   final ValueNotifier<int> _timelineChanges = ValueNotifier(0);
-  @override
-  bool _roomMembersLoaded = false;
 
-  /// Set when sync changed the room's state after [_roomMembers] were
-  /// loaded, so the next request for them loads them again.
-  bool _roomMembersStale = false;
+  late final VoiceRecorder _voiceRecorder;
+  late final ChatComposer _composer;
+  late final ChatTimeline _timeline;
+  late final MessageKeys _messageKeys;
 
   @override
-  bool _canNotifyRoom = false;
+  VoiceRecorder get voiceRecorder => _voiceRecorder;
+
+  @override
+  List<ChatMessage> get timelineMessages => _timeline.timelineMessages;
+
+  @override
+  ChatTimelineSource? get focusedTimeline => _timeline.focusedTimeline;
+
+  @override
+  List<RoomMember> get roomMembers => _members.members;
+
+  @override
+  bool get roomMembersLoaded => _members.isLoaded;
+
+  @override
+  bool get canNotifyRoom => _members.canNotifyRoom;
+
+  @override
+  Future<void> requestRoomMembers() => _members.request();
+
+  @override
+  bool editLastOwnMessage() => _messageKeys.editLastOwnMessage();
+
+  late final ChatMessageActions _messageActions;
+
+  @override
+  ChatComposer get composer => _composer;
+
+  @override
+  List<ChatMessage> get messages => _timeline.messages;
+
+  @override
+  ValueNotifier<int> get timelineChanges => _timelineChanges;
+
+  @override
+  void handleTwoPaneTransition() => _handleTwoPaneTransition();
+
+  @override
+  String get roomName => _roomName;
+
+  @override
+  bool get isThread => _isThread;
+
+  @override
+  String? get directUserId => widget.directUserId;
+
+  @override
+  void openThread(
+    String rootEventId, {
+    bool focusComposer = false,
+    String? jumpToEventId,
+  }) => _openThread(
+    rootEventId,
+    focusComposer: focusComposer,
+    jumpToEventId: jumpToEventId,
+  );
+
+  @override
+  void jumpToEvent(String eventId) => _timeline.jumpToEvent(eventId);
+
+  @override
+  Future<bool> fetchReplyDetails(String replyEventId) =>
+      _timeline.fetchReplyDetails(replyEventId);
+
+  @override
+  void finishDissolving(String messageId) =>
+      _timeline.finishDissolving(messageId);
+
+  @override
+  FormattingTextEditingController get textController =>
+      _composer.textController;
+
+  @override
+  FocusNode get inputFocusNode => _composer.inputFocusNode;
+
+  @override
+  ChatMessage? get replyingToMessage => _composer.replyingToMessage;
+
+  @override
+  ChatMessage? get editingMessage => _composer.editingMessage;
+
+  @override
+  void returnToLive() => _timeline.returnToLive();
+
+  @override
+  void endReplyAfterSending(String? replyToEventId) =>
+      _composer.endReplyAfterSending(replyToEventId);
+
+  late final ComposerAttachments _attachments;
+
+  @override
+  bool get isClosedToSending => _status.isClosedToSending;
+
+  @override
+  MediaPicker get mediaPicker => widget.mediaPicker;
+
+  @override
+  VideoMetadataRead get readVideoMetadata => widget.readVideoMetadata;
+
+  @override
+  ChatTimelineFactory get timelineFactory => widget.timelineFactory;
+
+  @override
+  MessageSelectionController get selection => _messageActions.selection;
+
+  @override
+  OwnDeletions get ownDeletions => _messageActions.ownDeletions;
+
+  @override
+  void resolveDraftTargetFromTimeline() =>
+      _composer.resolveDraftTargetFromTimeline();
+
+  @override
+  void continueReplyMoveWith(List<ChatMessage> messages) =>
+      _messageKeys.continueReplyMoveWith(messages);
+
+  @override
+  void continueReplyMoveWithPagination() =>
+      _messageKeys.continueReplyMoveWithPagination();
+
+  /// The parts of the page notify it where they used to set its state.
+  void _onPartChanged() => setState(() {});
 
   @override
   void initState() {
     super.initState();
+    _voiceRecorder = VoiceRecorder(
+      this,
+      context: context,
+      roomId: widget.roomId,
+      threadRootEventId: widget.threadRootEventId,
+    )..addListener(_onPartChanged);
+    _attachments = ComposerAttachments(
+      this,
+      context: context,
+      roomId: widget.roomId,
+      threadRootEventId: widget.threadRootEventId,
+    )..addListener(_onPartChanged);
     _voicePlayback.attachQueue(_voiceQueue);
-    _textController.addListener(_onTextChanged);
-    EmojiPreferences.instance.recentEmoji.addListener(_refreshEmojiSuggestions);
-    _scrollController.addListener(_onScroll);
-    _inputFocusNode = FocusNode(
-      onKeyEvent: ComposerKeyHandler(
-        controller: _textController,
-        onSend: _submitComposeAction,
-        onFormatAction: (action) => unawaited(_applyFormatAction(action)),
-        onCancel: _cancelReplyOrEdit,
-        enterAction: (event) => messageEnterActionIn(context, event),
-        onUndo: _undoShortcodeConversion,
-        suggestions: ComposerSuggestionKeys(
-          isShown: () => _showsComposerSuggestions,
-          onMoveHighlight: _moveSuggestionHighlight,
-          onPickHighlighted: _pickHighlightedSuggestion,
-          onDismiss: _dismissComposerSuggestions,
-        ),
-        onEditLastMessage: _editLastOwnMessage,
-      ).handle,
+    _composer = ChatComposer(
+      this,
+      context: context,
+      roomId: widget.roomId,
+      threadRootEventId: widget.threadRootEventId,
+    )..addListener(_onPartChanged);
+    _timeline = ChatTimeline(
+      this,
+      context: context,
+      roomId: widget.roomId,
+      threadRootEventId: widget.threadRootEventId,
+    )..addListener(_onPartChanged);
+    _messageKeys = MessageKeys(
+      context: context,
+      composer: _composer,
+      voiceRecorder: _voiceRecorder,
+      timeline: _timeline,
+      canFocusComposer: () => _canFocusComposer,
     );
-    _inputFocusNode.addListener(_prepareEmojiCompletion);
-    _selection.addListener(_handleSelectionChanged);
-    HardwareKeyboard.instance.addHandler(_handleSelectionEscape);
-    _keyDownloadSubscription = HubEvents.roomKeyDownload.listen(
-      _onRoomKeyDownload,
+    _messageActions = ChatMessageActions(
+      this,
+      context: context,
+      roomId: widget.roomId,
+      threadRootEventId: widget.threadRootEventId,
+    )..addListener(_onPartChanged);
+    _status = ChatRoomStatus(
+      context: context,
+      roomId: widget.roomId,
+      isThread: _isThread,
+      opened: _openedRoom,
+      onUnreadMentionsCount: _timeline.onSyncedUnreadMentionCount,
+    )..addListener(_onPartChanged);
+    _members = ChatRoomMembers(
+      context: context,
+      roomId: widget.roomId,
+      isMentionListOpen: () => _composer.mentions.query != null,
+      onLoaded: _composer.refreshMentionSuggestions,
+    )..addListener(_onPartChanged);
+    _timeline.start(
+      initialJumpEventId: widget.initialJumpEventId,
+      unreadMentionsCount: widget.unreadMentionsCount,
     );
-    _pinnedMessagesSubscription = HubEvents.pinnedMessages.listen((pinned) {
-      if (mounted && !_isThread && pinned.roomId == widget.roomId) {
-        _applyPinnedMessages(pinned);
-      }
-    });
-    _syncStatusSubscription = HubEvents.syncState.listen(_onSyncStatus);
-    _imagePackChanges = HubEvents.imagePacksChanged.listen(_reloadImagePacks);
-    _typingUsersSubscription = HubEvents.typingUsers.listen((typing) {
-      if (mounted && !_isThread && typing.roomId == widget.roomId) {
-        _hasTypingUsersUpdate = true;
-        setState(() => _typingUsers = typing.displayNames);
-      }
-    });
-    _roomStateSubscription = HubEvents.roomDetailsChanged.listen(
-      _onRoomStateChanged,
-    );
-    _listenToRoomUpdates();
-    _ownMembership = OwnMembershipNotifier(widget.roomId)
-      ..addListener(_onOwnMembershipChanged);
-    _typingNotices = TypingNoticeSender(widget.roomId);
-    unawaited(_loadTypingUsers());
-    _drafts = _attachDrafts();
-    _initReadingStart();
-    _attachTimeline();
-    _initJumps();
-    if (widget.initialJumpEventId case final eventId?) {
-      _jumpToEvent(eventId);
-    }
     if (widget.focusComposerOnOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          _inputFocusNode.requestFocus();
+          _composer.inputFocusNode.requestFocus();
         }
       });
     }
@@ -544,64 +417,21 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _typingNotices.isEnabled =
-        AppSettingsScope.maybeOf(context)?.sendTypingNotifications ?? true;
-    final showDeletedMessages =
-        AppSettingsScope.maybeOf(context)?.showDeletedMessages ?? true;
-    _animateMessageDeletion =
-        AppSettingsScope.maybeOf(context)?.animateMessageDeletion ?? true;
-    if (showDeletedMessages != _showDeletedMessages) {
-      _showDeletedMessages = showDeletedMessages;
-      // Not applied right away: it notifies the selection's listeners, which
-      // must not rebuild while this page is building.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        // A timeline still loading is filtered once its messages arrive.
-        if (mounted && !_isLoading) {
-          _applyMessagesSnapshot(_timelineMessages);
-        }
-      });
-    }
-    // Showing a draft may resolve its target with localized text.
-    if (!_hasShownInitialDraft) {
-      _hasShownInitialDraft = true;
-      _showDrafts();
-    }
+    _timeline.didChangeDependencies();
+    _composer.didChangeDependencies();
   }
 
-  void _listenToRoomUpdates() {
-    _roomUpdatesSubscription = HubEvents.roomUpdates(widget.roomId)
-        .listen((room) {
-          if (!mounted) {
-            return;
-          }
-          _onUnreadMentionCount(room.unreadMentionsCount);
-          final versionsChanged =
-              room.successor != _successor || room.predecessor != _predecessor;
-          if (room.name != _roomName ||
-              room.joinedMembersCount != _joinedMembersCount ||
-              versionsChanged) {
-            setState(() {
-              _syncedRoomName = room.name;
-              _syncedRoom = room;
-            });
-          } else {
-            _syncedRoom = room;
-          }
-        });
-  }
-
-  void _onOwnMembershipChanged() {
-    if (mounted) {
-      setState(() {});
-    }
-  }
+  OpenedRoom get _openedRoom => (
+    name: widget.roomName,
+    joinedMembersCount: widget.joinedMembersCount,
+    successor: widget.successor,
+    predecessor: widget.predecessor,
+  );
 
   @override
   void didUpdateWidget(covariant ChatRoomPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.roomName != widget.roomName) {
-      _syncedRoomName = null;
-    }
+    _status.updateOpened(_openedRoom);
     assert(
       oldWidget.roomId == widget.roomId &&
           oldWidget.threadRootEventId == widget.threadRootEventId,
@@ -612,199 +442,46 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   void dispose() {
-    _resumeListener.dispose();
-    _memberProfiles.release();
+    _members.dispose();
     _timelineChanges.dispose();
     final isTimelineKeptOpen = _voicePlayback.detachQueue(_voiceQueue);
-    _detachDrafts();
-    _detachTimeline(keepShownOpen: isTimelineKeptOpen);
-    _discardDissolves();
-    _preparedSearchFocus?.timeline.dispose();
-    _preparedSearchFocus = null;
-    HardwareKeyboard.instance.removeHandler(_handleSelectionEscape);
-    _selection.dispose();
-    _keyDownloadSubscription.cancel();
-    _pinnedMessagesSubscription.cancel();
-    _syncStatusSubscription.cancel();
-    unawaited(_imagePackChanges.cancel());
-    _typingUsersSubscription.cancel();
-    unawaited(_roomStateSubscription.cancel());
-    unawaited(_roomUpdatesSubscription.cancel());
-    _ownMembership.dispose();
-    _typingNotices.stop();
-    _pagination.dispose();
-    _disposeVoiceRecording();
-    EmojiPreferences.instance.recentEmoji.removeListener(
-      _refreshEmojiSuggestions,
-    );
-    _textController.dispose();
-    _composerUndoController.dispose();
-    _scrollController.removeListener(_onScroll);
-    _scrollController.dispose();
-    _inputFocusNode.removeListener(_prepareEmojiCompletion);
-    _inputFocusNode.dispose();
+    _composer.dispose();
+    _timeline.dispose(keepShownOpen: isTimelineKeptOpen);
+    _messageActions.dispose();
+    _status.dispose();
+    _voiceRecorder.dispose();
+    _attachments.dispose();
     super.dispose();
   }
 
-  /// Typing is room-wide, so a thread view shows none; it would suggest a
-  /// reply in this very thread.
-  Future<void> _loadTypingUsers() async {
-    if (_isThread) {
-      return;
-    }
-    final roomId = widget.roomId;
-    try {
-      final typing = await Hub.typingUsers(roomId);
-      if (mounted && roomId == widget.roomId && !_hasTypingUsersUpdate) {
-        setState(() => _typingUsers = typing.displayNames);
-      }
-    } on HubException {
-      // The indicator appears with the next `typing_users` event instead.
-    }
-  }
-
   @override
-  void _onMessagesApplied() {
-    _requestRoomMembersForReadReceipts();
+  void onMessagesApplied() {
+    _members.requestForReadReceipts(_timeline.messages);
     _timelineChanges.value++;
     _voicePlayback.handleQueueChanged(_voiceQueue);
-  }
-
-  void _requestRoomMembersForReadReceipts() {
-    if (_roomMembersLoaded ||
-        _roomMembersLoad != null ||
-        !_messages.any((message) => message.readReceipts.isNotEmpty)) {
-      return;
-    }
-    _requestRoomMembers();
-  }
-
-  @override
-  Future<void> _requestRoomMembers() async {
-    if (_roomMembersLoaded && !_roomMembersStale) {
-      return;
-    }
-    return _roomMembersLoad ??= _loadRoomMembers();
-  }
-
-  /// Members and power levels are room state; an open @mention list follows
-  /// them at once, anything else when it next asks for the members.
-  void _onRoomStateChanged(String roomId) {
-    if (roomId != widget.roomId || !_roomMembersLoaded) {
-      return;
-    }
-    _roomMembersStale = true;
-    if (_mentions.query != null) {
-      unawaited(_requestRoomMembers());
-    }
-  }
-
-  Future<void> _loadRoomMembers() async {
-    _roomMembersStale = false;
-    final RoomMembers roomMembers;
-    try {
-      roomMembers = await Hub.roomMembers(widget.roomId);
-    } on HubException {
-      // Read receipts and mentions degrade gracefully without members; the
-      // next request for them tries again.
-      _roomMembersStale = _roomMembersLoaded;
-      return;
-    } finally {
-      _roomMembersLoad = null;
-    }
-    if (!mounted) {
-      return;
-    }
-    final members = roomMembers.members;
-    setState(() {
-      _roomMembers = members;
-      _canNotifyRoom = roomMembers.canNotifyRoom;
-      _roomMembersLoaded = true;
-      _roomMembersRevision++;
-    });
-    _refreshMentionSuggestions();
-    _memberProfiles.addMembers(members);
-    // The state changed again while this load was under way.
-    if (_roomMembersStale && _mentions.query != null) {
-      unawaited(_requestRoomMembers());
-    }
-  }
-
-  Map<String, List<ReadReceiptUser>> _readReceiptsByMessageId() {
-    if (_readReceiptsMessageRevision == _messageDataRevision &&
-        _readReceiptsMembersRevision == _roomMembersRevision &&
-        _readReceiptsJoinedMembersCount == _joinedMembersCount) {
-      return _cachedReadReceiptsByMessageId;
-    }
-
-    final membersByUserId = {
-      for (final member in _roomMembers) member.userId: member,
-    };
-    final latestOwnMessageIdByReader = <String, String>{};
-    final readAtByReader = <String, DateTime?>{};
-    String? latestOwnMessageId;
-    for (final message in _messages) {
-      if (message.isMe && !message.isSystem && message.eventId != null) {
-        latestOwnMessageId = message.id;
-      }
-      if (latestOwnMessageId == null) {
-        continue;
-      }
-      for (final receipt in message.readReceipts) {
-        latestOwnMessageIdByReader[receipt.userId] = latestOwnMessageId;
-        readAtByReader[receipt.userId] = receipt.timestamp;
-      }
-    }
-
-    final isOneToOne = _joinedMembersCount == 2;
-    final receiptsByMessageId = <String, List<ReadReceiptUser>>{};
-    for (final entry in latestOwnMessageIdByReader.entries) {
-      final member = membersByUserId[entry.key];
-      receiptsByMessageId
-          .putIfAbsent(entry.value, () => <ReadReceiptUser>[])
-          .add(
-            ReadReceiptUser(
-              userId: entry.key,
-              displayName: member?.displayName ?? entry.key,
-              avatarUrl: member?.avatarUrl,
-              isSoleOtherMember: isOneToOne,
-              readAt: isOneToOne ? readAtByReader[entry.key] : null,
-            ),
-          );
-    }
-    for (final readers in receiptsByMessageId.values) {
-      readers.sort((a, b) => a.displayName.compareTo(b.displayName));
-    }
-
-    _readReceiptsMessageRevision = _messageDataRevision;
-    _readReceiptsMembersRevision = _roomMembersRevision;
-    _readReceiptsJoinedMembersCount = _joinedMembersCount;
-    _cachedReadReceiptsByMessageId = receiptsByMessageId;
-    return receiptsByMessageId;
   }
 
   @override
   void focusComposer() {
     if (_canFocusComposer) {
-      _inputFocusNode.requestFocus();
+      _composer.inputFocusNode.requestFocus();
     }
   }
 
-  @override
   bool get _canFocusComposer =>
-      !_selection.isActive &&
-      !_isClosedToSending &&
-      _inputFocusNode.context != null;
+      !_messageActions.selection.isActive &&
+      !_status.isClosedToSending &&
+      _composer.inputFocusNode.context != null;
 
   @override
-  void searchMessages() => unawaited(_openMessageSearch());
+  void searchMessages() => unawaited(_timeline.openMessageSearch());
 
   @override
   void replyToAdjacentMessage({required bool older}) =>
-      _moveReplyTarget(older: older);
+      _messageKeys.moveReplyTarget(older: older);
 
   @override
-  void showEvent(String eventId) => _jumpToEvent(eventId);
+  void showEvent(String eventId) => _timeline.jumpToEvent(eventId);
 
   late final Map<Type, Action<Intent>> _shortcutActions = {
     SearchRoomMessagesIntent: AppShortcutAction<SearchRoomMessagesIntent>(
@@ -812,7 +489,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     ),
     FocusComposerIntent: AppShortcutAction<FocusComposerIntent>(
       onInvoke: focusComposer,
-      enabledWhen: () => _canFocusComposer && !_inputFocusNode.hasPrimaryFocus,
+      enabledWhen: () =>
+          _canFocusComposer && !_composer.inputFocusNode.hasPrimaryFocus,
     ),
     ShowShortcutsHelpIntent: AppShortcutAction<ShowShortcutsHelpIntent>(
       onInvoke: () => unawaited(showShortcutsHelpDialog(context)),
@@ -820,50 +498,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     ReplyToAdjacentMessageIntent:
         AppShortcutAction<ReplyToAdjacentMessageIntent>.withIntent(
           onInvoke: (intent) => replyToAdjacentMessage(older: intent.older),
-          enabledWhen: () => _canMoveReplyTarget,
+          enabledWhen: () => _messageKeys.canMoveReplyTarget,
         ),
     JumpToDateIntent: AppShortcutAction<JumpToDateIntent>(
-      onInvoke: () => unawaited(_pickDateToJumpTo()),
-      enabledWhen: () => _canJumpToDate && !_isThread,
+      onInvoke: () => unawaited(_timeline.pickDateToJumpTo()),
+      enabledWhen: () => _timeline.canJumpToDate && !_isThread,
     ),
   };
-
-  void _onRoomKeyDownload(RoomKeyDownload result) {
-    if (!mounted || result.roomId != widget.roomId) {
-      return;
-    }
-    setState(() {
-      _keyDownload = result.isComplete ? null : result;
-    });
-  }
-
-  Future<void> _retryDecryption() async {
-    final roomId = widget.roomId;
-    setState(() {
-      _isRetryingDecryption = true;
-    });
-    HubException? error;
-    try {
-      // On success the outcome arrives as a `roomKeyDownload` event.
-      await Hub.retryRoomDecryption(roomId);
-    } on HubException catch (exception) {
-      error = exception;
-    }
-    if (!mounted || roomId != widget.roomId) {
-      return;
-    }
-    setState(() {
-      _isRetryingDecryption = false;
-      if (error != null) {
-        _keyDownload = RoomKeyDownload(
-          roomId: roomId,
-          status: RoomKeyDownloadStatus.failed,
-          errorCode: error.code,
-          details: error.details,
-        );
-      }
-    });
-  }
 
   void _openPredecessor(RoomPredecessor predecessor) {
     MatrixLinkRouter.instance.open(
@@ -896,7 +537,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
   }
 
-  @override
   void _openThread(
     String rootEventId, {
     bool focusComposer = false,
@@ -907,7 +547,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       // The pane narrows the room's timeline, whose rows then rewrap; the
       // root the user opened the thread from stays where they saw it.
       if (_sidePaneThreadRootEventId == null) {
-        _messageListKey.currentState?.keepEventInPlace(rootEventId);
+        _timeline.messageListKey.currentState?.keepEventInPlace(rootEventId);
       }
       // A new pane for a jump, so an open pane of the same thread shows the
       // target too.
@@ -939,7 +579,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             threadRootEventId: rootEventId,
             initialJumpEventId: jumpToEventId,
             directUserId: widget.directUserId,
-            successor: _successor,
+            successor: _status.successor,
             timelineFactory: widget.timelineFactory,
             focusComposerOnOpen: focusComposer,
             onBack: () => Navigator.of(routeContext).pop(),
@@ -955,7 +595,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       return;
     }
     // As when it opened, the rewrapping timeline keeps the root in place.
-    _messageListKey.currentState?.keepEventInPlace(threadRootEventId);
+    _timeline.messageListKey.currentState?.keepEventInPlace(threadRootEventId);
     setState(() {
       _sidePaneThreadRootEventId = null;
       _sidePaneThreadKey = null;
@@ -975,7 +615,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     }
   }
 
-  @override
   void _handleTwoPaneTransition() {
     final isTwoPane = MediaQuery.widthOf(context) >= kTwoPaneBreakpoint;
     final route = ModalRoute.of(context);
@@ -1006,7 +645,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
     final threadRootEventId = _sidePaneThreadRootEventId;
     if (threadRootEventId == null) {
-      _noteRoomTimelineShown(isShown: true);
+      _timeline.noteRoomTimelineShown(isShown: true);
       return roomContent;
     }
 
@@ -1018,7 +657,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           threadRootEventId: threadRootEventId,
           initialJumpEventId: _sidePaneThreadJumpEventId,
           directUserId: widget.directUserId,
-          successor: _successor,
+          successor: _status.successor,
           timelineFactory: widget.timelineFactory,
           focusComposerOnOpen: _focusSidePaneThreadComposer,
           backIcon: Icons.close,
@@ -1031,7 +670,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         // over the whole room area until it is closed.
         final isThreadTakingOver =
             constraints.maxWidth < _threadSidePaneMinRoomWidth;
-        _noteRoomTimelineShown(isShown: !isThreadTakingOver);
+        _timeline.noteRoomTimelineShown(isShown: !isThreadTakingOver);
         if (isThreadTakingOver) {
           return Stack(
             children: [
@@ -1066,13 +705,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     final colorScheme = Theme.of(context).colorScheme;
     final chatFontScale = settings.chatFontScale;
 
-    final isSelecting = _selection.isActive;
+    final isSelecting = _messageActions.selection.isActive;
 
     return PopScope(
       canPop: !isSelecting,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
-          _selection.clear();
+          _messageActions.selection.clear();
         }
       },
       child: _buildScaffold(context, colorScheme, chatFontScale),
@@ -1084,56 +723,19 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     ColorScheme colorScheme,
     double chatFontScale,
   ) {
-    final isSelecting = _selection.isActive;
+    final isSelecting = _messageActions.selection.isActive;
 
     return Scaffold(
       resizeToAvoidBottomInset: true,
       backgroundColor: colorScheme.surface,
       body: AttachmentDropRegion(
-        enabled: _canAddAttachments && !isSelecting,
-        onDrop: _dropAttachments,
+        enabled: _attachments.canAdd && !isSelecting,
+        onDrop: _attachments.drop,
         child: Material(
           color: colorScheme.surface,
           child: Column(
             children: [
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 180),
-                child: isSelecting
-                    ? SelectionHeader(
-                        key: const ValueKey('selection-header'),
-                        selection: _selection,
-                        onClose: _selection.clear,
-                        onCopy: () => unawaited(_copySelectedMessages()),
-                        onForward: () => unawaited(_forwardSelectedMessages()),
-                        onDelete: () => unawaited(_deleteSelectedMessages()),
-                      )
-                    : _isThread
-                    ? _ThreadHeader(
-                        key: const ValueKey('thread-header'),
-                        roomName: _roomName,
-                        chatFontScale: chatFontScale,
-                        onBack: widget.onBack,
-                        backIcon: widget.backIcon,
-                      )
-                    : _ChatHeader(
-                        key: const ValueKey('room-header'),
-                        roomId: widget.roomId,
-                        roomName: _roomName,
-                        directUserId: widget.directUserId,
-                        joinedMembersCount: _joinedMembersCount,
-                        chatFontScale: chatFontScale,
-                        onBack: widget.onBack,
-                        onSearch: () => unawaited(_openMessageSearch()),
-                        onOpenRoomDetails: _openRoomDetails,
-                        onOpenChatBackground: _openChatBackground,
-                        onOpenThreads: () => unawaited(_openThreadsList()),
-                        onJumpToDate: _canJumpToDate
-                            ? () => unawaited(_pickDateToJumpTo())
-                            : null,
-                        onLeaveRoom: _onLeaveRoom,
-                        isLeaveRoomPending: widget.isLeaveRoomPending,
-                      ),
-              ),
+              _buildHeader(isSelecting, chatFontScale),
               VoicePlaybackBar(
                 shownRoomId: widget.roomId,
                 shownThreadRootEventIds: {
@@ -1142,24 +744,22 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   ?_sidePaneThreadRootEventId,
                 },
               ),
-              if (_keyDownload case final keyDownload?)
+              if (_status.keyDownload case final keyDownload?)
                 KeyDownloadBanner(
                   result: keyDownload,
-                  isRetrying: _isRetryingDecryption,
-                  onRetry: _retryDecryption,
+                  isRetrying: _status.isRetryingDecryption,
+                  onRetry: _status.retryDecryption,
                   onOpenEncryptionSettings: _openEncryptionSettings,
-                  onDismiss: () => setState(() {
-                    _keyDownload = null;
-                  }),
+                  onDismiss: _status.dismissKeyDownload,
                 ),
-              if (_pinnedMessages case final pinnedMessages?
-                  when !_pinnedBannerSelection.isEmpty)
+              if (_timeline.pinnedMessages case final pinnedMessages?
+                  when !_timeline.pinnedBannerSelection.isEmpty)
                 PinnedMessagesBanner(
                   roomId: widget.roomId,
                   pinnedMessages: pinnedMessages,
-                  selection: _pinnedBannerSelection,
-                  onTap: _showNextPinnedMessage,
-                  onViewAll: () => unawaited(_openPinnedMessages()),
+                  selection: _timeline.pinnedBannerSelection,
+                  onTap: _timeline.showNextPinnedMessage,
+                  onViewAll: () => unawaited(_timeline.openPinnedMessages()),
                 ),
               if (!_isThread)
                 KnockRequestsBanner(
@@ -1169,105 +769,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
               Expanded(
                 child: ChatBackgroundLayer(
                   roomId: widget.roomId,
-                  child: _hasTimelineOpenFailed && _messages.isEmpty
-                      ? TimelineUnavailable(onRetry: _reopenTimeline)
-                      : _isLoading
-                      ? const Center(child: CircularProgressIndicator())
-                      : Stack(
-                          children: [
-                            Visibility(
-                              visible: !_hidesMessagesUntilPlaced,
-                              maintainState: true,
-                              maintainAnimation: true,
-                              maintainSize: true,
-                              child: NotificationListener<Notification>(
-                                onNotification: _handleListNotification,
-                                child: MemberProfilesScope(
-                                  notifier: _memberProfiles,
-                                  child: MessageList(
-                                    key: _messageListKey,
-                                    unreadDividerMessageId:
-                                        _unreadDividerMessageId,
-                                    messages: _messages,
-                                    replyTargets: _timelineMessages,
-                                    extentRevision: _messageExtentRevision,
-                                    messageRevision: _messageDataRevision,
-                                    readReceiptsByMessageId:
-                                        _readReceiptsByMessageId(),
-                                    typingUsers: _typingUsers,
-                                    scrollController: _scrollController,
-                                    history: (
-                                      isLoading:
-                                          _pagination.isLoadingPreviousMessages,
-                                      hasMore:
-                                          _pagination.hasMorePreviousMessages,
-                                      hasFailed: _pagination
-                                          .hasPreviousMessagesLoadFailed,
-                                      onRetry:
-                                          _pagination.retryPreviousMessages,
-                                      onOpenPredecessor: switch (_predecessor) {
-                                        final predecessor? when !_isThread =>
-                                          () => _openPredecessor(predecessor),
-                                        _ => null,
-                                      },
-                                    ),
-                                    rowInputs: (
-                                      roomId: widget.roomId,
-                                      threadRootEventId:
-                                          widget.threadRootEventId,
-                                      focusedEventId:
-                                          _focusedTimeline?.focusedEventId,
-                                      chatFontScale: chatFontScale,
-                                      timelineGeneration: _timelineGeneration,
-                                      interactionRevision:
-                                          _messageInteractionRevision,
-                                      selection: _selection,
-                                      dissolveCaptures: _animateMessageDeletion
-                                          ? _dissolveCaptures
-                                          : null,
-                                      actions: _messageRowActions,
-                                    ),
-                                    dissolvingMessages: _dissolvingMessages,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            if (_hidesMessagesUntilPlaced)
-                              const Center(child: CircularProgressIndicator()),
-                            PositionedDirectional(
-                              end: _jumpButtonGap,
-                              bottom: _jumpButtonGap,
-                              child: _JumpToBottomButton(
-                                isShown: _showJumpToBottomButton,
-                                newMessageCount: _newMessageCount,
-                                heroTag:
-                                    'jump-to-bottom-${widget.roomId}-${widget.threadRootEventId}',
-                                tooltip: _isFocused
-                                    ? context.l10n.chatRoomJumpToLatest
-                                    : context.l10n.chatRoomScrollToBottom,
-                                onPressed: _onJumpToBottomPressed,
-                              ),
-                            ),
-                            PositionedDirectional(
-                              end: _jumpButtonGap,
-                              bottom: _jumpButtonGap + _jumpButtonStep,
-                              child: _JumpBackButton(
-                                isShown: _hasReturnPoints,
-                                heroTag:
-                                    'jump-back-${widget.roomId}-${widget.threadRootEventId}',
-                                onPressed: _returnToPreviousPoint,
-                              ),
-                            ),
-                            _UnreadMentionsButton(
-                              count: _pendingMentionEventIds.length,
-                              buttonsBelow:
-                                  (_showJumpToBottomButton ? 1 : 0) +
-                                  (_hasReturnPoints ? 1 : 0),
-                              heroTag: 'unread-mentions-${widget.roomId}',
-                              onPressed: _jumpToNextUnreadMention,
-                            ),
-                          ],
-                        ),
+                  child: _buildTimeline(context, chatFontScale),
                 ),
               ),
               // Identity changes concern the whole room, which only its main
@@ -1277,229 +779,214 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   key: ValueKey('identity-warnings-${widget.roomId}'),
                   roomId: widget.roomId,
                 ),
-              if (_successor case final successor? when !isSelecting)
+              if (_status.successor case final successor? when !isSelecting)
                 RoomReplacedBanner(
                   key: ValueKey('room-replaced-${widget.roomId}'),
                   roomId: widget.roomId,
                   successor: successor,
                 )
-              else if (_lostMembership case final membership? when !isSelecting)
+              else if (_status.lostMembership case final membership?
+                  when !isSelecting)
                 RoomLeftBanner(
                   key: ValueKey('room-left-${widget.roomId}'),
                   membership: membership,
                 ),
-              // Kept mounted while hidden so a half-written draft, reply or
-              // voice recording survives a round trip through selection mode.
-              Visibility(
-                visible: !isSelecting && !_isClosedToSending,
-                maintainState: true,
-                child: ComposeBar(
-                  textController: _textController,
-                  focusNode: _inputFocusNode,
-                  undoController: _composerUndoController,
-                  isPreparingAttachments: _isPreparingAttachments,
-                  attachmentFailure: _attachmentFailure,
-                  onDismissAttachmentFailure: _dismissAttachmentFailure,
-                  sendFailure: _sendFailure,
-                  voice: _voiceComposer,
-                  replyingToMessage: _replyingToMessage,
-                  editingMessage: _editingMessage,
-                  hintText: _isThread
-                      ? context.l10n.composeThreadReplyHint
-                      : context.l10n.composeMessageHint,
-                  chatFontScale: chatFontScale,
-                  onSend: _submitComposeAction,
-                  onPickMedia: _pickMedia,
-                  onCaptureMedia: _captureMedia,
-                  onTakePhoto: _takePhoto,
-                  onRecordVideo: _recordVideo,
-                  onPickFile: _pickAndSendFile,
-                  onPasteAttachments: AttachmentTransfer.instance.isSupported
-                      ? _pasteAttachments
-                      : null,
-                  onCreatePoll: _showCreatePollDialog,
-                  onOpenImagePacks: _openImagePackPicker,
-                  onCancelReply: _cancelReply,
-                  onCancelEdit: _cancelEdit,
-                  onResumePendingEdit: _isShowingPendingEdit
-                      ? _resumePendingEdit
-                      : null,
-                  mentions: _mentions,
-                  onSelectMention: _selectMention,
-                  emoji: _emoji,
-                  onSelectEmoji: _selectEmoji,
-                  commands: _commands,
-                  onSelectCommand: _selectCommand,
-                  onFormatAction: _applyFormatAction,
-                ),
-              ),
+              _buildComposeBar(context, isSelecting, chatFontScale),
             ],
           ),
         ),
       ),
     );
   }
-}
 
-const double _jumpButtonGap = 16;
-
-/// A small floating action button and the gap above it.
-const double _jumpButtonStep = 40 + 12;
-
-/// Fades one of the buttons over the timeline in and out. While gone it takes
-/// no taps and reads as nothing to assistive technology.
-class _JumpButtonVisibility extends StatelessWidget {
-  final bool isShown;
-  final Widget child;
-
-  const _JumpButtonVisibility({required this.isShown, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    final duration = _jumpButtonDuration(context);
-    return AnimatedScale(
-      scale: isShown ? 1 : 0.85,
-      duration: duration,
-      curve: Curves.easeOutCubic,
-      child: AnimatedOpacity(
-        opacity: isShown ? 1 : 0,
-        duration: duration,
-        curve: Curves.easeOutCubic,
-        child: IgnorePointer(
-          ignoring: !isShown,
-          child: ExcludeSemantics(excluding: !isShown, child: child),
-        ),
-      ),
+  Widget _buildHeader(bool isSelecting, double chatFontScale) {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 180),
+      child: isSelecting
+          ? SelectionHeader(
+              key: const ValueKey('selection-header'),
+              selection: _messageActions.selection,
+              onClose: _messageActions.selection.clear,
+              onCopy: () => unawaited(_messageActions.copySelected()),
+              onForward: () => unawaited(_messageActions.forwardSelected()),
+              onDelete: () => unawaited(_messageActions.deleteSelected()),
+            )
+          : _isThread
+          ? _ThreadHeader(
+              key: const ValueKey('thread-header'),
+              roomName: _roomName,
+              chatFontScale: chatFontScale,
+              onBack: widget.onBack,
+              backIcon: widget.backIcon,
+            )
+          : _ChatHeader(
+              key: const ValueKey('room-header'),
+              roomId: widget.roomId,
+              roomName: _roomName,
+              directUserId: widget.directUserId,
+              joinedMembersCount: _status.joinedMembersCount,
+              chatFontScale: chatFontScale,
+              onBack: widget.onBack,
+              onSearch: () => unawaited(_timeline.openMessageSearch()),
+              onOpenRoomDetails: _openRoomDetails,
+              onOpenChatBackground: _openChatBackground,
+              onOpenThreads: () => unawaited(_openThreadsList()),
+              onJumpToDate: _timeline.canJumpToDate
+                  ? () => unawaited(_timeline.pickDateToJumpTo())
+                  : null,
+              onLeaveRoom: _onLeaveRoom,
+              isLeaveRoomPending: widget.isLeaveRoomPending,
+            ),
     );
   }
-}
 
-Duration _jumpButtonDuration(BuildContext context) =>
-    MediaQuery.disableAnimationsOf(context)
-    ? Duration.zero
-    : const Duration(milliseconds: 160);
-
-/// Leads to the room's oldest unread mention the user has not jumped to yet,
-/// counting those left, above the [buttonsBelow] other buttons that show.
-class _UnreadMentionsButton extends StatelessWidget {
-  final int count;
-  final int buttonsBelow;
-  final Object heroTag;
-  final VoidCallback onPressed;
-
-  const _UnreadMentionsButton({
-    required this.count,
-    required this.buttonsBelow,
-    required this.heroTag,
-    required this.onPressed,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final l10n = context.l10n;
-    final isShown = count > 0;
-    return AnimatedPositionedDirectional(
-      duration: _jumpButtonDuration(context),
-      curve: Curves.easeOutCubic,
-      end: _jumpButtonGap,
-      bottom: _jumpButtonGap + buttonsBelow * _jumpButtonStep,
-      child: _JumpButtonVisibility(
-        isShown: isShown,
-        child: Badge(
-          isLabelVisible: isShown,
-          backgroundColor: colorScheme.primary,
-          textColor: colorScheme.onPrimary,
-          label: Text(
-            count > _maxShownNewMessageCount
-                ? '$_maxShownNewMessageCount+'
-                : '$count',
-            semanticsLabel: l10n.chatRoomUnreadMentionCount(count),
-          ),
-          child: FloatingActionButton.small(
-            heroTag: heroTag,
-            tooltip: l10n.chatRoomNextUnreadMention,
-            onPressed: onPressed,
-            child: const Icon(Icons.alternate_email),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Leads back to where the last jump left off, which may be anywhere in the
-/// history, so it looks unlike the button to the newest messages below it.
-class _JumpBackButton extends StatelessWidget {
-  final bool isShown;
-  final Object heroTag;
-  final VoidCallback onPressed;
-
-  const _JumpBackButton({
-    required this.isShown,
-    required this.heroTag,
-    required this.onPressed,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return _JumpButtonVisibility(
-      isShown: isShown,
-      child: FloatingActionButton.small(
-        heroTag: heroTag,
-        tooltip: isShown ? context.l10n.chatRoomJumpBack : null,
-        onPressed: onPressed,
-        backgroundColor: colorScheme.tertiaryContainer,
-        foregroundColor: colorScheme.onTertiaryContainer,
-        child: const Icon(Icons.undo),
-      ),
-    );
-  }
-}
-
-/// Leads to the newest messages and counts those from others that arrived
-/// below what the user has read.
-class _JumpToBottomButton extends StatelessWidget {
-  final bool isShown;
-  final int newMessageCount;
-  final Object heroTag;
-  final String tooltip;
-  final VoidCallback onPressed;
-
-  const _JumpToBottomButton({
-    required this.isShown,
-    required this.newMessageCount,
-    required this.heroTag,
-    required this.tooltip,
-    required this.onPressed,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final l10n = context.l10n;
-    return _JumpButtonVisibility(
-      isShown: isShown,
-      child: Badge(
-        isLabelVisible: newMessageCount > 0,
-        backgroundColor: colorScheme.primary,
-        textColor: colorScheme.onPrimary,
-        label: newMessageCount > _maxShownNewMessageCount
-            ? Text(
-                '$_maxShownNewMessageCount+',
-                semanticsLabel: l10n.chatRoomManyNewMessages,
-              )
-            : Text(
-                '$newMessageCount',
-                semanticsLabel: l10n.chatRoomNewMessageCount(newMessageCount),
+  Widget _buildTimeline(BuildContext context, double chatFontScale) {
+    return _timeline.hasOpenFailed && _timeline.messages.isEmpty
+        ? TimelineUnavailable(onRetry: _timeline.reopen)
+        : _timeline.isLoading
+        ? const Center(child: CircularProgressIndicator())
+        : Stack(
+            children: [
+              Visibility(
+                visible: !_timeline.hidesMessagesUntilPlaced,
+                maintainState: true,
+                maintainAnimation: true,
+                maintainSize: true,
+                child: NotificationListener<Notification>(
+                  onNotification: _timeline.handleListNotification,
+                  child: MemberProfilesScope(
+                    notifier: _members.profiles,
+                    child: MessageList(
+                      key: _timeline.messageListKey,
+                      unreadDividerMessageId: _timeline.unreadDividerMessageId,
+                      messages: _timeline.messages,
+                      replyTargets: _timeline.timelineMessages,
+                      extentRevision: _timeline.messageExtentRevision,
+                      messageRevision: _timeline.messageDataRevision,
+                      readReceiptsByMessageId: _members.readReceiptsByMessageId(
+                        _timeline.messages,
+                        messageRevision: _timeline.messageDataRevision,
+                        joinedMembersCount: _status.joinedMembersCount,
+                      ),
+                      typingUsers: _status.typingUsers,
+                      scrollController: _timeline.scrollController,
+                      history: (
+                        isLoading:
+                            _timeline.pagination.isLoadingPreviousMessages,
+                        hasMore: _timeline.pagination.hasMorePreviousMessages,
+                        hasFailed:
+                            _timeline.pagination.hasPreviousMessagesLoadFailed,
+                        onRetry: _timeline.pagination.retryPreviousMessages,
+                        onOpenPredecessor: switch (_status.predecessor) {
+                          final predecessor? when !_isThread =>
+                            () => _openPredecessor(predecessor),
+                          _ => null,
+                        },
+                      ),
+                      rowInputs: (
+                        roomId: widget.roomId,
+                        threadRootEventId: widget.threadRootEventId,
+                        focusedEventId:
+                            _timeline.focusedTimeline?.focusedEventId,
+                        chatFontScale: chatFontScale,
+                        timelineGeneration: _timeline.generation,
+                        interactionRevision:
+                            _messageActions.interactionRevision,
+                        selection: _messageActions.selection,
+                        dissolveCaptures: _timeline.dissolveCaptures,
+                        actions: _messageActions.rowActions,
+                      ),
+                      dissolvingMessages: _timeline.dissolvingMessages,
+                    ),
+                  ),
+                ),
               ),
-        child: FloatingActionButton.small(
-          heroTag: heroTag,
-          tooltip: tooltip,
-          onPressed: onPressed,
-          child: const Icon(Icons.arrow_downward),
-        ),
+              if (_timeline.hidesMessagesUntilPlaced)
+                const Center(child: CircularProgressIndicator()),
+              PositionedDirectional(
+                end: jumpButtonGap,
+                bottom: jumpButtonGap,
+                child: JumpToBottomButton(
+                  isShown: _timeline.showJumpToBottomButton,
+                  newMessageCount: _timeline.newMessageCount,
+                  heroTag:
+                      'jump-to-bottom-${widget.roomId}-${widget.threadRootEventId}',
+                  tooltip: _timeline.isFocused
+                      ? context.l10n.chatRoomJumpToLatest
+                      : context.l10n.chatRoomScrollToBottom,
+                  onPressed: _timeline.jumpToBottom,
+                ),
+              ),
+              PositionedDirectional(
+                end: jumpButtonGap,
+                bottom: jumpButtonGap + jumpButtonStep,
+                child: JumpBackButton(
+                  isShown: _timeline.hasReturnPoints,
+                  heroTag:
+                      'jump-back-${widget.roomId}-${widget.threadRootEventId}',
+                  onPressed: _timeline.returnToPreviousPoint,
+                ),
+              ),
+              UnreadMentionsButton(
+                count: _timeline.pendingMentionEventIds.length,
+                buttonsBelow:
+                    (_timeline.showJumpToBottomButton ? 1 : 0) +
+                    (_timeline.hasReturnPoints ? 1 : 0),
+                heroTag: 'unread-mentions-${widget.roomId}',
+                onPressed: _timeline.jumpToNextUnreadMention,
+              ),
+            ],
+          );
+  }
+
+  Widget _buildComposeBar(
+    BuildContext context,
+    bool isSelecting,
+    double chatFontScale,
+  ) {
+    // Kept mounted while hidden so a half-written draft, reply or voice
+    // recording survives a round trip through selection mode.
+    return Visibility(
+      visible: !isSelecting && !_status.isClosedToSending,
+      maintainState: true,
+      child: ComposeBar(
+        textController: _composer.textController,
+        focusNode: _composer.inputFocusNode,
+        undoController: _composer.undoController,
+        isPreparingAttachments: _attachments.isPreparing,
+        attachmentFailure: _attachments.failure,
+        onDismissAttachmentFailure: _attachments.dismissFailure,
+        sendFailure: _composer.sendFailure,
+        voice: _voiceRecorder.composer,
+        replyingToMessage: _composer.replyingToMessage,
+        editingMessage: _composer.editingMessage,
+        hintText: _isThread
+            ? context.l10n.composeThreadReplyHint
+            : context.l10n.composeMessageHint,
+        chatFontScale: chatFontScale,
+        onSend: _composer.submit,
+        onPickMedia: _attachments.pickMedia,
+        onCaptureMedia: _attachments.captureMedia,
+        onTakePhoto: _attachments.takePhoto,
+        onRecordVideo: _attachments.recordVideo,
+        onPickFile: _attachments.pickAndSendFile,
+        onPasteAttachments: AttachmentTransfer.instance.isSupported
+            ? _attachments.paste
+            : null,
+        onCreatePoll: _messageActions.createPoll,
+        onOpenImagePacks: _composer.openImagePackPicker,
+        onCancelReply: _composer.cancelReply,
+        onCancelEdit: _composer.cancelEdit,
+        onResumePendingEdit: _composer.isShowingPendingEdit
+            ? _composer.resumePendingEdit
+            : null,
+        mentions: _composer.mentions,
+        onSelectMention: _composer.selectMention,
+        emoji: _composer.emoji,
+        onSelectEmoji: _composer.selectEmoji,
+        commands: _composer.commands,
+        onSelectCommand: _composer.selectCommand,
+        onFormatAction: _composer.applyFormat,
       ),
     );
   }

@@ -1,4 +1,4 @@
-part of 'chat_room_page.dart';
+part of 'chat_timeline.dart';
 
 /// Where a room opens and how far the user has read it.
 ///
@@ -15,12 +15,13 @@ part of 'chat_room_page.dart';
 /// cannot be looking at the room, because the window is out of use, another
 /// route covers it or a thread took over its area, nothing counts as read,
 /// and what the viewport shows is reported when they come back.
-mixin _ChatRoomReadingPosition
-    on
-        State<ChatRoomPage>,
-        _ChatRoomComposer,
-        _ChatRoomTimelineView,
-        _ChatRoomJumps {
+class _ReadingPosition {
+  _ReadingPosition(this._view);
+
+  final ChatTimeline _view;
+
+  BuildContext get context => _view.context;
+
   _ReadingStart _readingStart = _ReadingStart.awaitingSnapshot;
 
   /// The event the focused timeline being opened for the unread messages is
@@ -33,7 +34,6 @@ mixin _ChatRoomReadingPosition
 
   /// The message the divider shows above: the first shown one from
   /// [_unreadStartMessageId] on.
-  @override
   String? _unreadDividerMessageId;
 
   /// The first shown message from someone else that the room's read marker
@@ -66,9 +66,9 @@ mixin _ChatRoomReadingPosition
   /// the thread that took over its area.
   bool _isRoomTimelineShown = true;
 
-  void _initReadingStart() {
+  void _initReadingStart(String? initialJumpEventId) {
     _resumeListener = AppLifecycleListener(onResume: _reportOnceInView);
-    if (_isThread || widget.initialJumpEventId != null) {
+    if (_view._isThread || initialJumpEventId != null) {
       _readingStart = _ReadingStart.settled;
     }
   }
@@ -77,29 +77,30 @@ mixin _ChatRoomReadingPosition
   /// shown, so it does not show the newest messages first.
   bool get _hidesMessagesUntilPlaced => _readingStart != _ReadingStart.settled;
 
-  @override
   void _followUnreadDivider() {
     _unreadDividerMessageId = _shownUnreadStart(_unreadStartMessageId);
   }
 
-  @override
   _PendingJump? _readingStartJump() {
     switch (_readingStart) {
-      case _ReadingStart.awaitingSnapshot when !_isFocused:
-        final start = _startUnreadAt(_liveTimeline.readMarkerMessageId);
+      case _ReadingStart.awaitingSnapshot when !_view._isFocused:
+        final start = _startUnreadAt(_view._liveTimeline.readMarkerMessageId);
         if (start != null) {
           return start;
         }
         _readingStart = _ReadingStart.checkingUnloaded;
-        final saved = _ReadingPositions.of(widget.roomId);
-        if (saved != null && _messages.any((m) => m.id == saved.messageId)) {
+        final saved = _ReadingPositions.of(_view.roomId);
+        if (saved != null &&
+            _view._messages.any((m) => m.id == saved.messageId)) {
           return _PendingJump.restore(saved);
         }
         return null;
       case _ReadingStart.awaitingFocusedUnread
-          when _isFocused &&
-              _focusedTimeline?.focusedEventId == _unreadFocusEventId:
-        final start = _startUnreadAt(_focusedTimeline?.readMarkerMessageId);
+          when _view._isFocused &&
+              _view._focusedTimeline?.focusedEventId == _unreadFocusEventId:
+        final start = _startUnreadAt(
+          _view._focusedTimeline?.readMarkerMessageId,
+        );
         if (start == null) {
           _settleReadingStart();
         }
@@ -127,14 +128,14 @@ mixin _ChatRoomReadingPosition
     if (oldestUnreadMessageId == null) {
       return null;
     }
-    final start = _timelineMessages.indexWhere(
+    final start = _view._timelineMessages.indexWhere(
       (message) => message.id == oldestUnreadMessageId,
     );
     if (start < 0) {
       return null;
     }
-    final shownIds = {for (final message in _messages) message.id};
-    for (final message in _timelineMessages.skip(start)) {
+    final shownIds = {for (final message in _view._messages) message.id};
+    for (final message in _view._timelineMessages.skip(start)) {
       if (shownIds.contains(message.id) && !message.isMe) {
         return message.id;
       }
@@ -142,14 +143,12 @@ mixin _ChatRoomReadingPosition
     return null;
   }
 
-  @override
   void _onLiveTimelineOpened() {
     if (_readingStart == _ReadingStart.checkingUnloaded) {
       unawaited(_openUnloadedUnreadMessages());
     }
   }
 
-  @override
   void _onLiveTimelineOpenFailed() {
     if (_readingStart != _ReadingStart.settled) {
       _settleReadingStart();
@@ -159,17 +158,17 @@ mixin _ChatRoomReadingPosition
   /// Unread messages older than the live timeline loaded are shown in a
   /// focused timeline, which the hub tells where to load.
   Future<void> _openUnloadedUnreadMessages() async {
-    final roomId = widget.roomId;
+    final roomId = _view.roomId;
     final String? eventId;
     try {
       eventId = await Hub.timelineUnloadedOldestUnreadEvent(roomId);
     } on HubException {
-      if (mounted && _readingStart == _ReadingStart.checkingUnloaded) {
+      if (context.mounted && _readingStart == _ReadingStart.checkingUnloaded) {
         _settleReadingStart();
       }
       return;
     }
-    if (!mounted || _readingStart != _ReadingStart.checkingUnloaded) {
+    if (!context.mounted || _readingStart != _ReadingStart.checkingUnloaded) {
       return;
     }
     if (eventId == null) {
@@ -178,37 +177,41 @@ mixin _ChatRoomReadingPosition
     }
     _readingStart = _ReadingStart.awaitingFocusedUnread;
     _unreadFocusEventId = eventId;
-    final generation = ++_focusRequestGeneration;
-    final timeline = widget.timelineFactory(roomId, focusedEventId: eventId);
+    final generation = ++_view._focusRequestGeneration;
+    final timeline = _view._host.timelineFactory(
+      roomId,
+      focusedEventId: eventId,
+    );
     final FocusedTimelineOpening opening;
     try {
       opening = await timeline.open();
     } on HubException {
       timeline.dispose();
-      if (mounted && _readingStart == _ReadingStart.awaitingFocusedUnread) {
+      if (context.mounted &&
+          _readingStart == _ReadingStart.awaitingFocusedUnread) {
         _settleReadingStart();
       }
       return;
     }
     final isWanted =
-        mounted &&
-        generation == _focusRequestGeneration &&
+        context.mounted &&
+        generation == _view._focusRequestGeneration &&
         _readingStart == _ReadingStart.awaitingFocusedUnread &&
         opening.threadRootEventId == null;
     if (!isWanted) {
       timeline.dispose();
-      if (mounted && _readingStart == _ReadingStart.awaitingFocusedUnread) {
+      if (context.mounted &&
+          _readingStart == _ReadingStart.awaitingFocusedUnread) {
         _settleReadingStart();
       }
       return;
     }
-    _showFocusedTimeline(timeline, null);
+    _view._showFocusedTimeline(timeline, null);
   }
 
   /// Whether or not the list got there, e.g. when the message went away
   /// meanwhile. A restored position waits for the hub to tell whether
   /// unread messages wait beyond the loaded ones.
-  @override
   void _onReadingStartPlaced() {
     if (_readingStart == _ReadingStart.placing) {
       _settleReadingStart();
@@ -217,7 +220,6 @@ mixin _ChatRoomReadingPosition
 
   /// Whatever the user does themselves wins over where the room was about
   /// to open.
-  @override
   void _settleReadingStartByUser() {
     if (_readingStart != _ReadingStart.settled) {
       _settleReadingStart();
@@ -225,12 +227,12 @@ mixin _ChatRoomReadingPosition
   }
 
   void _settleReadingStart() {
-    setState(() {
+    _view._update(() {
       _readingStart = _ReadingStart.settled;
       _unreadFocusEventId = null;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
+      if (context.mounted) {
         _updateNewMessageCount();
         _reportReadingProgress();
       }
@@ -239,22 +241,20 @@ mixin _ChatRoomReadingPosition
 
   /// A snapshot applied during a drag or fling waits for the scroll to end,
   /// which reports from where the viewport stopped.
-  @override
   void _reportReadingProgressUnlessScrolling() {
     _updateNewMessageCount();
     final isScrolling =
-        _scrollController.hasClients &&
-        _scrollController.position.isScrollingNotifier.value;
+        _view._scrollController.hasClients &&
+        _view._scrollController.position.isScrollingNotifier.value;
     if (!isScrolling) {
       _reportReadingProgress();
     }
   }
 
-  @override
   void _updateNewMessageCount() {
     final count = _countNewMessages();
     if (count != _newMessageCount) {
-      setState(() => _newMessageCount = count);
+      _view._update(() => _newMessageCount = count);
     }
   }
 
@@ -265,31 +265,33 @@ mixin _ChatRoomReadingPosition
   /// newest reply seen. A focused timeline has not loaded the newest
   /// messages, so it counts none.
   int _countNewMessages() {
-    if (_isFocused || _readingStart != _ReadingStart.settled || _isLoading) {
+    if (_view._isFocused ||
+        _readingStart != _ReadingStart.settled ||
+        _view._isLoading) {
       return 0;
     }
     var start = _noteNewestSeenIndex() + 1;
     if (start <= 0) {
       return 0;
     }
-    if (!_isThread) {
+    if (!_view._isThread) {
       final marked = _shownMarkedUnreadMessageId();
       if (marked == null) {
         return 0;
       }
       start = math.max(
         start,
-        _messages.lastIndexWhere((message) => message.id == marked),
+        _view._messages.lastIndexWhere((message) => message.id == marked),
       );
     }
     var count = 0;
-    for (final message in _messages.skip(start)) {
+    for (final message in _view._messages.skip(start)) {
       if (!message.isMe &&
           !message.isSystem &&
           message.eventId != null &&
           !message.isDeleted) {
         count++;
-        if (count > _maxShownNewMessageCount) {
+        if (count > maxShownNewMessageCount) {
           break;
         }
       }
@@ -300,13 +302,13 @@ mixin _ChatRoomReadingPosition
   /// The hub moves the read marker without changing any message, so it is
   /// looked up again whenever either changed.
   String? _shownMarkedUnreadMessageId() {
-    final marker = _liveTimeline.readMarkerMessageId;
+    final marker = _view._liveTimeline.readMarkerMessageId;
     final markedFor = _markedUnreadFor;
     if (markedFor == null ||
-        !identical(markedFor.messages, _timelineMessages) ||
+        !identical(markedFor.messages, _view._timelineMessages) ||
         markedFor.marker != marker) {
       _markedUnreadMessageId = _shownUnreadStart(marker);
-      _markedUnreadFor = (messages: _timelineMessages, marker: marker);
+      _markedUnreadFor = (messages: _view._timelineMessages, marker: marker);
     }
     return _markedUnreadMessageId;
   }
@@ -314,14 +316,14 @@ mixin _ChatRoomReadingPosition
   /// Returns the index in [_messages] of the newest message seen in full
   /// since the room opened, or -1 before any was.
   int _noteNewestSeenIndex() {
-    if (!identical(_newestSeenIndexIn, _messages)) {
+    if (!identical(_newestSeenIndexIn, _view._messages)) {
       _newestSeenIndex = _survivingSeenIndex(_newestSeenIndexIn);
-      _newestSeenIndexIn = _messages;
+      _newestSeenIndexIn = _view._messages;
     }
-    final seen = _messageListKey.currentState?.newestSeenMessageIndex;
+    final seen = _view._messageListKey.currentState?.newestSeenMessageIndex;
     if (seen != null && seen > _newestSeenIndex) {
       _newestSeenIndex = seen;
-      _newestSeenMessageId = _messages[seen].id;
+      _newestSeenMessageId = _view._messages[seen].id;
     }
     return _newestSeenIndex;
   }
@@ -334,7 +336,9 @@ mixin _ChatRoomReadingPosition
     if (seenId == null) {
       return -1;
     }
-    final index = _messages.lastIndexWhere((message) => message.id == seenId);
+    final index = _view._messages.lastIndexWhere(
+      (message) => message.id == seenId,
+    );
     if (index >= 0 || previous == null) {
       return index;
     }
@@ -342,7 +346,7 @@ mixin _ChatRoomReadingPosition
       (message) => message.id == seenId,
     );
     final shownIds = {
-      for (final (i, message) in _messages.indexed) message.id: i,
+      for (final (i, message) in _view._messages.indexed) message.id: i,
     };
     for (var i = previousIndex - 1; i >= 0; i--) {
       final survivor = shownIds[previous[i].id];
@@ -355,9 +359,7 @@ mixin _ChatRoomReadingPosition
     return -1;
   }
 
-  @override
   void didChangeDependencies() {
-    super.didChangeDependencies();
     final wasOnTopRoute = _isOnTopRoute;
     _isOnTopRoute = isRouteOnTop(context);
     if (_isOnTopRoute && !wasOnTopRoute) {
@@ -380,7 +382,7 @@ mixin _ChatRoomReadingPosition
   void _reportOnceInView() {
     WidgetsBinding.instance
       ..addPostFrameCallback((_) {
-        if (mounted) {
+        if (context.mounted) {
           _reportReadingProgressUnlessScrolling();
         }
       })
@@ -398,22 +400,24 @@ mixin _ChatRoomReadingPosition
   void _reportReadingProgress() {
     // Only the main timeline counts towards the room's unread state, and
     // its position is the one kept for the room.
-    if (_isThread || _readingStart != _ReadingStart.settled || _isLoading) {
+    if (_view._isThread ||
+        _readingStart != _ReadingStart.settled ||
+        _view._isLoading) {
       return;
     }
-    final list = _messageListKey.currentState;
+    final list = _view._messageListKey.currentState;
     if (list == null) {
       return;
     }
-    if (!_isFocused) {
-      _ReadingPositions.remember(widget.roomId, list.readingPosition);
+    if (!_view._isFocused) {
+      _ReadingPositions.remember(_view.roomId, list.readingPosition);
     }
     if (!_isWindowInUse || !_isOnTopRoute || !_isRoomTimelineShown) {
       return;
     }
     list.noteSeenRowTop();
     var index = list.newestSeenMessageIndex ?? -1;
-    while (index >= 0 && _messages[index].eventId == null) {
+    while (index >= 0 && _view._messages[index].eventId == null) {
       index--;
     }
     if (index < 0) {
@@ -422,14 +426,16 @@ mixin _ChatRoomReadingPosition
     // Local echoes have no event yet; the user's own messages being sent
     // need no reading.
     final reachedLatest =
-        !_isFocused &&
-        _messages.skip(index + 1).every((message) => message.eventId == null);
+        !_view._isFocused &&
+        _view._messages
+            .skip(index + 1)
+            .every((message) => message.eventId == null);
     if (_covers(_sendingRead, index, reachedLatest) ||
         _covers(_confirmedRead, index, reachedLatest)) {
       return;
     }
     final report = (
-      eventId: _messages[index].eventId!,
+      eventId: _view._messages[index].eventId!,
       reachedLatest: reachedLatest,
     );
     _sendingRead = report;
@@ -440,7 +446,7 @@ mixin _ChatRoomReadingPosition
     if (report == null) {
       return false;
     }
-    final reportIndex = _messages.lastIndexWhere(
+    final reportIndex = _view._messages.lastIndexWhere(
       (message) => message.eventId == report.eventId,
     );
     return reportIndex > index ||
@@ -450,18 +456,18 @@ mixin _ChatRoomReadingPosition
   /// The hub sends again what failed once sync recovers; a failed report is
   /// also sent again by the next one that gets here.
   Future<void> _sendReadPosition(_ReadReport report) async {
-    final roomId = widget.roomId;
+    final roomId = _view.roomId;
     try {
       await Hub.markRoomReadUpTo(
         roomId,
         report.eventId,
         reachedLatest: report.reachedLatest,
       );
-      if (mounted && roomId == widget.roomId) {
+      if (context.mounted && roomId == _view.roomId) {
         _confirmedRead = report;
       }
     } on HubException catch (error) {
-      if (mounted && roomId == widget.roomId) {
+      if (context.mounted && roomId == _view.roomId) {
         showHubErrorSnackBar(
           context,
           context.l10n.chatRoomMarkAsReadFailed,
@@ -481,13 +487,13 @@ mixin _ChatRoomReadingPosition
       // Messages arriving below the viewport and changed row heights correct
       // the scroll offset without it counting as scrolling.
       case ScrollMetricsNotification():
-        _updateJumpToBottomButtonVisibility();
+        _view._updateJumpToBottomButtonVisibility();
       case UserScrollNotification(direction: != ScrollDirection.idle):
         _settleReadingStartByUser();
       case UserScrollNotification():
-        _onUserScrollEnded();
+        _view._jumps._onUserScrollEnded();
       case ScrollUpdateNotification():
-        _messageListKey.currentState?.noteSeenRowTop();
+        _view._messageListKey.currentState?.noteSeenRowTop();
         _updateNewMessageCount();
       case ScrollEndNotification():
         _reportReadingProgress();
@@ -497,9 +503,6 @@ mixin _ChatRoomReadingPosition
 }
 
 typedef _ReadReport = ({String eventId, bool reachedLatest});
-
-/// More show as "99+".
-const _maxShownNewMessageCount = 99;
 
 enum _ReadingStart {
   /// Until the live timeline's first snapshot shows whether its read marker

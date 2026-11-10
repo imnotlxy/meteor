@@ -1,14 +1,10 @@
-part of 'chat_room_page.dart';
+part of 'chat_message_actions.dart';
 
 /// What the user can pick in a message's context menu or in the actions of
 /// an unsent message. The page runs them rather than the message row, which
 /// can be recycled while a dialog is open or a request is underway, so that
 /// the outcome is still reported.
-mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
-  ChatTimelineSource? get _focusedTimeline;
-  String get _roomName;
-  void _openUserProfileByUserId(String userId);
-
+extension _MessageMenu on ChatMessageActions {
   Future<void> _resolveUnsentMessage(
     ChatMessage message,
     UnsentMessageAction action,
@@ -21,19 +17,19 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
       switch (action) {
         case UnsentMessageAction.retry:
           await Hub.retryMessage(
-            widget.roomId,
+            roomId,
             transactionId,
-            threadRootEventId: widget.threadRootEventId,
+            threadRootEventId: threadRootEventId,
           );
         case UnsentMessageAction.discard:
           await Hub.discardUnsentMessage(
-            widget.roomId,
+            roomId,
             transactionId,
-            threadRootEventId: widget.threadRootEventId,
+            threadRootEventId: threadRootEventId,
           );
       }
     } on HubException catch (error) {
-      if (mounted) {
+      if (context.mounted) {
         showHubErrorSnackBar(context, switch (action) {
           UnsentMessageAction.retry => context.l10n.messageResendFailed,
           UnsentMessageAction.discard => context.l10n.messageDiscardFailed,
@@ -45,12 +41,12 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
   Future<void> _forwardMessage(ChatMessage message) async {
     final summary = await showForwardMessagePage(
       context,
-      sourceRoomId: widget.roomId,
-      sourceThreadRootEventId: widget.threadRootEventId,
+      sourceRoomId: roomId,
+      sourceThreadRootEventId: threadRootEventId,
       sourceFocusedEventId: _focusedTimeline?.focusedEventId,
       messages: [message],
     );
-    if (mounted && summary != null) {
+    if (context.mounted && summary != null) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(summary)));
     }
@@ -65,7 +61,7 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
     final messenger = ScaffoldMessenger.of(context);
     final l10n = context.l10n;
     final session = AccountSession.current;
-    final roomId = widget.roomId;
+    final roomId = this.roomId;
     try {
       final packs = await Hub.addImageToUserPack(
         image: ImagePackImage(
@@ -101,12 +97,12 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
     }
     try {
       if (isPinned) {
-        await Hub.pinMessage(widget.roomId, eventId);
+        await Hub.pinMessage(roomId, eventId);
       } else {
-        await Hub.unpinMessage(widget.roomId, eventId);
+        await Hub.unpinMessage(roomId, eventId);
       }
     } on HubException catch (error) {
-      if (mounted) {
+      if (context.mounted) {
         showHubErrorSnackBar(
           context,
           isPinned
@@ -121,7 +117,7 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
 
   Future<void> _copyMessageBody(ChatMessage message) async {
     await Clipboard.setData(ClipboardData(text: message.body));
-    if (mounted) {
+    if (context.mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(context.l10n.messageCopied)));
     }
@@ -138,7 +134,7 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
     final messenger = ScaffoldMessenger.of(context);
     final l10n = context.l10n;
     final download = FileDownloads.instance.of(
-      roomId: widget.roomId,
+      roomId: roomId,
       source: image.source,
       fileName: _imageFileName(message, image),
       mimeType: image.mimeType,
@@ -167,9 +163,9 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
     final messenger = ScaffoldMessenger.of(context);
     final l10n = context.l10n;
     final images = MessageImageRepository.instance;
-    final key = images.buildKey(widget.roomId, source);
+    final key = images.buildKey(roomId, source);
     await images.request(
-      roomId: widget.roomId,
+      roomId: roomId,
       imageSource: source,
       imageThumbnailSource: null,
       width: image.width ?? 0,
@@ -214,7 +210,7 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
     final String directRoomId;
     final MatrixRoomLink quotedEvent;
     try {
-      final target = await Hub.roomPermalink(widget.roomId);
+      final target = await Hub.roomPermalink(roomId);
       quotedEvent = MatrixRoomLink.toEvent(target, eventId);
       directRoomId = await Hub.createDirectChat(message.senderId);
     } on HubException catch (error) {
@@ -248,7 +244,7 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
     final messenger = ScaffoldMessenger.of(context);
     final l10n = context.l10n;
     try {
-      final target = await Hub.roomPermalink(widget.roomId);
+      final target = await Hub.roomPermalink(roomId);
       final link = MatrixRoomLink.toEvent(target, eventId).toMatrixToUrl();
       await Clipboard.setData(ClipboardData(text: link));
       messenger.showSnackBar(SnackBar(content: Text(l10n.permalinkCopied)));
@@ -269,21 +265,21 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
     }
 
     final reason = await showReportMessageDialog(context);
-    if (reason == null || !mounted) {
+    if (reason == null || !context.mounted) {
       return;
     }
 
     HubException? error;
     try {
       await Hub.reportMessage(
-        roomId: widget.roomId,
+        roomId: roomId,
         eventId: eventId,
         reason: reason.isEmpty ? null : reason,
       );
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!mounted) {
+    if (!context.mounted) {
       return;
     }
     if (error != null) {
@@ -308,7 +304,7 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
       context,
       pendingEdit: message.hasPendingEdit ? message : null,
       load: () => Hub.messageEditHistory(
-        widget.roomId,
+        roomId,
         eventId,
         shownEditEventId: message.latestEditEventId,
       ),
@@ -318,8 +314,6 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
       },
     );
   }
-
-  void _replyToMessage(ChatMessage message, {String? quotedText});
 
   Future<void> _showTextSelectionSheet(ChatMessage message) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -381,7 +375,7 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
                                 ? null
                                 : (selectedText) {
                                     Navigator.pop(sheetContext);
-                                    _replyToMessage(
+                                    _composer.replyTo(
                                       message,
                                       quotedText: selectedText,
                                     );
@@ -461,98 +455,101 @@ String _imageFileName(ChatMessage message, ChatImage image) {
   return '$base.$extension';
 }
 
-/// The [MessageRowActions] of a chat room page, which forward to the page.
+/// The [MessageRowActions] of a chat room page, which forward to its
+/// [ChatMessageActions].
 ///
 /// Rows hand actions over after a menu, dialog or request returns, when the
 /// row may be recycled; that is fine while the page lives, but once the page
 /// is disposed (e.g. the room was left elsewhere) every action is dropped.
-class _PageMessageRowActions implements MessageRowActions {
-  final _ChatRoomPageState _page;
+class _ChatMessageRowActions implements MessageRowActions {
+  final ChatMessageActions _actions;
 
-  _PageMessageRowActions(this._page);
+  _ChatMessageRowActions(this._actions);
 
-  bool get _live => _page.mounted;
-
-  @override
-  bool get canOpenThreads => !_page._isThread;
+  bool get _live => _actions.context.mounted;
 
   @override
-  bool get canReplyPrivately => _page.widget.directUserId == null;
+  bool get canOpenThreads => !_actions._isThread;
+
+  @override
+  bool get canReplyPrivately => _actions._host.directUserId == null;
 
   @override
   void openThread(String rootEventId) {
-    if (_live) _page._openThread(rootEventId);
+    if (_live) _actions._host.openThread(rootEventId);
   }
 
   @override
   void openUserProfile(ChatMessage message) {
-    if (_live) _page._openUserProfile(message);
+    if (_live) _actions._openUserProfile(message);
   }
 
   @override
   void openUserProfileByUserId(String userId) {
-    if (_live) _page._openUserProfileByUserId(userId);
+    if (_live) _actions._openUserProfileByUserId(userId);
   }
 
   @override
   void mention(ChatMessage message) {
-    if (_live) _page._onMentionMessage(message);
+    if (_live) _actions._composer.mentionSender(message);
   }
 
   @override
   void openImage(ChatMessage message) {
-    if (_live) _page._openImageGallery(message);
+    if (_live) _actions._openImageGallery(message);
   }
 
   @override
   void reply(ChatMessage message, {String? quotedText}) {
-    if (_live) _page._replyToMessage(message, quotedText: quotedText);
+    if (_live) _actions._composer.replyTo(message, quotedText: quotedText);
   }
 
   @override
   void jumpToEvent(String eventId) {
-    if (_live) _page._jumpToEvent(eventId);
+    if (_live) _actions._host.jumpToEvent(eventId);
   }
 
   @override
   Future<bool> fetchReplyDetails(String replyEventId) async =>
-      _live && await _page._fetchReplyDetails(replyEventId);
+      _live && await _actions._host.fetchReplyDetails(replyEventId);
 
   @override
   bool isReactionTogglePending(String eventId, String key) =>
-      _live && _page._isReactionTogglePending(eventId, key);
+      _live && _actions._isReactionTogglePending(eventId, key);
 
   @override
   void toggleReaction(String eventId, String key, {String? shortcode}) {
-    if (_live) _page._toggleMessageReaction(eventId, key, shortcode: shortcode);
+    if (_live) {
+      _actions._toggleMessageReaction(eventId, key, shortcode: shortcode);
+    }
   }
 
   @override
   ValueListenable<List<ChatMessageReaction>?> watchReactions(
     ChatMessage message,
   ) => LiveMessagePart(
-    _page._timelineChanges,
-    () => _page._messages,
+    _actions._timelineChanges,
+    () => _actions._messages,
     message,
     (message) => message.reactions,
   );
 
   @override
   ValueListenable<ChatPoll?> watchPoll(ChatMessage message) => LiveMessagePart(
-    _page._timelineChanges,
-    () => _page._messages,
+    _actions._timelineChanges,
+    () => _actions._messages,
     message,
     (message) => message.poll,
   );
 
   @override
   void votePoll(String pollEventId, List<String> answerIds) {
-    if (_live) _page._votePoll(pollEventId, answerIds);
+    if (_live) _actions._votePoll(pollEventId, answerIds);
   }
 
   @override
   void endPoll(String pollEventId) {
-    if (_live) unawaited(_page._confirmEndPoll(pollEventId));
+    if (_live) unawaited(_actions._confirmEndPoll(pollEventId));
   }
 
   @override
@@ -565,52 +562,52 @@ class _PageMessageRowActions implements MessageRowActions {
     }
     switch (action) {
       case MessageMenuAction.reply:
-        _page._replyToMessage(message);
+        _actions._composer.replyTo(message);
       case MessageMenuAction.replyPrivately:
-        await _page._replyPrivately(message);
+        await _actions._replyPrivately(message);
       case MessageMenuAction.saveImage:
-        await _page._saveMessageImage(message);
+        await _actions._saveMessageImage(message);
       case MessageMenuAction.copyImage:
-        await _page._copyMessageImage(message);
+        await _actions._copyMessageImage(message);
       case MessageMenuAction.replyInThread:
         final eventId = message.eventId;
         if (eventId != null && canOpenThreads) {
-          _page._openThread(eventId, focusComposer: true);
+          _actions._host.openThread(eventId, focusComposer: true);
         }
       case MessageMenuAction.edit:
         if (message.content is PollContent) {
-          await _page._editPoll(message);
+          await _actions._editPoll(message);
         } else {
-          _page._editMessage(message);
+          _actions._composer.edit(message);
         }
       case MessageMenuAction.selectText:
-        await _page._showTextSelectionSheet(message);
+        await _actions._showTextSelectionSheet(message);
       case MessageMenuAction.copy:
-        await _page._copyMessageBody(message);
+        await _actions._copyMessageBody(message);
       case MessageMenuAction.copyLink:
-        await _page._copyMessageLink(message);
+        await _actions._copyMessageLink(message);
       case MessageMenuAction.viewEditHistory:
-        await _page._showEditHistory(message);
+        await _actions._showEditHistory(message);
       case MessageMenuAction.forward:
-        await _page._forwardMessage(message);
+        await _actions._forwardMessage(message);
       case MessageMenuAction.select:
-        _page._startSelection(message);
+        _actions._startSelection(message);
       case MessageMenuAction.pin:
-        await _page._setPinned(message, isPinned: true);
+        await _actions._setPinned(message, isPinned: true);
       case MessageMenuAction.unpin:
-        await _page._setPinned(message, isPinned: false);
+        await _actions._setPinned(message, isPinned: false);
       case MessageMenuAction.report:
-        await _page._confirmAndReportMessage(message);
+        await _actions._confirmAndReportMessage(message);
       case MessageMenuAction.delete:
-        await _page._confirmAndDeleteMessage(message);
+        await _actions._confirmAndDeleteMessage(message);
       case MessageMenuAction.transcribeAudio:
         await MessageAudioTranscriptionRepository.instance.transcribe(
-          roomId: _page.widget.roomId,
+          roomId: _actions.roomId,
           message: message,
-          settings: AppSettingsScope.maybeRead(_page.context),
+          settings: AppSettingsScope.maybeRead(_actions.context),
         );
       case MessageMenuAction.addToMyStickers:
-        await _page._addStickerToUserPack(message);
+        await _actions._addStickerToUserPack(message);
     }
   }
 
@@ -619,11 +616,11 @@ class _PageMessageRowActions implements MessageRowActions {
     ChatMessage message,
     UnsentMessageAction action,
   ) async {
-    if (_live) await _page._resolveUnsentMessage(message, action);
+    if (_live) await _actions._resolveUnsentMessage(message, action);
   }
 
   @override
   void finishDissolving(String messageId) {
-    if (_live) _page._finishDissolving(messageId);
+    if (_live) _actions._host.finishDissolving(messageId);
   }
 }

@@ -1,57 +1,105 @@
-part of 'chat_room_page.dart';
+import 'dart:async';
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart' as file_selector;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart' show DateFormat;
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/pages/chat_room/composer/attachment_send_sheet.dart';
+import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
+import 'package:meteor/services/attachments/file_transfer.dart';
+import 'package:meteor/services/attachments/image_size.dart';
+import 'package:meteor/services/attachments/media_picker.dart';
+import 'package:meteor/services/attachments/pending_attachment.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/video_metadata.dart';
+import 'package:meteor_files/meteor_files.dart';
+
+/// What [ComposerAttachments] needs from the composer it adds to.
+abstract interface class ComposerAttachmentsHost {
+  ChatMessage? get replyingToMessage;
+  ChatMessage? get editingMessage;
+  void returnToLive();
+  void endReplyAfterSending(String? replyToEventId);
+  bool get isClosedToSending;
+  MediaPicker get mediaPicker;
+  VideoMetadataRead get readVideoMetadata;
+}
 
 /// Adds attachments to a chat room: picked, dropped or pasted ones are
 /// previewed in a sheet and sent from there, each as a message of its own.
-mixin _ChatRoomAttachments on State<ChatRoomPage> {
+class ComposerAttachments extends ChangeNotifier {
+  ComposerAttachments(
+    this._host, {
+    required this.context,
+    required this.roomId,
+    required this.threadRootEventId,
+  });
+
+  final ComposerAttachmentsHost _host;
+  final BuildContext context;
+  final String roomId;
+  final String? threadRootEventId;
+
+  ChatMessage? get _replyingToMessage => _host.replyingToMessage;
+  ChatMessage? get _editingMessage => _host.editingMessage;
+  void _returnToLive() => _host.returnToLive();
+  void _endReplyAfterSending(String? replyToEventId) =>
+      _host.endReplyAfterSending(replyToEventId);
+  bool get _isClosedToSending => _host.isClosedToSending;
+
+  void _update(VoidCallback change) {
+    change();
+    notifyListeners();
+  }
+
   bool _isPreparingAttachments = false;
+  bool get isPreparing => _isPreparingAttachments;
   bool _isPreviewingAttachments = false;
 
   /// The last attempt to add attachments, if it failed. Shown above the
   /// composer, where it happened, with a way to try it again.
   AttachmentFailure? _attachmentFailure;
+  AttachmentFailure? get failure => _attachmentFailure;
 
-  ChatMessage? get _replyingToMessage;
-  ChatMessage? get _editingMessage;
-  void _returnToLive();
-  void _endReplyAfterSending(String? replyToEventId);
-
-  bool get _isClosedToSending;
-
-  bool get _canAddAttachments =>
+  bool get canAdd =>
       !_isClosedToSending &&
       _editingMessage == null &&
       !_isPreparingAttachments &&
       !_isPreviewingAttachments;
 
-  Future<void> _pickMedia() {
+  Future<void> pickMedia() {
     final filterLabel = context.l10n.composeAttachMedia;
     return _addAttachments(() async {
-      final picked = await widget.mediaPicker.pickMedia(
+      final picked = await _host.mediaPicker.pickMedia(
         filterLabel: filterLabel,
       );
       return [for (final media in picked) await _inspectMedia(media)];
     });
   }
 
-  Future<void> _captureMedia() => _addAttachments(() async {
-    final media = await widget.mediaPicker.captureMedia();
+  Future<void> captureMedia() => _addAttachments(() async {
+    final media = await _host.mediaPicker.captureMedia();
     return [if (media != null) await _inspectMedia(media)];
   });
 
-  Future<void> _takePhoto() => _addAttachments(() async {
-    final photo = await widget.mediaPicker.takePhoto();
+  Future<void> takePhoto() => _addAttachments(() async {
+    final photo = await _host.mediaPicker.takePhoto();
     return [if (photo != null) await _inspectMedia(photo)];
   });
 
-  Future<void> _recordVideo() => _addAttachments(() async {
-    final video = await widget.mediaPicker.recordVideo();
+  Future<void> recordVideo() => _addAttachments(() async {
+    final video = await _host.mediaPicker.recordVideo();
     return [if (video != null) await _inspectMedia(video)];
   });
 
   Future<PendingAttachment> _inspectMedia(PickedMedia media) =>
       inspectAttachmentPath(media.path, mimeType: media.mimeType);
 
-  Future<void> _pickAndSendFile() => _addAttachments(() async {
+  Future<void> pickAndSendFile() => _addAttachments(() async {
     final files = await file_selector.openFiles();
     return [
       for (final file in files)
@@ -59,8 +107,8 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
     ];
   });
 
-  void _dropAttachments(TransferredFiles files) {
-    if (!_canAddAttachments) {
+  void drop(TransferredFiles files) {
+    if (!canAdd) {
       return;
     }
     unawaited(_addAttachments(() => inspectTransferredFiles(files)));
@@ -68,12 +116,12 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
 
   /// Takes a paste in the composer when the clipboard holds an image or
   /// copied files; with only text there, the composer pastes as usual.
-  Future<bool> _pasteAttachments() async {
-    if (!_canAddAttachments) {
+  Future<bool> paste() async {
+    if (!canAdd) {
       return false;
     }
     final clipboard = await AttachmentTransfer.instance.readClipboard();
-    if (!mounted) {
+    if (!context.mounted) {
       return true;
     }
     switch (clipboard) {
@@ -85,12 +133,12 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
           when resolveTransferPaths(files).isEmpty:
         return false;
       case ClipboardImageFailure(:final error):
-        setState(() {
+        _update(() {
           _attachmentFailure = AttachmentFailure(
             clipboardImageErrorText(context.l10n, error),
             retry: () {
-              _dismissAttachmentFailure();
-              unawaited(_pasteAttachments());
+              dismissFailure();
+              unawaited(paste());
             },
           );
         });
@@ -112,8 +160,8 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
     return true;
   }
 
-  void _dismissAttachmentFailure() {
-    setState(() {
+  void dismissFailure() {
+    _update(() {
       _attachmentFailure = null;
     });
   }
@@ -132,10 +180,10 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
   Future<void> _addAttachments(
     Future<List<PendingAttachment>> Function() collect,
   ) async {
-    if (!_canAddAttachments) {
+    if (!canAdd) {
       return;
     }
-    setState(() {
+    _update(() {
       _isPreparingAttachments = true;
       _attachmentFailure = null;
     });
@@ -143,8 +191,8 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
     try {
       attachments = await collect();
     } catch (error) {
-      if (mounted) {
-        setState(() {
+      if (context.mounted) {
+        _update(() {
           _attachmentFailure = AttachmentFailure(
             error is NoCameraAppException
                 ? context.l10n.composeNoCameraApp
@@ -155,13 +203,13 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
       }
       return;
     } finally {
-      if (mounted) {
-        setState(() {
+      if (context.mounted) {
+        _update(() {
           _isPreparingAttachments = false;
         });
       }
     }
-    if (!mounted || attachments.isEmpty || _editingMessage != null) {
+    if (!context.mounted || attachments.isEmpty || _editingMessage != null) {
       return;
     }
     await _previewAttachments(attachments);
@@ -171,7 +219,7 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
     final replyingTo = _replyingToMessage;
     final replyToEventId = replyingTo?.eventId;
     var sentAny = false;
-    setState(() {
+    _update(() {
       _isPreviewingAttachments = true;
     });
     try {
@@ -199,17 +247,17 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
                 sentAny = true;
               },
           onEditImage: _editAttachmentImage,
-          readVideoMetadata: widget.readVideoMetadata,
+          readVideoMetadata: _host.readVideoMetadata,
         ),
       );
     } finally {
-      if (mounted) {
-        setState(() {
+      if (context.mounted) {
+        _update(() {
           _isPreviewingAttachments = false;
         });
       }
     }
-    if (!mounted || !sentAny) {
+    if (!context.mounted || !sentAny) {
       return;
     }
     _returnToLive();
@@ -240,8 +288,8 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
         },
       };
       await Hub.sendImage(
-        roomId: widget.roomId,
-        threadRootEventId: widget.threadRootEventId,
+        roomId: roomId,
+        threadRootEventId: threadRootEventId,
         fileName: attachment.name,
         mimeType: attachment.mimeType,
         sourcePath: data is AttachmentFile ? data.path : null,
@@ -260,8 +308,8 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
         // One the platform could not read still goes out, only without a size
         // or still frame for the timeline to show before it is played.
         await Hub.sendVideo(
-          roomId: widget.roomId,
-          threadRootEventId: widget.threadRootEventId,
+          roomId: roomId,
+          threadRootEventId: threadRootEventId,
           fileName: attachment.name,
           mimeType: attachment.mimeType,
           sourcePath: path,
@@ -275,8 +323,8 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
         );
       case AttachmentFile(:final path, :final size):
         await Hub.sendFile(
-          roomId: widget.roomId,
-          threadRootEventId: widget.threadRootEventId,
+          roomId: roomId,
+          threadRootEventId: threadRootEventId,
           fileName: attachment.name,
           mimeType: attachment.mimeType,
           sourcePath: path,
@@ -306,7 +354,7 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
     } on FileSystemException {
       return null;
     }
-    if (!mounted || !isStillWanted()) {
+    if (!context.mounted || !isStillWanted()) {
       return null;
     }
     // The preview is a dialog on the root navigator; the editor goes above it.

@@ -1,4 +1,4 @@
-part of 'chat_room_page.dart';
+part of 'chat_timeline.dart';
 
 /// Ways around a room's history beyond scrolling: the user's unread
 /// mentions one after the other, back to where a jump left off, and to a
@@ -13,8 +13,13 @@ part of 'chat_room_page.dart';
 /// button above the jump-to-bottom one leads back to those places one after
 /// the other, newest first, until none is left. Going through mentions
 /// remembers nothing.
-mixin _ChatRoomJumps
-    on State<ChatRoomPage>, _ChatRoomComposer, _ChatRoomTimelineView {
+class _Jumps {
+  _Jumps(this._view);
+
+  final ChatTimeline _view;
+
+  BuildContext get context => _view.context;
+
   /// Whether the homeserver can find a room's event by date, per session,
   /// once asked; see [clearChatRoomCaches]. Asked on the first jump to a
   /// date rather than up front, as most rooms never jump to one.
@@ -48,7 +53,6 @@ mixin _ChatRoomJumps
 
   bool _canJumpToDate = _isJumpToDateSupported ?? true;
 
-  @override
   bool get _hasReturnPoints => _returnPoints.isNotEmpty;
 
   List<String> get _pendingMentionEventIds => [
@@ -61,11 +65,11 @@ mixin _ChatRoomJumps
     _knownJumpToDateSupport = null;
   }
 
-  void _initJumps() {
-    if (_isThread) {
+  void _initJumps(int unreadMentionsCount) {
+    if (_view._isThread) {
       return;
     }
-    _unreadMentionCount = widget.unreadMentionsCount;
+    _unreadMentionCount = unreadMentionsCount;
     _onUnreadMentionsMayHaveChanged();
   }
 
@@ -79,16 +83,15 @@ mixin _ChatRoomJumps
   /// count: the receipt may pass one mention as another arrives, or
   /// decryption may turn one message into a mention as another stops being
   /// one, and the count stays the same.
-  @override
   void _onUnreadMentionsMayHaveChanged() {
-    if (_isThread) {
+    if (_view._isThread) {
       return;
     }
     if (_unreadMentionCount == 0) {
       _mentionsRequestGeneration++;
       _areListedMentionsStale = false;
       if (_unreadMentionEventIds.isNotEmpty) {
-        setState(() {
+        _view._update(() {
           _unreadMentionEventIds = const [];
           _visitedMentionEventIds.clear();
         });
@@ -108,18 +111,18 @@ mixin _ChatRoomJumps
     _areListedMentionsStale = false;
     List<String>? eventIds;
     try {
-      eventIds = await Hub.roomUnreadMentions(widget.roomId);
+      eventIds = await Hub.roomUnreadMentions(_view.roomId);
     } on HubException {
       // The list is asked for again on the room's next change.
     } finally {
       _isListingMentions = false;
     }
-    if (!mounted) {
+    if (!context.mounted) {
       return;
     }
     if (eventIds != null && generation == _mentionsRequestGeneration) {
       final listed = eventIds;
-      setState(() {
+      _view._update(() {
         _unreadMentionEventIds = listed;
         _visitedMentionEventIds.retainAll(listed);
       });
@@ -135,18 +138,17 @@ mixin _ChatRoomJumps
       return;
     }
     // Only once it shows: one that failed to load stays next.
-    _jumpToEvent(
+    _view._jumpToEvent(
       eventId,
       returnable: false,
       onShown: () {
-        if (mounted) {
-          setState(() => _visitedMentionEventIds.add(eventId));
+        if (context.mounted) {
+          _view._update(() => _visitedMentionEventIds.add(eventId));
         }
       },
     );
   }
 
-  @override
   void _rememberReturnPoint() {
     final point = _currentReturnPoint();
     if (point == null) {
@@ -158,10 +160,10 @@ mixin _ChatRoomJumps
   /// Where the viewport is, unless at the newest messages, where the
   /// jump-to-bottom button leads anyway.
   _ReturnPoint? _currentReturnPoint() {
-    if (_isLoading || _messages.isEmpty) {
+    if (_view._isLoading || _view._messages.isEmpty) {
       return null;
     }
-    final list = _messageListKey.currentState;
+    final list = _view._messageListKey.currentState;
     if (list == null) {
       return null;
     }
@@ -172,12 +174,14 @@ mixin _ChatRoomJumps
         messageId: position.messageId,
         pixelsAboveRow: position.pixelsAboveRow,
       );
-    } else if (_isFocused) {
-      at = (messageId: _messages.last.id, pixelsAboveRow: 0);
+    } else if (_view._isFocused) {
+      at = (messageId: _view._messages.last.id, pixelsAboveRow: 0);
     } else {
       return null;
     }
-    final message = _messages.where((m) => m.id == at.messageId).firstOrNull;
+    final message = _view._messages
+        .where((m) => m.id == at.messageId)
+        .firstOrNull;
     if (message == null) {
       return null;
     }
@@ -197,25 +201,26 @@ mixin _ChatRoomJumps
     }
     late final _ReturnPoint point;
     _changeReturnPoints(() => point = _returnPoints.removeLast());
-    _settleReadingStartByUser();
+    _view._reading._settleReadingStartByUser();
     final jump = _PendingJump.returnTo(point);
-    if (_messages.any(jump.matches)) {
-      _focusRequestGeneration++;
-      _scrollToJump(jump);
+    if (_view._messages.any(jump.matches)) {
+      _view._focusRequestGeneration++;
+      _view._scrollToJump(jump);
       return;
     }
     final eventId = point.eventId;
-    final liveMessages = _isFocused ? _liveTimeline.readMessages() : null;
+    final liveMessages = _view._isFocused
+        ? _view._liveTimeline.readMessages()
+        : null;
     if (eventId == null ||
         (liveMessages?.any((message) => message.eventId == eventId) ?? false)) {
-      _returnToLive(jump: jump);
+      _view._returnToLive(jump: jump);
       return;
     }
-    _focusRequestGeneration++;
-    unawaited(_openFocusedTimeline(eventId, jump: jump));
+    _view._focusRequestGeneration++;
+    unawaited(_view._openFocusedTimeline(eventId, jump: jump));
   }
 
-  @override
   void _forgetReturnPoints() {
     if (_returnPoints.isEmpty) {
       return;
@@ -225,14 +230,14 @@ mixin _ChatRoomJumps
 
   /// The jump-to-bottom button shows alongside the one back.
   void _changeReturnPoints(void Function() change) {
-    setState(change);
-    _updateJumpToBottomButtonVisibility();
+    _view._update(change);
+    _view._updateJumpToBottomButtonVisibility();
   }
 
   /// Reaching the newest messages by scrolling leaves the places jumps left
   /// off behind, as there the button leads nowhere else.
   void _onUserScrollEnded() {
-    if (!_isFocused && _isNearBottom) {
+    if (!_view._isFocused && _view._isNearBottom) {
       _forgetReturnPoints();
     }
   }
@@ -259,7 +264,7 @@ mixin _ChatRoomJumps
       if (identical(_jumpToDateSupport, probe)) {
         _jumpToDateSupport = null;
       }
-      if (mounted && session.isCurrent) {
+      if (context.mounted && session.isCurrent) {
         showHubErrorSnackBar(
           context,
           context.l10n.chatRoomJumpToDateFailed,
@@ -273,7 +278,7 @@ mixin _ChatRoomJumps
       return false;
     }
     _knownJumpToDateSupport = (session: session, isSupported: isSupported);
-    if (!isSupported && mounted) {
+    if (!isSupported && context.mounted) {
       _onJumpToDateUnsupported(session);
     }
     return isSupported;
@@ -284,21 +289,23 @@ mixin _ChatRoomJumps
       return;
     }
     _knownJumpToDateSupport = (session: session, isSupported: false);
-    setState(() => _canJumpToDate = false);
+    _view._update(() => _canJumpToDate = false);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(context.l10n.chatRoomJumpToDateUnsupported)),
     );
   }
 
   Future<void> _pickDateToJumpTo() async {
-    if (!_canJumpToDate || !await _checkJumpToDateSupport() || !mounted) {
+    if (!_canJumpToDate ||
+        !await _checkJumpToDateSupport() ||
+        !context.mounted) {
       return;
     }
     final now = DateTime.now();
     final shown =
-        _messageListKey.currentState?.readingPosition?.messageId ??
-        _messages.lastOrNull?.id;
-    final shownDate = _messages
+        _view._messageListKey.currentState?.readingPosition?.messageId ??
+        _view._messages.lastOrNull?.id;
+    final shownDate = _view._messages
         .where((message) => message.id == shown)
         .firstOrNull
         ?.timestamp
@@ -313,7 +320,7 @@ mixin _ChatRoomJumps
       lastDate: lastDate,
       confirmText: context.l10n.chatRoomJumpToDateConfirm,
     );
-    if (picked == null || !mounted) {
+    if (picked == null || !context.mounted) {
       return;
     }
     await _jumpToDate(DateTime(picked.year, picked.month, picked.day));
@@ -323,7 +330,7 @@ mixin _ChatRoomJumps
   /// none came since.
   Future<void> _jumpToDate(DateTime day) async {
     final session = AccountSession.current;
-    _settleReadingStartByUser();
+    _view._reading._settleReadingStartByUser();
     final returnPoint = _currentReturnPoint();
     void leave(void Function() go) {
       if (returnPoint != null) {
@@ -332,30 +339,30 @@ mixin _ChatRoomJumps
       go();
     }
 
-    final generation = ++_focusRequestGeneration;
+    final generation = ++_view._focusRequestGeneration;
     final jump = _PendingJump.since(day);
-    final firstSince = _messages.indexWhere(jump.matches);
+    final firstSince = _view._messages.indexWhere(jump.matches);
     // The loaded messages cover that time when an older one is loaded too.
     if (firstSince > 0) {
-      leave(() => _scrollToJump(jump));
+      leave(() => _view._scrollToJump(jump));
       return;
     }
-    if (firstSince < 0 && !_isFocused) {
-      leave(_animateToBottom);
+    if (firstSince < 0 && !_view._isFocused) {
+      leave(_view._animateToBottom);
       return;
     }
     final String? eventId;
     try {
-      eventId = await Hub.roomEventAt(widget.roomId, day);
+      eventId = await Hub.roomEventAt(_view.roomId, day);
     } on HubException catch (error) {
-      if (!mounted) {
+      if (!context.mounted) {
         return;
       }
       if (error.code == HubErrorCode.unsupported) {
         _onJumpToDateUnsupported(session);
         return;
       }
-      if (generation == _focusRequestGeneration) {
+      if (generation == _view._focusRequestGeneration) {
         showHubErrorSnackBar(
           context,
           context.l10n.chatRoomJumpToDateFailed,
@@ -365,20 +372,24 @@ mixin _ChatRoomJumps
       }
       return;
     }
-    if (!mounted || generation != _focusRequestGeneration) {
+    if (!context.mounted || generation != _view._focusRequestGeneration) {
       return;
     }
     if (eventId == null) {
       leave(
-        _isFocused ? () => _returnToLive(isReturnable: true) : _animateToBottom,
+        _view._isFocused
+            ? () => _view._returnToLive(isReturnable: true)
+            : _view._animateToBottom,
       );
       return;
     }
-    if (_hasMessageWithEventId(eventId)) {
-      leave(() => _scrollToJump(jump));
+    if (_view._hasMessageWithEventId(eventId)) {
+      leave(() => _view._scrollToJump(jump));
       return;
     }
     final focusEventId = eventId;
-    leave(() => unawaited(_openFocusedTimeline(focusEventId, jump: jump)));
+    leave(
+      () => unawaited(_view._openFocusedTimeline(focusEventId, jump: jump)),
+    );
   }
 }

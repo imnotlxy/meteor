@@ -1,43 +1,123 @@
-part of 'chat_room_page.dart';
+import 'dart:async';
+import 'dart:collection';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/image_pack.dart';
+import 'package:meteor/models/room_member.dart';
+import 'package:meteor/models/trimmed_text.dart';
+import 'package:meteor/pages/chat_room/audio/message_audio.dart';
+import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
+import 'package:meteor/pages/chat_room/composer/chat_composer.dart';
+import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
+import 'package:meteor/pages/chat_room/create_poll_dialog.dart';
+import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
+import 'package:meteor/pages/chat_room/media/message_media.dart';
+import 'package:meteor/pages/chat_room/message_list/message_list.dart';
+import 'package:meteor/pages/chat_room/message_menu_actions.dart';
+import 'package:meteor/pages/chat_room/message_selection_controller.dart';
+import 'package:meteor/pages/chat_room/message_text/message_text.dart';
+import 'package:meteor/pages/chat_room/room_command.dart';
+import 'package:meteor/pages/forward_message_page.dart';
+import 'package:meteor/pages/user_profile_page.dart';
+import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/composer_drafts.dart';
+import 'package:meteor/services/emoji_preferences.dart';
+import 'package:meteor/services/file_downloads.dart';
+import 'package:meteor/services/formatting/formatted_text.dart';
+import 'package:meteor/services/formatting/html_import.dart';
+import 'package:meteor/services/formatting/message_quote.dart';
+import 'package:meteor/services/media_preview_policy.dart';
+import 'package:meteor/services/message_image_repository.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/native/native_timeline.dart';
+import 'package:meteor/services/permalinks/matrix_link.dart';
+import 'package:meteor/services/permalinks/matrix_link_router.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/report_message_dialog.dart';
+import 'package:meteor/widgets/route_on_top.dart';
+import 'package:meteor_files/meteor_files.dart';
+
+part 'message_menu.dart';
+
+/// What [ChatMessageActions] need from the page whose messages they act on.
+abstract interface class ChatMessageActionsHost {
+  ChatComposer get composer;
+  List<ChatMessage> get messages;
+  ChatTimelineSource? get focusedTimeline;
+  List<RoomMember> get roomMembers;
+  ValueNotifier<int> get timelineChanges;
+  void returnToLive();
+  void handleTwoPaneTransition();
+  String get roomName;
+  bool get isThread;
+
+  /// The other member of a direct chat.
+  String? get directUserId;
+  void openThread(String rootEventId, {bool focusComposer});
+  void jumpToEvent(String eventId);
+  Future<bool> fetchReplyDetails(String replyEventId);
+  void finishDissolving(String messageId);
+}
 
 /// What the user can do with the messages a chat room shows: react, vote in
 /// and end polls, act on a selection of messages, and open a sender's
 /// profile or the images.
-mixin _ChatRoomMessageActions on State<ChatRoomPage> {
-  final MessageSelectionController _selection = MessageSelectionController();
+class ChatMessageActions extends ChangeNotifier {
+  ChatMessageActions(
+    this._host, {
+    required this.context,
+    required this.roomId,
+    required this.threadRootEventId,
+  }) {
+    selection.addListener(_handleSelectionChanged);
+    HardwareKeyboard.instance.addHandler(_handleSelectionEscape);
+  }
+
+  final ChatMessageActionsHost _host;
+  final BuildContext context;
+  final String roomId;
+  final String? threadRootEventId;
+
+  ChatComposer get _composer => _host.composer;
+  List<ChatMessage> get _messages => _host.messages;
+  ChatTimelineSource? get _focusedTimeline => _host.focusedTimeline;
+  List<RoomMember> get _roomMembers => _host.roomMembers;
+  ValueNotifier<int> get _timelineChanges => _host.timelineChanges;
+  void _returnToLive() => _host.returnToLive();
+  void _handleTwoPaneTransition() => _host.handleTwoPaneTransition();
+  String get _roomName => _host.roomName;
+  bool get _isThread => _host.isThread;
+
+  /// What message rows ask of the page; see [_ChatMessageRowActions].
+  late final MessageRowActions rowActions = _ChatMessageRowActions(this);
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleSelectionEscape);
+    selection.dispose();
+    super.dispose();
+  }
+
+  void _update(VoidCallback change) {
+    change();
+    notifyListeners();
+  }
+
+  final MessageSelectionController selection = MessageSelectionController();
 
   // Bumped when bubble-visible state that is only reachable through
   // callbacks (e.g. pending reaction toggles) changes.
-  int _messageInteractionRevision = 0;
+  int _interactionRevision = 0;
+  int get interactionRevision => _interactionRevision;
 
   final Map<String, Set<String>> _pendingReactionToggles = {};
 
-  final OwnDeletions _ownDeletions = OwnDeletions();
-
-  FocusNode get _inputFocusNode;
-  List<ChatMessage> get _messages;
-  ChatTimelineSource? get _focusedTimeline;
-  List<RoomMember> get _roomMembers;
-  ValueNotifier<int> get _timelineChanges;
-  void _returnToLive();
-  void _handleTwoPaneTransition();
-
-  /// Runs a fire-and-forget hub command. By default its failure is only
-  /// reported when the user asked for more error messages, as votes and ended
-  /// polls visibly stay as they were. What fails to be queued leaves no local
-  /// echo though, so such a command passes [ErrorVisibility.essential].
-  Future<void> _runRoomCommand(
-    Future<void> Function() command,
-    String failureMessage, {
-    ErrorVisibility kind = ErrorVisibility.visible,
-  }) async {
-    try {
-      await command();
-    } on HubException catch (error) {
-      if (!mounted) return;
-      showHubErrorSnackBar(context, failureMessage, error, kind: kind);
-    }
-  }
+  final OwnDeletions ownDeletions = OwnDeletions();
 
   bool _isReactionTogglePending(String eventId, String key) {
     return _pendingReactionToggles[eventId]?.contains(key.trim()) ?? false;
@@ -49,11 +129,11 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
       return;
     }
 
-    setState(() {
+    _update(() {
       _pendingReactionToggles
           .putIfAbsent(eventId, () => <String>{})
           .add(reactionKey);
-      _messageInteractionRevision++;
+      _interactionRevision++;
     });
     // Taking a reaction back is the lesser gesture, so it gets the softer
     // tick; adding one gets the light tap the voice message send uses too.
@@ -84,8 +164,8 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
     HubException? error;
     try {
       final added = await Hub.toggleReaction(
-        roomId: widget.roomId,
-        threadRootEventId: widget.threadRootEventId,
+        roomId: roomId,
+        threadRootEventId: threadRootEventId,
         focusedEventId: _focusedTimeline?.focusedEventId,
         eventId: eventId,
         key: reactionKey,
@@ -97,10 +177,10 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!mounted) return;
+    if (!context.mounted) return;
     if (_removePendingReactionToggle(eventId, reactionKey)) {
-      setState(() {
-        _messageInteractionRevision++;
+      _update(() {
+        _interactionRevision++;
       });
     }
     if (error != null) {
@@ -123,10 +203,11 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
 
   void _votePoll(String pollEventId, List<String> answerIds) {
     unawaited(
-      _runRoomCommand(
+      runRoomCommand(
+        context,
         () => Hub.sendPollVote(
-          roomId: widget.roomId,
-          threadRootEventId: widget.threadRootEventId,
+          roomId: roomId,
+          threadRootEventId: threadRootEventId,
           focusedEventId: _focusedTimeline?.focusedEventId,
           pollEventId: pollEventId,
           answerIds: answerIds,
@@ -154,16 +235,17 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
         ],
       ),
     );
-    if (!mounted || shouldEnd != true) {
+    if (!context.mounted || shouldEnd != true) {
       return;
     }
 
     unawaited(
-      _runRoomCommand(
+      runRoomCommand(
+        context,
         () => Hub.endPoll(
-          widget.roomId,
+          roomId,
           pollEventId,
-          threadRootEventId: widget.threadRootEventId,
+          threadRootEventId: threadRootEventId,
           focusedEventId: _focusedTimeline?.focusedEventId,
         ),
         context.l10n.chatRoomEndPollFailed,
@@ -173,19 +255,19 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
 
   /// The dialog itself sends the poll, so what was filled in survives a
   /// failure.
-  Future<void> _showCreatePollDialog() async {
+  Future<void> createPoll() async {
     final poll = await showCreatePollDialog(
       context,
       onSend: (poll) => Hub.sendPoll(
-        roomId: widget.roomId,
-        threadRootEventId: widget.threadRootEventId,
+        roomId: roomId,
+        threadRootEventId: threadRootEventId,
         question: poll.question,
         answers: poll.answers,
         hideResultsUntilClosed: poll.hideResultsUntilClosed,
         maxSelections: poll.maxSelections,
       ),
     );
-    if (mounted && poll != null) {
+    if (context.mounted && poll != null) {
       _returnToLive();
     }
   }
@@ -206,8 +288,8 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
         (message) => message.poll,
       ),
       onSave: (draft) => Hub.editPoll(
-        roomId: widget.roomId,
-        threadRootEventId: widget.threadRootEventId,
+        roomId: roomId,
+        threadRootEventId: threadRootEventId,
         focusedEventId: _focusedTimeline?.focusedEventId,
         pollEventId: pollEventId,
         question: draft.question,
@@ -219,14 +301,14 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
   }
 
   void _handleSelectionChanged() {
-    if (mounted) {
-      setState(() {});
+    if (context.mounted) {
+      notifyListeners();
     }
   }
 
   void _startSelection(ChatMessage message) {
-    _inputFocusNode.unfocus();
-    _selection.start(message);
+    _composer.inputFocusNode.unfocus();
+    selection.start(message);
   }
 
   /// A global handler rather than a shortcut on a focus node: closing the
@@ -235,22 +317,22 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
   bool _handleSelectionEscape(KeyEvent event) {
     if (event is! KeyDownEvent ||
         event.logicalKey != LogicalKeyboardKey.escape ||
-        !_selection.isActive ||
-        !mounted ||
+        !selection.isActive ||
+        !context.mounted ||
         !isRouteOnTop(context)) {
       return false;
     }
-    _selection.clear();
+    selection.clear();
     return true;
   }
 
-  Future<void> _copySelectedMessages() async {
-    final messages = _selection.selectedIn(_messages);
+  Future<void> copySelected() async {
+    final messages = selection.selectedIn(_messages);
     await Clipboard.setData(
       ClipboardData(text: selectionClipboardText(messages)),
     );
-    _selection.clear();
-    if (mounted) {
+    selection.clear();
+    if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(context.l10n.chatRoomMessagesCopied(messages.length)),
@@ -259,28 +341,28 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
     }
   }
 
-  Future<void> _forwardSelectedMessages() async {
-    final messages = _selection.selectedIn(_messages);
-    if (messages.isEmpty || !_selection.canForwardAll) {
+  Future<void> forwardSelected() async {
+    final messages = selection.selectedIn(_messages);
+    if (messages.isEmpty || !selection.canForwardAll) {
       return;
     }
     final summary = await showForwardMessagePage(
       context,
-      sourceRoomId: widget.roomId,
-      sourceThreadRootEventId: widget.threadRootEventId,
+      sourceRoomId: roomId,
+      sourceThreadRootEventId: threadRootEventId,
       sourceFocusedEventId: _focusedTimeline?.focusedEventId,
       messages: messages,
     );
-    if (!mounted || summary == null) {
+    if (!context.mounted || summary == null) {
       return;
     }
-    _selection.clear();
+    selection.clear();
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(summary)));
   }
 
   Future<void> _deleteMessage(String eventId) {
-    _ownDeletions.begin([eventId]);
+    ownDeletions.begin([eventId]);
     return _requestDeletion(
       eventId,
       focusedEventId: _focusedTimeline?.focusedEventId,
@@ -296,13 +378,13 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
       context: context,
       builder: (dialogContext) => const DeleteMessageDialog(),
     );
-    if (shouldDelete != true || !mounted) {
+    if (shouldDelete != true || !context.mounted) {
       return;
     }
     try {
       await _deleteMessage(eventId);
     } on HubException catch (error) {
-      if (mounted) {
+      if (context.mounted) {
         showHubErrorSnackBar(context, context.l10n.messageDeleteFailed, error);
       }
     }
@@ -314,38 +396,38 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
   }) async {
     try {
       await Hub.deleteMessage(
-        widget.roomId,
+        roomId,
         eventId,
-        threadRootEventId: widget.threadRootEventId,
+        threadRootEventId: threadRootEventId,
         focusedEventId: focusedEventId,
       );
     } on HubException {
-      _ownDeletions.cancel(eventId);
+      ownDeletions.cancel(eventId);
       rethrow;
     }
   }
 
-  Future<void> _deleteSelectedMessages() async {
-    final messages = _selection.selectedIn(_messages);
-    if (messages.isEmpty || !_selection.canDeleteAll) {
+  Future<void> deleteSelected() async {
+    final messages = selection.selectedIn(_messages);
+    if (messages.isEmpty || !selection.canDeleteAll) {
       return;
     }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => DeleteMessageDialog(count: messages.length),
     );
-    if (confirmed != true || !mounted) {
+    if (confirmed != true || !context.mounted) {
       return;
     }
-    _selection.clear();
+    selection.clear();
     final eventIds = [for (final message in messages) message.eventId!];
-    _ownDeletions.begin(eventIds);
+    ownDeletions.begin(eventIds);
     final focusedEventId = _focusedTimeline?.focusedEventId;
     final failures = await countFailures(
       eventIds,
       (eventId) => _requestDeletion(eventId, focusedEventId: focusedEventId),
     );
-    if (!mounted) {
+    if (!context.mounted) {
       return;
     }
     final total = messages.length;
@@ -369,7 +451,7 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
           userId: message.senderId,
           displayName: message.senderName,
           avatarUrl: message.senderAvatarUrl,
-          sourceRoomId: widget.roomId,
+          sourceRoomId: roomId,
         ),
       ),
     );
@@ -383,7 +465,7 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
           userId: userId,
           displayName: member?.displayName ?? userId,
           avatarUrl: member?.avatarUrl,
-          sourceRoomId: widget.roomId,
+          sourceRoomId: roomId,
         ),
       ),
     );
@@ -400,7 +482,7 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
                   isSpoiler: spoiler != null,
                 ) &&
                 !isMediaPreviewHidden(
-                  roomId: widget.roomId,
+                  roomId: roomId,
                   messageId: message.id,
                   isOwn: message.isMe,
                 ))
@@ -419,7 +501,7 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
           .push(
             MaterialPageRoute(
               builder: (context) => ImageGalleryPage(
-                roomId: widget.roomId,
+                roomId: roomId,
                 images: images,
                 initialIndex: initialIndex < 0 ? 0 : initialIndex,
                 onSaveEditedImage: (bytes) =>
@@ -428,7 +510,7 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
             ),
           )
           .then((_) {
-            if (mounted) {
+            if (context.mounted) {
               _handleTwoPaneTransition();
             }
           }),
