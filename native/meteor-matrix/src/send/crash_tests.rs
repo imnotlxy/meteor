@@ -578,15 +578,37 @@ async fn changing_its_mind_survives(start: &mut Start, kill: Option<&str>, trace
     bob.close().await;
 }
 
-/// Every passing of `point`, with the account signed in or signing in.
-async fn every_kill_of_a_change_of_mind(point: &str, after_setup: bool) {
+/// Which passings of a point one test kills at: every `of`th, from the
+/// `first` on. Each kill is two runs of the account in processes of their
+/// own, so a point passed some thirty times takes one test close to the time
+/// limit of a test on a busy machine. Shared out, each test has that limit
+/// to itself and runs alongside the others.
+#[derive(Clone, Copy)]
+struct Share {
+    first: u32,
+    of: u32,
+}
+
+const ALL: Share = nth_of(1, 1);
+
+const fn nth_of(first: u32, of: u32) -> Share {
+    Share { first, of }
+}
+
+/// Its share of the passings of `point`, with the account signed in or
+/// signing in.
+async fn every_kill_of_a_change_of_mind(point: &str, after_setup: bool, share: Share) {
     let mut start = Start::new(after_setup).await;
     let dir = scratch_dir("send-crash-mind-trace");
     let trace = dir.join("trace");
     changing_its_mind_survives(&mut start, None, Some(&trace)).await;
     let count = passings(&trace, point);
-    assert!(count > 0, "the workload must reach {point}");
-    for passing in 1..=count {
+    assert!(
+        count >= share.first,
+        "the workload must reach {point} {} times: {count}",
+        share.first
+    );
+    for passing in (share.first..=count).step_by(share.of as usize) {
         let kill = format!("{point}:{passing}");
         changing_its_mind_survives(&mut start, Some(&kill), None).await;
     }
@@ -791,37 +813,51 @@ async fn a_crash_after_marking_sends_nothing_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_crash_with_both_lanes_at_work_loses_and_doubles_nothing() {
-    for point in ["send.put.before", "send.put.after", "send.sent.after"] {
-        every_kill_during(OVERLAPPING_WORK, point).await;
-    }
+async fn a_crash_before_the_put_with_both_lanes_at_work_loses_and_doubles_nothing() {
+    every_kill_during(OVERLAPPING_WORK, "send.put.before").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_after_the_put_with_both_lanes_at_work_loses_and_doubles_nothing() {
+    every_kill_during(OVERLAPPING_WORK, "send.put.after").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_after_marking_with_both_lanes_at_work_loses_and_doubles_nothing() {
+    every_kill_during(OVERLAPPING_WORK, "send.sent.after").await;
 }
 
 macro_rules! every_kill_of_a_change_of_mind {
-    ($($name:ident: $point:literal, $after_setup:literal;)+) => {
+    ($($name:ident: $point:literal, $after_setup:literal, $share:expr;)+) => {
         $(
             #[tokio::test(flavor = "multi_thread")]
             async fn $name() {
-                every_kill_of_a_change_of_mind($point, $after_setup).await;
+                every_kill_of_a_change_of_mind($point, $after_setup, $share).await;
             }
         )+
     };
 }
 
 every_kill_of_a_change_of_mind! {
-    change_of_mind_killed_after_queueing: "send.enqueue.after", true;
-    change_of_mind_killed_after_a_key_share: "send.key_share.after", true;
-    change_of_mind_killed_before_a_put: "send.put.before", true;
-    change_of_mind_killed_after_a_put: "send.put.after", true;
-    change_of_mind_killed_before_marking: "send.sent.before", true;
-    change_of_mind_killed_after_marking: "send.sent.after", true;
-    change_of_mind_killed_after_a_discard: "send.discard.after", true;
-    change_of_mind_killed_before_a_commit: "store.commit.before", true;
-    change_of_mind_killed_after_a_commit: "store.commit.after", true;
-    change_of_mind_killed_before_a_crypto_save: "crypto.save.before", true;
-    change_of_mind_killed_after_a_crypto_save: "crypto.save.after", true;
-    change_of_mind_killed_before_saving_the_account: "crypto.account.save.before", true;
-    change_of_mind_killed_after_saving_the_account: "crypto.account.save.after", true;
-    change_of_mind_killed_before_writing_the_session: "net.session.write.before", false;
-    change_of_mind_killed_after_writing_the_session: "net.session.write.after", false;
+    change_of_mind_killed_after_queueing: "send.enqueue.after", true, ALL;
+    change_of_mind_killed_after_a_key_share: "send.key_share.after", true, ALL;
+    change_of_mind_killed_before_a_put: "send.put.before", true, ALL;
+    change_of_mind_killed_after_a_put: "send.put.after", true, ALL;
+    change_of_mind_killed_before_marking: "send.sent.before", true, ALL;
+    change_of_mind_killed_after_marking: "send.sent.after", true, ALL;
+    change_of_mind_killed_after_a_discard: "send.discard.after", true, ALL;
+    change_of_mind_killed_before_a_commit_1_of_3: "store.commit.before", true, nth_of(1, 3);
+    change_of_mind_killed_before_a_commit_2_of_3: "store.commit.before", true, nth_of(2, 3);
+    change_of_mind_killed_before_a_commit_3_of_3: "store.commit.before", true, nth_of(3, 3);
+    change_of_mind_killed_after_a_commit_1_of_3: "store.commit.after", true, nth_of(1, 3);
+    change_of_mind_killed_after_a_commit_2_of_3: "store.commit.after", true, nth_of(2, 3);
+    change_of_mind_killed_after_a_commit_3_of_3: "store.commit.after", true, nth_of(3, 3);
+    change_of_mind_killed_before_a_crypto_save_1_of_2: "crypto.save.before", true, nth_of(1, 2);
+    change_of_mind_killed_before_a_crypto_save_2_of_2: "crypto.save.before", true, nth_of(2, 2);
+    change_of_mind_killed_after_a_crypto_save_1_of_2: "crypto.save.after", true, nth_of(1, 2);
+    change_of_mind_killed_after_a_crypto_save_2_of_2: "crypto.save.after", true, nth_of(2, 2);
+    change_of_mind_killed_before_saving_the_account: "crypto.account.save.before", true, ALL;
+    change_of_mind_killed_after_saving_the_account: "crypto.account.save.after", true, ALL;
+    change_of_mind_killed_before_writing_the_session: "net.session.write.before", false, ALL;
+    change_of_mind_killed_after_writing_the_session: "net.session.write.after", false, ALL;
 }

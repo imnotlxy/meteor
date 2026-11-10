@@ -3,6 +3,7 @@
 pub(crate) use meteor_net::testing::{ScratchDir, scratch_dir};
 
 use crate::accounts::layout::AccountDir;
+use memchr::memmem;
 use std::{
     fs,
     io::{BufRead, BufReader, Read},
@@ -43,10 +44,7 @@ pub(crate) fn move_server(dir: &Path, from: &str, to: &str) {
                 continue;
             }
             let bytes = fs::read(entry.path())?;
-            if !bytes
-                .windows(from.len())
-                .any(|window| window == from.as_bytes())
-            {
+            if memmem::find(&bytes, from.as_bytes()).is_none() {
                 continue;
             }
             let Ok(text) = String::from_utf8(bytes) else {

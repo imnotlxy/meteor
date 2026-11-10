@@ -15,6 +15,7 @@ use std::{
     io,
     ops::Deref,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use tempfile::NamedTempFile;
@@ -53,13 +54,29 @@ impl Drop for ScratchDir {
 
 /// Creates a [`ScratchDir`] whose name starts with `meteor-scratch-{name}-`,
 /// so a directory outliving its test shows which test left it.
+///
+/// Only the first call of a process looks for what killed tests left behind:
+/// that reads the whole temporary directory and tries every lock in it, which
+/// a test asking for a directory per step would pay for at each one, and the
+/// more the busier the run is.
 pub fn scratch_dir(name: &str) -> ScratchDir {
-    scratch_dir_in(&std::env::temp_dir(), name)
+    static RECLAIMED: AtomicBool = AtomicBool::new(false);
+    let parent = std::env::temp_dir();
+    if RECLAIMED.swap(true, Ordering::Relaxed) {
+        create_in(&parent, name)
+    } else {
+        scratch_dir_in(&parent, name)
+    }
 }
 
-/// [`scratch_dir`] under `parent`, reclaiming what killed tests left there.
+/// [`scratch_dir`] under `parent`, reclaiming what killed tests left there
+/// on every call.
 pub fn scratch_dir_in(parent: &Path, name: &str) -> ScratchDir {
     reclaim_abandoned(parent);
+    create_in(parent, name)
+}
+
+fn create_in(parent: &Path, name: &str) -> ScratchDir {
     loop {
         match try_create(parent, name) {
             Ok(Some(dir)) => return dir,

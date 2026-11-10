@@ -2601,6 +2601,7 @@ dependencies = [
  "matrix-sdk-base",
  "matrix-sdk-common",
  "matrix-sdk-crypto",
+ "memchr",
  "meteor-crypto-store",
  "meteor-dto",
  "meteor-faults",

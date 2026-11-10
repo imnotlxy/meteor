@@ -45,6 +45,8 @@ zeroize = "1"
 [dev-dependencies]
 # Writes what the SDK left behind, for the importer to read.
 matrix-sdk-base = { workspace = true }
+# Finds a server's address in copied stores without reading them at debug speed.
+memchr = "2.8.3"
 meteor-dto = { path = "../meteor-dto", features = ["testing"] }
 meteor-faults = { path = "../meteor-faults", features = ["crash-points"] }
 meteor-net = { path = "../meteor-net", features = ["testing"] }
