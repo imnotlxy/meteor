@@ -46,7 +46,10 @@ struct Shared {
 
 impl Shared {
     async fn into_room(name: &str, encrypted: bool) -> Self {
-        let app = App::start(name).await;
+        Self::of(App::start(name).await, encrypted).await
+    }
+
+    async fn of(app: App, encrypted: bool) -> Self {
         let account = app.login("alice").await;
         let members = vec![
             member(ALICE, "join", None),
@@ -927,10 +930,15 @@ async fn trying_again_after_a_failure_sends_only_what_is_missing() {
 
 #[tokio::test]
 async fn a_cancelled_share_sends_nothing_more_and_leaves_nothing_staged() {
-    let shared = Shared::into_room("share-cancel", false).await;
+    let app = App::start("share-cancel").await;
     let held = HeldAnswers::default();
     let answer = Route::ok(json!({ "content_uri": "mxc://localhost/held" })).held_by(&held);
-    shared.app.server.state().failures.push(("/upload", answer));
+    // Waits from before the app signs in, so that all the keys it uploads,
+    // some of them while the share is under way, come by it: it is for the
+    // file alone.
+    let uploads = ("/media/v3/upload", answer);
+    app.server.state().failures.push(uploads);
+    let shared = Shared::of(app, false).await;
     let request = shared.request(
         "cancel",
         None,
