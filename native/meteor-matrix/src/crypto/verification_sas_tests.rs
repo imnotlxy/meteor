@@ -226,6 +226,7 @@ pub(super) async fn trusts(account: &Account, other_user: &str) -> bool {
 pub(super) fn cancel_code(verification: Option<Verification>) -> Option<CancelCode> {
     let info = match verification {
         Some(Verification::SasV1(sas)) => sas.cancel_info(),
+        Some(Verification::QrV1(qr)) => qr.cancel_info(),
         _ => None,
     };
     info.map(|info| info.cancel_code().clone())

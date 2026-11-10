@@ -206,6 +206,52 @@ class ScrimColors extends ThemeExtension<ScrimColors> {
   }
 }
 
+/// A QR code's modules and the quiet zone around them. Scanners expect dark
+/// modules on a light ground, so the dark theme swaps the surface roles
+/// instead of painting light modules on its dark surface.
+@immutable
+class QrCodeColors extends ThemeExtension<QrCodeColors> {
+  const QrCodeColors({required this.module, required this.background});
+
+  factory QrCodeColors.from(ColorScheme colorScheme) {
+    final surface = colorScheme.surface;
+    final onSurface = colorScheme.onSurface;
+    final surfaceIsLight =
+        surface.computeLuminance() > onSurface.computeLuminance();
+    return surfaceIsLight
+        ? QrCodeColors(module: onSurface, background: surface)
+        : QrCodeColors(module: surface, background: onSurface);
+  }
+
+  final Color module;
+  final Color background;
+
+  static QrCodeColors of(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.extension<QrCodeColors>() ??
+        QrCodeColors.from(theme.colorScheme);
+  }
+
+  @override
+  QrCodeColors copyWith({Color? module, Color? background}) {
+    return QrCodeColors(
+      module: module ?? this.module,
+      background: background ?? this.background,
+    );
+  }
+
+  @override
+  QrCodeColors lerp(QrCodeColors? other, double t) {
+    if (other == null) {
+      return this;
+    }
+    return QrCodeColors(
+      module: Color.lerp(module, other.module, t)!,
+      background: Color.lerp(background, other.background, t)!,
+    );
+  }
+}
+
 ThemeData buildAppTheme({required ColorScheme colorScheme, AppFonts? fonts}) {
   final appFonts = fonts ?? AppFonts.platformDefault();
   // The Material 3 shape scale: extra small for fields, menus and other small
@@ -225,6 +271,7 @@ ThemeData buildAppTheme({required ColorScheme colorScheme, AppFonts? fonts}) {
         Brightness.dark => TrustColors.dark,
       },
       ScrimColors.from(colorScheme),
+      QrCodeColors.from(colorScheme),
       appFonts,
     ],
     fontFamily: appFonts.text,

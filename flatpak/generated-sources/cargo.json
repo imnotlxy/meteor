@@ -3109,6 +3109,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/matrix-sdk-qrcode/matrix-sdk-qrcode-0.19.1.crate",
+        "sha256": "2a806faaba375c3da09d9e7a97d99a6c9b11c5cbcfd4992694acba7a3f682262",
+        "dest": "cargo/vendor/matrix-sdk-qrcode-0.19.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"2a806faaba375c3da09d9e7a97d99a6c9b11c5cbcfd4992694acba7a3f682262\", \"files\": {}}",
+        "dest": "cargo/vendor/matrix-sdk-qrcode-0.19.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/matrix-sdk-sqlite/matrix-sdk-sqlite-0.19.1.crate",
         "sha256": "8d4271e06d52a17bc6ec39b5a2985b65dcced737969fac3678967783656edb34",
         "dest": "cargo/vendor/matrix-sdk-sqlite-0.19.1"

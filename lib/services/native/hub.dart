@@ -1918,6 +1918,19 @@ abstract base class AccountCommands {
   }) =>
       _call('mismatch_sas_verification', {'userId': userId, 'flowId': flowId});
 
+  /// The device that scanned our QR code shows the verification as
+  /// successful.
+  Future<void> confirmQrVerification({
+    required String userId,
+    required String flowId,
+  }) => _call('confirm_qr_verification', {'userId': userId, 'flowId': flowId});
+
+  /// The device that scanned our QR code does not show success; cancels.
+  Future<void> denyQrVerification({
+    required String userId,
+    required String flowId,
+  }) => _call('deny_qr_verification', {'userId': userId, 'flowId': flowId});
+
   /// Forgets a finished flow once its outcome has been shown.
   Future<void> dismissSasVerification({
     required String userId,

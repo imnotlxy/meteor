@@ -1487,6 +1487,51 @@
   "sasWaitingForOtherDevice": "Waiting for the other device to confirm.",
   "verificationWaitingToStart": "Waiting for the other side to start the emoji comparison.",
   "verificationStartSas": "Compare emoji",
+  "verificationQrTitle": "Scan the QR code",
+  "verificationQrScanPrompt": "{party, select, self{Scan this code with your other device.} other{Ask {userId} to scan this code.}}",
+  "@verificationQrScanPrompt": {
+    "placeholders": {
+      "party": {
+        "type": "String",
+        "description": "'self' when verifying our own other device, otherwise 'user'."
+      },
+      "userId": {
+        "type": "String",
+        "example": "@alice:example.org"
+      }
+    }
+  },
+  "verificationQrCodeLabel": "Verification QR code",
+  "verificationUseEmojiInstead": "Compare emoji instead",
+  "verificationQrScannedTitle": "Confirm the scan",
+  "verificationQrScannedPrompt": "{party, select, self{Your other device scanned the code. Does it show that the verification succeeded?} other{{userId} scanned the code. Does their device show that the verification succeeded?}}",
+  "@verificationQrScannedPrompt": {
+    "placeholders": {
+      "party": {
+        "type": "String",
+        "description": "'self' when verifying our own other device, otherwise 'user'."
+      },
+      "userId": {
+        "type": "String",
+        "example": "@alice:example.org"
+      }
+    }
+  },
+  "verificationQrScanConfirm": "Yes",
+  "verificationQrScanDeny": "No",
+  "verificationScanNotConfirmed": "{party, select, self{You said your other device did not show success.} other{You said the device of {userId} did not show success.}} The verification was cancelled.",
+  "@verificationScanNotConfirmed": {
+    "placeholders": {
+      "party": {
+        "type": "String",
+        "description": "'self' when verifying our own other device, otherwise 'user'."
+      },
+      "userId": {
+        "type": "String",
+        "example": "@alice:example.org"
+      }
+    }
+  },
   "verificationDoneTitle": "Verification complete",
   "verificationDone": "{party, select, self{Your other device is now verified.} other{{userId} is now verified.}}",
   "@verificationDone": {
@@ -1518,7 +1563,7 @@
       }
     }
   },
-  "verificationIncomingRequest": "{userId} wants to verify with emojis from device {deviceId}.",
+  "verificationIncomingRequest": "{userId} wants to verify from device {deviceId}.",
   "@verificationIncomingRequest": {
     "placeholders": {
       "userId": {

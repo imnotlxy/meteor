@@ -123,10 +123,13 @@ pub struct VerificationFlowData {
     pub is_self_verification: bool,
     pub state: VerificationFlowStateData,
     /// Whether the user can start the emoji comparison: we accepted the
-    /// request and the other side has not started it.
+    /// request and the other side has not started it, or we show a QR code
+    /// and the other side can compare emoji as well.
     pub can_start: bool,
     /// Set from `ready_to_compare` on.
     pub emojis: Vec<VerificationEmojiData>,
+    /// Set while `showing_qr_code`.
+    pub qr_code: Option<VerificationQrCodeData>,
     /// Set once the flow is `cancelled`.
     pub cancellation: Option<VerificationCancellationData>,
 }
@@ -138,6 +141,11 @@ pub enum VerificationFlowStateData {
     Requested,
     /// Accepted; waiting for the emoji comparison to begin.
     Ready,
+    /// Accepted, and this device shows a QR code for the other one to scan.
+    ShowingQrCode,
+    /// The other device scanned our QR code. The user still has to confirm
+    /// that it shows the verification as successful.
+    QrScanned,
     ReadyToCompare,
     /// We confirmed; waiting for the other side.
     Confirmed,
@@ -175,6 +183,9 @@ pub enum VerificationCancelCodeData {
     MismatchedSas,
     Other,
     Failed,
+    /// The user said the device that scanned our QR code did not show the
+    /// verification as successful.
+    ScanNotConfirmed,
 }
 
 #[derive(Clone, Serialize)]
@@ -182,6 +193,16 @@ pub enum VerificationCancelCodeData {
 pub struct VerificationEmojiData {
     pub symbol: String,
     pub description: String,
+}
+
+/// The modules of a QR code, without the quiet zone around it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerificationQrCodeData {
+    /// Modules per side.
+    pub size: usize,
+    /// Row by row, `1` for a dark module and `0` for a light one.
+    pub modules: String,
 }
 
 /// Outcome of downloading the keys of a room's undecryptable messages from key

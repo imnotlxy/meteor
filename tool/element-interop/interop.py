@@ -1,6 +1,6 @@
 """Drives Element Web through browser.js and a headless Meteor client against
 the throwaway Synapse of up.sh."""
-import json, os, socket, sys, time, shutil, uuid, urllib.request
+import json, os, socket, subprocess, sys, time, shutil, uuid, urllib.request
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stack-diff"))
 from harness.headless import Client, Launch
@@ -9,6 +9,7 @@ BIN = Path(os.environ["METEOR_HEADLESS"])
 HS = f"http://127.0.0.1:{os.environ['SYNAPSE_PORT']}"
 ELEMENT = f"http://127.0.0.1:{os.environ['ELEMENT_PORT']}"
 SERVER = os.environ["SERVER_NAME"]
+READ_QR = os.environ["READ_QR"]
 RESULTS = []
 
 def record(name, ok, detail=""):
@@ -119,3 +120,44 @@ def element_trusts_user(e, uid):
 
 def element_trusts_device(e, uid, dev):
     return e.ev("async ([u, d]) => { const s = await el.cr.getDeviceVerificationStatus(u, d); return s && {crossSigned: s.crossSigningVerified, signedByOwner: s.signedByOwner, verified: s.isVerified()}; }", [uid, dev])
+
+# The mode byte of a verification QR code.
+QR_MODES = {0: "other user", 1: "own device, master key trusted", 2: "own device, master key not trusted"}
+QUIET_ZONE, MODULE_PIXELS = 4, 4
+
+def read_code(code):
+    """What a camera reads off the code as Meteor paints it: dark modules on a
+    light ground, in a quiet zone of four modules."""
+    size, modules = code["size"], code["modules"]
+    side = (size + 2 * QUIET_ZONE) * MODULE_PIXELS
+    pixels = bytearray(b"\xff" * side * side)
+    for index, module in enumerate(modules):
+        if module != "1":
+            continue
+        row, column = divmod(index, size)
+        for y in range(MODULE_PIXELS):
+            start = ((row + QUIET_ZONE) * MODULE_PIXELS + y) * side + (column + QUIET_ZONE) * MODULE_PIXELS
+            pixels[start:start + MODULE_PIXELS] = b"\x00" * MODULE_PIXELS
+    path = WORK / f"qr-{uuid.uuid4().hex[:8]}.pgm"
+    path.write_bytes(b"P5\n%d %d\n255\n" % (side, side) + bytes(pixels))
+    return bytes.fromhex(subprocess.check_output([READ_QR, str(path)], text=True).strip())
+
+def e_can_scan(e):
+    """Has Element say it scans QR codes, as Element X does."""
+    e.ev("() => el.cr.setSupportedVerificationMethods(['m.sas.v1', 'm.qr_code.scan.v1', 'm.reciprocate.v1'])")
+
+def e_scans(e, m):
+    """Element scans the code Meteor shows; returns the code's mode."""
+    flow = wait(lambda: flow_of(m, "showingQrCode"), "QR code at meteor")
+    wait(lambda: e.ev("() => el.req.phase >= 3"), "ready at element")
+    data = read_code(flow["qrCode"])
+    e.ev("""async b => { const v = await el.req.scanQRCode(new Uint8ClampedArray(b)); el.v = v;
+v.verify().then(() => el.vdone = true, x => el.verr = String(x)); }""", list(data))
+    return QR_MODES.get(data[7], f"unknown {data[7]}") if data[:6] == b"MATRIX" else "not a verification code"
+
+def finish_qr(e, m, flow_args):
+    """Meteor confirms that Element shows success, and both end done."""
+    wait(lambda: flow_of(m, "qrScanned"), "scan at meteor")
+    m.cmd("confirm_qr_verification", flow_args)
+    wait(lambda: flow_of(m, "done"), "done at meteor")
+    wait(lambda: e.ev("() => el.vdone === true || el.req.phase === 6"), "done at element")

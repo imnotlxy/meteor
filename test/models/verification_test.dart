@@ -156,4 +156,41 @@ void main() {
     expect(status.flows.last.isOver, isTrue);
     expect(status.flows.last.cancellation?.isWorthReporting, isTrue);
   });
+
+  test('a shown QR code reads row by row', () {
+    final flow = VerificationFlow.fromJson({
+      'userId': '@bob:example.org',
+      'deviceId': 'BOB',
+      'flowId': r'$qr',
+      'weStarted': true,
+      'isSelfVerification': false,
+      'state': 'showingQrCode',
+      'canStart': true,
+      'emojis': <Object?>[],
+      'qrCode': {'size': 2, 'modules': '1000'},
+      'cancellation': null,
+    });
+
+    expect(flow.state, VerificationFlowState.showingQrCode);
+    final code = flow.qrCode;
+    expect(code?.size, 2);
+    expect(code?.isDark(0, 0), isTrue);
+    expect(code?.isDark(0, 1), isFalse);
+    expect(code?.isDark(1, 0), isFalse);
+  });
+
+  test('a scan the user denied is reported with why', () {
+    final cancellation = _cancellation(
+      code: 'scanNotConfirmed',
+      cancelledByUs: true,
+    );
+
+    expect(cancellation.code, VerificationCancelCode.scanNotConfirmed);
+    expect(cancellation.isWorthReporting, isTrue);
+    expect(
+      cancellation.description(l10n),
+      'You said the device of @bob:example.org did not show success. '
+      'The verification was cancelled.',
+    );
+  });
 }

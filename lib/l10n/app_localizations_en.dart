@@ -2076,6 +2076,52 @@ class AppLocalizationsEn extends AppLocalizations {
   String get verificationStartSas => 'Compare emoji';
 
   @override
+  String get verificationQrTitle => 'Scan the QR code';
+
+  @override
+  String verificationQrScanPrompt(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'Scan this code with your other device.',
+      'other': 'Ask $userId to scan this code.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get verificationQrCodeLabel => 'Verification QR code';
+
+  @override
+  String get verificationUseEmojiInstead => 'Compare emoji instead';
+
+  @override
+  String get verificationQrScannedTitle => 'Confirm the scan';
+
+  @override
+  String verificationQrScannedPrompt(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'Your other device scanned the code. Does it show that the verification succeeded?',
+      'other':
+          '$userId scanned the code. Does their device show that the verification succeeded?',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get verificationQrScanConfirm => 'Yes';
+
+  @override
+  String get verificationQrScanDeny => 'No';
+
+  @override
+  String verificationScanNotConfirmed(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'You said your other device did not show success.',
+      'other': 'You said the device of $userId did not show success.',
+    });
+    return '$_temp0 The verification was cancelled.';
+  }
+
+  @override
   String get verificationDoneTitle => 'Verification complete';
 
   @override
@@ -2108,7 +2154,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String verificationIncomingRequest(String userId, String deviceId) {
-    return '$userId wants to verify with emojis from device $deviceId.';
+    return '$userId wants to verify from device $deviceId.';
   }
 
   @override

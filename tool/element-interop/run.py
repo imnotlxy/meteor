@@ -108,6 +108,116 @@ def sas_own_device_element_asks():
     m.c.shutdown()
 
 
+def qr_other_user_meteor_asks():
+    a,b=users("qa","qb"); m=Me(b,b); e=El(a,a)
+    r=m.cmd("create_direct_chat",{"userId":e.uid}); room=r if isinstance(r,str) else r["roomId"]
+    m.cmd("timeline_open",{"roomId":room}); e.join(room)
+    wait(lambda: any(x["userId"]==e.uid and x["membership"]=="joined" for x in m.cmd("room_members",{"roomId":room})["members"]),"member")
+    e_can_scan(e)
+    fid=m.cmd("start_user_verification",{"userId":e.uid})
+    wait(lambda: e.ev("()=>el.reqs.length>0"),"request at element")
+    e.ev("async()=>{el.req=el.reqs.at(-1); await el.req.accept();}")
+    mode=e_scans(e,m)
+    record("QR other user, Meteor asks: Element reads the code",mode=="other user",mode)
+    finish_qr(e,m,{"userId":e.uid,"flowId":fid})
+    uv=m.cmd("user_verification_status",{"userId":e.uid})
+    record("  Meteor trusts Element user",uv["status"]=="verified",str(uv["status"]))
+    record("  Element trusts Meteor user",wait_trust(e,m))
+    m.c.shutdown()
+
+def qr_other_user_element_asks():
+    a,b=users("ra","rb"); m=Me(b,b); e=El(a,a)
+    r=m.cmd("create_direct_chat",{"userId":e.uid}); room=r if isinstance(r,str) else r["roomId"]
+    m.cmd("timeline_open",{"roomId":room}); e.join(room)
+    wait(lambda: e.ev("r=>el.c.getRoom(r)?.getMyMembership()==='join'",room),"joined")
+    e_can_scan(e)
+    e.ev("""async([u,r])=>{ await el.cr.getUserDeviceInfo([u],true); el.req=await el.cr.requestVerificationDM(u,r); }""",[m.uid,room])
+    f=wait(lambda: flow_of(m),"request at meteor")
+    args={"userId":e.uid,"flowId":f["flowId"]}
+    m.cmd("accept_sas_verification",args)
+    mode=e_scans(e,m)
+    record("QR other user, Element asks: Element reads the code",mode=="other user",mode)
+    finish_qr(e,m,args)
+    record("  Element trusts Meteor user",wait_trust(e,m))
+    uv=m.cmd("user_verification_status",{"userId":e.uid}); record("  Meteor trusts Element user",uv["status"]=="verified",str(uv["status"]))
+    m.c.shutdown()
+
+def qr_new_meteor_device_element_scans():
+    """Element holds the keys: Meteor's code says it does not trust the master key yet."""
+    (u,)=users("wa"); e=El(u,u); m=Me(u+"m",u)
+    dev=next(d for d in m.status()["devices"] if d["isCurrentDevice"])["deviceId"]
+    e_can_scan(e)
+    fid=m.cmd("start_sas_verification",{"deviceId":e.device})
+    wait(lambda: e.ev("()=>el.reqs.length>0"),"request at element")
+    e.ev("async()=>{el.req=el.reqs.at(-1); await el.req.accept();}")
+    mode=e_scans(e,m)
+    record("QR own device, new Meteor device asks: Element reads the code",mode=="own device, master key not trusted",mode)
+    finish_qr(e,m,{"userId":m.uid,"flowId":fid})
+    wait(lambda: m.status()["ownDeviceStatus"]=="verified","own verified")
+    record("  Meteor device verified",True)
+    t=wait(lambda: (lambda s: s if s and s["crossSigned"] else None)(element_trusts_device(e,m.uid,dev)),"cross signed at element")
+    record("  Element sees the Meteor device cross-signed",bool(t),str(t))
+    m.c.shutdown()
+
+def qr_new_meteor_device_element_asks():
+    (u,)=users("xa"); e=El(u,u); m=Me(u+"m",u)
+    dev=next(d for d in m.status()["devices"] if d["isCurrentDevice"])["deviceId"]
+    e_can_scan(e)
+    e.ev("""async(d)=>{ el.req=await el.cr.requestDeviceVerification(el.c.getUserId(),d); }""",dev)
+    f=wait(lambda: flow_of(m),"request at meteor")
+    args={"userId":m.uid,"flowId":f["flowId"]}
+    m.cmd("accept_sas_verification",args)
+    mode=e_scans(e,m)
+    record("QR own device, Element asks the new Meteor device: Element reads the code",mode=="own device, master key not trusted",mode)
+    finish_qr(e,m,args)
+    wait(lambda: m.status()["ownDeviceStatus"]=="verified","own verified")
+    record("  Meteor device verified",True)
+    t=wait(lambda: (lambda s: s if s and s["crossSigned"] else None)(element_trusts_device(e,m.uid,dev)),"cross signed at element")
+    record("  Element sees the Meteor device cross-signed",bool(t),str(t))
+    m.c.shutdown()
+
+def qr_meteor_holds_the_keys():
+    """Meteor set up the identity, so its code vouches for the master key and
+    Meteor signs Element's device."""
+    (u,)=users("ya"); m=Me(u+"m",u)
+    wait(lambda: m.status()["ownDeviceStatus"]=="verified","identity at meteor")
+    e=El(u,u)
+    wait(lambda: any(d["deviceId"]==e.device for d in m.status()["devices"]),"element device at meteor")
+    e_can_scan(e)
+    fid=m.cmd("start_sas_verification",{"deviceId":e.device})
+    wait(lambda: e.ev("()=>el.reqs.length>0"),"request at element")
+    # Element accepts a request of its own user by itself while it asks to
+    # confirm the new session.
+    e.ev("async()=>{el.req=el.reqs.at(-1); if (el.req.phase<3) await el.req.accept();}")
+    mode=e_scans(e,m)
+    record("QR own device, Meteor holds the keys: Element reads the code",mode=="own device, master key trusted",mode)
+    finish_qr(e,m,{"userId":m.uid,"flowId":fid})
+    t=wait(lambda: (lambda s: s if s and s["crossSigned"] else None)(element_trusts_device(e,m.uid,e.device)),"element cross signed")
+    record("  Element's device is cross-signed",bool(t),str(t))
+    seen=wait(lambda: next((d for d in m.status()["devices"] if d["deviceId"]==e.device and d["isVerified"]),None),"element verified at meteor",30)
+    record("  Meteor sees Element's device verified",bool(seen))
+    m.c.shutdown()
+
+def qr_scan_denied():
+    a,b=users("za","zb"); m=Me(b,b); e=El(a,a)
+    r=m.cmd("create_direct_chat",{"userId":e.uid}); room=r if isinstance(r,str) else r["roomId"]
+    m.cmd("timeline_open",{"roomId":room}); e.join(room)
+    wait(lambda: any(x["userId"]==e.uid and x["membership"]=="joined" for x in m.cmd("room_members",{"roomId":room})["members"]),"member")
+    e_can_scan(e)
+    fid=m.cmd("start_user_verification",{"userId":e.uid})
+    wait(lambda: e.ev("()=>el.reqs.length>0"),"request at element")
+    e.ev("async()=>{el.req=el.reqs.at(-1); await el.req.accept();}")
+    e_scans(e,m)
+    wait(lambda: flow_of(m,"qrScanned"),"scan at meteor")
+    m.cmd("deny_qr_verification",{"userId":e.uid,"flowId":fid})
+    f=wait(lambda: next((f for f in m.status()["flows"] if f.get("cancellation")),None),"cancelled at meteor")
+    record("QR scan denied: Meteor says why",f["cancellation"]["code"]=="scanNotConfirmed",f["cancellation"]["code"])
+    wait(lambda: e.ev("()=>el.req.phase===5"),"cancelled at element")
+    record("  Element's request is cancelled",True,e.ev("()=>el.req.cancellationCode"))
+    uv=m.cmd("user_verification_status",{"userId":e.uid})
+    record("  Meteor does not trust Element user",uv["status"]!="verified",str(uv["status"]))
+    m.c.shutdown()
+
 def backup_count(user):
     d=json.dumps({"type":"m.login.password","identifier":{"type":"m.id.user","user":user},"password":user+"-pass","initial_device_display_name":"probe"}).encode()
     t=json.load(urllib.request.urlopen(urllib.request.Request(HS+"/_matrix/client/v3/login",d,{"Content-Type":"application/json"})))["access_token"]
@@ -182,6 +292,12 @@ SCENARIOS = [
     sas_other_user_element_asks,
     sas_own_device_meteor_asks,
     sas_own_device_element_asks,
+    qr_other_user_meteor_asks,
+    qr_other_user_element_asks,
+    qr_new_meteor_device_element_scans,
+    qr_new_meteor_device_element_asks,
+    qr_meteor_holds_the_keys,
+    qr_scan_denied,
     backup_by_meteor_restored_by_element,
     backup_by_element_restored_by_meteor,
 ]

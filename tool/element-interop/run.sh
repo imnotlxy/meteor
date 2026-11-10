@@ -11,6 +11,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 source "$here/env.sh"
 export METEOR_HEADLESS=$(realpath "$1")
 shift
+: "${READ_QR:=$here/../../target/debug/examples/read_pgm}"
+export READ_QR
 : "${CHROMIUM:=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux/chrome | tail -1)}"
 export CHROMIUM
 

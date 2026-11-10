@@ -2408,6 +2408,7 @@ dependencies = [
  "itertools 0.15.0",
  "js_option",
  "matrix-sdk-common",
+ "matrix-sdk-qrcode",
  "matrix-sdk-test",
  "pbkdf2",
  "rand 0.10.3",
@@ -2426,6 +2427,19 @@ dependencies = [
  "url",
  "vodozemac",
  "zeroize",
+]
+
+[[package]]
+name = "matrix-sdk-qrcode"
+version = "0.19.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a806faaba375c3da09d9e7a97d99a6c9b11c5cbcfd4992694acba7a3f682262"
+dependencies = [
+ "byteorder",
+ "qrcode",
+ "ruma",
+ "thiserror 2.0.21",
+ "vodozemac",
 ]
 
 [[package]]
@@ -2591,6 +2605,7 @@ dependencies = [
  "meteor-dto",
  "meteor-faults",
  "meteor-net",
+ "meteor-qr",
  "meteor-rules",
  "meteor-store",
  "meteor-sync",

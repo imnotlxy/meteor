@@ -3381,6 +3381,60 @@ abstract class AppLocalizations {
   /// **'Compare emoji'**
   String get verificationStartSas;
 
+  /// No description provided for @verificationQrTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan the QR code'**
+  String get verificationQrTitle;
+
+  /// No description provided for @verificationQrScanPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'{party, select, self{Scan this code with your other device.} other{Ask {userId} to scan this code.}}'**
+  String verificationQrScanPrompt(String party, String userId);
+
+  /// No description provided for @verificationQrCodeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Verification QR code'**
+  String get verificationQrCodeLabel;
+
+  /// No description provided for @verificationUseEmojiInstead.
+  ///
+  /// In en, this message translates to:
+  /// **'Compare emoji instead'**
+  String get verificationUseEmojiInstead;
+
+  /// No description provided for @verificationQrScannedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm the scan'**
+  String get verificationQrScannedTitle;
+
+  /// No description provided for @verificationQrScannedPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'{party, select, self{Your other device scanned the code. Does it show that the verification succeeded?} other{{userId} scanned the code. Does their device show that the verification succeeded?}}'**
+  String verificationQrScannedPrompt(String party, String userId);
+
+  /// No description provided for @verificationQrScanConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Yes'**
+  String get verificationQrScanConfirm;
+
+  /// No description provided for @verificationQrScanDeny.
+  ///
+  /// In en, this message translates to:
+  /// **'No'**
+  String get verificationQrScanDeny;
+
+  /// No description provided for @verificationScanNotConfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'{party, select, self{You said your other device did not show success.} other{You said the device of {userId} did not show success.}} The verification was cancelled.'**
+  String verificationScanNotConfirmed(String party, String userId);
+
   /// No description provided for @verificationDoneTitle.
   ///
   /// In en, this message translates to:
@@ -3414,7 +3468,7 @@ abstract class AppLocalizations {
   /// No description provided for @verificationIncomingRequest.
   ///
   /// In en, this message translates to:
-  /// **'{userId} wants to verify with emojis from device {deviceId}.'**
+  /// **'{userId} wants to verify from device {deviceId}.'**
   String verificationIncomingRequest(String userId, String deviceId);
 
   /// No description provided for @verificationDecline.

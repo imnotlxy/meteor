@@ -14,7 +14,7 @@ members = ["native/*", "packages/meteor_files/rust", "packages/meteor_gstreamer/
 [workspace.dependencies]
 matrix-sdk-base = { version = "0.19.1", default-features = false }
 matrix-sdk-common = { version = "0.19.1", default-features = false }
-matrix-sdk-crypto = { version = "0.19.1", default-features = false, features = ["automatic-room-key-forwarding", "experimental-push-secrets"] }
+matrix-sdk-crypto = { version = "0.19.1", default-features = false, features = ["automatic-room-key-forwarding", "experimental-push-secrets", "qrcode"] }
 matrix-sdk-sqlite = { version = "0.19.1", default-features = false, features = ["crypto-store", "bundled"] }
 oauth2 = { version = "5.0.0", default-features = false, features = ["timing-resistant-secret-traits"] }
 oauth2-reqwest = { version = "0.1.0-alpha.3", default-features = false }

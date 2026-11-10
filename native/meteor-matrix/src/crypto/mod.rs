@@ -85,4 +85,6 @@ mod tracking_tests;
 #[cfg(test)]
 mod verification_driving_tests;
 #[cfg(test)]
+mod verification_qr_tests;
+#[cfg(test)]
 mod verification_sas_tests;

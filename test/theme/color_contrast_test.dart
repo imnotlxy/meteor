@@ -6,6 +6,8 @@ import 'package:meteor/theme/app_theme.dart';
 /// WCAG AA for normal text, on every built-in accent in both modes.
 void main() {
   const minimumTextContrast = 4.5;
+  // WCAG AAA for text; scanners need a clear step between module and ground.
+  const minimumQrCodeContrast = 7.0;
 
   final schemes = {
     for (final accent in AppAccentColor.values)
@@ -49,6 +51,18 @@ void main() {
       expect(
         contrast(scrims.onScrim, worstCase),
         greaterThanOrEqualTo(minimumTextContrast),
+      );
+    });
+
+    test('$name: a QR code has dark modules on a light ground', () {
+      final colors = QrCodeColors.from(colorScheme);
+      expect(
+        colors.module.computeLuminance(),
+        lessThan(colors.background.computeLuminance()),
+      );
+      expect(
+        contrast(colors.module, colors.background),
+        greaterThanOrEqualTo(minimumQrCodeContrast),
       );
     });
   });

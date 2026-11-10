@@ -169,6 +169,22 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
                 .await
                 .unit()
         })),
+        "confirm_qr_verification" => Ok(Box::pin(async move {
+            let args: FlowArgs = parse(call.args)?;
+            let security = security(call.account()?)?;
+            security
+                .confirm_qr_scanned(&args.user_id, &args.flow_id)
+                .await
+                .unit()
+        })),
+        "deny_qr_verification" => Ok(Box::pin(async move {
+            let args: FlowArgs = parse(call.args)?;
+            let security = security(call.account()?)?;
+            security
+                .deny_qr_scanned(&args.user_id, &args.flow_id)
+                .await
+                .unit()
+        })),
         "dismiss_sas_verification" => Ok(Box::pin(async move {
             let args: FlowArgs = parse(call.args)?;
             security(call.account()?)?.dismiss_verification(&args.user_id, &args.flow_id);

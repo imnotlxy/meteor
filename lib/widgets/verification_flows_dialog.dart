@@ -6,10 +6,12 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/theme/app_theme.dart';
 
-/// The app-wide emoji verification dialog. It lists every flow the hub
-/// tracks, whoever started it: requests to answer or withdraw, the emoji
-/// comparison, and each outcome until the user dismisses it. Closes itself
+/// The app-wide verification dialog. It lists every flow the hub tracks,
+/// whoever started it: requests to answer or withdraw, the QR code for the
+/// other device to scan, the emoji comparison, and each outcome until the
+/// user dismisses it. Closes itself
 /// once no flow is left.
 class VerificationFlowsDialog extends StatefulWidget {
   final ValueListenable<List<VerificationFlow>> flows;
@@ -110,6 +112,10 @@ class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
                         unawaited(_run(flow, Hub.confirmSasVerification)),
                     onMismatch: () =>
                         unawaited(_run(flow, Hub.mismatchSasVerification)),
+                    onConfirmScan: () =>
+                        unawaited(_run(flow, Hub.confirmQrVerification)),
+                    onDenyScan: () =>
+                        unawaited(_run(flow, Hub.denyQrVerification)),
                     onDismiss: () =>
                         unawaited(_run(flow, Hub.dismissSasVerification)),
                   ),
@@ -144,6 +150,8 @@ String _title(AppLocalizations l10n, VerificationFlow flow) =>
         l10n.verificationRequestsTitle(1),
       VerificationFlowState.requested ||
       VerificationFlowState.ready => l10n.verificationWaitingTitle,
+      VerificationFlowState.showingQrCode => l10n.verificationQrTitle,
+      VerificationFlowState.qrScanned => l10n.verificationQrScannedTitle,
       VerificationFlowState.readyToCompare ||
       VerificationFlowState.confirmed => l10n.sasCompareEmojis,
       VerificationFlowState.done => l10n.verificationDoneTitle,
@@ -160,6 +168,8 @@ class _VerificationFlowEntry extends StatelessWidget {
   final VoidCallback onCancel;
   final VoidCallback onConfirm;
   final VoidCallback onMismatch;
+  final VoidCallback onConfirmScan;
+  final VoidCallback onDenyScan;
   final VoidCallback onDismiss;
 
   const _VerificationFlowEntry({
@@ -171,6 +181,8 @@ class _VerificationFlowEntry extends StatelessWidget {
     required this.onCancel,
     required this.onConfirm,
     required this.onMismatch,
+    required this.onConfirmScan,
+    required this.onDenyScan,
     required this.onDismiss,
   });
 
@@ -178,6 +190,7 @@ class _VerificationFlowEntry extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final error = this.error;
+    final qrCode = flow.qrCode;
     final l10n = context.l10n;
     final party = flow.isSelfVerification ? 'self' : 'user';
 
@@ -190,6 +203,14 @@ class _VerificationFlowEntry extends StatelessWidget {
         flow.userId,
       ),
       VerificationFlowState.ready => l10n.verificationWaitingToStart,
+      VerificationFlowState.showingQrCode => l10n.verificationQrScanPrompt(
+        party,
+        flow.userId,
+      ),
+      VerificationFlowState.qrScanned => l10n.verificationQrScannedPrompt(
+        party,
+        flow.userId,
+      ),
       VerificationFlowState.readyToCompare => null,
       VerificationFlowState.confirmed => l10n.sasWaitingForOtherDevice,
       VerificationFlowState.done => l10n.verificationDone(party, flow.userId),
@@ -207,6 +228,10 @@ class _VerificationFlowEntry extends StatelessWidget {
         ],
         if (message != null)
           _isWaiting ? _WaitingMessage(message) : Text(message),
+        if (qrCode != null) ...[
+          const SizedBox(height: 12),
+          Center(child: VerificationQrCodeView(code: qrCode)),
+        ],
         if (flow.emojis.isNotEmpty) ...[
           const SizedBox(height: 12),
           Wrap(
@@ -272,6 +297,25 @@ class _VerificationFlowEntry extends StatelessWidget {
       ],
       VerificationFlowState.requested ||
       VerificationFlowState.ready => [cancel],
+      VerificationFlowState.showingQrCode => [
+        cancel,
+        if (flow.canStart)
+          TextButton(
+            onPressed: isBusy ? null : onStart,
+            child: Text(l10n.verificationUseEmojiInstead),
+          ),
+      ],
+      VerificationFlowState.qrScanned => [
+        TextButton(
+          onPressed: isBusy ? null : onDenyScan,
+          child: Text(l10n.verificationQrScanDeny),
+        ),
+        _PrimaryButton(
+          isBusy: isBusy,
+          onPressed: onConfirmScan,
+          label: l10n.verificationQrScanConfirm,
+        ),
+      ],
       VerificationFlowState.readyToCompare => [
         cancel,
         TextButton(
@@ -379,4 +423,96 @@ class _EmojiChip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A verification QR code with its quiet zone, as large as fits up to
+/// [_maxSide], in whole logical pixels per module so no seams show between
+/// them.
+class VerificationQrCodeView extends StatelessWidget {
+  final VerificationQrCode code;
+
+  const VerificationQrCodeView({required this.code, super.key});
+
+  static const _quietZone = 4;
+  static const _maxSide = 280.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = QrCodeColors.of(context);
+    final modulesPerSide = code.size + 2 * _quietZone;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final available = constraints.maxWidth.isFinite
+            ? constraints.maxWidth.clamp(0.0, _maxSide)
+            : _maxSide;
+        final modulePixels = (available / modulesPerSide).floorToDouble().clamp(
+          1.0,
+          double.infinity,
+        );
+        final side = modulePixels * modulesPerSide;
+        return Semantics(
+          label: context.l10n.verificationQrCodeLabel,
+          image: true,
+          child: CustomPaint(
+            size: Size.square(side),
+            painter: _QrCodePainter(
+              code: code,
+              quietZone: _quietZone,
+              modulePixels: modulePixels,
+              module: colors.module,
+              background: colors.background,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _QrCodePainter extends CustomPainter {
+  final VerificationQrCode code;
+  final int quietZone;
+  final double modulePixels;
+  final Color module;
+  final Color background;
+
+  const _QrCodePainter({
+    required this.code,
+    required this.quietZone,
+    required this.modulePixels,
+    required this.module,
+    required this.background,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = background);
+    final dark = Path();
+    for (var row = 0; row < code.size; row++) {
+      for (var column = 0; column < code.size; column++) {
+        if (!code.isDark(row, column)) continue;
+        dark.addRect(
+          Rect.fromLTWH(
+            (column + quietZone) * modulePixels,
+            (row + quietZone) * modulePixels,
+            modulePixels,
+            modulePixels,
+          ),
+        );
+      }
+    }
+    canvas.drawPath(
+      dark,
+      Paint()
+        ..color = module
+        ..isAntiAlias = false,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_QrCodePainter oldDelegate) =>
+      oldDelegate.code != code ||
+      oldDelegate.modulePixels != modulePixels ||
+      oldDelegate.module != module ||
+      oldDelegate.background != background;
 }

@@ -1,12 +1,21 @@
-//! Emoji (SAS) verification, driven by the state of its verification request.
+//! Emoji (SAS) and QR code verification, driven by the state of its
+//! verification request.
 //!
 //! Every flow has its own slot, keyed by the other user and the flow ID, so
 //! concurrent flows never overwrite each other. One task per flow follows the
-//! request's `changes()` and its current SAS. When both sides start SAS the
-//! machine keeps one of the starts and the request transitions again, and the
-//! task switches to whichever SAS was kept.
+//! request's `changes()` and its current SAS or QR code. When both sides start
+//! SAS the machine keeps one of the starts and the request transitions again,
+//! and the task switches to whichever SAS was kept.
 //!
-//! Only the requester starts on its own. The machine cancels both sides when
+//! This device shows QR codes but has no scanner yet, so it never says it can
+//! scan one. A QR code is created as soon as a request is ready and the other
+//! side can scan: by the requester when the ready event comes, and by the
+//! accepter as it accepts. That only changes the request in memory, so it
+//! needs no ordering with the other side. A start of SAS by either side
+//! replaces a QR code that has not been scanned.
+//!
+//! Only the requester starts SAS on its own, and only when it shows no QR
+//! code. The machine cancels both sides when
 //! a start is created after the other side's start was processed, so it must
 //! start before processing anything the other side sent after its ready
 //! event: the requester starts while the ready event is delivered, which
@@ -27,15 +36,17 @@
 //! whose key is missing is held until its key arrives, for as long as a
 //! verification can live at all: it may be a request or a step.
 //!
-//! The other side's done event moves the request to done whatever its SAS is
-//! at, so only the SAS tells whether this side is done, and a done event
-//! before this side confirmed is cancelled. One after this side confirmed but
-//! ahead of the other side's MAC is allowed, and waits in
+//! The other side's done event moves the request to done whatever its SAS or
+//! QR code is at, so only the SAS or QR code tells whether this side is done,
+//! and a done event before this side confirmed is cancelled. One after this
+//! side confirmed but ahead of the other side's MAC is allowed, and waits in
 //! [`super::early_dones`] for the MAC. The SAS turns done before the machine
 //! writes the trust it brings, which writes nothing when what was compared
 //! changed meanwhile or the write fails, so the flow waits for the machine to
 //! let go of the guard and the flow steps and then looks whether the trust
-//! is stored. Cancels look again under both as well.
+//! is stored. A QR code turns done only after that write, which the machine
+//! does after reading the confirmed state, so cancels go under the guard and
+//! the flow steps as well and look again there.
 //!
 //! A flow that timed out ends when [`verification_timeout`] says so, not with
 //! whichever sync comes next.
@@ -52,9 +63,9 @@ use super::{
 use futures_util::{Stream, StreamExt};
 use matrix_sdk_common::deserialized_responses::DecryptedRoomEvent;
 use matrix_sdk_crypto::{
-    CryptoStoreError, DecryptionSettings, RoomEventDecryptionResult, Sas, SasState,
-    TrustRequirement, UserIdentity, UserIdentityData, VerificationRequest,
-    VerificationRequestState,
+    CryptoStoreError, DecryptionSettings, QrVerification, QrVerificationState,
+    RoomEventDecryptionResult, Sas, SasState, TrustRequirement, UserIdentity, UserIdentityData,
+    Verification, VerificationRequest, VerificationRequestState,
     types::{
         events::room::encrypted::EncryptedEvent,
         requests::{AnyOutgoingRequest, OutgoingVerificationRequest},
@@ -62,7 +73,7 @@ use matrix_sdk_crypto::{
 };
 use meteor_dto::{
     ErrorCode, HubError, VerificationCancelCodeData, VerificationCancellationData,
-    VerificationEmojiData, VerificationFlowData, VerificationFlowStateData,
+    VerificationEmojiData, VerificationFlowData, VerificationFlowStateData, VerificationQrCodeData,
 };
 use meteor_net::NetError;
 use ruma::{
@@ -110,6 +121,12 @@ struct Flow {
     device_hint: String,
     request: VerificationRequest,
     sas: Option<Sas>,
+    qr: Option<QrVerification>,
+    /// What `qr` shows, made once.
+    qr_code: Option<VerificationQrCodeData>,
+    /// Whether the user said the device that scanned our QR code did not show
+    /// success, which goes out as a plain cancel by the user.
+    denied_scan: bool,
     /// Whether the user said the emoji differ. The machine sends the same
     /// mismatched-SAS cancel when its own MAC check fails, which must not be
     /// shown as the user's report.
@@ -287,8 +304,14 @@ pub struct RoomTimeline<'a, T> {
     pub gap_before: Option<&'a str>,
 }
 
-fn only_sas() -> Vec<VerificationMethod> {
-    vec![VerificationMethod::SasV1]
+/// Scanning waits for the in-app scanner, and a side that says it can scan
+/// gets QR codes to scan instead of emoji to compare.
+fn our_methods() -> Vec<VerificationMethod> {
+    vec![
+        VerificationMethod::SasV1,
+        VerificationMethod::QrCodeShowV1,
+        VerificationMethod::ReciprocateV1,
+    ]
 }
 
 fn store_failure(context: &str, error: &CryptoStoreError) -> HubError {
@@ -302,6 +325,16 @@ fn no_verification() -> HubError {
 fn no_sas() -> HubError {
     HubError::not_found("No active emoji verification")
 }
+
+fn no_qr() -> HubError {
+    HubError::not_found("No active QR code verification")
+}
+
+fn guard_failure(error: impl std::fmt::Display) -> HubError {
+    HubError::new(ErrorCode::Unknown, error.to_string())
+}
+
+type StepChanges = Option<Pin<Box<dyn Stream<Item = ()> + Send>>>;
 
 impl Security {
     /// Moves on with the rooms of the verifications under way, which have to
@@ -653,7 +686,7 @@ impl Security {
         if !request.we_started() {
             return;
         }
-        match self.start_sas_if_ready(&request).await {
+        match self.show_qr_code_or_start_sas(&request).await {
             Ok(Some(outgoing)) => {
                 let this = self.clone();
                 self.tasks.spawn(async move {
@@ -708,6 +741,9 @@ impl Security {
                 device_hint,
                 request: request.clone(),
                 sas: None,
+                qr: None,
+                qr_code: None,
+                denied_scan: false,
                 reported_mismatch: false,
                 outcome: None,
             });
@@ -726,46 +762,75 @@ impl Security {
         let _flow_over = flow_over.clone().drop_guard();
         loop {
             // The streamed states can lag behind, so what counts is the
-            // current one. Each transition may hand over another SAS, so it is
-            // looked up afresh and subscribed to before its state is read.
+            // current one. Each transition may hand over another SAS or a QR
+            // code, so it is looked up afresh and subscribed to before its
+            // state is read.
             super::pause::at("crypto.verification.flow_looks").await;
             let request_state = request.state();
-            let sas = self.sas_of(&request);
-            let mut sas_changes = sas.as_ref().map(|sas| Box::pin(sas.changes()));
+            let verification = self.verification_of(&request);
+            let sas = verification
+                .clone()
+                .and_then(Verification::sas_v1)
+                .map(|sas| *sas);
+            let qr = verification.and_then(Verification::qr_v1).map(|qr| *qr);
+            let mut step_changes: StepChanges = match (&sas, &qr) {
+                (Some(sas), _) => Some(Box::pin(sas.changes().map(|_| ()))),
+                (None, Some(qr)) => Some(Box::pin(qr.changes().map(|_| ()))),
+                (None, None) => None,
+            };
             let transitioned = matches!(
                 request_state,
                 VerificationRequestState::Transitioned { .. } | VerificationRequestState::Done
             );
-            match (&request_state, &sas) {
-                (_, Some(sas)) if transitioned => {
+            match (&request_state, &sas, &qr) {
+                (_, Some(sas), _) if transitioned => {
                     let current = sas.clone();
                     self.verification.update(
                         request.other_user(),
                         request.flow_id().as_str(),
-                        |flow| flow.sas = Some(current),
+                        |flow| {
+                            flow.sas = Some(current);
+                            flow.qr = None;
+                            flow.qr_code = None;
+                        },
                     );
                     self.accept_sas_if_started(&request, sas, &flow_over);
                 }
-                (VerificationRequestState::Transitioned { .. }, None) => {
+                (_, None, Some(qr)) if transitioned => {
+                    if let Err(error) = self.follow_qr(&request, qr) {
+                        self.fail_flow(&request, error);
+                    }
+                }
+                (VerificationRequestState::Transitioned { .. }, None, None) => {
                     let error = HubError::new(
                         ErrorCode::Unsupported,
                         "The other device chose an unsupported verification method",
                     );
                     self.fail_flow(&request, error);
                 }
-                (VerificationRequestState::Done, None) => {
+                (VerificationRequestState::Done, None, None) => {
                     let error = failure("The verification ended without a verification method");
                     self.fail_flow(&request, error);
                 }
-                (VerificationRequestState::Cancelled(info), _) => {
+                (VerificationRequestState::Cancelled(info), ..) => {
                     let cancelled = self.cancellation(&request, info);
                     self.finish_flow(&request, FlowOutcome::Cancelled(cancelled));
                 }
                 _ => {}
             }
-            if let Some(sas) = &sas
-                && let Err(error) = self.end_with_sas(&request, sas).await
-            {
+            let (is_done, cancel_info) = match (&sas, &qr) {
+                (Some(sas), _) => (sas.is_done(), sas.cancel_info()),
+                (None, Some(qr)) => (qr.is_done(), qr.cancel_info()),
+                (None, None) => (false, None),
+            };
+            if is_done {
+                if let Err(error) = self.finish_done(&request, sas.as_ref()).await {
+                    self.fail_flow(&request, error);
+                }
+            } else if let Some(info) = cancel_info {
+                let cancelled = self.cancellation(&request, &info);
+                self.finish_flow(&request, FlowOutcome::Cancelled(cancelled));
+            } else if let Err(error) = self.cancel_early_done(&request).await {
                 self.fail_flow(&request, error);
             }
 
@@ -787,7 +852,7 @@ impl Security {
                         return;
                     }
                 }
-                Some(_) = next_sas_change(&mut sas_changes) => {}
+                Some(()) = next_step_change(&mut step_changes) => {}
                 () = verification_timeout::of_flow(&request, sas.as_ref()) => {
                     self.go_over_verifications().await;
                 }
@@ -801,67 +866,55 @@ impl Security {
         }
     }
 
-    /// The SAS the request transitioned into. The other side's done event
-    /// moves the request on whatever state its SAS is in, after which the
-    /// request no longer hands it out, and the machine forgets it once it
-    /// ended, so the flow keeps it.
-    fn sas_of(&self, request: &VerificationRequest) -> Option<Sas> {
+    /// What the request transitioned into. The other side's done event moves
+    /// the request on whatever state its SAS or QR code is in, after which
+    /// the request no longer hands it out, and the machine forgets it once it
+    /// ended, so the flow keeps it. Only that verification tells whether this
+    /// side is done: it may ignore the done event as too early, or still be
+    /// writing the trust it brings.
+    fn verification_of(&self, request: &VerificationRequest) -> Option<Verification> {
         let user_id = request.other_user();
         let flow_id = request.flow_id().as_str();
-        let verification = match request.state() {
-            VerificationRequestState::Transitioned { verification, .. } => verification,
+        match request.state() {
+            VerificationRequestState::Transitioned { verification, .. } => Some(verification),
             VerificationRequestState::Done => {
-                let kept = self
-                    .verification
-                    .find(user_id.as_str(), flow_id)
-                    .and_then(|flow| flow.sas);
-                if kept.is_some() {
-                    return kept;
-                }
-                self.driver.machine().get_verification(user_id, flow_id)?
+                let kept = self.verification.find(user_id.as_str(), flow_id);
+                let kept = kept.and_then(|flow| match (flow.sas, flow.qr) {
+                    (Some(sas), _) => Some(Verification::SasV1(Box::new(sas))),
+                    (None, Some(qr)) => Some(Verification::QrV1(Box::new(qr))),
+                    (None, None) => None,
+                });
+                kept.or_else(|| self.driver.machine().get_verification(user_id, flow_id))
             }
-            _ => return None,
-        };
-        verification.sas_v1().map(|sas| *sas)
+            _ => None,
+        }
     }
 
-    /// Ends the flow once its SAS ended. A done SAS only counts once the
-    /// machine wrote the trust it brings (see the module docs). A done event
-    /// the SAS ignored as too early is cancelled.
-    async fn end_with_sas(&self, request: &VerificationRequest, sas: &Sas) -> Result<(), HubError> {
-        if sas.is_done() {
-            super::pause::at("crypto.verification.done_looks_again").await;
-            self.under_flow_steps(|| ()).await?;
-            let outcome = match self.trusts_what_was_compared(sas).await? {
-                true => FlowOutcome::Done,
-                false => FlowOutcome::Cancelled(VerificationCancellationData {
-                    user_id: request.other_user().to_string(),
-                    flow_id: request.flow_id().as_str().to_owned(),
-                    is_self_verification: request.is_self_verification(),
-                    cancelled_by_us: true,
-                    code: VerificationCancelCodeData::KeyMismatch,
-                    reason: TRUST_NOT_WRITTEN.to_owned(),
-                }),
-            };
-            self.finish_flow(request, outcome);
-            return Ok(());
-        }
-        if let Some(info) = sas.cancel_info() {
-            let cancelled = self.cancellation(request, &info);
-            self.finish_flow(request, FlowOutcome::Cancelled(cancelled));
-            return Ok(());
-        }
-        let ended_early = || request.is_done() && !takes_done(sas);
-        if !ended_early() {
-            return Ok(());
-        }
-        let cancel = self
-            .under_flow_steps(|| match ended_early() {
-                true => sas.cancel_with_code(CancelCode::UnexpectedMessage),
-                false => None,
-            })
-            .await?;
-        self.send_cancel(request.other_user(), cancel);
+    /// A done SAS only counts once the machine wrote the trust it brings (see
+    /// the module docs).
+    async fn finish_done(
+        &self,
+        request: &VerificationRequest,
+        sas: Option<&Sas>,
+    ) -> Result<(), HubError> {
+        super::pause::at("crypto.verification.done_looks_again").await;
+        self.under_flow_steps(|| ()).await?;
+        let trusted = match sas {
+            Some(sas) => self.trusts_what_was_compared(sas).await?,
+            None => true,
+        };
+        let outcome = match trusted {
+            true => FlowOutcome::Done,
+            false => FlowOutcome::Cancelled(VerificationCancellationData {
+                user_id: request.other_user().to_string(),
+                flow_id: request.flow_id().as_str().to_owned(),
+                is_self_verification: request.is_self_verification(),
+                cancelled_by_us: true,
+                code: VerificationCancelCodeData::KeyMismatch,
+                reason: TRUST_NOT_WRITTEN.to_owned(),
+            }),
+        };
+        self.finish_flow(request, outcome);
         Ok(())
     }
 
@@ -955,21 +1008,71 @@ impl Security {
         })
     }
 
+    /// The other side may only say it is done once this side confirmed, so
+    /// a done event before that is cancelled, as the spec asks of an
+    /// unexpected message, instead of leaving the flow waiting.
+    async fn cancel_early_done(&self, request: &VerificationRequest) -> Result<(), HubError> {
+        let ended_early = || {
+            request.is_done()
+                && self
+                    .verification_of(request)
+                    .is_some_and(|verification| !takes_done(&verification))
+        };
+        if !ended_early() {
+            return Ok(());
+        }
+        let cancel = self
+            .under_flow_steps(|| match ended_early() {
+                true => cancel_now(
+                    self.verification_of(request),
+                    request,
+                    CancelCode::UnexpectedMessage,
+                ),
+                false => None,
+            })
+            .await?;
+        self.send_cancel(request.other_user(), cancel);
+        Ok(())
+    }
+
     /// Runs `step` the way the machine takes in the other side's steps: under
-    /// the guard and the flow steps, so it sees what they left and not what
-    /// they are in the middle of. Whatever `step` leaves to send goes out
-    /// after both are let go.
+    /// the guard and the flow steps. A cancel in between the machine reading
+    /// a confirmed verification and writing the trust it brings would be
+    /// overwritten with done, so cancels look at the flow again in here.
+    /// Whatever `step` leaves to send goes out after both are let go.
     async fn under_flow_steps<T>(&self, step: impl FnOnce() -> T) -> Result<T, HubError> {
-        let guard = self
-            .driver
-            .guard()
-            .await
-            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+        let guard = self.driver.guard().await.map_err(guard_failure)?;
         let flow_steps = self.driver.inner.flow_steps.lock().await;
         let stepped = step();
         drop(flow_steps);
         drop(guard);
         Ok(stepped)
+    }
+
+    /// Keeps the QR code the flow transitioned into, and what it shows while
+    /// it waits to be scanned.
+    fn follow_qr(
+        &self,
+        request: &VerificationRequest,
+        qr: &QrVerification,
+    ) -> Result<(), HubError> {
+        let shown = self
+            .verification
+            .find(request.other_user().as_str(), request.flow_id().as_str())
+            .and_then(|flow| flow.qr_code);
+        let qr_code = match shown {
+            Some(shown) => Some(shown),
+            None if matches!(qr.state(), QrVerificationState::Started) => Some(qr_code_data(qr)?),
+            None => None,
+        };
+        let current = qr.clone();
+        self.verification
+            .update(request.other_user(), request.flow_id().as_str(), |flow| {
+                flow.sas = None;
+                flow.qr = Some(current);
+                flow.qr_code = qr_code;
+            });
+        Ok(())
     }
 
     fn finish_flow(&self, request: &VerificationRequest, outcome: FlowOutcome) {
@@ -1032,52 +1135,90 @@ impl Security {
         request: &VerificationRequest,
         info: &matrix_sdk_crypto::CancelInfo,
     ) -> VerificationCancellationData {
-        let reported_mismatch = self
+        let flow = self
             .verification
-            .find(request.other_user().as_str(), request.flow_id().as_str())
-            .is_some_and(|flow| flow.reported_mismatch);
+            .find(request.other_user().as_str(), request.flow_id().as_str());
+        let reported_mismatch = flow.as_ref().is_some_and(|flow| flow.reported_mismatch);
+        let denied_scan = flow.as_ref().is_some_and(|flow| flow.denied_scan);
+        let code = if denied_scan && info.cancelled_by_us() {
+            VerificationCancelCodeData::ScanNotConfirmed
+        } else {
+            our_cancel_code_data(
+                info.cancel_code(),
+                info.cancelled_by_us(),
+                reported_mismatch,
+            )
+        };
         VerificationCancellationData {
             user_id: request.other_user().to_string(),
             flow_id: request.flow_id().as_str().to_owned(),
             is_self_verification: request.is_self_verification(),
             cancelled_by_us: info.cancelled_by_us(),
-            code: our_cancel_code_data(
-                info.cancel_code(),
-                info.cancelled_by_us(),
-                reported_mismatch,
-            ),
+            code,
             reason: info.reason().to_owned(),
         }
     }
 
-    /// Only a request that is still ready is started (see the module docs).
-    /// Leaves the sending to the caller, which may not wait for the network.
-    async fn start_sas_if_ready(
+    /// What the requester does once its request is ready: shows a QR code if
+    /// the other side can scan one, and starts SAS otherwise. Leaves the
+    /// sending to the caller, which may not wait for the network.
+    async fn show_qr_code_or_start_sas(
         &self,
         request: &VerificationRequest,
     ) -> Result<Option<OutgoingVerificationRequest>, HubError> {
-        let guard = self
-            .driver
-            .guard()
-            .await
-            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+        let guard = self.driver.guard().await.map_err(guard_failure)?;
         let flow_steps = self.driver.inner.flow_steps.lock().await;
         let VerificationRequestState::Ready { their_methods, .. } = request.state() else {
             return Ok(None);
         };
-        if !their_methods.contains(&VerificationMethod::SasV1) {
-            return Err(HubError::new(
-                ErrorCode::Unsupported,
-                "The other device does not support emoji verification",
-            ));
+        if their_methods.contains(&VerificationMethod::QrCodeScanV1)
+            && show_qr_code(request).await?
+        {
+            return Ok(None);
         }
-        let started = request
-            .start_sas()
-            .await
-            .map_err(|error| store_failure("Failed to start emoji verification", &error))?;
+        let started = start_sas(request, &their_methods).await?;
         drop(flow_steps);
         drop(guard);
-        Ok(started.map(|(_, outgoing)| outgoing))
+        Ok(started)
+    }
+
+    /// What the accepter does once it accepted, if the other side can scan.
+    async fn show_qr_code_if_ready(&self, request: &VerificationRequest) -> Result<(), HubError> {
+        let guard = self.driver.guard().await.map_err(guard_failure)?;
+        let flow_steps = self.driver.inner.flow_steps.lock().await;
+        if let VerificationRequestState::Ready { their_methods, .. } = request.state()
+            && their_methods.contains(&VerificationMethod::QrCodeScanV1)
+        {
+            show_qr_code(request).await?;
+        }
+        drop(flow_steps);
+        drop(guard);
+        Ok(())
+    }
+
+    /// Only a request that is still ready, or shows a QR code nobody scanned,
+    /// is started (see the module docs). Leaves the sending to the caller,
+    /// which may not wait for the network.
+    async fn start_sas_if_ready(
+        &self,
+        request: &VerificationRequest,
+    ) -> Result<Option<OutgoingVerificationRequest>, HubError> {
+        let guard = self.driver.guard().await.map_err(guard_failure)?;
+        let flow_steps = self.driver.inner.flow_steps.lock().await;
+        let their_methods = match request.state() {
+            VerificationRequestState::Ready { their_methods, .. } => their_methods,
+            VerificationRequestState::Transitioned {
+                verification: Verification::QrV1(qr),
+                ..
+            } if matches!(qr.state(), QrVerificationState::Started) => {
+                request.their_supported_methods().unwrap_or_default()
+            }
+            _ => return Ok(None),
+        };
+        let started = start_sas(request, &their_methods).await?;
+        drop(flow_steps);
+        drop(guard);
+        Ok(started)
     }
 
     /// Accepts the other side's start; our own SAS waits for them instead.
@@ -1142,7 +1283,7 @@ impl Security {
             .await
             .map_err(|error| store_failure("Failed to load device", &error))?
             .ok_or_else(|| HubError::not_found("Device not found"))?;
-        let (request, outgoing) = device.request_verification_with_methods(only_sas());
+        let (request, outgoing) = device.request_verification_with_methods(our_methods());
         drop(machine);
         let flow_id = request.flow_id().as_str().to_owned();
         self.track_request(user_id, device_id.to_owned(), request);
@@ -1175,10 +1316,10 @@ impl Security {
         drop(machine);
         let request = match identity {
             matrix_sdk_crypto::UserIdentity::Own(own) => {
-                let (request, outgoing) =
-                    own.request_verification_with_methods(only_sas())
-                        .await
-                        .map_err(|error| store_failure("Failed to request verification", &error))?;
+                let (request, outgoing) = own
+                    .request_verification_with_methods(our_methods())
+                    .await
+                    .map_err(|error| store_failure("Failed to request verification", &error))?;
                 self.send_verification(outgoing).await?;
                 request
             }
@@ -1186,13 +1327,13 @@ impl Security {
                 let room_id = direct_chat.await?;
                 let room_id = RoomId::parse(room_id)
                     .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
-                let content = other.verification_request_content(Some(only_sas()));
+                let content = other.verification_request_content(Some(our_methods()));
                 let event_id = self
                     .room_events
                     .send_verification_request(&self.outgoing, &room_id, content)
                     .await
                     .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
-                other.request_verification(&room_id, &event_id, Some(only_sas()))
+                other.request_verification(&room_id, &event_id, Some(our_methods()))
             }
         };
         let flow_id = request.flow_id().as_str().to_owned();
@@ -1207,12 +1348,17 @@ impl Security {
             .ok_or_else(no_verification)
     }
 
-    /// Accepts an incoming request and waits for the other side to start SAS
-    /// (see the module docs).
+    /// Accepts an incoming request and shows a QR code if the other side can
+    /// scan one. Otherwise it waits for the other side to start SAS (see the
+    /// module docs).
     pub async fn accept_verification(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
         let flow = self.flow(user_id, flow_id)?;
-        self.send_verification_if_any(flow.request.accept_with_methods(only_sas()))
+        self.send_verification_if_any(flow.request.accept_with_methods(our_methods()))
             .await?;
+        if let Err(error) = self.show_qr_code_if_ready(&flow.request).await {
+            self.fail_flow(&flow.request, error.clone());
+            return Err(error);
+        }
         self.status_changed();
         Ok(())
     }
@@ -1236,7 +1382,8 @@ impl Security {
     }
 
     /// Declines, withdraws or aborts the flow at whatever stage it is; the
-    /// other side is told either way.
+    /// other side is told either way. A flow that got done meanwhile stays
+    /// done.
     pub async fn cancel_verification(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
         let cancel = self
             .under_flow_steps(|| {
@@ -1244,7 +1391,12 @@ impl Security {
                     .verification
                     .find(user_id, flow_id)
                     .filter(|flow| flow.outcome.is_none() && !flow.request.is_cancelled())?;
-                Some((flow.request.other_user().to_owned(), flow.request.cancel()))
+                let cancel = cancel_now(
+                    self.verification_of(&flow.request),
+                    &flow.request,
+                    CancelCode::User,
+                );
+                Some((flow.request.other_user().to_owned(), cancel))
             })
             .await?;
         if let Some((other_user, cancel)) = cancel {
@@ -1296,6 +1448,38 @@ impl Security {
         Ok(())
     }
 
+    /// The user saw the device that scanned our QR code show success, which
+    /// the other side learns from our done event.
+    pub async fn confirm_qr_scanned(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
+        let qr = self.flow(user_id, flow_id)?.qr.ok_or_else(no_qr)?;
+        let guard = self.driver.guard().await.map_err(guard_failure)?;
+        let flow_steps = self.driver.inner.flow_steps.lock().await;
+        let confirmed = qr.confirm_scanning();
+        drop(flow_steps);
+        drop(guard);
+        self.send_verification_if_any(confirmed).await
+    }
+
+    /// The device that scanned our QR code did not show success, so whatever
+    /// it scanned was not what this device showed.
+    pub async fn deny_qr_scanned(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
+        let qr = self.flow(user_id, flow_id)?.qr.ok_or_else(no_qr)?;
+        let cancel = self
+            .under_flow_steps(|| {
+                if !matches!(qr.state(), QrVerificationState::Scanned) {
+                    return None;
+                }
+                // Marked before cancelling: the flow's task may see the
+                // cancel first.
+                self.verification
+                    .update(qr.other_user_id(), flow_id, |flow| flow.denied_scan = true);
+                qr.cancel_with_code(CancelCode::User)
+            })
+            .await?;
+        self.send_cancel(qr.other_user_id(), cancel);
+        Ok(())
+    }
+
     /// Forgets a finished flow once the UI has shown its outcome.
     pub fn dismiss_verification(&self, user_id: &str, flow_id: &str) {
         let dismissed = {
@@ -1320,24 +1504,95 @@ fn failure(message: &str) -> HubError {
 
 /// Whether a done event of the other side fits where this side is: it comes
 /// once this side confirmed, and changes nothing after the end.
-fn takes_done(sas: &Sas) -> bool {
-    sas.is_done() || sas.is_cancelled() || matches!(sas.state(), SasState::Confirmed)
+fn takes_done(verification: &Verification) -> bool {
+    if verification.is_done() || verification.is_cancelled() {
+        return true;
+    }
+    match verification {
+        Verification::SasV1(sas) => matches!(sas.state(), SasState::Confirmed),
+        Verification::QrV1(qr) => matches!(
+            qr.state(),
+            QrVerificationState::Confirmed | QrVerificationState::Reciprocated
+        ),
+        _ => true,
+    }
 }
 
-async fn next_sas_change(
-    changes: &mut Option<Pin<Box<impl Stream<Item = SasState>>>>,
-) -> Option<SasState> {
+/// What cancels a flow now: its verification once it has one, its request
+/// before. Only the user cancels a request without a verification.
+fn cancel_now(
+    verification: Option<Verification>,
+    request: &VerificationRequest,
+    code: CancelCode,
+) -> Option<OutgoingVerificationRequest> {
+    match verification {
+        Some(verification) if verification.is_done() || verification.is_cancelled() => None,
+        Some(Verification::SasV1(sas)) => sas.cancel_with_code(code),
+        Some(Verification::QrV1(qr)) => qr.cancel_with_code(code),
+        Some(_) => None,
+        None => request.cancel(),
+    }
+}
+
+async fn next_step_change(changes: &mut StepChanges) -> Option<()> {
     match changes {
         Some(changes) => changes.next().await,
         None => std::future::pending().await,
     }
 }
 
+/// Generating changes the request only, and only if both sides can do it.
+/// Whether a QR code is shown now.
+async fn show_qr_code(request: &VerificationRequest) -> Result<bool, HubError> {
+    let shown = request
+        .generate_qr_code()
+        .await
+        .map_err(|error| store_failure("Failed to create the QR code", &error))?;
+    Ok(shown.is_some())
+}
+
+async fn start_sas(
+    request: &VerificationRequest,
+    their_methods: &[VerificationMethod],
+) -> Result<Option<OutgoingVerificationRequest>, HubError> {
+    if !their_methods.contains(&VerificationMethod::SasV1) {
+        return Err(HubError::new(
+            ErrorCode::Unsupported,
+            "The other device does not support emoji verification",
+        ));
+    }
+    let started = request
+        .start_sas()
+        .await
+        .map_err(|error| store_failure("Failed to start emoji verification", &error))?;
+    Ok(started.map(|(_, outgoing)| outgoing))
+}
+
+fn qr_code_data(qr: &QrVerification) -> Result<VerificationQrCodeData, HubError> {
+    let code = qr.to_qr_code().map_err(|error| {
+        HubError::new(
+            ErrorCode::Unknown,
+            format!("Failed to encode the QR code: {error}"),
+        )
+    })?;
+    let modules = code
+        .to_colors()
+        .into_iter()
+        .map(|color| color.select('1', '0'))
+        .collect();
+    Ok(VerificationQrCodeData {
+        size: code.width(),
+        modules,
+    })
+}
+
 fn flow_data(flow: &Flow) -> VerificationFlowData {
     let request_state = flow.request.state();
-    let device_id = match (&flow.sas, &request_state) {
-        (Some(sas), _) => sas.other_device().device_id().to_string(),
+    let device_id = match (&flow.sas, &flow.qr, &request_state) {
+        (Some(sas), ..) => sas.other_device().device_id().to_string(),
+        (None, Some(qr), _) => qr.other_device_id().to_string(),
         (
+            None,
             None,
             VerificationRequestState::Requested {
                 other_device_data, ..
@@ -1354,7 +1609,10 @@ fn flow_data(flow: &Flow) -> VerificationFlowData {
             VerificationFlowStateData::Cancelled,
             Some(cancellation.clone()),
         ),
-        None => (live_state(flow.sas.as_ref(), &request_state), None),
+        None => (
+            live_state(flow.sas.as_ref(), flow.qr.as_ref(), &request_state),
+            None,
+        ),
     };
     let emojis = match (&state, &flow.sas) {
         (
@@ -1375,10 +1633,24 @@ fn flow_data(flow: &Flow) -> VerificationFlowData {
         _ => Vec::new(),
     };
 
+    let qr_code = match state {
+        VerificationFlowStateData::ShowingQrCode => flow.qr_code.clone(),
+        _ => None,
+    };
+
     let we_started = flow.request.we_started();
-    let can_start = flow.outcome.is_none()
-        && !we_started
-        && matches!(request_state, VerificationRequestState::Ready { .. });
+    let they_compare_emoji = flow
+        .request
+        .their_supported_methods()
+        .is_some_and(|methods| methods.contains(&VerificationMethod::SasV1));
+    let can_start = match state {
+        VerificationFlowStateData::ShowingQrCode => they_compare_emoji,
+        _ => {
+            flow.outcome.is_none()
+                && !we_started
+                && matches!(request_state, VerificationRequestState::Ready { .. })
+        }
+    };
 
     VerificationFlowData {
         user_id: flow.user_id.to_string(),
@@ -1389,6 +1661,7 @@ fn flow_data(flow: &Flow) -> VerificationFlowData {
         is_self_verification: flow.request.is_self_verification(),
         state,
         emojis,
+        qr_code,
         cancellation,
     }
 }
@@ -1398,8 +1671,20 @@ fn flow_data(flow: &Flow) -> VerificationFlowData {
 /// the task records it.
 fn live_state(
     sas: Option<&Sas>,
+    qr: Option<&QrVerification>,
     request_state: &VerificationRequestState,
 ) -> VerificationFlowStateData {
+    if let Some(qr) = qr {
+        return match qr.state() {
+            QrVerificationState::Started => VerificationFlowStateData::ShowingQrCode,
+            QrVerificationState::Scanned => VerificationFlowStateData::QrScanned,
+            QrVerificationState::Confirmed | QrVerificationState::Reciprocated => {
+                VerificationFlowStateData::Confirmed
+            }
+            QrVerificationState::Done { .. } => VerificationFlowStateData::Confirmed,
+            QrVerificationState::Cancelled(_) => VerificationFlowStateData::Cancelled,
+        };
+    }
     if let Some(sas) = sas {
         return match sas.state() {
             SasState::Created { .. } | SasState::Started { .. } | SasState::Accepted { .. } => {
@@ -1415,7 +1700,7 @@ fn live_state(
             VerificationFlowStateData::Requested
         }
         // The other side saying it is done is no success of this side: only
-        // the flow's SAS and its outcome tell that.
+        // the flow's verification and its outcome tell that.
         VerificationRequestState::Ready { .. }
         | VerificationRequestState::Transitioned { .. }
         | VerificationRequestState::Done => VerificationFlowStateData::Ready,

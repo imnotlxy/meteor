@@ -92,6 +92,9 @@ class VerificationFlow {
   /// request and the other side has not started it.
   final bool canStart;
   final List<VerificationEmoji> emojis;
+
+  /// Set while [VerificationFlowState.showingQrCode].
+  final VerificationQrCode? qrCode;
   final VerificationCancellation? cancellation;
 
   const VerificationFlow({
@@ -103,11 +106,13 @@ class VerificationFlow {
     required this.state,
     this.canStart = false,
     this.emojis = const [],
+    this.qrCode,
     this.cancellation,
   });
 
   factory VerificationFlow.fromJson(JsonMap json) {
     final cancellation = json.mapOrNull('cancellation');
+    final qrCode = json.mapOrNull('qrCode');
     return VerificationFlow(
       userId: json.string('userId'),
       deviceId: json.string('deviceId'),
@@ -117,6 +122,7 @@ class VerificationFlow {
       state: enumFromJson(VerificationFlowState.values, json.string('state')),
       canStart: json.boolean('canStart'),
       emojis: json.list('emojis', VerificationEmoji.fromJson),
+      qrCode: qrCode == null ? null : VerificationQrCode.fromJson(qrCode),
       cancellation: cancellation == null
           ? null
           : VerificationCancellation.fromJson(cancellation),
@@ -130,9 +136,13 @@ class VerificationFlow {
 
 /// [ready] lasts until both sides exchanged keys, including while the side
 /// that did not start waits for the other one to begin the comparison.
+/// [showingQrCode] replaces it while this device shows a QR code, and
+/// [qrScanned] waits for the user to confirm what the scanning device shows.
 enum VerificationFlowState {
   requested,
   ready,
+  showingQrCode,
+  qrScanned,
   readyToCompare,
   confirmed,
   done,
@@ -213,6 +223,8 @@ class VerificationCancellation {
             ? reason
             : l10n.verificationCancelledWithReason(party, userId, reason),
       VerificationCancelCode.failed => reason,
+      VerificationCancelCode.scanNotConfirmed =>
+        l10n.verificationScanNotConfirmed(party, userId),
     };
   }
 }
@@ -233,6 +245,28 @@ enum VerificationCancelCode {
   mismatchedSas,
   other,
   failed,
+
+  /// The user said the device that scanned our QR code did not show success.
+  scanNotConfirmed,
+}
+
+/// The modules of a QR code, row by row, without its quiet zone.
+class VerificationQrCode {
+  final int size;
+  final List<bool> modules;
+
+  const VerificationQrCode({required this.size, required this.modules});
+
+  factory VerificationQrCode.fromJson(JsonMap json) {
+    return VerificationQrCode(
+      size: json.integer('size'),
+      modules: [
+        for (final unit in json.string('modules').codeUnits) unit == 0x31,
+      ],
+    );
+  }
+
+  bool isDark(int row, int column) => modules[row * size + column];
 }
 
 class VerificationEmoji {
