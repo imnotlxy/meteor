@@ -664,10 +664,8 @@ async fn a_trust_write_that_fails_is_no_success() {
     flushed(&first).await;
     second.synced().await;
     second.confirms(ALICE, &flow_id).await;
-    pause::fail_next("crypto.save.changes");
-
-    first.synced().await;
-
+    // The flow has the machine forget the SAS as soon as it ended, which
+    // can be before the sync below returns.
     let Some(Verification::SasV1(sas)) = first
         .device
         .driver
@@ -676,8 +674,12 @@ async fn a_trust_write_that_fails_is_no_success() {
     else {
         panic!("the first device compares no emoji");
     };
-    assert!(sas.is_done());
+    pause::fail_next("crypto.save.changes");
+
+    first.synced().await;
+
     let flow = until_ended(&first, &flow_id).await;
+    assert!(sas.is_done());
     assert!(
         cancelled_by_us_with(&flow, VerificationCancelCodeData::KeyMismatch),
         "{:?}",
