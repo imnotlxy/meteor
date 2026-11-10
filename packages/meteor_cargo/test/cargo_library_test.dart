@@ -230,6 +230,7 @@ esac
         CCompilerConfig? cCompiler,
         IOSSdk iOSSdk = IOSSdk.iPhoneOS,
         AppleVersion? deploymentVersion,
+        Map<String, Object?> userDefines = const {},
       }) {
         deploymentVersion ??= AppleVersion(13, minor: 3);
         final output = temp.uri.resolve('output/');
@@ -239,6 +240,12 @@ esac
             packageRoot: workspace,
             outputFile: output.resolve('output.json'),
             outputDirectoryShared: output.resolve('shared/'),
+            userDefines: PackageUserDefines(
+              workspacePubspec: PackageUserDefinesSource(
+                defines: userDefines,
+                basePath: workspace,
+              ),
+            ),
           )
           ..config.setupBuild(linkingEnabled: false)
           ..addExtension(
@@ -412,6 +419,43 @@ esac
           containsAllInOrder(['--target', 'aarch64-apple-ios-sim']),
         );
         expect(loggedEnvironment()['IPHONEOS_DEPLOYMENT_TARGET'], '15.0');
+      });
+
+      test('builds for the deployment target the app states', () async {
+        const defines = {
+          'ios_deployment_target': '16.4',
+          'macos_deployment_target': '12.0',
+        };
+
+        await build(input(OS.macOS, Architecture.arm64, userDefines: defines));
+        expect(loggedEnvironment()['MACOSX_DEPLOYMENT_TARGET'], '12.0');
+        expect(
+          loggedEnvironment(),
+          isNot(contains('IPHONEOS_DEPLOYMENT_TARGET')),
+        );
+
+        await build(input(OS.iOS, Architecture.arm64, userDefines: defines));
+        expect(loggedEnvironment()['IPHONEOS_DEPLOYMENT_TARGET'], '16.4');
+        expect(
+          loggedEnvironment(),
+          isNot(contains('MACOSX_DEPLOYMENT_TARGET')),
+        );
+      });
+
+      test('refuses a deployment target that is not a version', () async {
+        for (final target in [12.0, 12, '12', 'macOS 12.0']) {
+          await expectLater(
+            build(
+              input(
+                OS.macOS,
+                Architecture.arm64,
+                userDefines: {'macos_deployment_target': target},
+              ),
+            ),
+            throwsArgumentError,
+            reason: '$target',
+          );
+        }
       });
 
       test(

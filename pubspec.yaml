@@ -91,6 +91,17 @@ dev_dependencies:
   record_platform_interface: ^2.1.0
   analyzer: ^14.7.0
   nm: ^0.6.0
+  yaml: ^3.1.3
+
+# Flutter builds the Rust libraries for a deployment version of its own, so
+# the one the Xcode projects declare is repeated here for the build hooks.
+hooks:
+  user_defines:
+    meteor:
+      ios_deployment_target: "15.0"
+      macos_deployment_target: "12.0"
+    meteor_files:
+      macos_deployment_target: "12.0"
 
 flutter:
   generate: true

@@ -11,6 +11,11 @@ import 'package:hooks/hooks.dart';
 /// Flutter, `cargo nextest` and other checkouts sharing the sccache setup in
 /// `.cargo/config.toml` stay incremental. Only the target triple, the profile
 /// and, for Android, the NDK toolchain come from the hook input.
+///
+/// Flutter hands hooks a deployment version of its own for iOS and macOS, not
+/// the Xcode project's. An app whose project declares another one states it
+/// as the user-define `ios_deployment_target` or `macos_deployment_target` of
+/// the hook's package, and the library is built for that.
 final class CargoLibrary {
   const CargoLibrary({
     required this.crateDirectory,
@@ -99,7 +104,7 @@ final class CargoLibrary {
       cargo,
       arguments,
       workingDirectory: crateRoot.toFilePath(),
-      environment: {..._environment(code, target), ...environment},
+      environment: {..._environment(input, target), ...environment},
     );
     // Flutter reports a hook's stderr as errors, and cargo's progress goes there.
     final stderrDone = process.stderr.forEach(stdout.add);
@@ -218,21 +223,26 @@ final class CargoLibrary {
     return Uri.directory(home).resolve('.cargo/');
   }
 
-  Map<String, String> _environment(CodeConfig code, String target) {
+  Map<String, String> _environment(BuildInput input, String target) {
+    final code = input.config.code;
     switch (code.targetOS) {
       case OS.android:
         return _androidEnvironment(code, target);
       case OS.iOS:
         return {
           'IPHONEOS_DEPLOYMENT_TARGET': _deploymentTarget(
-            code.iOS.deploymentVersion,
+            input,
+            'ios_deployment_target',
+            () => code.iOS.deploymentVersion,
           ),
           ..._withoutXcodePath(),
         };
       case OS.macOS:
         return {
           'MACOSX_DEPLOYMENT_TARGET': _deploymentTarget(
-            code.macOS.deploymentVersion,
+            input,
+            'macos_deployment_target',
+            () => code.macOS.deploymentVersion,
           ),
           ..._withoutXcodePath(),
         };
@@ -241,11 +251,31 @@ final class CargoLibrary {
     }
   }
 
-  static String _deploymentTarget(AppleVersion version) => [
-    version.major,
-    version.minor,
-    if (version.patch != 0) version.patch,
-  ].join('.');
+  static String _deploymentTarget(
+    BuildInput input,
+    String define,
+    AppleVersion Function() fromFlutter,
+  ) {
+    switch (input.userDefines[define]) {
+      case null:
+        final version = fromFlutter();
+        return [
+          version.major,
+          version.minor,
+          if (version.patch != 0) version.patch,
+        ].join('.');
+      case final String version when _appleVersion.hasMatch(version):
+        return version;
+      case final other:
+        throw ArgumentError.value(
+          other,
+          define,
+          'must be a quoted version such as "12.0"',
+        );
+    }
+  }
+
+  static final _appleVersion = RegExp(r'^\d+\.\d+(\.\d+)?$');
 
   /// Points cargo and the `cc` crate at the NDK clang wrapper for the app's
   /// minimum API level, which also selects the matching sysroot libraries.

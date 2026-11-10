@@ -69,3 +69,5 @@ cp macos/Runner/Configs/Local.xcconfig.example macos/Runner/Configs/Local.xcconf
 ```
 
 Release builds for the App Store and macOS need Firebase Cloud Messaging enabled first, see [Push notifications](push.md).
+
+The Rust libraries are built for the deployment target of the Xcode projects. Flutter gives build hooks a version of its own, so `pubspec.yaml` repeats the projects' under `hooks.user_defines` for each package whose hook builds a Rust library; change both together (`test/apple_deployment_target_test.dart` compares them).
