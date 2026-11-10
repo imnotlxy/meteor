@@ -25,3 +25,5 @@ Run from the repository root with [just](https://github.com/casey/just):
 - `just flatpak` only builds, and `just flatpak-bundle` packages a single-file `meteor.flatpak`.
 - `just flatpak-download`, then `just flatpak-offline`, builds without network.
 - `just flatpak-sources` regenerates `flatpak/generated-sources` after a lock file or the Flutter version changes; `flutter test` fails until you do.
+
+The sandbox has no device but the GPU and nothing on the system bus, and calls need neither: sound goes through the PulseAudio socket, cameras and shared screens come from the portals ([calls.md](calls.md#linux-capture)), and a call connects without NetworkManager, only not telling the SFU what kind of network it is on. `flutter test` fails when the manifest asks for more.

@@ -16,6 +16,33 @@ List<Map<String, dynamic>> _sources(String name) {
       .cast<Map<String, dynamic>>();
 }
 
+/// The sandbox permissions of the manifest.
+List<String> _finishArgs() {
+  final manifest = File('flatpak/cc.lxy.meteor.yml').readAsStringSync();
+  final section = RegExp(
+    r'^finish-args:\n((?:  .*\n)+)',
+    multiLine: true,
+  ).firstMatch(manifest)![1]!;
+  return [
+    for (final match in RegExp(
+      r'^  - (.+)$',
+      multiLine: true,
+    ).allMatches(section))
+      match[1]!,
+  ];
+}
+
+/// Where the package the app is built with lies in the pub cache.
+Uri _packageRoot(String name) {
+  final configuration = jsonDecode(
+    File('.dart_tool/package_config.json').readAsStringSync(),
+  ) as Map<String, dynamic>;
+  final package = (configuration['packages'] as List)
+      .cast<Map<String, dynamic>>()
+      .singleWhere((package) => package['name'] == name);
+  return Uri.parse(package['rootUri'] as String);
+}
+
 Set<String> _sha256s(List<Map<String, dynamic>> sources) => {
   for (final source in sources)
     if (source['sha256'] case final String sha256) sha256,
@@ -114,6 +141,65 @@ void main() {
     final manifest = File('flatpak/cc.lxy.meteor.yml').readAsStringSync();
 
     expect(manifest, isNot(contains('build-args')));
+  });
+
+  test(
+    'the sandbox reaches devices and the system bus only through portals',
+    () {
+      final permissions = _finishArgs();
+
+      // Cameras come from the Camera portal and sound from the PulseAudio
+      // socket, and calls connect without NetworkManager, so neither all
+      // devices nor anything on the system bus is to come back for calls.
+      expect(
+        permissions.where((argument) => argument.startsWith('--device=')),
+        ['--device=dri'],
+      );
+      expect(
+        permissions.where(
+          (argument) =>
+              argument.startsWith('--system-') ||
+              argument == '--socket=system-bus',
+        ),
+        isEmpty,
+      );
+      expect(permissions, contains('--socket=pulseaudio'));
+    },
+  );
+
+  test('libwebrtc is pinned for the flutter_webrtc in use on every arch', () {
+    final package = _packageRoot('flutter_webrtc');
+    final release = File('${package.path}/third_party/libwebrtc_version.ini')
+        .readAsStringSync();
+    String setting(String name) => RegExp(
+      '^$name *= *(.+)\$',
+      multiLine: true,
+    ).firstMatch(release)![1]!.trim();
+    final assets = '${setting('download_url')}/${setting('binary_version')}';
+    final sources = _sources('libwebrtc.json');
+
+    // The plugin's CMake takes the archive named after the arch it builds
+    // for, and downloads it when it is not there.
+    expect(
+      {
+        for (final source in sources)
+          for (final arch in (source['only-arches'] as List).cast<String>())
+            arch: source['url'],
+      },
+      {
+        'x86_64': '$assets/libwebrtc-linux-x64-release.zip',
+        'aarch64': '$assets/libwebrtc-linux-arm64-release.zip',
+      },
+      reason: _regenerate,
+    );
+    for (final source in sources) {
+      expect(
+        source['dest'],
+        '.pub-cache/hosted/pub.dev/${package.pathSegments.last}/third_party/downloads',
+        reason: _regenerate,
+      );
+      expect(source['sha256'], matches(RegExp(r'^[0-9a-f]{64}$')));
+    }
   });
 
   test('the Flutter module is pinned to the SDK in use', () {
