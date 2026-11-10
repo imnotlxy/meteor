@@ -63,26 +63,6 @@ public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
     allowServer: Bool,
     result: @escaping FlutterResult
   ) {
-    #if os(iOS)
-    guard #available(iOS 10.0, *) else {
-      result(FlutterError(
-        code: "unsupported_platform",
-        message: "Speech recognition requires iOS 10 or later",
-        details: nil
-      ))
-      return
-    }
-    #elseif os(macOS)
-    guard #available(macOS 10.15, *) else {
-      result(FlutterError(
-        code: "unsupported_platform",
-        message: "Speech recognition requires macOS 10.15 or later",
-        details: nil
-      ))
-      return
-    }
-    #endif
-
     SFSpeechRecognizer.requestAuthorization { status in
       guard status == .authorized else {
         DispatchQueue.main.async {

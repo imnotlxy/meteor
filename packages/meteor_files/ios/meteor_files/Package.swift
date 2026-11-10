@@ -5,7 +5,7 @@ import PackageDescription
 let package = Package(
     name: "meteor_files",
     platforms: [
-        .iOS("15.0")
+        .iOS("26.0")
     ],
     products: [
         .library(name: "meteor-files", targets: ["meteor_files"])

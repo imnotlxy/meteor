@@ -45,33 +45,17 @@ enum ImageSaver {
       }
     }
 
-    if #available(iOS 14, *) {
-      PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-        switch status {
-        case .authorized, .limited:
-          requestSave()
-        default:
-          DispatchQueue.main.async {
-            result(FlutterError(
-              code: "permission_denied",
-              message: "Photo library permission was denied",
-              details: nil
-            ))
-          }
-        }
-      }
-    } else {
-      PHPhotoLibrary.requestAuthorization { status in
-        if status == .authorized {
-          requestSave()
-        } else {
-          DispatchQueue.main.async {
-            result(FlutterError(
-              code: "permission_denied",
-              message: "Photo library permission was denied",
-              details: nil
-            ))
-          }
+    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+      switch status {
+      case .authorized, .limited:
+        requestSave()
+      default:
+        DispatchQueue.main.async {
+          result(FlutterError(
+            code: "permission_denied",
+            message: "Photo library permission was denied",
+            details: nil
+          ))
         }
       }
     }

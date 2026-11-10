@@ -14,8 +14,8 @@ Meteor is a fast, cross-platform client for the [Matrix](https://matrix.org) cha
 | Platform | Minimum version |
 | --- | --- |
 | Android | 10 |
-| iOS | 15 |
-| macOS | 12 |
+| iOS | 26 |
+| macOS | 26 |
 | Windows | 10, version 1903 (installed as MSIX) |
 | Linux | any desktop with Flatpak, or a native build |
 

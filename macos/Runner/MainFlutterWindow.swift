@@ -250,11 +250,7 @@ final class WindowAttentionChannel {
       case "present":
         // Only for what the user did in a notification, never to ask for
         // attention: see `CallAttention`.
-        if #available(macOS 14.0, *) {
-          NSApp.activate()
-        } else {
-          NSApp.activate(ignoringOtherApps: true)
-        }
+        NSApp.activate()
         if window?.isMiniaturized == true {
           window?.deminiaturize(nil)
         }

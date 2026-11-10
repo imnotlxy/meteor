@@ -52,12 +52,7 @@ import UserNotifications
         )
       case "setBadgeCount":
         let count = (call.arguments as? [String: Any])?["count"] as? Int ?? 0
-        if #available(iOS 16.0, *) {
-          UNUserNotificationCenter.current().setBadgeCount(count) { _ in
-            result(nil)
-          }
-        } else {
-          UIApplication.shared.applicationIconBadgeNumber = count
+        UNUserNotificationCenter.current().setBadgeCount(count) { _ in
           result(nil)
         }
       case "removeDeliveredNotifications":

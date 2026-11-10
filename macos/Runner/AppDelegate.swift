@@ -62,12 +62,7 @@ class AppDelegate: FlutterAppDelegate {
       observers.forEach(workspaceCenter.removeObserver)
     }
 
-    let requested: Bool
-    if #available(macOS 14.0, *) {
-      requested = application.activate()
-    } else {
-      requested = application.activate(options: .activateIgnoringOtherApps)
-    }
+    let requested = application.activate()
     while requested && !decided && !application.isActive && !application.isTerminated {
       RunLoop.current.run(mode: .default, before: .distantFuture)
     }

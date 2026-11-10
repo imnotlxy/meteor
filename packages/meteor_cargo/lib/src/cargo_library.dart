@@ -270,7 +270,7 @@ final class CargoLibrary {
         throw ArgumentError.value(
           other,
           define,
-          'must be a quoted version such as "12.0"',
+          'must be a quoted version such as "26.0"',
         );
     }
   }

@@ -5,8 +5,8 @@ import PackageDescription
 let package = Package(
     name: "meteor_media",
     platforms: [
-        .iOS("15.0"),
-        .macOS("12.0")
+        .iOS("26.0"),
+        .macOS("26.0")
     ],
     products: [
         .library(name: "meteor-media", targets: ["meteor_media"])
