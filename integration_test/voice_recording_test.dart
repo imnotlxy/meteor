@@ -75,11 +75,15 @@ void main() {
     );
     await app.shot('paused');
 
+    // Counted from here: the first segment ran on through the screenshot, and
+    // a second one that only fills up what is left of four seconds can be too
+    // short to count, which leaves nothing to join.
+    final capturedBeforeContinuing = microphone.capturedSeconds;
     await app.tap(find.byTooltip('Continue recording'));
     await app.waitFor(find.byTooltip('Pause recording'));
     await app.waitUntil(
       'two more seconds of sound',
-      () => microphone.capturedSeconds >= 4,
+      () => microphone.capturedSeconds >= capturedBeforeContinuing + 2,
     );
 
     await app.tap(find.byTooltip('Send message'));

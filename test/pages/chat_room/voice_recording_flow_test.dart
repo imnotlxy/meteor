@@ -24,6 +24,11 @@ import '../../support/test_settings.dart';
 const _roomId = '!voice:localhost';
 const _fixtures = 'test/services/attachments/voice_fixtures';
 
+/// How long a.ogg plays, and b.ogg joined onto it, where the last packet of
+/// a.ogg plays to its end. No test takes as long to record either.
+const _firstSegmentMillis = 1000;
+const _joinedMillis = 1720;
+
 final _micButton = find.byIcon(Icons.mic_none_rounded);
 final _cancelButton = find.byTooltip('Cancel recording');
 final _pauseButton = find.byTooltip('Pause recording');
@@ -368,7 +373,11 @@ void main() {
 
     final sent = native.argsOf('send_audio').single;
     expect(sent['mimeType'], 'audio/ogg');
-    expect(sent['durationMillis'] as int, greaterThanOrEqualTo(300));
+    expect(
+      sent['durationMillis'],
+      _firstSegmentMillis,
+      reason: 'the file says how long it plays, not the clock of the press',
+    );
     await recorder.waitFor(_composer);
   });
 
@@ -424,7 +433,7 @@ void main() {
     await recorder.waitUntil(() => native.argsOf('send_audio').isNotEmpty);
     final sent = native.argsOf('send_audio').single;
     expect(sent['sourcePath'], joined.path);
-    expect(sent['durationMillis'] as int, greaterThanOrEqualTo(700));
+    expect(sent['durationMillis'], _joinedMillis);
   });
 
   testWidgets('a continued segment too short to count leaves what was there', (
@@ -495,7 +504,9 @@ void main() {
       recorder.startGate!.complete();
 
       await recorder.waitUntil(() => native.argsOf('send_audio').isNotEmpty);
-      expect(native.argsOf('send_audio').single['sourcePath'], paused);
+      final sent = native.argsOf('send_audio').single;
+      expect(sent['sourcePath'], paused);
+      expect(sent['durationMillis'], _firstSegmentMillis);
       await recorder.waitForNothingLeft();
     });
 

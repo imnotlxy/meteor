@@ -406,15 +406,14 @@ class VoiceRecorder extends ChangeNotifier {
       return;
     }
 
-    final segment = PendingVoiceRecording(
-      path: path,
-      fileName: path.split(Platform.pathSeparator).last,
-      mimeType: _voiceRecordingMimeType(path),
-      duration: duration,
-    );
     final finished = continued == null
-        ? segment
-        : await _joinVoiceSegment(continued, segment);
+        ? PendingVoiceRecording(
+            path: path,
+            fileName: path.split(Platform.pathSeparator).last,
+            mimeType: _voiceRecordingMimeType(path),
+            duration: await _recordedDuration(path, clocked: duration),
+          )
+        : await _joinVoiceSegment(continued, path);
     if (!context.mounted) {
       unawaited(_deleteFileIfExists(finished.path));
       return;
@@ -458,6 +457,22 @@ class VoiceRecorder extends ChangeNotifier {
     });
   }
 
+  /// How long the file at [path] plays, which is what a message has to say of
+  /// it. The time [clocked] while recording is not that: the microphone is
+  /// open before the clock starts, by as long as the recorder takes to come
+  /// up, and what reaches the file after the clock stops is the recorder's
+  /// matter too. It only stands in for a container that cannot be read.
+  Future<Duration> _recordedDuration(
+    String path, {
+    required Duration clocked,
+  }) async {
+    try {
+      return await Isolate.run(() => measureVoiceRecording(path));
+    } on Exception {
+      return clocked;
+    }
+  }
+
   /// Keeps what was there before when the segment cannot be joined on, which
   /// takes the recording changing format under way, such as a headset with
   /// another sample rate.
@@ -465,12 +480,11 @@ class VoiceRecorder extends ChangeNotifier {
   /// shows a recording while what it replaced is still on disk.
   Future<PendingVoiceRecording> _joinVoiceSegment(
     PendingVoiceRecording continued,
-    PendingVoiceRecording segment,
+    String secondPath,
   ) async {
     final extension = continued.path.split('.').last;
     final output = await _newVoiceRecordingPath(extension);
     final firstPath = continued.path;
-    final secondPath = segment.path;
     final Duration duration;
     try {
       duration = await Isolate.run(
@@ -483,7 +497,7 @@ class VoiceRecorder extends ChangeNotifier {
     } on Exception catch (error) {
       await Future.wait([
         _deleteFileIfExists(output),
-        _deleteFileIfExists(segment.path),
+        _deleteFileIfExists(secondPath),
       ]);
       if (context.mounted) {
         showErrorSnackBar(
@@ -498,7 +512,7 @@ class VoiceRecorder extends ChangeNotifier {
     await voiceJoinGateForTesting;
     await Future.wait([
       _deleteFileIfExists(continued.path),
-      _deleteFileIfExists(segment.path),
+      _deleteFileIfExists(secondPath),
     ]);
     return PendingVoiceRecording(
       path: output,

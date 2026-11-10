@@ -34,6 +34,11 @@ Future<Duration> mergeVoiceRecordings({
   return voiceRecordingDuration(joined);
 }
 
+/// How long the recording at [path] plays. Reads the whole file, so call it
+/// off the UI isolate.
+Future<Duration> measureVoiceRecording(String path) async =>
+    voiceRecordingDuration(await File(path).readAsBytes());
+
 /// How long [recording] plays, as its container says.
 Duration voiceRecordingDuration(Uint8List recording) {
   if (_hasTag(recording, 0, 'OggS')) {
