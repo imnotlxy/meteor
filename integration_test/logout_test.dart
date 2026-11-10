@@ -19,7 +19,7 @@ void main() {
     await app.tap(find.byTooltip('Settings'));
     await app.scrollUp(find.text('Encryption'), 3000);
     await app.tap(find.text('Logout'));
-    await app.tap(find.text('Logout').last);
+    await app.tap(find.widgetWithText(FilledButton, 'Logout'));
     await app.waitFor(find.widgetWithText(FilledButton, 'Continue'));
 
     final requests = scenario.homeserver.requests.fromApp();
