@@ -15,6 +15,7 @@ import 'package:meteor_files/meteor_files.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
+import '../../support/immediate_disk.dart';
 
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:record/record.dart';
@@ -827,8 +828,7 @@ class _FakeRecorder extends RecordPlatform {
   _FakeRecorder(this.tester) {
     final previous = RecordPlatform.instance;
     RecordPlatform.instance = this;
-    final previousDisk = IOOverrides.current;
-    IOOverrides.global = _ImmediateDisk(_directory.path);
+    useImmediateDisk(_directory.path);
     measureVoiceRecordingForTesting = (_) async => const Duration(seconds: 1);
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
@@ -837,7 +837,6 @@ class _FakeRecorder extends RecordPlatform {
     );
     addTearDown(() {
       RecordPlatform.instance = previous;
-      IOOverrides.global = previousDisk;
       measureVoiceRecordingForTesting = null;
       messenger.setMockMethodCallHandler(_pathProviderChannel, null);
       _directory.deleteSync(recursive: true);
@@ -901,79 +900,4 @@ class _FakeRecorder extends RecordPlatform {
     await gesture.up();
     await tester.pump();
   }
-}
-
-/// Does the file work on the recordings at once, so that the page's next
-/// step waits for no event the fake clock does not see.
-final class _ImmediateDisk extends IOOverrides {
-  _ImmediateDisk(this._recordings);
-
-  final String _recordings;
-
-  bool _holds(String path) =>
-      path == _recordings || path.startsWith('$_recordings/');
-
-  @override
-  File createFile(String path) {
-    final file = super.createFile(path);
-    return _holds(path) ? _ImmediateFile(file) : file;
-  }
-
-  @override
-  Directory createDirectory(String path) {
-    final directory = super.createDirectory(path);
-    return _holds(path) ? _ImmediateDirectory(directory) : directory;
-  }
-}
-
-class _ImmediateFile implements File {
-  _ImmediateFile(this._file);
-
-  final File _file;
-
-  @override
-  String get path => _file.path;
-
-  @override
-  Future<bool> exists() => Future.value(_file.existsSync());
-
-  @override
-  bool existsSync() => _file.existsSync();
-
-  @override
-  Future<int> length() => Future.value(_file.lengthSync());
-
-  @override
-  void writeAsBytesSync(
-    List<int> bytes, {
-    FileMode mode = FileMode.write,
-    bool flush = false,
-  }) => _file.writeAsBytesSync(bytes, mode: mode, flush: flush);
-
-  @override
-  Future<FileSystemEntity> delete({bool recursive = false}) {
-    _file.deleteSync(recursive: recursive);
-    return Future.value(this);
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _ImmediateDirectory implements Directory {
-  _ImmediateDirectory(this._directory);
-
-  final Directory _directory;
-
-  @override
-  String get path => _directory.path;
-
-  @override
-  Future<Directory> create({bool recursive = false}) {
-    _directory.createSync(recursive: recursive);
-    return Future.value(this);
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

@@ -8,6 +8,31 @@ import 'package:just_audio_platform_interface/just_audio_platform_interface.dart
 class FakeAudioPlatform extends JustAudioPlatform {
   final players = <FakeAudioPlayer>[];
   final unplayable = <String>{};
+  final _loadWaiters = <(bool Function(String uri), Completer<void>)>[];
+
+  /// Completes once a player has loaded a source whose URI [matches] accepts.
+  /// just_audio gets there on real time, which the fake clock does not wait
+  /// for, so await it in `tester.runAsync`.
+  Future<void> loadOf(bool Function(String uri) matches) {
+    final loadedUris = players.map((player) => player.loadedUri).nonNulls;
+    if (loadedUris.any(matches)) {
+      return Future.value();
+    }
+    final loaded = Completer<void>();
+    _loadWaiters.add((matches, loaded));
+    return loaded.future;
+  }
+
+  void _loaded(String uri) {
+    _loadWaiters.removeWhere((waiter) {
+      final (matches, loaded) = waiter;
+      if (!matches(uri)) {
+        return false;
+      }
+      loaded.complete();
+      return true;
+    });
+  }
 
   @override
   Future<AudioPlayerPlatform> init(InitRequest request) async {
@@ -75,6 +100,7 @@ class FakeAudioPlayer extends AudioPlayerPlatform {
                 : message)
             as UriAudioSourceMessage;
     loadedUri = source.uri;
+    platform._loaded(source.uri);
     if (platform.unplayable.contains(Uri.parse(source.uri).path)) {
       throw PlatformException(code: 'abort', message: 'cannot play');
     }

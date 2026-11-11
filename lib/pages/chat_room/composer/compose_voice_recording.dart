@@ -13,6 +13,9 @@ const double _voiceSlideDistance = kTouchSlop * 4;
 /// The composer's view of the voice recording: what state it is in and what
 /// can be done about it.
 class VoiceComposer {
+  /// Changes each time the composer swaps what it shows, for keys that tell
+  /// one showing from the next.
+  final int contentSwap;
   final VoiceRecordingStage stage;
   final PendingVoiceRecording? pending;
   final ValueNotifier<Offset> slide;
@@ -24,6 +27,7 @@ class VoiceComposer {
   final VoidCallback onClearPending;
 
   const VoiceComposer({
+    required this.contentSwap,
     required this.stage,
     required this.pending,
     required this.slide,

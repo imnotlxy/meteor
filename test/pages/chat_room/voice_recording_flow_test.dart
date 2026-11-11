@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -19,6 +20,7 @@ import 'package:record_platform_interface/record_platform_interface.dart';
 import '../../support/fake_audio.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
+import '../../support/immediate_disk.dart';
 import '../../support/test_settings.dart';
 
 const _roomId = '!voice:localhost';
@@ -38,17 +40,28 @@ final _clearButton = find.byTooltip('Clear recording');
 final _composer = find.byType(TextField);
 
 /// Records the fixture files in turn, each one when its segment is stopped.
+///
+/// Every step the page takes is over with a pump of the fake clock, except
+/// for measuring and joining the recordings, which goes to real isolates on
+/// the real fixtures: [answerIsolates] waits for exactly those. The page's
+/// stopwatch runs on the fake clock, so only [talk] makes a recording long
+/// enough to count, however busy the machine is.
 class _FakeRecorder extends RecordPlatform {
   _FakeRecorder(this.tester) {
     final previous = RecordPlatform.instance;
     RecordPlatform.instance = this;
+    useImmediateDisk(directory.path);
+    runVoiceIsolateForTesting = _runIsolate;
+    voiceStopwatchForTesting = () => _FakeClockStopwatch(tester.binding);
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(_pathProviderChannel, (call) async {
-      await _lagBehindTheComposer();
+      await Future<void>.delayed(_pathLookup);
       return directory.path;
     });
     addTearDown(() {
       RecordPlatform.instance = previous;
+      runVoiceIsolateForTesting = null;
+      voiceStopwatchForTesting = null;
       messenger.setMockMethodCallHandler(_pathProviderChannel, null);
       directory.deleteSync(recursive: true);
     });
@@ -58,13 +71,18 @@ class _FakeRecorder extends RecordPlatform {
     'plugins.flutter.io/path_provider',
   );
 
-  /// How long [waitUntil] waits for what only a hang would keep from happening;
-  /// joining runs in an isolate, which a loaded machine can hold up for seconds.
-  static const _hangGuard = Duration(minutes: 1);
+  /// A continued recording shows as running before the recorder starts, and
+  /// the path lookup is what separates the two: taking time on the fake
+  /// clock, it lets a test see the composer ahead of the recorder.
+  static const _pathLookup = Duration(milliseconds: 50);
+
+  /// Past the shortest recording that counts.
+  static const _talking = Duration(milliseconds: 350);
 
   final WidgetTester tester;
   final Directory directory = Directory.systemTemp.createTempSync('voice');
   final List<String> calls = [];
+  final List<Future<void>> _isolates = [];
   Completer<void>? startGate;
   Completer<void>? stopGate;
   Object? startError;
@@ -74,6 +92,18 @@ class _FakeRecorder extends RecordPlatform {
   List<String> get files => [
     for (final file in directory.listSync()) file.path.split('/').last,
   ];
+
+  int get _starts => calls.where((call) => call == 'start').length;
+
+  /// Runs [work] in a real isolate, outside the fake zone so that the test
+  /// can wait for its answer on the real event loop.
+  Future<R> _runIsolate<R>(FutureOr<R> Function() work) {
+    final answer = Zone.root.run(() => Isolate.run(work));
+    _isolates.add(
+      Zone.root.run(() => answer.then<void>((_) {}, onError: (_) {})),
+    );
+    return answer;
+  }
 
   @override
   Future<void> create(String recorderId) async {}
@@ -126,39 +156,28 @@ class _FakeRecorder extends RecordPlatform {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
-  /// A continued recording shows as running before the recorder starts, and
-  /// the path lookup is what separates the two. Keeping it slower than a step
-  /// of [waitUntil] makes a test that takes one for the other fail every time,
-  /// not only when the machine is busy.
-  Future<void> _lagBehindTheComposer() {
-    final answer = Completer<void>();
-    Zone.root.createTimer(const Duration(milliseconds: 50), answer.complete);
-    return answer.future;
+  /// Lets the page look up where to record and start the recorder.
+  Future<void> startRecorder() async {
+    final startsBefore = _starts;
+    await tester.pump();
+    await tester.pump(_pathLookup);
+    expect(_starts, startsBefore + 1, reason: 'the recorder starts');
   }
 
-  /// Lets the page's file work, which runs outside the fake clock, finish.
-  Future<void> waitFor(Finder finder) async {
-    await waitUntil(finder.tryEvaluate);
-  }
-
-  Future<void> waitUntil(bool Function() condition) async {
-    final waited = Stopwatch()..start();
-    while (!condition() && waited.elapsed < _hangGuard) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump();
-    }
-    expect(condition(), isTrue);
+  /// Waits for the isolates that measure or join what the page just stopped,
+  /// and lets the page take their answers.
+  Future<void> answerIsolates() async {
+    await tester.pump();
+    await tester.pump(_pathLookup);
+    expect(_isolates, isNotEmpty, reason: 'the page works on a recording');
+    final running = [..._isolates];
+    _isolates.clear();
+    await tester.runAsync(() => Future.wait(running));
+    await tester.pump();
   }
 
   /// Goes past the shortest recording that counts.
-  Future<void> talk() async {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 350)),
-    );
-    await tester.pump();
-  }
+  Future<void> talk() => tester.pump(_talking);
 
   Future<void> startLockedByMouse() async {
     final mouse = await tester.startGesture(
@@ -166,27 +185,28 @@ class _FakeRecorder extends RecordPlatform {
       kind: PointerDeviceKind.mouse,
     );
     await mouse.up();
-    await tester.pump();
-    await waitFor(_pauseButton);
+    await startRecorder();
+    expect(_pauseButton, findsOneWidget);
   }
 
   Future<void> pauseAfterTalking() async {
     await startLockedByMouse();
     await talk();
     await tester.tap(_pauseButton);
-    await waitFor(_resumeButton);
+    await answerIsolates();
+    expect(_resumeButton, findsOneWidget);
     await tester.pump(const Duration(milliseconds: 300));
   }
 
   /// Continues the paused recording, up to the recorder really running: the
   /// pause button alone does not say so, the composer shows it ahead of that.
   Future<void> continueRecording() async {
-    final startsBefore = calls.where((call) => call == 'start').length;
+    final startsBefore = _starts;
     await tester.tap(_resumeButton);
-    await waitUntil(
-      () => calls.where((call) => call == 'start').length > startsBefore,
-    );
     await tester.pump();
+    expect(_pauseButton, findsOneWidget);
+    expect(_starts, startsBefore, reason: 'the path is still looked up');
+    await startRecorder();
   }
 
   /// Continues the paused recording, stuck in the starting recorder.
@@ -196,12 +216,44 @@ class _FakeRecorder extends RecordPlatform {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  Future<void> waitForNothingLeft() async {
-    await waitUntil(() => files.isEmpty && _micButton.tryEvaluate());
+  Future<void> expectNothingLeft() async {
+    await tester.pump();
+    expect(files, isEmpty);
+    expect(_micButton, findsOneWidget);
     await tester.pump(const Duration(milliseconds: 300));
     expect(_clearButton, findsNothing);
     expect(_cancelButton, findsNothing);
   }
+}
+
+/// A stopwatch on the test's fake clock.
+class _FakeClockStopwatch implements Stopwatch {
+  _FakeClockStopwatch(this._binding);
+
+  final TestWidgetsFlutterBinding _binding;
+  DateTime? _started;
+  Duration _stopped = Duration.zero;
+
+  @override
+  void start() => _started ??= _binding.clock.now();
+
+  @override
+  void stop() {
+    _stopped = elapsed;
+    _started = null;
+  }
+
+  @override
+  Duration get elapsed => switch (_started) {
+    final started? => _stopped + _binding.clock.now().difference(started),
+    null => _stopped,
+  };
+
+  @override
+  bool get isRunning => _started != null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 Future<FakeNative> _openRoom(WidgetTester tester) async {
@@ -262,7 +314,8 @@ void main() {
     await _openRoom(tester);
 
     final finger = await tester.startGesture(tester.getCenter(_micButton));
-    await recorder.waitFor(find.text('Slide to cancel'));
+    await recorder.startRecorder();
+    expect(find.text('Slide to cancel'), findsOneWidget);
     expect(find.text('Slide up to lock'), findsOneWidget);
 
     await finger.moveBy(const Offset(0, -80));
@@ -284,19 +337,21 @@ void main() {
     final native = await _openRoom(tester);
 
     final finger = await tester.startGesture(tester.getCenter(_micButton));
-    await recorder.waitFor(find.text('Slide to cancel'));
+    await recorder.startRecorder();
+    expect(find.text('Slide to cancel'), findsOneWidget);
     await recorder.talk();
     await finger.moveBy(const Offset(-80, 0));
     await tester.pump();
     expect(find.text('Release to cancel'), findsOneWidget);
 
     await finger.up();
-    await recorder.waitFor(_composer);
+    await tester.pump();
+    expect(_composer, findsOneWidget);
     await _settleComposer(tester);
 
     expect(_clearButton, findsNothing);
     expect(native.argsOf('send_audio'), isEmpty);
-    await recorder.waitUntil(() => recorder.files.isEmpty);
+    expect(recorder.files, isEmpty);
   });
 
   testWidgets('past the cancel distance the hint swaps the lock for what '
@@ -307,7 +362,8 @@ void main() {
     await tester.pumpAndSettle();
 
     final finger = await tester.startGesture(tester.getCenter(_micButton));
-    await recorder.waitFor(find.text('Slide up to lock'));
+    await recorder.startRecorder();
+    expect(find.text('Slide up to lock'), findsOneWidget);
     await finger.moveBy(const Offset(-80, 0));
     await tester.pump();
 
@@ -319,7 +375,8 @@ void main() {
       ),
     );
     await finger.up();
-    await recorder.waitFor(_composer);
+    await tester.pump();
+    expect(_composer, findsWidgets);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -330,13 +387,14 @@ void main() {
     await _openRoom(tester);
 
     final finger = await tester.startGesture(tester.getCenter(_micButton));
-    await recorder.waitFor(find.text('Slide to cancel'));
+    await recorder.startRecorder();
     await recorder.talk();
     await finger.moveBy(const Offset(-30, -25));
     await tester.pump();
     await finger.up();
+    await recorder.answerIsolates();
 
-    await recorder.waitFor(_clearButton);
+    expect(_clearButton, findsOneWidget);
     expect(find.byTooltip('Play'), findsOneWidget);
   });
 
@@ -347,15 +405,15 @@ void main() {
     await _openRoom(tester);
 
     final finger = await tester.startGesture(tester.getCenter(_micButton));
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
-    await tester.pump();
+    await recorder.startRecorder();
     await finger.up();
     await tester.pump();
     recorder.startGate!.complete();
+    await tester.pump();
+    // The messenger puts a snack bar up on the frame after it was asked for.
+    await tester.pump();
 
-    await recorder.waitFor(find.text('Recording was too short.'));
+    expect(find.text('Recording was too short.'), findsOneWidget);
     expect(recorder.calls, ['start', 'stop']);
   });
 
@@ -368,8 +426,7 @@ void main() {
     await recorder.talk();
 
     await tester.tap(_sendButton);
-    await tester.pump();
-    await recorder.waitUntil(() => native.argsOf('send_audio').isNotEmpty);
+    await recorder.answerIsolates();
 
     final sent = native.argsOf('send_audio').single;
     expect(sent['mimeType'], 'audio/ogg');
@@ -378,7 +435,7 @@ void main() {
       _firstSegmentMillis,
       reason: 'the file says how long it plays, not the clock of the press',
     );
-    await recorder.waitFor(_composer);
+    expect(_composer, findsOneWidget);
   });
 
   testWidgets('cancel on a locked recording throws it away', (tester) async {
@@ -388,7 +445,8 @@ void main() {
     await recorder.talk();
 
     await tester.tap(_cancelButton);
-    await recorder.waitFor(_micButton);
+    await tester.pump();
+    expect(_micButton, findsOneWidget);
     await _settleComposer(tester);
 
     expect(_pauseButton, findsNothing);
@@ -403,23 +461,29 @@ void main() {
     await recorder.talk();
 
     await tester.tap(_pauseButton);
-    await recorder.waitFor(_resumeButton);
+    await recorder.answerIsolates();
+    expect(_resumeButton, findsOneWidget);
     expect(recorder.calls, ['start', 'stop']);
 
-    await tester.tap(find.byIcon(Icons.play_arrow_rounded));
     final pausedFile = recorder.files.single;
-    await recorder.waitUntil(
-      () => audio.players.any(
-        (player) => player.loadedUri?.endsWith(pausedFile) ?? false,
-      ),
+    final press = await tester.startGesture(
+      tester.getCenter(find.byIcon(Icons.play_arrow_rounded)),
     );
+    // Playback starts on the real event loop, where the player loads the file
+    // without waiting for the fake clock.
+    await tester.runAsync(() async {
+      await press.up();
+      await audio.loadOf((uri) => uri.endsWith(pausedFile));
+    });
+    await _settleComposer(tester);
 
     await recorder.continueRecording();
     expect(recorder.calls, ['start', 'stop', 'start']);
     await recorder.talk();
 
     await tester.tap(_pauseButton);
-    await recorder.waitFor(_resumeButton);
+    await recorder.answerIsolates();
+    expect(_resumeButton, findsOneWidget);
     expect(recorder.files, hasLength(1), reason: 'segments stay behind');
     final joined = File('${recorder.directory.path}/${recorder.files.single}');
     final joinedSize = joined.lengthSync();
@@ -430,7 +494,7 @@ void main() {
     );
 
     await tester.tap(_sendButton);
-    await recorder.waitUntil(() => native.argsOf('send_audio').isNotEmpty);
+    await tester.pump();
     final sent = native.argsOf('send_audio').single;
     expect(sent['sourcePath'], joined.path);
     expect(sent['durationMillis'], _joinedMillis);
@@ -444,15 +508,93 @@ void main() {
     await recorder.startLockedByMouse();
     await recorder.talk();
     await tester.tap(_pauseButton);
-    await recorder.waitFor(_resumeButton);
+    await recorder.answerIsolates();
     final paused = recorder.files.single;
 
     await recorder.continueRecording();
     await tester.tap(_pauseButton);
-    await recorder.waitFor(_resumeButton);
+    await tester.pump();
 
+    expect(_resumeButton, findsOneWidget);
     expect(find.text('Recording was too short.'), findsNothing);
     expect(recorder.files, [paused]);
+  });
+
+  testWidgets('pausing and continuing faster than the composer fades keeps '
+      'the recording, ready to send', (tester) async {
+    final recorder = _FakeRecorder(tester);
+    final native = await _openRoom(tester);
+    await recorder.startLockedByMouse();
+    await recorder.talk();
+    await tester.tap(_pauseButton);
+    await recorder.answerIsolates();
+    final paused = recorder.files.single;
+
+    for (var i = 0; i < 2; i++) {
+      await recorder.continueRecording();
+      await tester.tap(_pauseButton);
+      await tester.pump();
+      expect(_resumeButton, findsOneWidget);
+    }
+    await _settleComposer(tester);
+
+    expect(recorder.files, [paused]);
+    await tester.tap(_sendButton);
+    await tester.pump();
+    final sent = native.argsOf('send_audio').single;
+    expect(sent['sourcePath'], '${recorder.directory.path}/$paused');
+    expect(sent['durationMillis'], _firstSegmentMillis);
+  });
+
+  testWidgets('tapping the microphone again before the composer has faded '
+      'back to the text field', (tester) async {
+    final recorder = _FakeRecorder(tester);
+    final native = await _openRoom(tester);
+
+    for (var i = 0; i < 2; i++) {
+      await recorder.startLockedByMouse();
+      await tester.tap(_pauseButton);
+      await tester.pump();
+      expect(_composer, findsWidgets);
+    }
+    await _settleComposer(tester);
+
+    expect(_micButton, findsOneWidget);
+    expect(recorder.files, isEmpty);
+    expect(native.argsOf('send_audio'), isEmpty);
+  });
+
+  group('the shortest recording that counts', () {
+    Future<void> recordFor(
+      WidgetTester tester,
+      _FakeRecorder recorder,
+      Duration talking,
+    ) async {
+      await recorder.startLockedByMouse();
+      await tester.pump(talking);
+      await tester.tap(_pauseButton);
+      await tester.pump();
+    }
+
+    testWidgets('is not 299 ms', (tester) async {
+      final recorder = _FakeRecorder(tester);
+      await _openRoom(tester);
+      await recordFor(tester, recorder, const Duration(milliseconds: 299));
+      await tester.pump();
+
+      expect(find.text('Recording was too short.'), findsOneWidget);
+      expect(recorder.files, isEmpty);
+    });
+
+    testWidgets('is 300 ms', (tester) async {
+      final recorder = _FakeRecorder(tester);
+      await _openRoom(tester);
+      await recordFor(tester, recorder, const Duration(milliseconds: 300));
+      await recorder.answerIsolates();
+
+      expect(_resumeButton, findsOneWidget);
+      expect(recorder.files, hasLength(1));
+    });
   });
 
   group('while the recorder starts to continue', () {
@@ -468,7 +610,8 @@ void main() {
       expect(_clearButton, findsNothing);
       expect(_resumeButton, findsNothing);
       recorder.startGate!.complete();
-      await recorder.waitFor(_pauseButton);
+      await tester.pump();
+      expect(_pauseButton, findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
@@ -484,7 +627,7 @@ void main() {
       await tester.pump();
       recorder.startGate!.complete();
 
-      await recorder.waitForNothingLeft();
+      await recorder.expectNothingLeft();
       expect(recorder.calls, ['start', 'stop', 'start', 'stop']);
       expect(native.argsOf('send_audio'), isEmpty);
     });
@@ -502,12 +645,12 @@ void main() {
       await tester.pump();
       expect(native.argsOf('send_audio'), isEmpty);
       recorder.startGate!.complete();
+      await tester.pump();
 
-      await recorder.waitUntil(() => native.argsOf('send_audio').isNotEmpty);
       final sent = native.argsOf('send_audio').single;
       expect(sent['sourcePath'], paused);
       expect(sent['durationMillis'], _firstSegmentMillis);
-      await recorder.waitForNothingLeft();
+      await recorder.expectNothingLeft();
     });
 
     testWidgets('a recorder that fails to start gives the recording back', (
@@ -521,8 +664,9 @@ void main() {
 
       recorder.startError = StateError('no microphone');
       recorder.startGate!.complete();
+      await tester.pump();
 
-      await recorder.waitFor(_resumeButton);
+      expect(_resumeButton, findsOneWidget);
       expect(recorder.files, [paused]);
       expect(_cancelButton, findsNothing);
       expect(native.argsOf('send_audio'), isEmpty);
@@ -545,7 +689,7 @@ void main() {
       await tester.pump();
       recorder.stopGate!.complete();
 
-      await recorder.waitForNothingLeft();
+      await recorder.expectNothingLeft();
     });
 
     testWidgets('cancelling beats the send that was on its way', (
@@ -563,7 +707,7 @@ void main() {
       await tester.pump();
       recorder.stopGate!.complete();
 
-      await recorder.waitForNothingLeft();
+      await recorder.expectNothingLeft();
       expect(native.argsOf('send_audio'), isEmpty);
     });
 
@@ -581,11 +725,11 @@ void main() {
       await tester.tap(_sendButton);
       await tester.pump();
       recorder.stopGate!.complete();
+      await recorder.answerIsolates();
 
-      await recorder.waitUntil(() => native.argsOf('send_audio').isNotEmpty);
       expect(native.argsOf('send_audio'), hasLength(1));
       expect(recorder.calls, ['start', 'stop']);
-      await recorder.waitForNothingLeft();
+      await recorder.expectNothingLeft();
     });
 
     testWidgets('cancelling takes the segments of a continued one with it', (
@@ -605,7 +749,7 @@ void main() {
       await tester.pump();
       recorder.stopGate!.complete();
 
-      await recorder.waitForNothingLeft();
+      await recorder.expectNothingLeft();
     });
   });
 
@@ -623,7 +767,8 @@ void main() {
       final join = Completer<void>();
       voiceJoinGateForTesting = join.future;
       await tester.tap(ending);
-      await recorder.waitUntil(() => recorder.files.length == 3);
+      await recorder.answerIsolates();
+      expect(recorder.files, hasLength(3), reason: 'joined, not yet tidied');
       return join;
     }
 
@@ -638,7 +783,7 @@ void main() {
       await tester.pump();
       join.complete();
 
-      await recorder.waitForNothingLeft();
+      await recorder.expectNothingLeft();
     });
 
     testWidgets('cancelling stops the send that was waiting for the join', (
@@ -652,7 +797,7 @@ void main() {
       await tester.pump();
       join.complete();
 
-      await recorder.waitForNothingLeft();
+      await recorder.expectNothingLeft();
       expect(native.argsOf('send_audio'), isEmpty);
     });
   });
@@ -665,8 +810,9 @@ void main() {
     await _settleComposer(tester);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await recorder.waitFor(_micButton);
+    await _settleComposer(tester);
 
+    expect(_micButton, findsOneWidget);
     expect(native.argsOf('send_audio'), isEmpty);
   });
 
@@ -678,7 +824,7 @@ void main() {
     await _settleComposer(tester);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await recorder.waitUntil(() => native.argsOf('send_audio').isNotEmpty);
+    await recorder.answerIsolates();
 
     expect(native.argsOf('send_audio'), hasLength(1));
   });
@@ -689,11 +835,11 @@ void main() {
     await recorder.startLockedByMouse();
     await recorder.talk();
     await tester.tap(_pauseButton);
-    await recorder.waitFor(_resumeButton);
+    await recorder.answerIsolates();
+    expect(_resumeButton, findsOneWidget);
     await _settleComposer(tester);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await recorder.waitFor(_micButton);
     await _settleComposer(tester);
 
     expect(_resumeButton, findsNothing);
@@ -710,11 +856,13 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
 
-    await recorder.waitUntil(() => recorder.files.isNotEmpty);
+    await recorder.answerIsolates();
     expect(recorder.calls, ['start', 'stop']);
+    expect(recorder.files, hasLength(1));
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await recorder.waitFor(_resumeButton);
+    await tester.pump();
+    expect(_resumeButton, findsOneWidget);
     debugDefaultTargetPlatformOverride = null;
   });
 
@@ -745,9 +893,7 @@ void main() {
     await recorder.startLockedByMouse();
 
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 20)),
-    );
+    await tester.pump();
 
     expect(recorder.calls, ['start', 'cancel']);
   });

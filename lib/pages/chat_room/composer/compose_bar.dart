@@ -774,18 +774,18 @@ class _ComposeInputField extends StatelessWidget {
                 switchOutCurve: Curves.easeOutCubic,
                 child: voice.isRecording
                     ? _RecordingVoicePanel(
-                        key: const ValueKey('recording'),
+                        key: ValueKey(('recording', voice.contentSwap)),
                         voice: voice,
                         chatFontScale: chatFontScale,
                       )
                     : pendingRecording != null
                     ? _PendingVoiceRecordingPlayer(
-                        key: ValueKey(pendingRecording.path),
+                        key: ValueKey(('pending', voice.contentSwap)),
                         recording: pendingRecording,
                         onClear: voice.onClearPending,
                       )
                     : _MessageTextField(
-                        key: const ValueKey('text'),
+                        key: ValueKey(('text', voice.contentSwap)),
                         textController: textController,
                         focusNode: focusNode,
                         undoController: undoController,

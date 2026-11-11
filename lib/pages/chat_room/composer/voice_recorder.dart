@@ -44,6 +44,17 @@ Future<void>? voiceJoinGateForTesting;
 @visibleForTesting
 Future<Duration> Function(String path)? measureVoiceRecordingForTesting;
 
+/// Runs the work on recordings that goes to an isolate in place of
+/// [Isolate.run], for tests to wait for its answer, which their fake clock
+/// does not.
+@visibleForTesting
+Future<R> Function<R>(FutureOr<R> Function() work)? runVoiceIsolateForTesting;
+
+/// Makes the clock that tells a press from something said, for tests to run
+/// it on their fake clock.
+@visibleForTesting
+Stopwatch Function()? voiceStopwatchForTesting;
+
 /// What a [VoiceRecorder] needs from the composer it records for.
 abstract interface class VoiceRecorderHost {
   FormattingTextEditingController get textController;
@@ -94,9 +105,21 @@ class VoiceRecorder extends ChangeNotifier {
       _host.endReplyAfterSending(replyToEventId);
 
   void _update(VoidCallback change) {
+    final wasRecording = isRecording;
+    final hadPending = _pendingVoiceRecording;
     change();
+    if (isRecording != wasRecording ||
+        !identical(_pendingVoiceRecording, hadPending)) {
+      _contentSwaps++;
+    }
     notifyListeners();
   }
+
+  /// How often the composer swapped the text field, the recording and the
+  /// pending recording. Each one it shows fades out on its own, even when the
+  /// same kind comes back before the last has gone, so each needs a key of
+  /// its own.
+  int _contentSwaps = 0;
 
   /// Below this a press was a tap rather than something said.
   static const _shortestVoiceSegment = Duration(milliseconds: 300);
@@ -136,6 +159,7 @@ class VoiceRecorder extends ChangeNotifier {
   PendingVoiceRecording? _queueingVoiceRecording;
 
   VoiceComposer get composer => VoiceComposer(
+    contentSwap: _contentSwaps,
     stage: _voiceRecordingStage,
     pending: _pendingVoiceRecording,
     slide: _voiceSlide,
@@ -277,7 +301,8 @@ class VoiceRecorder extends ChangeNotifier {
     _update(() {
       _voiceRecordingStage = stage;
       _voiceRecordingPath = path;
-      _voiceRecordingStopwatch = Stopwatch()..start();
+      _voiceRecordingStopwatch =
+          (voiceStopwatchForTesting?.call() ?? Stopwatch())..start();
     });
     return true;
   }
@@ -475,11 +500,14 @@ class VoiceRecorder extends ChangeNotifier {
       if (measureVoiceRecordingForTesting case final measure?) {
         return await measure(path);
       }
-      return await Isolate.run(() => measureVoiceRecording(path));
+      return await _inIsolate(() => measureVoiceRecording(path));
     } on Exception {
       return clocked;
     }
   }
+
+  Future<R> _inIsolate<R>(FutureOr<R> Function() work) =>
+      (runVoiceIsolateForTesting ?? Isolate.run)(work);
 
   /// Keeps what was there before when the segment cannot be joined on, which
   /// takes the recording changing format under way, such as a headset with
@@ -495,7 +523,7 @@ class VoiceRecorder extends ChangeNotifier {
     final firstPath = continued.path;
     final Duration duration;
     try {
-      duration = await Isolate.run(
+      duration = await _inIsolate(
         () => mergeVoiceRecordings(
           firstPath: firstPath,
           secondPath: secondPath,
@@ -588,6 +616,7 @@ class VoiceRecorder extends ChangeNotifier {
     final pendingVoiceRecording = _pendingVoiceRecording;
     if (pendingVoiceRecording != null) {
       _deleteUnqueuedVoiceRecording(pendingVoiceRecording);
+      _contentSwaps++;
     }
     _pendingVoiceRecording = null;
   }
