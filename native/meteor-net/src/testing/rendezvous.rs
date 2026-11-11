@@ -138,6 +138,14 @@ impl FakeRendezvous {
                 .with_header("date", &httpdate::fmt_http_date(now))
                 .with_header("expires", &httpdate::fmt_http_date(now + lives))
         };
+        // Synapse turns these away as well, and an HTTP client leaves the
+        // header out of a request without a body unless told otherwise.
+        if matches!(method, "POST" | "PUT") && asked.header("content-length").is_none() {
+            return Route::with_status(
+                "400 Bad Request",
+                json!({ "errcode": "M_MISSING_PARAM", "error": "Missing required header: content-length" }),
+            );
+        }
         if method == "POST" && id.is_empty() {
             let id = state.create();
             let host = asked.header("host").unwrap_or_default();

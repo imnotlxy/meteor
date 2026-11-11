@@ -7017,14 +7017,14 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get qrLoginUserCodeHint =>
-      'Your account\'s page opens on the other device. Approve there only if it shows this code.';
+      'Your account\'s page opens on the other device. Enter this code there if it asks for one, and approve only if a code it shows is this one.';
 
   @override
   String get qrLoginWaitingForOtherDevice => 'Waiting for the other device…';
 
   @override
   String get qrLoginApproveOnAccountPage =>
-      'Approve the new device on your account\'s page, and make sure the code there matches the one the new device shows.';
+      'Approve the new device on your account\'s page. If the page asks for a code, enter the one the new device shows; if it shows a code, make sure it is the same.';
 
   @override
   String get qrLoginOpenAccountPageAgain => 'Open the page again';
@@ -13781,13 +13781,15 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get qrLoginUserCodeLabel => '确认码';
 
   @override
-  String get qrLoginUserCodeHint => '另一台设备会打开你的账号页面。只有那里显示的代码与此相同时才批准。';
+  String get qrLoginUserCodeHint =>
+      '另一台设备会打开你的账号页面。页面要求输入代码时，输入此码；页面显示代码时，只有与此码相同才批准。';
 
   @override
   String get qrLoginWaitingForOtherDevice => '正在等待另一台设备…';
 
   @override
-  String get qrLoginApproveOnAccountPage => '在你的账号页面上批准新设备，并确认那里的代码与新设备显示的一致。';
+  String get qrLoginApproveOnAccountPage =>
+      '在你的账号页面上批准新设备。页面要求输入代码时，输入新设备显示的确认码；页面显示代码时，确认它与新设备显示的一致。';
 
   @override
   String get qrLoginOpenAccountPageAgain => '重新打开页面';

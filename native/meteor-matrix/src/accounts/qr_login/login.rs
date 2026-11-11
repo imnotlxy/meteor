@@ -78,10 +78,15 @@ pub(super) async fn sign_in(flow: &mut Flow, start: LoginStart) -> Result<QrSign
         _ => return Err(unexpected()),
     }
     flow.reached(QrLoginStep::WaitingForApproval);
-    let login = grant
-        .wait(net)
-        .await
-        .map_err(|error| FlowEnd::of_net(error, "The login was not granted"))?;
+    // The existing device says nothing more before this one has its tokens,
+    // unless it gives up: the user may leave it, or its session may run out,
+    // long before the device code does.
+    let login = tokio::select! {
+        biased;
+        granted = grant.wait(net) => granted,
+        said = flow.receive() => return Err(said.err().unwrap_or_else(unexpected)),
+    }
+    .map_err(|error| FlowEnd::of_net(error, "The login was not granted"))?;
     flow.reached(QrLoginStep::Finishing);
     // From here on the device is signed in. Without the secrets it is a
     // login like one with a password, which the user verifies afterwards.

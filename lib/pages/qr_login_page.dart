@@ -328,7 +328,7 @@ class _QrLoginPageState extends State<QrLoginPage> {
       },
       isBusy: !isWaitingForUser,
       children: [
-        if (checkCode != null && step != QrLoginStep.finishing)
+        if (checkCode != null && step == QrLoginStep.showingCheckCode)
           _CodeToCompare(
             label: l10n.qrLoginCheckCodeLabel,
             code: checkCode,

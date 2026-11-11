@@ -177,7 +177,9 @@ impl Rendezvous {
             .send_streamed(Retry::WhileWanted, |http, _| {
                 http.post(url_at(net, &ETAG_PATH, &[]))
                     .header(header::CONTENT_TYPE, TEXT)
-                    .body("")
+                    // Synapse refuses the request without the header, which
+                    // is otherwise left out along with the body.
+                    .header(header::CONTENT_LENGTH, 0)
             })
             .await?;
         let position = etag_of(response.headers())?;

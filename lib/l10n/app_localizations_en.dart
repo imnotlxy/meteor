@@ -7017,14 +7017,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get qrLoginUserCodeHint =>
-      'Your account\'s page opens on the other device. Approve there only if it shows this code.';
+      'Your account\'s page opens on the other device. Enter this code there if it asks for one, and approve only if a code it shows is this one.';
 
   @override
   String get qrLoginWaitingForOtherDevice => 'Waiting for the other device…';
 
   @override
   String get qrLoginApproveOnAccountPage =>
-      'Approve the new device on your account\'s page, and make sure the code there matches the one the new device shows.';
+      'Approve the new device on your account\'s page. If the page asks for a code, enter the one the new device shows; if it shows a code, make sure it is the same.';
 
   @override
   String get qrLoginOpenAccountPageAgain => 'Open the page again';

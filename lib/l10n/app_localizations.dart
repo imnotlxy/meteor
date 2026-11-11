@@ -11260,7 +11260,7 @@ abstract class AppLocalizations {
   /// No description provided for @qrLoginUserCodeHint.
   ///
   /// In en, this message translates to:
-  /// **'Your account\'s page opens on the other device. Approve there only if it shows this code.'**
+  /// **'Your account\'s page opens on the other device. Enter this code there if it asks for one, and approve only if a code it shows is this one.'**
   String get qrLoginUserCodeHint;
 
   /// No description provided for @qrLoginWaitingForOtherDevice.
@@ -11272,7 +11272,7 @@ abstract class AppLocalizations {
   /// No description provided for @qrLoginApproveOnAccountPage.
   ///
   /// In en, this message translates to:
-  /// **'Approve the new device on your account\'s page, and make sure the code there matches the one the new device shows.'**
+  /// **'Approve the new device on your account\'s page. If the page asks for a code, enter the one the new device shows; if it shows a code, make sure it is the same.'**
   String get qrLoginApproveOnAccountPage;
 
   /// No description provided for @qrLoginOpenAccountPageAgain.

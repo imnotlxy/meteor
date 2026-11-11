@@ -578,6 +578,36 @@ async fn an_existing_device_without_device_codes_cannot_let_the_new_one_in() {
 }
 
 #[tokio::test]
+async fn an_existing_device_that_gave_up_ends_the_wait_for_approval() {
+    let home = Home::with(Etag).await;
+    let (mut new, mut stranger) = new_device_with_a_stranger(&home, Etag).await;
+    assert!(matches!(heard(&mut stranger).await, Message::Protocol(_)));
+    said(&mut stranger, Message::ProtocolAccepted).await;
+    new.reached(QrLoginStep::WaitingForApproval).await;
+    home.grants.until_asked().await;
+
+    said(
+        &mut stranger,
+        Message::Failure(FailureReason::UserCancelled),
+    )
+    .await;
+
+    assert_eq!(new.failed().await, QrLoginFailure::OtherDeviceCancelled);
+    assert_eq!(new.ended().await, None);
+}
+
+#[tokio::test]
+async fn a_session_that_ran_out_ends_the_wait_for_approval() {
+    let home = Home::with(Sequenced).await;
+    let (mut new, _existing) = waiting_for_approval(&home).await;
+
+    home.sessions.expire_all();
+
+    assert_eq!(new.failed().await, QrLoginFailure::Expired);
+    assert_eq!(new.ended().await, None);
+}
+
+#[tokio::test]
 async fn a_login_whose_secrets_never_came_is_kept() {
     let home = Home::with(Etag).await;
     let (mut new, mut stranger) = new_device_with_a_stranger(&home, Etag).await;

@@ -171,7 +171,7 @@ void main() {
         userCode: 'ABCD-EFGH',
       ),
     );
-    expect(find.text('07'), findsOneWidget);
+    expect(find.text('07'), findsNothing);
     expect(find.text('ABCD-EFGH'), findsOneWidget);
 
     await progress(tester, _progress(1, 'finishing', userCode: 'ABCD-EFGH'));
