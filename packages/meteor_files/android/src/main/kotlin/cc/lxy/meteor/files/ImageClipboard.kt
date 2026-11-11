@@ -11,7 +11,6 @@ import android.os.PersistableBundle
 import android.view.ViewTreeObserver
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -36,12 +35,14 @@ internal object ClipboardWork {
  */
 internal class ImageClipboard(private val context: Context) : MethodChannel.MethodCallHandler {
     private val clipboard = context.getSystemService(ClipboardManager::class.java)
-    private val images = CopiedImages(CopiedImages.directoryIn(context.cacheDir))
     private val mainThread = Handler(Looper.getMainLooper())
+    private val copies = ImageCopies(
+        CopiedImages(CopiedImages.directoryIn(context.cacheDir)),
+        ClipboardWork.files,
+        { mainThread.post(it) },
+        ::publish,
+    )
     private var activity: Activity? = null
-
-    /** The image being copied, which no clip names yet. */
-    private var pendingName: String? = null
 
     private val onFocusChange = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
         if (hasFocus) sweep()
@@ -81,40 +82,22 @@ internal class ImageClipboard(private val context: Context) : MethodChannel.Meth
             call.argument<ByteArray>("original"),
             call.argument<String>("originalMimeType"),
         )
-        copy(bytes, mimeType, result)
-    }
-
-    private fun copy(bytes: ByteArray, mimeType: String, result: MethodChannel.Result) {
-        val name = images.newName(mimeType)
-        pendingName = name
-        ClipboardWork.files.execute {
-            val stored = try {
-                images.store(name, bytes)
-                true
-            } catch (error: IOException) {
-                false
+        copies.copy(bytes, mimeType) { published ->
+            if (published) {
+                result.success(null)
+            } else {
+                result.error("unavailable", "The clipboard did not take the image", null)
             }
-            mainThread.post { publish(name, mimeType, stored, result) }
         }
     }
 
-    private fun publish(name: String, mimeType: String, stored: Boolean, result: MethodChannel.Result) {
-        if (pendingName == name) pendingName = null
-        val published = stored && clipboard != null && try {
-            clipboard.setPrimaryClip(clipOf(name, mimeType))
-            true
-        } catch (error: RuntimeException) {
-            // The system refuses clips it cannot hold, e.g. when its binder
-            // transaction fails.
-            false
-        }
-        if (published) {
-            ClipboardWork.files.execute { images.keepOnly(setOfNotNull(name, pendingName)) }
-            result.success(null)
-        } else {
-            ClipboardWork.files.execute { images.fileNamed(name)?.delete() }
-            result.error("unavailable", "The clipboard did not take the image", null)
-        }
+    private fun publish(name: String, mimeType: String): Boolean = clipboard != null && try {
+        clipboard.setPrimaryClip(clipOf(name, mimeType))
+        true
+    } catch (error: RuntimeException) {
+        // The system refuses clips it cannot hold, e.g. when its binder
+        // transaction fails.
+        false
     }
 
     // Not marked sensitive: the user copies a picture they are looking at,
@@ -134,8 +117,7 @@ internal class ImageClipboard(private val context: Context) : MethodChannel.Meth
         } catch (error: RuntimeException) {
             return
         }
-        val kept = setOfNotNull(described, pendingName)
-        ClipboardWork.files.execute { images.keepOnly(kept) }
+        copies.sweep(described)
     }
 
     companion object {

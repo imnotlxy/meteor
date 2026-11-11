@@ -127,6 +127,9 @@ class ComposerAttachments extends ChangeNotifier {
     }
     final clipboard = await AttachmentTransfer.instance.readClipboard();
     if (!context.mounted) {
+      if (clipboard case ClipboardFiles(:final files)) {
+        unawaited(files.discardCopies());
+      }
       return true;
     }
     switch (clipboard) {

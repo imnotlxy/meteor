@@ -73,7 +73,8 @@ class _AttachmentPasteAction extends Action<PasteTextIntent> {
 /// The context menu's [items] with its paste button asking
 /// [onPasteAttachments] first, as the paste shortcut does. Without text on
 /// the clipboard the menu has no paste button, so one is added when
-/// [clipboardMayHoldAttachment].
+/// [clipboardMayHoldAttachment]; it pastes text when the clipboard turns out
+/// to hold text after all.
 List<ContextMenuButtonItem> withAttachmentPaste(
   List<ContextMenuButtonItem> items, {
   required EditableTextState editableTextState,
@@ -82,10 +83,14 @@ List<ContextMenuButtonItem> withAttachmentPaste(
 }) {
   Future<void> paste(VoidCallback? pasteText) async {
     editableTextState.hideToolbar();
-    if (await onPasteAttachments()) {
+    if (await onPasteAttachments() || !editableTextState.mounted) {
       return;
     }
-    pasteText?.call();
+    if (pasteText != null) {
+      pasteText();
+    } else {
+      unawaited(editableTextState.pasteText(SelectionChangedCause.toolbar));
+    }
   }
 
   final hasPaste = items.any(

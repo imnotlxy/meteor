@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -40,6 +41,9 @@ class _FakeTransfer implements AttachmentTransfer {
   final bool mayHoldAttachment;
   int reads = 0;
 
+  /// Holds every read back until it completes, when set.
+  Completer<void>? held;
+
   @override
   bool get supportsDrops => true;
 
@@ -50,7 +54,11 @@ class _FakeTransfer implements AttachmentTransfer {
   Stream<AttachmentDragEvent> get drags => const Stream.empty();
 
   @override
-  Future<ClipboardAttachment> readClipboard() async => answers[reads++];
+  Future<ClipboardAttachment> readClipboard() async {
+    final answer = answers[reads++];
+    await held?.future;
+    return answer;
+  }
 
   @override
   Future<bool> clipboardMayHoldAttachment() async => mayHoldAttachment;
@@ -67,8 +75,13 @@ List<ChatMessage> _timelineMessages() => [
   ),
 ];
 
-Future<void> _openRoom(WidgetTester tester) async {
-  MeteorNative.instanceForTesting = FakeNative(responses: chatRoomResponses);
+Future<void> _openRoom(
+  WidgetTester tester, {
+  Map<String, Object?> responses = const {},
+}) async {
+  MeteorNative.instanceForTesting = FakeNative(
+    responses: {...chatRoomResponses, ...responses},
+  );
   tester.view.physicalSize = const Size(600, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -379,6 +392,89 @@ void main() {
     expect(transfer.reads, 1);
     expect(textPastes, 1);
     expect(_composerText(tester), 'caption that came along');
+  });
+
+  testWidgets('the paste the selection menu adds pastes text when the '
+      'clipboard holds text after all', (tester) async {
+    final transfer = clipboard([
+      const ClipboardText(),
+    ], mayHoldAttachment: true);
+    await _openRoom(tester);
+
+    await tester.longPress(_composer);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Paste'));
+    await tester.pumpAndSettle();
+
+    expect(transfer.reads, 1);
+    expect(textPastes, 1);
+    expect(_composerText(tester), 'caption that came along');
+  });
+
+  testWidgets('copies of pasted files are deleted when the preview is '
+      'closed after sending them failed', (tester) async {
+    final directory = Directory.systemTemp.createTempSync('meteor_pasted');
+    addTearDown(() {
+      if (directory.existsSync()) directory.deleteSync(recursive: true);
+    });
+    final file = File('${directory.path}/report.txt')
+      ..writeAsStringSync('report');
+    final copies = _RecordedCopies(
+      paths: [file.path],
+      temporaryDirectory: directory.path,
+    );
+    clipboard([ClipboardFiles(copies)]);
+    await _openRoom(tester, responses: {'send_file': FakeNative.notFaked});
+
+    await _pressPaste(tester);
+    while (find.text('report.txt').evaluate().isEmpty) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+    await tester.pumpAndSettle();
+    final native = MeteorNative.instance as FakeNative;
+    expect(native.argsOf('send_file').single['isTemporary'], isTrue);
+    expect(find.text('report.txt'), findsOne, reason: 'the preview stays');
+    expect(copies.discards, isEmpty);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(copies.discards, isNotEmpty);
+    while (directory.existsSync()) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
+  });
+
+  testWidgets('copies of files pasted into a room closed while they were '
+      'read are deleted', (tester) async {
+    final directory = Directory.systemTemp.createTempSync('meteor_pasted');
+    addTearDown(() {
+      if (directory.existsSync()) directory.deleteSync(recursive: true);
+    });
+    final file = File('${directory.path}/report.txt')
+      ..writeAsStringSync('report');
+    final copies = _RecordedCopies(
+      paths: [file.path],
+      temporaryDirectory: directory.path,
+    );
+    final transfer = clipboard([ClipboardFiles(copies)])..held = Completer();
+    await _openRoom(tester);
+
+    await _pressPaste(tester);
+    await tester.pump();
+    expect(transfer.reads, 1);
+    await tester.pumpWidget(const SizedBox());
+    transfer.held!.complete();
+    await tester.pump();
+
+    expect(copies.discards, isNotEmpty);
+    while (directory.existsSync()) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
   });
 
   testWidgets('without an attachment or text on the clipboard the selection '
