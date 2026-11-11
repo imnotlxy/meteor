@@ -4,6 +4,8 @@
 
 use serde_json::Value;
 use std::{
+    collections::HashMap,
+    net::SocketAddr,
     sync::{
         Arc, Mutex, MutexGuard, RwLock,
         atomic::{AtomicU64, Ordering},
@@ -12,7 +14,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::{TcpListener, TcpSocket, TcpStream},
     sync::{oneshot, watch},
     task::JoinHandle,
 };
@@ -92,9 +94,16 @@ impl Route {
 pub struct Requests {
     received: Arc<Mutex<Vec<RecordedRequest>>>,
     held: Arc<Mutex<Vec<(String, HeldAnswers)>>>,
+    late: Arc<Mutex<Vec<(String, LateRequests)>>>,
     /// Counts the listeners, see [`Self::start_over`]: only connections the
     /// latest one took get answers.
     generation: Arc<AtomicU64>,
+    /// Counts the times the server turned away the connections it had, see
+    /// [`Self::turn_away_earlier_connections`].
+    fences: Arc<AtomicU64>,
+    /// The connections of [`Self::turn_away_earlier_connections`] by their
+    /// own address, each told once the listener took it.
+    fence_probes: Arc<Mutex<HashMap<SocketAddr, oneshot::Sender<()>>>>,
     /// Held to read while a request is answered, and to write while starting
     /// over, so that no answer straddles the two.
     answering: Arc<RwLock<()>>,
@@ -103,6 +112,7 @@ pub struct Requests {
 
 /// The listener taking connections now.
 struct Listening {
+    address: SocketAddr,
     answer: Arc<Answer>,
     stop: oneshot::Sender<()>,
     accepting: JoinHandle<()>,
@@ -160,6 +170,53 @@ impl HeldAnswers {
     }
 }
 
+/// Requests the server takes in only once a test releases them, as a server
+/// busy with something else gets to what came in only some time later,
+/// whatever became of the client meanwhile.
+#[derive(Clone)]
+pub struct LateRequests {
+    arrived: watch::Sender<bool>,
+    released: watch::Sender<bool>,
+    taken_in: watch::Sender<bool>,
+}
+
+impl Default for LateRequests {
+    fn default() -> Self {
+        Self {
+            arrived: watch::channel(false).0,
+            released: watch::channel(false).0,
+            taken_in: watch::channel(false).0,
+        }
+    }
+}
+
+impl LateRequests {
+    pub fn release(&self) {
+        self.released.send_replace(true);
+    }
+
+    /// Returns once a request is waiting to be taken in.
+    pub async fn until_arrived(&self) {
+        let mut arrived = self.arrived.subscribe();
+        let seen = arrived.wait_for(|arrived| *arrived).await.is_ok();
+        assert!(seen, "the late requests went away");
+    }
+
+    /// Returns once the server took in a request released to it, or turned
+    /// it away.
+    pub async fn until_taken_in(&self) {
+        let mut taken_in = self.taken_in.subscribe();
+        let seen = taken_in.wait_for(|taken_in| *taken_in).await.is_ok();
+        assert!(seen, "the late requests went away");
+    }
+
+    async fn until_released(&self) {
+        self.arrived.send_replace(true);
+        let mut released = self.released.subscribe();
+        let _ = released.wait_for(|released| *released).await;
+    }
+}
+
 struct RecordedRequest {
     line: String,
     body: Vec<u8>,
@@ -177,6 +234,22 @@ impl Requests {
         let held = HeldAnswers::default();
         locked(&self.held).push((fragment.to_owned(), held.clone()));
         held
+    }
+
+    /// Takes in requests whose line or body contains `fragment` only once
+    /// the returned [`LateRequests`] are released.
+    pub fn take_in_late(&self, fragment: &str) -> LateRequests {
+        let late = LateRequests::default();
+        locked(&self.late).push((fragment.to_owned(), late.clone()));
+        late
+    }
+
+    fn late(&self, request: &Request) -> Option<LateRequests> {
+        let body = String::from_utf8_lossy(&request.body);
+        locked(&self.late)
+            .iter()
+            .find(|(fragment, _)| request.line.contains(fragment) || body.contains(fragment))
+            .map(|(_, late)| late.clone())
     }
 
     fn held(&self, line: &str) -> Option<HeldAnswers> {
@@ -267,7 +340,58 @@ impl Requests {
         url
     }
 
+    /// Turns away the clients connected so far, at the same URL: nothing they
+    /// send any more is recorded or answered. A client that wrote a request
+    /// has its connection in the listener's queue by then, which the
+    /// listener takes in order, so once it took a connection of this one's
+    /// after them, it took all of them.
+    pub async fn turn_away_earlier_connections(&self) {
+        let listening = locked(&self.listening)
+            .as_ref()
+            .map(|listening| listening.address);
+        let Some(address) = listening else {
+            panic!("the server isn't listening");
+        };
+        let socket = match TcpSocket::new_v4() {
+            Ok(socket) => socket,
+            Err(error) => panic!("no socket to reach the test server: {error}"),
+        };
+        let own = socket
+            .bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .and_then(|()| socket.local_addr());
+        let own = match own {
+            Ok(own) => own,
+            Err(error) => panic!("no address to reach the test server from: {error}"),
+        };
+        let (taken, until_taken) = oneshot::channel();
+        locked(&self.fence_probes).insert(own, taken);
+        let connected = socket.connect(address).await;
+        assert!(connected.is_ok(), "{:?}", connected.err());
+        assert!(until_taken.await.is_ok(), "the listener stopped");
+    }
+
+    /// For the listener: whether the connection from `peer` was the one of
+    /// [`Self::turn_away_earlier_connections`], which it then does.
+    fn turned_away_earlier(&self, peer: SocketAddr) -> bool {
+        let Some(taken) = locked(&self.fence_probes).remove(&peer) else {
+            return false;
+        };
+        {
+            let _no_answers = self
+                .answering
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            self.fences.fetch_add(1, Ordering::SeqCst);
+        }
+        let _ = taken.send(());
+        true
+    }
+
     fn listen_on(&self, listener: TcpListener, answer: Arc<Answer>) {
+        let address = match listener.local_addr() {
+            Ok(address) => address,
+            Err(error) => panic!("the test server has no address: {error}"),
+        };
         let (stop, stopped) = oneshot::channel();
         let accepting = tokio::spawn(accept(
             listener,
@@ -277,6 +401,7 @@ impl Requests {
             self.generation.load(Ordering::SeqCst),
         ));
         *locked(&self.listening) = Some(Listening {
+            address,
             answer,
             stop,
             accepting,
@@ -284,11 +409,12 @@ impl Requests {
     }
 
     /// `answer`'s route for a request on a connection of the listener of
-    /// `generation`, recorded, or `None` for a listener before
-    /// [`Self::start_over`].
+    /// `generation`, taken after `fences` turnings away, recorded, or `None`
+    /// for a listener before [`Self::start_over`] or a connection turned
+    /// away since.
     fn answer_on(
         &self,
-        generation: u64,
+        (generation, fences): (u64, u64),
         request: Request,
         answer: &Answer,
     ) -> Option<(Route, String)> {
@@ -296,7 +422,9 @@ impl Requests {
             .answering
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if generation != self.generation.load(Ordering::SeqCst) {
+        if generation != self.generation.load(Ordering::SeqCst)
+            || fences != self.fences.load(Ordering::SeqCst)
+        {
             return None;
         }
         let route = answer(
@@ -351,16 +479,26 @@ async fn accept(
         let mut stream = tokio::select! {
             _ = &mut stopped => return,
             accepted = listener.accept() => match accepted {
+                Ok((_, peer)) if recorded.turned_away_earlier(peer) => continue,
                 Ok((stream, _)) => stream,
                 Err(_) => return,
             },
         };
+        let taken = (generation, recorded.fences.load(Ordering::SeqCst));
         let recorded = recorded.clone();
         let answer = answer.clone();
         tokio::spawn(async move {
             let mut buffer = Vec::new();
             while let Some(request) = read_request_with_token(&mut stream, &mut buffer).await {
-                let Some((route, line)) = recorded.answer_on(generation, request, &*answer) else {
+                let late = recorded.late(&request);
+                if let Some(late) = &late {
+                    late.until_released().await;
+                }
+                let answered = recorded.answer_on(taken, request, &*answer);
+                if let Some(late) = &late {
+                    late.taken_in.send_replace(true);
+                }
+                let Some((route, line)) = answered else {
                     return;
                 };
                 let held = route.held.clone().or(recorded.held(&line));

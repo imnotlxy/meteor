@@ -13,7 +13,7 @@ use crate::crypto::pause::{self, Pause};
 use crate::crypto::test_server::{ALICE, BOB, TestDevice, TestServer, lease_as_another_process};
 use crate::ops::{TEST_HEARTBEAT, set_own_presence};
 use meteor_dto::{AccountId, AccountSummaryData, AccountUnreadData, ErrorCode};
-use meteor_net::testing::{HeldAnswers, Route};
+use meteor_net::testing::{HeldAnswers, LateRequests, Route};
 use meteor_sync::{E2EE_CONNECTION, ROOMS_CONNECTION};
 use ruma::{RoomId, serde::Raw};
 use serde_json::{Value, json};
@@ -38,12 +38,28 @@ struct TwoAccounts {
 async fn two_accounts(name: &str, policy: SyncPolicy) -> TwoAccounts {
     let two = bob_just_logged_in(name, policy, |_| {}).await;
     if policy == SyncPolicy::ForegroundOnly {
-        // The login had alice catch up behind bob, which nothing is to
-        // mistake for what it does afterwards.
-        let alice = two.alice.dir();
-        two.app.manager.background_start_finished(alice).await;
+        two.alice_left().await;
     }
     two
+}
+
+/// [`two_accounts`] on a phone, with a request of alice's rooms connection
+/// that her server takes in only once the returned requests are released.
+async fn alice_left_with_a_late_request(name: &str) -> (TwoAccounts, LateRequests) {
+    let mut caught_up = None;
+    let two = bob_just_logged_in(name, SyncPolicy::ForegroundOnly, |_| {
+        caught_up = Some(pause::arm(crate::accounts::BEHIND_CAUGHT_UP));
+    })
+    .await;
+    let Some(caught_up) = caught_up else {
+        panic!("alice was never behind");
+    };
+    caught_up.until_arrived().await;
+    let late = two.app.server.requests.take_in_late(ROOMS_CONNECTION);
+    late.until_arrived().await;
+    caught_up.release();
+    two.alice_left().await;
+    (two, late)
 }
 
 /// `before_bob` sees the server of alice when she is alone and in front.
@@ -90,6 +106,20 @@ fn listed(heard: &Heard, account: &AccountId, room: &str) -> bool {
 }
 
 impl TwoAccounts {
+    /// The login had alice catch up behind bob, which nothing is to mistake
+    /// for what she does afterwards. That includes the requests she left
+    /// unanswered, which her server may take in any time later.
+    async fn alice_left(&self) {
+        let alice = self.alice.dir();
+        self.app.manager.background_start_finished(alice).await;
+        assert!(self.app.manager.account(self.alice.id()).is_none());
+        self.app
+            .server
+            .requests
+            .turn_away_earlier_connections()
+            .await;
+    }
+
     async fn until_listed(&self, account: &Account, room: &str) {
         let id = account.id();
         self.app
@@ -331,9 +361,11 @@ async fn a_hot_restart_tells_the_totals_dart_forgot() {
 
 #[tokio::test]
 async fn on_a_phone_the_account_left_behind_stops_and_finds_everything_when_back() {
-    let two = two_accounts("phone-switch", SyncPolicy::ForegroundOnly).await;
+    let (two, late) = alice_left_with_a_late_request("phone-switch").await;
     assert!(!two.alice.is_running());
     let rounds = two.app.server.state().syncs.len();
+    late.release();
+    late.until_taken_in().await;
 
     push_rooms(
         &two.app.server,
@@ -709,7 +741,7 @@ async fn on_a_phone_the_account_behind_stops_only_with_its_to_device_messages_ta
 
 #[tokio::test]
 async fn on_a_phone_the_account_behind_stays_until_its_room_list_is_in() {
-    let two = two_accounts("phone-catch-up-rooms", SyncPolicy::ForegroundOnly).await;
+    let (two, late) = alice_left_with_a_late_request("phone-catch-up-rooms").await;
     let room_list = HeldAnswers::default();
     let mut kept_back = Route::with_status("502 Bad Gateway", json!({}));
     kept_back.held = Some(room_list.clone());
@@ -719,6 +751,8 @@ async fn on_a_phone_the_account_behind_stays_until_its_room_list_is_in() {
         &two.app.server,
         json!({ "!kept-back:localhost": joined_room(ALICE) }),
     );
+    late.release();
+    late.until_taken_in().await;
 
     two.app.manager.catch_up_behind().await;
     room_list.until_arrived().await;

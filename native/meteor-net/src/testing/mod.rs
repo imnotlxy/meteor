@@ -9,4 +9,6 @@ mod server;
 mod server_tests;
 
 pub use scratch::{ScratchDir, scratch_dir, scratch_dir_in};
-pub use server::{HeldAnswers, Requests, Route, plain_http_server, read_request, scripted_server};
+pub use server::{
+    HeldAnswers, LateRequests, Requests, Route, plain_http_server, read_request, scripted_server,
+};
