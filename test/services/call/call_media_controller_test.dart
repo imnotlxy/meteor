@@ -1841,6 +1841,16 @@ void main() {
       expect(usedCamera(h.state), isNull);
     });
 
+    test('tells once WebRTC listed the devices, also when it listed none, '
+        'and not before', () async {
+      final h = Harness(initial: session());
+      await h.controller.start();
+      expect(h.state.devices.listed, isFalse);
+      await h.connected();
+      expect(h.catalog.devices, isEmpty);
+      expect(h.state.devices.listed, isTrue);
+    });
+
     test('audio devices nobody chose are the first ones listed where those '
         'are the system\'s, and unknown elsewhere', () async {
       const out2 = MediaDevice('out2', 'Headset', 'audiooutput', null);

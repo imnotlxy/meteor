@@ -7027,6 +7027,24 @@ abstract class AppLocalizations {
   /// **'Microphone'**
   String get callAudioInput;
 
+  /// Entry of the call device menu that uses whatever speaker or microphone the system uses, also when that changes.
+  ///
+  /// In en, this message translates to:
+  /// **'System default'**
+  String get callSystemDevice;
+
+  /// Shown in the call device menu when the system lists no device to play call audio on.
+  ///
+  /// In en, this message translates to:
+  /// **'No speaker found'**
+  String get callNoSpeaker;
+
+  /// Shown in the call device menu when the system lists no microphone.
+  ///
+  /// In en, this message translates to:
+  /// **'No microphone found'**
+  String get callNoMicrophone;
+
   /// No description provided for @callMinimize.
   ///
   /// In en, this message translates to:

@@ -2912,6 +2912,18 @@
     "description": "Section of the audio device menu listing where call audio plays."
   },
   "callAudioInput": "Microphone",
+  "callSystemDevice": "System default",
+  "@callSystemDevice": {
+    "description": "Entry of the call device menu that uses whatever speaker or microphone the system uses, also when that changes."
+  },
+  "callNoSpeaker": "No speaker found",
+  "@callNoSpeaker": {
+    "description": "Shown in the call device menu when the system lists no device to play call audio on."
+  },
+  "callNoMicrophone": "No microphone found",
+  "@callNoMicrophone": {
+    "description": "Shown in the call device menu when the system lists no microphone."
+  },
   "callMinimize": "Minimize call",
   "callRouteEarpiece": "Earpiece",
   "callRouteSpeaker": "Speaker",

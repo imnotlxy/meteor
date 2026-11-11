@@ -78,6 +78,41 @@ class CallDeviceChoice {
   );
 }
 
+/// The devices of one kind as the device menu offers them.
+class CallDeviceOptions {
+  /// The entry that stands for whatever device the system uses, which
+  /// follows the system as it changes. WebRTC lists it first, under the
+  /// name of that device, so it is not offered as a device of its own.
+  final MediaDevice? system;
+
+  /// Each device once, in the order listed.
+  final List<MediaDevice> devices;
+
+  const CallDeviceOptions({this.system, this.devices = const []});
+
+  /// [listed] in WebRTC's order. Where [systemFirst], the first one is the
+  /// system's: on macOS `default` before the device's own entry, on Linux
+  /// `default: <name>` before `<name>`. With no device of the kind at all,
+  /// macOS still lists that entry, without an id, and none of it is
+  /// offered.
+  factory CallDeviceOptions.of(
+    List<MediaDevice> listed, {
+    required bool systemFirst,
+  }) {
+    final first = systemFirst ? listed.firstOrNull : null;
+    final seen = <String>{};
+    return CallDeviceOptions(
+      system: first != null && first.deviceId.isNotEmpty ? first : null,
+      devices: [
+        for (final device in systemFirst ? listed.skip(1) : listed)
+          if (device.deviceId.isNotEmpty && seen.add(device.deviceId)) device,
+      ],
+    );
+  }
+
+  bool get isEmpty => system == null && devices.isEmpty;
+}
+
 enum CallDeviceKind {
   audioInput('audioinput'),
   videoInput('videoinput'),

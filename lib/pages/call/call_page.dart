@@ -384,6 +384,8 @@ class _CallViewState extends State<CallView> {
           ? onSetScreenShare
           : null,
       onUseDevice: widget.onUseDevice,
+      microphoneDenied: widget.microphoneDenied,
+      onAllowMicrophone: widget.onAllowMicrophone,
       onHangUp: widget.onHangUp,
       systemAudio: widget.systemAudio,
       routes: widget.routes,
@@ -1033,6 +1035,8 @@ class _CallControls extends StatelessWidget {
     required this.showScreenShare,
     required this.onSetScreenShare,
     required this.onUseDevice,
+    required this.microphoneDenied,
+    required this.onAllowMicrophone,
     required this.onHangUp,
     required this.systemAudio,
     required this.routes,
@@ -1054,6 +1058,8 @@ class _CallControls extends StatelessWidget {
   /// `null` while the button does nothing.
   final ValueChanged<bool>? onSetScreenShare;
   final ValueChanged<MediaDevice> onUseDevice;
+  final bool microphoneDenied;
+  final VoidCallback onAllowMicrophone;
   final VoidCallback onHangUp;
   final bool systemAudio;
   final List<TelecomRoute> routes;
@@ -1074,11 +1080,10 @@ class _CallControls extends StatelessWidget {
     final nextCamera = mobile && cameraOn && devices.videoInputs.length > 1
         ? nextCameraOf(devices)
         : null;
-    final hasAudioDevices =
-        (!systemAudio &&
-            devices.choice.audioOutput &&
-            devices.audioOutputs.isNotEmpty) ||
-        (devices.choice.audioInput && devices.audioInputs.isNotEmpty);
+    final audioInMenu =
+        devices.listed &&
+        ((!systemAudio && devices.choice.audioOutput) ||
+            devices.choice.audioInput);
     final size = compact ? 48.0 : 64.0;
     final onSetScreenShare = this.onSetScreenShare;
     RoundCallAction tonal(
@@ -1132,12 +1137,14 @@ class _CallControls extends StatelessWidget {
               : () => onSetScreenShare(!screenShareOn),
           key: const ValueKey('call-screen-share'),
         ),
-      if (hasAudioDevices || cameraInMenu)
+      if (audioInMenu || cameraInMenu)
         _DeviceMenu(
           devices: devices,
           withCameras: cameraInMenu,
           systemAudio: systemAudio,
           onUseDevice: onUseDevice,
+          microphoneDenied: microphoneDenied,
+          onAllowMicrophone: onAllowMicrophone,
           button: tonal,
         ),
       RoundCallAction(
@@ -1261,12 +1268,18 @@ IconData _routeIcon(TelecomRouteKind kind) => switch (kind) {
 
 /// Where the call's audio plays, which microphone it takes and, on
 /// desktops, which camera, for the kinds the platform lets the call choose.
+/// Each device shows once, after the entry that follows the system where
+/// WebRTC lists one. A kind without devices says so rather than leaving
+/// its section out, and the microphones give way to asking for access
+/// while the user did not allow it, as there is nothing to record from.
 class _DeviceMenu extends StatelessWidget {
   const _DeviceMenu({
     required this.devices,
     required this.withCameras,
     required this.systemAudio,
     required this.onUseDevice,
+    required this.microphoneDenied,
+    required this.onAllowMicrophone,
     required this.button,
   });
 
@@ -1277,6 +1290,8 @@ class _DeviceMenu extends StatelessWidget {
   /// WebRTC's outputs are not offered.
   final bool systemAudio;
   final ValueChanged<MediaDevice> onUseDevice;
+  final bool microphoneDenied;
+  final VoidCallback onAllowMicrophone;
   final _ControlButton button;
 
   @override
@@ -1293,50 +1308,65 @@ class _DeviceMenu extends StatelessWidget {
         ),
       ),
     );
+    Widget option(MediaDevice device, String label, String? inUse) =>
+        MenuItemButton(
+          leadingIcon: Icon(
+            inUse == device.deviceId
+                ? Icons.radio_button_checked
+                : Icons.radio_button_unchecked,
+            size: 20,
+          ),
+          onPressed: () => onUseDevice(device),
+          child: Text(label),
+        );
     List<Widget> section(
       String name,
-      CallDeviceKind kind,
-      List<MediaDevice> list,
-    ) {
+      CallDeviceKind kind, {
+      (IconData, String)? none,
+    }) {
+      final options = devices.optionsOf(kind);
       final inUse = devices.inUse[kind]?.deviceId;
       return [
         title(name),
-        for (final device in list)
+        if (kind == CallDeviceKind.audioInput && microphoneDenied)
           MenuItemButton(
-            leadingIcon: Icon(
-              inUse == device.deviceId
-                  ? Icons.radio_button_checked
-                  : Icons.radio_button_unchecked,
-              size: 20,
+            leadingIcon: const Icon(Icons.mic_off, size: 20),
+            onPressed: onAllowMicrophone,
+            child: Text(l10n.callAllowMicrophone),
+          )
+        else if (options.isEmpty && none != null)
+          MenuItemButton(
+            leadingIcon: Icon(none.$1, size: 20),
+            child: Text(none.$2),
+          )
+        else ...[
+          if (options.system case final system?)
+            option(system, l10n.callSystemDevice, inUse),
+          for (final device in options.devices)
+            option(
+              device,
+              device.label.isEmpty ? device.deviceId : device.label,
+              inUse,
             ),
-            onPressed: () => onUseDevice(device),
-            child: Text(device.label.isEmpty ? device.deviceId : device.label),
-          ),
+        ],
       ];
     }
 
     return MenuAnchor(
       menuChildren: [
-        if (!systemAudio &&
-            devices.choice.audioOutput &&
-            devices.audioOutputs.isNotEmpty)
+        if (!systemAudio && devices.choice.audioOutput)
           ...section(
             l10n.callAudioOutput,
             CallDeviceKind.audioOutput,
-            devices.audioOutputs,
+            none: (Icons.volume_off, l10n.callNoSpeaker),
           ),
-        if (devices.choice.audioInput && devices.audioInputs.isNotEmpty)
+        if (devices.choice.audioInput)
           ...section(
             l10n.callAudioInput,
             CallDeviceKind.audioInput,
-            devices.audioInputs,
+            none: (Icons.mic_off, l10n.callNoMicrophone),
           ),
-        if (withCameras)
-          ...section(
-            l10n.callCamera,
-            CallDeviceKind.videoInput,
-            devices.videoInputs,
-          ),
+        if (withCameras) ...section(l10n.callCamera, CallDeviceKind.videoInput),
       ],
       builder: (context, controller, _) => button(
         withCameras ? Icons.tune : Icons.volume_up,

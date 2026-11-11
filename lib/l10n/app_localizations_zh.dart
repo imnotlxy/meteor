@@ -4280,6 +4280,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get callAudioInput => 'Microphone';
 
   @override
+  String get callSystemDevice => 'System default';
+
+  @override
+  String get callNoSpeaker => 'No speaker found';
+
+  @override
+  String get callNoMicrophone => 'No microphone found';
+
+  @override
   String get callMinimize => 'Minimize call';
 
   @override
@@ -11025,6 +11034,15 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get callAudioInput => '麦克风';
+
+  @override
+  String get callSystemDevice => '跟随系统';
+
+  @override
+  String get callNoSpeaker => '没有找到扬声器';
+
+  @override
+  String get callNoMicrophone => '没有找到麦克风';
 
   @override
   String get callMinimize => '收起通话';

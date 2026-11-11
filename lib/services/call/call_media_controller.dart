@@ -157,6 +157,9 @@ class CallMediaDevices {
   final Map<CallDeviceKind, MediaDevice> inUse;
   final CallDeviceChoice choice;
 
+  /// WebRTC listed the devices: before, no list tells that there are none.
+  final bool listed;
+
   const CallMediaDevices({
     this.audioInputs = const [],
     this.videoInputs = const [],
@@ -164,7 +167,18 @@ class CallMediaDevices {
     this.chosen = const {},
     this.inUse = const {},
     required this.choice,
+    this.listed = false,
   });
+
+  /// What there is to choose from of [kind], each device once.
+  CallDeviceOptions optionsOf(CallDeviceKind kind) => CallDeviceOptions.of(
+    switch (kind) {
+      CallDeviceKind.audioInput => audioInputs,
+      CallDeviceKind.videoInput => videoInputs,
+      CallDeviceKind.audioOutput => audioOutputs,
+    },
+    systemFirst: choice.systemAudioFirst && kind != CallDeviceKind.videoInput,
+  );
 }
 
 class CallMediaState {
@@ -296,6 +310,7 @@ class CallMediaController {
   CallMediaLease? _lease;
   StreamSubscription<void>? _deviceChanges;
   var _devices = const <MediaDevice>[];
+  var _listed = false;
 
   /// What the user chose, by kind.
   final _preferred = <CallDeviceKind, MediaDevice>{};
@@ -894,6 +909,7 @@ class CallMediaController {
       (_) => unawaited(_serialized(_devicesChanged)),
     );
     _devices = await _catalog.list();
+    _listed = true;
     _publish();
   }
 
@@ -1030,6 +1046,7 @@ class CallMediaController {
         chosen: Map.unmodifiable(_inUse),
         inUse: Map.unmodifiable(_used(room)),
         choice: _state.value.devices.choice,
+        listed: _listed,
       ),
     );
   }

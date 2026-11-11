@@ -1047,6 +1047,7 @@ void main() {
             ],
             audioInputs: [MediaDevice('mic', 'Built-in', 'audioinput', null)],
             choice: CallDeviceChoice(audioInput: false, audioOutput: true),
+            listed: true,
           ),
         ),
         log: log,
@@ -1057,6 +1058,216 @@ void main() {
       await tester.tap(find.text('Headset'));
       await tester.pumpAndSettle();
       expect(log, ['use headset']);
+    });
+
+    group('the device menu', () {
+      // As flutter_webrtc lists them on a Mac mini without a microphone.
+      const macDevices = [
+        MediaDevice('default', 'Mac mini扬声器', 'audiooutput', null),
+        MediaDevice('BuiltInSpeakerDevice', 'Mac mini扬声器', 'audiooutput', null),
+        MediaDevice('', '', 'audioinput', null),
+      ];
+      const systemFirst = CallDeviceChoice(
+        audioInput: true,
+        audioOutput: true,
+        systemAudioFirst: true,
+      );
+
+      CallMediaDevices listedDevices(
+        List<MediaDevice> all, {
+        CallDeviceChoice choice = systemFirst,
+        Map<CallDeviceKind, MediaDevice> inUse = const {},
+        bool listed = true,
+      }) => CallMediaDevices(
+        audioInputs: [
+          for (final d in all)
+            if (d.kind == 'audioinput') d,
+        ],
+        audioOutputs: [
+          for (final d in all)
+            if (d.kind == 'audiooutput') d,
+        ],
+        inUse: inUse,
+        choice: choice,
+        listed: listed,
+      );
+
+      Future<List<String>> pumpMenu(
+        WidgetTester tester,
+        CallMediaDevices devices, {
+        bool microphoneDenied = false,
+      }) async {
+        final log = <String>[];
+        await pumpCallView(
+          tester,
+          status: const CallStatus(CallStage.inCall),
+          media: mediaState(
+            session: talking().session,
+            phase: CallMediaPhase.connected,
+            devices: devices,
+          ),
+          microphoneDenied: microphoneDenied,
+          log: log,
+        );
+        await tester.tap(find.byTooltip('Audio devices'));
+        await tester.pumpAndSettle();
+        return log;
+      }
+
+      Finder item(String text) => find.widgetWithText(MenuItemButton, text);
+      IconData markOf(WidgetTester tester, String text) => tester
+          .widget<Icon>(
+            find.descendant(of: item(text), matching: find.byType(Icon)),
+          )
+          .icon!;
+      bool enabled(WidgetTester tester, String text) =>
+          tester.widget<MenuItemButton>(item(text)).onPressed != null;
+
+      testWidgets('shows each speaker once and says there is no microphone', (
+        tester,
+      ) async {
+        final log = await pumpMenu(
+          tester,
+          listedDevices(
+            macDevices,
+            inUse: {CallDeviceKind.audioOutput: macDevices.first},
+          ),
+        );
+        expect(item('Mac mini扬声器'), findsOneWidget);
+        expect(markOf(tester, 'System default'), Icons.radio_button_checked);
+        expect(markOf(tester, 'Mac mini扬声器'), Icons.radio_button_unchecked);
+        expect(item('No microphone found'), findsOneWidget);
+        expect(enabled(tester, 'No microphone found'), isFalse);
+        expect(find.byType(MenuItemButton), findsNWidgets(3));
+
+        await tester.tap(item('Mac mini扬声器'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Audio devices'));
+        await tester.pumpAndSettle();
+        await tester.tap(item('System default'));
+        await tester.pumpAndSettle();
+        expect(log, ['use BuiltInSpeakerDevice', 'use default']);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('marks the device chosen, not the system\'s', (tester) async {
+        await pumpMenu(
+          tester,
+          listedDevices(
+            macDevices,
+            inUse: {CallDeviceKind.audioOutput: macDevices[1]},
+          ),
+        );
+        expect(markOf(tester, 'System default'), Icons.radio_button_unchecked);
+        expect(markOf(tester, 'Mac mini扬声器'), Icons.radio_button_checked);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('shows PulseAudio\'s default sink by no second name', (
+        tester,
+      ) async {
+        await pumpMenu(
+          tester,
+          listedDevices(const [
+            MediaDevice(
+              'default: Speaker',
+              'default: Speaker',
+              'audiooutput',
+              null,
+            ),
+            MediaDevice('Speaker', 'Speaker', 'audiooutput', null),
+            MediaDevice('Headphones', 'Headphones', 'audiooutput', null),
+            MediaDevice('default: Mic', 'default: Mic', 'audioinput', null),
+            MediaDevice('Mic', 'Mic', 'audioinput', null),
+          ]),
+        );
+        expect(find.textContaining('default:'), findsNothing);
+        expect(item('System default'), findsNWidgets(2));
+        for (final name in ['Speaker', 'Headphones', 'Mic']) {
+          expect(item(name), findsOneWidget, reason: name);
+        }
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+      testWidgets('lists every device where the system\'s is not listed', (
+        tester,
+      ) async {
+        await pumpMenu(
+          tester,
+          listedDevices(
+            const [
+              MediaDevice('{1}', 'Speakers', 'audiooutput', null),
+              MediaDevice('{2}', 'Headset', 'audiooutput', null),
+            ],
+            choice: const CallDeviceChoice(audioInput: true, audioOutput: true),
+          ),
+        );
+        expect(item('System default'), findsNothing);
+        expect(item('Speakers'), findsOneWidget);
+        expect(item('Headset'), findsOneWidget);
+        expect(item('No microphone found'), findsOneWidget);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+      testWidgets('says there is no speaker', (tester) async {
+        await pumpMenu(tester, listedDevices(const [], choice: systemFirst));
+        expect(item('No speaker found'), findsOneWidget);
+        expect(enabled(tester, 'No speaker found'), isFalse);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('asks for the microphone the user did not allow', (
+        tester,
+      ) async {
+        final log = await pumpMenu(
+          tester,
+          listedDevices(const [
+            ...macDevices,
+            MediaDevice('default', 'USB mic', 'audioinput', null),
+            MediaDevice('usb', 'USB mic', 'audioinput', null),
+          ]),
+          microphoneDenied: true,
+        );
+        expect(item('USB mic'), findsNothing);
+        expect(item('No microphone found'), findsNothing);
+        expect(item('System default'), findsOneWidget, reason: 'speakers');
+        await tester.tap(item('Allow microphone'));
+        await tester.pumpAndSettle();
+        expect(log, ['allow microphone']);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('lists every camera, as none is the system\'s', (
+        tester,
+      ) async {
+        const builtIn = MediaDevice('cam1', 'Built-in', 'videoinput', null);
+        const usb = MediaDevice('cam2', 'USB camera', 'videoinput', null);
+        await pumpCallView(
+          tester,
+          status: const CallStatus(CallStage.inCall),
+          media: mediaState(
+            session: talking().session,
+            phase: CallMediaPhase.connected,
+            devices: const CallMediaDevices(
+              videoInputs: [builtIn, usb],
+              choice: systemFirst,
+              listed: true,
+            ),
+          ),
+        );
+        await tester.tap(find.byTooltip('Devices'));
+        await tester.pumpAndSettle();
+        expect(item('Built-in'), findsOneWidget);
+        expect(item('USB camera'), findsOneWidget);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('is not there until the devices are listed', (tester) async {
+        await pumpCallView(
+          tester,
+          status: const CallStatus(CallStage.inCall),
+          media: mediaState(
+            session: talking().session,
+            phase: CallMediaPhase.connected,
+            devices: listedDevices(const [], listed: false),
+          ),
+        );
+        expect(find.byTooltip('Audio devices'), findsNothing);
+        expect(find.byTooltip('Devices'), findsNothing);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
     });
 
     group('where the system routes the audio', () {
@@ -1563,6 +1774,7 @@ void main() {
             ],
             audioInputs: [],
             choice: CallDeviceChoice(audioInput: false, audioOutput: true),
+            listed: true,
           ),
         ),
       );

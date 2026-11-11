@@ -4280,6 +4280,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get callAudioInput => 'Microphone';
 
   @override
+  String get callSystemDevice => 'System default';
+
+  @override
+  String get callNoSpeaker => 'No speaker found';
+
+  @override
+  String get callNoMicrophone => 'No microphone found';
+
+  @override
   String get callMinimize => 'Minimize call';
 
   @override
