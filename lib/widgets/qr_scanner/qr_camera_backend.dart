@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' show Size, VoidCallback;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:meteor/services/native/qr_decoder.dart';
 import 'package:meteor/widgets/qr_scanner/linux_qr_camera_backend.dart';
 import 'package:meteor/widgets/qr_scanner/media_qr_camera_backend.dart';
@@ -98,7 +99,19 @@ abstract interface class QrCameraBackend {
   /// May ask the user for camera access.
   QrCameraLookup listCameras();
 
+  /// Whether there is a camera to scan with, told without asking the user
+  /// for access, so the app only offers scanning where it can.
+  Future<bool> isCameraPresent();
+
+  /// Stands in for the platform's backend, as scenarios do that show the
+  /// scanner a code instead of a camera.
+  @visibleForTesting
+  static QrCameraBackend? debugOverride;
+
   static QrCameraBackend forPlatform() {
+    if (debugOverride case final override?) {
+      return override;
+    }
     if (Platform.isLinux) {
       return LinuxQrCameraBackend();
     }
@@ -115,6 +128,9 @@ class _NoQrCameraBackend implements QrCameraBackend {
 
   @override
   QrCameraLookup listCameras() => const _NoCameras();
+
+  @override
+  Future<bool> isCameraPresent() async => false;
 }
 
 class _NoCameras implements QrCameraLookup {
@@ -131,3 +147,9 @@ class _NoCameras implements QrCameraLookup {
   @override
   void release() {}
 }
+
+/// Whether this device can scan the other device's QR code when verifying:
+/// its platform has a camera backend, and a camera is there. Never asks the
+/// user for camera access.
+Future<bool> canScanQrCodes() =>
+    QrCameraBackend.forPlatform().isCameraPresent();

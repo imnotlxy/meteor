@@ -54,7 +54,10 @@ fn answer_room_sends(server: &TestServer, step: &'static str) {
 /// Alice's start is in, which has Bob's flow send its accept.
 async fn alice_started(server: &TestServer, bob: &Account) {
     answer_room_sends(server, "/send/m.key.verification.ready");
-    let accepted = bob.security.accept_verification(ALICE, REQUEST_ID).await;
+    let accepted = bob
+        .security
+        .accept_verification(ALICE, REQUEST_ID, false)
+        .await;
     assert!(accepted.is_ok(), "{accepted:?}");
     answer_room_sends(server, ACCEPT);
     let driver = &bob.device.driver;

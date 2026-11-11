@@ -10,6 +10,9 @@ import 'package:meteor_media/meteor_media.dart';
 class MediaQrCameraBackend implements QrCameraBackend {
   @override
   QrCameraLookup listCameras() => _MediaLookup(ScanCameras.list());
+
+  @override
+  Future<bool> isCameraPresent() => ScanCameras.isPresent();
 }
 
 class _MediaLookup implements QrCameraLookup {

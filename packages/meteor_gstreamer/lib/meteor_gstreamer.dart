@@ -60,6 +60,11 @@ class MeteorGstreamer {
     cancelled: cancelled,
   );
 
+  /// Whether there is a camera to scan with. Unlike [listCameras], this
+  /// never asks the user for access.
+  static Future<bool> isCameraPresent() =>
+      GstBackend.instance.isCameraPresent();
+
   /// Looks for the cameras there are. Inside Flatpak this asks the camera
   /// portal for access first, which waits for the user to answer.
   static GstCameraLookup listCameras() => GstBackend.instance.listCameras();

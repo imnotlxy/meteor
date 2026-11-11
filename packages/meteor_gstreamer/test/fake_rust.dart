@@ -20,15 +20,23 @@ class FakeRust {
   final cancelledProbes = <int>[];
   final disposed = <int>[];
   final cameraListings = <int>[];
+  final cameraPresenceRequests = <int>[];
   final releasedCameraListings = <int>[];
   final openedCameraListings = <int>[];
   final openedCameraFrames = <int>[];
   final closedCameras = <int>[];
   int _lastCamera = 0;
+
+  /// How often the backend waited on the calling isolate for GStreamer to
+  /// load, which `available` does.
+  int availabilityWaits = 0;
   late final backend = GstBackend.forTesting(
     GstBindings.from(
       init: (_, _) {},
-      available: () => true,
+      available: () {
+        availabilityWaits++;
+        return true;
+      },
       create: (_, textureId) {
         textureId.value = -1;
         return 1;
@@ -45,6 +53,7 @@ class FakeRust {
       probeVideo: (_, _, _) {},
       cancelProbe: cancelledProbes.add,
       listCameras: cameraListings.add,
+      cameraPresent: cameraPresenceRequests.add,
       releaseCameras: releasedCameraListings.add,
       openCamera: (listing, _, decoder, _, _, textureId) {
         openedCameraListings.add(listing);

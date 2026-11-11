@@ -67,6 +67,7 @@ internal class QrCameraChannel(
                 result.success(null)
             }
             "list" -> list(result)
+            "hasCamera" -> result.success(hasCamera())
             "open" -> {
                 val session = call.argument<Int>("session")
                 val camera = call.argument<Int>("camera")

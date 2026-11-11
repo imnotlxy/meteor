@@ -6,6 +6,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/identity_warning.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 
 /// Warns above the composer that room members' encryption identities changed
 /// since the user last trusted them, and stays until each change is accepted
@@ -137,7 +138,10 @@ class _IdentityWarnings extends ChangeNotifier {
   Future<void> verifyAgain(IdentityWarning warning) async {
     final failed = await _run(
       warning,
-      () => Hub.startUserVerification(warning.userId),
+      () async => Hub.startUserVerification(
+        warning.userId,
+        canScanQrCode: await canScanQrCodes(),
+      ),
       isVerifying: true,
     );
     if (!failed && !_isDisposed) {

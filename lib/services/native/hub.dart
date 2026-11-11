@@ -1888,21 +1888,54 @@ abstract base class AccountCommands {
   Future<void> cancelIdentityReset() => _call('cancel_identity_reset');
 
   /// Returns the flow ID; the flow shows up in [VerificationStatus.flows].
-  Future<String> startSasVerification(String deviceId) async {
-    final result = await _run('start_sas_verification', {'deviceId': deviceId});
+  /// [canScanQrCode] tells whether this device has a camera to scan the
+  /// other device's QR code with.
+  Future<String> startSasVerification(
+    String deviceId, {
+    bool canScanQrCode = false,
+  }) async {
+    final result = await _run('start_sas_verification', {
+      'deviceId': deviceId,
+      'canScanQrCode': canScanQrCode,
+    });
     return result.value as String;
   }
 
   /// Returns the flow ID; the flow shows up in [VerificationStatus.flows].
-  Future<String> startUserVerification(String userId) async {
-    final result = await _run('start_user_verification', {'userId': userId});
+  Future<String> startUserVerification(
+    String userId, {
+    bool canScanQrCode = false,
+  }) async {
+    final result = await _run('start_user_verification', {
+      'userId': userId,
+      'canScanQrCode': canScanQrCode,
+    });
     return result.value as String;
   }
 
   Future<void> acceptSasVerification({
     required String userId,
     required String flowId,
-  }) => _call('accept_sas_verification', {'userId': userId, 'flowId': flowId});
+    bool canScanQrCode = false,
+  }) => _call('accept_sas_verification', {
+    'userId': userId,
+    'flowId': flowId,
+    'canScanQrCode': canScanQrCode,
+  });
+
+  /// Hands over the content of the other device's QR code the user scanned,
+  /// see [VerificationFlow.canScanQrCode].
+  Future<QrScanResult> scanQrVerification({
+    required String userId,
+    required String flowId,
+    required Uint8List code,
+  }) async {
+    final result = await _run('scan_qr_verification', {
+      'userId': userId,
+      'flowId': flowId,
+    }, code);
+    return enumFromJson(QrScanResult.values, result.value as String);
+  }
 
   /// Starts the emoji comparison of an accepted request whose other side
   /// has not started it, see [VerificationFlow.canStart].

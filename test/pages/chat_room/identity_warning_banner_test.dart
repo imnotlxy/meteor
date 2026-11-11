@@ -7,6 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/pages/chat_room/identity_warning_banner.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
+
+import '../../support/fake_qr_camera.dart';
 
 const _roomId = '!room:localhost';
 
@@ -181,6 +184,8 @@ void main() {
   testWidgets('verifying again keeps the warning until it succeeds', (
     tester,
   ) async {
+    QrCameraBackend.debugOverride = FakeQrCamera();
+    addTearDown(() => QrCameraBackend.debugOverride = null);
     native.warnings = [_warning('Bob', 'verificationViolation')];
     await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
@@ -189,7 +194,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(native.commands, [
-      {'command': 'start_user_verification', 'userId': '@bob:localhost'},
+      {
+        'command': 'start_user_verification',
+        'userId': '@bob:localhost',
+        'canScanQrCode': true,
+      },
     ]);
     expect(find.textContaining('Verification request sent'), findsOneWidget);
     expect(_banner, findsOneWidget);

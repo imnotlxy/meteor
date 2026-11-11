@@ -6,13 +6,16 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/native/qr_decoder.dart';
 import 'package:meteor/theme/app_theme.dart';
+import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
+import 'package:meteor/widgets/qr_scanner/qr_scanner_view.dart';
 
 /// The app-wide verification dialog. It lists every flow the hub tracks,
 /// whoever started it: requests to answer or withdraw, the QR code for the
-/// other device to scan, the emoji comparison, and each outcome until the
-/// user dismisses it. Closes itself
-/// once no flow is left.
+/// other device to scan, the camera to scan the other device's code with,
+/// the emoji comparison, and each outcome until the user dismisses it.
+/// Closes itself once no flow is left.
 class VerificationFlowsDialog extends StatefulWidget {
   final ValueListenable<List<VerificationFlow>> flows;
 
@@ -26,6 +29,13 @@ class VerificationFlowsDialog extends StatefulWidget {
 class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
   final Set<String> _busyKeys = {};
   final Map<String, String> _errors = {};
+
+  /// Flows whose user chose to scan the other device's code.
+  final Set<String> _scanning = {};
+
+  /// Why the code each flow's camera read last was turned away, shown over
+  /// the picture until a different code is read.
+  final Map<String, String> _turnedAway = {};
   bool _isClosing = false;
 
   @override
@@ -42,6 +52,11 @@ class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
   }
 
   void _handleChanged() {
+    final scannable = {
+      for (final flow in widget.flows.value)
+        if (flow.canScanQrCode) _keyOf(flow),
+    };
+    _scanning.retainAll(scannable);
     if (widget.flows.value.isNotEmpty || _isClosing) {
       if (mounted) setState(() {});
       return;
@@ -75,6 +90,67 @@ class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
     });
   }
 
+  Future<void> _accept({
+    required String userId,
+    required String flowId,
+  }) async => Hub.acceptSasVerification(
+    userId: userId,
+    flowId: flowId,
+    canScanQrCode: await canScanQrCodes(),
+  );
+
+  void _setScanning(VerificationFlow flow, bool scanning) {
+    final key = _keyOf(flow);
+    setState(() {
+      _errors.remove(key);
+      _turnedAway.remove(key);
+      if (scanning) {
+        _scanning.add(key);
+      } else {
+        _scanning.remove(key);
+      }
+    });
+  }
+
+  /// Hands [code] to the flow and answers whether it was taken; a code
+  /// turned away leaves the camera reading.
+  Future<bool> _scanned(VerificationFlow flow, ScannedQrCode code) async {
+    final key = _keyOf(flow);
+    setState(() {
+      _busyKeys.add(key);
+      _errors.remove(key);
+      _turnedAway.remove(key);
+    });
+    QrScanResult? result;
+    HubException? error;
+    try {
+      result = await Hub.scanQrVerification(
+        userId: flow.userId,
+        flowId: flow.flowId,
+        code: code.bytes,
+      );
+    } on HubException catch (exception) {
+      error = exception;
+    }
+    if (!mounted) return true;
+    final l10n = context.l10n;
+    final turnedAway = switch (result) {
+      QrScanResult.notVerificationCode => l10n.verificationScanNotACode,
+      QrScanResult.otherVerification => l10n.verificationScanOtherVerification,
+      _ => null,
+    };
+    setState(() {
+      _busyKeys.remove(key);
+      if (turnedAway != null) {
+        _turnedAway[key] = turnedAway;
+        return;
+      }
+      _scanning.remove(key);
+      if (error != null) _errors[key] = describeHubError(l10n, error);
+    });
+    return turnedAway == null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final flows = widget.flows.value;
@@ -86,6 +162,8 @@ class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
       canPop: false,
       child: AlertDialog(
         title: Text(switch (flows) {
+          [final flow] when _scanning.contains(_keyOf(flow)) =>
+            l10n.verificationQrTitle,
           [final flow] => _title(l10n, flow),
           _ => l10n.verificationRequestsTitle(flows.length),
         }),
@@ -102,8 +180,12 @@ class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
                     flow: flow,
                     isBusy: _busyKeys.contains(_keyOf(flow)),
                     error: _errors[_keyOf(flow)],
-                    onAccept: () =>
-                        unawaited(_run(flow, Hub.acceptSasVerification)),
+                    isScanning: _scanning.contains(_keyOf(flow)),
+                    turnedAway: _turnedAway[_keyOf(flow)],
+                    onAccept: () => unawaited(_run(flow, _accept)),
+                    onScan: () => _setScanning(flow, true),
+                    onStopScanning: () => _setScanning(flow, false),
+                    onScanned: (code) => _scanned(flow, code),
                     onStart: () =>
                         unawaited(_run(flow, Hub.startSasComparison)),
                     onCancel: () =>
@@ -152,6 +234,8 @@ String _title(AppLocalizations l10n, VerificationFlow flow) =>
       VerificationFlowState.ready => l10n.verificationWaitingTitle,
       VerificationFlowState.showingQrCode => l10n.verificationQrTitle,
       VerificationFlowState.qrScanned => l10n.verificationQrScannedTitle,
+      VerificationFlowState.confirmed when flow.emojis.isEmpty =>
+        l10n.verificationWaitingTitle,
       VerificationFlowState.readyToCompare ||
       VerificationFlowState.confirmed => l10n.sasCompareEmojis,
       VerificationFlowState.done => l10n.verificationDoneTitle,
@@ -163,7 +247,12 @@ class _VerificationFlowEntry extends StatelessWidget {
   final VerificationFlow flow;
   final bool isBusy;
   final String? error;
+  final bool isScanning;
+  final String? turnedAway;
   final VoidCallback onAccept;
+  final VoidCallback onScan;
+  final VoidCallback onStopScanning;
+  final Future<bool> Function(ScannedQrCode code) onScanned;
   final VoidCallback onStart;
   final VoidCallback onCancel;
   final VoidCallback onConfirm;
@@ -176,7 +265,12 @@ class _VerificationFlowEntry extends StatelessWidget {
     required this.flow,
     required this.isBusy,
     required this.error,
+    required this.isScanning,
+    required this.turnedAway,
     required this.onAccept,
+    required this.onScan,
+    required this.onStopScanning,
+    required this.onScanned,
     required this.onStart,
     required this.onCancel,
     required this.onConfirm,
@@ -195,6 +289,7 @@ class _VerificationFlowEntry extends StatelessWidget {
     final party = flow.isSelfVerification ? 'self' : 'user';
 
     final message = switch (flow.state) {
+      _ when isScanning => l10n.verificationScanPrompt(party, flow.userId),
       VerificationFlowState.requested when !flow.weStarted =>
         l10n.verificationIncomingRequest(flow.userId, flow.deviceId),
       VerificationFlowState.requested when flow.isSelfVerification =>
@@ -202,6 +297,10 @@ class _VerificationFlowEntry extends StatelessWidget {
       VerificationFlowState.requested => l10n.verificationWaitingForUser(
         flow.userId,
       ),
+      VerificationFlowState.ready when flow.canScanQrCode && flow.canStart =>
+        l10n.verificationChooseMethod(party, flow.userId),
+      VerificationFlowState.ready when flow.canScanQrCode =>
+        l10n.verificationScanOnly(party, flow.userId),
       VerificationFlowState.ready => l10n.verificationWaitingToStart,
       VerificationFlowState.showingQrCode => l10n.verificationQrScanPrompt(
         party,
@@ -228,7 +327,22 @@ class _VerificationFlowEntry extends StatelessWidget {
         ],
         if (message != null)
           _isWaiting ? _WaitingMessage(message) : Text(message),
-        if (qrCode != null) ...[
+        if (isScanning) ...[
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 280,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: QrScannerView(
+                onScanned: onScanned,
+                notice: switch (turnedAway) {
+                  final reason? => _TurnedAwayReason(reason),
+                  null => null,
+                },
+              ),
+            ),
+          ),
+        ] else if (qrCode != null) ...[
           const SizedBox(height: 12),
           Center(child: VerificationQrCodeView(code: qrCode)),
         ],
@@ -263,7 +377,7 @@ class _VerificationFlowEntry extends StatelessWidget {
   /// Whether the next step is up to the other side.
   bool get _isWaiting => switch (flow.state) {
     VerificationFlowState.requested => flow.weStarted,
-    VerificationFlowState.ready => !flow.canStart,
+    VerificationFlowState.ready => !flow.canStart && !flow.canScanQrCode,
     VerificationFlowState.confirmed => true,
     _ => false,
   };
@@ -278,7 +392,28 @@ class _VerificationFlowEntry extends StatelessWidget {
             : l10n.cancel,
       ),
     );
+    final scan = _PrimaryButton(
+      isBusy: isBusy,
+      onPressed: onScan,
+      label: l10n.verificationScanTheirCode,
+    );
     return switch (flow.state) {
+      _ when isScanning => [
+        cancel,
+        TextButton(
+          onPressed: isBusy ? null : onStopScanning,
+          child: Text(l10n.verificationScanBack),
+        ),
+      ],
+      VerificationFlowState.ready when flow.canScanQrCode => [
+        cancel,
+        if (flow.canStart)
+          TextButton(
+            onPressed: isBusy ? null : onStart,
+            child: Text(l10n.verificationStartSas),
+          ),
+        scan,
+      ],
       VerificationFlowState.requested when !flow.weStarted => [
         cancel,
         _PrimaryButton(
@@ -303,6 +438,11 @@ class _VerificationFlowEntry extends StatelessWidget {
           TextButton(
             onPressed: isBusy ? null : onStart,
             child: Text(l10n.verificationUseEmojiInstead),
+          ),
+        if (flow.canScanQrCode)
+          TextButton(
+            onPressed: isBusy ? null : onScan,
+            child: Text(l10n.verificationScanTheirCode),
           ),
       ],
       VerificationFlowState.qrScanned => [
@@ -515,4 +655,32 @@ class _QrCodePainter extends CustomPainter {
       oldDelegate.modulePixels != modulePixels ||
       oldDelegate.module != module ||
       oldDelegate.background != background;
+}
+
+/// Why the code just read was turned away, over the camera's picture.
+class _TurnedAwayReason extends StatelessWidget {
+  const _TurnedAwayReason(this.reason);
+
+  final String reason;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colorScheme.errorContainer,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Text(
+            reason,
+            style: TextStyle(color: colorScheme.onErrorContainer),
+          ),
+        ),
+      ),
+    );
+  }
 }

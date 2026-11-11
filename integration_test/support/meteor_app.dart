@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart'
@@ -403,6 +404,24 @@ class MeteorApp {
     image.dispose();
     final [red, green, blue, alpha] = pixel!.buffer.asUint8List();
     return Color.fromARGB(alpha, red, green, blue);
+  }
+
+  /// What the app shows where [finder]'s widget is, as RGBA pixels at the
+  /// screen's pixel ratio.
+  Future<({Uint8List rgba, int width, int height})> pixelsOf(
+    Finder finder,
+  ) async {
+    await waitFor(finder);
+    final renderView = _tester.binding.renderViews.first;
+    final layer = renderView.debugLayer! as OffsetLayer;
+    final image = await layer.toImage(
+      _tester.getRect(finder),
+      pixelRatio: _tester.view.devicePixelRatio,
+    );
+    final pixels = await image.toByteData();
+    final (width, height) = (image.width, image.height);
+    image.dispose();
+    return (rgba: pixels!.buffer.asUint8List(), width: width, height: height);
   }
 
   /// Renders the app to `<name>.png` in the output directory.

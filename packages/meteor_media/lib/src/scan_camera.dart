@@ -76,6 +76,18 @@ abstract final class ScanCameras {
     return _channel.invokeMethod<void>('reset');
   }();
 
+  /// Whether the device has a camera, told without asking the user for it.
+  static Future<bool> isPresent() async {
+    try {
+      await _ready;
+      return await _channel.invokeMethod<bool>('hasCamera') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   /// Asks the user for the camera when they have not answered yet.
   static Future<ScanCameraListing> list() async {
     try {

@@ -3405,6 +3405,48 @@ abstract class AppLocalizations {
   /// **'{party, select, self{Scan this code with your other device.} other{Ask {userId} to scan this code.}}'**
   String verificationQrScanPrompt(String party, String userId);
 
+  /// No description provided for @verificationScanTheirCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan their code'**
+  String get verificationScanTheirCode;
+
+  /// No description provided for @verificationScanBack.
+  ///
+  /// In en, this message translates to:
+  /// **'Back'**
+  String get verificationScanBack;
+
+  /// No description provided for @verificationChooseMethod.
+  ///
+  /// In en, this message translates to:
+  /// **'{party, select, self{Scan the QR code your other device shows, or compare emoji.} other{Scan the QR code {userId} shows, or compare emoji.}}'**
+  String verificationChooseMethod(String party, String userId);
+
+  /// Shown when the other side does not compare emoji, so scanning its QR code is the only way.
+  ///
+  /// In en, this message translates to:
+  /// **'{party, select, self{Scan the QR code your other device shows.} other{Scan the QR code {userId} shows.}}'**
+  String verificationScanOnly(String party, String userId);
+
+  /// No description provided for @verificationScanPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'{party, select, self{Point the camera at the QR code your other device shows.} other{Point the camera at the QR code {userId} shows.}}'**
+  String verificationScanPrompt(String party, String userId);
+
+  /// No description provided for @verificationScanNotACode.
+  ///
+  /// In en, this message translates to:
+  /// **'This is not a verification code. Scan the code the other device shows.'**
+  String get verificationScanNotACode;
+
+  /// No description provided for @verificationScanOtherVerification.
+  ///
+  /// In en, this message translates to:
+  /// **'This code belongs to another verification. Scan the code shown now.'**
+  String get verificationScanOtherVerification;
+
   /// No description provided for @verificationQrCodeLabel.
   ///
   /// In en, this message translates to:

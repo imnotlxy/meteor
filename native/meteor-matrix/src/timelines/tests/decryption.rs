@@ -1660,7 +1660,12 @@ async fn verification_about_to_finish(chat: &Chat) -> String {
     let second = TestDevice::new(&chat.app.server, ALICE, "SECOND").await;
     must(second.outgoing.send_pending().await);
     shields::learn_keys_of(chat, ALICE).await;
-    must(chat.session.security.start_sas_verification("SECOND").await)
+    must(
+        chat.session
+            .security
+            .start_sas_verification("SECOND", false)
+            .await,
+    )
 }
 
 #[tokio::test]

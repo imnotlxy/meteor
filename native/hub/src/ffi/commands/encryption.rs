@@ -22,14 +22,34 @@ struct FlowArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DeviceArgs {
+struct UserArgs {
+    user_id: String,
+}
+
+/// Whether the UI found a camera to scan the other device's QR code with.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VerifyDeviceArgs {
     device_id: String,
+    #[serde(default)]
+    can_scan_qr_code: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct UserArgs {
+struct VerifyUserArgs {
     user_id: String,
+    #[serde(default)]
+    can_scan_qr_code: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AcceptFlowArgs {
+    user_id: String,
+    flow_id: String,
+    #[serde(default)]
+    can_scan_qr_code: bool,
 }
 
 #[derive(Deserialize)]
@@ -114,26 +134,30 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             text(key)
         })),
         "start_sas_verification" => Ok(Box::pin(async move {
-            let args: DeviceArgs = parse(call.args)?;
+            let args: VerifyDeviceArgs = parse(call.args)?;
             let security = security(call.account()?)?;
-            text(security.start_sas_verification(&args.device_id).await?)
+            text(
+                security
+                    .start_sas_verification(&args.device_id, args.can_scan_qr_code)
+                    .await?,
+            )
         })),
         "start_user_verification" => Ok(Box::pin(async move {
-            let args: UserArgs = parse(call.args)?;
+            let args: VerifyUserArgs = parse(call.args)?;
             let account = call.account()?;
             let security = security(account)?;
             let direct_chat = ops::create_direct_chat(account, &args.user_id);
             text(
                 security
-                    .start_user_verification(&args.user_id, direct_chat)
+                    .start_user_verification(&args.user_id, args.can_scan_qr_code, direct_chat)
                     .await?,
             )
         })),
         "accept_sas_verification" => Ok(Box::pin(async move {
-            let args: FlowArgs = parse(call.args)?;
+            let args: AcceptFlowArgs = parse(call.args)?;
             let security = security(call.account()?)?;
             security
-                .accept_verification(&args.user_id, &args.flow_id)
+                .accept_verification(&args.user_id, &args.flow_id, args.can_scan_qr_code)
                 .await
                 .unit()
         })),
@@ -184,6 +208,15 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
                 .deny_qr_scanned(&args.user_id, &args.flow_id)
                 .await
                 .unit()
+        })),
+        "scan_qr_verification" => Ok(Box::pin(async move {
+            let args: FlowArgs = parse(call.args)?;
+            let security = security(call.account()?)?;
+            CommandOutput::json(
+                &security
+                    .scan_qr_code(&args.user_id, &args.flow_id, &call.payload)
+                    .await?,
+            )
         })),
         "dismiss_sas_verification" => Ok(Box::pin(async move {
             let args: FlowArgs = parse(call.args)?;

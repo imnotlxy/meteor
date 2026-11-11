@@ -253,6 +253,16 @@ pub(crate) fn discover(cancel: &gio::Cancellable) -> Result<Listing, CameraFailu
     Ok(Listing::new(devices, remote))
 }
 
+/// Whether there is a camera to list, found without asking the user for
+/// access, as the portal would.
+pub(crate) fn is_present(cancel: &gio::Cancellable) -> Result<bool, CameraFailure> {
+    if portal::in_flatpak() {
+        portal::is_camera_present(cancel)
+    } else {
+        Ok(!monitored_devices()?.is_empty())
+    }
+}
+
 fn monitored_devices() -> Result<Vec<gst::Device>, CameraFailure> {
     let monitor = gst::DeviceMonitor::new();
     monitor.add_filter(Some("Video/Source"), None);

@@ -12,6 +12,36 @@ void main() {
   setUp(() => rust = FakeRust());
   tearDown(() => rust.close());
 
+  test('a look for a camera answers its own request', () async {
+    final first = rust.backend.isCameraPresent();
+    final second = rust.backend.isCameraPresent();
+    expect(rust.cameraPresenceRequests, [1, 2]);
+
+    rust.postRaw({'type': 'cameraPresence', 'request': 2, 'present': false});
+    rust.postRaw({'type': 'cameraPresence', 'request': 1, 'present': true});
+
+    expect(await first, isTrue);
+    expect(await second, isFalse);
+    expect(rust.cameraListings, isEmpty);
+  });
+
+  test('a look for a camera leaves loading GStreamer to Rust', () async {
+    final present = rust.backend.isCameraPresent();
+
+    expect(rust.cameraPresenceRequests, [1]);
+    expect(rust.availabilityWaits, 0);
+    rust.postRaw({'type': 'cameraPresence', 'request': 1, 'present': true});
+    expect(await present, isTrue);
+  });
+
+  test('a library without cameras has none present', () async {
+    final rust = FakeRust(hasCameras: false);
+    addTearDown(rust.close);
+
+    expect(await rust.backend.isCameraPresent(), isFalse);
+    expect(rust.cameraPresenceRequests, isEmpty);
+  });
+
   test('a listing answers its own request', () async {
     final first = rust.backend.listCameras();
     final second = rust.backend.listCameras();

@@ -60,6 +60,12 @@ pub enum Event {
         cameras: Vec<CameraInfo>,
         failure: Option<CameraFailure>,
     },
+    /// Whether there is a camera; false too when that could not be told.
+    #[cfg(target_os = "linux")]
+    CameraPresence {
+        request: i64,
+        present: bool,
+    },
     /// The first frame is on its way to the preview.
     #[cfg(target_os = "linux")]
     CameraStarted {

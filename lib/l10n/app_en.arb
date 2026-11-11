@@ -1509,6 +1509,50 @@
       }
     }
   },
+  "verificationScanTheirCode": "Scan their code",
+  "verificationScanBack": "Back",
+  "verificationChooseMethod": "{party, select, self{Scan the QR code your other device shows, or compare emoji.} other{Scan the QR code {userId} shows, or compare emoji.}}",
+  "@verificationChooseMethod": {
+    "placeholders": {
+      "party": {
+        "type": "String",
+        "description": "'self' when verifying our own other device, otherwise 'user'."
+      },
+      "userId": {
+        "type": "String",
+        "example": "@alice:example.org"
+      }
+    }
+  },
+  "verificationScanOnly": "{party, select, self{Scan the QR code your other device shows.} other{Scan the QR code {userId} shows.}}",
+  "@verificationScanOnly": {
+    "description": "Shown when the other side does not compare emoji, so scanning its QR code is the only way.",
+    "placeholders": {
+      "party": {
+        "type": "String",
+        "description": "'self' when verifying our own other device, otherwise 'user'."
+      },
+      "userId": {
+        "type": "String",
+        "example": "@alice:example.org"
+      }
+    }
+  },
+  "verificationScanPrompt": "{party, select, self{Point the camera at the QR code your other device shows.} other{Point the camera at the QR code {userId} shows.}}",
+  "@verificationScanPrompt": {
+    "placeholders": {
+      "party": {
+        "type": "String",
+        "description": "'self' when verifying our own other device, otherwise 'user'."
+      },
+      "userId": {
+        "type": "String",
+        "example": "@alice:example.org"
+      }
+    }
+  },
+  "verificationScanNotACode": "This is not a verification code. Scan the code the other device shows.",
+  "verificationScanOtherVerification": "This code belongs to another verification. Scan the code shown now.",
   "verificationQrCodeLabel": "Verification QR code",
   "verificationUseEmojiInstead": "Compare emoji instead",
   "verificationQrScannedTitle": "Confirm the scan",

@@ -7,15 +7,17 @@
 //! SAS the machine keeps one of the starts and the request transitions again,
 //! and the task switches to whichever SAS was kept.
 //!
-//! This device shows QR codes but has no scanner yet, so it never says it can
-//! scan one. A QR code is created as soon as a request is ready and the other
+//! This device says it can scan QR codes only when the UI found a camera for
+//! the flow. A QR code is created as soon as a request is ready and the other
 //! side can scan: by the requester when the ready event comes, and by the
 //! accepter as it accepts. That only changes the request in memory, so it
 //! needs no ordering with the other side. A start of SAS by either side
-//! replaces a QR code that has not been scanned.
+//! replaces a QR code that has not been scanned, and so does the user
+//! scanning the other side's code.
 //!
 //! Only the requester starts SAS on its own, and only when it shows no QR
-//! code. The machine cancels both sides when
+//! code and cannot scan one of the other side's either: then the choice is
+//! the user's, as it is for the accepter. The machine cancels both sides when
 //! a start is created after the other side's start was processed, so it must
 //! start before processing anything the other side sent after its ready
 //! event: the requester starts while the ready event is delivered, which
@@ -65,8 +67,9 @@ use futures_util::{Stream, StreamExt};
 use matrix_sdk_common::deserialized_responses::DecryptedRoomEvent;
 use matrix_sdk_crypto::{
     CryptoStoreError, DecryptionSettings, QrVerification, QrVerificationState,
-    RoomEventDecryptionResult, Sas, SasState, TrustRequirement, UserIdentity, UserIdentityData,
-    Verification, VerificationRequest, VerificationRequestState,
+    RoomEventDecryptionResult, Sas, SasState, ScanError, TrustRequirement, UserIdentity,
+    UserIdentityData, Verification, VerificationRequest, VerificationRequestState,
+    matrix_sdk_qrcode::QrVerificationData,
     types::{
         events::room::encrypted::EncryptedEvent,
         requests::{AnyOutgoingRequest, OutgoingVerificationRequest},
@@ -75,6 +78,7 @@ use matrix_sdk_crypto::{
 use meteor_dto::{
     ErrorCode, HubError, VerificationCancelCodeData, VerificationCancellationData,
     VerificationEmojiData, VerificationFlowData, VerificationFlowStateData, VerificationQrCodeData,
+    VerificationScanResultData,
 };
 use meteor_net::NetError;
 use ruma::{
@@ -125,6 +129,13 @@ struct Flow {
     qr: Option<QrVerification>,
     /// What `qr` shows, made once.
     qr_code: Option<VerificationQrCodeData>,
+    /// Whether this device said it can scan the other side's QR code, which
+    /// it does only with a camera to scan it with.
+    can_scan: bool,
+    /// Whether the user scanned a code with keys other than those being
+    /// verified, which goes out as a plain cancel, as a request without a
+    /// verification has no other.
+    scanned_mismatch: bool,
     /// Whether the user said the device that scanned our QR code did not show
     /// success, which goes out as a plain cancel by the user.
     denied_scan: bool,
@@ -308,14 +319,24 @@ pub struct RoomTimeline<'a, T> {
     pub gap_before: Option<&'a str>,
 }
 
-/// Scanning waits for the in-app scanner, and a side that says it can scan
-/// gets QR codes to scan instead of emoji to compare.
-fn our_methods() -> Vec<VerificationMethod> {
-    vec![
+/// A side that says it can scan gets QR codes to scan instead of emoji to
+/// compare, so only a device with a camera says so.
+fn our_methods(can_scan: bool) -> Vec<VerificationMethod> {
+    let mut methods = vec![
         VerificationMethod::SasV1,
         VerificationMethod::QrCodeShowV1,
         VerificationMethod::ReciprocateV1,
-    ]
+    ];
+    if can_scan {
+        methods.push(VerificationMethod::QrCodeScanV1);
+    }
+    methods
+}
+
+/// Whether the user gets to choose between scanning the other side's code
+/// and comparing emoji, instead of the requester starting SAS by itself.
+fn can_scan_theirs(can_scan: bool, their_methods: &[VerificationMethod]) -> bool {
+    can_scan && their_methods.contains(&VerificationMethod::QrCodeShowV1)
 }
 
 fn store_failure(context: &str, error: &CryptoStoreError) -> HubError {
@@ -781,7 +802,7 @@ impl Security {
             .get_verification_request(&user_id, flow_id);
         if let Some(request) = request {
             let hold = self.driver.verification_hold();
-            self.track_request(user_id, device, request, hold);
+            self.track_request(user_id, device, request, hold, false);
         }
     }
 
@@ -794,6 +815,7 @@ impl Security {
         device_hint: String,
         request: VerificationRequest,
         hold: Option<VerificationHold>,
+        can_scan: bool,
     ) {
         if request.is_done() {
             return;
@@ -812,6 +834,8 @@ impl Security {
                 sas: None,
                 qr: None,
                 qr_code: None,
+                can_scan,
+                scanned_mismatch: false,
                 denied_scan: false,
                 reported_mismatch: false,
                 outcome: None,
@@ -1132,10 +1156,10 @@ impl Security {
             .verification
             .find(request.other_user().as_str(), request.flow_id().as_str())
             .and_then(|flow| flow.qr_code);
-        let qr_code = match shown {
-            Some(shown) => Some(shown),
-            None if matches!(qr.state(), QrVerificationState::Started) => Some(qr_code_data(qr)?),
-            None => None,
+        let qr_code = match (qr.state(), shown) {
+            (QrVerificationState::Started, Some(shown)) => Some(shown),
+            (QrVerificationState::Started, None) => Some(qr_code_data(qr)?),
+            _ => None,
         };
         let current = qr.clone();
         self.verification
@@ -1219,8 +1243,11 @@ impl Security {
             .find(request.other_user().as_str(), request.flow_id().as_str());
         let reported_mismatch = flow.as_ref().is_some_and(|flow| flow.reported_mismatch);
         let denied_scan = flow.as_ref().is_some_and(|flow| flow.denied_scan);
+        let scanned_mismatch = flow.as_ref().is_some_and(|flow| flow.scanned_mismatch);
         let code = if denied_scan && info.cancelled_by_us() {
             VerificationCancelCodeData::ScanNotConfirmed
+        } else if scanned_mismatch && info.cancelled_by_us() {
+            VerificationCancelCodeData::KeyMismatch
         } else {
             our_cancel_code_data(
                 info.cancel_code(),
@@ -1239,12 +1266,17 @@ impl Security {
     }
 
     /// What the requester does once its request is ready: shows a QR code if
-    /// the other side can scan one, and starts SAS otherwise. Leaves the
-    /// sending to the caller, which may not wait for the network.
+    /// the other side can scan one, leaves the choice to the user if it can
+    /// scan the other side's, and starts SAS otherwise. Leaves the sending to
+    /// the caller, which may not wait for the network.
     async fn show_qr_code_or_start_sas(
         &self,
         request: &VerificationRequest,
     ) -> Result<Option<OutgoingVerificationRequest>, HubError> {
+        let can_scan = self
+            .verification
+            .find(request.other_user().as_str(), request.flow_id().as_str())
+            .is_some_and(|flow| flow.can_scan);
         let guard = self.driver.guard().await.map_err(guard_failure)?;
         let flow_steps = self.driver.inner.flow_steps.lock().await;
         let VerificationRequestState::Ready { their_methods, .. } = request.state() else {
@@ -1253,6 +1285,9 @@ impl Security {
         if their_methods.contains(&VerificationMethod::QrCodeScanV1)
             && show_qr_code(request).await?
         {
+            return Ok(None);
+        }
+        if can_scan_theirs(can_scan, &their_methods) {
             return Ok(None);
         }
         let started = start_sas(request, &their_methods).await?;
@@ -1351,9 +1386,12 @@ impl Security {
         }
     }
 
+    /// `can_scan` tells whether the UI found a camera to scan the other
+    /// device's QR code with.
     pub async fn start_sas_verification(
         self: &Arc<Self>,
         device_id: &str,
+        can_scan: bool,
     ) -> Result<String, HubError> {
         let hold = self.hold_for_new_flow().await?;
         let machine = self.driver.machine();
@@ -1363,10 +1401,10 @@ impl Security {
             .await
             .map_err(|error| store_failure("Failed to load device", &error))?
             .ok_or_else(|| HubError::not_found("Device not found"))?;
-        let (request, outgoing) = device.request_verification_with_methods(our_methods());
+        let (request, outgoing) = device.request_verification_with_methods(our_methods(can_scan));
         drop(machine);
         let flow_id = request.flow_id().as_str().to_owned();
-        self.track_request(user_id, device_id.to_owned(), request, Some(hold));
+        self.track_request(user_id, device_id.to_owned(), request, Some(hold), can_scan);
         self.send_verification(outgoing).await?;
         // A second request of ours left the cancels of both with the machine.
         // They have to follow the request here, its device would not know
@@ -1380,6 +1418,7 @@ impl Security {
     pub async fn start_user_verification(
         self: &Arc<Self>,
         user_id: &str,
+        can_scan: bool,
         direct_chat: impl Future<Output = Result<String, HubError>>,
     ) -> Result<String, HubError> {
         let user_id = parse_user_id(user_id)?;
@@ -1398,7 +1437,7 @@ impl Security {
         let request = match identity {
             matrix_sdk_crypto::UserIdentity::Own(own) => {
                 let (request, outgoing) = own
-                    .request_verification_with_methods(our_methods())
+                    .request_verification_with_methods(our_methods(can_scan))
                     .await
                     .map_err(|error| store_failure("Failed to request verification", &error))?;
                 self.send_verification(outgoing).await?;
@@ -1408,17 +1447,23 @@ impl Security {
                 let room_id = direct_chat.await?;
                 let room_id = RoomId::parse(room_id)
                     .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
-                let content = other.verification_request_content(Some(our_methods()));
+                let content = other.verification_request_content(Some(our_methods(can_scan)));
                 let event_id = self
                     .room_events
                     .send_verification_request(&self.outgoing, &room_id, content)
                     .await
                     .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
-                other.request_verification(&room_id, &event_id, Some(our_methods()))
+                other.request_verification(&room_id, &event_id, Some(our_methods(can_scan)))
             }
         };
         let flow_id = request.flow_id().as_str().to_owned();
-        self.track_request(user_id.to_owned(), String::new(), request, Some(hold));
+        self.track_request(
+            user_id.to_owned(),
+            String::new(),
+            request,
+            Some(hold),
+            can_scan,
+        );
         self.driver.wake_outgoing();
         Ok(flow_id)
     }
@@ -1457,12 +1502,21 @@ impl Security {
     }
 
     /// Accepts an incoming request and shows a QR code if the other side can
-    /// scan one. Otherwise it waits for the other side to start SAS (see the
-    /// module docs).
-    pub async fn accept_verification(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
+    /// scan one. Otherwise it waits for the other side to start SAS, or the
+    /// user to scan the other side's code (see the module docs).
+    pub async fn accept_verification(
+        &self,
+        user_id: &str,
+        flow_id: &str,
+        can_scan: bool,
+    ) -> Result<(), HubError> {
         let flow = self.flow(user_id, flow_id)?;
         self.hold_on_for(&flow).await?;
-        self.send_verification_if_any(flow.request.accept_with_methods(our_methods()))
+        self.verification
+            .update(flow.request.other_user(), flow_id, |flow| {
+                flow.can_scan = can_scan;
+            });
+        self.send_verification_if_any(flow.request.accept_with_methods(our_methods(can_scan)))
             .await?;
         if let Err(error) = self.show_qr_code_if_ready(&flow.request).await {
             self.fail_flow(&flow.request, error.clone());
@@ -1594,6 +1648,72 @@ impl Security {
         Ok(())
     }
 
+    /// Takes the other device's QR code the user scanned, which replaces the
+    /// code this device shows, and tells the other device it was scanned.
+    /// A code with keys other than those being verified cancels the flow, as
+    /// it may come from someone in between; one of another flow, or no
+    /// verification code at all, changes nothing, for the user to scan again.
+    pub async fn scan_qr_code(
+        &self,
+        user_id: &str,
+        flow_id: &str,
+        code: &[u8],
+    ) -> Result<VerificationScanResultData, HubError> {
+        let flow = self.flow(user_id, flow_id)?;
+        let Ok(data) = QrVerificationData::from_bytes(code) else {
+            return Ok(VerificationScanResultData::NotVerificationCode);
+        };
+        self.hold_on_for(&flow).await?;
+        let guard = self.driver.guard().await.map_err(guard_failure)?;
+        let flow_steps = self.driver.inner.flow_steps.lock().await;
+        let scanned = match flow.outcome.is_none() && takes_scan(&flow.request) {
+            true => flow
+                .request
+                .scan_qr_code(data)
+                .await
+                .map(|qr| qr.map(|qr| qr.reciprocate()))
+                .transpose(),
+            false => None,
+        };
+        drop(flow_steps);
+        drop(guard);
+        match scanned {
+            None => Ok(VerificationScanResultData::TooLate),
+            Some(Ok(reciprocate)) => {
+                self.send_verification_if_any(reciprocate).await?;
+                Ok(VerificationScanResultData::Scanned)
+            }
+            Some(Err(ScanError::FlowIdMismatch { .. })) => {
+                Ok(VerificationScanResultData::OtherVerification)
+            }
+            Some(Err(ScanError::Store(error))) => {
+                Err(store_failure("Failed to read the scanned code", &error))
+            }
+            Some(Err(
+                ScanError::KeyMismatch { .. }
+                | ScanError::MissingCrossSigningIdentity(_)
+                | ScanError::MissingDeviceKeys(..),
+            )) => {
+                let cancel = self
+                    .under_flow_steps(|| {
+                        if flow.request.is_cancelled() || flow.request.is_done() {
+                            return None;
+                        }
+                        // Marked before cancelling: the flow's task may see
+                        // the cancel first.
+                        self.verification
+                            .update(flow.request.other_user(), flow_id, |flow| {
+                                flow.scanned_mismatch = true;
+                            });
+                        flow.request.cancel()
+                    })
+                    .await?;
+                self.send_cancel(flow.request.other_user(), cancel);
+                Ok(VerificationScanResultData::KeysMismatch)
+            }
+        }
+    }
+
     /// Forgets a finished flow once the UI has shown its outcome.
     pub fn dismiss_verification(&self, user_id: &str, flow_id: &str) {
         let dismissed = {
@@ -1629,6 +1749,19 @@ fn takes_done(verification: &Verification) -> bool {
             QrVerificationState::Confirmed | QrVerificationState::Reciprocated
         ),
         _ => true,
+    }
+}
+
+/// Whether the request is where a scan of the other side's code fits: ready,
+/// or showing a code of its own that nobody scanned.
+fn takes_scan(request: &VerificationRequest) -> bool {
+    match request.state() {
+        VerificationRequestState::Ready { .. } => true,
+        VerificationRequestState::Transitioned {
+            verification: Verification::QrV1(qr),
+            ..
+        } => matches!(qr.state(), QrVerificationState::Started),
+        _ => false,
     }
 }
 
@@ -1682,7 +1815,7 @@ async fn start_sas(
     Ok(started.map(|(_, outgoing)| outgoing))
 }
 
-fn qr_code_data(qr: &QrVerification) -> Result<VerificationQrCodeData, HubError> {
+pub(super) fn qr_code_data(qr: &QrVerification) -> Result<VerificationQrCodeData, HubError> {
     let code = qr.to_qr_code().map_err(|error| {
         HubError::new(
             ErrorCode::Unknown,
@@ -1753,18 +1886,20 @@ fn flow_data(flow: &Flow) -> VerificationFlowData {
     };
 
     let we_started = flow.request.we_started();
-    let they_compare_emoji = flow
-        .request
-        .their_supported_methods()
-        .is_some_and(|methods| methods.contains(&VerificationMethod::SasV1));
+    let their_methods = flow.request.their_supported_methods().unwrap_or_default();
+    let they_compare_emoji = their_methods.contains(&VerificationMethod::SasV1);
+    let user_chooses = !we_started || can_scan_theirs(flow.can_scan, &their_methods);
+    let is_ready = matches!(request_state, VerificationRequestState::Ready { .. });
     let can_start = match state {
         VerificationFlowStateData::ShowingQrCode => they_compare_emoji,
-        _ => {
-            flow.outcome.is_none()
-                && !we_started
-                && matches!(request_state, VerificationRequestState::Ready { .. })
-        }
+        _ => they_compare_emoji && flow.outcome.is_none() && user_chooses && is_ready,
     };
+    let can_scan_qr_code = can_scan_theirs(flow.can_scan, &their_methods)
+        && match state {
+            VerificationFlowStateData::ShowingQrCode => true,
+            VerificationFlowStateData::Ready => flow.outcome.is_none() && is_ready,
+            _ => false,
+        };
 
     VerificationFlowData {
         user_id: flow.user_id.to_string(),
@@ -1772,6 +1907,7 @@ fn flow_data(flow: &Flow) -> VerificationFlowData {
         flow_id: flow.flow_id.clone(),
         we_started,
         can_start,
+        can_scan_qr_code,
         is_self_verification: flow.request.is_self_verification(),
         state,
         emojis,

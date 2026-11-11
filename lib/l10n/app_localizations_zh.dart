@@ -2094,6 +2094,47 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get verificationScanTheirCode => 'Scan their code';
+
+  @override
+  String get verificationScanBack => 'Back';
+
+  @override
+  String verificationChooseMethod(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'Scan the QR code your other device shows, or compare emoji.',
+      'other': 'Scan the QR code $userId shows, or compare emoji.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String verificationScanOnly(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'Scan the QR code your other device shows.',
+      'other': 'Scan the QR code $userId shows.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String verificationScanPrompt(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'Point the camera at the QR code your other device shows.',
+      'other': 'Point the camera at the QR code $userId shows.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get verificationScanNotACode =>
+      'This is not a verification code. Scan the code the other device shows.';
+
+  @override
+  String get verificationScanOtherVerification =>
+      'This code belongs to another verification. Scan the code shown now.';
+
+  @override
   String get verificationQrCodeLabel => 'Verification QR code';
 
   @override
@@ -8894,6 +8935,45 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
     });
     return '$_temp0';
   }
+
+  @override
+  String get verificationScanTheirCode => '扫描对方的二维码';
+
+  @override
+  String get verificationScanBack => '返回';
+
+  @override
+  String verificationChooseMethod(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': '扫描你另一台设备显示的二维码，或者比对表情。',
+      'other': '扫描 $userId 显示的二维码，或者比对表情。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String verificationScanOnly(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': '扫描你另一台设备显示的二维码。',
+      'other': '扫描 $userId 显示的二维码。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String verificationScanPrompt(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': '把摄像头对准你另一台设备显示的二维码。',
+      'other': '把摄像头对准 $userId 显示的二维码。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get verificationScanNotACode => '这不是验证用的二维码。请扫描对方设备显示的二维码。';
+
+  @override
+  String get verificationScanOtherVerification => '这个二维码属于另一次验证。请扫描现在显示的二维码。';
 
   @override
   String get verificationQrCodeLabel => '验证二维码';

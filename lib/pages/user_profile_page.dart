@@ -21,6 +21,7 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/user_presence.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 
 /// Displays a Matrix user's public profile with quick actions from a room.
 class UserProfilePage extends StatefulWidget {
@@ -236,7 +237,10 @@ class _UserProfilePageState extends State<UserProfilePage> {
     });
     HubException? error;
     try {
-      await Hub.startUserVerification(widget.userId);
+      await Hub.startUserVerification(
+        widget.userId,
+        canScanQrCode: await canScanQrCodes(),
+      );
     } on HubException catch (exception) {
       error = exception;
     }

@@ -128,6 +128,14 @@ fn open_in(
         .map_err(|_| CameraFailure::Other)
 }
 
+/// Whether the portal knows a camera, which it tells without asking the
+/// user for access.
+pub fn is_camera_present(cancel: &gio::Cancellable) -> Result<bool, CameraFailure> {
+    let connection = gio::bus_get_sync(gio::BusType::Session, Some(cancel))
+        .map_err(|_| CameraFailure::Unavailable)?;
+    camera_present(&connection, cancel)
+}
+
 /// A portal without the camera interface, as on desktops without a
 /// PipeWire camera backend, has no camera to offer either.
 fn camera_present(

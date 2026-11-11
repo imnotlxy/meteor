@@ -79,6 +79,9 @@ class _FakeBackend implements QrCameraBackend {
 
   _FakeSession get last => sessions.last;
 
+  @override
+  Future<bool> isCameraPresent() async => true;
+
   Iterable<_FakeSession> get running =>
       sessions.where((session) => !session.closed);
 
@@ -127,14 +130,19 @@ const _back = QrCamera(id: '2', name: 'Back');
 Future<AppLocalizations> _pump(
   WidgetTester tester,
   _FakeBackend backend, {
-  ValueChanged<ScannedQrCode>? onScanned,
+  Future<bool> Function(ScannedQrCode code)? onScanned,
+  Widget? notice,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
-        body: QrScannerView(backend: backend, onScanned: onScanned ?? (_) {}),
+        body: QrScannerView(
+          backend: backend,
+          onScanned: onScanned ?? (_) async => true,
+          notice: notice,
+        ),
       ),
     ),
   );
@@ -151,7 +159,10 @@ void main() {
     final l10n = await _pump(
       tester,
       backend,
-      onScanned: (code) => scanned.add(code.text),
+      onScanned: (code) async {
+        scanned.add(code.text);
+        return true;
+      },
     );
 
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
@@ -465,7 +476,14 @@ void main() {
   testWidgets('a code read after scanning stays unreported', (tester) async {
     final backend = _FakeBackend(const QrCameraListing([_front]));
     final scanned = <String>[];
-    await _pump(tester, backend, onScanned: (code) => scanned.add(code.text));
+    await _pump(
+      tester,
+      backend,
+      onScanned: (code) async {
+        scanned.add(code.text);
+        return true;
+      },
+    );
     backend.last.see('only');
     await tester.pump();
 
@@ -475,6 +493,123 @@ void main() {
 
     expect(scanned, ['only']);
     expect(backend.sessions, hasLength(1), reason: 'no camera after a scan');
+  });
+
+  testWidgets('a code turned away leaves the camera reading', (tester) async {
+    final backend = _FakeBackend(const QrCameraListing([_front]));
+    final scanned = <String>[];
+    final l10n = await _pump(
+      tester,
+      backend,
+      onScanned: (code) async {
+        scanned.add(code.text);
+        return code.text == 'right';
+      },
+    );
+    backend.last.start();
+    await tester.pump();
+
+    backend.last.see('wrong');
+    await tester.pump();
+    expect(scanned, ['wrong']);
+    expect(backend.last.closed, isFalse);
+    expect(find.byType(Texture), findsOneWidget);
+    expect(find.text(l10n.qrScannerScanned), findsNothing);
+
+    backend.last
+      ..see('right')
+      ..see('wrong');
+    await tester.pump();
+    expect(scanned, ['wrong', 'right'], reason: 'the same refusal again');
+    expect(backend.sessions, hasLength(1));
+  });
+
+  testWidgets('the code turned away last is not handed on again', (
+    tester,
+  ) async {
+    final backend = _FakeBackend(const QrCameraListing([_front]));
+    final scanned = <String>[];
+    await _pump(
+      tester,
+      backend,
+      onScanned: (code) async {
+        scanned.add(code.text);
+        return false;
+      },
+    );
+    backend.last.start();
+    await tester.pump();
+
+    backend.last.see('wrong');
+    await tester.pump();
+    backend.last.see('wrong');
+    await tester.pump();
+    _goToBackground(tester);
+    _comeBack(tester);
+    await tester.pump();
+    backend.last
+      ..start()
+      ..see('wrong');
+    await tester.pump();
+
+    expect(scanned, ['wrong']);
+  });
+
+  testWidgets('a code read while one is answered waits its turn', (
+    tester,
+  ) async {
+    final backend = _FakeBackend(const QrCameraListing([_front]));
+    final answers = <Completer<bool>>[];
+    final scanned = <String>[];
+    await _pump(
+      tester,
+      backend,
+      onScanned: (code) {
+        scanned.add(code.text);
+        answers.add(Completer());
+        return answers.last.future;
+      },
+    );
+    backend.last.start();
+    await tester.pump();
+
+    backend.last
+      ..see('first')
+      ..see('second')
+      ..see('third');
+    await tester.pump();
+    expect(scanned, ['first']);
+
+    answers.last.complete(false);
+    await tester.pump();
+    expect(scanned, ['first', 'third']);
+    expect(find.byType(Texture), findsOneWidget);
+
+    answers.last.complete(true);
+    await tester.pump();
+    expect(backend.last.closed, isTrue);
+  });
+
+  testWidgets('a notice lies over the picture without resizing it', (
+    tester,
+  ) async {
+    final backend = _FakeBackend(const QrCameraListing([_front, _back]));
+    await _pump(tester, backend);
+    backend.last.start();
+    await tester.pump();
+    final size = tester.getSize(find.byType(QrScannerView));
+
+    await _pump(tester, backend, notice: const Text('Not this one'));
+    final l10n = AppLocalizations.of(
+      tester.element(find.byType(QrScannerView)),
+    );
+
+    expect(tester.getSize(find.byType(QrScannerView)), size);
+    final notice = tester.getRect(find.text('Not this one'));
+    final switchButton = tester.getRect(
+      find.byTooltip(l10n.qrScannerSwitchCamera),
+    );
+    expect(notice.overlaps(switchButton), isFalse);
   });
 
   testWidgets('leaving the view closes its camera and lets go of the rest', (

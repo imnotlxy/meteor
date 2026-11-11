@@ -358,7 +358,7 @@ async fn a_new_identity_arriving_while_the_key_is_shared_waits_for_it() {
 async fn verification_with(chat: &Chat, user: &str) -> Result<String, HubError> {
     let security = &chat.session.security;
     security
-        .start_user_verification(user, async { Ok(ROOM.to_owned()) })
+        .start_user_verification(user, false, async { Ok(ROOM.to_owned()) })
         .await
 }
 

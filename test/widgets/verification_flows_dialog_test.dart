@@ -3,15 +3,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
+import 'package:meteor/widgets/qr_scanner/qr_scanner_view.dart';
 import 'package:meteor/widgets/verification_flows_dialog.dart';
 
 import '../support/fake_native.dart';
+import '../support/fake_qr_camera.dart';
 
 VerificationFlow _flow(
   VerificationFlowState state, {
   bool weStarted = true,
   bool isSelfVerification = true,
   bool canStart = false,
+  bool canScanQrCode = false,
+  List<VerificationEmoji> emojis = const [],
   VerificationQrCode? qrCode,
   VerificationCancellation? cancellation,
 }) => VerificationFlow(
@@ -22,6 +27,8 @@ VerificationFlow _flow(
   isSelfVerification: isSelfVerification,
   state: state,
   canStart: canStart,
+  canScanQrCode: canScanQrCode,
+  emojis: emojis,
   qrCode: qrCode,
   cancellation: cancellation,
 );
@@ -42,15 +49,19 @@ Future<void> settleDialog(WidgetTester tester) async {
 void main() {
   late FakeNative native;
   late ValueNotifier<List<VerificationFlow>> flows;
+  late FakeQrCamera camera;
 
   setUp(() {
     native = FakeNative();
     MeteorNative.instanceForTesting = native;
     flows = ValueNotifier(const []);
+    camera = FakeQrCamera();
+    QrCameraBackend.debugOverride = camera;
   });
 
   tearDown(() {
     MeteorNative.instanceForTesting = null;
+    QrCameraBackend.debugOverride = null;
     flows.dispose();
   });
 
@@ -333,6 +344,219 @@ void main() {
         'The verification was cancelled.',
       ),
       findsOneWidget,
+    );
+  });
+
+  group('scanning the other device\'s code', () {
+    const code = [0x4d, 0x41, 0x54, 0x52, 0x49, 0x58];
+
+    testWidgets('is the only way when the other side compares no emoji', (
+      tester,
+    ) async {
+      flows.value = [_flow(VerificationFlowState.ready, canScanQrCode: true)];
+      await openDialog(tester);
+
+      expect(
+        find.text('Scan the QR code your other device shows.'),
+        findsOneWidget,
+      );
+      expect(find.text('Compare emoji'), findsNothing);
+      expect(find.text('Scan their code'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    });
+
+    testWidgets('is offered beside the emoji while nothing started', (
+      tester,
+    ) async {
+      native.responses['scan_qr_verification'] = 'scanned';
+      flows.value = [
+        _flow(VerificationFlowState.ready, canStart: true, canScanQrCode: true),
+      ];
+      await openDialog(tester);
+
+      expect(
+        find.text(
+          'Scan the QR code your other device shows, or compare emoji.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Compare emoji'), findsOneWidget);
+      await tester.ensureVisible(find.text('Scan their code'));
+      await tester.tap(find.text('Scan their code'));
+      await settleDialog(tester);
+      expect(find.byType(QrScannerView), findsOneWidget);
+      expect(
+        find.text('Point the camera at the QR code your other device shows.'),
+        findsOneWidget,
+      );
+
+      camera.show(code);
+      await settleDialog(tester);
+
+      final scan = native.commands.single;
+      expect(scan.name, 'scan_qr_verification');
+      expect(scan.args, {'userId': '@me:example.org', 'flowId': r'$flow'});
+      expect(scan.payload, code);
+      expect(find.byType(QrScannerView), findsNothing);
+      expect(camera.isOpen, isFalse);
+    });
+
+    testWidgets('a code that is turned away keeps the camera reading', (
+      tester,
+    ) async {
+      const otherFlow =
+          'This code belongs to another verification. Scan the code shown now.';
+      // Tall enough that the dialog does not scroll, so its height shows.
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      native.responses['scan_qr_verification'] = 'otherVerification';
+      flows.value = [_flow(VerificationFlowState.ready, canScanQrCode: true)];
+      await openDialog(tester);
+      await tester.ensureVisible(find.text('Scan their code'));
+      await tester.tap(find.text('Scan their code'));
+      await settleDialog(tester);
+      final dialogSurface = find
+          .descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(Material),
+          )
+          .first;
+      final scannerSize = tester.getSize(find.byType(QrScannerView));
+      final dialogSize = tester.getSize(dialogSurface);
+
+      var reasonChanges = 0;
+      var reasonShown = false;
+      for (var read = 0; read < 20; read++) {
+        camera.show(code);
+        await tester.pump();
+        await tester.pump();
+        final shownNow = find.text(otherFlow).evaluate().isNotEmpty;
+        if (shownNow != reasonShown) reasonChanges++;
+        reasonShown = shownNow;
+        expect(find.text('QR code read'), findsNothing);
+      }
+
+      expect(reasonChanges, 1);
+      expect(find.text(otherFlow), findsOneWidget);
+      expect(native.argsOf('scan_qr_verification'), hasLength(1));
+      expect(camera.opens, 1);
+      expect(camera.lookups, 1);
+      expect(camera.isOpen, isTrue);
+      expect(tester.getSize(find.byType(QrScannerView)), scannerSize);
+      expect(tester.getSize(dialogSurface), dialogSize);
+
+      native.responses['scan_qr_verification'] = 'scanned';
+      camera.show(const [0x4d, 0x58, 0x52, 0x51]);
+      await settleDialog(tester);
+      expect(find.text(otherFlow), findsNothing);
+      expect(native.argsOf('scan_qr_verification'), hasLength(2));
+      expect(native.commands.last.payload, [0x4d, 0x58, 0x52, 0x51]);
+      expect(find.byType(QrScannerView), findsNothing);
+      expect(camera.isOpen, isFalse);
+
+      flows.value = [_flow(VerificationFlowState.done)];
+      await settleDialog(tester);
+      expect(find.text('Verification complete'), findsOneWidget);
+    });
+
+    testWidgets('takes the place of the code shown until the user goes back', (
+      tester,
+    ) async {
+      flows.value = [
+        _flow(
+          VerificationFlowState.showingQrCode,
+          canStart: true,
+          canScanQrCode: true,
+          qrCode: _qrCode,
+        ),
+      ];
+      await openDialog(tester);
+      expect(find.text('Compare emoji instead'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Scan their code'));
+      await tester.tap(find.text('Scan their code'));
+      await settleDialog(tester);
+      expect(find.byType(VerificationQrCodeView), findsNothing);
+      expect(find.byType(QrScannerView), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Back'));
+      await tester.tap(find.text('Back'));
+      await settleDialog(tester);
+      expect(find.byType(QrScannerView), findsNothing);
+      expect(find.byType(VerificationQrCodeView), findsOneWidget);
+      expect(camera.isOpen, isFalse);
+      expect(native.commands, isEmpty);
+    });
+
+    testWidgets('ends once the flow can no longer take a scan', (tester) async {
+      flows.value = [_flow(VerificationFlowState.ready, canScanQrCode: true)];
+      await openDialog(tester);
+      await tester.ensureVisible(find.text('Scan their code'));
+      await tester.tap(find.text('Scan their code'));
+      await settleDialog(tester);
+
+      flows.value = [_flow(VerificationFlowState.qrScanned)];
+      await settleDialog(tester);
+
+      expect(find.byType(QrScannerView), findsNothing);
+      expect(camera.isOpen, isFalse);
+    });
+
+    testWidgets('is not offered without a camera or a code to scan', (
+      tester,
+    ) async {
+      flows.value = [
+        _flow(VerificationFlowState.showingQrCode, qrCode: _qrCode),
+      ];
+      await openDialog(tester);
+
+      expect(find.text('Scan their code'), findsNothing);
+    });
+
+    testWidgets('after the scan, waits for the other device to confirm', (
+      tester,
+    ) async {
+      flows.value = [_flow(VerificationFlowState.confirmed)];
+      await openDialog(tester);
+
+      expect(find.text('Waiting for verification'), findsOneWidget);
+      expect(
+        find.text('Waiting for the other device to confirm.'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  testWidgets('accepting tells whether there is a camera to scan with', (
+    tester,
+  ) async {
+    flows.value = [_flow(VerificationFlowState.requested, weStarted: false)];
+    await openDialog(tester);
+
+    await tester.tap(find.text('Accept'));
+    await settleDialog(tester);
+
+    expect(native.argsOf('accept_sas_verification').single, {
+      'userId': '@me:example.org',
+      'flowId': r'$flow',
+      'canScanQrCode': true,
+    });
+  });
+
+  testWidgets('a device without a camera accepts without scanning', (
+    tester,
+  ) async {
+    QrCameraBackend.debugOverride = FakeQrCamera(present: false);
+    flows.value = [_flow(VerificationFlowState.requested, weStarted: false)];
+    await openDialog(tester);
+
+    await tester.tap(find.text('Accept'));
+    await settleDialog(tester);
+
+    expect(
+      native.argsOf('accept_sas_verification').single['canScanQrCode'],
+      isFalse,
     );
   });
 }

@@ -368,6 +368,25 @@ pub extern "C" fn meteor_gst_list_cameras(request: i64) {
     }
 }
 
+/// Looks on a background thread whether there is a camera, without asking
+/// the user for access, and posts a `cameraPresence` event for `request`.
+#[cfg(target_os = "linux")]
+#[unsafe(no_mangle)]
+pub extern "C" fn meteor_gst_camera_present(request: i64) {
+    let port = events::current_port();
+    let answer = move |present: bool| emit_to(port, &Event::CameraPresence { request, present });
+    let spawned = std::thread::Builder::new()
+        .name("meteor-gst-camera-present".into())
+        .spawn(move || {
+            let present =
+                gst_ready() && camera::is_present(&gio::Cancellable::new()).unwrap_or(false);
+            answer(present);
+        });
+    if spawned.is_err() {
+        answer(false);
+    }
+}
+
 /// Lets go of the listing `request`, or stops it looking. Cameras opened
 /// from it keep running.
 #[cfg(target_os = "linux")]

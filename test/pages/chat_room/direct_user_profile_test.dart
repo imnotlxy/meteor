@@ -19,8 +19,10 @@ import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 
 import '../../support/fake_native.dart';
+import '../../support/fake_qr_camera.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
@@ -193,11 +195,13 @@ void main() {
     expect(_profileName, findsOneWidget);
     expect(find.text('Message'), findsNothing);
 
+    QrCameraBackend.debugOverride = FakeQrCamera(present: false);
+    addTearDown(() => QrCameraBackend.debugOverride = null);
     await tester.tap(find.text('Verify'));
     await tester.pumpAndSettle();
 
     expect(native.argsOf('start_user_verification'), [
-      {'userId': _annId},
+      {'userId': _annId, 'canScanQrCode': false},
     ]);
   });
 

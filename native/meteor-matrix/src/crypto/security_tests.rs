@@ -800,7 +800,10 @@ async fn a_start_of_the_other_side_keeps_ours_from_going_out() {
         let sent = Route::ok(json!({ "event_id": "$sent" }));
         state.failures.push((step, sent));
     }
-    let accepted = bob.security.accept_verification(ALICE, REQUEST_ID).await;
+    let accepted = bob
+        .security
+        .accept_verification(ALICE, REQUEST_ID, false)
+        .await;
     assert!(accepted.is_ok(), "{accepted:?}");
     let driver = &bob.device.driver;
     let Ok(guard) = driver.guard().await else {
@@ -839,12 +842,12 @@ async fn a_second_request_wakes_the_sending_of_the_cancels() {
     let _second = Account::new(&server, ALICE, "SECOND").await;
     let _third = Account::new(&server, ALICE, "THIRD").await;
     keys_of_own_user_queried(&first).await;
-    let asked = first.security.start_sas_verification("SECOND").await;
+    let asked = first.security.start_sas_verification("SECOND", false).await;
     assert!(asked.is_ok(), "{asked:?}");
     let wake = &first.device.driver.inner.wake;
     let _earlier_wake = wake.notified().now_or_never();
 
-    let asked = first.security.start_sas_verification("THIRD").await;
+    let asked = first.security.start_sas_verification("THIRD", false).await;
 
     assert!(asked.is_ok(), "{asked:?}");
     assert!(wake.notified().now_or_never().is_some());

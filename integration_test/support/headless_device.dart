@@ -8,8 +8,8 @@ import 'e2e_environment.dart';
 /// Another device of an [Actor]'s account with real encryption keys, which
 /// the actor's plain HTTP cannot play: a `meteor-headless` process, spoken to
 /// as `native/headless/PROTOCOL.md` describes. It accepts every verification
-/// of its own account, and those of other users if asked to, and confirms the
-/// emoji.
+/// of its own account, and those of other users if asked to, confirms the
+/// emoji, and confirms that the app scanned the QR code it shows.
 class HeadlessDevice {
   HeadlessDevice._(this._process, this._acceptsOtherUsers);
 
@@ -78,11 +78,20 @@ class HeadlessDevice {
   Future<Map<String, Object?>> _nextEvent(String name) =>
       _events.stream.firstWhere((event) => event['event'] == name);
 
-  Future<Object?> _run(String command, [Map<String, Object?> args = const {}]) {
+  Future<Object?> _run(
+    String command, [
+    Map<String, Object?> args = const {},
+    List<int>? payload,
+  ]) {
     final id = _nextCommand++;
     final answer = _answers[id] = Completer<Object?>();
     _process.stdin.writeln(
-      jsonEncode({'id': id, 'cmd': command, 'args': args}),
+      jsonEncode({
+        'id': id,
+        'cmd': command,
+        'args': args,
+        if (payload != null) 'payload': base64Encode(payload),
+      }),
     );
     return answer.future;
   }
@@ -96,6 +105,7 @@ class HeadlessDevice {
                 flow['weStarted'] == false =>
           'accept_sas_verification',
         'readyToCompare' => 'confirm_sas_verification',
+        'qrScanned' => 'confirm_qr_verification',
         _ => null,
       };
       if (step != null && _flowsTakenCareOf.add('$step ${flow['flowId']}')) {
@@ -121,15 +131,63 @@ class HeadlessDevice {
     await changes;
   }
 
-  /// Asks the device [waitForOtherDevice] found to verify with this one.
-  Future<void> requestVerification() async {
+  /// Asks the device [waitForOtherDevice] found to verify with this one,
+  /// saying it can scan QR codes if [canScanQrCode].
+  Future<void> requestVerification({bool canScanQrCode = false}) async {
     final status = await _run('verification_status') as Map<String, Object?>;
     final devices = (status['devices']! as List<Object?>)
         .cast<Map<String, Object?>>();
     final other = devices.firstWhere(
       (device) => device['isCurrentDevice'] == false,
     );
-    await _run('start_sas_verification', {'deviceId': other['deviceId']});
+    await _run('start_sas_verification', {
+      'deviceId': other['deviceId'],
+      'canScanQrCode': canScanQrCode,
+    });
+  }
+
+  /// The modules of the QR code this device shows, once it shows one: the
+  /// side of the square, and its modules row by row, dark ones true.
+  Future<({int size, List<bool> modules})> shownQrCode() async {
+    ({int size, List<bool> modules})? shown(Object? status) {
+      final flows =
+          (status! as Map<String, Object?>)['flows']! as List<Object?>;
+      for (final flow in flows.cast<Map<String, Object?>>()) {
+        if (flow['qrCode'] case {
+          'size': final int size,
+          'modules': final String modules,
+        }) {
+          return (
+            size: size,
+            modules: [for (final unit in modules.codeUnits) unit == 0x31],
+          );
+        }
+      }
+      return null;
+    }
+
+    final changes = _events.stream
+        .where((event) => event['event'] == 'verification_status')
+        .map((event) => shown(event['data']))
+        .firstWhere((code) => code != null);
+    if (shown(await _run('verification_status')) case final code?) {
+      unawaited(changes.catchError((_) => null));
+      return code;
+    }
+    return (await changes)!;
+  }
+
+  /// Hands the [code] a camera read to the one flow this device is in, and
+  /// returns what came of it, as `scan_qr_verification` names it.
+  Future<String> scanQrCode(List<int> code) async {
+    final status = await _run('verification_status') as Map<String, Object?>;
+    final flow = (status['flows']! as List<Object?>)
+        .cast<Map<String, Object?>>()
+        .single;
+    return await _run('scan_qr_verification', {
+      'userId': flow['userId'],
+      'flowId': flow['flowId'],
+    }, code) as String;
   }
 
   /// Returns once this device has seen the one request for the backup key

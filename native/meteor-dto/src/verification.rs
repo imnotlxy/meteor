@@ -126,6 +126,10 @@ pub struct VerificationFlowData {
     /// request and the other side has not started it, or we show a QR code
     /// and the other side can compare emoji as well.
     pub can_start: bool,
+    /// Whether the user can scan the other device's QR code: this device
+    /// said it can scan, the other one that it can show one, and nothing
+    /// was scanned or compared yet.
+    pub can_scan_qr_code: bool,
     /// Set from `ready_to_compare` on.
     pub emojis: Vec<VerificationEmojiData>,
     /// Set while `showing_qr_code`.
@@ -186,6 +190,25 @@ pub enum VerificationCancelCodeData {
     /// The user said the device that scanned our QR code did not show the
     /// verification as successful.
     ScanNotConfirmed,
+}
+
+/// What came of the user scanning the other device's QR code. Mirrored by
+/// `QrScanResult` in `lib/models/verification.dart`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VerificationScanResultData {
+    /// The code is the other device's: the flow goes on, waiting for it to
+    /// confirm.
+    Scanned,
+    /// The code is no Matrix verification code at all.
+    NotVerificationCode,
+    /// The code belongs to another verification, as an old one would.
+    OtherVerification,
+    /// The code shows keys other than those of the devices being verified,
+    /// so the flow was cancelled.
+    KeysMismatch,
+    /// The flow can no longer take a scan: it moved on or ended.
+    TooLate,
 }
 
 #[derive(Clone, Serialize)]

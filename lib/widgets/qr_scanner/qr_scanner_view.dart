@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show listEquals;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
@@ -7,8 +10,12 @@ import 'package:meteor/services/native/qr_decoder.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 import 'package:meteor/widgets/status_view.dart';
 
-/// A live camera preview that reports the first QR code it reads, once,
-/// through [onScanned], and lets go of the camera right after.
+/// A live camera preview that hands each QR code it reads to [onScanned],
+/// one at a time, and lets go of the camera once a code is taken.
+///
+/// A code turned away leaves the camera running, so the picture stays and
+/// the user can aim at another code; the same code read again is not handed
+/// on, as nothing about it changed.
 ///
 /// It tells the user when there is no picture and why: access refused, no
 /// camera, the camera in use elsewhere, or none usable here. With several
@@ -16,9 +23,20 @@ import 'package:meteor/widgets/status_view.dart';
 /// the camera is closed, for other applications to have, and opened again
 /// when the app comes back.
 class QrScannerView extends StatefulWidget {
-  const QrScannerView({required this.onScanned, this.backend, super.key});
+  const QrScannerView({
+    required this.onScanned,
+    this.notice,
+    this.backend,
+    super.key,
+  });
 
-  final ValueChanged<ScannedQrCode> onScanned;
+  /// Answers whether the code was taken; while it is being answered,
+  /// further codes wait.
+  final Future<bool> Function(ScannedQrCode code) onScanned;
+
+  /// Laid over the bottom of the picture, beside the camera switch, so that
+  /// it comes and goes without changing the view's size.
+  final Widget? notice;
 
   /// The platform's own unless given, as by tests.
   final QrCameraBackend? backend;
@@ -73,6 +91,15 @@ class _QrScannerViewState extends State<QrScannerView> {
   StreamSubscription<QrCameraEvent>? _events;
   StreamSubscription<ScannedQrCode>? _codes;
   bool _inBackground = false;
+
+  /// The code [QrScannerView.onScanned] is answering.
+  ScannedQrCode? _checking;
+
+  /// The code read last while [_checking], handed on once that is answered,
+  /// as the decoder reports a code only when it differs from the one before.
+  ScannedQrCode? _readMeanwhile;
+
+  Uint8List? _turnedAway;
 
   @override
   void initState() {
@@ -147,14 +174,39 @@ class _QrScannerViewState extends State<QrScannerView> {
           _setState(_Problem(problem));
       }
     });
-    _codes = session.codes.listen(_scanned);
+    _codes = session.codes.listen((code) => unawaited(_scanned(code)));
   }
 
-  void _scanned(ScannedQrCode code) {
-    _closeSession();
-    _releaseCameras();
-    _setState(const _Scanned());
-    widget.onScanned(code);
+  Future<void> _scanned(ScannedQrCode code) async {
+    if (_state is _Scanned) {
+      return;
+    }
+    if (_checking != null) {
+      _readMeanwhile = code;
+      return;
+    }
+    if (_turnedAway case final turnedAway?
+        when listEquals(turnedAway, code.bytes)) {
+      return;
+    }
+    _checking = code;
+    final taken = await widget.onScanned(code);
+    _checking = null;
+    if (!mounted) {
+      return;
+    }
+    if (taken) {
+      _closeSession();
+      _releaseCameras();
+      _setState(const _Scanned());
+      return;
+    }
+    _turnedAway = code.bytes;
+    final next = _readMeanwhile;
+    _readMeanwhile = null;
+    if (next != null) {
+      await _scanned(next);
+    }
   }
 
   void _closeSession() {
@@ -249,14 +301,23 @@ class _QrScannerViewState extends State<QrScannerView> {
         fit: StackFit.expand,
         children: [
           content,
-          if (canSwitch)
+          if (canSwitch || widget.notice != null)
             Positioned(
+              left: 12,
               right: 12,
               bottom: 12,
-              child: IconButton.filledTonal(
-                tooltip: l10n.qrScannerSwitchCamera,
-                onPressed: _switchCamera,
-                icon: const Icon(Icons.cameraswitch_outlined),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                spacing: 8,
+                children: [
+                  Expanded(child: widget.notice ?? const SizedBox.shrink()),
+                  if (canSwitch)
+                    IconButton.filledTonal(
+                      tooltip: l10n.qrScannerSwitchCamera,
+                      onPressed: _switchCamera,
+                      icon: const Icon(Icons.cameraswitch_outlined),
+                    ),
+                ],
               ),
             ),
         ],

@@ -14,6 +14,7 @@ import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/status_view.dart';
+import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 
 enum _DeviceSort { name, lastSeen }
 
@@ -379,7 +380,10 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     if (_busyDeviceIds.contains(deviceId)) return;
     setState(() => _busyDeviceIds.add(deviceId));
     try {
-      await Hub.startSasVerification(deviceId);
+      await Hub.startSasVerification(
+        deviceId,
+        canScanQrCode: await canScanQrCodes(),
+      );
     } on HubException catch (error) {
       if (mounted) {
         showHubErrorSnackBar(

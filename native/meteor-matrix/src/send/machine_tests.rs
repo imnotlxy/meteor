@@ -162,7 +162,7 @@ async fn verification_started(chat: &Chat) {
     let started = chat
         .session
         .security
-        .start_user_verification(BOB, async { Ok(ROOM.to_owned()) })
+        .start_user_verification(BOB, false, async { Ok(ROOM.to_owned()) })
         .await;
     assert!(started.is_ok(), "{started:?}");
 }

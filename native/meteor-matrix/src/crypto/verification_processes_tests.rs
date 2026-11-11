@@ -189,7 +189,10 @@ async fn a_code_with_another_process_waiting_from(step: Code) {
     bob.synced().await;
     until_state(&bob, &flow_id, VerificationFlowStateData::Requested).await;
     arrive_at(Code::Requested).await;
-    let accepted = bob.security.accept_verification(ALICE, &flow_id).await;
+    let accepted = bob
+        .security
+        .accept_verification(ALICE, &flow_id, false)
+        .await;
     assert!(accepted.is_ok(), "{accepted:?}");
     until_state(&bob, &flow_id, VerificationFlowStateData::ShowingQrCode).await;
     alice.synced().await;

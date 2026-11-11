@@ -57,6 +57,7 @@ class GstBackend {
   final Map<int, Completer<Map<String, Object?>>> _probes = {};
   int _nextProbe = 1;
   final Map<int, Completer<GstCameraListing>> _cameraListings = {};
+  final Map<int, Completer<bool>> _cameraPresence = {};
   int _nextCameraListing = 1;
   final Map<int, StreamController<GstCameraEvent>> _cameras = {};
 
@@ -168,6 +169,21 @@ class GstBackend {
     );
   }
 
+  /// Whether there is a camera, told without asking the user for access.
+  /// Rust answers false when GStreamer does not load, so this does not wait
+  /// for it here, where it would hold up the UI.
+  Future<bool> isCameraPresent() {
+    final bindings = _bindings;
+    if (bindings == null || !bindings.hasCameras) {
+      return Future.value(false);
+    }
+    final request = _nextCameraListing++;
+    final completer = Completer<bool>();
+    _cameraPresence[request] = completer;
+    bindings.cameraPresent(request);
+    return completer.future;
+  }
+
   /// Inside Flatpak, waits for the user to answer the camera portal.
   GstCameraLookup listCameras() {
     final bindings = _bindings;
@@ -240,6 +256,14 @@ class GstBackend {
   int get openCameraCount => _cameras.length;
 
   void _handleCameraMessage(Map<String, Object?> message) {
+    if (message case {
+      'type': 'cameraPresence',
+      'request': final int request,
+      'present': final bool present,
+    }) {
+      _cameraPresence.remove(request)?.complete(present);
+      return;
+    }
     if (message['type'] == 'cameras') {
       final request = message['request'];
       if (request is! int) {
@@ -287,7 +311,11 @@ class GstBackend {
     if (decoded is! Map<String, Object?>) {
       return;
     }
-    if (decoded['type'] case 'cameras' || 'cameraStarted' || 'cameraFailed') {
+    if (decoded['type']
+        case 'cameras' ||
+            'cameraPresence' ||
+            'cameraStarted' ||
+            'cameraFailed') {
       _handleCameraMessage(decoded);
       return;
     }

@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/verification.dart';
+import 'package:meteor/models/json.dart';
 
 final l10n = lookupAppLocalizations(const Locale('en'));
 
@@ -122,6 +123,7 @@ void main() {
           'isSelfVerification': false,
           'state': 'readyToCompare',
           'canStart': false,
+          'canScanQrCode': false,
           'emojis': [
             {'symbol': '🐶', 'description': 'Dog'},
           ],
@@ -135,6 +137,7 @@ void main() {
           'isSelfVerification': false,
           'state': 'cancelled',
           'canStart': false,
+          'canScanQrCode': false,
           'emojis': <Object?>[],
           'cancellation': {
             'userId': '@bob:example.org',
@@ -166,12 +169,14 @@ void main() {
       'isSelfVerification': false,
       'state': 'showingQrCode',
       'canStart': true,
+      'canScanQrCode': true,
       'emojis': <Object?>[],
       'qrCode': {'size': 2, 'modules': '1000'},
       'cancellation': null,
     });
 
     expect(flow.state, VerificationFlowState.showingQrCode);
+    expect(flow.canScanQrCode, isTrue);
     final code = flow.qrCode;
     expect(code?.size, 2);
     expect(code?.isDark(0, 0), isTrue);
@@ -192,5 +197,17 @@ void main() {
       'You said the device of @bob:example.org did not show success. '
       'The verification was cancelled.',
     );
+  });
+
+  test('every scan result of the hub is known', () {
+    for (final wire in [
+      'scanned',
+      'notVerificationCode',
+      'otherVerification',
+      'keysMismatch',
+      'tooLate',
+    ]) {
+      expect(enumFromJson(QrScanResult.values, wire).name, wire);
+    }
   });
 }

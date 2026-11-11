@@ -28,7 +28,10 @@ class _QrScannerDebugPageState extends State<QrScannerDebugPage> {
           Expanded(
             child: QrScannerView(
               key: ValueKey(_attempt),
-              onScanned: (code) => setState(() => _code = code),
+              onScanned: (code) async {
+                setState(() => _code = code);
+                return true;
+              },
             ),
           ),
           if (code != null)

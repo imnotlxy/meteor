@@ -32,6 +32,17 @@ Its Swift that needs no Flutter has checks in `packages/meteor_media/darwin/chec
 
 The QR scanner's camera can be tried on the Android emulator: start it with `-camera-back virtualscene -virtualscene-poster wall=code.png`, and walk the camera to the poster with `adb emu automation play Walk_to_image_room`. On a Mac without a camera, use the [test camera](test-camera.md).
 
+On Linux the `vivid` module plays a picture as a camera: connect its HDMI capture to its HDMI output, then write the picture to the output in the format the capture reads:
+
+```sh
+v4l2-ctl -d /dev/video0 -i 3 -c hdmi_000_0_is_connected_to=2
+v4l2-ctl -d /dev/video1 -o 1
+gst-launch-1.0 filesrc location=code.pgm ! pnmdec ! imagefreeze ! videoconvert \
+  ! video/x-raw,format=YUY2,width=1280,height=720,framerate=30/1 ! v4l2sink device=/dev/video1
+```
+
+End-to-end scenarios see no camera, whatever the host has, unless they set `QrCameraBackend.debugOverride` themselves.
+
 ## Tests against a real homeserver
 
 Some Rust tests are ignored unless a homeserver is given. They run the app's stack from sign-in through sync to the timeline against any server with the accounts `tpl1` to `tpl3` (password: the name followed by `-pass`):

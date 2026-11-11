@@ -243,7 +243,7 @@ pub(super) async fn first_and_second() -> (TestServer, Account, Peer) {
 }
 
 pub(super) async fn first_asks(first: &Account) -> String {
-    let started = first.security.start_sas_verification("SECOND").await;
+    let started = first.security.start_sas_verification("SECOND", false).await;
     let Ok(flow_id) = started else {
         panic!("{started:?}");
     };
@@ -372,7 +372,10 @@ async fn trust_that_cannot_be_written_ends_the_flow_cancelled() {
         flow.state == VerificationFlowStateData::Requested
     })
     .await;
-    let accepted = bob.security.accept_verification(ALICE, &flow_id).await;
+    let accepted = bob
+        .security
+        .accept_verification(ALICE, &flow_id, false)
+        .await;
     assert!(accepted.is_ok(), "{accepted:?}");
     alice.synced().await;
     let started = bob.security.start_sas_comparison(ALICE, &flow_id).await;
@@ -564,7 +567,7 @@ async fn peer_verified(
     .await;
     let accepted = account
         .security
-        .accept_verification(peer_user, &flow_id)
+        .accept_verification(peer_user, &flow_id, false)
         .await;
     assert!(accepted.is_ok(), "{accepted:?}");
     peer.synced().await;
@@ -810,7 +813,7 @@ impl InRoom<'_> {
         (steps, state.room_events.len())
     }
 
-    async fn alice_sends(&self, step: Option<OutgoingVerificationRequest>) {
+    pub(super) async fn alice_sends(&self, step: Option<OutgoingVerificationRequest>) {
         let Some(step) = step else {
             panic!("nothing to send");
         };
@@ -819,7 +822,7 @@ impl InRoom<'_> {
         flushed(&self.alice.0).await;
     }
 
-    async fn deliver_to_alice(&mut self) {
+    pub(super) async fn deliver_to_alice(&mut self) {
         let (steps, seen) = self.steps_of(BOB, self.seen_by_alice);
         self.seen_by_alice = seen;
         let driver = &self.alice.0.device.driver;
@@ -889,7 +892,10 @@ async fn a_done_ahead_of_its_mac_in_a_room_waits_for_it() {
     identity.request_verification(verification_room(), &flow_id, methods);
     let flow_id = flow_id.to_string();
     room.deliver_to_bob().await;
-    let accepted = bob.security.accept_verification(ALICE, &flow_id).await;
+    let accepted = bob
+        .security
+        .accept_verification(ALICE, &flow_id, false)
+        .await;
     assert!(accepted.is_ok(), "{accepted:?}");
     room.deliver_to_alice().await;
     let started = bob.security.start_sas_comparison(ALICE, &flow_id).await;

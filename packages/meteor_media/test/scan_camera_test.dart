@@ -49,6 +49,22 @@ void main() {
     return (camera, calls.lastWhere((call) => call.method == 'open'));
   }
 
+  test('asks whether there is a camera without listing any', () async {
+    answer = (call) async => call.method == 'hasCamera';
+
+    expect(await ScanCameras.isPresent(), isTrue);
+
+    expect(calls.map((call) => call.method), isNot(contains('list')));
+  });
+
+  test('a platform that cannot tell has no camera', () async {
+    answer = (call) async => call.method == 'hasCamera'
+        ? throw PlatformException(code: 'failed')
+        : null;
+
+    expect(await ScanCameras.isPresent(), isFalse);
+  });
+
   test('lists the cameras by the platform\'s index and name', () async {
     answer = (call) async => switch (call.method) {
       'list' => {

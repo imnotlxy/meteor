@@ -16,6 +16,7 @@ import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/search_clear_button.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/user_presence.dart';
+import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 
 /// Shows the members of a Matrix room grouped by membership (active, banned,
 /// left) along with their room-level roles, and offers moderators the
@@ -194,7 +195,10 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
     HubException? failure;
     try {
       if (isVerifying) {
-        await Hub.startUserVerification(userId);
+        await Hub.startUserVerification(
+          userId,
+          canScanQrCode: await canScanQrCodes(),
+        );
       } else {
         await Hub.acknowledgeIdentityChange(userId);
       }

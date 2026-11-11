@@ -10,6 +10,9 @@ import 'package:meteor_gstreamer/meteor_gstreamer.dart';
 class LinuxQrCameraBackend implements QrCameraBackend {
   @override
   QrCameraLookup listCameras() => _LinuxLookup(MeteorGstreamer.listCameras());
+
+  @override
+  Future<bool> isCameraPresent() => MeteorGstreamer.isCameraPresent();
 }
 
 class _LinuxLookup implements QrCameraLookup {

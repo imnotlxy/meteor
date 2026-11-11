@@ -2094,6 +2094,47 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get verificationScanTheirCode => 'Scan their code';
+
+  @override
+  String get verificationScanBack => 'Back';
+
+  @override
+  String verificationChooseMethod(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'Scan the QR code your other device shows, or compare emoji.',
+      'other': 'Scan the QR code $userId shows, or compare emoji.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String verificationScanOnly(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'Scan the QR code your other device shows.',
+      'other': 'Scan the QR code $userId shows.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String verificationScanPrompt(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'Point the camera at the QR code your other device shows.',
+      'other': 'Point the camera at the QR code $userId shows.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get verificationScanNotACode =>
+      'This is not a verification code. Scan the code the other device shows.';
+
+  @override
+  String get verificationScanOtherVerification =>
+      'This code belongs to another verification. Scan the code shown now.';
+
+  @override
   String get verificationQrCodeLabel => 'Verification QR code';
 
   @override

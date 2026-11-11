@@ -76,6 +76,14 @@ final class GstBindings {
             ),
         (_) => _noCameras(),
       ),
+      cameraPresent = _cameraFunction(
+        library,
+        (library) =>
+            library.lookupFunction<Void Function(Int64), void Function(int)>(
+              'meteor_gst_camera_present',
+            ),
+        (_) => _noCameras(),
+      ),
       releaseCameras = _cameraFunction(
         library,
         (library) =>
@@ -146,6 +154,7 @@ final class GstBindings {
     required this._probeVideo,
     required this.cancelProbe,
     required this.listCameras,
+    required this.cameraPresent,
     required this.releaseCameras,
     required this._openCamera,
     required this.closeCamera,
@@ -179,6 +188,10 @@ final class GstBindings {
 
   /// Answers with a `cameras` event for [request].
   final void Function(int request) listCameras;
+
+  /// Answers with a `cameraPresence` event for [request], without asking
+  /// the user for access.
+  final void Function(int request) cameraPresent;
 
   /// Lets go of the listing [request], or stops it looking.
   final void Function(int request) releaseCameras;

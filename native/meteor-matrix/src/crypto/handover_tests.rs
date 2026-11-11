@@ -255,7 +255,12 @@ async fn emoji_go_through(server: &TestServer, first: &Account, second: &Peer, f
 }
 
 async fn emoji_go_through_with(first: &Account, second: &Peer, flow_id: &str) {
-    must(first.security.accept_verification(ALICE, flow_id).await);
+    must(
+        first
+            .security
+            .accept_verification(ALICE, flow_id, false)
+            .await,
+    );
     second.synced().await;
     must(first.security.start_sas_comparison(ALICE, flow_id).await);
     second.compares_with(first, ALICE, flow_id).await;

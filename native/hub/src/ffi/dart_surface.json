@@ -136,6 +136,7 @@
     "room_unread_mentions",
     "save_composer_draft",
     "save_room_folder",
+    "scan_qr_verification",
     "search_direct_chat_users",
     "search_index_coverage",
     "send_audio",

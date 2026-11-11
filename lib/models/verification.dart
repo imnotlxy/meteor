@@ -91,6 +91,11 @@ class VerificationFlow {
   /// Whether the user can start the emoji comparison: we accepted the
   /// request and the other side has not started it.
   final bool canStart;
+
+  /// Whether the user can scan the other device's QR code: this device has
+  /// a camera, the other one shows codes, and nothing was scanned or
+  /// compared yet.
+  final bool canScanQrCode;
   final List<VerificationEmoji> emojis;
 
   /// Set while [VerificationFlowState.showingQrCode].
@@ -105,6 +110,7 @@ class VerificationFlow {
     required this.isSelfVerification,
     required this.state,
     this.canStart = false,
+    this.canScanQrCode = false,
     this.emojis = const [],
     this.qrCode,
     this.cancellation,
@@ -121,6 +127,7 @@ class VerificationFlow {
       isSelfVerification: json.boolean('isSelfVerification'),
       state: enumFromJson(VerificationFlowState.values, json.string('state')),
       canStart: json.boolean('canStart'),
+      canScanQrCode: json.boolean('canScanQrCode'),
       emojis: json.list('emojis', VerificationEmoji.fromJson),
       qrCode: qrCode == null ? null : VerificationQrCode.fromJson(qrCode),
       cancellation: cancellation == null
@@ -147,6 +154,24 @@ enum VerificationFlowState {
   confirmed,
   done,
   cancelled,
+}
+
+/// What came of scanning the other device's QR code. Mirrors
+/// `VerificationScanResultData` in `native/meteor-dto/src/verification.rs`.
+enum QrScanResult {
+  /// The flow goes on, waiting for the other device to confirm.
+  scanned,
+  notVerificationCode,
+
+  /// The code belongs to another verification, as an old one would.
+  otherVerification,
+
+  /// The code shows other keys than those being verified; the flow was
+  /// cancelled.
+  keysMismatch,
+
+  /// The flow moved on or ended before the scan.
+  tooLate,
 }
 
 /// Why a verification request or emoji comparison ended without success.
