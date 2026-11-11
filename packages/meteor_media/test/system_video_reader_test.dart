@@ -62,20 +62,35 @@ void main() {
     final release = Completer<void>();
     final written = Completer<void>();
     final cancel = Completer<void>();
+    final slowDisk = Completer<void>();
+    final deleteAsked = Completer<void>();
+    final deleted = Completer<void>();
     answerAfter(release.future, written: written);
 
-    final reading = SystemVideoReader.read(
-      '/videos/clip.mp4',
-      thumbnailPath: thumbnailPath,
-      cancelled: cancel.future,
+    final reading = IOOverrides.runZoned(
+      () => SystemVideoReader.read(
+        '/videos/clip.mp4',
+        thumbnailPath: thumbnailPath,
+        cancelled: cancel.future,
+      ),
+      createFile: (path) => _SlowlyDeletedFile(
+        path,
+        slowDisk.future,
+        asked: deleteAsked,
+        deleted: deleted,
+      ),
     );
     cancel.complete();
     expect(await reading, isNull);
     expect(File(thumbnailPath).existsSync(), isFalse);
+    await pumpEventQueue();
+    expect(deleteAsked.isCompleted, isFalse);
 
     release.complete();
     await written.future;
     await pumpEventQueue();
+    slowDisk.complete();
+    await deleted.future;
 
     expect(File(thumbnailPath).existsSync(), isFalse);
   });
@@ -154,4 +169,45 @@ void main() {
       isNull,
     );
   });
+}
+
+/// A file whose deletion takes until [disk] completes, like one on a disk
+/// slower than the event queue. It completes [asked] when its deletion is
+/// asked for and [deleted] once it is gone.
+class _SlowlyDeletedFile implements File {
+  _SlowlyDeletedFile(
+    this.path,
+    this.disk, {
+    required this.asked,
+    required this.deleted,
+  });
+
+  @override
+  final String path;
+  final Future<void> disk;
+  final Completer<void> asked;
+  final Completer<void> deleted;
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) async {
+    asked.complete();
+    await disk;
+    final file = await Zone.root.run(
+      () => File(path).delete(recursive: recursive),
+    );
+    deleted.complete();
+    return file;
+  }
+
+  @override
+  void writeAsBytesSync(
+    List<int> bytes, {
+    FileMode mode = FileMode.write,
+    bool flush = false,
+  }) => Zone.root.run(
+    () => File(path).writeAsBytesSync(bytes, mode: mode, flush: flush),
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
