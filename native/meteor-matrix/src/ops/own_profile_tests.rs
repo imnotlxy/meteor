@@ -62,6 +62,23 @@ async fn an_account_keeps_its_profile_and_avatar_for_the_switcher_without_being_
     );
 }
 
+#[tokio::test]
+async fn a_server_that_keeps_profiles_from_strangers_gives_the_account_its_own() {
+    let app = App::start("own-profile-auth").await;
+    {
+        let mut state = app.server.state();
+        state.requires_auth_for_profiles = true;
+        state.rooms_api = Some(Box::new(|line, _| {
+            line.contains(PROFILE)
+                .then(|| Route::ok(json!({ "displayname": "Alice" })))
+        }));
+    }
+    let alice = app.login("alice").await;
+    session_of(&alice).account.own_profile.settled_for(1).await;
+
+    assert_eq!(alice.dir().card().display_name.as_deref(), Some("Alice"));
+}
+
 /// Whatever failed this attempt, the next catch-up of sync tries again.
 async fn a_failed_fetch_is_tried_again_at_the_next_catch_up(name: &str, failure: Route) {
     let app = App::start(name).await;

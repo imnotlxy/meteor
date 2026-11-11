@@ -55,6 +55,8 @@ pub struct SyncControl {
     /// Moves on with every sign of life from the server.
     reachable: watch::Sender<u64>,
     states: watch::Sender<SyncState>,
+    /// Moves on whenever `states` turns to connecting.
+    losses: watch::Sender<u64>,
     /// Whether what the rooms connection last committed reached the end of
     /// the room list, and has been handed on to those who work on it.
     whole_list: watch::Sender<bool>,
@@ -82,6 +84,7 @@ impl Default for SyncControl {
             recoveries: watch::Sender::new(0),
             reachable: watch::Sender::new(0),
             states: watch::Sender::new(SyncState::Updating),
+            losses: watch::Sender::new(0),
             whole_list: watch::Sender::new(false),
             wanted: watch::Sender::new(true),
             connected: watch::Sender::new(false),
@@ -236,6 +239,11 @@ impl SyncControl {
         self.states.subscribe()
     }
 
+    /// Changes whenever sync loses the server.
+    pub(crate) fn subscribe_to_losses(&self) -> watch::Receiver<u64> {
+        self.losses.subscribe()
+    }
+
     /// Gives the room the full subscription of an opened room.
     pub fn open_room(&self, room_id: &RoomId) {
         let _ = self
@@ -260,11 +268,16 @@ impl SyncControl {
             let mut health = self.health.lock().unwrap_or_else(PoisonError::into_inner);
             change(&mut health)
         };
-        self.states.send_if_modified(|state| {
+        let lost = self.states.send_if_modified(|state| {
             let changed = *state != report.status.state;
             *state = report.status.state;
             changed
-        });
+        }) && report.status.state == SyncState::Connecting;
+        // After the state, so that whoever saw no loss counted yet still
+        // finds the state it left.
+        if lost {
+            self.losses.send_modify(|count| *count += 1);
+        }
         if account.sync_state().as_ref() != Some(&report.status) {
             account.publish_sync_state(report.status);
         }
@@ -431,7 +444,10 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
         running.session.clone(),
         running.control().subscribe_to_caught_up(),
         running.session.account.own_profile.subscribe_to_changes(),
-        running.control().subscribe_to_states(),
+        crate::ops::SyncWatch {
+            states: running.control().subscribe_to_states(),
+            losses: running.control().subscribe_to_losses(),
+        },
     ));
     tasks.spawn(send::follow_uploads(RoomMessages::new(
         running.session.clone(),

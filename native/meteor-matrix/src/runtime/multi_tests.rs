@@ -2,11 +2,11 @@
 //! can only reach the account that server belongs to, unless something mixes
 //! them up.
 
-use super::super::MatrixRuntime;
 use super::super::testing::{
     AVATAR_URL, App, Heard, SessionEnder, fail_profile, member, new_room, own_join,
     profile_requests, room_with_timeline, serve_profile,
 };
+use super::super::{MatrixRuntime, Session};
 use crate::accounts::AccountRuntime;
 use crate::accounts::{Account, PasswordLogin, SyncPolicy};
 use crate::crypto::pause::{self, Pause};
@@ -441,29 +441,86 @@ async fn on_a_phone_a_profile_that_stays_rate_limited_does_not_keep_the_account_
     assert!(two.alice_shows_an_avatar());
 }
 
+impl TwoAccounts {
+    /// The session alice catches up with behind bob.
+    fn alice_behind(&self) -> Arc<Session> {
+        let session = self
+            .app
+            .manager
+            .account(self.alice.id())
+            .and_then(|alice| alice.session());
+        match session {
+            Some(session) => session,
+            None => panic!("alice is not catching up"),
+        }
+    }
+
+    /// Has alice's next request for sync fail.
+    fn fail_next_sync_of_alice(&self) {
+        let down = Route::with_status("502 Bad Gateway", json!({}));
+        self.app.server.state().failures.push(("/sync", down));
+    }
+
+    /// Alice left without a copy of the avatar the server holds back, and
+    /// takes one once it gives it.
+    async fn alice_left_without_the_held_avatar(&self, held: &HeldAnswers) {
+        self.app
+            .manager
+            .background_start_finished(self.alice.dir())
+            .await;
+        assert!(self.app.manager.account(self.alice.id()).is_none());
+        assert_eq!(self.alice_card().display_name.as_deref(), Some("Alice"));
+        assert!(!self.alice_shows_an_avatar());
+
+        held.release();
+        self.alice_behind_once().await;
+        assert!(self.alice_shows_an_avatar());
+    }
+}
+
 #[tokio::test]
 async fn on_a_phone_an_avatar_that_hangs_does_not_keep_the_account_behind_once_sync_is_lost() {
     let two = two_accounts("phone-avatar-hangs", SyncPolicy::ForegroundOnly).await;
     serve_profile(&two.app.server, "Alice");
     let held = two.app.server.requests.hold("/alice-avatar");
+    let settling = pause::arm(crate::ops::SETTLING);
 
     two.app.manager.catch_up_behind().await;
+    settling.until_arrived().await;
     held.until_arrived().await;
-    assert!(two.app.manager.account(two.alice.id()).is_some());
-    let down = Route::with_status("502 Bad Gateway", json!({}));
-    two.app.server.state().failures.push(("/sync", down));
+    let session = two.alice_behind();
+    two.fail_next_sync_of_alice();
     held.until_hung_up().await;
-    two.app
-        .manager
-        .background_start_finished(two.alice.dir())
-        .await;
-    assert!(two.app.manager.account(two.alice.id()).is_none());
-    assert_eq!(two.alice_card().display_name.as_deref(), Some("Alice"));
-    assert!(!two.alice_shows_an_avatar());
+    // Sync is back, and the attempt for its next catch-up hangs on the
+    // avatar again before alice gets to look.
+    session.account.own_profile.until_attempting_for(2).await;
+    settling.release();
 
-    held.release();
-    two.alice_behind_once().await;
-    assert!(two.alice_shows_an_avatar());
+    two.alice_left_without_the_held_avatar(&held).await;
+}
+
+#[tokio::test]
+async fn on_a_phone_an_avatar_that_hangs_is_given_up_for_sync_lost_and_back_before_anyone_looked() {
+    let two = two_accounts("phone-avatar-hangs-unseen", SyncPolicy::ForegroundOnly).await;
+    serve_profile(&two.app.server, "Alice");
+    let held = two.app.server.requests.hold("/alice-avatar");
+    let settling = pause::arm(crate::ops::SETTLING);
+    let watching = pause::arm(crate::ops::WATCHING_SYNC);
+
+    two.app.manager.catch_up_behind().await;
+    settling.until_arrived().await;
+    watching.until_arrived().await;
+    held.until_arrived().await;
+    let session = two.alice_behind();
+    let mut caught_up = session.sync.subscribe_to_caught_up();
+    two.fail_next_sync_of_alice();
+    let back = caught_up.wait_for(|caught_up| *caught_up >= 2).await;
+    assert!(back.is_ok());
+    watching.release();
+    held.until_hung_up().await;
+    settling.release();
+
+    two.alice_left_without_the_held_avatar(&held).await;
 }
 
 #[tokio::test]

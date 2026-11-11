@@ -40,6 +40,13 @@ const MEMBER_EVENT: &str = "m.room.member";
 /// be marked on the card.
 pub(crate) const NOTICING: &str = "own_profile.noticing";
 
+/// Where an account about to leave starts waiting for the keeping of the
+/// profile to have had its chance.
+pub(crate) const SETTLING: &str = "own_profile.settling";
+
+/// Where an attempt starts looking out for sync losing the server.
+pub(crate) const WATCHING_SYNC: &str = "own_profile.watching_sync";
+
 /// The display name, the user ID where there is none, and the avatar URL.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Profile {
@@ -138,6 +145,10 @@ struct Keeping {
     /// The signs of a change the card is marked stale for, as counted by
     /// [`OwnProfile::changes`].
     noticed: u64,
+    /// `tried_for` and `noticed` of the last attempt that ended. The next
+    /// one may already be under way when a waiter gets to look.
+    ended_for: u64,
+    ended_noticed: u64,
 }
 
 /// Before the keeper looked at the card, it may be lacking anything.
@@ -148,6 +159,8 @@ impl Default for Keeping {
             attempting: false,
             tried_for: 0,
             noticed: 0,
+            ended_for: 0,
+            ended_noticed: 0,
         }
     }
 }
@@ -217,12 +230,23 @@ impl OwnProfile {
     /// `caught_up` of sync and with every sign of a change, or has nothing
     /// left to fetch: then an account can leave without taking it from it.
     pub(crate) async fn settled_for(&self, caught_up: u64) {
+        crate::crypto::pause::at(SETTLING).await;
         self.until_keeping(|keeping, changes| {
-            !keeping.attempting
-                && keeping.noticed >= changes
-                && (!keeping.pending || keeping.tried_for >= caught_up.max(1))
+            let had_its_chance =
+                keeping.ended_for >= caught_up.max(1) && keeping.ended_noticed >= changes;
+            let nothing_left =
+                !keeping.attempting && !keeping.pending && keeping.noticed >= changes;
+            had_its_chance || nothing_left
         })
         .await;
+    }
+
+    /// Returns once an attempt for catch-up `caught_up` of sync or a later
+    /// one is under way.
+    #[cfg(test)]
+    pub(crate) async fn until_attempting_for(&self, caught_up: u64) {
+        self.until_keeping(|keeping, _| keeping.attempting && keeping.tried_for >= caught_up)
+            .await;
     }
 
     /// Returns once the card is marked stale for every sign of a change
@@ -292,6 +316,8 @@ pub(super) async fn fetch_own_profile(
     options: SendOptions,
 ) -> Result<Result<Profile, NetError>, HubError> {
     let request = get_profile::v3::Request::new(user_id.to_owned());
+    // A server may keep profiles from those it does not know.
+    let options = options.with_forced_auth();
     let answer = while_running(account, session.net.send_with(request, options)).await?;
     Ok(match answer {
         Ok(profile) => Ok(Profile {
@@ -361,8 +387,12 @@ pub(crate) async fn keep_own_profile(
     session: Arc<Session>,
     mut caught_up: watch::Receiver<u64>,
     mut changes: watch::Receiver<u64>,
-    mut sync_states: watch::Receiver<SyncState>,
+    sync: SyncWatch,
 ) {
+    let SyncWatch {
+        states: sync_states,
+        mut losses,
+    } = sync;
     let own = session.account.own_profile.clone();
     let card = account.dir().card();
     own.tickets().known = card.display_name.map(|display_name| Profile {
@@ -370,10 +400,8 @@ pub(crate) async fn keep_own_profile(
         avatar_url: card.avatar_url,
     });
     let mut keeping = Keeping {
-        pending: true,
-        attempting: false,
-        tried_for: 0,
         noticed: *changes.borrow_and_update(),
+        ..Keeping::default()
     };
     loop {
         keeping.pending = missing_from(&account) != Missing::Nothing;
@@ -404,25 +432,41 @@ pub(crate) async fn keep_own_profile(
             keeping.pending = true;
             keeping.attempting = true;
             own.keeping.send_replace(keeping);
+            losses.mark_unchanged();
             changed = tokio::select! {
                 biased;
                 moved_on = changes.changed() => moved_on.is_ok(),
-                () = until_sync_lost(&mut sync_states) => false,
+                () = until_sync_lost(&sync_states, &mut losses) => false,
                 () = complete_card(&account, &session) => false,
             };
             if !changed {
                 break;
             }
         }
+        keeping.ended_for = keeping.tried_for;
+        keeping.ended_noticed = keeping.noticed;
         #[cfg(test)]
         own.attempts.send_modify(|attempts| *attempts += 1);
     }
 }
 
-/// Never returns once the session is over: its end ends the waiting.
-async fn until_sync_lost(sync_states: &mut watch::Receiver<SyncState>) {
-    let lost = sync_states.wait_for(|state| *state == SyncState::Connecting);
-    if lost.await.is_err() {
+/// What the keeping of the profile follows of sync.
+pub(crate) struct SyncWatch {
+    pub(crate) states: watch::Receiver<SyncState>,
+    /// Moves on whenever sync loses the server, which it may well have got
+    /// back by the time anyone looks at `states`.
+    pub(crate) losses: watch::Receiver<u64>,
+}
+
+/// Returns if sync is without the server, or once it loses it after
+/// `losses` was last marked seen. Never returns once the session is over:
+/// its end ends the waiting.
+async fn until_sync_lost(states: &watch::Receiver<SyncState>, losses: &mut watch::Receiver<u64>) {
+    crate::crypto::pause::at(WATCHING_SYNC).await;
+    if *states.borrow() == SyncState::Connecting {
+        return;
+    }
+    if losses.changed().await.is_err() {
         std::future::pending::<()>().await;
     }
 }
