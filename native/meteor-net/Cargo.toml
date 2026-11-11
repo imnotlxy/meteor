@@ -12,6 +12,7 @@ testing = ["dep:tempfile"]
 
 [dependencies]
 http = "1.5.0"
+httpdate = "1.0.3"
 meteor-dto = { path = "../meteor-dto" }
 meteor-faults = { path = "../meteor-faults" }
 oauth2 = { workspace = true }

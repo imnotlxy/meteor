@@ -2638,6 +2638,7 @@ name = "meteor-net"
 version = "0.1.0"
 dependencies = [
  "http",
+ "httpdate",
  "jni",
  "meteor-dto",
  "meteor-faults",

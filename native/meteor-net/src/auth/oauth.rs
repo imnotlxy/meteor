@@ -30,9 +30,9 @@ use serde_json::json;
 use std::{borrow::Cow, fmt};
 use url::Url;
 
-pub(super) const CLIENT_URI: &str = "https://github.com/imnotlxy/meteor";
-const API_SCOPE: &str = "urn:matrix:org.matrix.msc2967.client:api:*";
-const DEVICE_SCOPE_PREFIX: &str = "urn:matrix:org.matrix.msc2967.client:device:";
+pub(crate) const CLIENT_URI: &str = "https://github.com/imnotlxy/meteor";
+pub(crate) const API_SCOPE: &str = "urn:matrix:org.matrix.msc2967.client:api:*";
+pub(crate) const DEVICE_SCOPE_PREFIX: &str = "urn:matrix:org.matrix.msc2967.client:device:";
 
 /// What the authorization server said to go to, and how to come back.
 #[derive(Debug)]
@@ -185,7 +185,7 @@ async fn register(
         .map_err(|error| OAuthError::Registration(OAuthTokenError::Unreadable(error.to_string())))
 }
 
-fn failed_answer(body: &[u8]) -> OAuthTokenError {
+pub(crate) fn failed_answer(body: &[u8]) -> OAuthTokenError {
     if body.is_empty() {
         return OAuthTokenError::Unreadable("server returned an empty error response".to_owned());
     }
@@ -195,29 +195,29 @@ fn failed_answer(body: &[u8]) -> OAuthTokenError {
     }
 }
 
-fn server_error(response: &StandardErrorResponse<BasicErrorResponseType>) -> OAuthTokenError {
+pub(crate) fn server_error(response: &StandardErrorResponse<BasicErrorResponseType>) -> OAuthTokenError {
     OAuthTokenError::Server {
         kind: response.error().clone(),
         description: response.error_description().cloned().unwrap_or_default(),
     }
 }
 
-fn token_error<T: ErrorResponse>(
+pub(crate) fn token_error<T: ErrorResponse, E: From<OAuthTokenError>>(
     error: RequestTokenError<HttpClientError<reqwest::Error>, T>,
-    server: impl FnOnce(&T) -> OAuthTokenError,
-) -> OAuthTokenError {
+    server: impl FnOnce(&T) -> E,
+) -> E {
     match error {
         RequestTokenError::ServerResponse(response) => server(&response),
         RequestTokenError::Request(HttpClientError::Reqwest(error)) => {
-            OAuthTokenError::Transport((*error).into())
+            OAuthTokenError::Transport((*error).into()).into()
         }
-        RequestTokenError::Request(error) => OAuthTokenError::Unreadable(error.to_string()),
-        RequestTokenError::Parse(error, _) => OAuthTokenError::Unreadable(error.to_string()),
-        RequestTokenError::Other(message) => OAuthTokenError::Unreadable(message),
+        RequestTokenError::Request(error) => OAuthTokenError::Unreadable(error.to_string()).into(),
+        RequestTokenError::Parse(error, _) => OAuthTokenError::Unreadable(error.to_string()).into(),
+        RequestTokenError::Other(message) => OAuthTokenError::Unreadable(message).into(),
     }
 }
 
-fn session_tokens(response: &BasicTokenResponse) -> SessionTokens {
+pub(crate) fn session_tokens(response: &BasicTokenResponse) -> SessionTokens {
     SessionTokens {
         access_token: response.access_token().secret().clone(),
         refresh_token: response.refresh_token().map(|token| token.secret().clone()),
@@ -276,50 +276,77 @@ pub(crate) async fn finish(
         .request_async(&http)
         .await
         .map_err(|error| OAuthError::CodeExchange(token_error(error, server_error)))?;
-    let tokens = session_tokens(&response);
-    let ending = SessionEnding::oauth(
-        net.clone(),
+    let issued = Issued {
+        client_id,
+        device_id,
+        tokens: session_tokens(&response),
         revocation_endpoint,
-        client_id.clone(),
-        tokens.access_token.clone(),
-    );
+    };
+    issued.into_login(net).await
+}
 
-    let whoami = net
-        .send_as(
-            whoami::v3::Request::new(),
-            SendOptions::default(),
-            Some(&tokens.access_token),
-        )
-        .await;
-    let whoami = match whoami {
-        Ok(whoami) => whoami,
-        Err(error) => {
-            ending.end().await;
-            return Err(error);
-        }
-    };
-    let mut rename = update_device::v3::Request::new(device_id.clone());
-    rename.display_name = Some(device_display_name());
-    let renamed = net
-        .send_as(rename, SendOptions::default(), Some(&tokens.access_token))
-        .await;
-    if let Err(error) = renamed {
-        eprintln!("meteor: naming the new OAuth session failed: {error}");
-    }
-    let login = LoggedIn {
-        homeserver_url: net.homeserver().to_string(),
-        session: StoredAuthSession::OAuth {
+/// Tokens the authorization server just issued, for whichever grant.
+pub(crate) struct Issued {
+    pub client_id: String,
+    pub device_id: OwnedDeviceId,
+    pub tokens: SessionTokens,
+    pub revocation_endpoint: Url,
+}
+
+impl Issued {
+    /// Asks the homeserver whose session this is, and names the device. Every
+    /// way out of here ends the session, unless the caller gets to keep it.
+    pub(crate) async fn into_login(self, net: &Net) -> Result<UnfinishedLogin, NetError> {
+        let Self {
             client_id,
-            user_session: UserSession {
-                meta: SessionMeta {
-                    user_id: whoami.user_id,
-                    device_id,
+            device_id,
+            tokens,
+            revocation_endpoint,
+        } = self;
+        let ending = SessionEnding::oauth(
+            net.clone(),
+            revocation_endpoint,
+            client_id.clone(),
+            tokens.access_token.clone(),
+        );
+
+        let whoami = net
+            .send_as(
+                whoami::v3::Request::new(),
+                SendOptions::default(),
+                Some(&tokens.access_token),
+            )
+            .await;
+        let whoami = match whoami {
+            Ok(whoami) => whoami,
+            Err(error) => {
+                ending.end().await;
+                return Err(error);
+            }
+        };
+        let mut rename = update_device::v3::Request::new(device_id.clone());
+        rename.display_name = Some(device_display_name());
+        let renamed = net
+            .send_as(rename, SendOptions::default(), Some(&tokens.access_token))
+            .await;
+        if let Err(error) = renamed {
+            eprintln!("meteor: naming the new OAuth session failed: {error}");
+        }
+        let login = LoggedIn {
+            homeserver_url: net.homeserver().to_string(),
+            session: StoredAuthSession::OAuth {
+                client_id,
+                user_session: UserSession {
+                    meta: SessionMeta {
+                        user_id: whoami.user_id,
+                        device_id,
+                    },
+                    tokens,
                 },
-                tokens,
             },
-        },
-    };
-    Ok(UnfinishedLogin { login, ending })
+        };
+        Ok(UnfinishedLogin { login, ending })
+    }
 }
 
 /// Spends `refresh_token` at the token endpoint.

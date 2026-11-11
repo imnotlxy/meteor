@@ -4,7 +4,9 @@
 
 mod browser;
 mod callback;
+pub mod device_grant;
 pub(crate) mod oauth;
+pub mod rendezvous;
 mod sso;
 
 pub use browser::{
@@ -122,17 +124,23 @@ impl Drop for SessionEnding {
 }
 
 /// A login the server accepted and nobody took up yet.
-pub(crate) struct UnfinishedLogin {
+pub struct UnfinishedLogin {
     pub(crate) login: LoggedIn,
     pub(crate) ending: SessionEnding,
 }
 
 impl UnfinishedLogin {
-    pub(crate) fn taken_up(self) {
+    pub fn login(&self) -> &LoggedIn {
+        &self.login
+    }
+
+    /// Someone stored the login, so its session stays.
+    pub fn taken_up(self) {
         self.ending.keep();
     }
 
-    pub(crate) async fn give_up(self) {
+    /// Ends the session on the server.
+    pub async fn give_up(self) {
         self.ending.end().await;
     }
 }

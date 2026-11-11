@@ -1,0 +1,253 @@
+//! The rendezvous sessions of a homeserver, in both shapes Meteor speaks:
+//! the 2024 MSC4108 one keyed by ETags and the MSC4388 one keyed by sequence
+//! tokens. A test mounts it into its own server and can end or disturb a
+//! session at a chosen moment, which no real server does on demand.
+
+use super::server::{Asked, Route};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, SystemTime},
+};
+
+const ETAG_PATH: &str = "/_matrix/client/unstable/org.matrix.msc4108/rendezvous";
+const SEQUENCED_PATH: &str = "/_matrix/client/unstable/io.element.msc4388/rendezvous";
+
+#[derive(Clone)]
+pub struct FakeRendezvous {
+    state: Arc<Mutex<State>>,
+}
+
+struct State {
+    sessions: BTreeMap<String, Session>,
+    created: u64,
+    time_to_live: Duration,
+    sequenced_available: bool,
+    creating_needs_token: bool,
+}
+
+struct Session {
+    data: String,
+    version: u64,
+    /// The transaction that wrote each version, so that a payload sent twice
+    /// is taken once.
+    written_by: Option<(String, u64)>,
+}
+
+impl Default for FakeRendezvous {
+    fn default() -> Self {
+        Self {
+            state: Arc::new(Mutex::new(State {
+                sessions: BTreeMap::new(),
+                created: 0,
+                time_to_live: Duration::from_secs(120),
+                sequenced_available: true,
+                creating_needs_token: false,
+            })),
+        }
+    }
+}
+
+impl FakeRendezvous {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// How long a session lives from each answer on.
+    pub fn living_for(self, time_to_live: Duration) -> Self {
+        self.state().time_to_live = time_to_live;
+        self
+    }
+
+    /// Without the MSC4388 endpoints, like a server that only has the older
+    /// ones.
+    pub fn without_sequenced(self) -> Self {
+        self.state().sequenced_available = false;
+        self
+    }
+
+    /// Lets only signed-in users create MSC4388 sessions.
+    pub fn creating_with_token_only(self) -> Self {
+        self.state().creating_needs_token = true;
+        self
+    }
+
+    /// Drops every session, as when their time is up.
+    pub fn expire_all(&self) {
+        self.state().sessions.clear();
+    }
+
+    /// The payloads of the sessions that exist.
+    pub fn payloads(&self) -> Vec<String> {
+        self.state()
+            .sessions
+            .values()
+            .map(|session| session.data.clone())
+            .collect()
+    }
+
+    /// How many sessions exist.
+    pub fn open(&self) -> usize {
+        self.state().sessions.len()
+    }
+
+    /// Writes into every session as someone who is neither side would.
+    pub fn intrude(&self, data: &str) {
+        for session in self.state().sessions.values_mut() {
+            session.data = data.to_owned();
+            session.version += 1;
+            session.written_by = None;
+        }
+    }
+
+    /// The answer to `asked` if it is for a rendezvous endpoint.
+    pub fn answer(&self, asked: &Asked) -> Option<Route> {
+        let (method, path) = asked.target();
+        if let Some(rest) = path.strip_prefix(ETAG_PATH) {
+            return Some(self.answer_etag(asked, method, rest.trim_start_matches('/')));
+        }
+        let rest = path.strip_prefix(SEQUENCED_PATH)?;
+        Some(self.answer_sequenced(asked, method, rest.trim_start_matches('/')))
+    }
+
+    fn answer_etag(&self, asked: &Asked, method: &str, id: &str) -> Route {
+        let mut state = self.state();
+        let lives = state.time_to_live;
+        let headed = |route: Route, version: u64| {
+            let now = SystemTime::now();
+            route
+                .with_header("etag", &format!("\"{version}\""))
+                .with_header("date", &httpdate::fmt_http_date(now))
+                .with_header("expires", &httpdate::fmt_http_date(now + lives))
+        };
+        if method == "POST" && id.is_empty() {
+            let id = state.create();
+            let host = asked.header("host").unwrap_or_default();
+            let url = format!("http://{host}{ETAG_PATH}/{id}");
+            return headed(Route::with_status("201 Created", json!({ "url": url })), 0);
+        }
+        let Some(session) = state.sessions.get_mut(id) else {
+            return not_found();
+        };
+        let tag = format!("\"{}\"", session.version);
+        match method {
+            "GET" if asked.header("if-none-match") == Some(&tag) => {
+                headed(Route::page("304 Not Modified", ""), session.version)
+            }
+            "GET" => headed(Route::page("200 OK", &session.data), session.version),
+            "PUT" if asked.header("if-match") != Some(&tag) => headed(
+                Route::with_status(
+                    "412 Precondition Failed",
+                    json!({ "errcode": "M_UNKNOWN", "error": "the ETag is not the current one" }),
+                ),
+                session.version,
+            ),
+            "PUT" => {
+                session.data = String::from_utf8_lossy(&asked.body).into_owned();
+                session.version += 1;
+                headed(Route::page("202 Accepted", ""), session.version)
+            }
+            "DELETE" => {
+                state.sessions.remove(id);
+                Route::page("204 No Content", "")
+            }
+            _ => not_found(),
+        }
+    }
+
+    fn answer_sequenced(&self, asked: &Asked, method: &str, rest: &str) -> Route {
+        let mut state = self.state();
+        if !state.sequenced_available {
+            return Route::with_status(
+                "404 Not Found",
+                json!({ "errcode": "M_UNRECOGNIZED", "error": "Unrecognized request" }),
+            );
+        }
+        let may_create = !state.creating_needs_token || asked.access_token.is_some();
+        let expires_in_ms = u64::try_from(state.time_to_live.as_millis()).unwrap_or(u64::MAX);
+        let (id, transaction) = match rest.split_once('/') {
+            Some((id, transaction)) => (id, Some(transaction)),
+            None => (rest, None),
+        };
+        if id.is_empty() {
+            return match method {
+                "GET" => Route::ok(json!({ "create_available": may_create })),
+                "POST" if may_create => {
+                    let id = state.create();
+                    Route::ok(json!({
+                        "id": id,
+                        "sequence_token": "0",
+                        "expires_in_ms": expires_in_ms,
+                    }))
+                }
+                "POST" => Route::with_status(
+                    "403 Forbidden",
+                    json!({ "errcode": "M_FORBIDDEN", "error": "sign in first" }),
+                ),
+                _ => not_found(),
+            };
+        }
+        let Some(session) = state.sessions.get_mut(id) else {
+            return not_found();
+        };
+        match (method, transaction) {
+            ("GET", None) => Route::ok(json!({
+                "data": session.data,
+                "sequence_token": session.version.to_string(),
+                "expires_in_ms": expires_in_ms,
+            })),
+            ("PUT", Some(transaction)) => {
+                let body: Value = serde_json::from_slice(&asked.body).unwrap_or_default();
+                if let Some((written, version)) = &session.written_by
+                    && written == transaction
+                {
+                    return Route::ok(json!({ "sequence_token": version.to_string() }));
+                }
+                if body["sequence_token"].as_str() != Some(&session.version.to_string()) {
+                    return Route::with_status(
+                        "409 Conflict",
+                        json!({
+                            "errcode": "IO_ELEMENT_MSC4388_CONCURRENT_WRITE",
+                            "error": "the sequence token is not the current one",
+                        }),
+                    );
+                }
+                session.data = body["data"].as_str().unwrap_or_default().to_owned();
+                session.version += 1;
+                session.written_by = Some((transaction.to_owned(), session.version));
+                Route::ok(json!({ "sequence_token": session.version.to_string() }))
+            }
+            ("DELETE", None) => {
+                state.sessions.remove(id);
+                Route::ok(json!({}))
+            }
+            _ => not_found(),
+        }
+    }
+}
+
+impl State {
+    fn create(&mut self) -> String {
+        self.created += 1;
+        let id = format!("session{}", self.created);
+        self.sessions.insert(
+            id.clone(),
+            Session {
+                data: String::new(),
+                version: 0,
+                written_by: None,
+            },
+        );
+        id
+    }
+}
+
+fn not_found() -> Route {
+    Route::with_status(
+        "404 Not Found",
+        json!({ "errcode": "M_NOT_FOUND", "error": "no such rendezvous session" }),
+    )
+}

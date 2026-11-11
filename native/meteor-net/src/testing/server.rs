@@ -19,7 +19,33 @@ use tokio::{
     task::JoinHandle,
 };
 
-type Answer = dyn Fn(&str, Option<&str>, &[u8]) -> Route + Send + Sync;
+type Answer = dyn Fn(&Asked) -> Route + Send + Sync;
+
+/// One request as a server that looks at headers sees it.
+pub struct Asked {
+    pub line: String,
+    pub access_token: Option<String>,
+    pub body: Vec<u8>,
+    head: String,
+}
+
+impl Asked {
+    /// The value of the header `wanted`, whatever its case.
+    pub fn header(&self, wanted: &str) -> Option<&str> {
+        self.head.lines().skip(1).find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case(wanted).then(|| value.trim())
+        })
+    }
+
+    /// The method and the path without its query.
+    pub fn target(&self) -> (&str, &str) {
+        let mut parts = self.line.split(' ');
+        let method = parts.next().unwrap_or_default();
+        let path = parts.next().unwrap_or_default();
+        (method, path.split('?').next().unwrap_or_default())
+    }
+}
 
 /// The answer to one request.
 #[derive(Clone)]
@@ -245,7 +271,7 @@ impl Requests {
         late
     }
 
-    fn late(&self, request: &Request) -> Option<LateRequests> {
+    fn late(&self, request: &Asked) -> Option<LateRequests> {
         let body = String::from_utf8_lossy(&request.body);
         locked(&self.late)
             .iter()
@@ -417,7 +443,7 @@ impl Requests {
     fn answer_on(
         &self,
         (generation, fences): (u64, u64),
-        request: Request,
+        request: Asked,
         answer: &Answer,
     ) -> Option<(Route, String)> {
         let _answering = self
@@ -429,11 +455,7 @@ impl Requests {
         {
             return None;
         }
-        let route = answer(
-            &request.line,
-            request.access_token.as_deref(),
-            &request.body,
-        );
+        let route = answer(&request);
         self.record(&request.line, request.body);
         Some((route, request.line))
     }
@@ -462,6 +484,14 @@ async fn bound_listener() -> (TcpListener, String) {
 /// body. Returns its URL, and what it received.
 pub async fn scripted_server(
     answer: impl Fn(&str, Option<&str>, &[u8]) -> Route + Send + Sync + 'static,
+) -> (String, Requests) {
+    headed_server(move |asked| answer(&asked.line, asked.access_token.as_deref(), &asked.body))
+        .await
+}
+
+/// A [`scripted_server`] whose `answer` also sees the headers.
+pub async fn headed_server(
+    answer: impl Fn(&Asked) -> Route + Send + Sync + 'static,
 ) -> (String, Requests) {
     let (listener, url) = bound_listener().await;
     let requests = Requests::default();
@@ -569,15 +599,10 @@ pub async fn read_request(
     Some((request.line, request.body))
 }
 
-struct Request {
-    line: String,
-    access_token: Option<String>,
-    body: Vec<u8>,
-}
 
 const TLS_HANDSHAKE_RECORD: u8 = 0x16;
 
-async fn read_request_with_token(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> Option<Request> {
+async fn read_request_with_token(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> Option<Asked> {
     let mut chunk = [0u8; 4096];
     let header_end = loop {
         if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
@@ -616,9 +641,10 @@ async fn read_request_with_token(stream: &mut TcpStream, buffer: &mut Vec<u8>) -
     }
     let body = buffer[header_end..header_end + content_length].to_vec();
     buffer.drain(..header_end + content_length);
-    Some(Request {
+    Some(Asked {
         line,
         access_token,
         body,
+        head: headers,
     })
 }

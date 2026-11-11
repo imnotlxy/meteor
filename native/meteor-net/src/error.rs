@@ -242,6 +242,12 @@ pub enum OAuthError {
     /// Exchanging the authorization code failed.
     #[error("exchanging the authorization code failed: {0}")]
     CodeExchange(OAuthTokenError),
+    /// Asking for a device code failed.
+    #[error("asking for a device code failed: {0}")]
+    DeviceAuthorization(OAuthTokenError),
+    /// Nobody approved the device code for as long as the server kept it.
+    #[error("the device code expired")]
+    DeviceCodeExpired,
     /// Refreshing the access token failed.
     #[error("refreshing the OAuth token failed: {0}")]
     Refresh(OAuthTokenError),
@@ -303,7 +309,9 @@ impl NetError {
                 OAuthError::Cancelled => ErrorCode::LoginCancelled,
                 OAuthError::InvalidRedirect => ErrorCode::Invalid,
                 OAuthError::Metadata(error) => error.code(),
+                OAuthError::DeviceCodeExpired => ErrorCode::Timeout,
                 OAuthError::Registration(error)
+                | OAuthError::DeviceAuthorization(error)
                 | OAuthError::CodeExchange(error)
                 | OAuthError::Refresh(error)
                 | OAuthError::Revocation(error) => error.code(),

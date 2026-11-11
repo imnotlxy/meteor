@@ -9,7 +9,7 @@ use crate::{
     session::{SessionMeta, SessionStore, SessionTokens, StoredAuthSession, StoredSession},
     tasks::AccountTasks,
 };
-use http::Method;
+use http::{Method, StatusCode};
 use reqwest::redirect;
 use ruma::api::{
     EndpointError, FeatureFlag, IncomingResponseExt, OutgoingRequest, OutgoingRequestExt,
@@ -384,7 +384,20 @@ impl Net {
         retry: Retry,
         build: impl Fn(&reqwest::Client, Option<&str>) -> reqwest::RequestBuilder,
     ) -> Result<reqwest::Response, NetError> {
+        self.send_streamed_where(retry, StatusCode::is_success, build)
+            .await
+    }
+
+    /// [`Self::send_streamed`] for an endpoint where `answers` tells which
+    /// statuses are answers, such as the `304` of a conditional request.
+    pub async fn send_streamed_where(
+        &self,
+        retry: Retry,
+        answers: impl Fn(&StatusCode) -> bool,
+        build: impl Fn(&reqwest::Client, Option<&str>) -> reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, NetError> {
         let build = &build;
+        let answers = &answers;
         let admission = Admission::Ordinary;
         self.with_recovery(retry, admission, None, |access_token| async move {
             let request = build(self.http(), access_token.as_deref());
@@ -393,7 +406,7 @@ impl Net {
                 .await
                 .map_err(TransportError::from)
                 .map_err(NetError::Transport)?;
-            if response.status().is_success() {
+            if answers(&response.status()) {
                 Ok(response)
             } else {
                 Err(failure_of_answer(response).await)
