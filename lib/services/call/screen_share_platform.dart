@@ -5,11 +5,6 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as webrtc;
-// Listing sources gives no thumbnails on Linux; only the native capturer
-// fetches them, one source at a time.
-// ignore: implementation_imports
-import 'package:flutter_webrtc/src/native/desktop_capturer_impl.dart'
-    show DesktopCapturerNative, DesktopCapturerSourceNative;
 
 import 'screen_cast_portal.dart';
 
@@ -158,18 +153,30 @@ class WebRtcScreenShareSources implements ScreenShareSourceCatalog {
     ];
   }
 
-  static Stream<Uint8List> _thumbnailsOf(webrtc.DesktopCapturerSource source) {
-    final capturer = webrtc.desktopCapturer;
-    return thumbnailsOf(
-      current: source.thumbnail,
-      changes: source.onThumbnailChanged.stream,
-      ask:
-          capturer is DesktopCapturerNative &&
-              source is DesktopCapturerSourceNative
-          ? () => capturer.getThumbnail(source)
-          : null,
-    );
-  }
+  static Stream<Uint8List> _thumbnailsOf(webrtc.DesktopCapturerSource source) =>
+      thumbnailsOf(
+        current: source.thumbnail,
+        changes: source.onThumbnailChanged.stream,
+        ask: () => takeThumbnail(source.id),
+      );
+
+  /// Takes a picture of the source [id] names. flutter_webrtc's own
+  /// `getThumbnail` fails on every picture it gets (it negates the answer
+  /// before testing its type), so the plugin is asked here. A source the
+  /// plugin no longer knows fails with a [PlatformException]; an empty
+  /// answer is a capture that found nothing.
+  @visibleForTesting
+  static Future<Uint8List?> takeThumbnail(String id) =>
+      webrtc.WebRTC.invokeMethod<Uint8List, dynamic>(
+        'getDesktopSourceThumbnail',
+        <String, Object?>{
+          'sourceId': id,
+          'thumbnailSize': {
+            'width': _thumbnailSize.width,
+            'height': _thumbnailSize.height,
+          },
+        },
+      );
 
   /// Listing the sources already starts taking their pictures, and each
   /// arrives as a [changes] of its source; [ask] takes another, as one may

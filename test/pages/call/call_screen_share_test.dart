@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
@@ -989,6 +990,49 @@ void main() {
       expect(asked.pauses, isEmpty);
       expect(asked.answers, hasLength(1));
       await subscription.cancel();
+    });
+  });
+
+  group('a thumbnail taken by the plugin', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('FlutterWebRTC.Method');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    void answer(Object? Function(MethodCall call) thumbnail) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method != 'getDesktopSourceThumbnail') return null;
+        return thumbnail(call);
+      });
+    }
+
+    test('is the picture the plugin took of that source', () async {
+      final asked = <Object?>[];
+      answer((call) {
+        asked.add(call.arguments);
+        return Uint8List.fromList([4, 2]);
+      });
+      expect(await WebRtcScreenShareSources.takeThumbnail('7'), [4, 2]);
+      expect(asked, [
+        {
+          'sourceId': '7',
+          'thumbnailSize': {'width': 320, 'height': 180},
+        },
+      ]);
+    });
+
+    test('is nothing when the capture found nothing', () async {
+      answer((_) => Uint8List(0));
+      expect(await WebRtcScreenShareSources.takeThumbnail('7'), isEmpty);
+    });
+
+    test('fails once the plugin no longer knows the source', () async {
+      answer((_) => throw PlatformException(code: 'Bad Arguments'));
+      await expectLater(
+        WebRtcScreenShareSources.takeThumbnail('7'),
+        throwsA(isA<PlatformException>()),
+      );
     });
   });
 

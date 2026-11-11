@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:livekit_client/livekit_client.dart';
 // The engine is the only way to hand a room its peer connections, which
 // CallFrameEncryption needs to encrypt senders before they send anything.
@@ -158,12 +159,25 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
         final publication = participant?.trackPublications.values
             .where((publication) => identical(publication.track, track))
             .firstOrNull;
+        final transceiver = track.transceiver;
         // Taken out of the publications at once, so that a reconnect
         // under way does not publish it again.
         if (publication != null) {
           await participant!.removePublishedTrack(publication.sid);
         }
         await track.stop();
+        // livekit_client only takes the track off its sender and adds a new
+        // transceiver for the next share, so each share would leave its
+        // encoder and the frame cryptor's transformer, threads and all, for
+        // the rest of the call. Stopped, they go at once, and the next offer
+        // turns the section down.
+        if (transceiver != null && !_disposed) {
+          try {
+            await transceiver.stop();
+          } on PlatformException {
+            // A peer connection that closed meanwhile took it along.
+          }
+        }
       }
       if (!_disposed) _events.add(const CallMediaRoomChanged());
     },
