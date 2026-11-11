@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Builds the patched libwebrtc.so that Meteor bundles on Linux.
+"""Builds the patched libwebrtc that Meteor bundles on Linux and Windows.
 
 Fetches the pinned sources (fetch.py), builds gn from source, applies the
 patches under patches/ and runs the upstream GN build with the LLVM release
 named in sources.json, with no depot_tools, gclient or Chromium sysroot. The
 result is a zip laid out like the ones flutter_webrtc downloads, plus a
-manifest of what it was made from, which the Linux build of the app checks
+manifest of what it was made from, which the build of the app checks
 (verify.cmake). Meant to run inside the GNOME SDK that the Flatpak builds
-against, see docs/libwebrtc.md.
+against, also when it builds for Windows (windows.py), see docs/libwebrtc.md.
 """
 
 import argparse
@@ -24,30 +24,34 @@ import zipfile
 from pathlib import Path
 
 import fetch
+import windows
 
 TOOL_DIR = Path(__file__).resolve().parent
 PATCHES = TOOL_DIR / 'patches'
 SOURCES = fetch.SOURCES
-# What the app looks up in the library besides flutter_webrtc's interface.
+# What the app looks up in the Linux library besides flutter_webrtc's interface.
 EXPORTS = (TOOL_DIR / 'exports.txt').read_text().split()
+OSES = ['linux', 'windows']
 FLATPAK_INFO = Path('/.flatpak-info')
 COMMIT = re.compile('[0-9a-f]{64}')
 GN_CPUS = {'aarch64': 'arm64', 'x86_64': 'x64'}
 WRAPPER_PARTS = ['include', 'src', 'BUILD.gn', 'LICENSE']
-# The patches the wrapper's own release build applies to WebRTC, in its order.
+# The patches the wrapper's own release builds apply to WebRTC, those of the
+# Linux one and then the one only the Windows one has. Each changes code of
+# only one of the two, so both build from one tree.
 WRAPPER_WEBRTC_PATCHES = [
     'custom_audio_source_m150.patch',
     'add_libwebrtc_build_target.patch',
     'fix_desktop_capture_compile.patch',
+    'allow_176k4_192k_shared_mode_formats.patch',
 ]
+# The arguments of the wrapper's release builds, and what this build needs.
 GN_ARGS = [
     'is_debug=false',
-    'target_os="linux"',
     'rtc_enable_protobuf=false',
     'treat_warnings_as_errors=false',
-    'use_llvm_libatomic=false',
-    'use_custom_libcxx=true',
     'use_custom_libcxx_for_host=true',
+    'use_llvm_libatomic=false',
     'use_clang_modules=false',
     'rtc_include_tests=false',
     'rtc_build_tools=false',
@@ -55,15 +59,11 @@ GN_ARGS = [
     'rtc_libvpx_build_vp9=true',
     'enable_libaom=true',
     'is_component_build=false',
-    'enable_stripping=true',
     'ffmpeg_branding="Chrome"',
     'rtc_use_h264=true',
     'rtc_use_h265=true',
-    'rtc_use_pipewire=true',
     'symbol_level=0',
     'enable_iterator_debugging=false',
-    'use_rtti=true',
-    'rtc_use_x11=true',
     'clang_use_chrome_plugins=false',
     'rtc_rust=false',
     'enable_rust=false',
@@ -72,6 +72,17 @@ GN_ARGS = [
     'use_siso=false',
     'use_sysroot=false',
 ]
+LINUX_GN_ARGS = [
+    'target_os="linux"',
+    'use_custom_libcxx=true',
+    'enable_stripping=true',
+    'rtc_use_pipewire=true',
+    'use_rtti=true',
+    'rtc_use_x11=true',
+]
+# The library's name and the top directory of the zip, by its OS.
+LIBRARIES = {'linux': 'libwebrtc.so', 'windows': 'libwebrtc.dll'}
+RELEASES = {'linux': 'linux', 'windows': 'win'}
 
 
 def run(*command, cwd=None, env=None):
@@ -177,13 +188,15 @@ def make_sysroot(work, cpu, sdk_files):
     return sysroot
 
 
-def gn_args(work, cpu, sysroot):
+def gn_args(work, target, cpu, sysroot):
     args = [
         *GN_ARGS,
-        f'target_cpu="{GN_CPUS[cpu]}"',
         f'clang_base_path="{work / "llvm"}"',
         f'clang_version="{SOURCES["llvm"]["version"].split(".")[0]}"',
     ]
+    if target == 'windows':
+        return ' '.join(args + windows.gn_args(cpu))
+    args += [*LINUX_GN_ARGS, f'target_cpu="{GN_CPUS[cpu]}"']
     if sysroot:
         args += [
             f'target_sysroot="{sysroot}"',
@@ -192,26 +205,36 @@ def gn_args(work, cpu, sysroot):
     return ' '.join(args)
 
 
-def build(work, gn, cpu, sysroot, jobs):
-    out = work / 'out' / cpu
+def build(work, gn, target, cpu, sysroot, jobs):
+    out = work / 'out' / (cpu if target == 'linux' else f'{target}-{cpu}')
     env = toolchain_env(work)
-    run(gn, 'gen', out, f'--root={work / "src"}', f'--args={gn_args(work, cpu, sysroot)}', env=env)
+    if target == 'windows':
+        env.update(windows.environment(sysroot))
+    args = gn_args(work, target, cpu, sysroot)
+    run(gn, 'gen', out, f'--root={work / "src"}', f'--args={args}', env=env)
     ninja = ['ninja', '-C', out]
     if jobs:
         ninja += ['-j', str(jobs)]
     run(*ninja, 'libwebrtc', env=env)
-    return out / 'libwebrtc.so'
+    return out / LIBRARIES[target]
+
+
+def text_digest(path):
+    """The SHA-256 of a text file with LF line ends, which Windows checkouts and
+    flutter_webrtc's Windows release turn into CRLF."""
+    return hashlib.sha256(path.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
 
 
 def listing_digest(files):
     """The digest of `sha256  name` lines, which verify.cmake computes alike."""
-    lines = [f'{fetch.sha256_of(path)}  {name}\n' for name, path in sorted(files.items())]
+    lines = [f'{text_digest(path)}  {name}\n' for name, path in sorted(files.items())]
     return hashlib.sha256(''.join(lines).encode()).hexdigest()
 
 
 def inputs_digest():
     """What in this repository decides what the library is."""
-    files = {name: TOOL_DIR / name for name in ('build.py', 'fetch.py', 'sources.json', 'exports.txt')}
+    files = {name: TOOL_DIR / name
+             for name in ('build.py', 'fetch.py', 'windows.py', 'sources.json', 'exports.txt')}
     files.update({f'patches/{patch.name}': patch for patch in patch_series()})
     return listing_digest(files)
 
@@ -259,12 +282,18 @@ def require_sdk(found, cpu, where):
     return found
 
 
-def exported(work, library):
+def exported(work, target, library):
     """The names of EXPORTS' kind that `library` defines."""
-    symbols = subprocess.run(
-        [work / 'llvm' / 'bin' / 'llvm-nm', '--dynamic', '--defined-only', '--format=just-symbols',
-         library],
-        check=True, capture_output=True, text=True).stdout.split()
+    if target == 'windows':
+        listing = subprocess.run(
+            [work / 'llvm' / 'bin' / 'llvm-readobj', '--coff-exports', library],
+            check=True, capture_output=True, text=True).stdout
+        symbols = re.findall(r'^\s*Name: (\S+)$', listing, re.MULTILINE)
+    else:
+        symbols = subprocess.run(
+            [work / 'llvm' / 'bin' / 'llvm-nm', '--dynamic', '--defined-only',
+             '--format=just-symbols', library],
+            check=True, capture_output=True, text=True).stdout.split()
     return sorted(name for name in symbols if name.startswith('meteor_'))
 
 
@@ -278,13 +307,16 @@ def needed_glibc(work, library):
     return max(versions, key=lambda version: tuple(map(int, version.split('.'))))
 
 
-def manifest(work, cpu, library, sdks):
-    exports = exported(work, library)
-    if exports != sorted(EXPORTS):
-        sys.exit(f'{library} exports {exports}, and exports.txt lists {sorted(EXPORTS)}')
+def manifest(work, target, cpu, library, sdks):
+    exports = exported(work, target, library)
+    # The Windows library has none of the portal code these belong to.
+    expected = sorted(EXPORTS) if target == 'linux' else []
+    if exports != expected:
+        sys.exit(f'{library} exports {exports}, and {expected} were expected')
     llvm = SOURCES['llvm']
-    return {
-        'cpu': GN_CPUS[cpu],
+    described = {
+        'os': target,
+        'cpu': GN_CPUS.get(cpu, cpu),
         'wrapper': {key: SOURCES['wrapper'][key] for key in ('tag', 'commit')},
         'webrtc': {'commit': SOURCES['webrtc']['commit']},
         'inputs': inputs_digest(),
@@ -292,7 +324,6 @@ def manifest(work, cpu, library, sdks):
         'library': {
             'sha256': fetch.sha256_of(library),
             'exports': exports,
-            'glibc': needed_glibc(work, library),
         },
         'llvm': {
             'version': llvm['version'],
@@ -300,17 +331,24 @@ def manifest(work, cpu, library, sdks):
         },
         'sdks': sdks,
     }
+    if target == 'linux':
+        described['library']['glibc'] = needed_glibc(work, library)
+    else:
+        described['llvm']['runtime_sha256'] = windows.SOURCES['runtimes'][cpu]['sha256']
+        described['toolchain'] = {
+            key: windows.SOURCES[key] for key in ('msvc', 'sdk', 'toolchain')}
+    return described
 
 
-def package(work, cpu, library, sdks, destination):
+def package(work, target, cpu, library, sdks, destination):
     """Writes the zip with the layout of the wrapper's release archives."""
-    top = f'linux-{GN_CPUS[cpu]}-release'
+    top = f'{RELEASES[target]}-{GN_CPUS.get(cpu, cpu)}-release'
     in_tree = work / 'src' / 'libwebrtc'
     archive = destination / f'libwebrtc-{top}.zip'
     destination.mkdir(parents=True, exist_ok=True)
-    described = json.dumps(manifest(work, cpu, library, sdks), indent=2) + '\n'
+    described = json.dumps(manifest(work, target, cpu, library, sdks), indent=2) + '\n'
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as out:
-        out.write(library, f'{top}/lib/libwebrtc.so')
+        out.write(library, f'{top}/lib/{LIBRARIES[target]}')
         out.writestr(f'{top}/manifest.json', described)
         out.write(in_tree / 'LICENSE', f'{top}/LICENSE')
         for header in sorted((in_tree / 'include').rglob('*')):
@@ -325,29 +363,56 @@ def main():
     host = platform.machine()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('work', type=Path, help='directory for sources and build output')
-    parser.add_argument('--cpu', choices=sorted(GN_CPUS), default=host,
-                        help='target architecture; defaults to the host')
+    parser.add_argument('--os', choices=OSES, default='linux', dest='target',
+                        help='the OS the library is for; defaults to Linux')
+    parser.add_argument('--cpu', choices=sorted({*GN_CPUS, *windows.CPUS}),
+                        help='target architecture; defaults to the host, '
+                             'by the names of Linux (aarch64, x86_64) or of Windows (arm64, x64)')
     parser.add_argument('--sdk', type=Path,
                         help="where Flatpak has the target architecture's SDK (flatpak info "
-                             "--show-location), when building for another than the host's")
+                             "--show-location), when building for Linux on another than the host's")
+    parser.add_argument('--toolchain', type=Path,
+                        help='the archive of MSVC and the Windows SDK, when building for Windows; '
+                             'see docs/libwebrtc.md')
     parser.add_argument('--out', type=Path, help='where the zip goes; defaults to <work>/dist')
     parser.add_argument('--jobs', type=int, help='parallel ninja jobs')
     args = parser.parse_args()
-    if (args.cpu != host) != bool(args.sdk):
-        parser.error(f'--sdk is for building for another architecture than {host}, and needed then')
+    if args.target == 'windows':
+        cpu = args.cpu or GN_CPUS[host]
+        if cpu not in windows.CPUS:
+            parser.error(f'Windows runs on {", ".join(windows.CPUS)}, not {cpu}')
+        if args.sdk or not args.toolchain:
+            parser.error('a build for Windows takes --toolchain, and no --sdk')
+        if not args.toolchain.is_file():
+            parser.error(f'{args.toolchain} is missing; make it with:\n'
+                         f'{windows.toolchain_command()}')
+    else:
+        cpu = args.cpu or host
+        if cpu not in GN_CPUS:
+            parser.error(f'Linux is built for {", ".join(GN_CPUS)}, not {cpu}')
+        if args.toolchain:
+            parser.error('--toolchain is for building for Windows')
+        if (cpu != host) != bool(args.sdk):
+            parser.error(f'--sdk is for building for another architecture than {host}, '
+                         'and needed then')
     deployment = args.sdk.resolve() if args.sdk else None
 
     sdks = {
         'build': build_sdk(),
-        'sysroot': sysroot_sdk(args.cpu, deployment) if deployment else None,
+        'sysroot': sysroot_sdk(cpu, deployment) if deployment else None,
     }
     work = args.work.resolve()
-    fetch.fetch_all(work, work / 'downloads', [args.cpu])
+    downloads = work / 'downloads'
+    fetch.fetch_all(work, downloads, [cpu if args.target == 'linux' else host])
     gn = build_gn(work)
     prepare_sources(work)
-    sysroot = make_sysroot(work, args.cpu, deployment / 'files') if deployment else None
-    library = build(work, gn, args.cpu, sysroot, args.jobs)
-    package(work, args.cpu, library, sdks, (args.out or work / 'dist').resolve())
+    if args.target == 'windows':
+        windows.fetch_runtime(work, downloads, cpu)
+        sysroot = windows.prepare_toolchain(work, args.toolchain.resolve(), work / 'src')
+    else:
+        sysroot = make_sysroot(work, cpu, deployment / 'files') if deployment else None
+    library = build(work, gn, args.target, cpu, sysroot, args.jobs)
+    package(work, args.target, cpu, library, sdks, (args.out or work / 'dist').resolve())
 
 
 if __name__ == '__main__':

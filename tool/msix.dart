@@ -36,7 +36,14 @@ Future<void> _package() async {
     final abi => throw ToolFailure('No MSIX support for $abi'),
   };
 
-  await runTool('flutter', ['build', 'windows', '--release'], runInShell: true);
+  // The package must not ship flutter_webrtc's libwebrtc.dll, which can end
+  // the app when a shared window closes.
+  await runTool(
+    'flutter',
+    ['build', 'windows', '--release'],
+    runInShell: true,
+    environment: {'METEOR_REQUIRE_PATCHED_LIBWEBRTC': '1'},
+  );
 
   final signing = await _signingCertificate();
   final certificate = await _importCertificate(signing);
@@ -470,6 +477,7 @@ Future<void> runTool(
   String executable,
   List<String> arguments, {
   bool runInShell = false,
+  Map<String, String>? environment,
 }) async {
   final int exitCode;
   try {
@@ -477,6 +485,7 @@ Future<void> runTool(
       executable,
       arguments,
       runInShell: runInShell,
+      environment: environment,
       mode: ProcessStartMode.inheritStdio,
     );
     exitCode = await process.exitCode;

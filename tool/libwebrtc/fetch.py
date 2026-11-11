@@ -105,10 +105,12 @@ def download(url, sha256, destination):
 def unpack(archive, members, destination):
     """Extracts `members`, given relative to the archive's only top directory."""
     destination.mkdir(parents=True, exist_ok=True)
-    # The releases are compressed with a window larger than zstd accepts by default.
-    zstd = subprocess.Popen(
-        ['zstd', '--decompress', '--long=31', '--stdout', str(archive)],
-        stdout=subprocess.PIPE)
+    if archive.suffix == '.xz':
+        decompress = ['xz', '--decompress', '--stdout']
+    else:
+        # The releases are compressed with a window larger than zstd accepts by default.
+        decompress = ['zstd', '--decompress', '--long=31', '--stdout']
+    zstd = subprocess.Popen([*decompress, str(archive)], stdout=subprocess.PIPE)
     tar = subprocess.run(
         ['tar', '--extract', '--file', '-', '--directory', str(destination),
          '--strip-components', '1', '--wildcards', *(f'*/{member}' for member in members)],
@@ -124,7 +126,7 @@ def fetch_llvm(work, downloads, target_cpus):
     destination = work / 'llvm'
     stamp = destination / '.meteor-llvm'
     host = platform.machine()
-    wanted = ' '.join([llvm['version'], host, *sorted(target_cpus)])
+    wanted = ' '.join([llvm['version'], host, *sorted(target_cpus), *llvm['tools']])
     if stamp.exists() and stamp.read_text() == wanted:
         return
     shutil.rmtree(destination, ignore_errors=True)

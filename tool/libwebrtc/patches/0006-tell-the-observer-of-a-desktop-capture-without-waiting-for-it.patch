@@ -1,0 +1,136 @@
+A desktop capturer told its observer of a capture error, pause or start by
+waiting on the signaling thread for a call that takes a reference to the
+capturer. Its destructor waits for its capture thread, so when the last
+reference went while the capture thread was in such a call, the call took a
+reference to an object being destroyed and the process ended: on Windows when
+a shared window closed as its share was being stopped. The calls are posted
+now, and Stop() makes sure on the signaling thread that none is still telling
+the observer or will, so that they no longer hold up the capture thread and
+never reach a capturer that stopped.
+
+diff --git a/libwebrtc/src/rtc_desktop_capturer_impl.cc b/libwebrtc/src/rtc_desktop_capturer_impl.cc
+index 34d15ca..a148003 100644
+--- a/libwebrtc/src/rtc_desktop_capturer_impl.cc
++++ b/libwebrtc/src/rtc_desktop_capturer_impl.cc
+@@ -288,6 +288,9 @@ RTCDesktopCapturerImpl::RTCDesktopCapturerImpl(
+ }
+ 
+ RTCDesktopCapturerImpl::~RTCDesktopCapturerImpl() {
++  // Stop() came first if the observer was to hear of the capture, as the
++  // observer takes a reference, which this object no longer can give.
++  notifications_->stopped = true;
+ #ifdef WEBRTC_WIN
+   if (com_initializer_) {
+     // Release the capturer's WinRT objects, then COM, on the thread that
+@@ -359,6 +362,7 @@ RTCDesktopCapturerImpl::CaptureState RTCDesktopCapturerImpl::Start(
+     }
+   }
+ 
++  notifications_->stopped = false;
+   thread_->BlockingCall([this] { capturer_->Start(this); });
+   capture_state_ = CS_RUNNING;
+   thread_->PostTask([this] { CaptureFrame(); });
+@@ -369,6 +373,11 @@ RTCDesktopCapturerImpl::CaptureState RTCDesktopCapturerImpl::Start(
+ }
+ 
+ void RTCDesktopCapturerImpl::Stop() {
++  // Set on the signaling thread, so that once this returns no call posted by
++  // Notify() is still telling the observer, nor will one, and the caller may
++  // let go of the last reference.
++  signaling_thread_->BlockingCall(
++      [this] { notifications_->stopped = true; });
+   if (observer_) {
+     if (!signaling_thread_->IsCurrent()) {
+       signaling_thread_->BlockingCall([&, this]() { observer_->OnStop(this); });
+@@ -411,29 +420,20 @@ void RTCDesktopCapturerImpl::OnCaptureResult(
+     std::unique_ptr<webrtc::DesktopFrame> frame) {
+   if (result != result_) {
+     if (result == webrtc::DesktopCapturer::Result::ERROR_PERMANENT) {
+-      if (observer_) {
+-        signaling_thread_->BlockingCall(
+-            [&, this]() { observer_->OnError(this); });
+-      }
++      Notify(&DesktopCapturerObserver::OnError);
+       capture_state_ = CS_FAILED;
+       return;
+     }
+ 
+     if (result == webrtc::DesktopCapturer::Result::ERROR_TEMPORARY) {
+       result_ = result;
+-      if (observer_) {
+-        signaling_thread_->BlockingCall(
+-            [&, this]() { observer_->OnPaused(this); });
+-      }
++      Notify(&DesktopCapturerObserver::OnPaused);
+       return;
+     }
+ 
+     if (result == webrtc::DesktopCapturer::Result::SUCCESS) {
+       result_ = result;
+-      if (observer_) {
+-        signaling_thread_->BlockingCall(
+-            [&, this]() { observer_->OnStart(this); });
+-      }
++      Notify(&DesktopCapturerObserver::OnStart);
+     }
+   }
+ 
+@@ -496,6 +496,17 @@ void RTCDesktopCapturerImpl::OnCaptureResult(
+ #endif
+ }
+ 
++void RTCDesktopCapturerImpl::Notify(Event event) {
++  signaling_thread_->PostTask(
++      [this, event, notifications = notifications_] {
++        // Read before anything of this object: once stopped, it may be gone.
++        if (notifications->stopped || !observer_) {
++          return;
++        }
++        (observer_->*event)(this);
++      });
++}
++
+ void RTCDesktopCapturerImpl::OnWgcFrame(const webrtc::DesktopFrame& frame) {
+   // A WGC frame has the window's current size, which can differ from its
+   // window rectangle, and its rows may be padded (stride > width * 4), so it
+diff --git a/libwebrtc/src/rtc_desktop_capturer_impl.h b/libwebrtc/src/rtc_desktop_capturer_impl.h
+index 18e3d7a..ce0259c 100644
+--- a/libwebrtc/src/rtc_desktop_capturer_impl.h
++++ b/libwebrtc/src/rtc_desktop_capturer_impl.h
+@@ -19,6 +19,7 @@
+ 
+ #include <atomic>
+ #include <functional>
++#include <memory>
+ 
+ #include "api/video/i420_buffer.h"
+ #include "api/video/video_frame.h"
+@@ -86,6 +87,19 @@ class RTCDesktopCapturerImpl : public RTCDesktopCapturer,
+       std::unique_ptr<webrtc::DesktopFrame> frame) override;
+ 
+  private:
++  // Whether the observer still hears of what thread_ finds. Shared with the
++  // calls posted to the signaling thread, which may run after the capturer
++  // is gone.
++  struct Notifications {
++    std::atomic<bool> stopped{false};
++  };
++  using Event = void (DesktopCapturerObserver::*)(
++      scoped_refptr<RTCDesktopCapturer> capturer);
++  // Tells the observer of `event` on the signaling thread, unless the capture
++  // stopped by then. Not waited for: the capturer is stopped and destroyed on
++  // threads that thread_ would wait for, among them the signaling thread,
++  // and destroying it waits for thread_.
++  void Notify(Event event);
+   void CaptureFrame();
+   // Converts a frame from the Windows.Graphics.Capture capturer.
+   void OnWgcFrame(const webrtc::DesktopFrame& frame);
+@@ -97,6 +111,8 @@ class RTCDesktopCapturerImpl : public RTCDesktopCapturer,
+   DesktopType type_;
+   webrtc::DesktopCapturer::SourceId source_id_;
+   DesktopCapturerObserver* observer_ = nullptr;
++  std::shared_ptr<Notifications> notifications_ =
++      std::make_shared<Notifications>();
+   uint32_t capture_delay_ = 1000;  // 1s
+   webrtc::DesktopCapturer::Result result_ =
+       webrtc::DesktopCapturer::Result::SUCCESS;

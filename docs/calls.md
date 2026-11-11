@@ -122,6 +122,8 @@ On Windows the share is captured by flutter_webrtc's `getDisplayMedia` with the 
 
 flutter_webrtc tells Dart nothing when its capture stops. So `packages/meteor_screen_share` watches the picked source (`ScreenSourceWatch`) and the call ends the share when it goes away (`RoomScreenShare.sources`): a window once it is closed, its process exits, or it is minimized, hidden or cloaked (as on another virtual desktop), and a screen once its display device is no longer active. WebRTC captures a window it cannot see as a 1x1 frame, which flutter_webrtc's pipeline fails on and never sends anything again, so ending the share there is the only way the call does not go on showing a frozen frame. The watches of a Dart side a hot restart replaced are dropped when the new one starts.
 
+The app bundles a libwebrtc.dll built from source with the patches in `tool/libwebrtc/patches` ([libwebrtc.md](libwebrtc.md#windows)), as on Linux. Of them only `0006` changes what Windows runs: the capturer tells flutter_webrtc of a capture error without waiting for it, so a window that closes while its share is being stopped no longer ends the app.
+
 `systemAudio` is on: sharing a screen also captures what other apps play, sharing a window what the window's app plays, and never the call's own sound (process loopback, Windows 10 2004 or later). If the system refuses the loopback, the share has no sound.
 
 The MSIX package declares no capability for any of this.

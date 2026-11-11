@@ -35,7 +35,7 @@ void main() {
     expect(run.exitCode, 0, reason: '${run.stdout}${run.stderr}');
   }
 
-  const linuxOnly = 'the library is built for Linux only';
+  const linuxOnly = 'the library is built on Linux only';
 
   test(
     'the app bundles only the archive its build describes',

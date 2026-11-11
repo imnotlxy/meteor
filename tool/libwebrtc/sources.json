@@ -15,6 +15,11 @@
       "bin/clang",
       "bin/clang++",
       "bin/clang-23",
+      "bin/clang-cl",
+      "bin/lld-link",
+      "bin/llvm-lib",
+      "bin/llvm-ml",
+      "bin/llvm-rc",
       "bin/ld.lld",
       "bin/lld",
       "bin/llvm-ar",
@@ -32,6 +37,21 @@
     "build": {
       "id": "org.gnome.Sdk",
       "branch": "51"
+    }
+  },
+  "windows": {
+    "msvc": "14.44.35207",
+    "sdk": "10.0.26100.0",
+    "toolchain": "ef17c369f32770f1808014d509df0383ddd0d79dbf5083363719b9c51467ebe6",
+    "runtimes": {
+      "arm64": {
+        "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/clang+llvm-23.1.5-aarch64-pc-windows-msvc.tar.xz",
+        "sha256": "f06382f2c99c68a4e80f7044446df1fcf52bc3cc05158626bd0b966d51a5369a"
+      },
+      "x64": {
+        "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/clang+llvm-23.1.5-x86_64-pc-windows-msvc.tar.xz",
+        "sha256": "62fdada7f6fa2b73856486dfbbdba3d2c1882991621615bcb55c60207611c6d4"
+      }
     }
   },
   "gn": {

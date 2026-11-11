@@ -51,6 +51,17 @@ libwebrtc cpu=arch() work=(cache_directory() / "meteor-libwebrtc"):
         "${filesystems[@]}" --cwd="{{ justfile_directory() }}" --command=python3 org.gnome.Sdk//51 \
         tool/libwebrtc/build.py "{{ work }}" --cpu {{ cpu }} "${target[@]}" --out linux/libwebrtc
 
+# Build the patched libwebrtc.dll for Windows into windows/libwebrtc, from an archive of MSVC and the Windows SDK; see docs/libwebrtc.md
+libwebrtc-windows cpu="arm64" toolchain=(cache_directory() / "meteor-libwebrtc" / "msvc-sdk.tar") work=(cache_directory() / "meteor-libwebrtc"):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    toolchain="$(realpath "{{ toolchain }}")"
+    mkdir -p "{{ work }}"
+    flatpak run --share=network --filesystem="{{ justfile_directory() }}" --filesystem="{{ work }}" \
+        --filesystem="$toolchain:ro" --cwd="{{ justfile_directory() }}" --command=python3 org.gnome.Sdk//51 \
+        tool/libwebrtc/build.py "{{ work }}" --os windows --cpu {{ cpu }} --toolchain "$toolchain" \
+        --out windows/libwebrtc
+
 # Check the portal code of the built libwebrtc against a portal of the test's own; see docs/libwebrtc.md
 libwebrtc-test *checks:
     tool/libwebrtc/test/run.py {{ checks }}
