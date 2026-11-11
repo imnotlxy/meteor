@@ -28,6 +28,10 @@ impl Home {
     }
 
     async fn with(grants: FakeDeviceGrant) -> Self {
+        Self::keeping_sessions(grants, true).await
+    }
+
+    async fn keeping_sessions(grants: FakeDeviceGrant, kept: bool) -> Self {
         poll_every_in_tests(Duration::from_millis(5));
         let sessions = FakeRendezvous::default();
         let grants = grants.issuing(access_token);
@@ -39,9 +43,15 @@ impl Home {
                     "versions": ["v1.11"],
                     "unstable_features": {
                         "org.matrix.simplified_msc3575": true,
-                        "org.matrix.msc4108": true,
+                        "org.matrix.msc4108": kept,
                     },
                 })));
+            }
+            if !kept && asked.line.contains("/rendezvous") {
+                return Some(Route::with_status(
+                    "404 Not Found",
+                    json!({ "errcode": "M_UNRECOGNIZED", "error": "not here" }),
+                ));
             }
             sessions.answer(asked).or_else(|| grants.answer(asked))
         })
@@ -281,5 +291,15 @@ async fn an_account_whose_server_has_no_device_codes_offers_no_way_in() {
 
     let support = account.qr_grant_support().await;
 
-    assert_eq!(support.ok(), Some(QrGrantSupport::default()));
+    assert_eq!(support, Ok(QrGrantSupport::default()));
+}
+
+#[tokio::test]
+async fn an_account_whose_homeserver_keeps_no_sessions_lets_no_device_in_by_qr_code() {
+    let home = Home::keeping_sessions(FakeDeviceGrant::of(ALICE), false).await;
+    let (_existing, account) = home.signed_in_app().await;
+
+    let support = account.qr_grant_support().await;
+
+    assert_eq!(support, Ok(QrGrantSupport::default()));
 }

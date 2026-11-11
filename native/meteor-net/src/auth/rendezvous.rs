@@ -69,6 +69,9 @@ pub enum RendezvousKind {
 pub struct RendezvousSupport {
     pub etag: bool,
     pub sequenced: bool,
+    /// Whether the server keeps sessions at all, be it only ones that
+    /// someone else creates. Without any, no device has a code to show.
+    pub kept: bool,
 }
 
 impl RendezvousSupport {
@@ -93,16 +96,20 @@ impl RendezvousSupport {
         struct Discovered {
             create_available: bool,
         }
-        let sequenced = match asked {
+        let (sequenced, answered) = match asked {
             Ok(response) => match answer_of::<Discovered>(response).await {
-                Ok(discovered) => discovered.create_available,
+                Ok(discovered) => (discovered.create_available, true),
                 Err(RendezvousError::Net(error)) => return Err(error),
-                Err(_) => false,
+                Err(_) => (false, false),
             },
-            Err(NetError::Api(error)) if error.is_endpoint_not_implemented() => false,
+            Err(NetError::Api(error)) if error.is_endpoint_not_implemented() => (false, false),
             Err(error) => return Err(error),
         };
-        Ok(Self { etag, sequenced })
+        Ok(Self {
+            etag,
+            sequenced,
+            kept: etag || answered,
+        })
     }
 }
 

@@ -53,10 +53,10 @@ fn preferred_kind(support: RendezvousSupport) -> Option<RendezvousKind> {
 #[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct QrGrantSupport {
-    /// It can scan the code a new device shows, wherever that device opened
-    /// its session.
+    /// Its homeserver keeps sessions, so a new device may have a code for
+    /// it to scan.
     pub can_scan: bool,
-    /// Its homeserver takes sessions, so it can show a code itself.
+    /// Its homeserver lets it open a session, so it can show a code itself.
     pub can_show: bool,
 }
 
@@ -227,7 +227,7 @@ impl Account {
         }
         let sessions = RendezvousSupport::of(net).await.map_err(failed)?;
         Ok(QrGrantSupport {
-            can_scan: true,
+            can_scan: sessions.kept,
             can_show: sessions.any(),
         })
     }

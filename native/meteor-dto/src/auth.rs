@@ -59,10 +59,11 @@ pub struct ProbeLoginTypesResponse {
     pub sso_oauth_aware_preferred: bool,
     pub sso_identity_providers: Vec<SsoIdentityProvider>,
     /// Whether a device can sign in here by scanning the QR code of one
-    /// that already is (MSC4108), ...
+    /// that already is (MSC4108), which takes a server that keeps the
+    /// sessions the two devices meet in, ...
     pub supports_qr_login: bool,
-    /// ... and whether it can show a code itself, which takes a server that
-    /// keeps the sessions the two devices meet in.
+    /// ... and whether it can show a code itself, which takes one that lets
+    /// a device that is not signed in open such a session.
     pub qr_login_can_show: bool,
 }
 

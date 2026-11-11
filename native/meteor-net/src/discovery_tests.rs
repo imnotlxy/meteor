@@ -236,15 +236,22 @@ async fn a_server_only_speaking_oauth_needs_no_login_endpoint() {
 
 /// What probing tells of QR code login at a server whose authorization
 /// server hands out device codes or not, with or without sessions for the
-/// two devices to meet in.
-async fn qr_login_probed(device_codes: bool, sessions: bool) -> (bool, bool) {
+/// two devices to meet in, which it may let only its users open.
+async fn qr_login_probed(
+    device_codes: bool,
+    sessions: bool,
+    opened_by_anyone: bool,
+) -> (bool, bool) {
     let (homeserver, _) = scripted_server(move |line, _, _| {
+        if line.contains("msc4388/rendezvous") && sessions {
+            return Route::ok(json!({ "create_available": opened_by_anyone }));
+        }
         if line.contains("/_matrix/client/versions") {
             return Route::ok(json!({
                 "versions": ["v1.11"],
                 "unstable_features": {
                     "org.matrix.simplified_msc3575": true,
-                    "org.matrix.msc4108": sessions,
+                    "org.matrix.msc4108": sessions && opened_by_anyone,
                 },
             }));
         }
@@ -269,17 +276,22 @@ async fn qr_login_probed(device_codes: bool, sessions: bool) -> (bool, bool) {
 
 #[tokio::test]
 async fn a_server_with_device_codes_and_sessions_takes_qr_logins_both_ways() {
-    assert_eq!(qr_login_probed(true, true).await, (true, true));
+    assert_eq!(qr_login_probed(true, true, true).await, (true, true));
 }
 
 #[tokio::test]
-async fn a_server_without_sessions_takes_only_the_qr_login_of_a_device_that_scans() {
-    assert_eq!(qr_login_probed(true, false).await, (true, false));
+async fn a_server_whose_users_open_the_sessions_takes_only_the_qr_login_of_a_device_that_scans() {
+    assert_eq!(qr_login_probed(true, true, false).await, (true, false));
+}
+
+#[tokio::test]
+async fn a_server_without_sessions_takes_no_qr_login() {
+    assert_eq!(qr_login_probed(true, false, false).await, (false, false));
 }
 
 #[tokio::test]
 async fn a_server_without_device_codes_takes_no_qr_login() {
-    assert_eq!(qr_login_probed(false, true).await, (false, false));
+    assert_eq!(qr_login_probed(false, true, true).await, (false, false));
 }
 
 #[tokio::test]

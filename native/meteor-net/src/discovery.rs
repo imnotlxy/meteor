@@ -113,12 +113,15 @@ pub async fn probe_login_types(server_name_or_url: &str) -> HubResult<ProbeLogin
 
     let metadata = oauth::server_metadata(net).await;
     let supports_oauth = metadata.is_ok();
-    let supports_qr_login =
+    let takes_device_codes =
         metadata.is_ok_and(|metadata| metadata.device_authorization_endpoint.is_some());
-    let qr_login_can_show = supports_qr_login
-        && RendezvousSupport::of(net)
-            .await
-            .is_ok_and(RendezvousSupport::any);
+    let sessions = if takes_device_codes {
+        RendezvousSupport::of(net).await.unwrap_or_default()
+    } else {
+        RendezvousSupport::default()
+    };
+    let supports_qr_login = sessions.kept;
+    let qr_login_can_show = sessions.any();
 
     let request = get_login_types::v3::Request::new();
     let login_types = match net.send_as(request, SendOptions::default(), None).await {

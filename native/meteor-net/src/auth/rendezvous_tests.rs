@@ -263,19 +263,21 @@ async fn a_server_says_which_sessions_it_keeps() {
     let (both, _) = server_with(FakeRendezvous::default()).await;
     let (etag_only, _) = server_with(FakeRendezvous::default().without_sequenced()).await;
     let closed = FakeRendezvous::default().creating_with_token_only();
-    let (neither, _) = server_answering(move |asked| {
+    let (creating_closed, _) = server_answering(move |asked| {
         Some(closed.answer(asked).unwrap_or_else(|| versions(false)))
     })
     .await;
+    let (neither, _) = server_answering(|_| Some(versions(false))).await;
 
     let support = |net: Net| async move {
         match RendezvousSupport::of(&net).await {
-            Ok(support) => (support.etag, support.sequenced, support.any()),
+            Ok(support) => (support.etag, support.sequenced, support.kept),
             Err(error) => panic!("{error}"),
         }
     };
     assert_eq!(support(both).await, (true, true, true));
     assert_eq!(support(etag_only).await, (true, false, true));
+    assert_eq!(support(creating_closed).await, (false, false, true));
     assert_eq!(support(neither).await, (false, false, false));
 }
 
