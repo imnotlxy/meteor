@@ -337,6 +337,40 @@ async fn an_account_has_not_caught_up_while_its_profile_is_on_the_way() {
     assert_eq!(alice.dir().card().display_name.as_deref(), Some("Alice"));
 }
 
+/// An attempt that ended before the latest sign of a change does not count
+/// for it.
+#[tokio::test]
+async fn an_account_has_not_caught_up_while_the_profile_of_a_later_change_is_on_the_way() {
+    let app = App::start("own-profile-later-change").await;
+    let (alice, session) = alice_as(&app, "Alice").await;
+    let own = &session.account.own_profile;
+    let attempts = own.attempts();
+    serve_profile(&app.server, "Alice B.");
+    let held = app.server.requests.hold(PROFILE);
+
+    let joined = own_join("Alice B.", Some(AVATAR_URL));
+    app.sync_rooms(json!({ "!renamed:localhost": room_with_timeline(vec![joined]) }))
+        .await;
+    held.until_arrived().await;
+    assert!(alice.dir().card().profile_stale);
+    let settled_early = tokio::select! {
+        biased;
+        () = own.settled_for(1) => true,
+        () = std::future::ready(()) => false,
+    };
+    assert!(
+        !settled_early,
+        "the attempt for the change is still on the way"
+    );
+
+    held.release();
+    own.until_attempts(attempts + 1).await;
+    own.settled_for(1).await;
+    let card = alice.dir().card();
+    assert_eq!(card.display_name.as_deref(), Some("Alice B."));
+    assert!(!card.profile_stale);
+}
+
 #[tokio::test]
 async fn sync_losing_the_server_ends_the_wait_for_the_avatar() {
     let app = App::start("own-profile-avatar-hangs").await;

@@ -514,8 +514,11 @@ async fn on_a_phone_an_avatar_that_hangs_is_given_up_for_sync_lost_and_back_befo
     let session = two.alice_behind();
     let mut caught_up = session.sync.subscribe_to_caught_up();
     two.fail_next_sync_of_alice();
-    let back = caught_up.wait_for(|caught_up| *caught_up >= 2).await;
-    assert!(back.is_ok());
+    let back = caught_up
+        .wait_for(|caught_up| *caught_up >= 2)
+        .await
+        .is_ok();
+    assert!(back);
     watching.release();
     held.until_hung_up().await;
     settling.release();
