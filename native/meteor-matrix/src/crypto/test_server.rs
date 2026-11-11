@@ -81,6 +81,7 @@ impl RoomEvent {
 /// What a sync request carried.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SyncSeen {
+    pub(crate) connection: String,
     pub(crate) pos: Option<String>,
     pub(crate) since: Option<String>,
 }
@@ -928,11 +929,12 @@ impl ServerState {
         let since = body["extensions"]["to_device"]["since"]
             .as_str()
             .map(str::to_owned);
+        let connection = body["conn_id"].as_str().unwrap_or_default().to_owned();
         self.syncs.push(SyncSeen {
+            connection: connection.clone(),
             pos: pos.clone(),
             since: since.clone(),
         });
-        let connection = body["conn_id"].as_str().unwrap_or_default().to_owned();
         if connection == "meteor-packs" {
             self.pack_requests.push(body.clone());
             return self

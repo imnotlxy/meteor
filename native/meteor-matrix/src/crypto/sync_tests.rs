@@ -15,7 +15,7 @@ use meteor_net::{
     testing::{HeldAnswers, Route},
 };
 use meteor_store::SyncConnection;
-use meteor_sync::{Backoff, Connection, EarliestRetry, Recovery, SyncFailure};
+use meteor_sync::{Backoff, Connection, E2EE_CONNECTION, EarliestRetry, Recovery, SyncFailure};
 use ruma::{owned_room_id, room_id, user_id};
 use serde_json::json;
 use std::{
@@ -226,6 +226,7 @@ async fn the_to_device_token_comes_from_the_crypto_store_alone() {
     assert_eq!(
         server.state().syncs.last(),
         Some(&SyncSeen {
+            connection: E2EE_CONNECTION.to_owned(),
             pos: first_pos,
             since: Some("token-1".to_owned()),
         })

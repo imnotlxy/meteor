@@ -46,6 +46,22 @@ async fn two_accounts(name: &str, policy: SyncPolicy) -> TwoAccounts {
 /// [`two_accounts`] on a phone, with a request of alice's rooms connection
 /// that her server takes in only once the returned requests are released.
 async fn alice_left_with_a_late_request(name: &str) -> (TwoAccounts, LateRequests) {
+    let (two, caught_up, mut late) =
+        alice_caught_up_with_late_requests(name, &[ROOMS_CONNECTION]).await;
+    caught_up.release();
+    two.alice_left().await;
+    let Some(late) = late.pop() else {
+        panic!("no late requests");
+    };
+    (two, late)
+}
+
+/// Alice on a phone, stopped where she caught up behind bob, with a request
+/// of each of `connections` that her server takes in only once released.
+async fn alice_caught_up_with_late_requests(
+    name: &str,
+    connections: &[&str],
+) -> (TwoAccounts, Arc<Pause>, Vec<LateRequests>) {
     let mut caught_up = None;
     let two = bob_just_logged_in(name, SyncPolicy::ForegroundOnly, |_| {
         caught_up = Some(pause::arm(crate::accounts::BEHIND_CAUGHT_UP));
@@ -55,11 +71,19 @@ async fn alice_left_with_a_late_request(name: &str) -> (TwoAccounts, LateRequest
         panic!("alice was never behind");
     };
     caught_up.until_arrived().await;
-    let late = two.app.server.requests.take_in_late(ROOMS_CONNECTION);
-    late.until_arrived().await;
-    caught_up.release();
-    two.alice_left().await;
-    (two, late)
+    let mut late = Vec::new();
+    for connection in connections {
+        let requests = two.app.server.requests.take_in_late(&conn_id(connection));
+        requests.until_arrived().await;
+        late.push(requests);
+    }
+    (two, caught_up, late)
+}
+
+/// What the body of a request of `connection` says, which no request of
+/// another connection does.
+fn conn_id(connection: &str) -> String {
+    format!(r#""conn_id":"{connection}""#)
 }
 
 /// `before_bob` sees the server of alice when she is alone and in front.
@@ -110,14 +134,20 @@ impl TwoAccounts {
     /// for what she does afterwards. That includes the requests she left
     /// unanswered, which her server may take in any time later.
     async fn alice_left(&self) {
-        let alice = self.alice.dir();
-        self.app.manager.background_start_finished(alice).await;
-        assert!(self.app.manager.account(self.alice.id()).is_none());
+        self.alice_stopped().await;
         self.app
             .server
             .requests
             .turn_away_earlier_connections()
             .await;
+    }
+
+    /// Alice is done catching up behind bob, with what she asked her server
+    /// still on its way there.
+    async fn alice_stopped(&self) {
+        let alice = self.alice.dir();
+        self.app.manager.background_start_finished(alice).await;
+        assert!(self.app.manager.account(self.alice.id()).is_none());
     }
 
     async fn until_listed(&self, account: &Account, room: &str) {
@@ -380,6 +410,55 @@ async fn on_a_phone_the_account_left_behind_stops_and_finds_everything_when_back
     let alice = two.app.foreground();
     two.until_listed(&alice, "!while-away:localhost").await;
     assert!(!two.bob.is_running());
+}
+
+/// Her server answers what alice asked before she stopped, after she
+/// stopped, and nobody hears it: she has to come back from where she saved
+/// her positions, and gets the room and the key of its message once more.
+#[tokio::test]
+async fn on_a_phone_what_the_server_answered_after_the_account_left_comes_again_when_back() {
+    let connections = [ROOMS_CONNECTION, E2EE_CONNECTION];
+    let (two, caught_up, late) =
+        alice_caught_up_with_late_requests("phone-late-answer", &connections).await;
+    let writer = TestDevice::new(&two.app.server, BOB, "BOBDEVICE").await;
+    let room = room_with_a_secret(&writer).await;
+    push_rooms(&two.app.server, json!({ SECRET_ROOM: room }));
+    caught_up.release();
+    two.alice_stopped().await;
+    let left = two.app.server.state().syncs.len();
+
+    for requests in &late {
+        requests.release();
+        requests.until_taken_in().await;
+    }
+    let answered_late = two.app.server.state().syncs[left..].to_vec();
+    assert_eq!(answered_late.len(), 2, "{answered_late:?}");
+    assert!(two.app.server.state().room_responses.is_empty());
+    assert!(!says_the_secret(&two.app.heard.all(), two.alice.id()));
+    let back = two.app.server.state().syncs.len();
+    let asked_again: Vec<_> = connections
+        .iter()
+        .map(|connection| two.app.server.requests.take_in_late(&conn_id(connection)))
+        .collect();
+
+    two.switch_to(two.alice.id()).await;
+
+    for requests in &asked_again {
+        requests.until_arrived().await;
+        requests.release();
+        requests.until_taken_in().await;
+    }
+    let syncs = two.app.server.state().syncs[back..].to_vec();
+    for asked_late in answered_late {
+        let first_again = syncs
+            .iter()
+            .find(|sync| sync.connection == asked_late.connection);
+        assert_eq!(first_again, Some(&asked_late));
+    }
+    two.app
+        .heard
+        .until(|heard| says_the_secret(heard, two.alice.id()))
+        .await;
 }
 
 #[tokio::test]

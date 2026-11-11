@@ -237,7 +237,8 @@ impl Requests {
     }
 
     /// Takes in requests whose line or body contains `fragment` only once
-    /// the returned [`LateRequests`] are released.
+    /// the returned [`LateRequests`] are released, or those asked for later
+    /// for the same requests are.
     pub fn take_in_late(&self, fragment: &str) -> LateRequests {
         let late = LateRequests::default();
         locked(&self.late).push((fragment.to_owned(), late.clone()));
@@ -248,6 +249,7 @@ impl Requests {
         let body = String::from_utf8_lossy(&request.body);
         locked(&self.late)
             .iter()
+            .rev()
             .find(|(fragment, _)| request.line.contains(fragment) || body.contains(fragment))
             .map(|(_, late)| late.clone())
     }
