@@ -41,6 +41,8 @@ gst-launch-1.0 filesrc location=code.pgm ! pnmdec ! imagefreeze ! videoconvert \
   ! video/x-raw,format=YUY2,width=1280,height=720,framerate=30/1 ! v4l2sink device=/dev/video1
 ```
 
+Signing in with a QR code needs a homeserver that keeps rendezvous sessions and signs in through OAuth with a device authorization grant, which the homeserver of the end-to-end scenarios does not: Synapse with `experimental_features: {msc4108_enabled: true}` (or `msc4388_mode: open`) next to a Matrix Authentication Service. The whole exchange is tested in `native/meteor-matrix/src/accounts/qr_login` against the fake servers of `meteor_net::testing`.
+
 End-to-end scenarios see no camera, whatever the host has, unless they set `QrCameraBackend.debugOverride` themselves.
 
 The C++ of the Windows QR scanner in `packages/meteor_media` that needs no camera or Flutter has checks in `packages/meteor_media/windows/checks/main.cpp`, run on Windows; the file's header says how. They drive a capture through fake cameras and textures step by step, and read frames out of Media Foundation buffers they make themselves. On Windows the scanner sees only Media Foundation cameras, so a virtual camera to try it with has to be one made with `MFCreateVirtualCamera`; DirectShow ones such as Softcam are not listed.
