@@ -2,8 +2,8 @@ import 'dart:io';
 import 'dart:ui' show Size, VoidCallback;
 
 import 'package:meteor/services/native/qr_decoder.dart';
-import 'package:meteor/widgets/qr_scanner/android_qr_camera_backend.dart';
 import 'package:meteor/widgets/qr_scanner/linux_qr_camera_backend.dart';
+import 'package:meteor/widgets/qr_scanner/media_qr_camera_backend.dart';
 
 /// Why the scanner shows no picture.
 enum QrCameraProblem {
@@ -102,8 +102,8 @@ abstract interface class QrCameraBackend {
     if (Platform.isLinux) {
       return LinuxQrCameraBackend();
     }
-    if (Platform.isAndroid) {
-      return AndroidQrCameraBackend();
+    if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
+      return MediaQrCameraBackend();
     }
     return const _NoQrCameraBackend();
   }

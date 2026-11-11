@@ -331,6 +331,25 @@ void main() {
     expect(backend.running.single.camera, _front);
   });
 
+  for (final problem in [QrCameraProblem.noCamera, QrCameraProblem.failed]) {
+    testWidgets('a camera that stopped (${problem.name}) is looked for again '
+        'on retry, as it may be back as another device', (tester) async {
+      final backend = _FakeBackend(const QrCameraListing([_front]));
+      final l10n = await _pump(tester, backend);
+      final first = backend.lookups.single;
+
+      backend.last.fail(problem);
+      await tester.pump();
+      await tester.tap(find.text(l10n.retry));
+      await tester.pump();
+
+      expect(backend.listings, 2);
+      expect(first.released, isTrue);
+      expect(backend.held, isNot(contains(first)));
+      expect(backend.running.single.camera, _front);
+    });
+  }
+
   testWidgets('without a usable camera there is nothing to retry', (
     tester,
   ) async {

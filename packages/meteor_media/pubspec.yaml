@@ -1,5 +1,5 @@
 name: meteor_media
-description: Reads video metadata, opens the iOS camera for photos and videos together, saves edited images to the photo library, and runs the cameras of the QR scanner on Android.
+description: Reads video metadata, opens the iOS camera for photos and videos together, saves edited images to the photo library, and runs the cameras of the QR scanner on Android, iOS and macOS.
 version: 0.1.0
 publish_to: none
 resolution: workspace

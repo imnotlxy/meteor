@@ -194,14 +194,18 @@ class _QrScannerViewState extends State<QrScannerView> {
     }
   }
 
-  /// Opens the camera again, or looks for one again when there was none to
-  /// open, as access may have been granted or a camera plugged in since, or
-  /// when the cameras were let go of in the background.
+  /// Opens the camera again when another application had it, and otherwise
+  /// looks for the cameras again: access may have been granted or a camera
+  /// plugged in since, the cameras were let go of in the background, or the
+  /// one that failed was unplugged and is back as another device.
   void _retry() {
-    if (_state is _Scanned) {
+    final state = _state;
+    if (state is _Scanned) {
       return;
     }
-    if (_cameras.isEmpty) {
+    final cameraInUse =
+        state is _Problem && state.problem == QrCameraProblem.busy;
+    if (_cameras.isEmpty || !cameraInUse) {
       unawaited(_listCameras());
     } else {
       _openCamera();

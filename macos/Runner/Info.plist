@@ -42,7 +42,9 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Meteor uses the camera for video calls.</string>
+	<string>Meteor uses the camera for video calls and to scan QR codes.</string>
+	<key>NSCameraUseContinuityCameraDeviceType</key>
+	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Meteor needs microphone access to record and send voice messages, and for calls.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

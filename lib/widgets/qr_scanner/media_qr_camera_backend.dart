@@ -4,15 +4,16 @@ import 'package:meteor/services/native/qr_decoder.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 import 'package:meteor_media/meteor_media.dart';
 
-/// Cameras through CameraX in the `meteor_media` plugin. The camera's
-/// analysis thread hands its luma frames straight to the hub's decoder.
-class AndroidQrCameraBackend implements QrCameraBackend {
+/// Cameras of the `meteor_media` plugin: CameraX on Android, AVFoundation
+/// on iOS and macOS. The camera's own thread hands its luma frames straight
+/// to the hub's decoder.
+class MediaQrCameraBackend implements QrCameraBackend {
   @override
-  QrCameraLookup listCameras() => _AndroidLookup(ScanCameras.list());
+  QrCameraLookup listCameras() => _MediaLookup(ScanCameras.list());
 }
 
-class _AndroidLookup implements QrCameraLookup {
-  _AndroidLookup(Future<ScanCameraListing> listing)
+class _MediaLookup implements QrCameraLookup {
+  _MediaLookup(Future<ScanCameraListing> listing)
     : listing = listing.then(
         (listing) => QrCameraListing(
           [
@@ -32,7 +33,7 @@ class _AndroidLookup implements QrCameraLookup {
   @override
   final Future<QrCameraListing> listing;
 
-  /// Android's permission prompt cannot be taken back, and the cameras hold
+  /// The system's permission prompt cannot be taken back, and the cameras hold
   /// nothing until one is opened.
   @override
   void release() {}
@@ -44,10 +45,12 @@ class _AndroidLookup implements QrCameraLookup {
     if (decoder == null || handle == null) {
       return _FailedSession();
     }
-    return _AndroidSession(
+    return _MediaSession(
       ScanCameras.open(
         camera.id,
         decoder: handle.decoder.address,
+        offer: handle.offer.address,
+        release: handle.release.address,
         releaseDecoder: () => QrDecoder.releaseHandle(handle),
       ),
       decoder,
@@ -63,8 +66,8 @@ QrCameraProblem _problem(ScanCameraFailure failure) => switch (failure) {
   ScanCameraFailure.failed => QrCameraProblem.failed,
 };
 
-class _AndroidSession implements QrCameraSession {
-  _AndroidSession(this._camera, this._decoder);
+class _MediaSession implements QrCameraSession {
+  _MediaSession(this._camera, this._decoder);
 
   final ScanCamera _camera;
   final QrDecoder _decoder;

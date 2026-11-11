@@ -59,9 +59,10 @@ final class ScanCameraFailed extends ScanCameraEvent {
   const ScanCameraFailed(this.failure);
 }
 
-/// The cameras of Android's CameraX, each previewing in a texture and
-/// handing its luma frames to a QR decoder of the hub without passing
-/// through Dart. Other platforms have no implementation.
+/// The cameras of Android's CameraX and of AVFoundation on iOS and macOS,
+/// each previewing in a texture and handing its luma frames to a QR decoder
+/// of the hub without passing through Dart. Other platforms have no
+/// implementation.
 abstract final class ScanCameras {
   static const MethodChannel _channel = MethodChannel(
     'cc.lxy.meteor/qr_camera',
@@ -101,16 +102,26 @@ abstract final class ScanCameras {
   }
 
   /// Opens the camera [id] of the last [list]. The platform owns the
-  /// decoder handle at address [decoder] from then on, and releases it once
-  /// the camera stopped; [releaseDecoder] is called when it never got it.
+  /// decoder handle at address [decoder] from then on, offers frames to it
+  /// through the C function at [offer], and gives it up through the one at
+  /// [release] once the camera stopped; [releaseDecoder] is called when it
+  /// never got it. Android calls the hub itself and needs no functions.
   static ScanCamera open(
     String id, {
     required int decoder,
+    required int offer,
+    required int release,
     required void Function() releaseDecoder,
   }) {
     final camera = ScanCamera._(_nextSession++);
     _open[camera._session] = camera;
-    unawaited(camera._start(id, decoder, releaseDecoder));
+    unawaited(
+      camera._start(id, (
+        decoder: decoder,
+        offer: offer,
+        release: release,
+      ), releaseDecoder),
+    );
     return camera;
   }
 
@@ -165,7 +176,7 @@ class ScanCamera {
 
   Future<void> _start(
     String id,
-    int decoder,
+    ({int decoder, int offer, int release}) handle,
     void Function() releaseDecoder,
   ) async {
     final camera = int.tryParse(id);
@@ -180,7 +191,9 @@ class ScanCamera {
       _textureId = await ScanCameras._channel.invokeMethod<int>('open', {
         'session': _session,
         'camera': camera,
-        'decoder': decoder,
+        'decoder': handle.decoder,
+        'offer': handle.offer,
+        'release': handle.release,
       });
     } on MissingPluginException {
       releaseDecoder();

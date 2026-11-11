@@ -41,6 +41,8 @@ void main() {
     final camera = ScanCameras.open(
       '1',
       decoder: 0x1000,
+      offer: 0x2000,
+      release: 0x3000,
       releaseDecoder: () {},
     );
     await pumpEventQueue();
@@ -123,6 +125,8 @@ void main() {
     final camera = ScanCameras.open(
       '1',
       decoder: 0x1000,
+      offer: 0x2000,
+      release: 0x3000,
       releaseDecoder: () => released++,
     );
     expect(camera.textureId, isNull);
@@ -133,6 +137,8 @@ void main() {
       'session': sessionOf(open),
       'camera': 1,
       'decoder': 0x1000,
+      'offer': 0x2000,
+      'release': 0x3000,
     });
     expect(camera.textureId, 7);
     expect(released, 0, reason: 'the platform has the decoder now');
@@ -239,6 +245,8 @@ void main() {
       final camera = ScanCameras.open(
         '0',
         decoder: 0x2000,
+        offer: 0x2100,
+        release: 0x2200,
         releaseDecoder: () => released++,
       );
       final events = <ScanCameraEvent>[];
@@ -261,6 +269,8 @@ void main() {
       ScanCameras.open(
         '0',
         decoder: 0x3000,
+        offer: 0x3100,
+        release: 0x3200,
         releaseDecoder: () => released++,
       ).close();
       await pumpEventQueue();
@@ -278,6 +288,8 @@ void main() {
       final camera = ScanCameras.open(
         'video0',
         decoder: 0x4000,
+        offer: 0x4100,
+        release: 0x4200,
         releaseDecoder: () => released++,
       );
       final events = <ScanCameraEvent>[];
