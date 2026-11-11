@@ -52,6 +52,9 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 pub(super) use meteor_crypto_store::LOCK_KEY;
 pub(super) const REFRESH_LOCK_KEY: &str = "oidc_session_refresh_lock";
+/// Where the renewal task of a lease gave it up, which it does once the last
+/// guard under it ended.
+pub(super) const LEASE_GIVEN_UP: &str = "crypto.lease.given_up";
 /// Where `OlmMachine` keeps the counter of [`CryptoDriver::machine_is_current`].
 const GENERATION_KEY: &str = "generation-counter";
 
@@ -206,6 +209,9 @@ impl TryLock for LeaseStore {
                 Some(generation) => self.fence.lease_taken(generation),
                 None => self.fence.lease_refused(),
             },
+        }
+        if lease_duration_ms == 0 {
+            pause::at(LEASE_GIVEN_UP).await;
         }
         Ok(taken)
     }

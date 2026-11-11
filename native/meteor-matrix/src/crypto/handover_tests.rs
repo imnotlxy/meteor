@@ -359,8 +359,10 @@ async fn a_request_too_old_to_answer_is_dropped_instead_of_shown() {
     second
         .requests_with(ALICE, "FIRST", vec![VerificationMethod::SasV1])
         .await;
-    // The lease of the app's last guard runs out by the clock of the test.
+    // The app is done with the lease only after the clock of the test moved
+    // on, as the renewal task of its last guard may well be.
     clock.time_passes(Duration::from_secs(2));
+    drop(must(first.device.driver.guard().await));
     push_takes_in(&first, &server).await;
     clock.time_passes(VERIFICATION_LIFETIME - Duration::from_secs(1));
     assert!(handed_over(&first).await.is_some());

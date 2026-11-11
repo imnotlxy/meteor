@@ -113,7 +113,7 @@ impl LeaseHold {
                         "SELECT EXISTS (
                              SELECT 1 FROM lease_locks
                              WHERE holder != ?1 AND (
-                                 (key = ?2 AND expiration >= ?3)
+                                 (key = ?2 AND expiration > ?3)
                                  OR (key = ?4 AND expiration BETWEEN ?5 AND ?6)
                              )
                          )",

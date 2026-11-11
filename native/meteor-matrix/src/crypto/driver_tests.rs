@@ -1,4 +1,6 @@
-use super::{CryptoDriver, Holder, pause, processes_tests::encrypt_a_message};
+use super::{
+    CryptoDriver, Holder, driver::LEASE_GIVEN_UP, pause, processes_tests::encrypt_a_message,
+};
 use crate::testing::scratch_dir;
 use futures_util::FutureExt;
 use matrix_sdk_crypto::{OlmMachine, store::CryptoStoreError};
@@ -505,6 +507,26 @@ async fn a_hold_in_use_lasts_however_long_that_is() {
     drop(guarded(&main).await);
     assert_eq!(*main.rebuilds().borrow(), 0);
     drop(hold);
+}
+
+/// The renewal task of a lease gives it up some time after its last guard,
+/// however late, and another process takes it then without waiting for the
+/// clock to move on.
+#[tokio::test]
+async fn a_lease_given_up_is_free_at_once() {
+    let clock = MovedClock::set(NEVER);
+    let dir = scratch_dir("lease-given-up");
+    let main = opened(&dir, Holder::MainApp).await;
+    let push = access_of(&dir, Holder::Push).await;
+    let last_guard = guarded(&main).await;
+    clock.time_passes(Duration::from_secs(2));
+    let given_up = pause::arm(LEASE_GIVEN_UP);
+
+    drop(last_guard);
+    given_up.until_arrived().await;
+
+    assert!(!is_kept_out(&push).await);
+    given_up.release();
 }
 
 /// A process that died, or is suspended for good, with a verification under

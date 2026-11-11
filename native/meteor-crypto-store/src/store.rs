@@ -1460,6 +1460,10 @@ impl CryptoStore for OlmStore {
     /// new one. The lease on the store is not to be had while another holder
     /// keeps a hold on it, see [`crate::hold`]. See
     /// <https://sqlite.org/lang_upsert.html> for `excluded`.
+    ///
+    /// A lease is over at its expiration, not a millisecond after: a holder
+    /// gives its lease up by taking it for no time, and nobody is to wait for
+    /// the clock to move on after that.
     async fn try_take_leased_lock(
         &self,
         lease_duration_ms: u32,
@@ -1483,7 +1487,7 @@ impl CryptoStore for OlmStore {
                              WHEN excluded.holder THEN generation
                              ELSE generation + 1
                          END
-                     WHERE (holder = excluded.holder OR expiration < ?4)
+                     WHERE (holder = excluded.holder OR expiration <= ?4)
                          AND NOT EXISTS (
                              SELECT 1 FROM lease_locks AS hold
                              WHERE ?1 = ?5 AND hold.key = ?6 AND hold.holder != ?2
