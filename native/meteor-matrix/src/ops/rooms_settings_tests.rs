@@ -223,6 +223,24 @@ async fn a_partner_who_left_is_no_longer_in_the_direct_chat() {
 }
 
 #[tokio::test]
+async fn a_partner_is_in_the_direct_chat_before_their_member_event_is_known() {
+    let test = "a_partner_is_in_the_direct_chat_before_their_member_event_is_known";
+
+    let found = direct_partner(test, vec![alice()], 2, json!({ BOB: [ROOM] })).await;
+
+    assert_eq!(found, partner(BOB, true));
+}
+
+#[tokio::test]
+async fn a_partner_the_counts_leave_no_room_for_is_not_in_the_direct_chat() {
+    let test = "a_partner_the_counts_leave_no_room_for_is_not_in_the_direct_chat";
+
+    let found = direct_partner(test, vec![alice()], 1, json!({ BOB: [ROOM] })).await;
+
+    assert_eq!(found, partner(BOB, false));
+}
+
+#[tokio::test]
 async fn a_direct_chat_somebody_else_joined_has_no_partner() {
     let test = "a_direct_chat_somebody_else_joined_has_no_partner";
     let bob = member(BOB, "join", Some("Bob"));

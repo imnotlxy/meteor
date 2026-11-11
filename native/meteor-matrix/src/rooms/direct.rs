@@ -15,6 +15,8 @@ pub(crate) fn is_present(membership: &MembershipState) -> bool {
 /// room with several people or with the user themselves, and none once anybody
 /// else is in it, whom the counts tell of before the members are loaded.
 /// A partner who left stays the partner, as the chat was with nobody else.
+/// Until the partner's own member event is loaded, the counts also tell
+/// whether they are still in the chat.
 pub(crate) fn partner(
     room: &StoredRoom,
     account: &AccountView,
@@ -32,9 +34,13 @@ pub(crate) fn partner(
     if has_others {
         return None;
     }
-    let is_present = known_members
+    let is_present = match known_members
         .iter()
-        .any(|member| member.user_id == *partner && is_present(&member.membership));
+        .find(|member| member.user_id == *partner)
+    {
+        Some(member) => is_present(&member.membership),
+        None => !room.members_complete && active_members(room) == 2,
+    };
     Some(DirectPartnerData {
         user_id: partner.to_string(),
         is_present,

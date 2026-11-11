@@ -244,6 +244,11 @@ async fn a_direct_chat_names_its_partner_before_its_members_are_loaded() -> Test
     assert_eq!(row["isDirect"], json!(true));
     assert_eq!(row["directUserId"], json!(BOB));
     assert_eq!(row["name"], json!("Bob"));
+    assert_eq!(
+        row["directPartner"],
+        json!({ "userId": BOB, "isPresent": true }),
+        "the counts tell that Bob is still in the chat"
+    );
     Ok(())
 }
 
