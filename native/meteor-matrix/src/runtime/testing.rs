@@ -11,6 +11,7 @@ use crate::crypto::test_server::{ALICE, TestServer};
 use crate::rooms::RoomListRow;
 use crate::testing::{ScratchDir, scratch_dir};
 use meteor_dto::{AccountId, HubResult};
+use meteor_net::testing::Route;
 use ruma::OwnedRoomId;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -366,4 +367,56 @@ impl App {
         };
         self.heard.until_listed(&marker).await;
     }
+}
+
+const PROFILE: &str = "/profile/";
+pub(crate) const AVATAR_URL: &str = "mxc://localhost/alice-avatar";
+
+/// Has `server` answer for alice's profile with `name` and her avatar.
+pub(crate) fn serve_profile(server: &TestServer, name: &str) {
+    serve_profile_with_avatar(server, name, "alice-avatar", "avatar");
+}
+
+/// Has `server` answer for alice's profile with `name` and the avatar
+/// `mxc://localhost/<media_id>`, which it answers with `picture`.
+pub(crate) fn serve_profile_with_avatar(
+    server: &TestServer,
+    name: &str,
+    media_id: &str,
+    picture: &str,
+) {
+    let mut state = server.state();
+    state.outages.retain(|(needle, _)| needle != PROFILE);
+    let avatar_url = format!("mxc://localhost/{media_id}");
+    let profile = json!({ "displayname": name, "avatar_url": avatar_url });
+    state.outages.push((PROFILE.to_owned(), Route::ok(profile)));
+    let avatar = Route::page("200 OK", picture).with_header("content-type", "image/png");
+    state.outages.push((format!("/{media_id}"), avatar));
+}
+
+/// Has `server` answer every request for alice's profile with `route`.
+pub(crate) fn fail_profile(server: &TestServer, route: Route) {
+    let mut state = server.state();
+    state.outages.retain(|(needle, _)| needle != PROFILE);
+    state.outages.push((PROFILE.to_owned(), route));
+}
+
+pub(crate) fn profile_requests(server: &TestServer) -> usize {
+    let state = server.state();
+    let requests = state.requests.iter();
+    requests.filter(|(line, _)| line.contains(PROFILE)).count()
+}
+
+/// Alice's join as a profile change brings it into a room's timeline.
+pub(crate) fn own_join(name: &str, avatar_url: Option<&str>) -> Value {
+    let mut content = json!({ "membership": "join", "displayname": name });
+    if let Some(avatar_url) = avatar_url {
+        content["avatar_url"] = json!(avatar_url);
+    }
+    state_event("m.room.member", ALICE, content)
+}
+
+/// A room the account knows, with `timeline` coming in.
+pub(crate) fn room_with_timeline(timeline: Vec<Value>) -> Value {
+    json!({ "timeline": timeline })
 }

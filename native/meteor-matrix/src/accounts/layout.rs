@@ -11,8 +11,9 @@
 //!                             while it is not running, see AccountCard
 //!     meteor_account.lock     held across every update of that, see
 //!                             AccountDir::update_card
-//!     avatar                  the account's own avatar, last fetched while it
-//!                             ran
+//!     avatar-<digest>         the account's own avatar, last fetched while it
+//!                             ran, named by its contents, see
+//!                             AccountDir::keep_avatar
 //!     chat_backgrounds/       Dart's chat backgrounds of the account: which
 //!                             one each room shows, and the chosen images
 //!     chat_backgrounds.removing/  chat backgrounds on their way out
@@ -69,7 +70,7 @@ const ACCOUNT_LOCK_FILE: &str = ".lock";
 const ACCOUNT_CARD_FILE: &str = "meteor_account.json";
 const ACCOUNT_CARD_LOCK_FILE: &str = "meteor_account.lock";
 const TEMPORARY_FILE_SUFFIX: &str = ".tmp";
-const AVATAR_FILE: &str = "avatar";
+const AVATAR_FILE_PREFIX: &str = "avatar-";
 const CHAT_BACKGROUNDS_DIR: &str = "chat_backgrounds";
 const DOOMED_CHAT_BACKGROUNDS_DIR: &str = "chat_backgrounds.removing";
 const DISCARD_MARKER_FILE: &str = "meteor_discard";
@@ -171,8 +172,70 @@ impl AccountDir {
         self.0.join(ACCOUNT_CARD_FILE)
     }
 
-    pub fn avatar_file(&self) -> PathBuf {
-        self.0.join(AVATAR_FILE)
+    /// The copy of the account's own avatar the switcher shows, if the card
+    /// has one of the avatar it names.
+    pub fn kept_avatar(&self, card: &AccountCard) -> Option<PathBuf> {
+        if card.avatar_url.is_none() || card.avatar_file_url != card.avatar_url {
+            return None;
+        }
+        let file = match &card.avatar_file {
+            Some(name) => self.0.join(name),
+            None => legacy_avatar::file(self),
+        };
+        file.is_file().then_some(file)
+    }
+
+    /// Keeps `bytes`, fetched from `avatar_url`, as the copy of the account's
+    /// own avatar, unless the card names another avatar by now or already
+    /// has a copy of this one at least as large. Each copy is named by its
+    /// contents, so whoever shows the last one by its path never gets an old
+    /// picture for the new: the old copies go once the card names the new.
+    pub fn keep_avatar(&self, avatar_url: &str, bytes: &[u8]) -> io::Result<()> {
+        let _writer = self.lock_card()?;
+        let mut card = self.card();
+        if card.avatar_url.as_deref() != Some(avatar_url) {
+            return Ok(());
+        }
+        let kept = card.avatar_file.as_ref().map(|name| self.0.join(name));
+        let kept_size = kept
+            .and_then(|kept| std::fs::metadata(kept).ok())
+            .map_or(0, |kept| kept.len());
+        if card.avatar_file_url.as_deref() == Some(avatar_url) && kept_size >= bytes.len() as u64 {
+            return Ok(());
+        }
+        let name = avatar_file_name(bytes);
+        write_atomically(&self.0.join(&name), bytes)?;
+        card.avatar_file_url = Some(avatar_url.to_owned());
+        card.avatar_file = Some(name);
+        self.write_card(&card)?;
+        self.remove_avatar_copies_but(card.avatar_file.as_deref());
+        Ok(())
+    }
+
+    /// Under the card lock, so that no copy is on its way into the card.
+    fn remove_avatar_copies_but(&self, current: Option<&str>) {
+        for file in self.avatar_copies() {
+            let name = file.file_name().and_then(|name| name.to_str());
+            if name != current {
+                let _ = std::fs::remove_file(&file);
+            }
+        }
+        if current.is_some() {
+            let _ = std::fs::remove_file(legacy_avatar::file(self));
+        }
+    }
+
+    fn avatar_copies(&self) -> Vec<PathBuf> {
+        let entries = std::fs::read_dir(&self.0).into_iter().flatten();
+        entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(AVATAR_FILE_PREFIX))
+            })
+            .collect()
     }
 
     pub fn chat_backgrounds(&self) -> PathBuf {
@@ -336,6 +399,13 @@ pub struct AccountCard {
     /// changed elsewhere is not shown from the old file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar_file_url: Option<String>,
+    /// The name of the copy of that avatar in the account directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_file: Option<String>,
+    /// Sync told of a change to the profile that no fetch has brought yet:
+    /// what the card holds is shown until one does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub profile_stale: bool,
     /// The account's user ID and homeserver, for when its session file can't
     /// be read any more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -544,6 +614,28 @@ fn open_layout_lock(app_dir: &Path) -> io::Result<File> {
         .open(app_dir.join(LAYOUT_LOCK_FILE))
 }
 
+fn avatar_file_name(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    let hex: String = digest[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{AVATAR_FILE_PREFIX}{hex}")
+}
+
+/// Temporary: the one `avatar` file builds before #695 kept, shown until
+/// the account keeps a copy named by its contents. Delete before the first
+/// release (tracked in #314).
+mod legacy_avatar {
+    use super::AccountDir;
+    use std::path::PathBuf;
+
+    pub(super) fn file(dir: &AccountDir) -> PathBuf {
+        dir.path().join("avatar")
+    }
+}
+
 /// Unique enough to never meet another account's directory: the time down to
 /// the nanosecond and the process, hashed so the name says nothing.
 fn new_account_id() -> String {
@@ -583,10 +675,10 @@ pub fn remove_if_empty(dir: &AccountDir) {
                 .as_encoded_bytes()
                 .ends_with(TEMPORARY_FILE_SUFFIX.as_bytes())
         });
-    let files = interrupted_writes.chain([
+    let files = interrupted_writes.chain(dir.avatar_copies()).chain([
         dir.card_file(),
         dir.path().join(ACCOUNT_CARD_LOCK_FILE),
-        dir.avatar_file(),
+        legacy_avatar::file(dir),
         dir.session_lock_file(),
         dir.path().join(REFRESH_FLIGHT_LOCK_FILE),
         dir.path().join(REFRESH_LOCK_FILE),
@@ -619,13 +711,13 @@ pub fn remove_if_empty(dir: &AccountDir) {
 mod tests {
     use super::{
         ACCOUNT_LOCK_FILE, AccountCard, AccountDir, AccountLockError, SESSION_FILE,
-        SESSION_LOCK_FILE, account_dirs, account_for_push, added_at_for_new_account,
+        SESSION_LOCK_FILE, account_dirs, account_for_push, added_at_for_new_account, legacy_avatar,
         main_account_dir, remove_if_empty, set_active_account, signed_in_account_dirs,
         write_atomically,
     };
     use crate::testing::scratch_dir;
     use std::{
-        path::Path,
+        path::{Path, PathBuf},
         sync::atomic::{AtomicBool, Ordering},
     };
 
@@ -929,6 +1021,120 @@ mod tests {
         assert!(std::fs::create_dir_all(account.path()).is_ok());
         assert!(account.lock().is_ok());
         assert!(account.path().join(ACCOUNT_LOCK_FILE).exists());
+
+        remove_if_empty(&account);
+
+        assert!(!account.path().exists());
+    }
+
+    fn with_avatar_url(account: &AccountDir, url: &str) {
+        let updated = account.update_card(|card| {
+            card.avatar_url = Some(url.to_owned());
+            Ok(())
+        });
+        assert!(updated.is_ok(), "{updated:?}");
+    }
+
+    fn shown_avatar(account: &AccountDir) -> Option<(PathBuf, Vec<u8>)> {
+        let file = account.kept_avatar(&account.card())?;
+        let bytes = std::fs::read(&file).ok()?;
+        Some((file, bytes))
+    }
+
+    fn avatar_files(account: &AccountDir) -> usize {
+        account.avatar_copies().len() + usize::from(legacy_avatar::file(account).exists())
+    }
+
+    #[test]
+    fn a_new_avatar_comes_under_a_new_path_and_the_old_copy_goes() {
+        let app = scratch_dir("avatar-a-to-b");
+        let account = AccountDir::at(app.join("accounts").join("a"));
+        signed_in(account.path());
+        with_avatar_url(&account, "mxc://x/a");
+        assert!(account.keep_avatar("mxc://x/a", b"picture a").is_ok());
+        let Some((first, bytes)) = shown_avatar(&account) else {
+            panic!("the first avatar is kept");
+        };
+        assert_eq!(bytes, b"picture a");
+
+        with_avatar_url(&account, "mxc://x/b");
+        assert_eq!(
+            shown_avatar(&account),
+            None,
+            "nothing shows of another avatar"
+        );
+        assert!(account.keep_avatar("mxc://x/b", b"picture b").is_ok());
+
+        let Some((second, bytes)) = shown_avatar(&account) else {
+            panic!("the second avatar is kept");
+        };
+        assert_eq!(bytes, b"picture b");
+        assert_ne!(first, second, "a cached picture of the old path would show");
+        assert!(!first.exists());
+        assert_eq!(avatar_files(&account), 1);
+    }
+
+    #[test]
+    fn a_larger_copy_of_the_same_avatar_replaces_the_smaller_under_a_new_path() {
+        let app = scratch_dir("avatar-larger");
+        let account = AccountDir::at(app.join("accounts").join("a"));
+        signed_in(account.path());
+        with_avatar_url(&account, "mxc://x/a");
+        assert!(account.keep_avatar("mxc://x/a", b"large picture").is_ok());
+        let kept = shown_avatar(&account);
+
+        assert!(account.keep_avatar("mxc://x/a", b"small").is_ok());
+        assert_eq!(shown_avatar(&account), kept);
+
+        assert!(
+            account
+                .keep_avatar("mxc://x/a", b"even larger picture")
+                .is_ok()
+        );
+        let larger = shown_avatar(&account);
+        assert_eq!(
+            larger.as_ref().map(|(_, bytes)| bytes.as_slice()),
+            Some(b"even larger picture".as_slice())
+        );
+        assert_ne!(larger.map(|(file, _)| file), kept.map(|(file, _)| file));
+        assert_eq!(avatar_files(&account), 1);
+    }
+
+    #[test]
+    fn the_avatar_file_of_older_builds_shows_until_a_named_copy_replaces_it() {
+        let app = scratch_dir("avatar-legacy");
+        let account = AccountDir::at(app.join("accounts").join("a"));
+        signed_in(account.path());
+        let legacy = legacy_avatar::file(&account);
+        let updated = account.update_card(|card| {
+            card.avatar_url = Some("mxc://x/a".to_owned());
+            card.avatar_file_url = Some("mxc://x/a".to_owned());
+            Ok(())
+        });
+        assert!(updated.is_ok() && std::fs::write(&legacy, "old build").is_ok());
+        assert_eq!(
+            shown_avatar(&account),
+            Some((legacy.clone(), b"old build".to_vec()))
+        );
+
+        assert!(account.keep_avatar("mxc://x/a", b"old build").is_ok());
+
+        let shown = shown_avatar(&account);
+        assert_ne!(shown.as_ref().map(|(file, _)| file), Some(&legacy));
+        assert_eq!(shown.map(|(_, bytes)| bytes), Some(b"old build".to_vec()));
+        assert!(!legacy.exists());
+    }
+
+    #[test]
+    fn the_avatar_copies_leave_with_the_account() {
+        let app = scratch_dir("avatar-removed");
+        let account = AccountDir::at(app.join("accounts").join("a"));
+        assert!(std::fs::create_dir_all(account.path()).is_ok());
+        with_avatar_url(&account, "mxc://x/a");
+        assert!(account.keep_avatar("mxc://x/a", b"picture").is_ok());
+        let left_over = account.path().join("avatar-left-over");
+        assert!(std::fs::write(&left_over, "crashed").is_ok());
+        assert!(std::fs::write(legacy_avatar::file(&account), "old build").is_ok());
 
         remove_if_empty(&account);
 

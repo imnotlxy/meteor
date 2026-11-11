@@ -5,6 +5,7 @@
 
 use super::{
     account_data::ask,
+    own_profile::fetch_into_card,
     support::{own_user, session_of, while_running},
 };
 use crate::accounts::Account;
@@ -22,7 +23,7 @@ use ruma::{
         client::{
             account::{change_password, deactivate},
             media::create_content,
-            profile::{delete_profile_field, get_profile, set_avatar_url, set_profile_field},
+            profile::{delete_profile_field, set_avatar_url, set_profile_field},
             uiaa::AuthData,
         },
         error::ErrorKind,
@@ -68,44 +69,21 @@ pub(super) fn uses_oauth(account: &Account) -> bool {
     )
 }
 
-/// `None` once the account has ended. Falls back to the card when the
-/// homeserver is unreachable, so an offline fetch does not replace the known
-/// profile with the bare user ID.
+/// `None` once the account has ended. Shows the card when the homeserver is
+/// unreachable, so an offline fetch does not replace the known profile with
+/// the bare user ID, and when a newer answer came meanwhile.
 pub async fn account_info(account: &Account) -> Option<AccountInfoData> {
     let session = account.session()?;
     let user_id = own_user(&session).ok()?;
-    let request = get_profile::v3::Request::new(user_id.clone());
     let options = SendOptions::waiting_out_rate_limits();
-    let answer = while_running(account, session.net.send_with(request, options))
+    let _ = fetch_into_card(account, &session, &user_id, options)
         .await
         .ok()?;
-    let user_id = user_id.to_string();
-    let (display_name, avatar_url) = match answer {
-        Ok(profile) => (
-            profile
-                .data
-                .get("displayname")
-                .and_then(|name| name.as_str())
-                .map_or_else(|| user_id.clone(), str::to_owned),
-            profile
-                .data
-                .get("avatar_url")
-                .and_then(|url| url.as_str())
-                .map(str::to_owned),
-        ),
-        Err(_) => {
-            let card = account.dir().card();
-            (
-                card.display_name.unwrap_or_else(|| user_id.clone()),
-                card.avatar_url,
-            )
-        }
-    };
-    record_profile(account, &display_name, avatar_url.as_deref()).await;
+    let card = account.dir().card();
     Some(AccountInfoData {
-        matrix_id: user_id,
-        display_name,
-        avatar_url,
+        matrix_id: user_id.to_string(),
+        display_name: card.display_name.unwrap_or_else(|| user_id.to_string()),
+        avatar_url: card.avatar_url,
     })
 }
 
@@ -120,17 +98,6 @@ pub fn cached_account_info(account: &Account) -> Option<AccountInfoData> {
         display_name: card.display_name?,
         avatar_url: card.avatar_url,
     })
-}
-
-async fn record_profile(account: &Account, display_name: &str, avatar_url: Option<&str>) {
-    let display_name = display_name.to_owned();
-    let avatar_url = avatar_url.map(str::to_owned);
-    account
-        .record_card(move |card| {
-            card.display_name = Some(display_name);
-            card.avatar_url = avatar_url;
-        })
-        .await;
 }
 
 pub async fn update_account_profile(

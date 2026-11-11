@@ -1078,10 +1078,11 @@ async fn the_switcher_lists_accounts_in_order_with_what_it_needs() {
         display_name: Some("Newer".to_owned()),
         avatar_url: Some("mxc://x/y".to_owned()),
         avatar_file_url: Some("mxc://x/y".to_owned()),
+        avatar_file: Some("avatar-y".to_owned()),
         ..newer.card()
     };
-    let written =
-        replace_card(&newer, card).and_then(|()| std::fs::write(newer.avatar_file(), "bytes"));
+    let avatar = newer.path().join("avatar-y");
+    let written = replace_card(&newer, card).and_then(|()| std::fs::write(&avatar, "bytes"));
     assert!(written.is_ok(), "{written:?}");
     let fixture = fixture(SyncPolicy::ForegroundOnly);
     fixture.manager.configure(app.to_path_buf()).await;
@@ -1095,10 +1096,7 @@ async fn the_switcher_lists_accounts_in_order_with_what_it_needs() {
     assert_eq!(listed[0].avatar_path, None);
     assert_eq!(listed[1].display_name.as_deref(), Some("Newer"));
     assert!(!listed[1].is_active);
-    assert_eq!(
-        listed[1].avatar_path.as_deref(),
-        newer.avatar_file().to_str()
-    );
+    assert_eq!(listed[1].avatar_path.as_deref(), avatar.to_str());
     drop(older);
 }
 
@@ -1109,9 +1107,11 @@ async fn an_avatar_from_another_url_is_not_shown() {
     let card = AccountCard {
         avatar_url: Some("mxc://x/new".to_owned()),
         avatar_file_url: Some("mxc://x/old".to_owned()),
+        avatar_file: Some("avatar-old".to_owned()),
         ..a.card()
     };
-    let written = replace_card(&a, card).and_then(|()| std::fs::write(a.avatar_file(), "bytes"));
+    let avatar = a.path().join("avatar-old");
+    let written = replace_card(&a, card).and_then(|()| std::fs::write(avatar, "bytes"));
     assert!(written.is_ok(), "{written:?}");
     let fixture = fixture(SyncPolicy::ForegroundOnly);
     fixture.manager.configure(app.to_path_buf()).await;
@@ -1313,14 +1313,16 @@ async fn the_avatar_file_follows_the_card() {
     let running = account_of(&fixture.manager, "a");
 
     running.record_avatar("mxc://x/y".to_owned(), vec![1]).await;
-    assert!(!a.avatar_file().exists(), "the card names no such avatar");
+    assert_eq!(a.card().avatar_file, None, "the card names no such avatar");
 
     running
         .record_card(|card| card.avatar_url = Some("mxc://x/y".to_owned()))
         .await;
     running.record_avatar("mxc://x/y".to_owned(), vec![1]).await;
-    assert_eq!(std::fs::read(a.avatar_file()).ok(), Some(vec![1]));
-    assert_eq!(a.card().avatar_file_url.as_deref(), Some("mxc://x/y"));
+    let card = a.card();
+    let kept = a.kept_avatar(&card).map(std::fs::read);
+    assert_eq!(kept.and_then(Result::ok), Some(vec![1]));
+    assert_eq!(card.avatar_file_url.as_deref(), Some("mxc://x/y"));
 }
 
 #[tokio::test]

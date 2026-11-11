@@ -120,9 +120,16 @@ pub(super) async fn media_url(net: &Net, uri: &MxcUri, copy: Copy) -> Result<Url
 
 /// Compressed bodies are not what ranges count in.
 fn get(client: &reqwest::Client, url: &Url, token: Option<&str>) -> reqwest::RequestBuilder {
+    get_within_client_timeout(client, url, token).timeout(NO_TIMEOUT)
+}
+
+fn get_within_client_timeout(
+    client: &reqwest::Client,
+    url: &Url,
+    token: Option<&str>,
+) -> reqwest::RequestBuilder {
     let request = client
         .get(url.clone())
-        .timeout(NO_TIMEOUT)
         .header(header::ACCEPT_ENCODING, "identity");
     match token {
         Some(token) => request.bearer_auth(token),
@@ -463,6 +470,35 @@ pub(crate) async fn thumbnail_bytes(net: &Net, uri: &MxcUri, size: u32) -> Optio
         animated: false,
     };
     fetch_bytes(net, uri, copy).await.ok()
+}
+
+/// One attempt at a small picture of `uri`, for what does without it until
+/// its next chance: a rate limit, a lost connection, and an attempt that the
+/// client's limit for one attempt ends all fail it, with what went wrong.
+pub(crate) async fn thumbnail_once(net: &Net, uri: &MxcUri, size: u32) -> Result<Vec<u8>, String> {
+    one_thumbnail(net, uri, size)
+        .await
+        .map_err(|error| error.message)
+}
+
+async fn one_thumbnail(net: &Net, uri: &MxcUri, size: u32) -> Result<Vec<u8>, TransferError> {
+    let copy = Copy::Thumbnail {
+        width: size,
+        height: size,
+        animated: false,
+    };
+    let url = media_url(net, uri, copy).await?;
+    let mut response = net
+        .send_streamed(Retry::Once, |client, token| {
+            get_within_client_timeout(client, &url, token)
+        })
+        .await
+        .map_err(|error| TransferError::from_net("Download failed", &error))?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = next_chunk(&mut response).await? {
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 fn decryption_error(error: impl std::fmt::Display) -> TransferError {

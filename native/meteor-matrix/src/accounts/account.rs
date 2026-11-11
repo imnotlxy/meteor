@@ -291,6 +291,15 @@ impl Account {
         }
     }
 
+    /// Tells the user interface that what the switcher lists changed, unless
+    /// the account has ended.
+    pub(crate) fn tell_accounts_changed(&self) {
+        let outlet = self.outlet.read().unwrap_or_else(PoisonError::into_inner);
+        if *outlet {
+            self.sink.emit_app(AppEvent::AccountsChanged(()));
+        }
+    }
+
     /// Remembers `status` as the account's sync state, and tells it.
     /// Resolves once the user interface can take more events. For a
     /// background loop to await between rounds, without holding a lock.
@@ -419,23 +428,7 @@ impl Account {
         let dir = self.dir.clone();
         let written = self
             .tasks
-            .run_blocking(move || {
-                dir.update_card(|card| {
-                    if card.avatar_url.as_deref() != Some(avatar_url.as_str()) {
-                        return Ok(());
-                    }
-                    let kept_size =
-                        std::fs::metadata(dir.avatar_file()).map_or(0, |kept| kept.len());
-                    if card.avatar_file_url.as_deref() == Some(avatar_url.as_str())
-                        && kept_size >= bytes.len() as u64
-                    {
-                        return Ok(());
-                    }
-                    layout::write_atomically(&dir.avatar_file(), &bytes)?;
-                    card.avatar_file_url = Some(avatar_url);
-                    Ok(())
-                })
-            })
+            .run_blocking(move || dir.keep_avatar(&avatar_url, &bytes))
             .await;
         if let Some(Err(error)) = written {
             eprintln!("meteor: keeping the account avatar failed: {error}");
@@ -724,7 +717,9 @@ mod tests {
         assert_eq!(card.display_name.as_deref(), Some("Name"));
         assert_eq!(card.avatar_file_url.as_deref(), Some(url));
         assert_eq!(
-            std::fs::read(dir.avatar_file()).ok(),
+            dir.kept_avatar(&card)
+                .map(std::fs::read)
+                .and_then(Result::ok),
             Some(b"bytes".to_vec())
         );
     }

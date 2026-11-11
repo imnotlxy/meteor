@@ -33,6 +33,12 @@ fn create_event(version: &str) -> Value {
 async fn room_with(test: &str, state: Vec<Value>) -> (App, Arc<Account>) {
     let app = App::start(test).await;
     let account = app.login("alice").await;
+    // Keeping the profile for the switcher asks for it once, which must not
+    // take the answers the tests give.
+    let Some(session) = account.session() else {
+        panic!("the account has ended");
+    };
+    session.account.own_profile.settled_for(1).await;
     let mut required = vec![
         member(ALICE, "join", Some("Alice")),
         member(BOB, "join", Some("Bob")),

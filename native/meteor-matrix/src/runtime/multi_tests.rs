@@ -3,7 +3,10 @@
 //! them up.
 
 use super::super::MatrixRuntime;
-use super::super::testing::{App, Heard, SessionEnder, member, new_room};
+use super::super::testing::{
+    AVATAR_URL, App, Heard, SessionEnder, fail_profile, member, new_room, own_join,
+    profile_requests, room_with_timeline, serve_profile,
+};
 use crate::accounts::AccountRuntime;
 use crate::accounts::{Account, PasswordLogin, SyncPolicy};
 use crate::crypto::pause::{self, Pause};
@@ -359,6 +362,189 @@ async fn on_a_phone_the_switcher_shows_what_waited_when_the_account_stopped() {
 
     assert!(!alice.is_running());
     assert_eq!(two.summary_of(alice.id()).await.unread.unread_count, 1);
+}
+
+#[tokio::test]
+async fn on_a_phone_the_account_behind_keeps_its_profile_for_the_switcher_before_it_leaves() {
+    let two = two_accounts("phone-profile", SyncPolicy::ForegroundOnly).await;
+    assert_eq!(two.summary_of(two.alice.id()).await.display_name, None);
+    serve_profile(&two.app.server, "Alice");
+
+    two.app.manager.catch_up_behind().await;
+    two.app
+        .manager
+        .background_start_finished(two.alice.dir())
+        .await;
+
+    assert!(two.app.manager.account(two.alice.id()).is_none());
+    let summary = two.summary_of(two.alice.id()).await;
+    assert_eq!(summary.display_name.as_deref(), Some("Alice"));
+    let kept = summary.avatar_path.map(std::fs::read);
+    assert_eq!(
+        kept.and_then(Result::ok).as_deref(),
+        Some(b"avatar".as_slice())
+    );
+
+    let fetched = profile_requests(&two.app.server);
+    two.app.manager.catch_up_behind().await;
+    two.app
+        .manager
+        .background_start_finished(two.alice.dir())
+        .await;
+    assert_eq!(
+        profile_requests(&two.app.server),
+        fetched,
+        "a start fetches the profile the card has again"
+    );
+}
+
+impl TwoAccounts {
+    /// Has alice, behind bob on a phone, catch up and leave once.
+    async fn alice_behind_once(&self) {
+        self.app.manager.catch_up_behind().await;
+        self.app
+            .manager
+            .background_start_finished(self.alice.dir())
+            .await;
+        assert!(
+            self.app.manager.account(self.alice.id()).is_none(),
+            "alice left"
+        );
+    }
+
+    fn alice_card(&self) -> crate::accounts::layout::AccountCard {
+        self.alice.dir().card()
+    }
+
+    fn alice_shows_an_avatar(&self) -> bool {
+        self.alice.dir().kept_avatar(&self.alice_card()).is_some()
+    }
+}
+
+#[tokio::test]
+async fn on_a_phone_a_profile_that_stays_rate_limited_does_not_keep_the_account_behind() {
+    let two = two_accounts("phone-profile-limited", SyncPolicy::ForegroundOnly).await;
+    let limited = Route::with_status(
+        "429 Too Many Requests",
+        json!({ "errcode": "M_LIMIT_EXCEEDED", "retry_after_ms": 600_000 }),
+    );
+    fail_profile(&two.app.server, limited);
+    let fetched = profile_requests(&two.app.server);
+
+    two.alice_behind_once().await;
+    assert_eq!(profile_requests(&two.app.server), fetched + 1);
+    assert_eq!(two.alice_card().display_name, None);
+
+    serve_profile(&two.app.server, "Alice");
+    two.alice_behind_once().await;
+    assert_eq!(two.alice_card().display_name.as_deref(), Some("Alice"));
+    assert!(two.alice_shows_an_avatar());
+}
+
+#[tokio::test]
+async fn on_a_phone_an_avatar_that_hangs_does_not_keep_the_account_behind_once_sync_is_lost() {
+    let two = two_accounts("phone-avatar-hangs", SyncPolicy::ForegroundOnly).await;
+    serve_profile(&two.app.server, "Alice");
+    let held = two.app.server.requests.hold("/alice-avatar");
+
+    two.app.manager.catch_up_behind().await;
+    held.until_arrived().await;
+    assert!(two.app.manager.account(two.alice.id()).is_some());
+    let down = Route::with_status("502 Bad Gateway", json!({}));
+    two.app.server.state().failures.push(("/sync", down));
+    held.until_hung_up().await;
+    two.app
+        .manager
+        .background_start_finished(two.alice.dir())
+        .await;
+    assert!(two.app.manager.account(two.alice.id()).is_none());
+    assert_eq!(two.alice_card().display_name.as_deref(), Some("Alice"));
+    assert!(!two.alice_shows_an_avatar());
+
+    held.release();
+    two.alice_behind_once().await;
+    assert!(two.alice_shows_an_avatar());
+}
+
+#[tokio::test]
+async fn on_a_phone_a_change_that_failed_to_come_is_fetched_once_at_the_next_start() {
+    let two = two_accounts("phone-profile-stale", SyncPolicy::ForegroundOnly).await;
+    serve_profile(&two.app.server, "Alice");
+    two.alice_behind_once().await;
+    assert_eq!(two.alice_card().display_name.as_deref(), Some("Alice"));
+    assert!(two.alice_shows_an_avatar());
+
+    let refused = Route::with_status("403 Forbidden", json!({ "errcode": "M_FORBIDDEN" }));
+    fail_profile(&two.app.server, refused);
+    let joined = own_join("Alice B.", Some(AVATAR_URL));
+    push_rooms(
+        &two.app.server,
+        json!({ "!renamed:localhost": room_with_timeline(vec![joined]) }),
+    );
+    two.alice_behind_once().await;
+    let card = two.alice_card();
+    assert!(card.profile_stale);
+    assert_eq!(
+        card.display_name.as_deref(),
+        Some("Alice"),
+        "the old one shows"
+    );
+    assert!(two.alice_shows_an_avatar());
+
+    serve_profile(&two.app.server, "Alice B.");
+    let fetched = profile_requests(&two.app.server);
+    two.alice_behind_once().await;
+    let card = two.alice_card();
+    assert!(!card.profile_stale);
+    assert_eq!(card.display_name.as_deref(), Some("Alice B."));
+    assert_eq!(profile_requests(&two.app.server), fetched + 1);
+
+    two.alice_behind_once().await;
+    assert_eq!(profile_requests(&two.app.server), fetched + 1);
+}
+
+#[tokio::test]
+async fn on_a_phone_a_change_coming_in_as_the_account_leaves_is_kept_for_the_next_start() {
+    let two = two_accounts("phone-profile-late-change", SyncPolicy::ForegroundOnly).await;
+    serve_profile(&two.app.server, "Alice");
+    two.alice_behind_once().await;
+    let refused = Route::with_status("403 Forbidden", json!({ "errcode": "M_FORBIDDEN" }));
+    fail_profile(&two.app.server, refused);
+    let caught_up = pause::arm(crate::accounts::BEHIND_CAUGHT_UP);
+    let noticing = pause::arm(crate::ops::NOTICING);
+
+    two.app.manager.catch_up_behind().await;
+    caught_up.until_arrived().await;
+    let Some(alice) = two.app.manager.account(two.alice.id()) else {
+        panic!("alice is catching up");
+    };
+    let joined = own_join("Alice B.", Some(AVATAR_URL));
+    push_rooms(
+        &two.app.server,
+        json!({
+            "!renamed:localhost": room_with_timeline(vec![joined]),
+            "!late:localhost": joined_room(ALICE),
+        }),
+    );
+    two.until_listed(&alice, "!late:localhost").await;
+    caught_up.release();
+
+    let ended = alice.tasks().token();
+    let ended_first = tokio::select! {
+        biased;
+        () = noticing.until_arrived() => false,
+        () = ended.cancelled() => true,
+    };
+    assert!(!ended_first, "alice ended before the change was marked");
+    noticing.release();
+    two.app
+        .manager
+        .background_start_finished(two.alice.dir())
+        .await;
+
+    let card = two.alice_card();
+    assert!(card.profile_stale);
+    assert_eq!(card.display_name.as_deref(), Some("Alice"));
 }
 
 /// Keeps alice from catching up: her keys do not get through.

@@ -21,6 +21,7 @@ mod calls_ringing;
 mod calls_view;
 mod direct;
 mod locks;
+mod own_profile;
 mod rooms_create;
 mod rooms_discovery;
 mod rooms_knocks;
@@ -71,6 +72,9 @@ pub(crate) use calls_ringing::{
 pub use calls_ringing::{answer_call, decline_call, incoming_calls};
 pub use direct::{DirectChatLocks, set_room_direct};
 pub use locks::{IssueOrder, KeyedLocks, Turn};
+#[cfg(test)]
+pub(crate) use own_profile::NOTICING;
+pub(crate) use own_profile::{OwnProfile, ProfileSign, keep_own_profile};
 pub use rooms_create::{NewRoom, create_direct_chat, create_room};
 pub use rooms_discovery::{
     discover_rooms, join_discovered_room, knock_discovered_room, lookup_direct_chat_user,

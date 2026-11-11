@@ -34,6 +34,7 @@ pub struct AccountOps {
     pub(super) presence: Arc<Presence>,
     pub(super) recent_emoji: Mutex<PendingRecentEmoji>,
     pub(super) packs: Arc<PackConnection>,
+    pub(crate) own_profile: Arc<super::OwnProfile>,
 }
 
 /// Sends a request someone is waiting for, until the account ends.

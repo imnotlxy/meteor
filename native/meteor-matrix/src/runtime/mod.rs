@@ -91,7 +91,11 @@ impl AccountRuntime for MatrixRuntime {
                     session
                         .sync
                         .until_caught_up(session.crypto.catch_up(), &session.timelines)
-                        .await
+                        .await;
+                    // An account that never comes to the front has no other
+                    // chance to show its name and avatar in the switcher.
+                    let caught_up = *session.sync.subscribe_to_caught_up().borrow();
+                    session.account.own_profile.settled_for(caught_up).await;
                 }
                 // Only the end of the account leaves it without one.
                 None => std::future::pending().await,
@@ -107,6 +111,7 @@ impl AccountRuntime for MatrixRuntime {
             let session = account.session()?;
             session.sync.stop_syncing().await;
             session.timelines.settled().await;
+            session.account.own_profile.until_noticed().await;
             if session.sync.has_whole_list() {
                 Some(multi::total_of(&session.rooms.snapshot().rows))
             } else {

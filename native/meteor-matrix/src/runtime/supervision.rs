@@ -214,6 +214,12 @@ impl SyncControl {
         self.history_gaps.send_modify(|count| *count += 1);
     }
 
+    /// Changes whenever the room list is up to date again, the first time
+    /// included.
+    pub(crate) fn subscribe_to_caught_up(&self) -> watch::Receiver<u64> {
+        self.caught_up.subscribe()
+    }
+
     /// Changes with every sign of life from the server.
     pub(crate) fn subscribe_to_reachable(&self) -> watch::Receiver<u64> {
         self.reachable.subscribe()
@@ -420,6 +426,13 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
         running.session.clone(),
     ));
     tasks.spawn(crate::ops::follow_new_devices(running.session.clone()));
+    tasks.spawn(crate::ops::keep_own_profile(
+        account.clone(),
+        running.session.clone(),
+        running.control().subscribe_to_caught_up(),
+        running.session.account.own_profile.subscribe_to_changes(),
+        running.control().subscribe_to_states(),
+    ));
     tasks.spawn(send::follow_uploads(RoomMessages::new(
         running.session.clone(),
     )));

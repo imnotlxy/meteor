@@ -19,6 +19,9 @@ use std::{
 use tokio::{sync::Mutex, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
+/// Where an account behind the one in front caught up, before it leaves.
+pub(crate) const BEHIND_CAUGHT_UP: &str = "accounts.behind.caught_up";
+
 /// Which accounts stay online while another one is in front.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncPolicy {
@@ -404,6 +407,7 @@ impl AccountManager {
                 () = ended.cancelled() => return,
                 () = self.runtime.caught_up(account) => {}
             }
+            crate::crypto::pause::at(BEHIND_CAUGHT_UP).await;
             // Nothing can bring the account to the front under this, and
             // winding down waits for nothing the server has to answer.
             let _moves = tokio::select! {
@@ -872,11 +876,9 @@ pub(crate) fn account_summary(
         .or_else(|| Some((card.user_id.clone()?, card.homeserver_url.clone()?)))?;
     let needs_sign_in = dir.waits_for_sign_in(&card);
     let unread = live_unread.unwrap_or(card.unread);
-    let avatar_file = dir.avatar_file();
-    let avatar_path = (card.avatar_url.is_some()
-        && card.avatar_file_url == card.avatar_url
-        && avatar_file.is_file())
-    .then(|| avatar_file.to_string_lossy().into_owned());
+    let avatar_path = dir
+        .kept_avatar(&card)
+        .map(|file| file.to_string_lossy().into_owned());
     Some(AccountSummaryData {
         id: dir.id()?.to_owned(),
         user_id,

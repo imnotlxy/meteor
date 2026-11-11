@@ -125,6 +125,14 @@ class Actor {
     return minted['login_token'] as String;
   }
 
+  /// Makes [displayName] this actor's display name in every room joined from
+  /// now on.
+  Future<void> setDisplayName(String displayName) => _request(
+    'PUT',
+    '$_clientApi/profile/${Uri.encodeComponent(userId)}/displayname',
+    {'displayname': displayName},
+  );
+
   /// Makes [avatarUrl] this actor's avatar in every room joined from now on.
   Future<void> setAvatar(String avatarUrl) => _request(
     'PUT',

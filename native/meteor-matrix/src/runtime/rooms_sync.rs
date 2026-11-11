@@ -10,7 +10,7 @@ use super::{
     supervision::{PairEnd, Running, reload_members_of},
 };
 use crate::crypto::{RoomTimeline, pause};
-use crate::ops::publish_account_changes;
+use crate::ops::{ProfileSign, publish_account_changes};
 use crate::rooms::{ApplyOutcome, RoomCountWatch, RowHolds};
 use crate::rtc::{is_decline_type, is_notification_type};
 use crate::timelines::Commit;
@@ -21,7 +21,7 @@ use meteor_sync::{
     Connection, Generation, Recovery, RequestInput, RequestToken, SubscriptionChange, SyncBatch,
 };
 use ruma::{
-    MilliSecondsSinceUnixEpoch, OwnedRoomId,
+    MilliSecondsSinceUnixEpoch, OwnedRoomId, UserId,
     events::{AnySyncTimelineEvent, room::member::MembershipState},
     serde::Raw,
 };
@@ -279,6 +279,9 @@ fn after_commit(
                 membership: membership_data(&membership),
             }));
     }
+    let machine = running.session.crypto.machine();
+    let own_profile = own_profile_signs(batch, machine.user_id());
+    running.session.account.own_profile.note_signs(own_profile);
     running.room_changes.tell(synced_changes(batch));
     let known = running.session.rooms.snapshot().rows.len();
     if count_watch.on_sync(batch.list_count, known) {
@@ -319,6 +322,20 @@ fn has_member_event<T>(events: &[Raw<T>]) -> bool {
     events.iter().any(|event| {
         event.get_field::<String>("type").ok().flatten().as_deref() == Some(MEMBER_EVENT)
     })
+}
+
+/// The state a room comes with tells nothing new, nor does the history a
+/// room comes with at first, but a profile change goes into the timeline of
+/// every room.
+fn own_profile_signs(batch: &SyncBatch, user_id: &UserId) -> Vec<ProfileSign> {
+    let told = batch.profiles.get(user_id);
+    let from_extension = told.and_then(|update| ProfileSign::from_update(update, user_id));
+    let rooms = batch.rooms.values().filter_map(|room| room.room.as_ref());
+    let from_timelines = rooms
+        .filter(|room| room.initial != Some(true))
+        .flat_map(|room| room.timeline.iter())
+        .filter_map(|event| ProfileSign::from_member_event(event, user_id));
+    from_extension.into_iter().chain(from_timelines).collect()
 }
 
 fn synced_changes(batch: &SyncBatch) -> SyncedChanges {
