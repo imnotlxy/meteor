@@ -16,6 +16,7 @@ import 'matrix_rtc_key_provider.dart';
 import 'media_projection_shares.dart';
 import 'screen_cast_capture.dart';
 import 'screen_cast_portal.dart';
+import 'screen_source_watcher.dart';
 import 'system_screen_picker.dart';
 
 const _connectOptions = ConnectOptions(autoSubscribe: true);
@@ -136,6 +137,7 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
         _systemPicker ??
         MediaProjectionShares.native ??
         NativeScreenCastPortal.native,
+    sources: NativeScreenSourceWatcher.native,
     publish: (tracks) async {
       final participant = _room.localParticipant;
       if (_disposed || participant == null) {

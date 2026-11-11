@@ -23,7 +23,7 @@ enum ScreenSharePicker {
   /// macOS: the app asks nothing itself, which would only ask twice.
   system,
 
-  /// Nothing does unless the app asks, as on X11.
+  /// Nothing does unless the app asks, as on X11 and Windows.
   app,
 }
 
@@ -34,12 +34,14 @@ class ScreenSharePlatform {
 
   final ScreenSharePicker picker;
 
-  /// Whether a share also sends what the system plays. Not on Linux, where
-  /// WebRTC could only take everything the default output plays, the
-  /// call's own sound with it, which would play the others their own voices
-  /// back, not on Android, where WebRTC captures the screen's picture
-  /// only, and not on macOS, where flutter_webrtc takes no sound from
-  /// outside for a track.
+  /// Whether a share also sends what the system plays. On Windows
+  /// flutter_webrtc takes what every other app plays for a screen, and what
+  /// the window's app plays for a window, so the call's own sound is never
+  /// sent back. Not on Linux, where WebRTC could only take everything the
+  /// default output plays, the call's own sound with it, which would play
+  /// the others their own voices back, not on Android, where WebRTC
+  /// captures the screen's picture only, and not on macOS, where
+  /// flutter_webrtc takes no sound from outside for a track.
   final bool systemAudio;
 
   bool get supported => picker != ScreenSharePicker.unsupported;
@@ -49,6 +51,7 @@ class ScreenSharePlatform {
     linux: Platform.isLinux,
     android: Platform.isAndroid,
     macos: Platform.isMacOS,
+    windows: Platform.isWindows,
     environment: Platform.environment,
     portal: NativeScreenCastPortal.native != null,
   );
@@ -62,8 +65,15 @@ class ScreenSharePlatform {
     required bool portal,
     bool android = false,
     bool macos = false,
+    bool windows = false,
   }) {
     if (linux) return _linux(environment, portal: portal);
+    if (windows) {
+      return const ScreenSharePlatform(
+        picker: ScreenSharePicker.app,
+        systemAudio: true,
+      );
+    }
     return ScreenSharePlatform(
       picker: android || macos
           ? ScreenSharePicker.system

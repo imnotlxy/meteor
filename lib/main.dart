@@ -23,6 +23,7 @@ import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/call/call_system.dart';
 import 'package:meteor/services/call/camera_portal.dart';
 import 'package:meteor/services/call/camera_question_exit.dart';
+import 'package:meteor/services/call/screen_source_watcher.dart';
 import 'package:meteor/services/call/system_screen_picker.dart';
 import 'package:meteor/services/chat_backgrounds.dart';
 import 'package:meteor/services/composer_drafts.dart';
@@ -71,6 +72,7 @@ Future<void> main() async {
   unawaited(SystemLinks(MatrixLinkRouter.instance).listen());
   unawaited(IncomingShares.instance.listen());
   SystemScreenPicker.attach();
+  NativeScreenSourceWatcher.attach();
   final dataDir = await AppDataDirectory.resolve();
   MeteorNative.initialize();
   await NotificationService.instance.init();

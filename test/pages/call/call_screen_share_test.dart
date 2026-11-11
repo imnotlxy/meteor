@@ -969,6 +969,18 @@ void main() {
       expect(platform.supported, isTrue);
     });
 
+    test('Windows asks in the app, and shares what the system plays', () {
+      final platform = ScreenSharePlatform.detect(
+        linux: false,
+        windows: true,
+        environment: const {},
+        portal: false,
+      );
+      expect(platform.picker, ScreenSharePicker.app);
+      expect(platform.systemAudio, isTrue);
+      expect(platform.supported, isTrue);
+    });
+
     test('Linux shares no system audio', () {
       for (final type in ['x11', 'wayland']) {
         final platform = ScreenSharePlatform.detect(

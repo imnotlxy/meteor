@@ -11,6 +11,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   livekit_client
   meteor_gstreamer
   meteor_media
+  meteor_screen_share
   record_windows
   url_launcher_windows
 )

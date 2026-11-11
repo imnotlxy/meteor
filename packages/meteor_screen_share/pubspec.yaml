@@ -1,5 +1,5 @@
 name: meteor_screen_share
-description: Shares a screen or window the user picks at the macOS system picker, as a WebRTC track.
+description: Shares a screen or window the user picks at the macOS system picker, as a WebRTC track, and tells when a screen or window shared on Windows goes away.
 version: 0.1.0
 publish_to: none
 resolution: workspace
@@ -26,3 +26,5 @@ flutter:
     platforms:
       macos:
         pluginClass: MeteorScreenSharePlugin
+      windows:
+        pluginClass: MeteorScreenSharePluginCApi

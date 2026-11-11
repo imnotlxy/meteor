@@ -14,6 +14,7 @@
 #include <livekit_client/live_kit_plugin.h>
 #include <meteor_gstreamer/meteor_gstreamer_plugin_c_api.h>
 #include <meteor_media/meteor_media_plugin_c_api.h>
+#include <meteor_screen_share/meteor_screen_share_plugin_c_api.h>
 #include <record_windows/record_windows_plugin_c_api.h>
 #include <url_launcher_windows/url_launcher_windows.h>
 
@@ -34,6 +35,8 @@ void RegisterPlugins(flutter::PluginRegistry* registry) {
       registry->GetRegistrarForPlugin("MeteorGstreamerPluginCApi"));
   MeteorMediaPluginCApiRegisterWithRegistrar(
       registry->GetRegistrarForPlugin("MeteorMediaPluginCApi"));
+  MeteorScreenSharePluginCApiRegisterWithRegistrar(
+      registry->GetRegistrarForPlugin("MeteorScreenSharePluginCApi"));
   RecordWindowsPluginCApiRegisterWithRegistrar(
       registry->GetRegistrarForPlugin("RecordWindowsPluginCApi"));
   UrlLauncherWindowsRegisterWithRegistrar(

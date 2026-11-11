@@ -44,6 +44,39 @@ class _FakePortal implements ScreenCastPortal {
   }
 }
 
+class _FakeWatch implements ScreenShareSourceWatch {
+  _FakeWatch(this.source);
+
+  final String source;
+  final _gone = Completer<void>();
+  var closes = 0;
+
+  @override
+  Future<void> get gone => _gone.future;
+
+  /// As the window is closed or the display goes away.
+  void goAway() {
+    if (!_gone.isCompleted) _gone.complete();
+  }
+
+  @override
+  void close() {
+    closes++;
+    goAway();
+  }
+}
+
+class _FakeWatcher implements ScreenShareSourceWatcher {
+  final watches = <_FakeWatch>[];
+
+  @override
+  ScreenShareSourceWatch watch(String source) {
+    final watch = _FakeWatch(source);
+    watches.add(watch);
+    return watch;
+  }
+}
+
 void main() {
   group('capturer', () {
     late _FakePortal portal;
@@ -522,6 +555,151 @@ void main() {
       }
 
       expect([for (final share in portal.shares) share.closes], [1, 1, 1]);
+    });
+  });
+
+  group('room share of a source the app names', () {
+    late _FakeWatcher watcher;
+    late List<String> log;
+    late List<ScreenCastEnd> lost;
+    late RoomScreenShare<String> share;
+    Future<String> capture(String source) async => 'tracks of $source';
+    RoomScreenShare<String> shareWith({
+      Future<void> Function(String tracks)? publish,
+    }) => RoomScreenShare<String>(
+      portal: null,
+      sources: watcher,
+      publish: publish ?? (tracks) async => log.add('publish $tracks'),
+      unpublish: (tracks) async => log.add('unpublish $tracks'),
+      release: (tracks) async => log.add('release $tracks'),
+      onLost: lost.add,
+    );
+    setUp(() {
+      watcher = _FakeWatcher();
+      log = [];
+      lost = [];
+      share = shareWith();
+    });
+
+    test('is watched from before it is captured', () async {
+      final watched = <int>[];
+      await share.start((source) async {
+        watched.add(watcher.watches.length);
+        return capture(source);
+      }, source: 'window-7');
+
+      expect(watched, [1]);
+      expect(watcher.watches.single.source, 'window-7');
+      expect(watcher.watches.single.closes, 0);
+      expect(share.sharing, isTrue);
+    });
+
+    test(
+      'ends, with nothing told as lost, once its source goes away',
+      () async {
+        await share.start(capture, source: 'window-7');
+
+        watcher.watches.single.goAway();
+        await pumpEventQueue();
+
+        expect(log, [
+          'publish tracks of window-7',
+          'unpublish tracks of window-7',
+        ]);
+        expect(share.sharing, isFalse);
+        expect(lost, isEmpty, reason: 'nothing went wrong');
+      },
+    );
+
+    test('that went away while it was captured ends once it is sent', () async {
+      await share.start((source) async {
+        watcher.watches.single.goAway();
+        return capture(source);
+      }, source: 'window-7');
+      await pumpEventQueue();
+
+      expect(log, [
+        'publish tracks of window-7',
+        'unpublish tracks of window-7',
+      ]);
+      expect(share.sharing, isFalse);
+    });
+
+    test(
+      'that went away while it was published ends once it is sent',
+      () async {
+        final publishing = Completer<void>();
+        final share = shareWith(
+          publish: (tracks) async {
+            await publishing.future;
+            log.add('publish $tracks');
+          },
+        );
+        final starting = share.start(capture, source: 'window-7');
+        await pumpEventQueue();
+
+        watcher.watches.single.goAway();
+        await pumpEventQueue();
+        publishing.complete();
+        await starting;
+        await pumpEventQueue();
+
+        expect(log, [
+          'publish tracks of window-7',
+          'unpublish tracks of window-7',
+        ]);
+        expect(share.sharing, isFalse);
+      },
+    );
+
+    for (final (name, giveUp) in [
+      ('stopping', (RoomScreenShare<String> share) => share.stop()),
+      ('closing', (RoomScreenShare<String> share) => share.close()),
+    ]) {
+      test('$name stops watching', () async {
+        await share.start(capture, source: 'window-7');
+
+        await giveUp(share);
+
+        expect(log.last, 'unpublish tracks of window-7');
+        expect(watcher.watches.single.closes, 1);
+      });
+    }
+
+    test('a source that cannot be captured is not watched any more', () async {
+      await expectLater(
+        share.start((_) async => throw StateError('no capture'), source: 's'),
+        throwsStateError,
+      );
+
+      expect(watcher.watches.single.closes, 1);
+    });
+
+    test('a capture given up meanwhile is released and not watched any '
+        'more', () async {
+      final captured = Completer<String>();
+      final starting = share.start((_) => captured.future, source: 'window-7');
+      await pumpEventQueue();
+
+      await share.stop();
+      captured.complete('tracks of window-7');
+      await starting;
+
+      expect(log, ['release tracks of window-7']);
+      expect(watcher.watches.single.closes, 1);
+    });
+
+    test('a source gone after the share was stopped ends nothing started '
+        'since', () async {
+      await share.start(capture, source: 'window-7');
+      await share.stop();
+      await share.start(capture, source: 'window-8');
+
+      watcher.watches.first.goAway();
+      await pumpEventQueue();
+
+      expect(share.sharing, isTrue);
+      expect(log.last, 'publish tracks of window-8');
     });
   });
 }

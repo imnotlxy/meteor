@@ -115,3 +115,13 @@ A shared window the user closes while its app runs on, or minimizes, only suspen
 macOS does not tell a plugin that its engine goes away. What is captured ends when the plugin is released, when the app terminates, and when a Dart side starts (`MeteorScreenShare.attach` at startup), which covers a hot restart that left a capture nobody can stop.
 
 The plugin's logic that needs no Flutter has checks in `packages/meteor_screen_share/macos/checks/main.swift`; its header says how to run them.
+
+## Windows capture
+
+On Windows the share is captured by flutter_webrtc's `getDisplayMedia` with the source the user picks in the app's own picker (`ScreenSharePicker.app`), which lists flutter_webrtc's desktop sources with their thumbnails, as on X11. A screen is captured with DXGI desktop duplication, falling back to GDI, and a window with GDI; the shared window is brought to the front when the share starts. Windows' own `GraphicsCapturePicker` is not used: what it picks names no window or monitor flutter_webrtc could capture, and flutter_webrtc offers no way to publish frames captured elsewhere.
+
+flutter_webrtc tells Dart nothing when its capture stops. So `packages/meteor_screen_share` watches the picked source (`ScreenSourceWatch`) and the call ends the share when it goes away (`RoomScreenShare.sources`): a window once it is closed, its process exits, or it is minimized, hidden or cloaked (as on another virtual desktop), and a screen once its display device is no longer active. WebRTC captures a window it cannot see as a 1x1 frame, which flutter_webrtc's pipeline fails on and never sends anything again, so ending the share there is the only way the call does not go on showing a frozen frame. The watches of a Dart side a hot restart replaced are dropped when the new one starts.
+
+`systemAudio` is on: sharing a screen also captures what other apps play, sharing a window what the window's app plays, and never the call's own sound (process loopback, Windows 10 2004 or later). If the system refuses the loopback, the share has no sound.
+
+The MSIX package declares no capability for any of this.

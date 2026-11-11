@@ -48,6 +48,7 @@ void main() {
     },
     'packages/meteor_screen_share': {
       'screen_share': {macos},
+      'screen_sources': {windows},
     },
     'packages/meteor_speech': {
       'audio_transcription': {ios, macos},
