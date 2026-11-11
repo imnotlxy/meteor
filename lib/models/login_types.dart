@@ -14,6 +14,13 @@ class LoginTypes {
   final bool ssoOauthAwarePreferred;
   final List<SsoIdentityProvider> ssoIdentityProviders;
 
+  /// This device can sign in by scanning the QR code of one that already
+  /// is, ...
+  final bool supportsQrLogin;
+
+  /// ... and can show a code for that device to scan as well.
+  final bool qrLoginCanShow;
+
   const LoginTypes({
     required this.homeserverUrl,
     required this.supportsPassword,
@@ -21,6 +28,8 @@ class LoginTypes {
     required this.supportsOauth,
     required this.ssoOauthAwarePreferred,
     required this.ssoIdentityProviders,
+    this.supportsQrLogin = false,
+    this.qrLoginCanShow = false,
   });
 
   factory LoginTypes.fromJson(JsonMap json) {
@@ -34,6 +43,8 @@ class LoginTypes {
         'ssoIdentityProviders',
         SsoIdentityProvider.fromJson,
       ),
+      supportsQrLogin: json.boolean('supportsQrLogin'),
+      qrLoginCanShow: json.boolean('qrLoginCanShow'),
     );
   }
 }

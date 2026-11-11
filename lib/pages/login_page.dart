@@ -8,9 +8,11 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/models/login_types.dart';
+import 'package:meteor/pages/qr_login_page.dart';
 import 'package:meteor/pages/share_target_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/account_switcher.dart';
+import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 import 'package:meteor_files/meteor_files.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -360,12 +362,73 @@ class _LoginMethodsPage extends StatelessWidget {
                         signInAgainAs: signInAgainAs,
                       ),
                   ],
+                  // Which account the other device lets this one into can't
+                  // be asked for, so signing in again goes without.
+                  if (signInAgainAs == null)
+                    _QrLoginEntry(
+                      serverNameOrUrl: probeResult.homeserverUrl,
+                      serverLetsScan: probeResult.supportsQrLogin,
+                      canShow: probeResult.qrLoginCanShow,
+                    ),
                 ],
               ),
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Offers to sign in with the help of a signed-in device, where the server
+/// has what that takes and this device can do its part: scan with a camera,
+/// or show a code.
+class _QrLoginEntry extends StatefulWidget {
+  const _QrLoginEntry({
+    required this.serverNameOrUrl,
+    required this.serverLetsScan,
+    required this.canShow,
+  });
+
+  final String serverNameOrUrl;
+  final bool serverLetsScan;
+  final bool canShow;
+
+  @override
+  State<_QrLoginEntry> createState() => _QrLoginEntryState();
+}
+
+class _QrLoginEntryState extends State<_QrLoginEntry> {
+  late final Future<bool> _hasCamera = widget.serverLetsScan
+      ? canScanQrCodes()
+      : Future.value(false);
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder(
+      future: _hasCamera,
+      builder: (context, hasCamera) {
+        final canScan = hasCamera.data ?? false;
+        if (!hasCamera.hasData || !(canScan || widget.canShow)) {
+          return const SizedBox.shrink();
+        }
+        return Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => QrLoginPage.signIn(
+                  serverNameOrUrl: widget.serverNameOrUrl,
+                  canScan: canScan,
+                  canShow: widget.canShow,
+                ),
+              ),
+            ),
+            icon: const Icon(Icons.qr_code_2_rounded),
+            label: Text(context.l10n.qrLoginSignInEntry),
+          ),
+        );
+      },
     );
   }
 }

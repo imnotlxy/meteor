@@ -6951,4 +6951,144 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get callScreenShareSourcesFailed =>
       'The screens and windows could not be listed.';
+
+  @override
+  String get qrLoginSignInEntry => 'Sign in with QR code';
+
+  @override
+  String get qrLoginLetInEntry => 'Sign in another device';
+
+  @override
+  String get qrLoginLetInEntrySubtitle =>
+      'Use a QR code to sign in a new device with this one';
+
+  @override
+  String get qrLoginScanSignedInDevice =>
+      'On a device that is already signed in, choose to sign in another device, and scan the QR code it shows.';
+
+  @override
+  String get qrLoginScanNewDevice =>
+      'On the new device, choose to sign in with a QR code, and scan the code it shows.';
+
+  @override
+  String get qrLoginShowToSignedInDevice =>
+      'Scan this code with a device that is already signed in, after choosing to sign in another device there.';
+
+  @override
+  String get qrLoginShowToNewDevice =>
+      'Scan this code with the device you want to sign in.';
+
+  @override
+  String get qrLoginQrCodeLabel => 'QR code for signing in';
+
+  @override
+  String get qrLoginShowInstead => 'Show a QR code instead';
+
+  @override
+  String get qrLoginScanInstead => 'Scan a QR code instead';
+
+  @override
+  String get qrLoginNotALoginCode => 'This is not a QR code for signing in.';
+
+  @override
+  String get qrLoginCodeOfNewDevice =>
+      'This code is from a device that is signing in as well. Scan the code of a signed-in device.';
+
+  @override
+  String get qrLoginCodeOfSignedInDevice =>
+      'This code is from a signed-in device. Scan the code the new device shows.';
+
+  @override
+  String get qrLoginConnecting => 'Connecting…';
+
+  @override
+  String get qrLoginEnterCheckCode =>
+      'Enter the two-digit code the other device shows.';
+
+  @override
+  String get qrLoginCheckCodeLabel => 'Check code';
+
+  @override
+  String get qrLoginCheckCodeHint =>
+      'Enter it on the other device when it asks.';
+
+  @override
+  String get qrLoginUserCodeLabel => 'Confirmation code';
+
+  @override
+  String get qrLoginUserCodeHint =>
+      'Your account\'s page opens on the other device. Approve there only if it shows this code.';
+
+  @override
+  String get qrLoginWaitingForOtherDevice => 'Waiting for the other device…';
+
+  @override
+  String get qrLoginApproveOnAccountPage =>
+      'Approve the new device on your account\'s page, and make sure the code there matches the one the new device shows.';
+
+  @override
+  String get qrLoginOpenAccountPageAgain => 'Open the page again';
+
+  @override
+  String get qrLoginSigningIn => 'Signing in…';
+
+  @override
+  String get qrLoginSettingUpNewDevice => 'Setting up the new device…';
+
+  @override
+  String get qrLoginSignedInTitle => 'Signed in';
+
+  @override
+  String get qrLoginLetInDoneTitle => 'The new device is signed in';
+
+  @override
+  String get qrLoginLetInDoneMessage =>
+      'It is verified and can read your encrypted messages.';
+
+  @override
+  String get qrLoginFailedTitle => 'Could not sign in with the QR code';
+
+  @override
+  String get qrLoginCancelled => 'The sign-in was cancelled.';
+
+  @override
+  String get qrLoginOtherDeviceCancelled =>
+      'The other device cancelled the sign-in.';
+
+  @override
+  String get qrLoginDeclined => 'The new device was not approved.';
+
+  @override
+  String get qrLoginExpired => 'The sign-in took too long and has expired.';
+
+  @override
+  String get qrLoginInsecure =>
+      'The connection between the two devices could not be secured. Make sure nobody else can see the code, and try again.';
+
+  @override
+  String get qrLoginWrongCheckCode => 'The check code did not match.';
+
+  @override
+  String get qrLoginUnsupported =>
+      'The homeserver or the other device does not support signing in this way.';
+
+  @override
+  String get qrLoginDeviceAlreadyExists =>
+      'The new device is already signed in.';
+
+  @override
+  String get qrLoginDeviceNotFound =>
+      'The new device did not show up in your account.';
+
+  @override
+  String get qrLoginCannotOpenAccountPage =>
+      'Your account\'s page could not be opened.';
+
+  @override
+  String get qrLoginNotVerified =>
+      'This device is not verified, so it cannot pass your encryption keys on. Verify it first.';
+
+  @override
+  String get qrLoginOtherDeviceFailed =>
+      'Something went wrong on the other device.';
 }

@@ -24,6 +24,7 @@ import 'package:meteor/models/message_edit_history.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/notification_defaults.dart';
 import 'package:meteor/models/pinned_messages.dart';
+import 'package:meteor/models/qr_login.dart';
 import 'package:meteor/models/room_details.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_member.dart';
@@ -1923,6 +1924,18 @@ abstract base class AccountCommands {
     'canScanQrCode': canScanQrCode,
   });
 
+  /// Whether this account can let a new device in over a QR code.
+  Future<QrLoginSupport> qrLoginSupport() =>
+      _decode('qr_login_support', const {}, QrLoginSupport.fromJson);
+
+  /// Lets a new device into this account: with the QR code it shows in
+  /// [scanned], or else by showing one for it to scan. Answers the attempt
+  /// `qr_login_progress` tells of.
+  Future<int> qrLoginGrant({Uint8List? scanned}) async {
+    final result = await _run('qr_login_grant', const {}, scanned);
+    return result.value as int;
+  }
+
   /// Hands over the content of the other device's QR code the user scanned,
   /// see [VerificationFlow.canScanQrCode].
   Future<QrScanResult> scanQrVerification({
@@ -2193,6 +2206,36 @@ final class ForegroundHub extends AccountCommands {
     'homeserverUrl': homeserverUrl,
     'mxcUri': mxcUri,
   });
+
+  /// Signs in with the help of a signed-in device, see [QrLoginProgress]:
+  /// with the QR code of that device in [scanned], or else by showing one
+  /// for it to scan. Answers the attempt `qr_login_progress` tells of; one
+  /// that succeeds also ends in `login_completed`.
+  Future<int> qrLoginStart({
+    required String serverNameOrUrl,
+    Uint8List? scanned,
+  }) async {
+    final result = await _noAccount._run('qr_login_start', {
+      'serverNameOrUrl': serverNameOrUrl,
+    }, scanned);
+    return result.value as int;
+  }
+
+  /// The two digits the device that scanned shows.
+  Future<void> qrLoginCheckCode(int attempt, String code) => _noAccount._call(
+    'qr_login_check_code',
+    {'attempt': attempt, 'code': code},
+  );
+
+  /// Whether [QrLoginProgress.verificationUri] could be put before the user.
+  Future<void> qrLoginVerificationOpened(int attempt, {required bool opened}) =>
+      _noAccount._call('qr_login_verification_opened', {
+        'attempt': attempt,
+        'opened': opened,
+      });
+
+  Future<void> qrLoginCancel(int attempt) =>
+      _noAccount._call('qr_login_cancel', {'attempt': attempt});
 
   Future<void> oauthAbortLogin(int attempt) =>
       _noAccount._call('oauth_abort_login', {'attempt': attempt});
@@ -2486,6 +2529,13 @@ final class ForegroundEvents extends AccountEventStreams {
       errorCode: errorCode == null ? null : HubErrorCode.fromWire(errorCode),
     );
   });
+
+  /// Every step of the attempts started with `Hub.qrLoginStart` and
+  /// `AccountCommands.qrLoginGrant`.
+  Stream<QrLoginProgress> get qrLoginProgress => _on(
+    'qr_login_progress',
+    (payload) => QrLoginProgress.fromJson(payload as JsonMap),
+  );
 
   /// The attempt of a browser login that came back and is being exchanged for
   /// a session: it can't be cancelled any more and ends with [loginCompleted].

@@ -4981,5 +4981,54 @@
   "callScreenShareSourcesFailed": "The screens and windows could not be listed.",
   "@callScreenShareSourcesFailed": {
     "description": "Screen share dialog when listing failed."
-  }
+  },
+  "qrLoginSignInEntry": "Sign in with QR code",
+  "@qrLoginSignInEntry": {
+    "description": "Login page button and the title of the page it opens."
+  },
+  "qrLoginLetInEntry": "Sign in another device",
+  "@qrLoginLetInEntry": {
+    "description": "Devices settings row and the title of the page it opens."
+  },
+  "qrLoginLetInEntrySubtitle": "Use a QR code to sign in a new device with this one",
+  "qrLoginScanSignedInDevice": "On a device that is already signed in, choose to sign in another device, and scan the QR code it shows.",
+  "qrLoginScanNewDevice": "On the new device, choose to sign in with a QR code, and scan the code it shows.",
+  "qrLoginShowToSignedInDevice": "Scan this code with a device that is already signed in, after choosing to sign in another device there.",
+  "qrLoginShowToNewDevice": "Scan this code with the device you want to sign in.",
+  "qrLoginQrCodeLabel": "QR code for signing in",
+  "@qrLoginQrCodeLabel": {
+    "description": "Semantic label of the QR code."
+  },
+  "qrLoginShowInstead": "Show a QR code instead",
+  "qrLoginScanInstead": "Scan a QR code instead",
+  "qrLoginNotALoginCode": "This is not a QR code for signing in.",
+  "qrLoginCodeOfNewDevice": "This code is from a device that is signing in as well. Scan the code of a signed-in device.",
+  "qrLoginCodeOfSignedInDevice": "This code is from a signed-in device. Scan the code the new device shows.",
+  "qrLoginConnecting": "Connecting…",
+  "qrLoginEnterCheckCode": "Enter the two-digit code the other device shows.",
+  "qrLoginCheckCodeLabel": "Check code",
+  "qrLoginCheckCodeHint": "Enter it on the other device when it asks.",
+  "qrLoginUserCodeLabel": "Confirmation code",
+  "qrLoginUserCodeHint": "Your account's page opens on the other device. Approve there only if it shows this code.",
+  "qrLoginWaitingForOtherDevice": "Waiting for the other device…",
+  "qrLoginApproveOnAccountPage": "Approve the new device on your account's page, and make sure the code there matches the one the new device shows.",
+  "qrLoginOpenAccountPageAgain": "Open the page again",
+  "qrLoginSigningIn": "Signing in…",
+  "qrLoginSettingUpNewDevice": "Setting up the new device…",
+  "qrLoginSignedInTitle": "Signed in",
+  "qrLoginLetInDoneTitle": "The new device is signed in",
+  "qrLoginLetInDoneMessage": "It is verified and can read your encrypted messages.",
+  "qrLoginFailedTitle": "Could not sign in with the QR code",
+  "qrLoginCancelled": "The sign-in was cancelled.",
+  "qrLoginOtherDeviceCancelled": "The other device cancelled the sign-in.",
+  "qrLoginDeclined": "The new device was not approved.",
+  "qrLoginExpired": "The sign-in took too long and has expired.",
+  "qrLoginInsecure": "The connection between the two devices could not be secured. Make sure nobody else can see the code, and try again.",
+  "qrLoginWrongCheckCode": "The check code did not match.",
+  "qrLoginUnsupported": "The homeserver or the other device does not support signing in this way.",
+  "qrLoginDeviceAlreadyExists": "The new device is already signed in.",
+  "qrLoginDeviceNotFound": "The new device did not show up in your account.",
+  "qrLoginCannotOpenAccountPage": "Your account's page could not be opened.",
+  "qrLoginNotVerified": "This device is not verified, so it cannot pass your encryption keys on. Verify it first.",
+  "qrLoginOtherDeviceFailed": "Something went wrong on the other device."
 }

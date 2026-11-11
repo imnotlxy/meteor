@@ -114,6 +114,8 @@ void main() {
           'supportsOauth': true,
           'ssoOauthAwarePreferred': true,
           'ssoIdentityProviders': <Object>[],
+          'supportsQrLogin': false,
+          'qrLoginCanShow': false,
         },
         'oauth_login': (_) => _loginUrl(nextAttempt++),
       },
@@ -401,6 +403,8 @@ void main() {
         'supportsOauth': false,
         'ssoOauthAwarePreferred': false,
         'ssoIdentityProviders': providers,
+        'supportsQrLogin': false,
+        'qrLoginCanShow': false,
       };
       native.responses['sso_login'] = (_) => _loginUrl(nextAttempt++);
     }

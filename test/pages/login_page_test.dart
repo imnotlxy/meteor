@@ -57,6 +57,8 @@ void main() {
           'supportsOauth': false,
           'ssoOauthAwarePreferred': false,
           'ssoIdentityProviders': <Object>[],
+          'supportsQrLogin': false,
+          'qrLoginCanShow': false,
         },
       },
     );

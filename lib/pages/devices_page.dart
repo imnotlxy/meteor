@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/device_info.dart';
 import 'package:meteor/models/verification.dart';
+import 'package:meteor/pages/qr_login_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/services/sign_out.dart';
@@ -36,6 +37,9 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
   final Set<String> _busyDeviceIds = {};
   final Set<String> _finishedFlowIds = {};
 
+  /// How this device can let a new one in; nothing until the server said.
+  ({bool canScan, bool canShow})? _letIn;
+
   /// Resuming, finished verifications and device actions all reload, and an
   /// older list answering last would bring back a logged-out device.
   final RequestGeneration _deviceRequests = RequestGeneration();
@@ -46,6 +50,31 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _statusSubscription = HubEvents.verificationStatus.listen(_applyStatus);
     unawaited(_loadDevices());
+    unawaited(_loadLetIn());
+  }
+
+  /// A failure leaves the entry out, as on a server without the feature.
+  Future<void> _loadLetIn() async {
+    try {
+      final support = await Hub.qrLoginSupport();
+      final canScan = support.canScan && await canScanQrCodes();
+      if (!mounted || !(canScan || support.canShow)) return;
+      setState(() => _letIn = (canScan: canScan, canShow: support.canShow));
+    } on HubException {
+      return;
+    }
+  }
+
+  Future<void> _letInNewDevice() async {
+    final letIn = _letIn;
+    if (letIn == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            QrLoginPage.letIn(canScan: letIn.canScan, canShow: letIn.canShow),
+      ),
+    );
+    if (mounted) unawaited(_loadDevices());
   }
 
   @override
@@ -168,14 +197,21 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
           if (currentDevice != null)
             SliverSettingsGroup(
               title: context.l10n.devicesThisDevice,
-              itemCount: 1,
-              itemBuilder: (context, _) => _DeviceTile(
-                device: currentDevice,
-                isBusy: _busyDeviceIds.contains(currentDevice.deviceId),
-                onVerify: null,
-                onRename: () => _showRenameDialog(currentDevice),
-                onLogout: _logoutCurrentDevice,
-              ),
+              itemCount: _letIn == null ? 1 : 2,
+              itemBuilder: (context, index) => index == 1
+                  ? ListTile(
+                      leading: const Icon(Icons.qr_code_2_rounded),
+                      title: Text(context.l10n.qrLoginLetInEntry),
+                      subtitle: Text(context.l10n.qrLoginLetInEntrySubtitle),
+                      onTap: _letInNewDevice,
+                    )
+                  : _DeviceTile(
+                      device: currentDevice,
+                      isBusy: _busyDeviceIds.contains(currentDevice.deviceId),
+                      onVerify: null,
+                      onRename: () => _showRenameDialog(currentDevice),
+                      onLogout: _logoutCurrentDevice,
+                    ),
             ),
           SliverSettingsGroup(
             title: otherDevices.isEmpty

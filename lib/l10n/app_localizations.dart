@@ -11148,6 +11148,246 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The screens and windows could not be listed.'**
   String get callScreenShareSourcesFailed;
+
+  /// Login page button and the title of the page it opens.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in with QR code'**
+  String get qrLoginSignInEntry;
+
+  /// Devices settings row and the title of the page it opens.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in another device'**
+  String get qrLoginLetInEntry;
+
+  /// No description provided for @qrLoginLetInEntrySubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Use a QR code to sign in a new device with this one'**
+  String get qrLoginLetInEntrySubtitle;
+
+  /// No description provided for @qrLoginScanSignedInDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'On a device that is already signed in, choose to sign in another device, and scan the QR code it shows.'**
+  String get qrLoginScanSignedInDevice;
+
+  /// No description provided for @qrLoginScanNewDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'On the new device, choose to sign in with a QR code, and scan the code it shows.'**
+  String get qrLoginScanNewDevice;
+
+  /// No description provided for @qrLoginShowToSignedInDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan this code with a device that is already signed in, after choosing to sign in another device there.'**
+  String get qrLoginShowToSignedInDevice;
+
+  /// No description provided for @qrLoginShowToNewDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan this code with the device you want to sign in.'**
+  String get qrLoginShowToNewDevice;
+
+  /// Semantic label of the QR code.
+  ///
+  /// In en, this message translates to:
+  /// **'QR code for signing in'**
+  String get qrLoginQrCodeLabel;
+
+  /// No description provided for @qrLoginShowInstead.
+  ///
+  /// In en, this message translates to:
+  /// **'Show a QR code instead'**
+  String get qrLoginShowInstead;
+
+  /// No description provided for @qrLoginScanInstead.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan a QR code instead'**
+  String get qrLoginScanInstead;
+
+  /// No description provided for @qrLoginNotALoginCode.
+  ///
+  /// In en, this message translates to:
+  /// **'This is not a QR code for signing in.'**
+  String get qrLoginNotALoginCode;
+
+  /// No description provided for @qrLoginCodeOfNewDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'This code is from a device that is signing in as well. Scan the code of a signed-in device.'**
+  String get qrLoginCodeOfNewDevice;
+
+  /// No description provided for @qrLoginCodeOfSignedInDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'This code is from a signed-in device. Scan the code the new device shows.'**
+  String get qrLoginCodeOfSignedInDevice;
+
+  /// No description provided for @qrLoginConnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting…'**
+  String get qrLoginConnecting;
+
+  /// No description provided for @qrLoginEnterCheckCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the two-digit code the other device shows.'**
+  String get qrLoginEnterCheckCode;
+
+  /// No description provided for @qrLoginCheckCodeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Check code'**
+  String get qrLoginCheckCodeLabel;
+
+  /// No description provided for @qrLoginCheckCodeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter it on the other device when it asks.'**
+  String get qrLoginCheckCodeHint;
+
+  /// No description provided for @qrLoginUserCodeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirmation code'**
+  String get qrLoginUserCodeLabel;
+
+  /// No description provided for @qrLoginUserCodeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Your account\'s page opens on the other device. Approve there only if it shows this code.'**
+  String get qrLoginUserCodeHint;
+
+  /// No description provided for @qrLoginWaitingForOtherDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for the other device…'**
+  String get qrLoginWaitingForOtherDevice;
+
+  /// No description provided for @qrLoginApproveOnAccountPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Approve the new device on your account\'s page, and make sure the code there matches the one the new device shows.'**
+  String get qrLoginApproveOnAccountPage;
+
+  /// No description provided for @qrLoginOpenAccountPageAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Open the page again'**
+  String get qrLoginOpenAccountPageAgain;
+
+  /// No description provided for @qrLoginSigningIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Signing in…'**
+  String get qrLoginSigningIn;
+
+  /// No description provided for @qrLoginSettingUpNewDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Setting up the new device…'**
+  String get qrLoginSettingUpNewDevice;
+
+  /// No description provided for @qrLoginSignedInTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Signed in'**
+  String get qrLoginSignedInTitle;
+
+  /// No description provided for @qrLoginLetInDoneTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'The new device is signed in'**
+  String get qrLoginLetInDoneTitle;
+
+  /// No description provided for @qrLoginLetInDoneMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'It is verified and can read your encrypted messages.'**
+  String get qrLoginLetInDoneMessage;
+
+  /// No description provided for @qrLoginFailedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not sign in with the QR code'**
+  String get qrLoginFailedTitle;
+
+  /// No description provided for @qrLoginCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'The sign-in was cancelled.'**
+  String get qrLoginCancelled;
+
+  /// No description provided for @qrLoginOtherDeviceCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'The other device cancelled the sign-in.'**
+  String get qrLoginOtherDeviceCancelled;
+
+  /// No description provided for @qrLoginDeclined.
+  ///
+  /// In en, this message translates to:
+  /// **'The new device was not approved.'**
+  String get qrLoginDeclined;
+
+  /// No description provided for @qrLoginExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'The sign-in took too long and has expired.'**
+  String get qrLoginExpired;
+
+  /// No description provided for @qrLoginInsecure.
+  ///
+  /// In en, this message translates to:
+  /// **'The connection between the two devices could not be secured. Make sure nobody else can see the code, and try again.'**
+  String get qrLoginInsecure;
+
+  /// No description provided for @qrLoginWrongCheckCode.
+  ///
+  /// In en, this message translates to:
+  /// **'The check code did not match.'**
+  String get qrLoginWrongCheckCode;
+
+  /// No description provided for @qrLoginUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'The homeserver or the other device does not support signing in this way.'**
+  String get qrLoginUnsupported;
+
+  /// No description provided for @qrLoginDeviceAlreadyExists.
+  ///
+  /// In en, this message translates to:
+  /// **'The new device is already signed in.'**
+  String get qrLoginDeviceAlreadyExists;
+
+  /// No description provided for @qrLoginDeviceNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'The new device did not show up in your account.'**
+  String get qrLoginDeviceNotFound;
+
+  /// No description provided for @qrLoginCannotOpenAccountPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Your account\'s page could not be opened.'**
+  String get qrLoginCannotOpenAccountPage;
+
+  /// No description provided for @qrLoginNotVerified.
+  ///
+  /// In en, this message translates to:
+  /// **'This device is not verified, so it cannot pass your encryption keys on. Verify it first.'**
+  String get qrLoginNotVerified;
+
+  /// No description provided for @qrLoginOtherDeviceFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Something went wrong on the other device.'**
+  String get qrLoginOtherDeviceFailed;
 }
 
 class _AppLocalizationsDelegate

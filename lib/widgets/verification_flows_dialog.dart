@@ -571,7 +571,14 @@ class _EmojiChip extends StatelessWidget {
 class VerificationQrCodeView extends StatelessWidget {
   final VerificationQrCode code;
 
-  const VerificationQrCodeView({required this.code, super.key});
+  /// Says what the code is for when it is not one for verifying.
+  final String? semanticLabel;
+
+  const VerificationQrCodeView({
+    required this.code,
+    this.semanticLabel,
+    super.key,
+  });
 
   static const _quietZone = 4;
   static const _maxSide = 280.0;
@@ -591,7 +598,7 @@ class VerificationQrCodeView extends StatelessWidget {
         );
         final side = modulePixels * modulesPerSide;
         return Semantics(
-          label: context.l10n.verificationQrCodeLabel,
+          label: semanticLabel ?? context.l10n.verificationQrCodeLabel,
           image: true,
           child: CustomPaint(
             size: Size.square(side),
