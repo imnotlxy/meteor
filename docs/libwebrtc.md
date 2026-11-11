@@ -21,8 +21,10 @@ Every Linux build runs `tool/libwebrtc/verify.cmake` on the archive before bundl
 
 - the architecture is the build's,
 - the release is the `binary_version` of the flutter_webrtc in use, and the headers are the ones that flutter_webrtc has,
-- the digest of the files under `tool/libwebrtc` is that of the checkout,
+- the digest of the files under `tool/libwebrtc` is that of the checkout, and the wrapper's and WebRTC's commits and the LLVM release are the ones `sources.json` names,
 - the library has the SHA-256 the manifest names, and exports every function in `exports.txt`.
+
+`tool/libwebrtc/bundle.cmake` sets this up for both `linux/CMakeLists.txt` and `windows/CMakeLists.txt`. A build checks the archive again when it, a file under `tool/libwebrtc` or the plugin's version changed, and when a header the plugin compiles against changed, came or went: every build writes the digest of those headers anew where it differs (`interface.cmake`), and the bundled library depends on it.
 
 So an archive from before a change to the patches or to flutter_webrtc, one built elsewhere from other sources, or flutter_webrtc's own, is refused, and `just libwebrtc` has to run again. The check tells that an archive belongs to this checkout, not who built it: the archive has no signature.
 
@@ -48,7 +50,8 @@ Sources and build output go to `~/.cache/meteor-libwebrtc` (about 3.5 GB for one
 - `0003` closes a ScreenCast session whose creation was not answered yet.
 - `0004` adds the Camera and ScreenCast portal code and the `meteor_*` functions to the wrapper.
 - `0005` makes a ScreenCast portal say whether the user or an error refused CreateSession and SelectSources, as it did for Start, and ask for the source types the portal has: monitors, windows or both.
-- `0006` makes a desktop capturer post its error, pause and start calls to the signaling thread instead of waiting for them there, and drop them once `Stop()` has run, which marks the capture stopped on the signaling thread. Before, a capture thread that met a closed window could still be waiting for such a call, which takes a reference to the capturer, when the last reference went and the destructor waited for that thread, so the call reached an object being destroyed (on Windows `0xc0000409` in `libwebrtc.dll`).
+- `0006` makes a desktop capturer post its error, pause and start calls to the signaling thread instead of waiting for them there. Before, a capture thread that met a closed window could still be waiting for such a call, which takes a reference to the capturer, when the last reference went and the destructor waited for that thread, so the call reached an object being destroyed (on Windows `0xc0000409` in `libwebrtc.dll`). The calls of each capture `Start()` began are its own (`desktop_capture_notifications.h`), and `Stop()` ends them on the signaling thread: once it returned none is running or will run, also after the next `Start()`. `Stop()` and the destructor must not run on the capture thread, and a started capturer must be stopped before its last reference goes; the library ends the process otherwise (`RTC_CHECK`), as flutter_webrtc always stops it first. The calls of one capture still come in the order they happened, but a start may now come after the frame that follows it; flutter_webrtc does nothing on any of them.
+- `0007` makes a source's `UpdateThumbnail()` return once its picture is taken, so that flutter_webrtc answers a thumbnail request with what that capture found and not with the picture from before. The picker asks again while a source has no picture ([calls.md](calls.md#screen-sharing)).
 
 The wrapper's release builds apply `fix_desktop_capture_compile.patch` on Linux and `allow_176k4_192k_shared_mode_formats.patch` on Windows. Each changes code only the one OS compiles, so both are applied, and both builds use one tree.
 
@@ -58,6 +61,7 @@ The functions the app looks up are listed in `exports.txt`. The build fails when
 
 ```sh
 tool/libwebrtc/test/gate.py     # verify.cmake against archives made for the test
+tool/libwebrtc/test/notifications.py  # the desktop capturer's notices of 0006
 tool/libwebrtc/test/sdk.py      # which SDKs build.py takes
 just libwebrtc-test             # the built library against a portal the test plays
 just libwebrtc-desktop-test     # the built library against a headless desktop
@@ -65,7 +69,8 @@ just libwebrtc-desktop-test     # the built library against a headless desktop
 
 Each takes the names of checks to run only those, exits with 77 and a reason where it cannot run, and is also run by `flutter test` (`test/tool/libwebrtc_test.dart`), which shows the reason as a skip.
 
-- `gate.py` needs `cmake`, `cc` and `nm`, and no built library.
+- `gate.py` needs `cmake`, `cc` and `nm`, and no built library. It also builds a project that bundles an archive as the app does, and covers that a changed, added or removed header of the plugin makes the build check the archive again, and nothing else does.
+- `notifications.py` (`notifications_test.cc`) needs `clang++`, and no built library. It compiles the notices of `0006`, taken from the patch, with ThreadSanitizer against a queue the test drains by hand, and covers a stop before, among and after the notices of a capture, a start right after a stop, and stopping off the signaling thread.
 - `sdk.py` needs nothing but Python. It covers that the SDK is taken at any commit of its branch, and refused when it is another runtime, branch or architecture.
 - `libwebrtc-test` (`run.py`, `portal_test.cc`) needs the archive for the host's architecture and the GNOME SDK. Inside the SDK's sandbox it compiles the test against the library and gives every check a session bus on which the test itself is `org.freedesktop.portal.Desktop`. It covers how a request ends when the portal denies, has no camera, is not there, goes away at each step, or the bus goes away, when PipeWire goes away before the cameras are listed, when a share is closed or loses its portal while opening, and when the user or an error refuses a share at each step. It also covers the source types a share asks for by those the portal has, and a shared window that is closed.
 - `libwebrtc-desktop-test` (`desktop.py`, `desktop_test.cc`) also needs `sway`, `swaybg`, `pipewire` with `pw-cli`, `wireplumber`, `xdg-desktop-portal` with its wlr and GTK backends, and `gdbus` on the host. Every check gets a desktop that has nothing of the user's session. It covers the picture of a camera and of a shared screen by its colour, cameras that come and go, a camera after PipeWire restarted, and a share whose output is unplugged.
@@ -79,7 +84,11 @@ just libwebrtc-windows                # arm64
 just libwebrtc-windows x64
 ```
 
-writes `windows/libwebrtc/libwebrtc-win-<arm64|x64>-release.zip`, which `windows/CMakeLists.txt` picks up as `linux/CMakeLists.txt` does its archive: the plugin still compiles and links against its download, and the bundle gets this DLL once `verify.cmake` passed it. On Windows that checks the same manifest entries, and instead of `exports.txt` that the DLL exports every function the plugin's `libwebrtc.dll.lib` names, by `dumpbin /exports` of the toolchain that builds the app. Without the archive the build warns and bundles flutter_webrtc's DLL; with `METEOR_REQUIRE_PATCHED_LIBWEBRTC` set it fails.
+writes `windows/libwebrtc/libwebrtc-win-<arm64|x64>-release.zip`, which `windows/CMakeLists.txt` picks up as `linux/CMakeLists.txt` does its archive: the plugin still compiles and links against its download, and the bundle gets this DLL once `verify.cmake` passed it. Without the archive the build warns and bundles flutter_webrtc's DLL; with `METEOR_REQUIRE_PATCHED_LIBWEBRTC` set, as `tool/msix.dart` does, it fails. On Windows `verify.cmake` checks the same manifest entries and also the MSVC and SDK versions, the toolchain's digest and the runtime archive's SHA-256 against `sources.json`; instead of `exports.txt` it checks, with `dumpbin` of the toolchain that builds the app,
+
+- that the DLL exports every function the plugin's `libwebrtc.dll.lib` names,
+- that its machine is the build's (`dumpbin /headers`),
+- that every DLL it loads, delay-loaded ones too, is in `windows-dependents.txt` (`dumpbin /dependents`). These are DLLs of Windows, the ones flutter_webrtc's DLL loads. The C and C++ runtime is linked into the DLL, as in flutter_webrtc's, and it loads none of `vcruntime140.dll`, `msvcp140.dll` or the UCRT: the runtime the MSIX package ships for the app is not this DLL's, so its version does not matter here. `build.py` refuses such a DLL already.
 
 The DLL is cross-compiled on Linux, in the same GNOME SDK and with the same pinned sources, LLVM and gn as the Linux library, using its `clang-cl` and `lld-link` and the wrapper release's GN arguments for Windows (MSVC's C++ library, as the plugin uses). It was built that way rather than on Windows because nothing else of the build then differs between the two: Windows would need Python, git, ninja and gn of its own, and its build could not run where the Linux one does. What Linux lacks are three things, all pinned in `sources.json`:
 
@@ -87,7 +96,9 @@ The DLL is cross-compiled on Linux, in the same GNOME SDK and with the same pinn
 - The headers and libraries of MSVC and the Windows SDK, in the versions `sources.json` names (MSVC 14.44.35207, SDK 10.0.26100.0). They are not downloaded: Microsoft publishes them only through the Visual Studio installer. On a Windows machine with the Visual Studio 2022 Build Tools in these versions (the C++ workload for ARM64 and x64), `windows.py` prints the `tar` command that packs them; the build takes the archive with `--toolchain`, by default `~/.cache/meteor-libwebrtc/msvc-sdk.tar`, and refuses it unless the digest of its files is the one `sources.json` names.
 - A case-insensitive file system, which Windows headers and sources rely on. Chromium mounts one with FUSE; this build instead gives the unpacked files a lowercase link each, and a link for every other spelling an `#include`, `#pragma comment(lib)` or GN file of the SDK or the sources uses.
 
-The manifest also names the OS, the MSVC and SDK versions with the toolchain's digest and the runtime archive's SHA-256, and has no glibc. The library's exports and imports were the release's when the build was set up; `verify.cmake` checks the exports each time, and the headers the plugin compiles against are compared as on Linux.
+The manifest also names the OS, the MSVC and SDK versions with the toolchain's digest and the runtime archive's SHA-256, and has no glibc. The manifest is the build's own account, not a signature: what `verify.cmake` compares tells that an archive was built from this checkout's pins, not that its library is what they would build.
 
-No test of `tool/libwebrtc/test` runs the DLL. `gate.py` covers `verify.cmake` for Windows with a script that answers like `dumpbin`.
+The archive of MSVC and the Windows SDK holds files of a Visual Studio 2022 Build Tools installation, which come under Microsoft's license terms for the Build Tools and the Windows SDK, the same terms as when they build on Windows. It is used on the machine that builds, under the license of whoever installed them there. Nothing in this repository downloads, checks in or ships it, and it must not be passed on: only the DLL built with it is shipped, as any program built with MSVC is.
+
+No test of `tool/libwebrtc/test` runs the DLL. `gate.py` covers `verify.cmake` for Windows with a script that answers like `dumpbin`; the DLL is run by hand on Windows, as described in the pull request that added it.
 

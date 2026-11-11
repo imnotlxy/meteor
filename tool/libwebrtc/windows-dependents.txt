@@ -1,0 +1,16 @@
+advapi32.dll
+api-ms-win-shcore-scaling-l1-1-1.dll
+crypt32.dll
+d3d11.dll
+dwmapi.dll
+dxgi.dll
+gdi32.dll
+iphlpapi.dll
+kernel32.dll
+mfplat.dll
+msdmo.dll
+ole32.dll
+oleaut32.dll
+user32.dll
+winmm.dll
+ws2_32.dll

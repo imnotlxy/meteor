@@ -109,41 +109,11 @@ if(EXISTS "${PATCHED_LIBWEBRTC_ARCHIVE}")
   endif()
 endif()
 if(PATCHED_LIBWEBRTC_USABLE)
-  set(LIBWEBRTC_TOOL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tool/libwebrtc")
-  set(FLUTTER_WEBRTC_THIRD_PARTY
-    "${CMAKE_CURRENT_SOURCE_DIR}/flutter/ephemeral/.plugin_symlinks/flutter_webrtc/third_party")
-  set(PATCHED_LIBWEBRTC_DIR "${CMAKE_BINARY_DIR}/patched_libwebrtc")
-  set(PATCHED_LIBWEBRTC "${PATCHED_LIBWEBRTC_DIR}/libwebrtc.so")
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../tool/libwebrtc/bundle.cmake")
   string(REPLACE "linux-" "" PATCHED_LIBWEBRTC_CPU "${FLUTTER_TARGET_PLATFORM}")
-  file(GLOB LIBWEBRTC_PATCHES CONFIGURE_DEPENDS "${LIBWEBRTC_TOOL_DIR}/patches/*.patch")
-  add_custom_command(
-    OUTPUT "${PATCHED_LIBWEBRTC}"
-    COMMAND ${CMAKE_COMMAND} -E rm -rf "${PATCHED_LIBWEBRTC_RELEASE}" libwebrtc.so
-    COMMAND ${CMAKE_COMMAND} -E tar xf "${PATCHED_LIBWEBRTC_ARCHIVE}"
-    COMMAND ${CMAKE_COMMAND}
-      "-DUNPACKED=${PATCHED_LIBWEBRTC_DIR}/${PATCHED_LIBWEBRTC_RELEASE}"
-      -DTARGET_OS=linux
-      "-DTARGET_CPU=${PATCHED_LIBWEBRTC_CPU}"
-      "-DPLUGIN_THIRD_PARTY=${FLUTTER_WEBRTC_THIRD_PARTY}"
-      "-DNM=${CMAKE_NM}"
-      -P "${LIBWEBRTC_TOOL_DIR}/verify.cmake"
-    # Only what passed is there to bundle.
-    COMMAND ${CMAKE_COMMAND} -E copy
-      "${PATCHED_LIBWEBRTC_RELEASE}/lib/libwebrtc.so" libwebrtc.so
-    WORKING_DIRECTORY "${PATCHED_LIBWEBRTC_DIR}"
-    DEPENDS
-      "${PATCHED_LIBWEBRTC_ARCHIVE}"
-      "${FLUTTER_WEBRTC_THIRD_PARTY}/libwebrtc_version.ini"
-      "${LIBWEBRTC_TOOL_DIR}/verify.cmake"
-      "${LIBWEBRTC_TOOL_DIR}/build.py"
-      "${LIBWEBRTC_TOOL_DIR}/fetch.py"
-      "${LIBWEBRTC_TOOL_DIR}/windows.py"
-      "${LIBWEBRTC_TOOL_DIR}/sources.json"
-      "${LIBWEBRTC_TOOL_DIR}/exports.txt"
-      ${LIBWEBRTC_PATCHES}
-    VERBATIM)
-  file(MAKE_DIRECTORY "${PATCHED_LIBWEBRTC_DIR}")
-  add_custom_target(patched_libwebrtc DEPENDS "${PATCHED_LIBWEBRTC}")
+  bundle_patched_libwebrtc(PATCHED_LIBWEBRTC linux "${PATCHED_LIBWEBRTC_CPU}"
+    "${PATCHED_LIBWEBRTC_ARCHIVE}" "${PATCHED_LIBWEBRTC_RELEASE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/flutter/ephemeral/.plugin_symlinks/flutter_webrtc/third_party")
   add_dependencies(${BINARY_NAME} patched_libwebrtc)
   list(FILTER PLUGIN_BUNDLED_LIBRARIES EXCLUDE REGEX "/libwebrtc\\.so$")
   list(APPEND PLUGIN_BUNDLED_LIBRARIES "${PATCHED_LIBWEBRTC}")

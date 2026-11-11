@@ -63,51 +63,21 @@ include(flutter/generated_plugins.cmake)
 # flutter_webrtc bundles the libwebrtc.dll its build downloads. The one that
 # `just libwebrtc-windows` built takes its place, once verify.cmake found it
 # to be built from this checkout for the interface the plugin is compiled
-# against and to export all the plugin imports from the download's import
-# library, which the plugin stays linked against.
+# against, for this machine, to load only DLLs of Windows, and to export all
+# the plugin imports from the download's import library, which the plugin
+# stays linked against.
 string(REPLACE "windows-" "" PATCHED_LIBWEBRTC_CPU "${FLUTTER_TARGET_PLATFORM}")
 set(PATCHED_LIBWEBRTC_RELEASE "win-${PATCHED_LIBWEBRTC_CPU}-release")
 set(PATCHED_LIBWEBRTC_ARCHIVE
   "${CMAKE_CURRENT_SOURCE_DIR}/libwebrtc/libwebrtc-${PATCHED_LIBWEBRTC_RELEASE}.zip")
 if(EXISTS "${PATCHED_LIBWEBRTC_ARCHIVE}")
-  set(LIBWEBRTC_TOOL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tool/libwebrtc")
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../tool/libwebrtc/bundle.cmake")
   get_filename_component(FLUTTER_WEBRTC_THIRD_PARTY
     "${CMAKE_CURRENT_SOURCE_DIR}/flutter/ephemeral/.plugin_symlinks/flutter_webrtc/third_party"
     REALPATH)
-  get_filename_component(LINKER_DIR "${CMAKE_LINKER}" DIRECTORY)
-  find_program(DUMPBIN dumpbin HINTS "${LINKER_DIR}" REQUIRED)
-  set(PATCHED_LIBWEBRTC_DIR "${CMAKE_BINARY_DIR}/patched_libwebrtc")
-  set(PATCHED_LIBWEBRTC "${PATCHED_LIBWEBRTC_DIR}/libwebrtc.dll")
-  file(GLOB LIBWEBRTC_PATCHES CONFIGURE_DEPENDS "${LIBWEBRTC_TOOL_DIR}/patches/*.patch")
-  add_custom_command(
-    OUTPUT "${PATCHED_LIBWEBRTC}"
-    COMMAND ${CMAKE_COMMAND} -E rm -rf "${PATCHED_LIBWEBRTC_RELEASE}" libwebrtc.dll
-    COMMAND ${CMAKE_COMMAND} -E tar xf "${PATCHED_LIBWEBRTC_ARCHIVE}"
-    COMMAND ${CMAKE_COMMAND}
-      "-DUNPACKED=${PATCHED_LIBWEBRTC_DIR}/${PATCHED_LIBWEBRTC_RELEASE}"
-      -DTARGET_OS=windows
-      "-DTARGET_CPU=${PATCHED_LIBWEBRTC_CPU}"
-      "-DPLUGIN_THIRD_PARTY=${FLUTTER_WEBRTC_THIRD_PARTY}"
-      "-DDUMPBIN=${DUMPBIN}"
-      -P "${LIBWEBRTC_TOOL_DIR}/verify.cmake"
-    # Only what passed is there to bundle.
-    COMMAND ${CMAKE_COMMAND} -E copy
-      "${PATCHED_LIBWEBRTC_RELEASE}/lib/libwebrtc.dll" libwebrtc.dll
-    WORKING_DIRECTORY "${PATCHED_LIBWEBRTC_DIR}"
-    DEPENDS
-      "${PATCHED_LIBWEBRTC_ARCHIVE}"
-      "${FLUTTER_WEBRTC_THIRD_PARTY}/libwebrtc_version.ini"
-      "${FLUTTER_WEBRTC_THIRD_PARTY}/libwebrtc/lib/libwebrtc.dll.lib"
-      "${LIBWEBRTC_TOOL_DIR}/verify.cmake"
-      "${LIBWEBRTC_TOOL_DIR}/build.py"
-      "${LIBWEBRTC_TOOL_DIR}/fetch.py"
-      "${LIBWEBRTC_TOOL_DIR}/windows.py"
-      "${LIBWEBRTC_TOOL_DIR}/sources.json"
-      "${LIBWEBRTC_TOOL_DIR}/exports.txt"
-      ${LIBWEBRTC_PATCHES}
-    VERBATIM)
-  file(MAKE_DIRECTORY "${PATCHED_LIBWEBRTC_DIR}")
-  add_custom_target(patched_libwebrtc DEPENDS "${PATCHED_LIBWEBRTC}")
+  bundle_patched_libwebrtc(PATCHED_LIBWEBRTC windows "${PATCHED_LIBWEBRTC_CPU}"
+    "${PATCHED_LIBWEBRTC_ARCHIVE}" "${PATCHED_LIBWEBRTC_RELEASE}"
+    "${FLUTTER_WEBRTC_THIRD_PARTY}")
   add_dependencies(${BINARY_NAME} patched_libwebrtc)
   list(FILTER PLUGIN_BUNDLED_LIBRARIES EXCLUDE REGEX "/libwebrtc\\.dll$")
   list(APPEND PLUGIN_BUNDLED_LIBRARIES "${PATCHED_LIBWEBRTC}")

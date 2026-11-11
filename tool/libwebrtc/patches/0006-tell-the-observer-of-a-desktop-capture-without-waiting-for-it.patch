@@ -3,46 +3,154 @@ waiting on the signaling thread for a call that takes a reference to the
 capturer. Its destructor waits for its capture thread, so when the last
 reference went while the capture thread was in such a call, the call took a
 reference to an object being destroyed and the process ended: on Windows when
-a shared window closed as its share was being stopped. The calls are posted
-now, and Stop() makes sure on the signaling thread that none is still telling
-the observer or will, so that they no longer hold up the capture thread and
-never reach a capturer that stopped.
+a shared window closed as its share was being stopped. The notices are posted
+now, each belonging to the capture Start() began, and Stop() ends that
+capture's notices on the signaling thread, so that once it returned none is
+still telling the observer or will, also after another Start(). Stop() and
+the destructor must not run on the capture thread, and the capturer must be
+stopped before its last reference goes; both are checked. Notices of
+different events still reach the observer in the order they happened, but
+no longer before the next frame is captured.
 
+diff --git a/libwebrtc/src/desktop_capture_notifications.h b/libwebrtc/src/desktop_capture_notifications.h
+new file mode 100644
+index 0000000..f5d327c
+--- /dev/null
++++ b/libwebrtc/src/desktop_capture_notifications.h
+@@ -0,0 +1,85 @@
++/*
++ * Tells an observer on its own thread what a capture thread found, without
++ * the capture thread waiting for it.
++ */
++
++#ifndef LIB_WEBRTC_DESKTOP_CAPTURE_NOTIFICATIONS_H_
++#define LIB_WEBRTC_DESKTOP_CAPTURE_NOTIFICATIONS_H_
++
++#include <functional>
++#include <memory>
++#include <mutex>
++#include <utility>
++
++#include "rtc_base/checks.h"
++
++namespace libwebrtc {
++
++// The notices of each capture that Begin() starts are its own: End() closes
++// them on the observer's thread, so that once it returned none of that
++// capture is being told nor will be, also after a later Begin(). What a
++// notice refers to may then go away.
++class DesktopCaptureNotifications {
++ public:
++  // Runs a task on the observer's thread, in the order they were posted.
++  using Post = std::function<void(std::function<void()>)>;
++  using OnObserverThread = std::function<bool()>;
++
++  DesktopCaptureNotifications(Post post, OnObserverThread on_observer_thread)
++      : post_(std::move(post)),
++        on_observer_thread_(std::move(on_observer_thread)) {}
++
++  // Starts a capture, on any thread.
++  void Begin() {
++    std::lock_guard<std::mutex> lock(lock_);
++    current_ = std::make_shared<Capture>();
++  }
++
++  // Ends the capture begun last. On the observer's thread, which runs the
++  // notices, so that none of the capture is running meanwhile.
++  void End() {
++    RTC_CHECK(on_observer_thread_());
++    std::lock_guard<std::mutex> lock(lock_);
++    current_->ended = true;
++  }
++
++  // Whether the capture begun last ended, or none began.
++  bool Ended() {
++    std::lock_guard<std::mutex> lock(lock_);
++    return current_->ended;
++  }
++
++  // Posts `notice` to the observer's thread, where it runs unless the
++  // capture it was told in ended by then.
++  void Tell(std::function<void()> notice) {
++    std::shared_ptr<Capture> capture;
++    {
++      std::lock_guard<std::mutex> lock(lock_);
++      capture = current_;
++    }
++    post_([this_capture = std::move(capture), notice = std::move(notice),
++           on_observer_thread = on_observer_thread_] {
++      RTC_CHECK(on_observer_thread());
++      if (!this_capture->ended) {
++        notice();
++      }
++    });
++  }
++
++ private:
++  struct Capture {
++    // Written on the observer's thread under lock_, and read there or under
++    // lock_, once Begin() made it.
++    bool ended = false;
++  };
++
++  const Post post_;
++  const OnObserverThread on_observer_thread_;
++  std::mutex lock_;
++  // None has begun yet: nothing is told before the first Begin().
++  std::shared_ptr<Capture> current_ = std::make_shared<Capture>(Capture{true});
++};
++
++}  // namespace libwebrtc
++
++#endif  // LIB_WEBRTC_DESKTOP_CAPTURE_NOTIFICATIONS_H_
 diff --git a/libwebrtc/src/rtc_desktop_capturer_impl.cc b/libwebrtc/src/rtc_desktop_capturer_impl.cc
-index 34d15ca..a148003 100644
+index 34d15ca..e4920a1 100644
 --- a/libwebrtc/src/rtc_desktop_capturer_impl.cc
 +++ b/libwebrtc/src/rtc_desktop_capturer_impl.cc
-@@ -288,6 +288,9 @@ RTCDesktopCapturerImpl::RTCDesktopCapturerImpl(
+@@ -202,6 +202,11 @@ RTCDesktopCapturerImpl::RTCDesktopCapturerImpl(
+       focus_window_(options.focus_window) {
+   RTC_DCHECK(thread_);
+   type_ = type;
++  notifications_ = std::make_unique<DesktopCaptureNotifications>(
++      [signaling_thread](std::function<void()> notice) {
++        signaling_thread->PostTask(std::move(notice));
++      },
++      [signaling_thread] { return signaling_thread->IsCurrent(); });
+   thread_->Start();
+   options_ = webrtc::DesktopCaptureOptions::CreateDefault();
+   options_.set_detect_updated_region(true);
+@@ -288,6 +293,12 @@ RTCDesktopCapturerImpl::RTCDesktopCapturerImpl(
  }
  
  RTCDesktopCapturerImpl::~RTCDesktopCapturerImpl() {
-+  // Stop() came first if the observer was to hear of the capture, as the
-+  // observer takes a reference, which this object no longer can give.
-+  notifications_->stopped = true;
++  // A notice told after the last reference went would take one to an object
++  // being destroyed: whoever started the capture stops it before letting go.
++  // Ending the notices here would not do, as one may be running already.
++  RTC_CHECK(notifications_->Ended());
++  // Destroying it waits for thread_.
++  RTC_CHECK(!thread_->IsCurrent());
  #ifdef WEBRTC_WIN
    if (com_initializer_) {
      // Release the capturer's WinRT objects, then COM, on the thread that
-@@ -359,6 +362,7 @@ RTCDesktopCapturerImpl::CaptureState RTCDesktopCapturerImpl::Start(
+@@ -359,6 +370,7 @@ RTCDesktopCapturerImpl::CaptureState RTCDesktopCapturerImpl::Start(
      }
    }
  
-+  notifications_->stopped = false;
++  notifications_->Begin();
    thread_->BlockingCall([this] { capturer_->Start(this); });
    capture_state_ = CS_RUNNING;
    thread_->PostTask([this] { CaptureFrame(); });
-@@ -369,6 +373,11 @@ RTCDesktopCapturerImpl::CaptureState RTCDesktopCapturerImpl::Start(
+@@ -369,6 +381,9 @@ RTCDesktopCapturerImpl::CaptureState RTCDesktopCapturerImpl::Start(
  }
  
  void RTCDesktopCapturerImpl::Stop() {
-+  // Set on the signaling thread, so that once this returns no call posted by
-+  // Notify() is still telling the observer, nor will one, and the caller may
-+  // let go of the last reference.
-+  signaling_thread_->BlockingCall(
-+      [this] { notifications_->stopped = true; });
++  // Once this returns no notice of the capture is still telling the
++  // observer, nor will one, and the caller may let go of the last reference.
++  EndNotifications();
    if (observer_) {
      if (!signaling_thread_->IsCurrent()) {
        signaling_thread_->BlockingCall([&, this]() { observer_->OnStop(this); });
-@@ -411,29 +420,20 @@ void RTCDesktopCapturerImpl::OnCaptureResult(
+@@ -411,29 +426,20 @@ void RTCDesktopCapturerImpl::OnCaptureResult(
      std::unique_ptr<webrtc::DesktopFrame> frame) {
    if (result != result_) {
      if (result == webrtc::DesktopCapturer::Result::ERROR_PERMANENT) {
@@ -75,26 +183,33 @@ index 34d15ca..a148003 100644
      }
    }
  
-@@ -496,6 +496,17 @@ void RTCDesktopCapturerImpl::OnCaptureResult(
+@@ -496,6 +502,24 @@ void RTCDesktopCapturerImpl::OnCaptureResult(
  #endif
  }
  
 +void RTCDesktopCapturerImpl::Notify(Event event) {
-+  signaling_thread_->PostTask(
-+      [this, event, notifications = notifications_] {
-+        // Read before anything of this object: once stopped, it may be gone.
-+        if (notifications->stopped || !observer_) {
-+          return;
-+        }
-+        (observer_->*event)(this);
-+      });
++  notifications_->Tell([this, event] {
++    if (observer_) {
++      (observer_->*event)(this);
++    }
++  });
++}
++
++void RTCDesktopCapturerImpl::EndNotifications() {
++  // thread_ would wait for itself to finish the capture it is in.
++  RTC_CHECK(!thread_->IsCurrent());
++  if (signaling_thread_->IsCurrent()) {
++    notifications_->End();
++  } else {
++    signaling_thread_->BlockingCall([this] { notifications_->End(); });
++  }
 +}
 +
  void RTCDesktopCapturerImpl::OnWgcFrame(const webrtc::DesktopFrame& frame) {
    // A WGC frame has the window's current size, which can differ from its
    // window rectangle, and its rows may be padded (stride > width * 4), so it
 diff --git a/libwebrtc/src/rtc_desktop_capturer_impl.h b/libwebrtc/src/rtc_desktop_capturer_impl.h
-index 18e3d7a..ce0259c 100644
+index 18e3d7a..e27390e 100644
 --- a/libwebrtc/src/rtc_desktop_capturer_impl.h
 +++ b/libwebrtc/src/rtc_desktop_capturer_impl.h
 @@ -19,6 +19,7 @@
@@ -105,32 +220,36 @@ index 18e3d7a..ce0259c 100644
  
  #include "api/video/i420_buffer.h"
  #include "api/video/video_frame.h"
-@@ -86,6 +87,19 @@ class RTCDesktopCapturerImpl : public RTCDesktopCapturer,
+@@ -31,6 +32,7 @@
+ #include "modules/desktop_capture/desktop_capturer.h"
+ #include "modules/desktop_capture/desktop_frame.h"
+ #include "rtc_base/thread.h"
++#include "src/desktop_capture_notifications.h"
+ #ifdef WEBRTC_WIN
+ #include "rtc_base/win/scoped_com_initializer.h"
+ #endif
+@@ -86,6 +88,15 @@ class RTCDesktopCapturerImpl : public RTCDesktopCapturer,
        std::unique_ptr<webrtc::DesktopFrame> frame) override;
  
   private:
-+  // Whether the observer still hears of what thread_ finds. Shared with the
-+  // calls posted to the signaling thread, which may run after the capturer
-+  // is gone.
-+  struct Notifications {
-+    std::atomic<bool> stopped{false};
-+  };
 +  using Event = void (DesktopCapturerObserver::*)(
 +      scoped_refptr<RTCDesktopCapturer> capturer);
 +  // Tells the observer of `event` on the signaling thread, unless the capture
-+  // stopped by then. Not waited for: the capturer is stopped and destroyed on
-+  // threads that thread_ would wait for, among them the signaling thread,
-+  // and destroying it waits for thread_.
++  // was stopped by then. Not waited for: the capturer is stopped and
++  // destroyed on threads that thread_ would wait for, among them the
++  // signaling thread, and destroying it waits for thread_.
 +  void Notify(Event event);
++  // Ends the notices of the capture on the signaling thread.
++  void EndNotifications();
    void CaptureFrame();
    // Converts a frame from the Windows.Graphics.Capture capturer.
    void OnWgcFrame(const webrtc::DesktopFrame& frame);
-@@ -97,6 +111,8 @@ class RTCDesktopCapturerImpl : public RTCDesktopCapturer,
+@@ -97,6 +108,8 @@ class RTCDesktopCapturerImpl : public RTCDesktopCapturer,
    DesktopType type_;
    webrtc::DesktopCapturer::SourceId source_id_;
    DesktopCapturerObserver* observer_ = nullptr;
-+  std::shared_ptr<Notifications> notifications_ =
-+      std::make_shared<Notifications>();
++  // Stop() and the destructor end them, so neither runs on thread_.
++  std::unique_ptr<DesktopCaptureNotifications> notifications_;
    uint32_t capture_delay_ = 1000;  // 1s
    webrtc::DesktopCapturer::Result result_ =
        webrtc::DesktopCapturer::Result::SUCCESS;

@@ -1,0 +1,148 @@
+A source's UpdateThumbnail() posted a capture to the list's thread and
+returned at once, so flutter_webrtc answered a thumbnail request with the
+picture from before it, mostly none, and the picture the capture took came
+only as a change of the source. An app that asks again where a capture found
+nothing could not tell when to. UpdateThumbnail() now returns once the
+picture is taken, with whether it became the thumbnail, so the answer is what
+this capture found. Pictures the list takes when it lists the sources are
+still posted, and told as changes.
+
+diff --git a/libwebrtc/src/rtc_desktop_media_list_impl.cc b/libwebrtc/src/rtc_desktop_media_list_impl.cc
+index 0b863d4..1add71e 100644
+--- a/libwebrtc/src/rtc_desktop_media_list_impl.cc
++++ b/libwebrtc/src/rtc_desktop_media_list_impl.cc
+@@ -192,24 +192,43 @@ bool RTCDesktopMediaListImpl::GetThumbnail(scoped_refptr<MediaSource> source,
+     return true;
+   }
+   thread_->PostTask([this, source, notify] {
+-    MediaSourceImpl* source_impl = static_cast<MediaSourceImpl*>(source.get());
+-    if (capturer_->SelectSource(source_impl->source_id())) {
+-      callback_->SetCallback([&](webrtc::DesktopCapturer::Result result,
+-                                 std::unique_ptr<webrtc::DesktopFrame> frame) {
+-        auto old_thumbnail = source_impl->thumbnail();
+-        source_impl->SaveCaptureResult(result, std::move(frame));
+-        if (observer_ && notify) {
+-          signaling_thread_->BlockingCall([&, source_impl]() {
+-            observer_->OnMediaSourceThumbnailChanged(source_impl);
+-          });
+-        }
+-      });
+-      capturer_->CaptureFrame();
+-    }
++    TakeThumbnail(static_cast<MediaSourceImpl*>(source.get()), notify);
+   });
+   return true;
+ }
+ 
++bool RTCDesktopMediaListImpl::CaptureThumbnail(MediaSourceImpl* source) {
++  if (portal_shares_) {
++    return false;
++  }
++  // thread_ would wait for itself.
++  RTC_CHECK(!thread_->IsCurrent());
++  return thread_->BlockingCall(
++      [this, source] { return TakeThumbnail(source, false); });
++}
++
++bool RTCDesktopMediaListImpl::TakeThumbnail(MediaSourceImpl* source,
++                                            bool notify) {
++  RTC_DCHECK(thread_->IsCurrent());
++  if (!capturer_->SelectSource(source->source_id())) {
++    return false;
++  }
++  bool taken = false;
++  callback_->SetCallback([&](webrtc::DesktopCapturer::Result result,
++                             std::unique_ptr<webrtc::DesktopFrame> frame) {
++    taken = source->SaveCaptureResult(result, std::move(frame));
++    if (observer_ && notify) {
++      signaling_thread_->BlockingCall(
++          [&] { observer_->OnMediaSourceThumbnailChanged(source); });
++    }
++  });
++  // The screen and window capturers the list makes answer before
++  // CaptureFrame() returns; an answer that came later would be dropped.
++  capturer_->CaptureFrame();
++  callback_->SetCallback(nullptr);
++  return taken;
++}
++
+ int RTCDesktopMediaListImpl::GetSourceCount() const { return sources_.size(); }
+ 
+ scoped_refptr<MediaSource> RTCDesktopMediaListImpl::GetSource(int index) {
+@@ -217,18 +236,18 @@ scoped_refptr<MediaSource> RTCDesktopMediaListImpl::GetSource(int index) {
+ }
+ 
+ bool MediaSourceImpl::UpdateThumbnail() {
+-  return mediaList_->GetThumbnail(this);
++  return mediaList_->CaptureThumbnail(this);
+ }
+ 
+ #ifdef WEBRTC_WIN
+ extern int filterException(int code, PEXCEPTION_POINTERS ex);
+ #endif
+ 
+-void MediaSourceImpl::SaveCaptureResult(
++bool MediaSourceImpl::SaveCaptureResult(
+     webrtc::DesktopCapturer::Result result,
+     std::unique_ptr<webrtc::DesktopFrame> frame) {
+   if (result != webrtc::DesktopCapturer::Result::SUCCESS) {
+-    return;
++    return false;
+   }
+ 
+   int width = frame->size().width();
+@@ -271,17 +290,19 @@ void MediaSourceImpl::SaveCaptureResult(
+     if (ConvertFromI420(input_frame, webrtc::VideoType::kRGB24, 0,
+                         rgb_buf.get()) < 0) {
+       RTC_LOG(LS_ERROR) << "Could not convert input frame to RGB.";
+-      return;
++      return false;
+     }
+ 
+     // Create a thumbnail image from the captured frame.
+     thumbnail_ = EncodeRGBToJpeg((const unsigned char*)rgb_buf.get(),
+                                  input_frame.width(), input_frame.height(),
+                                  kColorPlanes, 75);
++    return !thumbnail_.empty();
+   }
+ #ifdef WEBRTC_WIN
+   __except (filterException(GetExceptionCode(), GetExceptionInformation())) {
+   }
++  return false;
+ #endif
+ }
+ 
+diff --git a/libwebrtc/src/rtc_desktop_media_list_impl.h b/libwebrtc/src/rtc_desktop_media_list_impl.h
+index 9da6a46..d307edb 100644
+--- a/libwebrtc/src/rtc_desktop_media_list_impl.h
++++ b/libwebrtc/src/rtc_desktop_media_list_impl.h
+@@ -58,9 +58,12 @@ class MediaSourceImpl : public MediaSource {
+ 
+   DesktopType type() const override { return type_; }
+ 
++  // Takes a picture and returns once it is taken, so that thumbnail() is
++  // then what the capture found: a new picture, if this returns true.
+   bool UpdateThumbnail() override;
+ 
+-  void SaveCaptureResult(webrtc::DesktopCapturer::Result result,
++  // Whether the result became the thumbnail.
++  bool SaveCaptureResult(webrtc::DesktopCapturer::Result result,
+                          std::unique_ptr<webrtc::DesktopFrame> frame);
+ 
+  private:
+@@ -97,7 +100,15 @@ class RTCDesktopMediaListImpl : public RTCDesktopMediaList {
+   bool GetThumbnail(scoped_refptr<MediaSource> source,
+                     bool notify = false) override;
+ 
++  // Takes a picture of `source` and returns once it is taken, with whether
++  // it became its thumbnail. Not on thread_.
++  bool CaptureThumbnail(MediaSourceImpl* source);
++
+  private:
++  // Takes a picture of `source` on thread_, and tells the observer of it if
++  // `notify`. Returns whether it became the thumbnail.
++  bool TakeThumbnail(MediaSourceImpl* source, bool notify);
++
+   class CallbackProxy : public webrtc::DesktopCapturer::Callback {
+    public:
+     CallbackProxy() {}

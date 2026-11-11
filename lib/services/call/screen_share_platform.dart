@@ -134,6 +134,11 @@ class WebRtcScreenShareSources implements ScreenShareSourceCatalog {
 
   static final _thumbnailSize = webrtc.ThumbnailSize(320, 180);
 
+  // Often enough to show a source soon once it can be captured, and seldom
+  // enough not to keep a core capturing one that cannot.
+  static Future<void> _pauseBeforeAskingAgain() =>
+      Future.delayed(const Duration(seconds: 1));
+
   @override
   Future<List<ScreenShareSource>> list() async {
     final sources = await webrtc.desktopCapturer.getSources(
@@ -167,22 +172,44 @@ class WebRtcScreenShareSources implements ScreenShareSourceCatalog {
   }
 
   /// Listing the sources already starts taking their pictures, and each
-  /// arrives as a [changes] of its source; [ask] starts another, as one may
-  /// have arrived before the source was known. Its answer can stay out, and
-  /// a call to the capturer cannot be called off, so cancelling stops
-  /// listening and drops the answer whenever it comes.
+  /// arrives as a [changes] of its source; [ask] takes another, as one may
+  /// have arrived before the source was known or found nothing. Its answer is
+  /// what that capture found, so while there is still no picture to show it
+  /// asks again after [pause], one answer at a time: a screen that the first
+  /// captures cannot take, as on a machine without a GPU, shows up once it
+  /// can. A call to the capturer cannot be called off, so cancelling stops
+  /// listening and asking, and drops the answer whenever it comes.
   @visibleForTesting
   static Stream<Uint8List> thumbnailsOf({
     required Uint8List? current,
     required Stream<Uint8List> changes,
     Future<Uint8List?> Function()? ask,
+    Future<void> Function() pause = _pauseBeforeAskingAgain,
   }) {
     late final StreamController<Uint8List> pictures;
     StreamSubscription<Uint8List>? listening;
-    // Once cancelled, the controller drops what is added.
+    var shown = false;
+    var cancelled = false;
     void take(Uint8List? picture) {
-      if (picture != null && picture.isNotEmpty) {
-        pictures.add(picture);
+      if (picture == null || picture.isEmpty) {
+        return;
+      }
+      shown = true;
+      pictures.add(picture);
+    }
+
+    Future<void> askUntilShown(Future<Uint8List?> Function() ask) async {
+      while (!cancelled) {
+        try {
+          take(await ask());
+        } on Object {
+          // A window that closed meanwhile has nothing to show.
+          return;
+        }
+        if (cancelled || shown) {
+          return;
+        }
+        await pause();
       }
     }
 
@@ -191,17 +218,13 @@ class WebRtcScreenShareSources implements ScreenShareSourceCatalog {
         listening = changes.listen(take);
         take(current);
         if (ask != null) {
-          unawaited(
-            ask().then(
-              take,
-              onError: (Object _) {
-                // A window that closed meanwhile has nothing to show.
-              },
-            ),
-          );
+          unawaited(askUntilShown(ask));
         }
       },
-      onCancel: () => listening?.cancel(),
+      onCancel: () {
+        cancelled = true;
+        return listening?.cancel();
+      },
     );
     return pictures.stream;
   }

@@ -50,6 +50,12 @@ void main() {
   );
 
   test(
+    'a desktop capture tells only of itself, and nothing once stopped',
+    () => passes('tool/libwebrtc/test/notifications.py'),
+    skip: Platform.isLinux ? null : linuxOnly,
+  );
+
+  test(
     'the built library answers the portal',
     () => passes('tool/libwebrtc/test/run.py'),
     skip: Platform.isLinux ? null : linuxOnly,

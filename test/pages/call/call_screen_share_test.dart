@@ -903,6 +903,93 @@ void main() {
       await pumpEventQueue();
       expect(pictures, [1, 2]);
     });
+
+    test('asks again after a pause while there is no picture, one at a '
+        'time, until one comes', () async {
+      final asked = _Asked();
+      final pictures = <int>[];
+      final subscription = WebRtcScreenShareSources.thumbnailsOf(
+        current: null,
+        changes: const Stream.empty(),
+        ask: asked.ask,
+        pause: asked.pause,
+      ).listen((picture) => pictures.add(picture.single));
+      await pumpEventQueue();
+      expect(asked.answers, hasLength(1));
+
+      asked.answers.last.complete(Uint8List(0));
+      await pumpEventQueue();
+      expect(asked.answers, hasLength(1), reason: 'asked before the pause');
+      expect(asked.pauses, hasLength(1));
+      asked.pauses.last.complete();
+      await pumpEventQueue();
+      expect(asked.answers, hasLength(2));
+
+      asked.answers.last.complete(null);
+      await pumpEventQueue();
+      asked.pauses.last.complete();
+      await pumpEventQueue();
+      expect(asked.answers, hasLength(3));
+
+      asked.answers.last.complete(Uint8List.fromList([7]));
+      await pumpEventQueue();
+      expect(pictures, [7]);
+      expect(asked.pauses, hasLength(2), reason: 'paused after a picture');
+      expect(asked.answers, hasLength(3));
+      await subscription.cancel();
+    });
+
+    test('asks no more once a picture came as a change', () async {
+      final asked = _Asked();
+      final changes = StreamController<Uint8List>();
+      final pictures = <int>[];
+      final subscription = WebRtcScreenShareSources.thumbnailsOf(
+        current: null,
+        changes: changes.stream,
+        ask: asked.ask,
+        pause: asked.pause,
+      ).listen((picture) => pictures.add(picture.single));
+      await pumpEventQueue();
+      changes.add(Uint8List.fromList([5]));
+      asked.answers.single.complete(Uint8List(0));
+      await pumpEventQueue();
+      expect(pictures, [5]);
+      expect(asked.pauses, isEmpty);
+      await subscription.cancel();
+    });
+
+    test('asks no more once cancelled, also in a pause', () async {
+      final asked = _Asked();
+      final subscription = WebRtcScreenShareSources.thumbnailsOf(
+        current: null,
+        changes: const Stream.empty(),
+        ask: asked.ask,
+        pause: asked.pause,
+      ).listen((_) {});
+      await pumpEventQueue();
+      asked.answers.single.complete(null);
+      await pumpEventQueue();
+      await subscription.cancel();
+      asked.pauses.single.complete();
+      await pumpEventQueue();
+      expect(asked.answers, hasLength(1));
+    });
+
+    test('asks no more of a source that is gone', () async {
+      final asked = _Asked();
+      final subscription = WebRtcScreenShareSources.thumbnailsOf(
+        current: null,
+        changes: const Stream.empty(),
+        ask: asked.ask,
+        pause: asked.pause,
+      ).listen((_) {});
+      await pumpEventQueue();
+      asked.answers.single.completeError(StateError('gone'));
+      await pumpEventQueue();
+      expect(asked.pauses, isEmpty);
+      expect(asked.answers, hasLength(1));
+      await subscription.cancel();
+    });
   });
 
   group('platform', () {
@@ -1005,3 +1092,22 @@ const _onePixelPng = [
   0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00,
   0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
+
+/// Answers of a source that shows nothing until told, and pauses that
+/// end when the test says.
+final class _Asked {
+  final answers = <Completer<Uint8List?>>[];
+  final pauses = <Completer<void>>[];
+
+  Future<Uint8List?> ask() {
+    final answer = Completer<Uint8List?>();
+    answers.add(answer);
+    return answer.future;
+  }
+
+  Future<void> pause() {
+    final pause = Completer<void>();
+    pauses.add(pause);
+    return pause.future;
+  }
+}

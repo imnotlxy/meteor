@@ -297,6 +297,15 @@ def exported(work, target, library):
     return sorted(name for name in symbols if name.startswith('meteor_'))
 
 
+def loaded_dlls(work, library):
+    """The DLLs `library` loads, delay-loaded ones too, in lower case."""
+    listing = subprocess.run(
+        [work / 'llvm' / 'bin' / 'llvm-readobj', '--coff-imports', library],
+        check=True, capture_output=True, text=True).stdout
+    return sorted({name.lower() for name in re.findall(r'^\s*Name: (\S+\.dll)$', listing,
+                                                       re.MULTILINE | re.IGNORECASE)})
+
+
 def needed_glibc(work, library):
     """The oldest glibc that has every symbol `library` takes from it."""
     symbols = subprocess.run(
@@ -334,6 +343,11 @@ def manifest(work, target, cpu, library, sdks):
     if target == 'linux':
         described['library']['glibc'] = needed_glibc(work, library)
     else:
+        # verify.cmake refuses the DLL otherwise; telling it here saves the copy.
+        known = (TOOL_DIR / 'windows-dependents.txt').read_text().split()
+        unknown = [name for name in loaded_dlls(work, library) if name not in known]
+        if unknown:
+            sys.exit(f'{library} loads {unknown}, which windows-dependents.txt does not name')
         described['llvm']['runtime_sha256'] = windows.SOURCES['runtimes'][cpu]['sha256']
         described['toolchain'] = {
             key: windows.SOURCES[key] for key in ('msvc', 'sdk', 'toolchain')}
