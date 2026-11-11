@@ -1,15 +1,25 @@
 //! The fence and the store's connections coming and going.
 
-use matrix_sdk_crypto::store::{CryptoStore, types::Changes};
+use matrix_sdk_crypto::{
+    Account, DeviceData,
+    olm::Session,
+    store::{
+        CryptoStore,
+        types::{Changes, DeviceChanges, PendingChanges},
+    },
+};
 use meteor_crypto_store::{Clock, DATABASE_NAME, LOCK_KEY, LeaseHold, OlmStore, StoreError};
+use ruma::{device_id, room_id, user_id};
 use rusqlite::Connection;
 use std::{
     error::Error,
+    future::Future,
     path::Path,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    task::Poll,
     time::Duration,
 };
 use tempfile::tempdir;
@@ -626,8 +636,8 @@ async fn a_held_save_reaches_the_file_with_what_is_committed_along() -> TestResu
     taken_by(&store, 500, "push").await?;
     store.set_custom_value(HANDED_ON, vec![1]).await?;
 
-    let held = store.hold_token_save().await;
-    store.save_changes(sync_save("t1")).await?;
+    let held = store.hold_sync_saves().await;
+    held.scope(store.save_changes(sync_save("t1"))).await?;
     assert_eq!(store.next_batch_token().await?, None);
 
     held.commit_with(HANDED_ON, appended(2)).await?;
@@ -643,13 +653,16 @@ async fn a_save_ahead_of_the_token_is_not_held() -> TestResult {
     let dir = tempdir()?;
     let store = OlmStore::open(dir.path(), "push").await?;
 
-    let held = store.hold_token_save().await;
-    store.set_custom_value(KEY, vec![1]).await?;
+    let held = store.hold_sync_saves().await;
     let ahead = Changes {
         backup_version: Some("1".to_owned()),
         ..Changes::default()
     };
-    store.save_changes(ahead).await?;
+    held.scope(async {
+        store.set_custom_value(KEY, vec![1]).await?;
+        store.save_changes(ahead).await
+    })
+    .await?;
 
     let backup = store.load_backup_keys().await?;
     assert_eq!(backup.backup_version.as_deref(), Some("1"));
@@ -659,23 +672,27 @@ async fn a_save_ahead_of_the_token_is_not_held() -> TestResult {
 }
 
 #[tokio::test]
-async fn saves_that_follow_a_held_one_wait_with_it() -> TestResult {
+async fn saves_that_follow_the_held_one_are_written_at_once() -> TestResult {
     let dir = tempdir()?;
     let store = OlmStore::open(dir.path(), "push").await?;
 
-    let held = store.hold_token_save().await;
-    store.save_changes(sync_save("t1")).await?;
+    let held = store.hold_sync_saves().await;
     let after = Changes {
         backup_version: Some("1".to_owned()),
         ..Changes::default()
     };
-    store.save_changes(after).await?;
-    assert_eq!(store.load_backup_keys().await?.backup_version, None);
+    held.scope(async {
+        store.save_changes(sync_save("t1")).await?;
+        store.save_changes(after).await
+    })
+    .await?;
+    let backup = store.load_backup_keys().await?;
+    assert_eq!(backup.backup_version.as_deref(), Some("1"));
+    assert_eq!(store.next_batch_token().await?, None);
 
     held.commit_with(HANDED_ON, Ok).await?;
 
-    let backup = store.load_backup_keys().await?;
-    assert_eq!(backup.backup_version.as_deref(), Some("1"));
+    assert_eq!(store.next_batch_token().await?.as_deref(), Some("t1"));
     assert_eq!(store.get_custom_value(HANDED_ON).await?, None);
     Ok(())
 }
@@ -686,8 +703,8 @@ async fn a_held_save_that_is_dropped_saves_nothing_and_loses_the_turn() -> TestR
     let store = OlmStore::open(dir.path(), "push").await?;
     taken_by(&store, 500, "push").await?;
 
-    let held = store.hold_token_save().await;
-    store.save_changes(sync_save("t1")).await?;
+    let held = store.hold_sync_saves().await;
+    held.scope(store.save_changes(sync_save("t1"))).await?;
     drop(held);
 
     assert_eq!(store.next_batch_token().await?, None);
@@ -701,14 +718,51 @@ async fn a_held_save_that_is_dropped_saves_nothing_and_loses_the_turn() -> TestR
 }
 
 #[tokio::test]
+async fn what_waits_between_syncs_finds_the_turn_of_a_dropped_hold_lost() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open(dir.path(), "main").await?;
+    taken_by(&store, 500, "main").await?;
+
+    let held = store.hold_sync_saves().await;
+    assert!(store.now_between_syncs().is_none());
+    let waiting = tokio::spawn({
+        let store = store.clone();
+        async move {
+            let _between_syncs = store.between_syncs().await;
+            store.fence().is_lost()
+        }
+    });
+    drop(held);
+
+    assert!(waiting.await?);
+    assert!(store.now_between_syncs().is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_next_hold_waits_for_what_runs_between_syncs() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open(dir.path(), "main").await?;
+    let between_syncs = store.between_syncs().await;
+
+    let mut holding = std::pin::pin!(store.hold_sync_saves());
+    let polled = std::future::poll_fn(|context| Poll::Ready(holding.as_mut().poll(context)));
+    assert!(polled.await.is_pending());
+    drop(between_syncs);
+
+    holding.await.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_commit_the_lease_refuses_saves_neither_the_token_nor_what_goes_along() -> TestResult {
     let dir = tempdir()?;
     let push = OlmStore::open(dir.path(), "push").await?;
     let main = OlmStore::open(dir.path(), "main").await?;
     taken_by(&push, 500, "push").await?;
 
-    let held = push.hold_token_save().await;
-    push.save_changes(sync_save("t1")).await?;
+    let held = push.hold_sync_saves().await;
+    held.scope(push.save_changes(sync_save("t1"))).await?;
     lease_runs_out(dir.path())?;
     taken_by(&main, 500, "main").await?;
     let refused = held.commit_with(HANDED_ON, appended(1)).await;
@@ -725,12 +779,279 @@ async fn a_commit_that_held_nothing_still_saves_what_goes_along() -> TestResult 
     let dir = tempdir()?;
     let store = OlmStore::open(dir.path(), "push").await?;
 
-    let held = store.hold_token_save().await;
+    let held = store.hold_sync_saves().await;
     held.commit_with(HANDED_ON, appended(1)).await?;
 
     assert_eq!(store.get_custom_value(HANDED_ON).await?, Some(vec![1]));
 
     store.save_changes(sync_save("t1")).await?;
     assert_eq!(store.next_batch_token().await?.as_deref(), Some("t1"));
+    Ok(())
+}
+
+/// An account of Alice's, and Olm sessions of it with as many of Bob's
+/// one-time keys.
+fn account_with_sessions(count: usize) -> Result<(Account, Vec<Session>), Box<dyn Error>> {
+    let account = Account::with_device_id(user_id!("@alice:example.org"), device_id!("ALICE"));
+    let mut bob = Account::with_device_id(user_id!("@bob:example.org"), device_id!("BOB"));
+    bob.generate_one_time_keys(count);
+    let mut sessions = Vec::new();
+    for one_time_key in bob.one_time_keys().values() {
+        sessions.push(account.create_outbound_session_helper(
+            Default::default(),
+            bob.identity_keys().curve25519,
+            *one_time_key,
+            false,
+            account.device_keys(),
+        )?);
+    }
+    Ok((account, sessions))
+}
+
+/// What reading sessions takes: the account and its own device.
+async fn save_account(store: &OlmStore, account: &Account) -> Result<(), StoreError> {
+    store.save_pending_changes(account_saving(account)).await?;
+    let own_device = Changes {
+        devices: DeviceChanges {
+            new: vec![DeviceData::from_account(account)],
+            ..DeviceChanges::default()
+        },
+        ..Changes::default()
+    };
+    store.save_changes(own_device).await
+}
+
+fn sessions_saving(sessions: &[Session]) -> Changes {
+    Changes {
+        sessions: sessions.to_vec(),
+        ..Changes::default()
+    }
+}
+
+fn account_saving(account: &Account) -> PendingChanges {
+    PendingChanges {
+        account: Some(account.deep_clone()),
+    }
+}
+
+/// What another process would find in the file.
+fn session_ids_in_file(dir: &Path) -> rusqlite::Result<Vec<Vec<u8>>> {
+    let connection = Connection::open(dir.join(DATABASE_NAME))?;
+    let mut statement = connection.prepare("SELECT session_id FROM session ORDER BY session_id")?;
+    let ids = statement.query_map((), |row| row.get(0))?;
+    ids.collect()
+}
+
+fn account_in_file(dir: &Path) -> rusqlite::Result<bool> {
+    let connection = Connection::open(dir.join(DATABASE_NAME))?;
+    connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM kv WHERE key = 'account')",
+        (),
+        |row| row.get(0),
+    )
+}
+
+fn ids(sessions: &[Session]) -> Vec<Vec<u8>> {
+    let mut ids: Vec<Vec<u8>> = sessions
+        .iter()
+        .map(|session| session.session_id().as_bytes().to_vec())
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// Has every write of the backup version fail, as a full disk would.
+fn backup_version_writes_fail(dir: &Path) -> rusqlite::Result<()> {
+    let connection = Connection::open(dir.join(DATABASE_NAME))?;
+    connection.execute_batch(
+        "CREATE TRIGGER fail_backup_version BEFORE INSERT ON kv
+         WHEN NEW.key = 'backup_version_v1'
+         BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;",
+    )
+}
+
+fn backup_version_saving() -> Changes {
+    Changes {
+        backup_version: Some("1".to_owned()),
+        ..Changes::default()
+    }
+}
+
+#[tokio::test]
+async fn sessions_saved_while_taking_in_a_sync_reach_the_file_with_its_commit() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open(dir.path(), "main").await?;
+    let (account, sessions) = account_with_sessions(1)?;
+    save_account(&store, &account).await?;
+
+    let held = store.hold_sync_saves().await;
+    held.scope(store.save_changes(sessions_saving(&sessions)))
+        .await?;
+
+    assert_eq!(session_ids_in_file(dir.path())?, Vec::<Vec<u8>>::new());
+    let sender_key = sessions[0].sender_key().to_base64();
+    let read = store.get_sessions(&sender_key).await?.unwrap_or_default();
+    assert_eq!(ids(&read), ids(&sessions));
+
+    held.commit().await?;
+    assert_eq!(session_ids_in_file(dir.path())?, ids(&sessions));
+    assert!(!store.fence().is_lost());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_account_saved_while_taking_in_a_sync_waits_for_its_commit() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open(dir.path(), "main").await?;
+    let (account, _) = account_with_sessions(0)?;
+
+    let held = store.hold_sync_saves().await;
+    held.scope(store.save_pending_changes(account_saving(&account)))
+        .await?;
+    assert!(!account_in_file(dir.path())?);
+
+    held.commit().await?;
+    assert!(account_in_file(dir.path())?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn saves_of_other_tasks_reach_the_file_at_once() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open(dir.path(), "main").await?;
+    let (account, sessions) = account_with_sessions(2)?;
+    let (taken_in, sent_with) = sessions.split_at(1);
+
+    let held = store.hold_sync_saves().await;
+    held.scope(store.save_changes(sessions_saving(taken_in)))
+        .await?;
+    let mut sending = sessions_saving(sent_with);
+    sending.backup_version = Some("1".to_owned());
+    store.save_changes(sending).await?;
+    store.save_pending_changes(account_saving(&account)).await?;
+
+    assert_eq!(session_ids_in_file(dir.path())?, ids(sent_with));
+    assert!(account_in_file(dir.path())?);
+    let backup = store.load_backup_keys().await?;
+    assert_eq!(backup.backup_version.as_deref(), Some("1"));
+    held.commit().await?;
+    assert_eq!(session_ids_in_file(dir.path())?, ids(&sessions));
+    Ok(())
+}
+
+/// Another task, such as sending, saving a session the sync saved: written
+/// at once, it would be in the file ahead of the token, and the commit would
+/// write the sync's pickle over it.
+#[tokio::test]
+async fn a_session_the_sync_holds_waits_for_it_whoever_saves_it() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open(dir.path(), "main").await?;
+    let (account, sessions) = account_with_sessions(1)?;
+    store.save_pending_changes(account_saving(&account)).await?;
+
+    let held = store.hold_sync_saves().await;
+    held.scope(store.save_changes(sessions_saving(&sessions)))
+        .await?;
+    store.save_changes(sessions_saving(&sessions)).await?;
+    assert_eq!(session_ids_in_file(dir.path())?, Vec::<Vec<u8>>::new());
+
+    held.commit().await?;
+    assert_eq!(session_ids_in_file(dir.path())?, ids(&sessions));
+    Ok(())
+}
+
+/// The machine goes on from its cache after a failed write, and takes in
+/// more than the file would get.
+#[tokio::test]
+async fn a_write_that_fails_while_taking_in_a_sync_fails_its_commit() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open(dir.path(), "main").await?;
+    taken_by(&store, 500, "main").await?;
+    let (account, sessions) = account_with_sessions(1)?;
+    store.save_pending_changes(account_saving(&account)).await?;
+    backup_version_writes_fail(dir.path())?;
+
+    let held = store.hold_sync_saves().await;
+    let saved = held
+        .scope(async {
+            store.save_changes(sessions_saving(&sessions)).await?;
+            store.save_changes(backup_version_saving()).await?;
+            store.save_changes(sync_save("t1")).await
+        })
+        .await;
+    assert!(matches!(saved, Err(StoreError::Sqlite(_))), "{saved:?}");
+
+    let committed = held.commit().await;
+    assert!(
+        matches!(committed, Err(StoreError::SyncSaveFailed)),
+        "{committed:?}"
+    );
+    assert_eq!(session_ids_in_file(dir.path())?, Vec::<Vec<u8>>::new());
+    assert_eq!(store.next_batch_token().await?, None);
+    assert!(store.fence().is_lost());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_write_of_another_task_that_fails_leaves_the_sync_alone() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open(dir.path(), "main").await?;
+    taken_by(&store, 500, "main").await?;
+    backup_version_writes_fail(dir.path())?;
+
+    let held = store.hold_sync_saves().await;
+    let failed = store.save_changes(backup_version_saving()).await;
+    assert!(matches!(failed, Err(StoreError::Sqlite(_))), "{failed:?}");
+    held.scope(store.save_changes(sync_save("t1"))).await?;
+
+    held.commit().await?;
+    assert_eq!(store.next_batch_token().await?.as_deref(), Some("t1"));
+    assert!(!store.fence().is_lost());
+    Ok(())
+}
+
+/// The machine tells of a room key as soon as it saved it, and whoever was
+/// waiting for it looks for it right away.
+#[tokio::test]
+async fn a_room_key_held_with_the_token_can_be_read_before_the_commit() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open(dir.path(), "main").await?;
+    let (account, _) = account_with_sessions(0)?;
+    let room = room_id!("!room:example.org");
+    let (_, room_key) = account.create_group_session_pair_with_defaults(room).await;
+    let other = OlmStore::open(dir.path(), "other").await?;
+
+    let held = store.hold_sync_saves().await;
+    let mut saving = sync_save("t1");
+    saving.inbound_group_sessions = vec![room_key.clone()];
+    held.scope(store.save_changes(saving)).await?;
+
+    let session_id = room_key.session_id();
+    let read = store.get_inbound_group_session(room, session_id).await?;
+    assert_eq!(
+        read.map(|read| read.session_id().to_owned()).as_deref(),
+        Some(session_id)
+    );
+    assert!(
+        other
+            .get_inbound_group_session(room, session_id)
+            .await?
+            .is_none()
+    );
+    let elsewhere = room_id!("!elsewhere:example.org");
+    assert!(
+        store
+            .get_inbound_group_session(elsewhere, session_id)
+            .await?
+            .is_none()
+    );
+
+    held.commit().await?;
+    assert!(
+        other
+            .get_inbound_group_session(room, session_id)
+            .await?
+            .is_some()
+    );
     Ok(())
 }

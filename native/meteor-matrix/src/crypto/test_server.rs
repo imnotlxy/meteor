@@ -352,6 +352,28 @@ impl ServerState {
         }
     }
 
+    /// Has the fallback key of a device count as handed out, as once its
+    /// one-time keys ran out.
+    pub(crate) fn hand_out_fallback_key(&mut self, user: &str, device: &str) {
+        if let Some(device) = self.devices.get_mut(&(user.to_owned(), device.to_owned())) {
+            device.fallback_used = true;
+        }
+    }
+
+    /// The keys others start Olm sessions with a device under: its one-time
+    /// keys and its fallback key, base64-encoded.
+    pub(crate) fn session_keys(&self, user: &str, device: &str) -> Vec<String> {
+        let Some(device) = self.devices.get(&(user.to_owned(), device.to_owned())) else {
+            return Vec::new();
+        };
+        device
+            .one_time_keys
+            .values()
+            .chain(device.fallback_keys.values())
+            .filter_map(|key| key["key"].as_str().map(str::to_owned))
+            .collect()
+    }
+
     pub(crate) fn forget_positions(&mut self) {
         self.positions.clear();
     }
@@ -1274,7 +1296,10 @@ impl TestDevice {
         self.outgoing
             .establish_sessions([user.as_ref()].into_iter())
             .await?;
-        let requests = guard
+        let requests = self
+            .driver
+            .guard_between_syncs()
+            .await?
             .share_room_key(
                 room,
                 [user.as_ref()].into_iter(),

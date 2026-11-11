@@ -63,6 +63,10 @@ pub enum StoreError {
     /// turn starts.
     #[error("{0}")]
     LeaseUnverified(#[from] LeaseFault),
+    /// A write of the sync that a [`crate::HeldSave`] holds the saves of
+    /// failed, so the commit saves none of them.
+    #[error("a write of the sync failed before its commit")]
+    SyncSaveFailed,
     /// A file the SDK encrypted with a passphrase, which Meteor never gave it.
     /// It was left as it is.
     #[error("the crypto store is encrypted, which is not supported")]

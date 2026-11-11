@@ -745,7 +745,10 @@ async fn keys_that_could_not_be_stored_do_not_keep_their_connection_busy() {
         pause::fail_next("crypto.save.changes");
         of_the_batch.release();
     });
-    let store_failed = matches!(taken, Err(KeysTrouble::Other(CryptoError::Olm(_))));
+    let store_failed = matches!(
+        &taken,
+        Err(KeysTrouble::Other(CryptoError::Unsaved(failed))) if matches!(**failed, CryptoError::Olm(_))
+    );
     assert!(store_failed, "{taken:?}");
 
     let taken = keys.take_in(&alice.driver, &alice.net).await;
@@ -774,4 +777,71 @@ async fn keys_answered_after_another_process_took_over_are_not_saved() {
 
     assert!(matches!(taken, Err(CryptoError::Outrun)), "{taken:?}");
     assert_eq!(alice.room_key_count().await, 0);
+}
+
+/// Has every write to `table` of the crypto store in `dir` fail, as a full
+/// disk would, or no longer.
+fn writes_to(dir: &std::path::Path, table: &str, failing: bool) {
+    let sql = match failing {
+        true => format!(
+            "CREATE TRIGGER failing_insert BEFORE INSERT ON {table}
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;
+             CREATE TRIGGER failing_update BEFORE UPDATE ON {table}
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;"
+        ),
+        false => "DROP TRIGGER failing_insert; DROP TRIGGER failing_update;".to_owned(),
+    };
+    let connection = rusqlite::Connection::open(dir.join(meteor_crypto_store::DATABASE_NAME));
+    let changed = connection.and_then(|connection| connection.execute_batch(&sql));
+    assert!(changed.is_ok(), "{changed:?}");
+}
+
+/// The machine saves a new Olm session on its own the moment it decrypted
+/// the pre-key message, along with the sender's device if it knows it, and
+/// takes a failure of that save for a message it can't decrypt. Nothing of
+/// the round may be saved then, the token least of all, so that the server
+/// sends the message again.
+async fn a_new_olm_session_whose_write_fails(table: &str, knowing_bob: bool) {
+    let server = TestServer::start().await;
+    let dir = crate::testing::scratch_dir("olm-session-write-fails");
+    let alice = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::MainApp).await;
+    let bob = TestDevice::new(&server, BOB, "BOB").await;
+    for device in [&alice, &bob] {
+        let sent = device.outgoing.send_pending().await;
+        assert!(sent.is_ok(), "{sent:?}");
+    }
+    if knowing_bob {
+        tracking_bob_up_to_date(&alice).await;
+    }
+    bob.send_room_key(ALICE, room_id!("!room:localhost")).await;
+    let mut sync = alice.e2ee_sync().await;
+
+    writes_to(&dir, table, true);
+    let round = sync.round().await;
+    assert!(matches!(round, Err(CryptoError::Unsaved(_))), "{round:?}");
+    assert_eq!(alice.room_key_count().await, 0);
+    assert_eq!(server.state().unacknowledged(ALICE, "ALICE"), 1);
+
+    writes_to(&dir, table, false);
+    let changes = applied(sync.round().await).await;
+    assert_eq!(changes.room_keys.len(), 1);
+    assert!(
+        !changes
+            .to_device_events
+            .iter()
+            .any(|event| matches!(event, ProcessedToDeviceEvent::UnableToDecrypt { .. })),
+        "{:?}",
+        changes.to_device_events
+    );
+    assert_eq!(alice.room_key_count().await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_olm_session_that_fails_to_be_written_is_taken_in_again() {
+    a_new_olm_session_whose_write_fails("session", false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sender_device_that_fails_to_be_written_with_a_new_olm_session_is_taken_in_again() {
+    a_new_olm_session_whose_write_fails("device", true).await;
 }

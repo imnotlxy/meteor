@@ -18,4 +18,4 @@ pub use connections::WRITE_LOCK_NAME;
 pub use error::{LeaseFault, StoreError};
 pub use fence::{Fence, LOCK_KEY};
 pub use hold::LeaseHold;
-pub use store::{DATABASE_NAME, HeldSave, OlmStore};
+pub use store::{BetweenSyncs, DATABASE_NAME, HeldSave, OlmStore};

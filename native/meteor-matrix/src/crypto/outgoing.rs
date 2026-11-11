@@ -238,7 +238,7 @@ impl OutgoingRequests {
     }
 
     async fn start_pending_requests(&self, in_flight: &mut InFlight) -> Result<(), CryptoError> {
-        let guard = self.driver.guard().await?;
+        let guard = self.driver.guard_between_syncs().await?;
         // No users: this is what unwedges a session that broke, which the
         // machine knows of by itself.
         if let Ok(claiming) = self.driver.inner.key_claim.clone().try_lock_owned()
@@ -387,7 +387,7 @@ impl OutgoingRequests {
         self.query_unknown_devices(users).await?;
         self.establish_sessions(users.iter().map(AsRef::as_ref))
             .await?;
-        let guard = self.driver.guard().await?;
+        let guard = self.driver.guard_between_syncs().await?;
         let settled = self.driver.identities_settled().await;
         let mut changed = changed_verified_identities(&guard, users).await?;
         if let HoldBack::AllButTheVerified(verifying) = &hold_back
@@ -406,6 +406,7 @@ impl OutgoingRequests {
             .share_room_key(room_id, users.iter().map(AsRef::as_ref), settings)
             .await;
         drop(settled);
+        let guard = guard.into_guard();
         crash_point!("send.key_share.after");
         let delivered = match shared {
             Ok(requests) => self.deliver_room_key(&guard, requests).await,

@@ -370,7 +370,7 @@ async fn kept_until_steps_are_sent(
 }
 
 async fn steps_are_left(driver: &CryptoDriver) -> Result<bool, CryptoError> {
-    let guard = driver.guard().await?;
+    let guard = driver.guard_between_syncs().await?;
     if super::pause::fails("crypto.verification.steps_left") {
         let failure = std::io::Error::other("a test had the read fail");
         return Err(CryptoStoreError::backend(failure).into());
@@ -1051,7 +1051,9 @@ impl Security {
     }
 
     async fn send_signatures(&self) -> Result<(), CryptoError> {
-        let outgoing = self.driver.guard().await?.outgoing_requests().await?;
+        let guard = self.driver.guard_between_syncs().await?;
+        let outgoing = guard.outgoing_requests().await?;
+        drop(guard);
         for request in outgoing {
             if matches!(request.request(), AnyOutgoingRequest::SignatureUpload(_)) {
                 self.outgoing.send(request).await?;

@@ -25,7 +25,7 @@ use matrix_sdk_crypto::{
     store::{CryptoStoreError, DynCryptoStore, IntoCryptoStore, types::RoomKeyInfo},
 };
 use meteor_crypto_store::{
-    Clock, Fence, LeaseHold, OlmStore, StoreError as OlmStoreError, SystemClock,
+    BetweenSyncs, Clock, Fence, LeaseHold, OlmStore, StoreError as OlmStoreError, SystemClock,
 };
 use meteor_faults::crash_point;
 use meteor_net::{Net, NetError, SendOptions};
@@ -133,6 +133,12 @@ pub enum CryptoError {
     /// A verification message has no way out in this process.
     #[error("this process can not send room messages")]
     NoRoomMessages,
+    /// What a sync brought could not be saved, so the store is behind the
+    /// machine, which is loaded anew before anything else, as after
+    /// [`Self::Outrun`]. Unlike that, it is a failure of this process to
+    /// wait out.
+    #[error("what a sync brought could not be saved: {0}")]
+    Unsaved(#[source] Box<CryptoError>),
     /// The store holds what another process wrote after this one lost its
     /// lease, which only a machine loaded anew can go on from. Guards of the
     /// lost turn have to end for that, see [`CryptoDriver::outrun_settled`].
@@ -629,6 +635,29 @@ impl Deref for CryptoGuard {
     }
 }
 
+/// A guard taken with no sync being taken in, which none starts until this
+/// is gone, see [`CryptoDriver::guard_between_syncs`]. Dereferences to the
+/// guard.
+pub(super) struct GuardBetweenSyncs {
+    guard: CryptoGuard,
+    _between_syncs: BetweenSyncs,
+}
+
+impl GuardBetweenSyncs {
+    /// The guard alone, which lets the next sync be taken in.
+    pub(super) fn into_guard(self) -> CryptoGuard {
+        self.guard
+    }
+}
+
+impl Deref for GuardBetweenSyncs {
+    type Target = CryptoGuard;
+
+    fn deref(&self) -> &CryptoGuard {
+        &self.guard
+    }
+}
+
 /// Opening is what upgrades a store from an earlier version of the SDK.
 async fn open_store(
     dir: &Path,
@@ -714,6 +743,35 @@ impl CryptoDriver {
         })
         .await
         .map_err(|_| CryptoError::ShuttingDown)?
+    }
+
+    /// [`Self::guard`] for whatever moves Olm sessions on or takes keys out
+    /// of the machine for the server: encrypting for devices, sharing room
+    /// keys and secrets, making the requests that upload keys and taking the
+    /// outgoing requests, among them the upload of new one-time keys. Claimed
+    /// one-time keys only make new sessions, which nothing holds back.
+    ///
+    /// The machine a sync is being taken in by is ahead of the store until
+    /// that sync is saved, and a failed save leaves it to be loaded anew. What
+    /// it encrypted with a session that sync moved on would then be encrypted
+    /// once more with the same message keys, and the one-time keys it made
+    /// would be on the server with their private halves gone. So this waits
+    /// for the sync being taken in, if any, to be saved or given up, and only
+    /// then takes the guard, which a sync that was given up has to be loaded
+    /// anew for. The next sync waits in turn until the returned value is
+    /// gone, which has to be before anything waits for the network.
+    pub(super) async fn guard_between_syncs(&self) -> Result<GuardBetweenSyncs, CryptoError> {
+        let between_syncs = match self.inner.olm_store.now_between_syncs() {
+            Some(between_syncs) => between_syncs,
+            None => {
+                pause::at("crypto.between_syncs.waits").await;
+                self.inner.olm_store.between_syncs().await
+            }
+        };
+        Ok(GuardBetweenSyncs {
+            guard: self.guard().await?,
+            _between_syncs: between_syncs,
+        })
     }
 
     pub fn catch_up(&self) -> &CatchUp {
@@ -822,6 +880,9 @@ impl CryptoDriver {
     /// the steps or not at all. The server sends a token with every event,
     /// which is what the wait is for. The app does the same while steps wait
     /// for it that it could not take in yet, see [`handover::joined`].
+    ///
+    /// From before the machine takes the sync in until it is saved or given
+    /// up, nothing of [`Self::guard_between_syncs`] runs.
     pub(super) async fn receive_sync(
         &self,
         machine: &OlmMachine,
@@ -845,35 +906,26 @@ impl CryptoDriver {
                 .is_some(),
             false => true,
         };
-        let handing_over = match handing_over {
-            true => Some((
-                changes.to_device_events.clone(),
-                self.inner.olm_store.hold_token_save().await,
-            )),
-            false => None,
-        };
+        let handing_over = handing_over.then(|| changes.to_device_events.clone());
+        let held_save = self.inner.olm_store.hold_sync_saves().await;
         let mut early_dones = self.inner.flow_steps.lock().await;
         pause::at("crypto.sync.taking_in").await;
         early_dones.hold_to_device(machine, &mut changes.to_device_events);
-        let received = machine
-            .receive_sync_changes_msc4186(changes, &settings)
-            .await;
-        let received = match received {
-            Ok((mut events, mut room_keys)) => {
+        let received = held_save
+            .scope(async {
+                let (mut events, mut room_keys) = machine
+                    .receive_sync_changes_msc4186(changes, &settings)
+                    .await?;
                 let released = early_dones.took_in_to_device(machine, &events);
-                match released.is_empty() {
-                    true => Ok((events, room_keys)),
-                    false => receive_to_device_alone(machine, released, &settings)
-                        .await
-                        .map(|(more_events, more_room_keys)| {
-                            events.extend(more_events);
-                            room_keys.extend(more_room_keys);
-                            (events, room_keys)
-                        }),
+                if !released.is_empty() {
+                    let (more_events, more_room_keys) =
+                        receive_to_device_alone(machine, released, &settings).await?;
+                    events.extend(more_events);
+                    room_keys.extend(more_room_keys);
                 }
-            }
-            Err(error) => Err(error),
-        };
+                Ok::<_, OlmError>((events, room_keys))
+            })
+            .await;
         drop(early_dones);
         if self.lost_turn() {
             return Err(CryptoError::Outrun);
@@ -881,25 +933,49 @@ impl CryptoDriver {
         if let Some(fault) = self.inner.fence.fault() {
             return Err(CryptoError::Store(OlmStoreError::from(fault).into()));
         }
-        let (to_device_events, room_keys) = received?;
-        if let Some((given, held_save)) = handing_over {
-            let steps = handover::verification_events(&given, &to_device_events);
-            let now = store_clock().wall();
-            crash_point!("handover.commit.before");
-            let committed = held_save
-                .commit_with(HANDED_OVER, move |waiting| {
-                    Ok(match follows_verifications {
-                        true => handover::joined(waiting, steps, now)?,
-                        false => handover::appended(waiting, steps, now)?,
-                    })
-                })
-                .await;
-            match committed {
-                Ok(()) => {}
-                Err(OlmStoreError::LeaseLost) => return Err(CryptoError::Outrun),
-                Err(error) => return Err(CryptoError::Store(error.into())),
+        let (to_device_events, room_keys) = match received {
+            Ok(received) => received,
+            Err(error) => {
+                drop(held_save);
+                return Err(CryptoError::Unsaved(Box::new(error.into())));
             }
-            crash_point!("handover.commit.after");
+        };
+        let committed = match handing_over {
+            Some(given) => {
+                let steps = handover::verification_events(&given, &to_device_events);
+                let now = store_clock().wall();
+                crash_point!("handover.commit.before");
+                let committed = held_save
+                    .commit_with(HANDED_OVER, move |waiting| {
+                        Ok(match follows_verifications {
+                            true => handover::joined(waiting, steps, now)?,
+                            false => handover::appended(waiting, steps, now)?,
+                        })
+                    })
+                    .await;
+                if committed.is_ok() {
+                    crash_point!("handover.commit.after");
+                }
+                committed
+            }
+            None => {
+                pause::at("crypto.sync.committing").await;
+                crash_point!("crypto.sync.commit.before");
+                let committed = held_save.commit().await;
+                if committed.is_ok() {
+                    crash_point!("crypto.sync.commit.after");
+                }
+                committed
+            }
+        };
+        match committed {
+            Ok(()) => {}
+            Err(OlmStoreError::LeaseLost) => return Err(CryptoError::Outrun),
+            Err(error) => {
+                return Err(CryptoError::Unsaved(Box::new(CryptoError::Store(
+                    error.into(),
+                ))));
+            }
         }
         let came_encrypted = to_device_events.iter().any(|event| match event {
             ProcessedToDeviceEvent::Decrypted { raw, .. } => is_verification(raw),

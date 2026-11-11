@@ -34,9 +34,11 @@ impl CryptoDriver {
     /// Puts the keys of a device that just signed in on the server, so that
     /// other devices see an encrypted device from the very first sync on.
     pub async fn upload_device_keys(&self, net: &Net) -> Result<(), CryptoError> {
-        let Some((request_id, request)) = self.guard().await?.upload_device_keys().await? else {
+        let guard = self.guard_between_syncs().await?;
+        let Some((request_id, request)) = guard.upload_device_keys().await? else {
             return Ok(());
         };
+        drop(guard);
         let response = net
             .send_with(request, SendOptions::until_cancelled())
             .await?;
@@ -119,7 +121,11 @@ impl CryptoDriver {
             upload_signing_keys_req,
             upload_keys_req,
             upload_signatures_req,
-        } = self.guard().await?.bootstrap_cross_signing(false).await?;
+        } = self
+            .guard_between_syncs()
+            .await?
+            .bootstrap_cross_signing(false)
+            .await?;
 
         let mut upload = upload_signing_keys::v3::Request::new();
         upload.auth = auth;
@@ -149,7 +155,7 @@ impl CryptoDriver {
         outgoing: &OutgoingRequests,
         on_server: &Raw<CrossSigningKey>,
     ) -> Result<(), CryptoError> {
-        let guard = self.guard().await?;
+        let guard = self.guard_between_syncs().await?;
         // Checked first because without private keys, the machine would answer
         // the bootstrap below by making up new ones.
         let status = guard.cross_signing_status().await;

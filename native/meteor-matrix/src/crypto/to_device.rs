@@ -111,7 +111,7 @@ impl Security {
     ) -> Result<(Messages, BTreeSet<DeviceOf>), CryptoError> {
         let mut messages = Messages::new();
         let mut reached = BTreeSet::new();
-        let guard = self.driver.guard().await?;
+        let guard = self.driver.guard_between_syncs().await?;
         for (user_id, device_id) in devices {
             let Some(device) = guard.get_device(user_id, device_id, None).await? else {
                 continue;

@@ -38,10 +38,13 @@ use std::{
     fmt, fs,
     ops::Deref,
     path::Path,
-    sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError, RwLock},
+    sync::{
+        Arc, Mutex as StdMutex, MutexGuard, PoisonError, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use tokio::{
-    sync::{Mutex, OwnedMutexGuard},
+    sync::{Mutex, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock as TurnLock},
     task,
 };
 use zeroize::Zeroizing;
@@ -376,23 +379,123 @@ impl Prepared {
     }
 }
 
-/// What a [`HeldSave`] keeps from the file until its commit: the saves from
-/// the one with the token on, in their order, and the account as last saved.
-#[derive(Default)]
+tokio::task_local! {
+    /// The [`Stash::sync`] of the hold whose sync the current task takes in.
+    static TAKING_IN: u64;
+}
+
+/// What a [`HeldSave`] keeps from the file until its commit: the Olm sessions
+/// its sync saved, the save with the token, and the account as last saved.
 struct Stash {
+    sync: u64,
+    /// By ID, the last copy saved. Copies share the ratchet, which is pickled
+    /// at the commit, so it reaches the file as it is by then.
+    sessions: HashMap<String, Session>,
+    /// The room keys of what is held, by session ID, for reads: the machine
+    /// tells of them as soon as it saved them.
+    room_keys: HashMap<String, InboundGroupSession>,
+    changes: Vec<(Changes, Prepared)>,
+    account: Option<matrix_sdk_crypto::olm::PickledAccount>,
+    /// A write of the sync failed, so the machine took in more than the file
+    /// would get.
+    failed: bool,
+}
+
+impl Stash {
+    fn new(sync: u64) -> Self {
+        Self {
+            sync,
+            sessions: HashMap::new(),
+            room_keys: HashMap::new(),
+            changes: Vec::new(),
+            account: None,
+            failed: false,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.sessions.is_empty() && self.changes.is_empty() && self.account.is_none()
+    }
+
+    fn is_of_current_task(&self) -> bool {
+        TAKING_IN
+            .try_with(|sync| *sync == self.sync)
+            .unwrap_or(false)
+    }
+
+    fn hold_sessions(&mut self, sessions: impl IntoIterator<Item = Session>) {
+        for session in sessions {
+            self.sessions
+                .insert(session.session_id().to_owned(), session);
+        }
+    }
+
+    /// Takes what `changes` has for the stash, and says whether it keeps the
+    /// rest as well.
+    ///
+    /// A session the sync saved only reaches the file with the rest of the
+    /// sync, whoever saves it next, such as sending with it: written alone,
+    /// another task's save would have it there ahead of the token.
+    fn take(&mut self, changes: &mut Changes) -> bool {
+        if !self.is_of_current_task() {
+            let (held, rest) = std::mem::take(&mut changes.sessions)
+                .into_iter()
+                .partition(|session: &Session| self.sessions.contains_key(session.session_id()));
+            changes.sessions = rest;
+            self.hold_sessions(held);
+            return false;
+        }
+        self.hold_sessions(std::mem::take(&mut changes.sessions));
+        let carries_token = changes.next_batch_token.is_some();
+        if carries_token {
+            for room_key in &changes.inbound_group_sessions {
+                self.room_keys
+                    .insert(room_key.session_id().to_owned(), room_key.clone());
+            }
+        }
+        carries_token
+    }
+
+    /// What the commit writes. The rest stays for reads until the commit is
+    /// over.
+    fn take_for_commit(&mut self) -> Pickled {
+        Pickled {
+            sessions: Vec::new(),
+            changes: std::mem::take(&mut self.changes),
+            account: self.account.take(),
+        }
+    }
+}
+
+/// What a [`Stash`] writes, with its sessions pickled.
+struct Pickled {
+    sessions: Vec<(String, String, matrix_sdk_crypto::olm::PickledSession)>,
     changes: Vec<(Changes, Prepared)>,
     account: Option<matrix_sdk_crypto::olm::PickledAccount>,
 }
 
-impl Stash {
-    fn is_empty(&self) -> bool {
-        self.changes.is_empty() && self.account.is_none()
+impl Pickled {
+    async fn with_sessions(mut self, sessions: Vec<Session>) -> Self {
+        for session in sessions {
+            let session_id = session.session_id().to_owned();
+            let sender_key = session.sender_key().to_base64();
+            self.sessions
+                .push((session_id, sender_key, session.pickle().await));
+        }
+        self
     }
 
     fn save(self, transaction: &Transaction<'_>) -> Result<()> {
         if let Some(account) = &self.account {
             set_kv(transaction, ACCOUNT_KEY, &encode(account)?)?;
         }
+        let sessions = Prepared {
+            private_identity: None,
+            sessions: self.sessions,
+            inbound_sessions: Vec::new(),
+            outbound_sessions: Vec::new(),
+        };
+        save_olm_and_rest(transaction, Changes::default(), sessions)?;
         for (changes, prepared) in self.changes {
             save_olm_and_rest(transaction, changes, prepared)?;
         }
@@ -410,15 +513,22 @@ struct Inner {
     saving: Mutex<()>,
     /// There while a [`HeldSave`] is out.
     stash: StdMutex<Option<Stash>>,
-    held_saves: Arc<Mutex<()>>,
+    /// Written by the [`HeldSave`] that is out, read by what has to wait for
+    /// it, see [`OlmStore::between_syncs`].
+    held_saves: Arc<TurnLock<()>>,
+    syncs: AtomicU64,
 }
 
-/// A sync's save that waits for something of the caller's to be saved with
-/// it, see [`OlmStore::hold_token_save`].
+/// The saves of one sync, held until they reach the file together, see
+/// [`OlmStore::hold_sync_saves`].
 #[must_use = "a save that is held and never committed is lost"]
 pub struct HeldSave {
     store: OlmStore,
-    _turn: OwnedMutexGuard<()>,
+    sync: u64,
+    committed: bool,
+    /// Let go of once [`Drop`] told the fence of a hold that may not have
+    /// reached the file.
+    _turn: OwnedRwLockWriteGuard<()>,
 }
 
 impl fmt::Debug for HeldSave {
@@ -428,54 +538,106 @@ impl fmt::Debug for HeldSave {
 }
 
 impl HeldSave {
-    /// Saves what was held, and with it what `edit` makes of the custom value
-    /// under `key`, in one transaction: all of it reaches the file or nothing
-    /// does. `edit` is given the value as that transaction finds it, and
-    /// `None` stands for no value on either side.
-    ///
-    /// After a failure the machine is ahead of the store, as it is after any
-    /// commit the lease refused, so the turn counts as lost.
+    /// Runs `taking_in`, the machine taking in the sync, and holds what it
+    /// saves. Only the saves of this task count: the machine spawns nothing
+    /// while it takes in a sync, while everything else that saves meanwhile,
+    /// such as sending, runs on tasks of its own and has to reach the file as
+    /// it always does.
+    pub async fn scope<F: Future>(&self, taking_in: F) -> F::Output {
+        TAKING_IN.scope(self.sync, taking_in).await
+    }
+
+    /// Saves what was held in one transaction: all of it reaches the file or
+    /// nothing does.
+    pub async fn commit(self) -> Result<()> {
+        self.commit_along(None).await
+    }
+
+    /// [`Self::commit`] along with what `edit` makes of the custom value
+    /// under `key`. `edit` is given the value as that transaction finds it,
+    /// and `None` stands for no value on either side.
     pub async fn commit_with(
         self,
         key: &str,
         edit: impl FnOnce(Option<Vec<u8>>) -> Result<Option<Vec<u8>>> + Send + 'static,
     ) -> Result<()> {
+        self.commit_along(Some((key.to_owned(), Box::new(edit))))
+            .await
+    }
+
+    /// A commit that fails, or is dropped before its write is known to be
+    /// done, may leave the machine ahead of the store, as a commit the lease
+    /// refused does, so the turn counts as lost, see [`Drop`].
+    async fn commit_along(mut self, along: Option<(String, Edit)>) -> Result<()> {
         let saving = self.store.0.saving.lock().await;
-        let stash = self.store.stash().take().unwrap_or_default();
-        let held_something = !stash.is_empty();
-        let key = key.to_owned();
-        let saved = self
-            .store
-            .write(move |transaction| {
-                stash.save(transaction)?;
-                let stored = kv(transaction, &key)?;
-                let edited = edit(stored.clone())?;
-                if edited == stored {
-                    return Ok(());
-                }
-                match edited {
-                    Some(value) => set_kv(transaction, &key, &value)?,
-                    None => {
-                        transaction.execute("DELETE FROM kv WHERE key = ?1", [&key])?;
-                    }
-                }
-                Ok(())
-            })
-            .await;
+        let (behind, failed, sessions, to_commit) = {
+            let mut stash = self.store.stash();
+            let stash = stash.get_or_insert_with(|| Stash::new(self.sync));
+            let sessions: Vec<Session> = stash.sessions.values().cloned().collect();
+            (
+                !stash.is_empty() || stash.failed,
+                stash.failed,
+                sessions,
+                stash.take_for_commit(),
+            )
+        };
+        let saved = match failed {
+            true => Err(StoreError::SyncSaveFailed),
+            false if !behind && along.is_none() => Ok(()),
+            false => {
+                let pickled = to_commit.with_sessions(sessions).await;
+                self.store
+                    .write(move |transaction| {
+                        pickled.save(transaction)?;
+                        match along {
+                            Some((key, edit)) => edit_kv(transaction, &key, edit),
+                            None => Ok(()),
+                        }
+                    })
+                    .await
+            }
+        };
+        *self.store.stash() = None;
         drop(saving);
-        if saved.is_err() && held_something {
-            self.store.0.fence.save_abandoned();
-        }
+        self.committed = saved.is_ok();
         saved
     }
 }
 
+type Edit = Box<dyn FnOnce(Option<Vec<u8>>) -> Result<Option<Vec<u8>>> + Send>;
+
+fn edit_kv(transaction: &Transaction<'_>, key: &str, edit: Edit) -> Result<()> {
+    let stored = kv(transaction, key)?;
+    let edited = edit(stored.clone())?;
+    if edited == stored {
+        return Ok(());
+    }
+    match edited {
+        Some(value) => set_kv(transaction, key, &value)?,
+        None => {
+            transaction.execute("DELETE FROM kv WHERE key = ?1", [key])?;
+        }
+    }
+    Ok(())
+}
+
 impl Drop for HeldSave {
     fn drop(&mut self) {
-        let abandoned = self.store.stash().take();
-        if abandoned.is_some_and(|stash| !stash.is_empty()) {
+        *self.store.stash() = None;
+        if !self.committed {
             self.store.0.fence.save_abandoned();
         }
+    }
+}
+
+/// No [`HeldSave`] is out for as long as this lives, see
+/// [`OlmStore::between_syncs`].
+#[must_use]
+pub struct BetweenSyncs(#[allow(dead_code)] OwnedRwLockReadGuard<()>);
+
+impl fmt::Debug for BetweenSyncs {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("BetweenSyncs").finish()
     }
 }
 
@@ -533,6 +695,7 @@ impl OlmStore {
             saving: Mutex::default(),
             stash: StdMutex::default(),
             held_saves: Arc::default(),
+            syncs: AtomicU64::default(),
         })))
     }
 
@@ -554,25 +717,73 @@ impl OlmStore {
         self.0.stash.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Has the next save that carries a to-device token wait, with every save
-    /// that follows it and the account, until [`HeldSave::commit_with`] writes
-    /// them along with something of the caller's. That is how what a sync
-    /// brought for someone else is kept in the transaction that acknowledges
-    /// the sync: the machine saves by itself, with no place for anything of
-    /// ours.
+    /// Holds what the machine saves while it takes in a sync, until
+    /// [`HeldSave::commit`] writes all of it in one transaction, maybe along
+    /// with something of the caller's: what the sync brought reaches the file
+    /// with its to-device token or not at all. Of the saves on the task that
+    /// runs [`HeldSave::scope`], it holds
     ///
-    /// Saves before that one are written as they come: a new Olm session is
-    /// saved ahead of the events it decrypts, and read back from the file.
-    /// Nothing that is held shows to a read before the commit, so this is for
-    /// the one call into the machine that takes a sync in, committed right
-    /// after it. One hold is out at a time, the next waits for it.
-    pub async fn hold_token_save(&self) -> HeldSave {
-        let turn = self.0.held_saves.clone().lock_owned().await;
-        *self.stash() = Some(Stash::default());
+    /// - every Olm session, which the machine saves on its own the moment it
+    ///   decrypted the pre-key message of a new one, and goes on with from
+    ///   its cache. Written alone, a failed write would lose the message and a
+    ///   crash would leave a session ratcheted past a message the server sends
+    ///   again, which can then never be decrypted.
+    /// - the account, which no longer has the one-time key of a new session.
+    /// - the save that carries the token.
+    ///
+    /// The rest is written as it comes, before the token or after it, as the
+    /// machine and those it tells of its saves read it back within the same
+    /// sync: a verification step it takes in after the save with the token
+    /// checks the trust it just saved. None of it is in the save with the
+    /// token as well, which would write it over again. A write of it that
+    /// fails has the commit fail as well. Saves of other tasks are written as
+    /// they come, apart from what is held already, see [`Stash::take`].
+    /// Reads see the sessions and the room keys that are held, as the machine
+    /// tells of a room key as soon as it saved it. One hold is out at a time,
+    /// the next waits for it, and so does [`Self::between_syncs`].
+    pub async fn hold_sync_saves(&self) -> HeldSave {
+        let turn = self.0.held_saves.clone().write_owned().await;
+        let sync = self.0.syncs.fetch_add(1, Ordering::Relaxed);
+        *self.stash() = Some(Stash::new(sync));
         HeldSave {
             store: self.clone(),
+            sync,
+            committed: false,
             _turn: turn,
         }
+    }
+
+    /// Waits for the [`HeldSave`] that is out, if any, to be committed or
+    /// dropped, and keeps the next one from starting until the returned value
+    /// is gone. A hold that did not reach the file has told the fence so by
+    /// then. This is for what must not see a machine that took in a sync
+    /// which may never reach the file: the Olm sessions of that sync move on
+    /// with it, so what they encrypt in the meantime would be encrypted again
+    /// with the same keys after a reload, and new one-time keys would be
+    /// gone with their private halves.
+    pub async fn between_syncs(&self) -> BetweenSyncs {
+        BetweenSyncs(self.0.held_saves.clone().read_owned().await)
+    }
+
+    /// [`Self::between_syncs`] if no [`HeldSave`] is out right now.
+    pub fn now_between_syncs(&self) -> Option<BetweenSyncs> {
+        self.0
+            .held_saves
+            .clone()
+            .try_read_owned()
+            .ok()
+            .map(BetweenSyncs)
+    }
+
+    fn held_sessions_of(&self, sender_key: &str) -> Vec<Session> {
+        self.stash().as_ref().map_or_else(Vec::new, |stash| {
+            stash
+                .sessions
+                .values()
+                .filter(|session| session.sender_key().to_base64() == sender_key)
+                .cloned()
+                .collect()
+        })
     }
 
     pub fn get_static_account(&self) -> Option<StaticAccountData> {
@@ -618,6 +829,20 @@ impl OlmStore {
     /// The only way anything but a lease and the end of a hold on it reaches
     /// the file. A transaction that changes nothing has nothing to be refused.
     pub(crate) async fn write<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let written = self.write_now(work).await;
+        if written.is_err()
+            && let Some(stash) = self.stash().as_mut()
+            && stash.is_of_current_task()
+        {
+            stash.failed = true;
+        }
+        written
+    }
+
+    async fn write_now<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
@@ -683,7 +908,9 @@ impl CryptoStore for OlmStore {
         self.remember_account(&account);
         let pickle = account.pickle();
         let pickle = match self.stash().as_mut() {
-            Some(stash) if !stash.changes.is_empty() => {
+            // An account saved after the sync's took that one in, so the
+            // sync's commit is the earliest it may reach the file.
+            Some(stash) if stash.is_of_current_task() || stash.account.is_some() => {
                 stash.account = Some(pickle);
                 return Ok(());
             }
@@ -695,9 +922,13 @@ impl CryptoStore for OlmStore {
 
     async fn save_changes(&self, mut changes: Changes) -> Result<()> {
         let _saving = self.0.saving.lock().await;
+        let held_whole = self
+            .stash()
+            .as_mut()
+            .is_some_and(|stash| stash.take(&mut changes));
         let prepared = Prepared::of(&mut changes).await;
         let (changes, prepared) = match self.stash().as_mut() {
-            Some(stash) if changes.next_batch_token.is_some() || !stash.changes.is_empty() => {
+            Some(stash) if held_whole => {
                 stash.changes.push((changes, prepared));
                 return Ok(());
             }
@@ -721,8 +952,9 @@ impl CryptoStore for OlmStore {
 
     async fn get_sessions(&self, sender_key: &str) -> Result<Option<Vec<Session>>> {
         let device_keys = self.get_own_device().await?.as_device_keys().clone();
+        let held = self.held_sessions_of(sender_key);
         let sender_key = owned_bytes(sender_key);
-        let sessions = self
+        let mut sessions = self
             .read(move |connection| {
                 collect(
                     connection,
@@ -736,6 +968,12 @@ impl CryptoStore for OlmStore {
                 )
             })
             .await?;
+        sessions.retain(|stored| {
+            !held
+                .iter()
+                .any(|session| session.session_id() == stored.session_id())
+        });
+        sessions.extend(held);
         Ok((!sessions.is_empty()).then_some(sessions))
     }
 
@@ -744,6 +982,16 @@ impl CryptoStore for OlmStore {
         room_id: &RoomId,
         session_id: &str,
     ) -> Result<Option<InboundGroupSession>> {
+        let held = self.stash().as_ref().and_then(|stash| {
+            stash
+                .room_keys
+                .get(session_id)
+                .filter(|room_key| room_key.room_id() == room_id)
+                .cloned()
+        });
+        if held.is_some() {
+            return Ok(held);
+        }
         let room_id = room_id.to_owned();
         let session_id = owned_bytes(session_id);
         self.read(move |connection| {

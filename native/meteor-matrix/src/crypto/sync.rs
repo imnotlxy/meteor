@@ -167,6 +167,7 @@ impl E2eeSync {
     /// was sent the same to-device events.
     pub async fn round(&mut self) -> Result<Round, CryptoError> {
         match self.exchange().await {
+            Err(error @ CryptoError::Unsaved(_)) => Err(error),
             Err(_) if self.driver.lost_turn() => {
                 self.driver.catch_up().unreachable();
                 self.driver.outrun_settled().await;

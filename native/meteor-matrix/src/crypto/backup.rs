@@ -253,7 +253,7 @@ impl Security {
         self.outgoing
             .establish_sessions([&*own_user].into_iter())
             .await?;
-        let guard = self.driver.guard().await?;
+        let guard = self.driver.guard_between_syncs().await?;
         if let Err(error) = guard
             .push_secret_to_verified_devices(SecretName::RecoveryKey)
             .await

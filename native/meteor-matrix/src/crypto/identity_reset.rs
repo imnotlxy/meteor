@@ -128,7 +128,7 @@ impl Security {
     }
 
     async fn begin_upload(&self) -> Result<IdentityResetStep, HubError> {
-        let guard = self.driver.guard().await.map_err(failed)?;
+        let guard = self.driver.guard_between_syncs().await.map_err(failed)?;
         let CrossSigningBootstrapRequests {
             upload_signing_keys_req,
             upload_keys_req,

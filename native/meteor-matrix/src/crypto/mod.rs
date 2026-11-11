@@ -3,7 +3,9 @@
 //!
 //! [`CryptoDriver`] owns the machine and the lease on its store. Whatever
 //! writes Olm state goes through [`CryptoDriver::guard`], which is where a
-//! machine that another process has outdated gets replaced. [`OutgoingRequests`]
+//! machine that another process has outdated gets replaced, and whatever
+//! encrypts with Olm or takes keys out for the server through
+//! [`CryptoDriver::guard_between_syncs`]. [`OutgoingRequests`]
 //! and [`E2eeSync`] are the two loops of a running account.
 
 mod account_data;
@@ -63,6 +65,8 @@ pub use verification::RoomTimeline;
 #[cfg(test)]
 pub(crate) use processes_tests::take_in as take_in_for_test;
 
+#[cfg(test)]
+mod between_syncs_tests;
 #[cfg(test)]
 mod bootstrap_tests;
 #[cfg(all(test, unix))]

@@ -3,10 +3,11 @@
 //! processed exactly once: no room key lost, none seen twice. What to kill is
 //! enumerated from a dry run, so a new point is covered once a run reaches it.
 //!
-//! So this doesn't hold for every to-device event: `matrix-sdk-crypto` has a
-//! window that loses one, on `main` as well, see
-//! [`Kill::interrupts_a_new_olm_session`]. There the check is that the loss
-//! stays at that one event.
+//! Each event here is the pre-key message of a new Olm session, which
+//! `matrix-sdk-crypto` saves on its own ahead of the save with the room key
+//! and the to-device token. Dying in between would leave a session ratcheted
+//! past a message the server sends again, see
+//! [`OlmStore::hold_sync_saves`](meteor_crypto_store::OlmStore::hold_sync_saves).
 
 use super::{
     E2eeChanges, Holder, Round,
@@ -143,22 +144,6 @@ struct Kill {
 }
 
 impl Kill {
-    /// A defect of `matrix-sdk-crypto` that `main` has too: it saves a new
-    /// inbound Olm session the moment it decrypted its pre-key message, ahead
-    /// of the save that holds the room key and the to-device token. Dying in
-    /// between leaves a session ratcheted past a message the server sends
-    /// again, which can then never be decrypted. Being a session of seconds
-    /// ago, it isn't replaced either: `-crypto` unwedges only sessions older
-    /// than an hour. The two kills are the ones around that gap in the first
-    /// round.
-    fn interrupts_a_new_olm_session(&self) -> bool {
-        self.stage == Stage::Sync
-            && matches!(
-                (self.point.as_str(), self.passing),
-                ("crypto.save.after", 1) | ("crypto.save.before", 2)
-            )
-    }
-
     /// Whether the token moved on while the position did not.
     fn leaves_the_position_behind_the_token(&self) -> bool {
         self.point == "crypto.sync.pos.before" && self.passing as usize <= EVENTS
@@ -283,13 +268,8 @@ async fn scenario(start: &mut Start, kill: Option<&Kill>, traces: (Option<&Path>
     assert_eq!(delivered.len(), delivered_count, "{context}: {log}");
 
     let alice = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::MainApp).await;
-    if kill.is_some_and(Kill::interrupts_a_new_olm_session) {
-        assert!(log.contains(UNDECRYPTABLE), "{context}: {log}");
-        assert_eq!(alice.room_key_count().await, EVENTS - 1, "{context}");
-    } else {
-        assert!(!log.contains(UNDECRYPTABLE), "{context}: {log}");
-        assert_eq!(alice.room_key_count().await, EVENTS, "{context}");
-    }
+    assert!(!log.contains(UNDECRYPTABLE), "{context}: {log}");
+    assert_eq!(alice.room_key_count().await, EVENTS, "{context}");
 
     {
         let state = server.state();

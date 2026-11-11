@@ -66,6 +66,8 @@ pub const POINTS: &[&str] = &[
     "crypto.sync.response.after",
     "crypto.sync.pos.before",
     "crypto.sync.pos.after",
+    "crypto.sync.commit.before",
+    "crypto.sync.commit.after",
     "handover.commit.before",
     "handover.commit.after",
     "handover.replay.after",

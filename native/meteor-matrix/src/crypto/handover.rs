@@ -6,7 +6,7 @@
 //! They wait in the crypto store, in the order they came. The process that
 //! took them in writes them in the transaction that saves the to-device token
 //! and the Olm changes of their sync, see
-//! [`OlmStore::hold_token_save`](meteor_crypto_store::OlmStore::hold_token_save),
+//! [`OlmStore::hold_sync_saves`](meteor_crypto_store::OlmStore::hold_sync_saves),
 //! so a crash leaves either all of a sync or nothing of it. The app takes
 //! them in before its next request, see
 //! [`CryptoDriver::receive_handed_over`](super::CryptoDriver::receive_handed_over).
