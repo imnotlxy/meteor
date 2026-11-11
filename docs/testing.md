@@ -28,7 +28,7 @@ The Kotlin of `packages/meteor_media` has JVM unit tests, run from `android/`:
 ./gradlew :meteor_media:testDebugUnitTest
 ```
 
-The QR scanner's camera can be tried on the Android emulator: start it with `-camera-back virtualscene -virtualscene-poster wall=code.png`, and walk the camera to the poster with `adb emu automation play Walk_to_image_room`.
+The QR scanner's camera can be tried on the Android emulator: start it with `-camera-back virtualscene -virtualscene-poster wall=code.png`, and walk the camera to the poster with `adb emu automation play Walk_to_image_room`. On a Mac without a camera, use the [test camera](test-camera.md).
 
 ## Tests against a real homeserver
 
