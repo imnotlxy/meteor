@@ -335,8 +335,17 @@ do {
 
 final class FakeHost: CameraAccessHost {
   var hasCamera = true
-  var status = AVAuthorizationStatus.notDetermined
+  var statusReads = 0
   var requests: [(Bool) -> Void] = []
+  private var answer = AVAuthorizationStatus.notDetermined
+
+  var status: AVAuthorizationStatus {
+    get {
+      statusReads += 1
+      return answer
+    }
+    set { answer = newValue }
+  }
 
   func request(_ answered: @escaping (Bool) -> Void) {
     requests.append(answered)
@@ -358,6 +367,21 @@ do {
   let (_, got) = outcomes(host)
   check("no camera is told without asking", got, equals: [.refused(.noCamera, askInSettings: false)])
   check("and the user is not asked", host.requests.count, equals: 0)
+}
+for status in [AVAuthorizationStatus.notDetermined, .authorized, .denied, .restricted] {
+  for present in [true, false] {
+    let host = FakeHost()
+    host.hasCamera = present
+    host.status = status
+    host.statusReads = 0
+    check(
+      "a camera is there or not whatever access was given (\(status.rawValue), \(present))",
+      CameraAccess(host: host).isPresent,
+      equals: present
+    )
+    check("telling it does not look at access", host.statusReads, equals: 0)
+    check("nor asks the user", host.requests.count, equals: 0)
+  }
 }
 do {
   let host = FakeHost()

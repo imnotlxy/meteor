@@ -7,9 +7,9 @@ import AppKit
 import FlutterMacOS
 #endif
 
-/// `cc.lxy.meteor/qr_camera`: the cameras of the QR scanner. Dart lists them,
-/// which asks for camera access, opens one with a handle to the hub's
-/// decoder, which the session owns from then on, and hears on the same
+/// `cc.lxy.meteor/qr_camera`: the cameras of the QR scanner. Dart asks
+/// whether there is one, which needs no access, lists them, which asks for
+/// camera access, opens one with a handle to the hub's decoder, which the session owns from then on, and hears on the same
 /// channel when the preview started or the camera failed.
 final class QrCameraChannel: NSObject, CameraAccessHost {
   private let channel: FlutterMethodChannel
@@ -55,6 +55,8 @@ final class QrCameraChannel: NSObject, CameraAccessHost {
       result(nil)
     case "list":
       list(result: result)
+    case "hasCamera":
+      result(access.isPresent)
     case "open":
       guard
         let arguments = call.arguments as? [String: Any],

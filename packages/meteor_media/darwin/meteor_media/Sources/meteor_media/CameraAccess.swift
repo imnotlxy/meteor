@@ -28,6 +28,12 @@ final class CameraAccess {
     self.host = host
   }
 
+  /// Whether there is a camera at all. Neither what the user answered nor
+  /// whether they did matters: a refusal is the scanner's to explain.
+  var isPresent: Bool {
+    host?.hasCamera ?? false
+  }
+
   func ask(_ done: @escaping (Outcome) -> Void) {
     guard let host else {
       done(.refused(.failed, askInSettings: false))
