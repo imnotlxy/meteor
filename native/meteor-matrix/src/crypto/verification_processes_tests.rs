@@ -5,8 +5,9 @@
 
 use super::{
     CryptoStoreAccess, Holder,
+    driver::{LEASE_GIVEN_UP, LEASE_TAKEN},
     driver_tests::{ALL_THE_TIME, MovedClock, NEVER, hold_written_again},
-    pause,
+    pause::{self, Pause},
     security_tests::{Account, verification_room},
     take_in_waiting_keys,
     test_server::{ALICE, BOB, TestDevice, TestServer, owned_device, owned_user},
@@ -23,7 +24,7 @@ use ruma::{
     events::key::verification::{VerificationMethod, cancel::CancelCode},
     room_id,
 };
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::{task::JoinHandle, time::timeout};
 
 /// Longer than a lease lasts without its holder renewing it.
@@ -467,7 +468,33 @@ async fn every_step_gives_a_flow_its_whole_time_in_an_app_that_stops_running() {
     assert!(never_replaced(&first));
 
     clock.time_passes(Duration::from_secs(2));
+    let renewed = the_last_lease_of(&first).await;
+    // A running app has the lease until the renewal task of its last guard
+    // gives it up, which is no hold.
+    given_up(&first, &renewed).await;
     assert!(!is_kept_out(&push).await);
+}
+
+/// Has the app take its lease, and returns once the renewal task of that
+/// last guard renewed it, as it may well do after the clock moved on: it
+/// gives the lease up only once released.
+async fn the_last_lease_of(app: &Account) -> Arc<Pause> {
+    let driver = &app.device.driver;
+    let last_guard = driver.guard().await;
+    assert!(last_guard.is_ok(), "{:?}", last_guard.err());
+    let renewed = pause::arm_of(LEASE_TAKEN, driver.lease());
+    renewed.until_arrived().await;
+    drop(last_guard);
+    renewed
+}
+
+/// Releases the lease [`the_last_lease_of`] the app held on to, and returns
+/// once the app gave it up.
+async fn given_up(app: &Account, renewed: &Pause) {
+    let given_up = pause::arm_of(LEASE_GIVEN_UP, app.device.driver.lease());
+    renewed.release();
+    given_up.until_arrived().await;
+    given_up.release();
 }
 
 /// The done and the signature of a flow that took all the time it had are

@@ -52,8 +52,11 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 pub(super) use meteor_crypto_store::LOCK_KEY;
 pub(super) const REFRESH_LOCK_KEY: &str = "oidc_session_refresh_lock";
+/// Where a holder took a lease or renewed it, for the lease that
+/// [`lease_of`] names.
+pub(super) const LEASE_TAKEN: &str = "crypto.lease.taken";
 /// Where the renewal task of a lease gave it up, which it does once the last
-/// guard under it ended.
+/// guard under it ended, for the lease that [`lease_of`] names.
 pub(super) const LEASE_GIVEN_UP: &str = "crypto.lease.given_up";
 /// Where `OlmMachine` keeps the counter of [`CryptoDriver::machine_is_current`].
 const GENERATION_KEY: &str = "generation-counter";
@@ -210,11 +213,19 @@ impl TryLock for LeaseStore {
                 None => self.fence.lease_refused(),
             },
         }
-        if lease_duration_ms == 0 {
-            pause::at(LEASE_GIVEN_UP).await;
-        }
+        let point = match lease_duration_ms {
+            0 => LEASE_GIVEN_UP,
+            _ => LEASE_TAKEN,
+        };
+        pause::at_of(point, || lease_of(&self.fence, key)).await;
         Ok(taken)
     }
+}
+
+/// Names the lease `key` taken through the open store behind `fence`, for
+/// the pauses of a test: each open store has a fence of its own.
+fn lease_of(fence: &Arc<Fence>, key: &str) -> String {
+    format!("{:p} {key}", Arc::as_ptr(fence))
 }
 
 /// The lease and the machine it covers, shared by all guards of the moment.
@@ -778,6 +789,13 @@ impl CryptoDriver {
             guard: self.guard().await?,
             _between_syncs: between_syncs,
         })
+    }
+
+    /// What the pauses of a test name this driver's lease by, see
+    /// [`LEASE_TAKEN`] and [`LEASE_GIVEN_UP`].
+    #[cfg(test)]
+    pub(super) fn lease(&self) -> String {
+        lease_of(&self.inner.fence, LOCK_KEY)
     }
 
     pub fn catch_up(&self) -> &CatchUp {

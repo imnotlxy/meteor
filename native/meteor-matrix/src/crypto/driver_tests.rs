@@ -520,7 +520,7 @@ async fn a_lease_given_up_is_free_at_once() {
     let push = access_of(&dir, Holder::Push).await;
     let last_guard = guarded(&main).await;
     clock.time_passes(Duration::from_secs(2));
-    let given_up = pause::arm(LEASE_GIVEN_UP);
+    let given_up = pause::arm_of(LEASE_GIVEN_UP, main.lease());
 
     drop(last_guard);
     given_up.until_arrived().await;

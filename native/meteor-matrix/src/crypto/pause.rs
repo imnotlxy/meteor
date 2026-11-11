@@ -5,13 +5,17 @@
 #[cfg(not(test))]
 pub(crate) async fn at(_point: &'static str) {}
 
+/// [`at`] for one of several that pass `point`, the one that `of` names.
+#[cfg(not(test))]
+pub(crate) async fn at_of(_point: &'static str, _of: impl FnOnce() -> String) {}
+
 #[cfg(not(test))]
 pub(crate) fn fails(_point: &'static str) -> bool {
     false
 }
 
 #[cfg(test)]
-pub(crate) use armed::{Pause, arm, at, fail_next, fails};
+pub(crate) use armed::{Pause, arm, arm_of, at, at_of, fail_next, fails};
 
 #[cfg(test)]
 mod armed {
@@ -22,6 +26,7 @@ mod armed {
     use tokio::sync::Semaphore;
 
     static ARMED: Mutex<BTreeMap<&str, Arc<Pause>>> = Mutex::new(BTreeMap::new());
+    static ARMED_OF: Mutex<BTreeMap<(&str, String), Arc<Pause>>> = Mutex::new(BTreeMap::new());
     static FAILING: Mutex<BTreeSet<&str>> = Mutex::new(BTreeSet::new());
 
     /// Has the next one to pass `point` fail.
@@ -69,11 +74,37 @@ mod armed {
         pause
     }
 
+    /// Stops the next of those that `of` names to pass a point of
+    /// [`at_of`].
+    pub(crate) fn arm_of(point: &'static str, of: String) -> Arc<Pause> {
+        let pause = Arc::new(Pause {
+            arrived: Semaphore::new(0),
+            released: Semaphore::new(0),
+        });
+        ARMED_OF
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert((point, of), pause.clone());
+        pause
+    }
+
+    pub(crate) async fn at_of(point: &'static str, of: impl FnOnce() -> String) {
+        let armed = ARMED_OF
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(point, of()));
+        stopped(armed).await;
+    }
+
     pub(crate) async fn at(point: &'static str) {
         let armed = ARMED
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(point);
+        stopped(armed).await;
+    }
+
+    async fn stopped(armed: Option<Arc<Pause>>) {
         if let Some(pause) = armed {
             pause.arrived.add_permits(1);
             let released = pause.released.acquire().await;
