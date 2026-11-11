@@ -41,6 +41,38 @@ bool _refusesToken(int status) =>
     status != 408 &&
     status != 429;
 
+/// Takes a [track] of a screen share out of the call and stops it, along
+/// with the transceiver it was sent on.
+@visibleForTesting
+Future<void> unpublishSharedTrack(
+  LocalTrack track, {
+  required LocalParticipant? participant,
+  required bool Function() callClosed,
+}) async {
+  final publication = participant?.trackPublications.values
+      .where((publication) => identical(publication.track, track))
+      .firstOrNull;
+  final transceiver = track.transceiver;
+  // Taken out of the publications at once, so that a reconnect under way
+  // does not publish it again.
+  if (publication != null) {
+    await participant!.removePublishedTrack(publication.sid);
+  }
+  await track.stop();
+  // livekit_client only takes the track off its sender and adds a new
+  // transceiver for the next share, so each share would leave its encoder
+  // and the frame cryptor's transformer, threads and all, for the rest of
+  // the call. Stopped, they go at once, and the next offer turns the
+  // section down. A closed call closed its peer connections along with them.
+  if (transceiver != null && !callClosed()) {
+    try {
+      await transceiver.stop();
+    } on PlatformException {
+      // A peer connection that closed meanwhile took it along.
+    }
+  }
+}
+
 /// A [CallMediaRoomFactory] for LiveKit rooms.
 Future<CallMediaRoom> createLiveKitCallMediaRoom({
   required bool encrypted,
@@ -156,28 +188,11 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
     unpublish: (tracks) async {
       final participant = _room.localParticipant;
       for (final track in tracks) {
-        final publication = participant?.trackPublications.values
-            .where((publication) => identical(publication.track, track))
-            .firstOrNull;
-        final transceiver = track.transceiver;
-        // Taken out of the publications at once, so that a reconnect
-        // under way does not publish it again.
-        if (publication != null) {
-          await participant!.removePublishedTrack(publication.sid);
-        }
-        await track.stop();
-        // livekit_client only takes the track off its sender and adds a new
-        // transceiver for the next share, so each share would leave its
-        // encoder and the frame cryptor's transformer, threads and all, for
-        // the rest of the call. Stopped, they go at once, and the next offer
-        // turns the section down.
-        if (transceiver != null && !_disposed) {
-          try {
-            await transceiver.stop();
-          } on PlatformException {
-            // A peer connection that closed meanwhile took it along.
-          }
-        }
+        await unpublishSharedTrack(
+          track,
+          participant: participant,
+          callClosed: () => _disposed,
+        );
       }
       if (!_disposed) _events.add(const CallMediaRoomChanged());
     },
