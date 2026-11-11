@@ -37,8 +37,8 @@ void main() {
     },
     'packages/meteor_files': {
       'file_exporter': {android, ios},
-      'image_clipboard': {linux},
-      'attachment_transfer': {linux},
+      'image_clipboard': {linux, android},
+      'attachment_transfer': {linux, android},
     },
     'packages/meteor_media': {
       'video_metadata': {android, ios, macos, windows},

@@ -132,10 +132,8 @@ class ComposerAttachments extends ChangeNotifier {
     switch (clipboard) {
       case ClipboardText():
         return false;
-      // Copied files only count when they name local files or a portal key;
-      // a copied web link is text.
-      case ClipboardFiles(:final files)
-          when resolveTransferPaths(files).isEmpty:
+      case ClipboardFiles(:final files) when !offersAttachments(files):
+        unawaited(files.discardCopies());
         return false;
       case ClipboardImageFailure(:final error):
         _update(() {
@@ -148,21 +146,50 @@ class ComposerAttachments extends ChangeNotifier {
           );
         });
       case ClipboardImage(:final bytes, :final mimeType):
-        unawaited(
-          _addAttachments(
-            () async => [
-              PendingAttachment(
-                name: _pastedImageFileName(mimeType),
-                mimeType: mimeType,
-                data: AttachmentBytes(bytes),
-              ),
-            ],
-          ),
-        );
+        _addPastedImage(bytes, mimeType);
       case ClipboardFiles(:final files):
-        unawaited(_addAttachments(() => inspectTransferredFiles(files)));
+        unawaited(_addPastedFiles(files));
     }
     return true;
+  }
+
+  /// Takes an image a keyboard inserts, like one from its clipboard or a GIF
+  /// it found, as if it had been pasted.
+  void insertKeyboardContent(KeyboardInsertedContent content) {
+    if (!canAdd) {
+      return;
+    }
+    // The engine only inserts what it could open, so no data means an
+    // empty image, of which there is nothing to send.
+    final bytes = content.data;
+    if (bytes == null || bytes.isEmpty) {
+      return;
+    }
+    _addPastedImage(bytes, content.mimeType);
+  }
+
+  void _addPastedImage(Uint8List bytes, String mimeType) {
+    unawaited(
+      _addAttachments(
+        () async => [
+          PendingAttachment(
+            name: _pastedImageFileName(mimeType),
+            mimeType: mimeType,
+            data: AttachmentBytes(bytes),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Copies of the pasted files go once the preview is done with them, as
+  /// shared files do.
+  Future<void> _addPastedFiles(TransferredFiles files) async {
+    try {
+      await _addAttachments(() => inspectTransferredFiles(files));
+    } finally {
+      await files.discardCopies();
+    }
   }
 
   void watchSharedFiles() {

@@ -64,6 +64,9 @@ class ComposeBar extends StatelessWidget {
   final Future<void> Function() onRecordVideo;
   final Future<void> Function() onPickFile;
   final Future<bool> Function()? onPasteAttachments;
+
+  /// Takes images a keyboard inserts, e.g. from its clipboard.
+  final ValueChanged<KeyboardInsertedContent>? onInsertContent;
   final Future<void> Function() onCreatePoll;
   final VoidCallback onOpenImagePacks;
   final VoidCallback onCancelReply;
@@ -100,6 +103,7 @@ class ComposeBar extends StatelessWidget {
     required this.onRecordVideo,
     required this.onPickFile,
     required this.onPasteAttachments,
+    required this.onInsertContent,
     required this.onCreatePoll,
     required this.onOpenImagePacks,
     required this.onCancelReply,
@@ -227,6 +231,7 @@ class ComposeBar extends StatelessWidget {
                       onFormatAction: onFormatAction,
                       onSend: onSend,
                       onPasteAttachments: onPasteAttachments,
+                      onInsertContent: onInsertContent,
                       onOpenImagePacks: onOpenImagePacks,
                     ),
                   ),
@@ -717,6 +722,9 @@ class _ComposeInputField extends StatelessWidget {
   final ValueChanged<FormatAction> onFormatAction;
   final VoidCallback onSend;
   final Future<bool> Function()? onPasteAttachments;
+
+  /// Takes images a keyboard inserts, e.g. from its clipboard.
+  final ValueChanged<KeyboardInsertedContent>? onInsertContent;
   final VoidCallback onOpenImagePacks;
 
   const _ComposeInputField({
@@ -731,6 +739,7 @@ class _ComposeInputField extends StatelessWidget {
     required this.onFormatAction,
     required this.onSend,
     required this.onPasteAttachments,
+    required this.onInsertContent,
     required this.onOpenImagePacks,
   });
 
@@ -796,6 +805,7 @@ class _ComposeInputField extends StatelessWidget {
                         onPasteAttachments: isEditing
                             ? null
                             : onPasteAttachments,
+                        onInsertContent: isEditing ? null : onInsertContent,
                       ),
               ),
             ),
@@ -844,6 +854,9 @@ class _MessageTextField extends StatelessWidget {
   final ValueChanged<FormatAction> onFormatAction;
   final Future<bool> Function()? onPasteAttachments;
 
+  /// Takes images a keyboard inserts, e.g. from its clipboard.
+  final ValueChanged<KeyboardInsertedContent>? onInsertContent;
+
   const _MessageTextField({
     super.key,
     required this.textController,
@@ -854,6 +867,7 @@ class _MessageTextField extends StatelessWidget {
     required this.chatFontScale,
     required this.onFormatAction,
     required this.onPasteAttachments,
+    required this.onInsertContent,
   });
 
   @override
@@ -876,7 +890,15 @@ class _MessageTextField extends StatelessWidget {
               FormattingContextMenu(
                 editableTextState: editableTextState,
                 onAction: onFormatAction,
+                onPasteAttachments: onPasteAttachments,
               ),
+          contentInsertionConfiguration: switch (onInsertContent) {
+            final onInsertContent? => ContentInsertionConfiguration(
+              onContentInserted: onInsertContent,
+              allowedMimeTypes: pastedImageMimeTypes,
+            ),
+            null => null,
+          },
           decoration: InputDecoration(
             hintText: isEditing
                 ? context.l10n.composeEditMessageHint

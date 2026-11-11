@@ -40,6 +40,9 @@ class _SupportedTransfer implements AttachmentTransfer {
 
   @override
   Future<ClipboardAttachment> readClipboard() => throw UnimplementedError();
+
+  @override
+  Future<bool> clipboardMayHoldAttachment() async => false;
 }
 
 class _FakeNative extends FakeNative {

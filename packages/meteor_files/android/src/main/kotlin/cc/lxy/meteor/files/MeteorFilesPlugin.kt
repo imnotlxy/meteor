@@ -13,7 +13,9 @@ import io.flutter.plugin.common.PluginRegistry
 
 /**
  * Saves a downloaded file where the user picks, through the system's
- * document creator, for the `cc.lxy.meteor/file_exporter` channel.
+ * document creator, for the `cc.lxy.meteor/file_exporter` channel, and
+ * copies images to and pastes attachments from the clipboard, through
+ * [ImageClipboard] and [AttachmentClipboard].
  */
 class MeteorFilesPlugin :
     FlutterPlugin,
@@ -25,6 +27,9 @@ class MeteorFilesPlugin :
     }
 
     private var channel: MethodChannel? = null
+    private var imageClipboardChannel: MethodChannel? = null
+    private var attachmentClipboardChannel: MethodChannel? = null
+    private var imageClipboard: ImageClipboard? = null
     private var activityBinding: ActivityPluginBinding? = null
     private var pendingFileExportResult: MethodChannel.Result? = null
     private var pendingFileExportSource: String? = null
@@ -33,17 +38,34 @@ class MeteorFilesPlugin :
         channel = MethodChannel(binding.binaryMessenger, "cc.lxy.meteor/file_exporter").also {
             it.setMethodCallHandler(this)
         }
+        val messenger = binding.binaryMessenger
+        val context = binding.applicationContext
+        val images = ImageClipboard(context)
+        imageClipboard = images
+        imageClipboardChannel = MethodChannel(messenger, "cc.lxy.meteor/image_clipboard").also {
+            it.setMethodCallHandler(images)
+        }
+        attachmentClipboardChannel = MethodChannel(messenger, "cc.lxy.meteor/attachment_transfer").also {
+            it.setMethodCallHandler(AttachmentClipboard(context))
+        }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         abandonPendingFileExport()
         channel?.setMethodCallHandler(null)
         channel = null
+        imageClipboardChannel?.setMethodCallHandler(null)
+        imageClipboardChannel = null
+        attachmentClipboardChannel?.setMethodCallHandler(null)
+        attachmentClipboardChannel = null
+        imageClipboard?.detach()
+        imageClipboard = null
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         activityBinding = binding
         binding.addActivityResultListener(this)
+        imageClipboard?.attach(binding.activity)
     }
 
     // The save dialog's result is delivered to the recreated activity, so a
@@ -66,6 +88,7 @@ class MeteorFilesPlugin :
     private fun releaseActivity() {
         activityBinding?.removeActivityResultListener(this)
         activityBinding = null
+        imageClipboard?.detach()
     }
 
     private fun abandonPendingFileExport() {

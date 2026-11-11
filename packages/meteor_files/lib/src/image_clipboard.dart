@@ -24,10 +24,12 @@ typedef ImageClipboardException = PlatformCallException<ImageClipboardError>;
 
 /// Puts images on the system clipboard, as PNG, which every app that takes
 /// pasted images reads, and also in their own format, so that e.g. a GIF
-/// stays animated where it can. Linux, macOS and Windows have an
+/// stays animated where it can. Linux, macOS, Windows and Android have an
 /// implementation; elsewhere [isSupported] is false and nothing should offer
-/// to copy an image. The image only ever exists in memory and on the
-/// clipboard, so a decrypted one leaves no file behind.
+/// to copy an image. On the desktop the image only ever exists in memory and
+/// on the clipboard. Android's clipboard only holds a URI, so the image lies
+/// in the cache until the clipboard no longer offers it, which the plugin
+/// checks whenever the clipboard changes or the app gains focus.
 class ImageClipboard {
   ImageClipboard._();
 
@@ -46,7 +48,11 @@ class ImageClipboard {
   );
 
   bool get isSupported =>
-      !kIsWeb && (Platform.isLinux || Platform.isMacOS || Platform.isWindows);
+      !kIsWeb &&
+      (Platform.isLinux ||
+          Platform.isMacOS ||
+          Platform.isWindows ||
+          Platform.isAndroid);
 
   /// Copies the image in [bytes]; [mimeType] is what the message declares,
   /// used only when the bytes do not tell their format themselves.

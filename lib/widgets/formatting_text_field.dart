@@ -4,6 +4,8 @@
 /// formatting to the selected text.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,8 +13,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
 import 'package:meteor/theme/app_fonts.dart';
+import 'package:meteor/widgets/attachment_paste_actions.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/inline_code_background.dart';
+import 'package:meteor_files/meteor_files.dart';
 
 /// Holds the composer text together with its [FormattedText] spans.
 class FormattingTextEditingController extends TextEditingController {
@@ -459,16 +463,19 @@ class _LinkDialogState extends State<_LinkDialog> {
 }
 
 /// The text selection menu with an extra "Format" entry that swaps the menu
-/// for the formatting actions, like Telegram does.
+/// for the formatting actions, like Telegram does. With
+/// [onPasteAttachments] its paste button pastes attachments too.
 class FormattingContextMenu extends StatefulWidget {
   const FormattingContextMenu({
     super.key,
     required this.editableTextState,
     required this.onAction,
+    this.onPasteAttachments,
   });
 
   final EditableTextState editableTextState;
   final ValueChanged<FormatAction> onAction;
+  final Future<bool> Function()? onPasteAttachments;
 
   @override
   State<FormattingContextMenu> createState() => _FormattingContextMenuState();
@@ -476,6 +483,23 @@ class FormattingContextMenu extends StatefulWidget {
 
 class _FormattingContextMenuState extends State<FormattingContextMenu> {
   bool _showFormats = false;
+  bool _clipboardMayHoldAttachment = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.onPasteAttachments != null) {
+      unawaited(_checkClipboard());
+    }
+  }
+
+  Future<void> _checkClipboard() async {
+    final mayHold = await AttachmentTransfer.instance
+        .clipboardMayHoldAttachment();
+    if (mounted && mayHold) {
+      setState(() => _clipboardMayHoldAttachment = true);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -496,7 +520,7 @@ class _FormattingContextMenuState extends State<FormattingContextMenu> {
               ),
           ]
         : [
-            ...editableTextState.contextMenuButtonItems,
+            ..._editableButtonItems(editableTextState),
             if (canFormat)
               ContextMenuButtonItem(
                 label: l10n.formattingFormatMenuItem,
@@ -507,6 +531,22 @@ class _FormattingContextMenuState extends State<FormattingContextMenu> {
     return AdaptiveTextSelectionToolbar.buttonItems(
       anchors: editableTextState.contextMenuAnchors,
       buttonItems: buttonItems,
+    );
+  }
+
+  List<ContextMenuButtonItem> _editableButtonItems(
+    EditableTextState editableTextState,
+  ) {
+    final items = editableTextState.contextMenuButtonItems;
+    final onPasteAttachments = widget.onPasteAttachments;
+    if (onPasteAttachments == null) {
+      return items;
+    }
+    return withAttachmentPaste(
+      items,
+      editableTextState: editableTextState,
+      onPasteAttachments: onPasteAttachments,
+      clipboardMayHoldAttachment: _clipboardMayHoldAttachment,
     );
   }
 }

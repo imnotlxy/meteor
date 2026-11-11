@@ -223,6 +223,46 @@ void main() {
       );
       expect(failed.single.problem, AttachmentProblem.portalFailed);
     });
+
+    test('copies the platform made of a transfer are sent as temporary, and '
+        'what it could not copy is told by why', () async {
+      final file = File('${directory.path}/a.txt')..writeAsStringSync('x');
+      final copied = TransferredFiles(
+        paths: [file.path],
+        temporaryDirectory: directory.path,
+        failures: const [
+          FileTransferFailure('b.pdf', FileTransferError.permissionDenied),
+          FileTransferFailure('c.txt', FileTransferError.missing),
+          FileTransferFailure('d.png', FileTransferError.unreadable),
+        ],
+      );
+      final attachments = await inspectTransferredFiles(
+        copied,
+        environment: host,
+      );
+      expect((attachments.first.data as AttachmentFile).isTemporary, isTrue);
+      expect(attachments.skip(1).map((a) => (a.name, a.problem)), [
+        ('b.pdf', AttachmentProblem.permissionDenied),
+        ('c.txt', AttachmentProblem.missing),
+        ('d.png', AttachmentProblem.unreadable),
+      ]);
+      expect(offersAttachments(copied), isTrue);
+
+      final original = await inspectTransferredFiles(
+        TransferredFiles(paths: [file.path]),
+        environment: host,
+      );
+      expect((original.single.data as AttachmentFile).isTemporary, isFalse);
+      expect(
+        offersAttachments(
+          const TransferredFiles(
+            failures: [FileTransferFailure('b', FileTransferError.missing)],
+          ),
+        ),
+        isTrue,
+      );
+      expect(offersAttachments(const TransferredFiles()), isFalse);
+    });
   });
 }
 

@@ -19,10 +19,25 @@ const _roomId = '!attachments:localhost';
 const _fileSelectorChannel = MethodChannel('plugins.flutter.io/file_selector');
 const _recorderChannel = MethodChannel('com.llfbandit.record/messages');
 
+/// Files whose copies the test sees being discarded.
+class _RecordedCopies extends TransferredFiles {
+  final List<Future<void>> discards = [];
+
+  _RecordedCopies({super.paths, super.temporaryDirectory});
+
+  @override
+  Future<void> discardCopies() {
+    final discard = super.discardCopies();
+    discards.add(discard);
+    return discard;
+  }
+}
+
 class _FakeTransfer implements AttachmentTransfer {
-  _FakeTransfer(this.answers);
+  _FakeTransfer(this.answers, {this.mayHoldAttachment = false});
 
   final List<ClipboardAttachment> answers;
+  final bool mayHoldAttachment;
   int reads = 0;
 
   @override
@@ -36,6 +51,9 @@ class _FakeTransfer implements AttachmentTransfer {
 
   @override
   Future<ClipboardAttachment> readClipboard() async => answers[reads++];
+
+  @override
+  Future<bool> clipboardMayHoldAttachment() async => mayHoldAttachment;
 }
 
 List<ChatMessage> _timelineMessages() => [
@@ -94,21 +112,32 @@ Future<void> _pressPaste(WidgetTester tester) async {
 
 void main() {
   late int textPastes;
+  late bool clipboardHasText;
 
-  _FakeTransfer clipboard(List<ClipboardAttachment> answers) {
-    final transfer = _FakeTransfer(answers);
+  _FakeTransfer clipboard(
+    List<ClipboardAttachment> answers, {
+    bool mayHoldAttachment = false,
+  }) {
+    final transfer = _FakeTransfer(
+      answers,
+      mayHoldAttachment: mayHoldAttachment,
+    );
     AttachmentTransfer.instanceForTesting = transfer;
     return transfer;
   }
 
   setUp(() {
     textPastes = 0;
+    clipboardHasText = false;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.getData') {
         textPastes++;
         return {'text': 'caption that came along'};
+      }
+      if (call.method == 'Clipboard.hasStrings') {
+        return {'value': clipboardHasText};
       }
       return null;
     });
@@ -254,5 +283,141 @@ void main() {
     await tester.pumpAndSettle();
     expect(picks, 3);
     expect(find.text('The attachments could not be added'), findsNothing);
+  });
+
+  testWidgets('copied files that could not be read are reported by why, '
+      'not pasted as text', (tester) async {
+    final transfer = clipboard([
+      const ClipboardFiles(
+        TransferredFiles(
+          failures: [
+            FileTransferFailure(
+              'private.pdf',
+              FileTransferError.permissionDenied,
+            ),
+            FileTransferFailure('gone.png', FileTransferError.missing),
+          ],
+        ),
+      ),
+    ]);
+    await _openRoom(tester);
+
+    await _paste(tester);
+
+    expect(transfer.reads, 1);
+    expect(textPastes, 0);
+    expect(find.text('private.pdf'), findsOne);
+    expect(find.text('No permission to read this file'), findsOne);
+    expect(find.text('gone.png'), findsOne);
+    expect(find.text('This file no longer exists'), findsOne);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('copies of pasted files are deleted once the preview is closed', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('meteor_pasted');
+    addTearDown(() {
+      if (directory.existsSync()) directory.deleteSync(recursive: true);
+    });
+    final file = File('${directory.path}/report.txt')
+      ..writeAsStringSync('report');
+    final copies = _RecordedCopies(
+      paths: [file.path],
+      temporaryDirectory: directory.path,
+    );
+    clipboard([ClipboardFiles(copies)]);
+    await _openRoom(tester);
+
+    await _pressPaste(tester);
+    while (find.text('report.txt').evaluate().isEmpty) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(copies.discards, isEmpty);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(copies.discards, isNotEmpty);
+    while (directory.existsSync()) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
+    expect(textPastes, 0);
+  });
+
+  testWidgets('the selection menu offers to paste an attachment when the '
+      'clipboard holds no text', (tester) async {
+    final transfer = clipboard([
+      ClipboardImage(Uint8List.fromList([1, 2, 3]), 'image/png'),
+    ], mayHoldAttachment: true);
+    await _openRoom(tester);
+
+    await tester.longPress(_composer);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Paste'));
+    await tester.pumpAndSettle();
+
+    expect(transfer.reads, 1);
+    expect(textPastes, 0);
+    expect(find.widgetWithText(FilledButton, 'Send'), findsOne);
+  });
+
+  testWidgets('the selection menu pastes text when the clipboard holds no '
+      'attachment after all', (tester) async {
+    clipboardHasText = true;
+    final transfer = clipboard([const ClipboardText()]);
+    await _openRoom(tester);
+
+    await tester.longPress(_composer);
+    await tester.pumpAndSettle();
+    expect(find.text('Paste'), findsOne);
+    await tester.tap(find.text('Paste'));
+    await tester.pumpAndSettle();
+
+    expect(transfer.reads, 1);
+    expect(textPastes, 1);
+    expect(_composerText(tester), 'caption that came along');
+  });
+
+  testWidgets('without an attachment or text on the clipboard the selection '
+      'menu offers no paste', (tester) async {
+    clipboard(const []);
+    await _openRoom(tester);
+
+    await tester.longPress(_composer);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Paste'), findsNothing);
+  });
+
+  testWidgets('an image a keyboard inserts becomes an attachment', (
+    tester,
+  ) async {
+    final transfer = clipboard(const []);
+    await _openRoom(tester);
+    await tester.tap(_composer);
+    await tester.pump();
+
+    final field = tester.widget<EditableText>(find.byType(EditableText));
+    expect(
+      field.contentInsertionConfiguration?.allowedMimeTypes,
+      contains('image/gif'),
+    );
+    tester
+        .state<EditableTextState>(find.byType(EditableText))
+        .insertContent(
+          KeyboardInsertedContent(
+            mimeType: 'image/gif',
+            uri: 'content://keyboard/1',
+            data: Uint8List.fromList([1, 2, 3]),
+          ),
+        );
+    await tester.pumpAndSettle();
+
+    expect(transfer.reads, 0);
+    expect(find.widgetWithText(FilledButton, 'Send'), findsOne);
+    expect(find.textContaining('.gif'), findsOne);
   });
 }

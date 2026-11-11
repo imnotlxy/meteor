@@ -22,7 +22,9 @@ enum PortalFailure {
 /// into document portal paths (`/run/user/<uid>/doc/…`), and usually also as
 /// a `text/uri-list` of the source's own paths. Inside a Flatpak sandbox only
 /// the portal paths are guaranteed to be readable. On macOS and Windows the
-/// system names the files directly, in [paths].
+/// system names the files directly, in [paths]. On Android the clipboard
+/// holds content URIs, which are copied into [temporaryDirectory] and named
+/// in [paths] too; whoever takes them calls [discardCopies] when done.
 @immutable
 class TransferredFiles {
   /// Document portal paths, when a portal key was offered and resolved.
@@ -37,18 +39,39 @@ class TransferredFiles {
   /// The `text/uri-list` the source offered alongside, if any.
   final String? uriList;
 
+  /// The files offered that could not be taken.
+  final List<FileTransferFailure> failures;
+
+  /// Where the copies in [paths] are, when they are copies.
+  final String? temporaryDirectory;
+
   const TransferredFiles({
     this.portalPaths = const [],
     this.paths = const [],
     this.portalFailure,
     this.uriList,
+    this.failures = const [],
+    this.temporaryDirectory,
   });
+
+  /// Deletes the copies in [temporaryDirectory], if any.
+  Future<void> discardCopies() async {
+    final directory = temporaryDirectory;
+    if (directory == null) return;
+    try {
+      await Directory(directory).delete(recursive: true);
+    } on PathNotFoundException {
+      return;
+    }
+  }
 
   factory TransferredFiles._fromChannel(Map<Object?, Object?> map) {
     List<String> pathList(Object? value) => value is List
         ? value.whereType<String>().where((p) => p.isNotEmpty).toList()
         : const [];
     final uriList = map['uriList'];
+    final failures = map['failures'];
+    final temporaryDirectory = map['temporaryDirectory'];
     return TransferredFiles(
       portalPaths: pathList(map['portalPaths']),
       paths: pathList(map['paths']),
@@ -58,8 +81,40 @@ class TransferredFiles {
         _ => null,
       },
       uriList: uriList is String ? uriList : null,
+      failures: [
+        if (failures is List)
+          for (final failure in failures.whereType<Map<Object?, Object?>>())
+            FileTransferFailure(
+              failure['name'] as String? ?? '',
+              FileTransferError.values.asNameMap()[failure['error']] ??
+                  FileTransferError.unreadable,
+            ),
+      ],
+      temporaryDirectory:
+          temporaryDirectory is String && temporaryDirectory.isNotEmpty
+          ? temporaryDirectory
+          : null,
     );
   }
+}
+
+/// Why an offered file could not be taken.
+enum FileTransferError {
+  /// The app that offered it did not let Meteor read it.
+  permissionDenied,
+
+  /// It no longer exists.
+  missing,
+  unreadable,
+}
+
+@immutable
+class FileTransferFailure {
+  /// The file's name as the source gave it; may be empty.
+  final String name;
+  final FileTransferError error;
+
+  const FileTransferFailure(this.name, this.error);
 }
 
 /// What the clipboard holds: an attachment, or plain text as usual.
@@ -169,8 +224,8 @@ final class AttachmentDrop extends AttachmentDragEvent {
 }
 
 /// Files dragged from other apps onto the window, which only Linux takes,
-/// and attachments on the clipboard, which Linux, macOS and Windows read.
-/// Elsewhere nothing is dropped and pastes stay plain text.
+/// and attachments on the clipboard, which Linux, macOS, Windows and Android
+/// read. Elsewhere nothing is dropped and pastes stay plain text.
 class AttachmentTransfer {
   AttachmentTransfer._();
 
@@ -191,7 +246,27 @@ class AttachmentTransfer {
   bool get supportsDrops => !kIsWeb && Platform.isLinux;
 
   bool get supportsClipboard =>
-      !kIsWeb && (Platform.isLinux || Platform.isMacOS || Platform.isWindows);
+      !kIsWeb &&
+      (Platform.isLinux ||
+          Platform.isMacOS ||
+          Platform.isWindows ||
+          Platform.isAndroid);
+
+  /// Whether a paste may find an attachment, told without reading the
+  /// clipboard, which Android announces to the user. Only Android answers;
+  /// elsewhere text fields offer to paste as they always do.
+  Future<bool> clipboardMayHoldAttachment() async {
+    if (!supportsClipboard || NativeClipboard.active != null) {
+      return false;
+    }
+    try {
+      return await _channel.invokeMethod<bool>('mayHoldAttachment') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
 
   late final StreamController<AttachmentDragEvent> _drags =
       StreamController<AttachmentDragEvent>.broadcast(

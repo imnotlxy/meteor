@@ -1024,6 +1024,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         onPasteAttachments: AttachmentTransfer.instance.supportsClipboard
             ? _attachments.paste
             : null,
+        onInsertContent: _attachments.insertKeyboardContent,
         onCreatePoll: _messageActions.createPoll,
         onOpenImagePacks: _composer.openImagePackPicker,
         onCancelReply: _composer.cancelReply,

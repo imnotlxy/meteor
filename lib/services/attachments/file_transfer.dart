@@ -208,8 +208,21 @@ Future<List<PendingAttachment>> inspectTransferredFiles(
     for (final path in resolved.paths)
       await inspectAttachmentPath(
         path,
+        isTemporary: files.temporaryDirectory != null,
         portalFailed: files.portalFailure != null,
         environment: environment,
       ),
+    for (final failure in files.failures)
+      PendingAttachment.unusable(failure.name, switch (failure.error) {
+        FileTransferError.permissionDenied =>
+          AttachmentProblem.permissionDenied,
+        FileTransferError.missing => AttachmentProblem.missing,
+        FileTransferError.unreadable => AttachmentProblem.unreadable,
+      }),
   ];
 }
+
+/// Whether [files] offered anything to attach; a copied web link, which
+/// arrives as files that name nothing local, does not.
+bool offersAttachments(TransferredFiles files) =>
+    !resolveTransferPaths(files).isEmpty || files.failures.isNotEmpty;

@@ -123,6 +123,102 @@ void main() {
       expect(files.portalPaths, isEmpty);
       expect(files.uriList, isNull);
     });
+
+    test('copies of Android\'s content URIs carry their folder and why the '
+        'others could not be taken', () async {
+      final content = await read({
+        'kind': 'files',
+        'paths': ['/cache/pasted/1/a.png'],
+        'temporaryDirectory': '/cache/pasted/1',
+        'failures': [
+          {'name': 'secret.pdf', 'error': 'permissionDenied'},
+          {'name': 'gone.txt', 'error': 'missing'},
+          {'name': 'odd.bin', 'error': 'something new'},
+          'malformed',
+        ],
+      });
+      final files = (content as ClipboardFiles).files;
+      expect(files.paths, ['/cache/pasted/1/a.png']);
+      expect(files.temporaryDirectory, '/cache/pasted/1');
+      expect(
+        [for (final failure in files.failures) (failure.name, failure.error)],
+        [
+          ('secret.pdf', FileTransferError.permissionDenied),
+          ('gone.txt', FileTransferError.missing),
+          ('odd.bin', FileTransferError.unreadable),
+        ],
+      );
+    });
+
+    test('files without copies have nothing to discard', () async {
+      final content = await read({
+        'kind': 'files',
+        'paths': ['/a'],
+      });
+      final files = (content as ClipboardFiles).files;
+      expect(files.temporaryDirectory, isNull);
+      expect(files.failures, isEmpty);
+      await files.discardCopies();
+    });
+  }, skip: !Platform.isLinux);
+
+  test('discarding copies deletes their folder, once', () async {
+    final directory = Directory.systemTemp.createTempSync('meteor_pasted');
+    File('${directory.path}/a.png').writeAsBytesSync([1]);
+    final files = TransferredFiles(
+      paths: ['${directory.path}/a.png'],
+      temporaryDirectory: directory.path,
+    );
+
+    await files.discardCopies();
+    await files.discardCopies();
+
+    expect(directory.existsSync(), isFalse);
+  });
+
+  group('clipboardMayHoldAttachment', () {
+    late List<MethodCall> calls;
+    Object? answer;
+
+    setUp(() {
+      calls = [];
+      answer = null;
+      NativeClipboard.overrideForTesting(null);
+      messenger.setMockMethodCallHandler(_channel, (call) async {
+        calls.add(call);
+        if (answer case final PlatformException error) throw error;
+        return answer;
+      });
+    });
+
+    tearDown(() {
+      messenger.setMockMethodCallHandler(_channel, null);
+      NativeClipboard.resetForTesting();
+    });
+
+    test('asks the platform', () async {
+      answer = true;
+      expect(await transfer.clipboardMayHoldAttachment(), isTrue);
+      answer = false;
+      expect(await transfer.clipboardMayHoldAttachment(), isFalse);
+      expect(calls.map((call) => call.method), [
+        'mayHoldAttachment',
+        'mayHoldAttachment',
+      ]);
+    });
+
+    test('is false where the platform does not answer', () async {
+      expect(await transfer.clipboardMayHoldAttachment(), isFalse);
+      answer = PlatformException(code: 'whatever');
+      expect(await transfer.clipboardMayHoldAttachment(), isFalse);
+    });
+
+    test('is false with the macOS and Windows clipboard, which has no '
+        'channel', () async {
+      NativeClipboard.overrideForTesting(_FakeClipboard());
+      expect(await transfer.clipboardMayHoldAttachment(), isFalse);
+      expect(calls, isEmpty);
+    });
   }, skip: !Platform.isLinux);
 
   group('the macOS and Windows answer', () {
@@ -268,6 +364,9 @@ class _FakeTransfer implements AttachmentTransfer {
 
   @override
   Future<ClipboardAttachment> readClipboard() async => const ClipboardText();
+
+  @override
+  Future<bool> clipboardMayHoldAttachment() async => false;
 }
 
 class _FakeClipboard implements NativeClipboard {
