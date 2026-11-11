@@ -99,6 +99,14 @@ class RequestLog {
         request,
   ];
 
+  /// Whether the server took the app's read receipt on [eventId], from which
+  /// on it counts the room's unread messages. Reading up to an event sends
+  /// it last, after the read marker.
+  bool tookReadReceipt(String eventId) => fromApp(
+    method: 'POST',
+    pathEnding: '/receipt/m.read/$eventId',
+  ).any((request) => request.status == HttpStatus.ok);
+
   /// Holds back every request from now on that [matches], until released. A
   /// held request is already in the log, without a status.
   HeldRequests hold(bool Function(RecordedRequest) matches) {

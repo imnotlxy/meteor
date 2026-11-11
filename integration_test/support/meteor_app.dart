@@ -27,6 +27,7 @@ import 'package:meteor/services/app_data_directory.dart';
 
 import 'actor.dart';
 import 'e2e_environment.dart';
+import 'logging_proxy.dart';
 import 'text_entry.dart';
 
 /// The real app with the real Rust hub, signed in with a seeded session and
@@ -155,6 +156,16 @@ class MeteorApp {
   /// Pumps frames until [finder] matches something.
   Future<void> waitFor(Finder finder) =>
       waitUntil(finder.describeMatch(Plurality.one), finder.tryEvaluate);
+
+  /// Waits for the server to have taken the read receipt on [eventId] that
+  /// [requests] logged. A message showing in the room does not mean it was
+  /// read: the list lays the messages out before it knows where the room
+  /// opens, and only what the user can see from there on counts as read.
+  Future<void> waitForReadReceipt(RequestLog requests, String eventId) =>
+      waitUntil(
+        'the read receipt on $eventId',
+        () => requests.tookReadReceipt(eventId),
+      );
 
   /// Pumps frames until [condition] holds, however long the app takes.
   Future<void> waitUntil(

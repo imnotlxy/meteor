@@ -57,12 +57,7 @@ Future<void> _expectReadUpTo(
   String room,
   String eventId,
 ) async {
-  await app.waitUntil(
-    'the read receipt on $eventId',
-    () => homeserver.requests
-        .fromApp(method: 'POST', pathEnding: '/receipt/m.read/$eventId')
-        .any((request) => request.status == 200),
-  );
+  await app.waitForReadReceipt(homeserver.requests, eventId);
   expect(await reader.readMarker(room), eventId);
 }
 

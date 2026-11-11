@@ -23,9 +23,9 @@ void main() {
     await me.join(log);
     await me.join(quiet);
     await me.notifyMentionsOnlyIn(log);
-    await friend.sendText(launch, 'Countdown starts soon');
-    await friend.sendText(log, 'Log opened');
-    await friend.sendText(quiet, 'Nothing to see here');
+    final countdown = await friend.sendText(launch, 'Countdown starts soon');
+    final logOpened = await friend.sendText(log, 'Log opened');
+    final nothing = await friend.sendText(quiet, 'Nothing to see here');
 
     final bus = DBusClient.session();
     addTearDown(bus.close);
@@ -35,11 +35,11 @@ void main() {
     final app = await scenario.launchApp(signedInAs: me);
     // The server only counts unread messages once the room has been read.
     await app.tap(find.text('Launch window'));
-    await app.waitFor(_bubble('Countdown starts soon'));
+    await app.waitForReadReceipt(scenario.homeserver.requests, countdown);
     await app.tap(find.text('Mission log'));
-    await app.waitFor(_bubble('Log opened'));
+    await app.waitForReadReceipt(scenario.homeserver.requests, logOpened);
     await app.tap(find.text('Quiet corner'));
-    await app.waitFor(_bubble('Nothing to see here'));
+    await app.waitForReadReceipt(scenario.homeserver.requests, nothing);
 
     Future<ReceivedNotification> nextNotification(String reason) async {
       final count = server.received.length;

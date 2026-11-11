@@ -1,16 +1,10 @@
 import 'package:dbus/dbus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 
 import '../test/support/fake_notification_server.dart';
 import 'support/meteor_app.dart';
 import 'support/scenario.dart';
-
-Finder _bubble(String text) => find.descendant(
-  of: find.byType(ChatRoomPage),
-  matching: find.textContaining(text, findRichText: true),
-);
 
 /// Scrolls the settings page until [text] is on screen.
 Future<void> _reveal(MeteorApp app, String text) async {
@@ -37,8 +31,8 @@ void main() {
       await me.join(room);
       await third.join(room);
     }
-    await friend.sendText(crew, 'Crew assembled');
-    await friend.sendText(lobby, 'Lobby open');
+    final crewAssembled = await friend.sendText(crew, 'Crew assembled');
+    final lobbyOpen = await friend.sendText(lobby, 'Lobby open');
 
     final bus = DBusClient.session();
     addTearDown(bus.close);
@@ -47,9 +41,9 @@ void main() {
     final app = await scenario.launchApp(signedInAs: me);
     // The server only counts unread messages once the room has been read.
     await app.tap(find.text('Crew'));
-    await app.waitFor(_bubble('Crew assembled'));
+    await app.waitForReadReceipt(scenario.homeserver.requests, crewAssembled);
     await app.tap(find.text('Lobby'));
-    await app.waitFor(_bubble('Lobby open'));
+    await app.waitForReadReceipt(scenario.homeserver.requests, lobbyOpen);
 
     await app.tap(find.byTooltip('Settings'));
     await _reveal(app, 'Notifications');

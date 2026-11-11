@@ -36,7 +36,7 @@ void main() {
     await me.createRoom('Rocket lab');
     final room = await friend.createRoom('Telescope club', invite: [other]);
     await other.join(room);
-    await friend.sendText(room, 'Welcome');
+    final welcome = await friend.sendText(room, 'Welcome');
 
     final app = await scenario.launchApp(
       signedInAs: me,
@@ -47,7 +47,7 @@ void main() {
     await app.switchTo(other);
     // The server only counts unread messages once the room has been read.
     await app.tap(find.text('Telescope club'));
-    await app.waitFor(find.textContaining('Welcome', findRichText: true));
+    await app.waitForReadReceipt(scenario.homeserver.requests, welcome);
     await app.resize(const Size(1200, 800));
     await app.switchTo(me);
     await app.waitFor(find.text('Rocket lab'));

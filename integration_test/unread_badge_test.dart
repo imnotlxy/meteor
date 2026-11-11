@@ -33,9 +33,9 @@ void main() {
     };
     for (final MapEntry(key: name, value: room) in rooms.entries) {
       await app.tap(find.text(name));
-      await app.waitUntil(
-        '$name to be read',
-        () async => await me.readMarker(room) == welcomes[room],
+      await app.waitForReadReceipt(
+        scenario.homeserver.requests,
+        welcomes[room]!,
       );
     }
     await app.waitUntil('no unread rooms', () => launcher.count == 0);

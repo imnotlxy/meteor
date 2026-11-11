@@ -38,8 +38,8 @@ void main() {
     final quiet = await friend.createRoom('Quiet corner', invite: [me]);
     await me.join(launch);
     await me.join(quiet);
-    await friend.sendText(launch, 'Countdown starts soon');
-    await friend.sendText(quiet, 'Nothing to see here');
+    final countdown = await friend.sendText(launch, 'Countdown starts soon');
+    final nothing = await friend.sendText(quiet, 'Nothing to see here');
 
     final notifyCalls = await NotifyWatch.start();
     addTearDown(notifyCalls.stop);
@@ -47,7 +47,7 @@ void main() {
     final app = await scenario.launchApp(signedInAs: me);
     // The server only counts unread messages once the room has been read.
     await app.tap(find.text('Launch window'));
-    await app.waitFor(_bubble('Countdown starts soon'));
+    await app.waitForReadReceipt(scenario.homeserver.requests, countdown);
     await app.waitUntil(
       "the friend's avatar in the chat",
       () =>
@@ -57,7 +57,7 @@ void main() {
           null,
     );
     await app.tap(find.text('Quiet corner'));
-    await app.waitFor(_bubble('Nothing to see here'));
+    await app.waitForReadReceipt(scenario.homeserver.requests, nothing);
 
     // The session bus has no notification server yet, so this call fails, and
     // the error reaching the scenario's zone unhandled would fail it.
