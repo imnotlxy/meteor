@@ -56,13 +56,17 @@ final class ScanCameraStarted extends ScanCameraEvent {
 final class ScanCameraFailed extends ScanCameraEvent {
   final ScanCameraFailure failure;
 
-  const ScanCameraFailed(this.failure);
+  /// Only the system's settings give access back, as on Windows, which
+  /// tells of a refusal only when a camera is opened.
+  final bool askInSettings;
+
+  const ScanCameraFailed(this.failure, {this.askInSettings = false});
 }
 
-/// The cameras of Android's CameraX and of AVFoundation on iOS and macOS,
-/// each previewing in a texture and handing its luma frames to a QR decoder
-/// of the hub without passing through Dart. Other platforms have no
-/// implementation.
+/// The cameras of Android's CameraX, of AVFoundation on iOS and macOS and
+/// of Media Foundation on Windows, each previewing in a texture and handing
+/// its luma frames to a QR decoder of the hub without passing through Dart.
+/// Other platforms have no implementation.
 abstract final class ScanCameras {
   static const MethodChannel _channel = MethodChannel(
     'cc.lxy.meteor/qr_camera',
@@ -166,6 +170,7 @@ abstract final class ScanCameras {
           ScanCameraFailed(
             ScanCameraFailure._named(event['problem']) ??
                 ScanCameraFailure.failed,
+            askInSettings: event['askInSettings'] == true,
           ),
         );
     }

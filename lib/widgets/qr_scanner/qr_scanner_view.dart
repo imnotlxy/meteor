@@ -169,9 +169,9 @@ class _QrScannerViewState extends State<QrScannerView> {
                 ? const _Problem(QrCameraProblem.unavailable)
                 : _Previewing(textureId, event),
           );
-        case QrCameraFailed(:final problem):
+        case QrCameraFailed(:final problem, :final openAccessSettings):
           _closeSession();
-          _setState(_Problem(problem));
+          _setState(_Problem(problem, openAccessSettings: openAccessSettings));
       }
     });
     _codes = session.codes.listen((code) => unawaited(_scanned(code)));

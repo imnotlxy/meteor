@@ -33,7 +33,10 @@ class _FakeSession implements QrCameraSession {
     QrCameraStarted picture = const QrCameraStarted(Size(640, 480)),
   ]) => _events.add(picture);
 
-  void fail(QrCameraProblem problem) => _events.add(QrCameraFailed(problem));
+  void fail(QrCameraProblem problem, {VoidCallback? openAccessSettings}) =>
+      _events.add(
+        QrCameraFailed(problem, openAccessSettings: openAccessSettings),
+      );
 
   void see(String text) => _codes.add(
     ScannedQrCode(text: text, bytes: Uint8List.fromList(utf8.encode(text))),
@@ -257,6 +260,27 @@ void main() {
     expect(find.text(l10n.qrScannerOpenSettings), findsNothing);
   });
 
+  testWidgets('a camera refused on opening offers the settings at once', (
+    tester,
+  ) async {
+    var settingsOpened = 0;
+    final backend = _FakeBackend(const QrCameraListing([_back]));
+    final l10n = await _pump(tester, backend);
+
+    backend.last.fail(
+      QrCameraProblem.permissionDenied,
+      openAccessSettings: () => settingsOpened++,
+    );
+    await tester.pump();
+
+    expect(find.text(l10n.qrScannerPermissionDenied), findsOneWidget);
+    expect(find.text(l10n.retry), findsOneWidget);
+    await tester.tap(find.text(l10n.qrScannerOpenSettings));
+    await tester.pump();
+    expect(settingsOpened, 1);
+    expect(backend.listings, 1, reason: 'the settings are not a retry');
+  });
+
   testWidgets('a picture that lies as the sensor does is turned upright', (
     tester,
   ) async {
@@ -342,7 +366,11 @@ void main() {
     expect(backend.running.single.camera, _front);
   });
 
-  for (final problem in [QrCameraProblem.noCamera, QrCameraProblem.failed]) {
+  for (final problem in [
+    QrCameraProblem.noCamera,
+    QrCameraProblem.permissionDenied,
+    QrCameraProblem.failed,
+  ]) {
     testWidgets('a camera that stopped (${problem.name}) is looked for again '
         'on retry, as it may be back as another device', (tester) async {
       final backend = _FakeBackend(const QrCameraListing([_front]));

@@ -43,6 +43,8 @@ gst-launch-1.0 filesrc location=code.pgm ! pnmdec ! imagefreeze ! videoconvert \
 
 End-to-end scenarios see no camera, whatever the host has, unless they set `QrCameraBackend.debugOverride` themselves.
 
+The C++ of the Windows QR scanner in `packages/meteor_media` that needs no camera or Flutter has checks in `packages/meteor_media/windows/checks/main.cpp`, run on Windows; the file's header says how. They drive a capture through fake cameras and textures step by step, and read frames out of Media Foundation buffers they make themselves. On Windows the scanner sees only Media Foundation cameras, so a virtual camera to try it with has to be one made with `MFCreateVirtualCamera`; DirectShow ones such as Softcam are not listed.
+
 ## Tests against a real homeserver
 
 Some Rust tests are ignored unless a homeserver is given. They run the app's stack from sign-in through sync to the timeline against any server with the accounts `tpl1` to `tpl3` (password: the name followed by `-pass`):

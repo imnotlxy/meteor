@@ -63,7 +63,10 @@ final class QrCameraStarted extends QrCameraEvent {
 final class QrCameraFailed extends QrCameraEvent {
   final QrCameraProblem problem;
 
-  const QrCameraFailed(this.problem);
+  /// Opens the system's settings, when only they give access back.
+  final VoidCallback? openAccessSettings;
+
+  const QrCameraFailed(this.problem, {this.openAccessSettings});
 }
 
 /// One open camera, previewing in a texture and decoding what it sees.
@@ -108,18 +111,18 @@ abstract interface class QrCameraBackend {
   @visibleForTesting
   static QrCameraBackend? debugOverride;
 
-  static QrCameraBackend forPlatform() {
-    if (debugOverride case final override?) {
-      return override;
-    }
-    if (Platform.isLinux) {
-      return LinuxQrCameraBackend();
-    }
-    if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
-      return MediaQrCameraBackend();
-    }
-    return const _NoQrCameraBackend();
-  }
+  static QrCameraBackend forPlatform() =>
+      debugOverride ?? forOperatingSystem(Platform.operatingSystem);
+
+  /// The backend for [operatingSystem], named as [Platform.operatingSystem]
+  /// names it.
+  @visibleForTesting
+  static QrCameraBackend forOperatingSystem(String operatingSystem) =>
+      switch (operatingSystem) {
+        'linux' => LinuxQrCameraBackend(),
+        'android' || 'ios' || 'macos' || 'windows' => MediaQrCameraBackend(),
+        _ => const _NoQrCameraBackend(),
+      };
 }
 
 /// Platforms whose camera backend is still to come.

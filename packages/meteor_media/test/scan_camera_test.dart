@@ -200,6 +200,35 @@ void main() {
     second.close();
   });
 
+  test('a failure says whether only the settings give access back', () async {
+    final (camera, open) = await opened();
+    final events = <ScanCameraEvent>[];
+    camera.events.listen(events.add);
+
+    await platformSays('failed', {
+      'session': sessionOf(open),
+      'problem': 'permissionDenied',
+      'askInSettings': true,
+    });
+    await pumpEventQueue();
+
+    final failed = events.single as ScanCameraFailed;
+    expect(failed.failure, ScanCameraFailure.permissionDenied);
+    expect(failed.askInSettings, isTrue);
+    camera.close();
+
+    final (other, otherOpen) = await opened();
+    final otherEvents = <ScanCameraEvent>[];
+    other.events.listen(otherEvents.add);
+    await platformSays('failed', {
+      'session': sessionOf(otherOpen),
+      'problem': 'permissionDenied',
+    });
+    await pumpEventQueue();
+    expect((otherEvents.single as ScanCameraFailed).askInSettings, isFalse);
+    other.close();
+  });
+
   test('a turned display is reported again', () async {
     final (camera, open) = await opened();
     final events = <ScanCameraEvent>[];

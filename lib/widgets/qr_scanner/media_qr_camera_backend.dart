@@ -1,12 +1,13 @@
 import 'dart:async';
+import 'dart:ui' show VoidCallback;
 
 import 'package:meteor/services/native/qr_decoder.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 import 'package:meteor_media/meteor_media.dart';
 
 /// Cameras of the `meteor_media` plugin: CameraX on Android, AVFoundation
-/// on iOS and macOS. The camera's own thread hands its luma frames straight
-/// to the hub's decoder.
+/// on iOS and macOS, Media Foundation on Windows. The camera's own thread
+/// hands its luma frames straight to the hub's decoder.
 class MediaQrCameraBackend implements QrCameraBackend {
   @override
   QrCameraLookup listCameras() => _MediaLookup(ScanCameras.list());
@@ -27,9 +28,7 @@ class _MediaLookup implements QrCameraLookup {
             null => null,
             final failure => _problem(failure),
           },
-          openAccessSettings: listing.askInSettings
-              ? () => unawaited(ScanCameras.openSettings())
-              : null,
+          openAccessSettings: _settingsIf(listing.askInSettings),
         ),
       );
 
@@ -61,6 +60,9 @@ class _MediaLookup implements QrCameraLookup {
   }
 }
 
+VoidCallback? _settingsIf(bool askInSettings) =>
+    askInSettings ? () => unawaited(ScanCameras.openSettings()) : null;
+
 QrCameraProblem _problem(ScanCameraFailure failure) => switch (failure) {
   ScanCameraFailure.permissionDenied => QrCameraProblem.permissionDenied,
   ScanCameraFailure.noCamera => QrCameraProblem.noCamera,
@@ -83,7 +85,10 @@ class _MediaSession implements QrCameraSession {
     (event) => switch (event) {
       ScanCameraStarted(:final size, :final quarterTurns, :final mirrored) =>
         QrCameraStarted(size, quarterTurns: quarterTurns, mirrored: mirrored),
-      ScanCameraFailed(:final failure) => QrCameraFailed(_problem(failure)),
+      ScanCameraFailed(:final failure, :final askInSettings) => QrCameraFailed(
+        _problem(failure),
+        openAccessSettings: _settingsIf(askInSettings),
+      ),
     },
   );
 

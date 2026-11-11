@@ -44,7 +44,7 @@ void main() {
       'video_metadata': {android, ios, macos, windows},
       'image_saver': {android, ios},
       'camera': {ios},
-      'qr_camera': {android, ios, macos},
+      'qr_camera': {android, ios, macos, windows},
     },
     'packages/meteor_screen_share': {
       'screen_share': {macos},
