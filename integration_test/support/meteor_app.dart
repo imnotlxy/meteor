@@ -84,8 +84,18 @@ class MeteorApp {
     // The integration binding leaves text input to the real keyboard.
     tester.testTextInput.register();
     final semantics = tester.ensureSemantics();
+    final shown = await _WindowShown.watch();
     await meteor.main();
-    return MeteorApp._(tester, Stopwatch()..start(), semantics);
+    final app = MeteorApp._(tester, Stopwatch()..start(), semantics);
+    try {
+      await app.waitUntil('sway to show the window', () => shown.isShown);
+    } finally {
+      shown.stop();
+    }
+    // The size sway gave the window reached the app before sway showed it,
+    // and this lays the app out at it.
+    await tester.pump();
+    return app;
   }
 
   static Future<Directory> _seedAccount(
@@ -412,5 +422,63 @@ class MeteorApp {
     _tester.view.resetPhysicalSize();
     _semantics.dispose();
     _tester.testTextInput.unregister();
+  }
+}
+
+/// Whether sway shows the app's window yet. Only then does the window have
+/// the size it keeps: until sway sizes it, the app lays out at the default
+/// size of the runner, and whatever a scenario found there moves.
+class _WindowShown {
+  _WindowShown._(this._events);
+
+  final Process _events;
+  bool isShown = false;
+
+  /// Subscribes before looking, so that the window cannot be shown between
+  /// the two unseen.
+  static Future<_WindowShown> watch() async {
+    final events = await Process.start('swaymsg', [
+      '--type',
+      'subscribe',
+      '--monitor',
+      '["window"]',
+    ]);
+    final watch = _WindowShown._(events);
+    events.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+          final event = jsonDecode(line) as Map<String, Object?>;
+          if (event['change'] == 'new' && _isOurs(event['container'])) {
+            watch.isShown = true;
+          }
+        });
+    final tree = await Process.run('swaymsg', ['--type', 'get_tree']);
+    if (tree.exitCode != 0) {
+      events.kill();
+      throw StateError('swaymsg failed: ${tree.stdout}${tree.stderr}');
+    }
+    if (_holdsOurs(jsonDecode(tree.stdout as String))) {
+      watch.isShown = true;
+    }
+    return watch;
+  }
+
+  void stop() => _events.kill();
+
+  static bool _isOurs(Object? node) =>
+      node is Map<String, Object?> && node['pid'] == pid;
+
+  static bool _holdsOurs(Object? node) {
+    if (node is! Map<String, Object?>) {
+      return false;
+    }
+    if (_isOurs(node)) {
+      return true;
+    }
+    return [
+      ...?node['nodes'] as List<Object?>?,
+      ...?node['floating_nodes'] as List<Object?>?,
+    ].any(_holdsOurs);
   }
 }
