@@ -1,8 +1,12 @@
 use super::{
-    CryptoDriver, Holder, driver::LEASE_GIVEN_UP, pause, processes_tests::encrypt_a_message,
+    CryptoDriver, Holder,
+    driver::{LEASE_GIVEN_UP, LEASE_TAKEN},
+    pause,
+    processes_tests::encrypt_a_message,
 };
 use crate::testing::scratch_dir;
 use futures_util::FutureExt;
+use matrix_sdk_common::cross_process_lock::LEASE_DURATION_MS;
 use matrix_sdk_crypto::{OlmMachine, store::CryptoStoreError};
 use meteor_crypto_store::{Clock, LeaseHold, OlmStore};
 use meteor_net::RefreshLock;
@@ -527,6 +531,94 @@ async fn a_lease_given_up_is_free_at_once() {
 
     assert!(!is_kept_out(&push).await);
     given_up.release();
+}
+
+fn lease_in(dir: &Path) -> (String, u64) {
+    let connection = rusqlite::Connection::open(dir.join(meteor_crypto_store::DATABASE_NAME));
+    let lease = connection.and_then(|connection| {
+        connection.query_row(
+            "SELECT holder, generation FROM lease_locks WHERE key = ?1",
+            [meteor_crypto_store::LOCK_KEY],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+    });
+    lease.unwrap_or_else(|error| panic!("{error}"))
+}
+
+const PROBE: &str = "lease-probe";
+
+/// A lease runs out at its expiration to the millisecond, and the turn of its
+/// holder with it: another process takes over then, and neither a guard left
+/// of that turn nor its renewal task, which finds the lease free again once
+/// the other process is done, gets to write after that.
+#[tokio::test]
+async fn a_lease_run_out_ends_the_turn_of_its_holder_for_good() {
+    let clock = MovedClock::set(NEVER);
+    let dir = scratch_dir("lease-run-out");
+    let main = opened(&dir, Holder::MainApp).await;
+    let push = access_of(&dir, Holder::Push).await;
+    let left_behind = guarded(&main).await;
+    let renewal = pause::arm_of(LEASE_TAKEN, main.lease());
+    renewal.until_arrived().await;
+    let (_, generation) = lease_in(&dir);
+
+    clock.time_passes(Duration::from_millis(u64::from(LEASE_DURATION_MS) - 1));
+    assert!(is_kept_out(&push).await);
+    clock.time_passes(Duration::from_millis(1));
+    assert!(
+        !push
+            .lease_is_with_another()
+            .await
+            .is_ok_and(|with_another| with_another)
+    );
+    let Ok(Some(taken)) = push.free_driver().await else {
+        panic!("the lease ran out and push did not get it");
+    };
+    assert_eq!(
+        lease_in(&dir),
+        (Holder::Push.name().to_owned(), generation + 1)
+    );
+    let push_guard = guarded(&taken).await;
+    let written = push_guard
+        .store()
+        .set_custom_value(PROBE, b"push".to_vec())
+        .await;
+    assert!(written.is_ok(), "{written:?}");
+    let given_up = pause::arm_of(LEASE_GIVEN_UP, taken.lease());
+    drop(push_guard);
+    given_up.until_arrived().await;
+    given_up.release();
+
+    let renewed = pause::arm_of(LEASE_TAKEN, main.lease());
+    renewal.release();
+    renewed.until_arrived().await;
+    assert_eq!(
+        lease_in(&dir),
+        (Holder::MainApp.name().to_owned(), generation + 2)
+    );
+    let written = left_behind
+        .store()
+        .set_custom_value(PROBE, b"main".to_vec())
+        .await;
+    renewed.release();
+
+    assert!(written.is_err(), "a guard of a lost turn wrote");
+    let guard = main.guard().await;
+    assert!(
+        matches!(guard, Err(super::CryptoError::Outrun)),
+        "{:?}",
+        guard.err()
+    );
+    drop(left_behind);
+    let guard = guarded(&main).await;
+    let stored = guard.store().get_custom_value(PROBE).await;
+    assert!(
+        stored
+            .as_ref()
+            .is_ok_and(|stored| stored.as_deref() == Some(b"push")),
+        "{stored:?}"
+    );
+    assert_eq!(*main.rebuilds().borrow(), 1);
 }
 
 /// A process that died, or is suspended for good, with a verification under
