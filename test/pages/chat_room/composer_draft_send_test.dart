@@ -8,6 +8,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/pages/chat_room/composer/voice_recorder.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor_files/meteor_files.dart';
@@ -639,7 +640,6 @@ void main() {
     await recordings.record();
     expect(find.byTooltip('Clear recording'), findsOneWidget);
     await _submit(tester);
-    await recordings.settle();
 
     expect(native.lastArgs['send_audio']?['replyToEventId'], r'$event0');
     expect(native.lastArgs['send_audio']?['sourcePath'], recordings.path);
@@ -648,12 +648,11 @@ void main() {
     expect(find.text('Replying to bob'), findsOneWidget);
 
     await _submit(tester);
-    await recordings.settle();
     expect(native.audioSends, 1);
 
     native.failAudio = true;
     native.audioGate!.complete();
-    await recordings.settle();
+    await tester.pump();
 
     expect(find.text('Replying to bob'), findsOneWidget);
     expect(find.byTooltip('Clear recording'), findsOneWidget);
@@ -663,7 +662,6 @@ void main() {
       ..failAudio = false
       ..audioGate = null;
     await _submit(tester);
-    await recordings.settle();
 
     expect(native.audioSends, 2);
     expect(find.text('Replying to bob'), findsNothing);
@@ -693,7 +691,7 @@ void main() {
       isNotNull,
     );
     await tester.tap(send);
-    await recordings.settle();
+    await tester.pump();
 
     expect(native.audioSends, 1);
     expect(native.lastArgs['send_audio']?['replyToEventId'], r'$event0');
@@ -820,10 +818,18 @@ void main() {
 
 /// Stands in for the microphone: holding the record button writes a small
 /// file where the page asked for the recording.
+///
+/// What the page does with the recording on the disk is done at once, and
+/// how long it plays is known without an isolate, so that each step the page
+/// takes is over with the next pump. Real file work and an isolate end on
+/// real time, which the fake clock neither drives nor waits for.
 class _FakeRecorder extends RecordPlatform {
   _FakeRecorder(this.tester) {
     final previous = RecordPlatform.instance;
     RecordPlatform.instance = this;
+    final previousDisk = IOOverrides.current;
+    IOOverrides.global = _ImmediateDisk(_directory.path);
+    measureVoiceRecordingForTesting = (_) async => const Duration(seconds: 1);
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
       _pathProviderChannel,
@@ -831,6 +837,8 @@ class _FakeRecorder extends RecordPlatform {
     );
     addTearDown(() {
       RecordPlatform.instance = previous;
+      IOOverrides.global = previousDisk;
+      measureVoiceRecordingForTesting = null;
       messenger.setMockMethodCallHandler(_pathProviderChannel, null);
       _directory.deleteSync(recursive: true);
     });
@@ -839,6 +847,9 @@ class _FakeRecorder extends RecordPlatform {
   static const _pathProviderChannel = MethodChannel(
     'plugins.flutter.io/path_provider',
   );
+
+  /// Past the shortest recording that counts, on the page's own stopwatch.
+  static const _talking = Duration(milliseconds: 400);
 
   final WidgetTester tester;
   final Directory _directory = Directory.systemTemp.createTempSync('voice');
@@ -884,21 +895,85 @@ class _FakeRecorder extends RecordPlatform {
     final gesture = await tester.startGesture(
       tester.getCenter(find.byIcon(Icons.mic_none_rounded)),
     );
-    await settle();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 400)),
-    );
+    await tester.pump();
+    expect(path, isNotNull, reason: 'the recorder runs');
+    await tester.runAsync(() => Future<void>.delayed(_talking));
     await gesture.up();
-    await settle();
+    await tester.pump();
+  }
+}
+
+/// Does the file work on the recordings at once, so that the page's next
+/// step waits for no event the fake clock does not see.
+final class _ImmediateDisk extends IOOverrides {
+  _ImmediateDisk(this._recordings);
+
+  final String _recordings;
+
+  bool _holds(String path) =>
+      path == _recordings || path.startsWith('$_recordings/');
+
+  @override
+  File createFile(String path) {
+    final file = super.createFile(path);
+    return _holds(path) ? _ImmediateFile(file) : file;
   }
 
-  /// Lets the page's file work, which runs outside the fake clock, finish.
-  Future<void> settle() async {
-    for (var i = 0; i < 10; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump();
-    }
+  @override
+  Directory createDirectory(String path) {
+    final directory = super.createDirectory(path);
+    return _holds(path) ? _ImmediateDirectory(directory) : directory;
   }
+}
+
+class _ImmediateFile implements File {
+  _ImmediateFile(this._file);
+
+  final File _file;
+
+  @override
+  String get path => _file.path;
+
+  @override
+  Future<bool> exists() => Future.value(_file.existsSync());
+
+  @override
+  bool existsSync() => _file.existsSync();
+
+  @override
+  Future<int> length() => Future.value(_file.lengthSync());
+
+  @override
+  void writeAsBytesSync(
+    List<int> bytes, {
+    FileMode mode = FileMode.write,
+    bool flush = false,
+  }) => _file.writeAsBytesSync(bytes, mode: mode, flush: flush);
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) {
+    _file.deleteSync(recursive: recursive);
+    return Future.value(this);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _ImmediateDirectory implements Directory {
+  _ImmediateDirectory(this._directory);
+
+  final Directory _directory;
+
+  @override
+  String get path => _directory.path;
+
+  @override
+  Future<Directory> create({bool recursive = false}) {
+    _directory.createSync(recursive: recursive);
+    return Future.value(this);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

@@ -39,6 +39,11 @@ enum _VoiceRecordingEnd { keep, send, discard }
 @visibleForTesting
 Future<void>? voiceJoinGateForTesting;
 
+/// Measures a recording in place of the isolate that reads its file, for
+/// widget tests: their fake clock cannot wait for an isolate's answer.
+@visibleForTesting
+Future<Duration> Function(String path)? measureVoiceRecordingForTesting;
+
 /// What a [VoiceRecorder] needs from the composer it records for.
 abstract interface class VoiceRecorderHost {
   FormattingTextEditingController get textController;
@@ -467,6 +472,9 @@ class VoiceRecorder extends ChangeNotifier {
     required Duration clocked,
   }) async {
     try {
+      if (measureVoiceRecordingForTesting case final measure?) {
+        return await measure(path);
+      }
       return await Isolate.run(() => measureVoiceRecording(path));
     } on Exception {
       return clocked;
