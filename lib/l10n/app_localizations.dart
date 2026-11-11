@@ -6501,12 +6501,6 @@ abstract class AppLocalizations {
   /// **'Speech recognition is not available right now.'**
   String get transcriptionSpeechUnavailable;
 
-  /// No description provided for @transcriptionUnsupported.
-  ///
-  /// In en, this message translates to:
-  /// **'Speech recognition is not supported on this device.'**
-  String get transcriptionUnsupported;
-
   /// No description provided for @transcriptionOnDeviceUnsupported.
   ///
   /// In en, this message translates to:

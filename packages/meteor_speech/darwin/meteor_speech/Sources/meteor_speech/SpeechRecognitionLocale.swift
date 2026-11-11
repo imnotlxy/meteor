@@ -9,14 +9,14 @@ enum SpeechRecognitionLocale {
   /// language.
   static func resolve(_ tag: String, among supported: [String]) -> String? {
     let requested = Locale(identifier: tag)
-    guard let language = requested.languageCode else {
+    guard let language = requested.language.languageCode?.identifier else {
       return nil
     }
     let candidates = supported
-      .filter { Locale(identifier: $0).languageCode == language }
+      .filter { Locale(identifier: $0).language.languageCode?.identifier == language }
       .sorted()
     func inRegion(_ region: String?) -> String? {
-      candidates.first { Locale(identifier: $0).regionCode == region }
+      candidates.first { Locale(identifier: $0).region?.identifier == region }
     }
     return inRegion(region(of: requested))
       ?? inRegion(defaultRegions[language] ?? language.uppercased())
@@ -26,16 +26,18 @@ enum SpeechRecognitionLocale {
   /// Chinese recognizers are told apart by region, while a language tag may
   /// only name the script.
   private static func region(of locale: Locale) -> String? {
-    guard locale.languageCode == "zh" else {
-      return locale.regionCode
+    guard locale.language.languageCode?.identifier == "zh" else {
+      return locale.region?.identifier
     }
-    switch locale.scriptCode {
+    // Only a script the tag names: `language.script` would also infer one
+    // from the region, and take Macau for Taiwan.
+    switch Locale.Components(locale: locale).languageComponents.script?.identifier {
     case "Hans":
       return "CN"
     case "Hant":
-      return locale.regionCode == "HK" ? "HK" : "TW"
+      return locale.region?.identifier == "HK" ? "HK" : "TW"
     default:
-      return locale.regionCode
+      return locale.region?.identifier
     }
   }
 }

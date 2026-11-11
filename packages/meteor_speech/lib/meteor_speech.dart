@@ -21,7 +21,6 @@ enum SpeechTranscriptionError {
 
   /// The system has no recognizer for the language at all.
   languageUnsupported,
-  unsupportedPlatform,
 
   /// Anything else; [SpeechTranscriptionException.message] says what.
   failed,
@@ -89,7 +88,6 @@ class MeteorSpeech {
     'on_device_unsupported' => SpeechTranscriptionError.onDeviceUnsupported,
     'dictation_disabled' => SpeechTranscriptionError.dictationDisabled,
     'language_unsupported' => SpeechTranscriptionError.languageUnsupported,
-    'unsupported_platform' => SpeechTranscriptionError.unsupportedPlatform,
     _ => SpeechTranscriptionError.failed,
   };
 }

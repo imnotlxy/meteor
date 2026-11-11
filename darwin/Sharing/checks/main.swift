@@ -309,7 +309,12 @@ func described(_ url: URL, mimeType: String?) -> (StagedFile, ShareDraft) {
   let draft = try! freshStaging("media-\(UUID().uuidString)").begin()
   describedDrafts.append(draft)
   try! draft.addFile(copying: url, name: nil, mimeType: mimeType)
-  ShareMedia.describe(draft)
+  var isDescribed = false
+  Task {
+    await ShareMedia.describe(draft)
+    isDescribed = true
+  }
+  waitFor("describing \(url.lastPathComponent)") { isDescribed }
   return (draft.files[0], draft)
 }
 
@@ -446,7 +451,9 @@ do {
   equal("other files are left alone", file.width, nil)
 }
 
-func movie(_ name: String, width: Int, height: Int, seconds: Int) -> URL {
+func movie(
+  _ name: String, width: Int, height: Int, seconds: Int, transform: CGAffineTransform = .identity
+) -> URL {
   let folder = scratch.appendingPathComponent("movies-\(UUID().uuidString)", isDirectory: true)
   try! fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
   let url = folder.appendingPathComponent(name)
@@ -461,6 +468,7 @@ func movie(_ name: String, width: Int, height: Int, seconds: Int) -> URL {
       kCVPixelBufferWidthKey as String: width,
       kCVPixelBufferHeightKey as String: height,
     ])
+  input.transform = transform
   writer.add(input)
   writer.startWriting()
   writer.startSession(atSourceTime: .zero)
@@ -488,6 +496,15 @@ do {
   equal("its still is a JPEG", file.thumbnail?.mimeType, "image/jpeg")
   equal("no larger than 800", [file.thumbnail?.width, file.thumbnail?.height], [800, 450])
   equal("with these pixels", file.thumbnail.map { pixelSize($0.path) }, [800, 450])
+}
+
+do {
+  let filmedUpright = movie(
+    "upright.mp4", width: 1600, height: 900, seconds: 1,
+    transform: CGAffineTransform(rotationAngle: .pi / 2))
+  let (file, _) = described(filmedUpright, mimeType: "video/mp4")
+  equal("a turned video is measured the way up it is shown", [file.width, file.height], [900, 1600])
+  equal("so is its still", file.thumbnail.map { pixelSize($0.path) }, [450, 800])
 }
 
 do {

@@ -3934,10 +3934,6 @@ class AppLocalizationsZh extends AppLocalizations {
       'Speech recognition is not available right now.';
 
   @override
-  String get transcriptionUnsupported =>
-      'Speech recognition is not supported on this device.';
-
-  @override
   String get transcriptionOnDeviceUnsupported =>
       'This device doesn\'t have an on-device model for this language yet. You can allow Apple servers in settings.';
 
@@ -10665,9 +10661,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get transcriptionSpeechUnavailable => '语音识别暂时不可用。';
-
-  @override
-  String get transcriptionUnsupported => '此设备不支持语音识别。';
 
   @override
   String get transcriptionOnDeviceUnsupported =>

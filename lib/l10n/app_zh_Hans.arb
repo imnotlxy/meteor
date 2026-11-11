@@ -1065,7 +1065,6 @@
   "transcriptionAudioTimeout": "音频加载超时。",
   "transcriptionPermissionDenied": "语音识别权限被拒绝。",
   "transcriptionSpeechUnavailable": "语音识别暂时不可用。",
-  "transcriptionUnsupported": "此设备不支持语音识别。",
   "transcriptionOnDeviceUnsupported": "此设备暂无这种语言的本机模型。可以在设置中允许使用 Apple 服务器。",
   "transcriptionDictationDisabled": "在本机转写需要听写功能，但系统设置中已关闭听写。可以在系统设置中打开，或在设置中允许使用 Apple 服务器。",
   "transcriptionLanguageUnsupported": "语音识别不支持这种语言。",

@@ -90,7 +90,7 @@ void main() {
       'on_device_unsupported': SpeechTranscriptionError.onDeviceUnsupported,
       'dictation_disabled': SpeechTranscriptionError.dictationDisabled,
       'language_unsupported': SpeechTranscriptionError.languageUnsupported,
-      'unsupported_platform': SpeechTranscriptionError.unsupportedPlatform,
+      'unsupported_platform': SpeechTranscriptionError.failed,
       'transcription_failed': SpeechTranscriptionError.failed,
       'write_failed': SpeechTranscriptionError.failed,
       'invalid_audio': SpeechTranscriptionError.failed,

@@ -15,8 +15,7 @@ enum _AudioTranscriptionNotice {
   speechUnavailable,
   onDeviceUnsupported,
   dictationDisabled,
-  languageUnsupported,
-  unsupported;
+  languageUnsupported;
 
   /// Allowing Apple's servers in settings gets past this one.
   bool get offersSettings =>
@@ -34,7 +33,6 @@ enum _AudioTranscriptionNotice {
     onDeviceUnsupported => l10n.transcriptionOnDeviceUnsupported,
     dictationDisabled => l10n.transcriptionDictationDisabled,
     languageUnsupported => l10n.transcriptionLanguageUnsupported,
-    unsupported => l10n.transcriptionUnsupported,
   };
 }
 
@@ -317,10 +315,6 @@ class MessageAudioTranscriptionRepository {
       SpeechTranscriptionError.languageUnsupported =>
         const AudioTranscriptionSnapshot._error(
           _AudioTranscriptionNotice.languageUnsupported,
-        ),
-      SpeechTranscriptionError.unsupportedPlatform =>
-        const AudioTranscriptionSnapshot._error(
-          _AudioTranscriptionNotice.unsupported,
         ),
       SpeechTranscriptionError.failed => AudioTranscriptionSnapshot._error(
         _AudioTranscriptionNotice.failed,

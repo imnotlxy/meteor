@@ -64,9 +64,9 @@ final class ShareExtensionHost {
     self.draft = draft
     let items = context?.inputItems.compactMap { $0 as? NSExtensionItem } ?? []
     ShareItemLoader.load(items, into: draft) {
-      DispatchQueue.global(qos: .userInitiated).async {
-        ShareMedia.describe(draft)
-        DispatchQueue.main.async {
+      Task.detached(priority: .userInitiated) {
+        await ShareMedia.describe(draft)
+        await MainActor.run {
           result(draft.channelValue)
         }
       }

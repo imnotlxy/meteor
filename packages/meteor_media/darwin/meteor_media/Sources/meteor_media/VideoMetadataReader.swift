@@ -29,26 +29,30 @@ enum VideoMetadataReader {
       ))
       return
     }
-    DispatchQueue.global(qos: .userInitiated).async {
-      let metadata = read(path: path, thumbnailPath: thumbnailPath)
-      DispatchQueue.main.async {
+    Task.detached(priority: .userInitiated) {
+      let metadata = await read(path: path, thumbnailPath: thumbnailPath)
+      await MainActor.run {
         result(metadata)
       }
     }
   }
 
-  private static func read(path: String, thumbnailPath: String) -> [String: Any]? {
+  private static func read(path: String, thumbnailPath: String) async -> [String: Any]? {
     let asset = AVURLAsset(url: URL(fileURLWithPath: path))
-    guard let track = asset.tracks(withMediaType: .video).first else {
+    guard
+      let track = try? await asset.loadTracks(withMediaType: .video).first,
+      case let (naturalSize, preferredTransform)? = try? await track.load(
+        .naturalSize, .preferredTransform)
+    else {
       return nil
     }
-    let displayed = track.naturalSize.applying(track.preferredTransform)
+    let displayed = naturalSize.applying(preferredTransform)
     let width = Int(abs(displayed.width).rounded())
     let height = Int(abs(displayed.height).rounded())
     guard width > 0, height > 0 else {
       return nil
     }
-    let seconds = CMTimeGetSeconds(asset.duration)
+    let seconds = (try? await asset.load(.duration)).map(CMTimeGetSeconds) ?? .nan
     let durationMs = seconds.isFinite ? Int((seconds * 1000).rounded()) : 0
     var metadata: [String: Any] = [
       "width": width,
@@ -61,7 +65,7 @@ enum VideoMetadataReader {
     generator.maximumSize = CGSize(width: maximumThumbnailEdge, height: maximumThumbnailEdge)
     let stillTime = CMTime(seconds: seconds > 1 ? 1 : 0, preferredTimescale: 600)
     if
-      let frame = try? generator.copyCGImage(at: stillTime, actualTime: nil),
+      let frame = try? await generator.image(at: stillTime).image,
       writeJpeg(frame, to: URL(fileURLWithPath: thumbnailPath))
     {
       metadata["thumbnailWidth"] = frame.width

@@ -42,19 +42,19 @@ enum ShareMedia {
 
   /// Fills in what the files of [draft] are, replacing pictures by their
   /// copies. Takes a while, so not for the main thread.
-  static func describe(_ draft: ShareDraft) {
+  static func describe(_ draft: ShareDraft) async {
     for index in draft.files.indices {
       let file = draft.files[index]
       let url = URL(fileURLWithPath: file.path)
       let type = file.mimeType.flatMap { UTType(mimeType: $0) }
         ?? UTType(filenameExtension: url.pathExtension)
-      // What ImageIO used for one picture is gone before the next.
-      autoreleasepool {
-        if type?.conforms(to: .image) == true {
+      if type?.conforms(to: .image) == true {
+        // What ImageIO used for one picture is gone before the next.
+        autoreleasepool {
           draft.files[index] = picture(file, folder: draft.newFolder())
-        } else if type?.conforms(to: .audiovisualContent) == true {
-          draft.files[index] = video(file, folder: draft.newFolder())
         }
+      } else if type?.conforms(to: .audiovisualContent) == true {
+        draft.files[index] = await video(file, folder: draft.newFolder())
       }
     }
   }
@@ -244,12 +244,16 @@ enum ShareMedia {
       height: small.height)
   }
 
-  static func video(_ file: StagedFile, folder: URL) -> StagedFile {
+  static func video(_ file: StagedFile, folder: URL) async -> StagedFile {
     let asset = AVURLAsset(url: URL(fileURLWithPath: file.path))
-    guard let track = asset.tracks(withMediaType: .video).first else {
+    guard
+      let track = try? await asset.loadTracks(withMediaType: .video).first,
+      case let (naturalSize, preferredTransform)? = try? await track.load(
+        .naturalSize, .preferredTransform)
+    else {
       return file
     }
-    let displayed = track.naturalSize.applying(track.preferredTransform)
+    let displayed = naturalSize.applying(preferredTransform)
     let width = Int(abs(displayed.width).rounded())
     let height = Int(abs(displayed.height).rounded())
     guard width > 0, height > 0 else {
@@ -258,7 +262,7 @@ enum ShareMedia {
     var file = file
     file.width = width
     file.height = height
-    let seconds = CMTimeGetSeconds(asset.duration)
+    let seconds = (try? await asset.load(.duration)).map(CMTimeGetSeconds) ?? .nan
     if seconds.isFinite {
       file.durationMillis = Int((seconds * 1000).rounded())
     }
@@ -268,7 +272,7 @@ enum ShareMedia {
     generator.maximumSize = CGSize(width: edge, height: edge)
     let stillTime = CMTime(seconds: seconds > 1 ? 1 : 0, preferredTimescale: 600)
     let still = folder.appendingPathComponent("thumbnail.jpg")
-    if let frame = try? generator.copyCGImage(at: stillTime, actualTime: nil),
+    if let frame = try? await generator.image(at: stillTime).image,
       (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false))
         != nil,
       write(frame, as: .jpeg, to: still, quality: 0.8)

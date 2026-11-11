@@ -30,7 +30,8 @@ struct SpeechTranscriptAssembler {
   private var utterances: [Utterance] = []
 
   init(locale: Locale) {
-    let isUnspaced = locale.languageCode.map(Self.unspacedLanguages.contains) ?? false
+    let isUnspaced = locale.language.languageCode
+      .map { Self.unspacedLanguages.contains($0.identifier) } ?? false
     separator = isUnspaced ? "" : " "
   }
 
