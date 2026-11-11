@@ -143,6 +143,10 @@ void main() {
         'devices': <Object>[],
         'flows': <Object>[],
       };
+      native.responses['qr_login_support'] = {
+        'canScan': false,
+        'canShow': false,
+      };
       await pumpPage(tester, const DevicesPage());
 
       await tester.tap(find.byTooltip('Device options'));
