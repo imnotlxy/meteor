@@ -78,8 +78,8 @@ impl FakeRendezvous {
         self
     }
 
-    /// Drops every session, as when their time is up.
-    pub fn expire_all(&self) {
+    /// Drops every session before its time is up, as when a device ends it.
+    pub fn end_all(&self) {
         self.state().sessions.clear();
         self.open.send_replace(0);
     }

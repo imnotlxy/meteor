@@ -232,15 +232,15 @@ async fn an_msc4388_payload_only_opens_where_it_was_written() {
 }
 
 #[tokio::test]
-async fn a_session_that_ran_out_ends_the_channel_as_expired() {
+async fn a_session_that_was_dropped_ends_the_channel_as_ended() {
     let sessions = FakeRendezvous::default();
     let net = homeserver_with(&sessions).await;
     let (mut host, _guest) = opened(&net, Etag).await;
-    sessions.expire_all();
+    sessions.end_all();
 
     assert!(matches!(
         host.receive().await,
-        Err(ChannelError::Rendezvous(RendezvousError::Expired))
+        Err(ChannelError::Rendezvous(RendezvousError::Ended))
     ));
 }
 

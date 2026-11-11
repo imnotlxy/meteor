@@ -321,11 +321,14 @@ async fn a_wrong_check_code_ends_the_attempt_on_both_devices(new_shows: bool) {
     if new_shows {
         new.enters_check_code(mistyped).await;
         assert_eq!(new.failed().await, QrLoginFailure::WrongCheckCode);
-        assert_eq!(existing.failed().await, QrLoginFailure::Expired);
+        assert_eq!(
+            existing.failed().await,
+            QrLoginFailure::OtherDeviceCancelled
+        );
     } else {
         existing.enters_check_code(mistyped).await;
         assert_eq!(existing.failed().await, QrLoginFailure::WrongCheckCode);
-        assert_eq!(new.failed().await, QrLoginFailure::Expired);
+        assert_eq!(new.failed().await, QrLoginFailure::OtherDeviceCancelled);
     }
 
     assert_eq!(new.ended().await, None);
@@ -597,13 +600,13 @@ async fn an_existing_device_that_gave_up_ends_the_wait_for_approval() {
 }
 
 #[tokio::test]
-async fn a_session_that_ran_out_ends_the_wait_for_approval() {
+async fn a_session_the_other_device_ended_ends_the_wait_for_approval() {
     let home = Home::with(Sequenced).await;
     let (mut new, _existing) = waiting_for_approval(&home).await;
 
-    home.sessions.expire_all();
+    home.sessions.end_all();
 
-    assert_eq!(new.failed().await, QrLoginFailure::Expired);
+    assert_eq!(new.failed().await, QrLoginFailure::OtherDeviceCancelled);
     assert_eq!(new.ended().await, None);
 }
 

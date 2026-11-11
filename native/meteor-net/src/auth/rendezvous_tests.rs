@@ -144,7 +144,7 @@ async fn writing_over_an_unseen_payload_is_refused_by_sequence_token() {
     writing_over_an_unseen_payload_is_refused(RendezvousKind::Sequenced).await;
 }
 
-async fn a_session_the_server_dropped_has_expired(kind: RendezvousKind) {
+async fn a_session_the_other_side_closed_has_ended(kind: RendezvousKind) {
     let sessions = FakeRendezvous::default();
     let (net, _) = server_with(sessions.clone()).await;
     let mut creator = created(&net, kind).await;
@@ -154,19 +154,19 @@ async fn a_session_the_server_dropped_has_expired(kind: RendezvousKind) {
 
     assert_eq!(sessions.open(), 0);
     let ended = creator.receive().await;
-    assert!(matches!(ended, Err(RendezvousError::Expired)), "{ended:?}");
+    assert!(matches!(ended, Err(RendezvousError::Ended)), "{ended:?}");
     let ended = creator.send("late".to_owned()).await;
-    assert!(matches!(ended, Err(RendezvousError::Expired)), "{ended:?}");
+    assert!(matches!(ended, Err(RendezvousError::Ended)), "{ended:?}");
 }
 
 #[tokio::test]
-async fn an_etag_session_the_server_dropped_has_expired() {
-    a_session_the_server_dropped_has_expired(RendezvousKind::Etag).await;
+async fn an_etag_session_the_other_side_closed_has_ended() {
+    a_session_the_other_side_closed_has_ended(RendezvousKind::Etag).await;
 }
 
 #[tokio::test]
-async fn a_sequenced_session_the_server_dropped_has_expired() {
-    a_session_the_server_dropped_has_expired(RendezvousKind::Sequenced).await;
+async fn a_sequenced_session_the_other_side_closed_has_ended() {
+    a_session_the_other_side_closed_has_ended(RendezvousKind::Sequenced).await;
 }
 
 async fn waiting_ends_when_the_server_said_the_session_does(kind: RendezvousKind) {
@@ -295,5 +295,21 @@ async fn a_session_that_holds_no_json_is_unreadable() {
         matches!(unreadable, Err(RendezvousError::Unreadable(_))),
         "{:?}",
         unreadable.err()
+    );
+}
+
+#[tokio::test]
+async fn joining_a_session_that_is_gone_finds_it_expired() {
+    let sessions = FakeRendezvous::default();
+    let (net, _) = server_with(sessions.clone()).await;
+    let creator = created(&net, RendezvousKind::Etag).await;
+    let url = creator.url().cloned().unwrap_or_else(|| panic!("no url"));
+    sessions.end_all();
+
+    let joining = Rendezvous::join_etag(&net, url).await;
+
+    assert!(
+        matches!(joining, Err(RendezvousError::Expired)),
+        "{joining:?}"
     );
 }

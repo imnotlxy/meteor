@@ -109,9 +109,14 @@ impl RendezvousSupport {
 /// Why a session can't go on.
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum RendezvousError {
-    /// The server dropped the session, or its time is up.
+    /// The session's time is up, or it is gone and the server never said
+    /// how long it lasts.
     #[error("the rendezvous session expired")]
     Expired,
+    /// The session is gone before its time was up, which is how the other
+    /// side ends one.
+    #[error("the rendezvous session was ended")]
+    Ended,
     /// Someone wrote to the session in between.
     #[error("the rendezvous session was written to by someone else")]
     ConcurrentWrite,
@@ -222,7 +227,7 @@ impl Rendezvous {
             expires: None,
             poll_interval: poll_interval(),
         };
-        let held = session.fetch().await?.unwrap_or_default();
+        let held = within(None, session.fetch()).await?.unwrap_or_default();
         Ok((session, held))
     }
 
@@ -236,7 +241,7 @@ impl Rendezvous {
             expires: None,
             poll_interval: poll_interval(),
         };
-        let held = session.fetch().await?.unwrap_or_default();
+        let held = within(None, session.fetch()).await?.unwrap_or_default();
         Ok((session, held))
     }
 
@@ -417,13 +422,16 @@ async fn within<T>(
         Some(expires) => tokio::time::timeout_at(expires, work)
             .await
             .unwrap_or(Err(RendezvousError::Expired)),
-        None => work.await,
+        None => work.await.map_err(|error| match error {
+            RendezvousError::Ended => RendezvousError::Expired,
+            error => error,
+        }),
     }
 }
 
 fn read_failure(error: NetError) -> RendezvousError {
     if error.status() == Some(StatusCode::NOT_FOUND) {
-        RendezvousError::Expired
+        RendezvousError::Ended
     } else {
         RendezvousError::Net(error)
     }

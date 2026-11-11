@@ -117,6 +117,9 @@ impl FlowEnd {
             Self::Cancelled => QrLoginFailure::Cancelled,
             Self::Channel(error) => match error {
                 ChannelError::Rendezvous(RendezvousError::Expired) => QrLoginFailure::Expired,
+                ChannelError::Rendezvous(RendezvousError::Ended) => {
+                    QrLoginFailure::OtherDeviceCancelled
+                }
                 ChannelError::Rendezvous(RendezvousError::Net(error)) => {
                     let error = error.to_hub_login("The devices could not reach each other");
                     return (QrLoginFailure::Error, Some(error));
