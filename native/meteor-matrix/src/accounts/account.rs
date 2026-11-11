@@ -9,6 +9,7 @@ use crate::ops::IssueOrder;
 use crate::runtime::{Session, room_list_changed};
 use crate::search::BackfillTurns;
 use crate::uninterrupted::AccountLease;
+use matrix_sdk_crypto::types::SecretsBundle;
 use meteor_dto::{AccountId, AccountUnreadData, ErrorCode, HubError, SyncStatusData};
 use meteor_timeline::snapshot::SnapshotStore;
 use ruma::api::client::uiaa::AuthData;
@@ -55,6 +56,9 @@ pub struct Account {
     /// The password of the login that just made this account, for setting up
     /// its encryption, which only then can do without another prompt.
     login_auth: Mutex<Option<AuthData>>,
+    /// What the device that let this login in with a QR code handed over,
+    /// until the account's encryption took it.
+    login_secrets: Mutex<Option<Box<SecretsBundle>>>,
     /// Keeps other openers out. `None` once the account has ended, which can
     /// be long before the last `Arc` goes, with a command still finishing.
     lock: Mutex<Option<Arc<File>>>,
@@ -189,6 +193,7 @@ impl Account {
             unread: Mutex::new(None),
             session: Mutex::new(None),
             login_auth: Mutex::new(None),
+            login_secrets: Mutex::new(None),
             lock: Mutex::new(Some(Arc::new(lock))),
             leased: TaskTracker::new(),
         })
@@ -261,6 +266,20 @@ impl Account {
 
     pub fn take_login_auth(&self) -> Option<AuthData> {
         self.login_auth
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    pub(super) fn set_login_secrets(&self, secrets: Option<Box<SecretsBundle>>) {
+        *self
+            .login_secrets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = secrets;
+    }
+
+    pub fn take_login_secrets(&self) -> Option<Box<SecretsBundle>> {
+        self.login_secrets
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()

@@ -11,6 +11,7 @@ use super::{
     removal,
 };
 use crate::runtime::Session;
+use matrix_sdk_crypto::types::SecretsBundle;
 use meteor_dto::{AccountId, ErrorCode, HubError, HubResult};
 use meteor_faults::crash_point;
 use meteor_net::{AuthFlow, LoggedIn, Net, NetError, SendOptions, StoredAuthSession};
@@ -61,7 +62,12 @@ impl AccountManager {
         let auth = password_auth(&logged_in, login.password);
         let kept = logged_in.clone();
         let taken_up = self
-            .take_up_login(logged_in, login.expected_user_id, auth, issued.generation())
+            .take_up_login(
+                logged_in,
+                login.expected_user_id,
+                Handed::auth(auth),
+                issued.generation(),
+            )
             .await;
         if taken_up.is_err()
             && let Err(error) = flow.sign_out(&kept).await
@@ -82,15 +88,25 @@ impl AccountManager {
         started_in: u64,
     ) -> HubResult<()> {
         let taken_up = self
-            .take_up_login(login, expected_user_id, None, started_in)
+            .take_up_login(login, expected_user_id, Handed::default(), started_in)
             .await;
-        taken_up.map_err(|error| match error.code {
-            ErrorCode::SessionEnded => HubError::new(
-                ErrorCode::LoginCancelled,
-                "The login was replaced while it finished",
-            ),
-            _ => error,
-        })
+        taken_up.map_err(replaced_while_finishing)
+    }
+
+    /// [`Self::take_up_login`] for a login another device let in with a QR
+    /// code, with the secrets it handed over, if it got that far.
+    pub(super) async fn take_up_qr_login(
+        &self,
+        login: LoggedIn,
+        secrets: Option<Box<SecretsBundle>>,
+        started_in: u64,
+    ) -> HubResult<()> {
+        let handed = Handed {
+            auth: None,
+            secrets,
+        };
+        let taken_up = self.take_up_login(login, None, handed, started_in).await;
+        taken_up.map_err(replaced_while_finishing)
     }
 
     /// Stores `login` as an account of its own and brings that to the front,
@@ -102,7 +118,7 @@ impl AccountManager {
         &self,
         login: LoggedIn,
         expected_user_id: Option<String>,
-        auth: Option<AuthData>,
+        handed: Handed,
         started_in: u64,
     ) -> HubResult<()> {
         let _moves = self.moves.lock().await;
@@ -144,7 +160,7 @@ impl AccountManager {
         if left.is_some() {
             self.emit_switching(false);
         }
-        if let Err(error) = self.start_new_login(new, auth).await {
+        if let Err(error) = self.start_new_login(new, handed).await {
             remove_failed_login(dir.clone()).await;
             if left.is_some() {
                 self.fall_back_from(&dir, left).await;
@@ -159,11 +175,12 @@ impl AccountManager {
         Ok(())
     }
 
-    async fn start_new_login(&self, new: LockedDir, auth: Option<AuthData>) -> HubResult<()> {
+    async fn start_new_login(&self, new: LockedDir, handed: Handed) -> HubResult<()> {
         let (settings, sink) = (self.settings.clone(), self.sink.clone());
         let turns = self.backfill_turns.clone();
         let account = Account::open_new_login(new.dir, new.lock, settings, turns, sink)?;
-        account.set_login_auth(auth);
+        account.set_login_auth(handed.auth);
+        account.set_login_secrets(handed.secrets);
         if let Err(error) = self.runtime.restore(&account).await {
             account.end().await;
             return Err(error);
@@ -250,7 +267,7 @@ impl AccountManager {
         }
     }
 
-    fn configured_app_dir(&self) -> HubResult<std::path::PathBuf> {
+    pub(super) fn configured_app_dir(&self) -> HubResult<std::path::PathBuf> {
         self.app_dir()
             .map(Path::to_path_buf)
             .ok_or_else(|| HubError::new(ErrorCode::Unknown, "No data directory yet"))
@@ -259,6 +276,34 @@ impl AccountManager {
 
 /// Encryption is set up right after the login, and setting up cross-signing
 /// is the one thing that may ask for the password again.
+/// What a login brings for setting up its encryption.
+#[derive(Default)]
+struct Handed {
+    auth: Option<AuthData>,
+    secrets: Option<Box<SecretsBundle>>,
+}
+
+impl Handed {
+    fn auth(auth: Option<AuthData>) -> Self {
+        Self {
+            auth,
+            secrets: None,
+        }
+    }
+}
+
+/// Whatever replaced the session a login started in reports for itself, so
+/// to a page still showing the attempt it only ended.
+fn replaced_while_finishing(error: HubError) -> HubError {
+    match error.code {
+        ErrorCode::SessionEnded => HubError::new(
+            ErrorCode::LoginCancelled,
+            "The login was replaced while it finished",
+        ),
+        _ => error,
+    }
+}
+
 fn password_auth(login: &LoggedIn, password: String) -> Option<AuthData> {
     let user_id = login.session.meta().user_id.to_string();
     let identifier = UserIdentifier::Matrix(MatrixUserIdentifier::new(user_id));

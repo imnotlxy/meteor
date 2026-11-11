@@ -23,6 +23,7 @@ use crate::rooms::{
 };
 use crate::send::{self, RoomMessages};
 use crate::timelines;
+use matrix_sdk_crypto::types::SecretsBundle;
 use meteor_dto::{ErrorCode, SyncState, UserIdentitiesChangedData};
 use meteor_net::{Net, NetError, SendOptions, SessionEvent, describe_error};
 use meteor_sync::{Backoff, Connection, Generation};
@@ -579,10 +580,11 @@ async fn run_crypto(running: Arc<Running>) {
     let session = &running.session;
     let outgoing = session.security.outgoing();
     let auth = running.account.take_login_auth();
+    let secrets = running.account.take_login_secrets();
     let setting_up = async {
         let mut recoveries = running.control().subscribe_to_recoveries();
         loop {
-            let set_up = set_up_crypto(session, outgoing, auth.clone()).await;
+            let set_up = set_up_crypto(session, outgoing, auth.clone(), secrets.as_deref()).await;
             running.control().set_up_tried.send_replace(true);
             let set_up = match set_up {
                 Ok(()) => session.security.set_up().await.map_err(|e| e.to_string()),
@@ -662,7 +664,11 @@ async fn set_up_crypto(
     session: &Session,
     outgoing: &OutgoingRequests,
     auth: Option<AuthData>,
+    secrets: Option<&SecretsBundle>,
 ) -> Result<(), CryptoError> {
+    if let Some(secrets) = secrets {
+        session.crypto.import_login_secrets(secrets).await?;
+    }
     session.crypto.upload_device_keys(&session.net).await?;
     session
         .crypto

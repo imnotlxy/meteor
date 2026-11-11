@@ -10,10 +10,10 @@ use futures_util::future::BoxFuture;
 use meteor_dto::{
     AccountId, AccountUnreadData, CallMediaKeyData, CallSessionData, ErrorCode, HubResult,
     IncomingCallData, KnockRequestsData, MediaPreviewConfigData, NotificationDefaultsData,
-    OwnMembershipData, PinnedMessagesData, RoomIdentityWarningsData, RoomKeyDownloadData,
-    RoomListChangedData, SearchIndexCoverageData, SpaceRoomData, SpaceRoomListData, SyncStatusData,
-    TransferData, TypingUsersData, UserIdentitiesChangedData, UserPresenceData,
-    VerificationStatusResponse,
+    OwnMembershipData, PinnedMessagesData, QrLoginProgress, RoomIdentityWarningsData,
+    RoomKeyDownloadData, RoomListChangedData, SearchIndexCoverageData, SpaceRoomData,
+    SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData, UserIdentitiesChangedData,
+    UserPresenceData, VerificationStatusResponse,
 };
 use serde::Serialize;
 
@@ -173,6 +173,9 @@ events! {
         /// session, so it ends with `login_completed` and can't be cancelled
         /// any more.
         BrowserLoginFinishing(u64) = "browser_login_finishing",
+        /// How far signing in a device with a QR code got, on the new device
+        /// and on the one that lets it in alike.
+        QrLoginProgress(QrLoginProgress) = "qr_login_progress",
         LoggedOut(()) = "logged_out",
         /// The foreground account changes, announced next by
         /// `session_restored` or `login_completed`. Everything Dart holds of
@@ -278,7 +281,7 @@ mod tests {
             assert!(PROTOCOL.contains(&format!("`{name}`")), "{name}");
         }
         assert_eq!(AccountEvent::NAMES.len(), 28);
-        assert_eq!(AppEvent::NAMES.len(), 8);
+        assert_eq!(AppEvent::NAMES.len(), 9);
     }
 
     /// The rows stay behind: the app reads them from the snapshot.

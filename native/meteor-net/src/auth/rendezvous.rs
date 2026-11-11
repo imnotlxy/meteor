@@ -37,6 +37,24 @@ const TEXT: &str = "text/plain";
 /// asks again. A second is what the reference clients use.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
+#[cfg(any(test, feature = "testing"))]
+static TEST_POLL_INTERVAL: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+
+/// Makes every session of this process ask for news this often, for the
+/// tests of flows that open their sessions themselves.
+#[cfg(any(test, feature = "testing"))]
+pub fn poll_every_in_tests(interval: Duration) {
+    let _ = TEST_POLL_INTERVAL.set(interval);
+}
+
+fn poll_interval() -> Duration {
+    #[cfg(any(test, feature = "testing"))]
+    if let Some(interval) = TEST_POLL_INTERVAL.get() {
+        return *interval;
+    }
+    POLL_INTERVAL
+}
+
 /// Which generation of the rendezvous API a session is of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RendezvousKind {
@@ -170,7 +188,7 @@ impl Rendezvous {
             place: Place::Etag { url },
             position,
             expires,
-            poll_interval: POLL_INTERVAL,
+            poll_interval: poll_interval(),
         })
     }
 
@@ -189,7 +207,7 @@ impl Rendezvous {
             place: Place::Sequenced { id: created.id },
             position: created.sequence_token,
             expires: Some(Instant::now() + Duration::from_millis(created.expires_in_ms)),
-            poll_interval: POLL_INTERVAL,
+            poll_interval: poll_interval(),
         })
     }
 
@@ -200,7 +218,7 @@ impl Rendezvous {
             place: Place::Etag { url },
             position: String::new(),
             expires: None,
-            poll_interval: POLL_INTERVAL,
+            poll_interval: poll_interval(),
         };
         let held = session.fetch().await?.unwrap_or_default();
         Ok((session, held))
@@ -214,7 +232,7 @@ impl Rendezvous {
             place: Place::Sequenced { id: id.to_owned() },
             position: String::new(),
             expires: None,
-            poll_interval: POLL_INTERVAL,
+            poll_interval: poll_interval(),
         };
         let held = session.fetch().await?.unwrap_or_default();
         Ok((session, held))

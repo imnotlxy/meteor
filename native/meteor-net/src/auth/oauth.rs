@@ -195,7 +195,9 @@ pub(crate) fn failed_answer(body: &[u8]) -> OAuthTokenError {
     }
 }
 
-pub(crate) fn server_error(response: &StandardErrorResponse<BasicErrorResponseType>) -> OAuthTokenError {
+pub(crate) fn server_error(
+    response: &StandardErrorResponse<BasicErrorResponseType>,
+) -> OAuthTokenError {
     OAuthTokenError::Server {
         kind: response.error().clone(),
         description: response.error_description().cloned().unwrap_or_default(),

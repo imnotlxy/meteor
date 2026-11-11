@@ -6,7 +6,7 @@ use super::{
     outgoing::{OutgoingRequests, query_keys},
     pause,
 };
-use matrix_sdk_crypto::CrossSigningBootstrapRequests;
+use matrix_sdk_crypto::{CrossSigningBootstrapRequests, types::SecretsBundle};
 use meteor_faults::crash_point;
 use meteor_net::{Net, SendOptions};
 use ruma::{
@@ -31,6 +31,21 @@ pub enum OwnVerification {
 }
 
 impl CryptoDriver {
+    /// What makes another device of this account a verified one: the private
+    /// cross-signing keys, and the key of the backup where there is one.
+    /// `None` on a device that doesn't hold all of the former.
+    pub async fn login_secrets(&self) -> Option<SecretsBundle> {
+        self.machine().store().export_secrets_bundle().await.ok()
+    }
+
+    /// Takes over what a device of this account handed to the login, before
+    /// this device's keys go up, so that they go up signed.
+    pub async fn import_login_secrets(&self, secrets: &SecretsBundle) -> Result<(), CryptoError> {
+        let guard = self.guard_between_syncs().await?;
+        guard.store().import_secrets_bundle(secrets).await?;
+        Ok(())
+    }
+
     /// Puts the keys of a device that just signed in on the server, so that
     /// other devices see an encrypted device from the very first sync on.
     pub async fn upload_device_keys(&self, net: &Net) -> Result<(), CryptoError> {

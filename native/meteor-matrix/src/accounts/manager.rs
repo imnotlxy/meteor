@@ -1,5 +1,6 @@
 //! Which accounts are open, which one is in front, and how that changes.
 
+use super::qr_login::QrLogins;
 use super::{
     Account, AccountOpenError, GlobalSettings, card_identity,
     events::{AccountSwitching, AppEvent, EventSink},
@@ -154,7 +155,7 @@ struct BackgroundStart {
 /// [module documentation](super).
 pub struct AccountManager {
     /// What a background start keeps running on.
-    this: Weak<Self>,
+    pub(super) this: Weak<Self>,
     pub(super) sink: Arc<dyn EventSink>,
     pub(super) runtime: Arc<dyn AccountRuntime>,
     policy: SyncPolicy,
@@ -171,6 +172,7 @@ pub struct AccountManager {
     /// takes: another process can keep an account's crypto store to itself,
     /// and that must hold up neither the account in front nor the others.
     background_starts: StdMutex<HashMap<AccountDir, BackgroundStart>>,
+    pub(super) qr_logins: QrLogins,
 }
 
 impl AccountManager {
@@ -190,6 +192,7 @@ impl AccountManager {
             open: RwLock::default(),
             moves: Mutex::new(()),
             background_starts: StdMutex::default(),
+            qr_logins: QrLogins::default(),
         })
     }
 

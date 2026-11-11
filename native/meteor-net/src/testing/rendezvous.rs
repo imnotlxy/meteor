@@ -10,6 +10,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, SystemTime},
 };
+use tokio::sync::watch;
 
 const ETAG_PATH: &str = "/_matrix/client/unstable/org.matrix.msc4108/rendezvous";
 const SEQUENCED_PATH: &str = "/_matrix/client/unstable/io.element.msc4388/rendezvous";
@@ -17,6 +18,7 @@ const SEQUENCED_PATH: &str = "/_matrix/client/unstable/io.element.msc4388/rendez
 #[derive(Clone)]
 pub struct FakeRendezvous {
     state: Arc<Mutex<State>>,
+    open: watch::Sender<usize>,
 }
 
 struct State {
@@ -45,6 +47,7 @@ impl Default for FakeRendezvous {
                 sequenced_available: true,
                 creating_needs_token: false,
             })),
+            open: watch::Sender::new(0),
         }
     }
 }
@@ -78,6 +81,7 @@ impl FakeRendezvous {
     /// Drops every session, as when their time is up.
     pub fn expire_all(&self) {
         self.state().sessions.clear();
+        self.open.send_replace(0);
     }
 
     /// The payloads of the sessions that exist.
@@ -94,6 +98,14 @@ impl FakeRendezvous {
         self.state().sessions.len()
     }
 
+    /// Waits until `count` sessions exist, as a device closes its session
+    /// after it said how the attempt ended.
+    pub async fn until_open(&self, count: usize) {
+        let mut open = self.open.subscribe();
+        let reached = open.wait_for(|open| *open == count).await;
+        assert!(reached.is_ok(), "the sessions are gone");
+    }
+
     /// Writes into every session as someone who is neither side would.
     pub fn intrude(&self, data: &str) {
         for session in self.state().sessions.values_mut() {
@@ -106,11 +118,14 @@ impl FakeRendezvous {
     /// The answer to `asked` if it is for a rendezvous endpoint.
     pub fn answer(&self, asked: &Asked) -> Option<Route> {
         let (method, path) = asked.target();
-        if let Some(rest) = path.strip_prefix(ETAG_PATH) {
-            return Some(self.answer_etag(asked, method, rest.trim_start_matches('/')));
-        }
-        let rest = path.strip_prefix(SEQUENCED_PATH)?;
-        Some(self.answer_sequenced(asked, method, rest.trim_start_matches('/')))
+        let route = if let Some(rest) = path.strip_prefix(ETAG_PATH) {
+            self.answer_etag(asked, method, rest.trim_start_matches('/'))
+        } else {
+            let rest = path.strip_prefix(SEQUENCED_PATH)?;
+            self.answer_sequenced(asked, method, rest.trim_start_matches('/'))
+        };
+        self.open.send_replace(self.open());
+        Some(route)
     }
 
     fn answer_etag(&self, asked: &Asked, method: &str, id: &str) -> Route {

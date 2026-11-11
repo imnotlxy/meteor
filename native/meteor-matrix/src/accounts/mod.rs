@@ -12,6 +12,7 @@ pub mod events;
 pub mod layout;
 pub mod legacy_layout;
 mod manager;
+pub mod qr_login;
 mod removal;
 mod settings;
 mod sign_in;
@@ -24,6 +25,9 @@ pub(crate) use manager::BEHIND_CAUGHT_UP;
 pub(crate) use manager::account_summary;
 pub use manager::{AccountManager, AccountRuntime, Issued, SyncPolicy};
 pub use meteor_net::AccountTasks;
+pub use qr_login::{
+    GrantStart as QrGrantStart, Input as QrLoginInput, LoginStart as QrLoginStart, QrGrantSupport,
+};
 pub use settings::GlobalSettings;
 pub use sign_in::PasswordLogin;
 pub(crate) use standalone::ActionAccount;

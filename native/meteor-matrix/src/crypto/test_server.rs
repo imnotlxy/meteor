@@ -13,7 +13,7 @@ use meteor_crypto_store::OlmStore;
 use meteor_net::{
     FileRefreshLock, Net, ProcessRole, SessionMeta, SessionStore, SessionTokens, StoredAuthSession,
     UserSession,
-    testing::{HeldAnswers, Requests, Route, scripted_server},
+    testing::{Asked, HeldAnswers, Requests, Route, headed_server},
 };
 use meteor_store::Store;
 use meteor_sync::{
@@ -158,6 +158,9 @@ pub(crate) struct ServerState {
     /// The most events one response carries.
     pub(crate) to_device_limit: Option<usize>,
     pub(crate) requires_auth_for_signing_keys: bool,
+    /// Tells the devices of a user whose keys took signatures, as servers
+    /// do, which only the tests that wait for it ask for.
+    pub(crate) announces_signatures: bool,
     /// As a homeserver that keeps profiles from strangers does.
     pub(crate) requires_auth_for_profiles: bool,
     /// Answers for requests containing a text, taken one at a time.
@@ -243,6 +246,7 @@ impl ServerState {
             backup: self.backup.clone(),
             to_device_limit: self.to_device_limit,
             requires_auth_for_signing_keys: self.requires_auth_for_signing_keys,
+            announces_signatures: self.announces_signatures,
             requires_auth_for_profiles: self.requires_auth_for_profiles,
             failures: self.failures.clone(),
             rooms_api: None,
@@ -877,6 +881,12 @@ impl ServerState {
                 }
             }
         }
+        if self.announces_signatures {
+            let signed: Vec<_> = body.as_object().into_iter().flatten().collect();
+            for (user, _) in signed {
+                self.announce_device_change(user);
+            }
+        }
         Route::ok(json!({ "failures": {} }))
     }
 
@@ -1090,13 +1100,23 @@ pub(crate) struct TestServer {
 
 impl TestServer {
     pub(crate) async fn start() -> Self {
+        Self::start_also_answering(|_| None).await
+    }
+
+    /// One that leaves to `also` whatever that has an answer to, like the
+    /// endpoints of something this server knows nothing of.
+    pub(crate) async fn start_also_answering(
+        also: impl Fn(&Asked) -> Option<Route> + Send + Sync + 'static,
+    ) -> Self {
         let state = Arc::new(Mutex::new(ServerState::default()));
         let answering = state.clone();
-        let (url, requests) = scripted_server(move |line, token, body| {
-            answering
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .answer(line, token, body)
+        let (url, requests) = headed_server(move |asked| {
+            also(asked).unwrap_or_else(|| {
+                answering
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .answer(&asked.line, asked.access_token.as_deref(), &asked.body)
+            })
         })
         .await;
         Self {

@@ -136,6 +136,9 @@ pub enum CryptoError {
     /// server. Sending in the clear is no answer to that.
     #[error("the server no longer tells how the encrypted room {0} is encrypted")]
     RoomEncryptionLost(OwnedRoomId),
+    /// The secrets another device handed over at login are not ones to keep.
+    #[error("the secrets of the login could not be taken over: {0}")]
+    LoginSecrets(#[from] matrix_sdk_crypto::SecretImportError),
     /// A verification message has no way out in this process.
     #[error("this process can not send room messages")]
     NoRoomMessages,

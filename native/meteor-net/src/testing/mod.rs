@@ -10,9 +10,9 @@ mod server;
 #[cfg(test)]
 mod server_tests;
 
-pub use scratch::{ScratchDir, scratch_dir, scratch_dir_in};
 pub use device_grant::{FakeDeviceGrant, USER_CODE};
 pub use rendezvous::FakeRendezvous;
+pub use scratch::{ScratchDir, scratch_dir, scratch_dir_in};
 pub use server::{
     Asked, HeldAnswers, LateRequests, Requests, Route, headed_server, plain_http_server,
     read_request, scripted_server,

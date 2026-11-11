@@ -599,7 +599,6 @@ pub async fn read_request(
     Some((request.line, request.body))
 }
 
-
 const TLS_HANDSHAKE_RECORD: u8 = 0x16;
 
 async fn read_request_with_token(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> Option<Asked> {

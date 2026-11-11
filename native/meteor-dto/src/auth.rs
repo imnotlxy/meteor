@@ -1,4 +1,4 @@
-use crate::error::ErrorCode;
+use crate::{error::ErrorCode, verification::VerificationQrCodeData};
 use serde::{Deserialize, Serialize};
 
 /// Coarse state of the sliding sync service, shown in the room list header.
@@ -58,6 +58,12 @@ pub struct ProbeLoginTypesResponse {
     /// suppress the password form even if the server also supports it.
     pub sso_oauth_aware_preferred: bool,
     pub sso_identity_providers: Vec<SsoIdentityProvider>,
+    /// Whether a device can sign in here by scanning the QR code of one
+    /// that already is (MSC4108), ...
+    pub supports_qr_login: bool,
+    /// ... and whether it can show a code itself, which takes a server that
+    /// keeps the sessions the two devices meet in.
+    pub qr_login_can_show: bool,
 }
 
 #[derive(Serialize)]
@@ -97,4 +103,96 @@ pub struct BrowserLoginPage {
     pub success_message: String,
     pub failure_title: String,
     pub failure_message: String,
+}
+
+/// How far signing in a new device with a QR code got, on either of the two
+/// devices. What a step needs on screen comes with it and stays for the
+/// steps after, as the new device shows its check code and the code of the
+/// authorization server together.
+#[derive(Serialize, Clone, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct QrLoginProgress {
+    pub attempt: u64,
+    pub step: QrLoginStep,
+    /// What the QR code to show holds, ...
+    pub qr: Option<Vec<u8>>,
+    /// ... and its picture.
+    pub qr_code: Option<VerificationQrCodeData>,
+    /// The two digits to enter on the device that shows the QR code.
+    pub check_code: Option<String>,
+    /// What the authorization server shows on the existing device for the
+    /// user to compare.
+    pub user_code: Option<String>,
+    /// Where the existing device lets the user approve the new one.
+    pub verification_uri: Option<String>,
+    pub failure: Option<QrLoginFailure>,
+    /// Why, when the failure is `error`.
+    pub error_code: Option<ErrorCode>,
+    pub error: Option<String>,
+}
+
+impl QrLoginProgress {
+    pub const fn starting(attempt: u64) -> Self {
+        Self {
+            attempt,
+            step: QrLoginStep::Connecting,
+            qr: None,
+            qr_code: None,
+            check_code: None,
+            user_code: None,
+            verification_uri: None,
+            failure: None,
+            error_code: None,
+            error: None,
+        }
+    }
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum QrLoginStep {
+    Connecting,
+    /// Waiting for the other device to scan `qr`.
+    ShowingQr,
+    /// The other device scanned, and shows the check code to enter here.
+    EnteringCheckCode,
+    /// This device scanned, and its `check_code` goes into the other one.
+    ShowingCheckCode,
+    /// The devices agree on how to sign in.
+    Confirming,
+    /// The app has to open `verification_uri` and say whether it could.
+    OpeningVerification,
+    /// The user approves the new device with the authorization server.
+    WaitingForApproval,
+    /// The new device is signed in and takes over the encryption secrets.
+    Finishing,
+    Done,
+    Failed,
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum QrLoginFailure {
+    /// The user of this device called it off.
+    Cancelled,
+    OtherDeviceCancelled,
+    /// The user refused the new device at the authorization server.
+    Declined,
+    Expired,
+    /// Someone else wrote into the channel, or it could not be proven safe.
+    Insecure,
+    WrongCheckCode,
+    /// The code scanned is not for signing in, ...
+    NotALoginCode,
+    /// ... or it is one of a device in the same role as this one.
+    WrongKindOfCode,
+    /// The homeserver or the other device lacks what this needs.
+    Unsupported,
+    DeviceAlreadyExists,
+    DeviceNotFound,
+    CannotOpenVerification,
+    /// This device has no encryption secrets to hand on.
+    NotVerified,
+    OtherDeviceFailed,
+    Error,
 }

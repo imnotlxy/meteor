@@ -22,6 +22,9 @@ struct State {
     offers_device_codes: bool,
     completes_uri: bool,
     registrations: Vec<Value>,
+    /// The access token of a user's device, where the homeserver the test
+    /// mounts this into tells its devices apart by theirs.
+    token_of: Option<fn(&str, &str) -> String>,
     /// The device the code was asked for, from the scope.
     device_id: Option<String>,
     revoked: bool,
@@ -45,6 +48,7 @@ impl FakeDeviceGrant {
                 offers_device_codes: true,
                 completes_uri: false,
                 registrations: Vec::new(),
+                token_of: None,
                 device_id: None,
                 revoked: false,
             })),
@@ -61,6 +65,13 @@ impl FakeDeviceGrant {
     /// Like an authorization server without this grant.
     pub fn without_device_codes(self) -> Self {
         self.state().offers_device_codes = false;
+        self
+    }
+
+    /// Hands out the access token `token_of` makes of the user and the
+    /// device, for a homeserver that knows its devices by such tokens.
+    pub fn issuing(self, token_of: fn(&str, &str) -> String) -> Self {
+        self.state().token_of = Some(token_of);
         self
     }
 
@@ -163,7 +174,7 @@ impl FakeDeviceGrant {
                     Decision::Denied => refusal("access_denied"),
                     Decision::Expired => refusal("expired_token"),
                     Decision::Approved => Route::ok(json!({
-                        "access_token": ACCESS_TOKEN,
+                        "access_token": state.access_token(),
                         "refresh_token": "device-grant-refresh",
                         "token_type": "Bearer",
                         "expires_in": 300,
@@ -175,7 +186,7 @@ impl FakeDeviceGrant {
                 Route::ok(json!({}))
             }
             "/_matrix/client/v3/account/whoami" => {
-                if asked.access_token.as_deref() != Some(ACCESS_TOKEN) {
+                if asked.access_token.as_deref() != Some(state.access_token().as_str()) {
                     return Some(Route::with_status(
                         "401 Unauthorized",
                         json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "no such token" }),
@@ -190,6 +201,13 @@ impl FakeDeviceGrant {
 }
 
 impl State {
+    fn access_token(&self) -> String {
+        match (self.token_of, &self.device_id) {
+            (Some(token_of), Some(device_id)) => token_of(&self.user_id, device_id),
+            _ => ACCESS_TOKEN.to_owned(),
+        }
+    }
+
     fn metadata(&self, base: &str) -> Value {
         let mut metadata = json!({
             "issuer": format!("{base}/"),

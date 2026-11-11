@@ -1,6 +1,11 @@
 //! From what the user entered to a homeserver, and what it offers.
 
-use crate::{auth::oauth, error::NetError, retry::SendOptions, transport::Net};
+use crate::{
+    auth::{oauth, rendezvous::RendezvousSupport},
+    error::NetError,
+    retry::SendOptions,
+    transport::Net,
+};
 use meteor_dto::{ErrorCode, HubError, HubResult, ProbeLoginTypesResponse, SsoIdentityProvider};
 use ruma::{
     ServerName,
@@ -106,7 +111,14 @@ pub async fn probe_login_types(server_name_or_url: &str) -> HubResult<ProbeLogin
     let net = flow.net();
     let homeserver_url = net.homeserver().to_string();
 
-    let supports_oauth = oauth::server_metadata(net).await.is_ok();
+    let metadata = oauth::server_metadata(net).await;
+    let supports_oauth = metadata.is_ok();
+    let supports_qr_login =
+        metadata.is_ok_and(|metadata| metadata.device_authorization_endpoint.is_some());
+    let qr_login_can_show = supports_qr_login
+        && RendezvousSupport::of(net)
+            .await
+            .is_ok_and(RendezvousSupport::any);
 
     let request = get_login_types::v3::Request::new();
     let login_types = match net.send_as(request, SendOptions::default(), None).await {
@@ -121,6 +133,8 @@ pub async fn probe_login_types(server_name_or_url: &str) -> HubResult<ProbeLogin
                 supports_oauth: true,
                 sso_oauth_aware_preferred: true,
                 sso_identity_providers: vec![],
+                supports_qr_login,
+                qr_login_can_show,
             });
         }
         Err(error) => return Err(error.to_hub("Failed to get login types")),
@@ -158,6 +172,8 @@ pub async fn probe_login_types(server_name_or_url: &str) -> HubResult<ProbeLogin
         supports_oauth,
         sso_oauth_aware_preferred,
         sso_identity_providers,
+        supports_qr_login,
+        qr_login_can_show,
     })
 }
 

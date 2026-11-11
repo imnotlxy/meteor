@@ -6,7 +6,9 @@ use super::{Call, CommandResult, Routed};
 use crate::ffi::accounts::browser_logins;
 use crate::ffi::runtime::CommandOutput;
 use meteor_dto::{BrowserLoginPage, SyncState, SyncStatusData};
-use meteor_matrix::accounts::{AppEvent, PasswordLogin, events::LoginCompleted};
+use meteor_matrix::accounts::{
+    AppEvent, PasswordLogin, QrGrantStart, QrLoginInput, QrLoginStart, events::LoginCompleted,
+};
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -63,6 +65,45 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             browser_logins()
                 .complete_from_redirect(a.attempt, &a.redirect_url)
                 .await;
+            unit()
+        })),
+        "qr_login_start" => Ok(Box::pin(async move {
+            let a: QrLoginStartArgs = parse(call.args)?;
+            let start = match a.server_name_or_url {
+                Some(server_name_or_url) if call.payload.is_empty() => {
+                    QrLoginStart::Showing { server_name_or_url }
+                }
+                _ => QrLoginStart::Scanned(call.payload),
+            };
+            CommandOutput::json(&call.manager.qr_sign_in(&call.issued, start)?)
+        })),
+        "qr_login_support" => Ok(Box::pin(async move {
+            CommandOutput::json(&call.account()?.qr_grant_support().await?)
+        })),
+        "qr_login_grant" => Ok(Box::pin(async move {
+            let account = call.account()?.clone();
+            let start = if call.payload.is_empty() {
+                QrGrantStart::Showing
+            } else {
+                QrGrantStart::Scanned(call.payload)
+            };
+            CommandOutput::json(&call.manager.qr_let_in(&account, start)?)
+        })),
+        "qr_login_check_code" => Ok(Box::pin(async move {
+            let a: QrCheckCodeArgs = parse(call.args)?;
+            call.manager
+                .qr_login_input(a.attempt, QrLoginInput::CheckCode(a.code));
+            unit()
+        })),
+        "qr_login_verification_opened" => Ok(Box::pin(async move {
+            let a: QrVerificationOpenedArgs = parse(call.args)?;
+            call.manager
+                .qr_login_input(a.attempt, QrLoginInput::VerificationOpened(a.opened));
+            unit()
+        })),
+        "qr_login_cancel" => Ok(Box::pin(async move {
+            let a: QrAttemptArgs = parse(call.args)?;
+            call.manager.cancel_qr_login(a.attempt);
             unit()
         })),
         "sync_state" => Ok(Box::pin(async move {
@@ -224,6 +265,34 @@ struct BrowserLoginAttemptArgs {
 struct OAuthRedirectArgs {
     attempt: u64,
     redirect_url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QrLoginStartArgs {
+    /// Where the code this device shows leads. Absent when it scanned one,
+    /// which comes as the payload.
+    server_name_or_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QrCheckCodeArgs {
+    attempt: u64,
+    code: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QrVerificationOpenedArgs {
+    attempt: u64,
+    opened: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QrAttemptArgs {
+    attempt: u64,
 }
 
 #[derive(Deserialize)]

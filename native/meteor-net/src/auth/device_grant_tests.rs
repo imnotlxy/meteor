@@ -15,9 +15,9 @@ use url::Url;
 async fn net_of(server: &FakeDeviceGrant) -> Net {
     let server = server.clone();
     let (homeserver, _) = headed_server(move |asked| {
-        server.answer(asked).unwrap_or_else(|| {
-            crate::testing::Route::ok(json!({ "versions": ["v1.15"] }))
-        })
+        server
+            .answer(asked)
+            .unwrap_or_else(|| crate::testing::Route::ok(json!({ "versions": ["v1.15"] })))
     })
     .await;
     let url = Url::parse(&homeserver).unwrap_or_else(|error| panic!("{error}"));
@@ -77,7 +77,10 @@ async fn the_client_registers_for_device_codes_without_a_redirect() {
     assert_eq!(registrations.len(), 1);
     assert_eq!(
         registrations[0]["grant_types"],
-        json!(["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"])
+        json!([
+            "urn:ietf:params:oauth:grant-type:device_code",
+            "refresh_token"
+        ])
     );
     assert_eq!(registrations[0].get("redirect_uris"), None);
     assert!(

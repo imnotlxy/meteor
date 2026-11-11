@@ -13,8 +13,8 @@ use crate::{
 };
 use http::StatusCode;
 use oauth2::{
-    ClientId, DeviceAuthorizationUrl, DeviceCodeErrorResponse, DeviceCodeErrorResponseType, Scope, StandardDeviceAuthorizationResponse, TokenUrl,
-    basic::BasicClient,
+    ClientId, DeviceAuthorizationUrl, DeviceCodeErrorResponse, DeviceCodeErrorResponseType, Scope,
+    StandardDeviceAuthorizationResponse, TokenUrl, basic::BasicClient,
 };
 use oauth2_reqwest::ReqwestClient;
 use ruma::{DeviceId, OwnedDeviceId};
@@ -149,10 +149,12 @@ fn device_error(response: &DeviceCodeErrorResponse) -> DeviceGrantEnd {
     match response.error() {
         DeviceCodeErrorResponseType::AccessDenied => DeviceGrantEnd::Declined,
         DeviceCodeErrorResponseType::ExpiredToken => DeviceGrantEnd::Expired,
-        DeviceCodeErrorResponseType::Basic(kind) => DeviceGrantEnd::Other(OAuthTokenError::Server {
-            kind: kind.clone(),
-            description: response.error_description().cloned().unwrap_or_default(),
-        }),
+        DeviceCodeErrorResponseType::Basic(kind) => {
+            DeviceGrantEnd::Other(OAuthTokenError::Server {
+                kind: kind.clone(),
+                description: response.error_description().cloned().unwrap_or_default(),
+            })
+        }
         DeviceCodeErrorResponseType::AuthorizationPending
         | DeviceCodeErrorResponseType::SlowDown => DeviceGrantEnd::Other(
             OAuthTokenError::Unreadable("the authorization is still pending".to_owned()),

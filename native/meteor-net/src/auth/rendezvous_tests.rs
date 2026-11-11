@@ -31,10 +31,8 @@ async fn server_with(sessions: FakeRendezvous) -> (Net, Requests) {
 async fn server_answering(
     answer: impl Fn(&Asked) -> Option<Route> + Send + Sync + 'static,
 ) -> (Net, Requests) {
-    let (homeserver, requests) = headed_server(move |asked| {
-        answer(asked).unwrap_or_else(|| versions(true))
-    })
-    .await;
+    let (homeserver, requests) =
+        headed_server(move |asked| answer(asked).unwrap_or_else(|| versions(true))).await;
     (net_at(&homeserver), requests)
 }
 
@@ -200,9 +198,12 @@ async fn a_payload_whose_answer_was_lost_is_written_once() {
         let lost = lost.clone();
         move |asked| {
             let answer = sessions.answer(asked);
-            let first_write =
-                asked.line.starts_with("PUT") && !lost.swap(true, Ordering::SeqCst);
-            if first_write { Some(Route::hang_up()) } else { answer }
+            let first_write = asked.line.starts_with("PUT") && !lost.swap(true, Ordering::SeqCst);
+            if first_write {
+                Some(Route::hang_up())
+            } else {
+                answer
+            }
         }
     })
     .await;
@@ -248,7 +249,12 @@ async fn each_kind_of_session_is_written_in_its_own_content_type() {
         .clone();
     assert_eq!(
         content_types,
-        ["text/plain", "text/plain", "application/json", "application/json"]
+        [
+            "text/plain",
+            "text/plain",
+            "application/json",
+            "application/json"
+        ]
     );
 }
 
