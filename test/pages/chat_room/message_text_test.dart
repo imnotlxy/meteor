@@ -11,9 +11,48 @@ import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
+import 'package:meteor/widgets/line_selection_highlight.dart';
 
 void main() {
   richHtmlTests();
+
+  testWidgets('every selectable paragraph of a message highlights its '
+      'selection by lines', (tester) async {
+    await _pumpMessageText(
+      tester,
+      text: 'fallback',
+      formattedText:
+          '<p>uptime \u8fd9\u4e48\u9ad8 x<sup>2</sup> <code>y</code></p>'
+          '<blockquote>quoted</blockquote>'
+          '<pre><code>code</code></pre>'
+          '<details>hidden</details>',
+      scope: 'lines',
+      selectable: true,
+    );
+
+    final selectable = tester
+        .renderObjectList<RenderParagraph>(
+          find.descendant(
+            of: find.byType(SelectionArea),
+            matching: find.byType(RichText),
+          ),
+        )
+        .where((paragraph) => paragraph.registrar != null)
+        .toList();
+    final highlighted = {
+      for (final highlight
+          in tester.renderObjectList<RenderLineSelectionHighlight>(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget.runtimeType.toString() == '_LineSelectionPaint',
+            ),
+          ))
+        highlight.paragraph,
+    };
+
+    expect(selectable.length, greaterThanOrEqualTo(3));
+    expect(highlighted, containsAll(selectable));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('mentions use the foreground paired with their pill', (
     tester,

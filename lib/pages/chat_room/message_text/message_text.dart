@@ -30,6 +30,7 @@ import 'package:meteor/theme/content_colors.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/inline_code_background.dart';
+import 'package:meteor/widgets/line_selection_highlight.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 
 part 'message_document.dart';
@@ -423,10 +424,8 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     final verticalInset = content.codeBlockRanges.isNotEmpty
         ? _MessageParagraphContent.codeBlockVerticalInset
         : 0.0;
-    final text = Text.rich(
-      _span,
-      key: _paragraphKey,
-      textAlign: widget.textAlign,
+    final text = LineSelectionHighlight(
+      child: Text.rich(_span, key: _paragraphKey, textAlign: widget.textAlign),
     );
     final hiddenSpoilers = [
       for (final spoiler in content.spoilerRanges)
@@ -630,7 +629,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     required List<TextRange> code,
     required Color codeBackground,
   }) {
-    final text = Text.rich(span);
+    final text = LineSelectionHighlight(child: Text.rich(span));
     return WidgetSpan(
       alignment: PlaceholderAlignment.baseline,
       baseline: TextBaseline.alphabetic,
@@ -1751,7 +1750,12 @@ class _MessageDetailsBlockState extends State<_MessageDetailsBlock> {
     final details = widget.details;
     final summaryMarkup = details.summaryMarkup;
     final summary = summaryMarkup == null
-        ? Text(context.l10n.messageDetailsFallbackSummary, style: style)
+        ? LineSelectionHighlight(
+            child: Text(
+              context.l10n.messageDetailsFallbackSummary,
+              style: style,
+            ),
+          )
         : _MessageParagraph(
             text: summaryMarkup.text,
             markup: summaryMarkup,
