@@ -980,6 +980,11 @@ class _GalleryImageViewState extends State<_GalleryImageView>
   double _edgePullDistance = 0;
   Offset _doubleTapPosition = Offset.zero;
 
+  /// What the list showed of the image the gallery was opened at. Reading
+  /// the image takes a few frames, in which this is on its way instead of
+  /// nothing.
+  ui.Image? _thumbnailPicture;
+
   @override
   void initState() {
     super.initState();
@@ -1000,6 +1005,9 @@ class _GalleryImageViewState extends State<_GalleryImageView>
       if (page is RenderBox && page.hasSize) {
         _flight = _flightIn(page);
       }
+      _thumbnailPicture = widget.transition.thumbnails?.pictureOf(
+        widget.image.messageId,
+      );
     }
   }
 
@@ -1020,12 +1028,21 @@ class _GalleryImageViewState extends State<_GalleryImageView>
             widget.image.imageThumbnailSource ||
         oldWidget.targetWidth != widget.targetWidth ||
         oldWidget.targetHeight != widget.targetHeight) {
+      if (oldWidget.image.messageId != widget.image.messageId) {
+        _dropThumbnailPicture();
+      }
       _syncImageRequest();
     }
   }
 
+  void _dropThumbnailPicture() {
+    _thumbnailPicture?.dispose();
+    _thumbnailPicture = null;
+  }
+
   @override
   void dispose() {
+    _dropThumbnailPicture();
     _subscription?.cancel();
     widget.transition.status.removeStatusListener(_handleRouteStatus);
     _zoomAnimationController.dispose();
@@ -1506,6 +1523,15 @@ class _GalleryImageViewState extends State<_GalleryImageView>
                     bytes,
                     fit: BoxFit.contain,
                     gaplessPlayback: true,
+                    frameBuilder: (context, child, frame, _) {
+                      final thumbnailPicture = _thumbnailPicture;
+                      return frame != null || thumbnailPicture == null
+                          ? child
+                          : RawImage(
+                              image: thumbnailPicture,
+                              fit: BoxFit.contain,
+                            );
+                    },
                     errorBuilder: (context, error, stackTrace) {
                       _reportUndecodable(bytes);
                       return Icon(

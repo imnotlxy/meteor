@@ -5,6 +5,7 @@
 library;
 
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
@@ -79,6 +80,26 @@ class GalleryThumbnails {
       fit: thumbnail.widget.fit,
       borderRadius: thumbnail.widget.borderRadius,
     );
+  }
+
+  /// The picture that the thumbnail of [messageId] paints now, which is the
+  /// caller's to dispose of, or null when it paints none. Nothing is decoded
+  /// for it.
+  ui.Image? pictureOf(String messageId) {
+    ui.Image? picture;
+    void visit(RenderObject renderObject) {
+      if (picture != null) {
+        return;
+      }
+      if (renderObject is RenderImage) {
+        picture = renderObject.image?.clone();
+        return;
+      }
+      renderObject.visitChildren(visit);
+    }
+
+    _shown[messageId]?.context.findRenderObject()?.visitChildren(visit);
+    return picture;
   }
 
   static Rect _globalRect(RenderBox box) =>

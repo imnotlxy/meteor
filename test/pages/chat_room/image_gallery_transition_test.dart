@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -48,6 +49,9 @@ class _ThumbnailList extends StatelessWidget {
   final bool knowsImageSizes;
   final VoidCallback? onThumbnailBuilt;
 
+  /// What the thumbnails paint, instead of a placeholder.
+  final ui.Image? picture;
+
   const _ThumbnailList({
     required this.thumbnails,
     required this.imageCount,
@@ -56,6 +60,7 @@ class _ThumbnailList extends StatelessWidget {
     required this.fit,
     required this.knowsImageSizes,
     required this.onThumbnailBuilt,
+    this.picture,
   });
 
   void _open(BuildContext context, int index) {
@@ -114,7 +119,9 @@ class _ThumbnailList extends StatelessWidget {
                                 onThumbnailBuilt?.call();
                                 return SizedBox.fromSize(
                                   size: thumbnailSize,
-                                  child: const Placeholder(),
+                                  child: picture == null
+                                      ? const Placeholder()
+                                      : RawImage(image: picture),
                                 );
                               },
                             ),
@@ -148,6 +155,7 @@ void main() {
     bool knowsImageSizes = true,
     bool reducesMotion = false,
     VoidCallback? onThumbnailBuilt,
+    ui.Image? picture,
   }) async {
     tester.view.physicalSize = _pageSize * 2;
     tester.view.devicePixelRatio = 2;
@@ -175,6 +183,7 @@ void main() {
           fit: fit,
           knowsImageSizes: knowsImageSizes,
           onThumbnailBuilt: onThumbnailBuilt,
+          picture: picture,
         ),
       ),
     );
@@ -650,6 +659,74 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(gallery, findsOneWidget);
+    });
+  });
+
+  group('until the image is read', () {
+    Finder flying(ui.Image picture) => find.descendant(
+      of: gallery,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is RawImage && (widget.image?.isCloneOf(picture) ?? false),
+      ),
+    );
+
+    /// A picture for the thumbnails, with no image read yet.
+    Future<ui.Image> paintedPicture(WidgetTester tester) async {
+      imageCache.clear();
+      imageCache.clearLiveImages();
+      final picture = (await tester.runAsync(() => createTestImage()))!;
+      addTearDown(picture.dispose);
+      return picture;
+    }
+
+    testWidgets('what the thumbnail shows is on its way', (tester) async {
+      final picture = await paintedPicture(tester);
+      await pumpList(tester, picture: picture);
+
+      await startOpening(tester, 1);
+
+      expect(flying(picture), findsOneWidget);
+      expect(
+        tester.getRect(flying(picture)),
+        tester.getRect(
+          find.descendant(
+            of: gallery,
+            matching: find.byType(InteractiveViewer),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(gallery, findsNothing);
+    });
+
+    testWidgets('gives way to the image', (tester) async {
+      final picture = await paintedPicture(tester);
+      await pumpList(tester, picture: picture);
+      await startOpening(tester, 1);
+
+      await tester.runAsync(
+        () => precacheImage(
+          tester.widget<Image>(find.byType(Image)).image,
+          tester.element(gallery),
+        ),
+      );
+      await tester.pump();
+
+      expect(flying(picture), findsNothing);
+    });
+
+    testWidgets('nothing stands in for an image paged to', (tester) async {
+      final picture = await paintedPicture(tester);
+      await pumpList(tester, picture: picture);
+      await open(tester, 1);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+
+      expect(flying(picture), findsNothing);
     });
   });
 
