@@ -46,18 +46,40 @@ const _compact = 500.0;
 const _medium = 700.0;
 const _expanded = 1200.0;
 
+const _newChatWays = ['Direct Chat', 'New Room', 'Discover'];
+
+const _club = {
+  'roomId': '!club:localhost',
+  'name': 'Club',
+  'isSpace': true,
+  'joinedMembersCount': 2,
+  'childrenCount': 0,
+  'membership': 'joined',
+  'joinRule': 'public',
+  'joinAction': 'join',
+  'suggested': false,
+  'via': ['localhost'],
+};
+
 const _railWidths = [('medium', _medium), ('expanded', _expanded)];
 
 /// Checks where chats and spaces are added from: a button on the list beside
 /// a navigation rail, whose menu opens below it and answers to the keyboard,
 /// and the floating button of a compact window.
 void main() {
-  setUp(
-    () => MeteorNative.instanceForTesting = FakeNative(
+  void installNative({List<Object> spaces = const []}) {
+    MeteorNative.instanceForTesting = FakeNative(
       rooms: [_room('!general:localhost', 'General')],
       responses: {
         ...chatRoomResponses,
-        'space_list': <Object>[],
+        'space_list': spaces,
+        'open_space_room_list': {
+          'spaceId': _club['roomId'],
+          'rooms': <Object>[],
+          'isLoading': false,
+          'endReached': true,
+          'canManageChildren': true,
+        },
         'discover_rooms': <Object>[],
         'account_info': {'matrixId': '@me:localhost', 'displayName': 'Me'},
         'account_management': {'isExternal': false},
@@ -77,8 +99,10 @@ void main() {
           ],
         },
       },
-    ),
-  );
+    );
+  }
+
+  setUp(installNative);
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   final linux = TargetPlatformVariant.only(TargetPlatform.linux);
@@ -204,7 +228,7 @@ void main() {
 
         expect(find.byType(Dialog), findsNothing);
         expect(find.byType(BottomSheet), findsNothing);
-        expect(menuTitles(tester), ['Direct Chat', 'New Room', 'Discover']);
+        expect(menuTitles(tester), _newChatWays);
         expect(find.text('Start a private conversation'), findsOneWidget);
         expect(find.byIcon(Icons.person_add_outlined), findsOneWidget);
         final buttonRect = tester.getRect(find.byType(AddMenuButton));
@@ -245,7 +269,7 @@ void main() {
         await pumpPage(tester, width: width);
 
         await pressNewChatShortcut(tester);
-        expect(menuTitles(tester), ['Direct Chat', 'New Room', 'Discover']);
+        expect(menuTitles(tester), _newChatWays);
 
         await press(tester, LogicalKeyboardKey.arrowDown);
         await press(tester, LogicalKeyboardKey.enter);
@@ -380,6 +404,57 @@ void main() {
         );
       }, variant: linux);
 
+      testWidgets('rooms are added to an open space from its header and not '
+          'from a floating button', (tester) async {
+        installNative(spaces: [_club]);
+        await pumpPage(tester, width: width);
+        await selectSection(tester, 'Spaces');
+        await tester.tap(find.text('Club'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(FloatingActionButton), findsNothing);
+        final button = find.byTooltip('Add Rooms');
+        final buttonRect = tester.getRect(
+          find.ancestor(of: button, matching: find.byType(AddMenuButton)),
+        );
+        final infoRect = tester.getRect(find.byTooltip('Space info'));
+        expect(buttonRect.center.dy, infoRect.center.dy);
+        expect(buttonRect.left, greaterThanOrEqualTo(infoRect.right));
+
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(menuTitles(tester), ['Add existing rooms', 'Create a new room']);
+        expect(
+          tester.getRect(menuItems.first).top,
+          greaterThanOrEqualTo(buttonRect.bottom),
+        );
+        expect(tester.getRect(menuItems.first).right, buttonRect.right);
+
+        await tester.tap(find.text('Create a new room'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<NewRoomPage>(find.byType(NewRoomPage)).parentSpace,
+          isNotNull,
+        );
+      }, variant: linux);
+
+      testWidgets('an open space without rooms offers the same menu', (
+        tester,
+      ) async {
+        installNative(spaces: [_club]);
+        await pumpPage(tester, width: width);
+        await selectSection(tester, 'Spaces');
+        await tester.tap(find.text('Club'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Add Rooms'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(menuTitles(tester), ['Add existing rooms', 'Create a new room']);
+      }, variant: linux);
+
       testWidgets('the empty spaces list offers the same menu', (tester) async {
         await pumpPage(tester, width: width);
         await selectSection(tester, 'Spaces');
@@ -408,16 +483,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(menuItems, findsNothing);
       final sheet = find.byType(BottomSheet);
-      expect(
-        [
-          for (final tile
-              in find
-                  .descendant(of: sheet, matching: find.byType(ListTile))
-                  .evaluate())
-            ((tile.widget as ListTile).title! as Text).data,
-        ],
-        ['Discover', 'Direct Chat', 'New Room'],
-      );
+      expect([
+        for (final tile
+            in find
+                .descendant(of: sheet, matching: find.byType(ListTile))
+                .evaluate())
+          ((tile.widget as ListTile).title! as Text).data,
+      ], _newChatWays);
 
       await tester.tap(find.text('New Room'));
       await tester.pumpAndSettle();
@@ -465,6 +537,35 @@ void main() {
       );
     }, variant: linux);
   });
+
+  testWidgets('a compact window adds rooms to an open space from the floating '
+      'button and its sheet', (tester) async {
+    installNative(spaces: [_club]);
+    await pumpPage(tester, width: _compact);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Spaces'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Club'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AddMenuButton), findsNothing);
+    final fab = find.widgetWithText(FloatingActionButton, 'Add Rooms');
+    expect(tester.widget<FloatingActionButton>(fab).isExtended, isTrue);
+
+    await tester.tap(fab);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Add existing rooms'),
+      ),
+      findsOneWidget,
+    );
+  }, variant: linux);
 
   testWidgets('the button and the floating one trade places as the window '
       'changes width', (tester) async {

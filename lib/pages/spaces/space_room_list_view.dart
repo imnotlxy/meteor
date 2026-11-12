@@ -11,6 +11,7 @@ import 'package:meteor/pages/spaces/space_room_tile.dart';
 import 'package:meteor/pages/spaces/spaces_pane_header.dart';
 import 'package:meteor/widgets/fab_clearance.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/add_menu_button.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/loading_transition.dart';
@@ -30,6 +31,10 @@ class SpaceRoomListView extends StatefulWidget {
   /// Adds the gap that lines the header up with the detail pane.
   final bool isTwoPane;
 
+  /// Adds rooms from a button in the header, where the layout has a
+  /// navigation rail; without it a floating button does.
+  final bool addsFromHeader;
+
   const SpaceRoomListView({
     super.key,
     required this.space,
@@ -39,6 +44,7 @@ class SpaceRoomListView extends StatefulWidget {
     required this.onLeftSpace,
     this.selectedRoomId,
     this.isTwoPane = false,
+    this.addsFromHeader = false,
   });
 
   @override
@@ -61,6 +67,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
   final _scrollController = ScrollController();
   final _heroCardKey = GlobalKey();
   final _heroNameKey = GlobalKey();
+  final GlobalKey<AddMenuButtonState> _addRoomsButtonKey = GlobalKey();
 
   /// The header names the space only once the header card, which already
   /// shows its name, has scrolled away, so the name never shows twice.
@@ -259,7 +266,16 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
   bool get _canAddRooms =>
       _space.isJoined && (_snapshot?.canManageChildren ?? false);
 
-  Future<void> _showAddRoomsMenu() async {
+  void _showAddRoomsMenu() {
+    final button = _addRoomsButtonKey.currentState;
+    if (button == null) {
+      unawaited(_showAddRoomsSheet());
+    } else {
+      button.open();
+    }
+  }
+
+  Future<void> _showAddRoomsSheet() async {
     final action = await showModalBottomSheet<_AddToSpaceAction>(
       context: context,
       showDragHandle: true,
@@ -268,6 +284,10 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
     if (!mounted || action == null) {
       return;
     }
+    await _addToSpace(action);
+  }
+
+  Future<void> _addToSpace(_AddToSpaceAction action) async {
     switch (action) {
       case _AddToSpaceAction.existingRooms:
         await Navigator.of(context).push<bool>(
@@ -301,6 +321,32 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
     }
   }
 
+  Widget _buildAddRoomsButton() {
+    final l10n = context.l10n;
+
+    return AddMenuButton(
+      key: _addRoomsButtonKey,
+      icon: Icons.add,
+      tooltip: l10n.spaceAddRoomsTooltip,
+      dimension: 40,
+      entries: [
+        AddMenuEntry(
+          icon: Icons.playlist_add,
+          title: l10n.spaceAddExistingRooms,
+          subtitle: l10n.spaceAddExistingRoomsSubtitle,
+          onSelected: () =>
+              unawaited(_addToSpace(_AddToSpaceAction.existingRooms)),
+        ),
+        AddMenuEntry(
+          icon: Icons.group_add_outlined,
+          title: l10n.spaceCreateRoomInSpace,
+          subtitle: l10n.spaceCreateRoomInSpaceSubtitle,
+          onSelected: () => unawaited(_addToSpace(_AddToSpaceAction.newRoom)),
+        ),
+      ],
+    );
+  }
+
   void _showMessage(String message) {
     if (!mounted) {
       return;
@@ -322,6 +368,8 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
   @override
   Widget build(BuildContext context) {
     final space = _space;
+    final addsFromHeader = widget.addsFromHeader && _canAddRooms;
+    final addsFromFloatingButton = !widget.addsFromHeader && _canAddRooms;
 
     return Stack(
       children: [
@@ -330,17 +378,18 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
             if (widget.isTwoPane) const SizedBox(height: 8),
             ValueListenableBuilder(
               valueListenable: _isHeroNameScrolledAway,
-              builder: (context, isHeroNameScrolledAway, actions) =>
-                  SpacesPaneHeader(
-                    title: space.name,
-                    showsTitle: isHeroNameScrolledAway,
-                    onBack: widget.onBack,
-                    actions: [?actions],
+              builder: (context, isHeroNameScrolledAway, _) => SpacesPaneHeader(
+                title: space.name,
+                showsTitle: isHeroNameScrolledAway,
+                onBack: widget.onBack,
+                actions: [
+                  IconButton(
+                    tooltip: context.l10n.spaceInfo,
+                    icon: const Icon(Icons.info_outline),
+                    onPressed: _showInfo,
                   ),
-              child: IconButton(
-                tooltip: context.l10n.spaceInfo,
-                icon: const Icon(Icons.info_outline),
-                onPressed: _showInfo,
+                ],
+                addButton: addsFromHeader ? _buildAddRoomsButton() : null,
               ),
             ),
             Expanded(
@@ -351,7 +400,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
             ),
           ],
         ),
-        if (_canAddRooms)
+        if (addsFromFloatingButton)
           PositionedDirectional(
             end: kFloatingActionButtonMargin,
             bottom: floatingFabBottomOffset(context),
@@ -375,7 +424,9 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.only(
-        bottom: _canAddRooms ? extendedFabClearance(context) : 16,
+        bottom: !widget.addsFromHeader && _canAddRooms
+            ? extendedFabClearance(context)
+            : 16,
       ),
       itemCount: rooms.length + 2,
       itemBuilder: (context, index) {

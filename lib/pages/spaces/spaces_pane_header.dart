@@ -11,17 +11,22 @@ class SpacesPaneHeader extends StatelessWidget {
   final VoidCallback? onBack;
   final List<Widget> actions;
 
+  /// Adds to the list below, after the [actions].
+  final Widget? addButton;
+
   const SpacesPaneHeader({
     super.key,
     required this.title,
     this.showsTitle = true,
     this.onBack,
     this.actions = const [],
+    this.addButton,
   });
 
   @override
   Widget build(BuildContext context) {
     final onBack = this.onBack;
+    final addButton = this.addButton;
 
     return SizedBox(
       height: kToolbarHeight,
@@ -52,6 +57,12 @@ class SpacesPaneHeader extends StatelessWidget {
               ),
             ),
             ...actions,
+            if (addButton != null)
+              // Ends where the button beside the room search does.
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 4, end: 12),
+                child: addButton,
+              ),
           ],
         ),
       ),

@@ -266,6 +266,7 @@ class SpacesPaneState extends State<SpacesPane> {
                 space: _openSpaces.last,
                 selectedRoomId: widget.selectedRoomId,
                 isTwoPane: widget.isTwoPane,
+                addsFromHeader: widget.addsFromHeader,
                 onBack: _closeSpace,
                 onOpenSpace: _openSpace,
                 onOpenRoom: widget.onOpenRoom,
@@ -324,16 +325,8 @@ class _SpaceListView extends StatelessWidget {
                   icon: const Icon(Icons.settings),
                   onPressed: onOpenSettings,
                 ),
-                if (addButton != null)
-                  // Ends where the button beside the room search does.
-                  Padding(
-                    padding: const EdgeInsetsDirectional.only(
-                      start: 4,
-                      end: 12,
-                    ),
-                    child: addButton,
-                  ),
               ],
+              addButton: addButton,
             ),
             Expanded(
               child: LoadingTransition(child: _buildBody(context, l10n)),

@@ -2592,13 +2592,6 @@ class _NewChatActionsSheet extends StatelessWidget {
             ),
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-              leading: const Icon(Icons.explore_outlined),
-              title: Text(l10n.roomListDiscover),
-              subtitle: Text(l10n.roomListDiscoverSubtitle),
-              onTap: () => Navigator.of(context).pop(_NewChatAction.discover),
-            ),
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
               leading: const Icon(Icons.person_add_outlined),
               title: Text(l10n.roomListDirectChat),
               subtitle: Text(l10n.roomListDirectChatSubtitle),
@@ -2611,6 +2604,13 @@ class _NewChatActionsSheet extends StatelessWidget {
               title: Text(l10n.roomListNewRoom),
               subtitle: Text(l10n.roomListNewRoomSubtitle),
               onTap: () => Navigator.of(context).pop(_NewChatAction.newRoom),
+            ),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              leading: const Icon(Icons.explore_outlined),
+              title: Text(l10n.roomListDiscover),
+              subtitle: Text(l10n.roomListDiscoverSubtitle),
+              onTap: () => Navigator.of(context).pop(_NewChatAction.discover),
             ),
           ],
         ),
