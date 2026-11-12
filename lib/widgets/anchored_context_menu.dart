@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/theme/motion.dart';
+import 'package:meteor/widgets/motion_animated_size.dart';
 
 import 'anchored_overlay_layout.dart';
 import 'menu_row.dart';
@@ -429,9 +430,8 @@ class _ActionMenuState<T> extends State<_ActionMenu<T>> {
             maxWidth: _ActionMenu.maxWidth,
           ),
           child: IntrinsicWidth(
-            child: AnimatedSize(
+            child: MotionAnimatedSize(
               duration: Motion.of(context).short3,
-              curve: Motion.inPlace,
               alignment: Alignment.topCenter,
               child: SingleChildScrollView(
                 padding: const EdgeInsets.symmetric(vertical: 4),

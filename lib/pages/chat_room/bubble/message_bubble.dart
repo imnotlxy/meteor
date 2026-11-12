@@ -158,6 +158,15 @@ class _SwipeToReplyState extends State<SwipeToReply>
       : _trackpadDragPerPan;
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (Motion.of(context).isReduced) {
+      if (_reach.isAnimating) _reach.value = 1;
+      if (_offset.isAnimating) _offset.value = 0;
+    }
+  }
+
+  @override
   void dispose() {
     _offset.dispose();
     _reach.dispose();

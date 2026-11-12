@@ -79,6 +79,46 @@ void main() {
     expect(requests, List.filled(2, RoomMediaPageDirection.newer));
   });
 
+  testWidgets('the page buttons turn the page at once under reduced motion', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (var i = 0; i < 3; i++) {
+      MediaByteCache.instance.seedForTesting(
+        MessageImageRepository.instance.buildKey(roomId, 'mxc://test/$i'),
+        Uint8List.fromList(const [0]),
+      );
+    }
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: appLocalizationsDelegates,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: imageGalleryForTesting(
+          roomId: roomId,
+          imageCount: 3,
+          initialIndex: 1,
+          loadPage: ({required anchorMessageId, required direction}) =>
+              Completer<RoomMediaPage>().future,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.chevron_right), warnIfMissed: false);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('3 / 3'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.chevron_left), warnIfMissed: false);
+    await tester.pump();
+    expect(find.text('2 / 3'), findsOneWidget);
+  });
+
   group('loading further pages', () {
     final requests = <({String anchor, RoomMediaPageDirection direction})>[];
 

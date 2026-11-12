@@ -36,7 +36,7 @@ class _DelayedProgressIndicatorState extends State<DelayedProgressIndicator>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _fade.duration = Motion.of(context).short4;
+    _followMotion(_fade, Motion.of(context));
   }
 
   @override
@@ -95,7 +95,7 @@ class _LoadingTransitionState extends State<LoadingTransition>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _fade.duration = Motion.of(context).short4;
+    _followMotion(_fade, Motion.of(context));
   }
 
   @override
@@ -116,4 +116,13 @@ class _LoadingTransitionState extends State<LoadingTransition>
   @override
   Widget build(BuildContext context) =>
       FadeTransition(opacity: _opacity, child: widget.child);
+}
+
+/// A fade in under way when reduced motion turns on ends at once; one that
+/// has not started, such as a spinner still waiting out its delay, stays put.
+void _followMotion(AnimationController fade, Motion motion) {
+  fade.duration = motion.short4;
+  if (motion.isReduced && fade.isAnimating) {
+    fade.value = fade.upperBound;
+  }
 }

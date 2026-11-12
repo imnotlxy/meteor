@@ -13,6 +13,7 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
+import 'package:meteor/widgets/motion_animated_size.dart';
 
 /// Opens [ForwardMessagePage] as a full-screen page on compact layouts and as
 /// a large dialog on wide ones. Completes with a summary to show in a snackbar
@@ -215,9 +216,8 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
                 ],
               ),
             ),
-            AnimatedSize(
+            MotionAnimatedSize(
               duration: Motion.of(context).short4,
-              curve: Motion.inPlace,
               alignment: Alignment.topCenter,
               child: _selectedRooms.isEmpty
                   ? const SizedBox(width: double.infinity, height: 12)

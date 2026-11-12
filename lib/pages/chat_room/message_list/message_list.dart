@@ -220,7 +220,8 @@ class MessageListState extends State<MessageList> {
       }
       _geometry.requestWindowRefresh();
       _scheduleViewportMaintenance();
-      if (animate && attempt == 0) {
+      // Scroll positions refuse to animate over no time.
+      if (animate && attempt == 0 && !Motion.of(context).isReduced) {
         await _animateRevealScroll(target, generation);
         if (!mounted || generation != _revealGeneration) {
           return;

@@ -112,12 +112,18 @@ void main() {
       bool alignEnd = false,
       List<AnchoredMenuAction<String>> moreActions = _moreActions,
       ValueChanged<Object?>? onResult,
+      bool reducedMotion = false,
     }) async {
       tester.view.physicalSize = const Size(420, 860);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(
         MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(disableAnimations: reducedMotion),
+            child: child!,
+          ),
           home: Builder(
             builder: (context) => Scaffold(
               body: TextButton(
@@ -192,6 +198,29 @@ void main() {
       await tester.tap(find.text('Report'));
       await tester.pumpAndSettle();
       expect(result, 'report');
+    });
+
+    testWidgets('opens, folds out more and closes at once under reduced '
+        'motion', (tester) async {
+      Object? result;
+      await openMenu(
+        tester,
+        anchorRect: const Rect.fromLTWH(40, 300, 260, 60),
+        onResult: (value) => result = value,
+        reducedMotion: true,
+      );
+      expect(find.text('Reply'), findsOneWidget);
+
+      await tester.tap(find.text('More'));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Pin'), findsOneWidget);
+      expect(find.text('Reply'), findsNothing);
+
+      await tester.tap(find.text('Report'));
+      await tester.pump();
+      expect(result, 'report');
+      expect(find.text('Pin'), findsNothing);
     });
 
     testWidgets('inlines a single less frequent action', (tester) async {

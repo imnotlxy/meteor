@@ -162,4 +162,52 @@ void main() {
       expect(_opacityOver(tester, find.text('other')), 1);
     });
   });
+
+  group('reduced motion turning on', () {
+    testWidgets('keeps a spinner hidden while it waits out its delay', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_host(const DelayedProgressIndicator()));
+      await tester.pump(DelayedProgressIndicator.delay ~/ 2);
+
+      await tester.pumpWidget(
+        _host(const DelayedProgressIndicator(), reducedMotion: true),
+      );
+      expect(_spinnerOpacity(tester), 0);
+
+      await tester.pump(DelayedProgressIndicator.delay ~/ 2);
+      expect(_spinnerOpacity(tester), 1);
+    });
+
+    testWidgets('shows a spinner fading in at once', (tester) async {
+      await tester.pumpWidget(_host(const DelayedProgressIndicator()));
+      await tester.pump(DelayedProgressIndicator.delay);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(_spinnerOpacity(tester), inExclusiveRange(0, 1));
+
+      await tester.pumpWidget(
+        _host(const DelayedProgressIndicator(), reducedMotion: true),
+      );
+      expect(_spinnerOpacity(tester), 1);
+    });
+
+    testWidgets('shows content fading in at once', (tester) async {
+      await tester.pumpWidget(
+        _host(const LoadingTransition(child: DelayedProgressIndicator())),
+      );
+      await tester.pumpWidget(_host(const LoadingTransition(child: _content)));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        _opacityOver(tester, find.text('content')),
+        inExclusiveRange(0, 1),
+      );
+
+      await tester.pumpWidget(
+        _host(const LoadingTransition(child: _content), reducedMotion: true),
+      );
+      expect(_opacityOver(tester, find.text('content')), 1);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+  });
 }

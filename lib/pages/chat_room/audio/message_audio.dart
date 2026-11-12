@@ -29,6 +29,7 @@ import 'package:meteor/widgets/playback_problem_view.dart';
 import 'package:meteor_speech/meteor_speech.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/theme/motion.dart';
+import 'package:meteor/widgets/motion_animated_size.dart';
 
 part 'message_audio_repository.dart';
 part 'message_audio_transcription.dart';
@@ -259,9 +260,8 @@ class _AudioTranscriptionContentState
 
     return Padding(
       padding: const EdgeInsets.only(top: 10),
-      child: AnimatedSize(
+      child: MotionAnimatedSize(
         duration: Motion.of(context).short4,
-        curve: Motion.inPlace,
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 224, maxWidth: 320),

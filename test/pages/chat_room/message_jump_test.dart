@@ -153,7 +153,10 @@ void main() {
     return timeline;
   }
 
-  Future<void> pumpPage(WidgetTester tester) async {
+  Future<void> pumpPage(
+    WidgetTester tester, {
+    bool reducedMotion = false,
+  }) async {
     tester.view.physicalSize = const Size(600, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -165,6 +168,11 @@ void main() {
         child: MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(disableAnimations: reducedMotion),
+            child: child!,
+          ),
           home: ChatRoomPage(
             roomId: _roomId,
             roomName: 'Room',
@@ -246,6 +254,27 @@ void main() {
     expect(targetRect.bottom, lessThanOrEqualTo(listRect.bottom));
     expect(highlightAlphaOf(tester, 'id2'), greaterThan(0.5));
     expect(focused, isEmpty);
+  });
+
+  testWidgets('under reduced motion a target off screen is jumped to', (
+    tester,
+  ) async {
+    await pumpPage(tester, reducedMotion: true);
+    final offsetBefore = scrollOffset(tester);
+
+    await tester.tap(replyQuoteOf('reply to old'));
+    // Each settling jump waits for the frame that lays the rows out.
+    await pumpFrames(tester, const Duration(milliseconds: 100));
+
+    expect(tester.takeException(), isNull);
+    expect(scrollOffset(tester), greaterThan(offsetBefore));
+    final listRect = tester.getRect(find.byType(Scrollable).first);
+    final targetRect = tester.getRect(
+      find.byKey(const ValueKey('jump-highlight-id2')),
+    );
+    expect(targetRect.top, greaterThanOrEqualTo(listRect.top));
+    expect(targetRect.bottom, lessThanOrEqualTo(listRect.bottom));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('loading newer messages keeps an unloaded target in place', (

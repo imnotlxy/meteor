@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -375,5 +376,61 @@ void main() {
     test('a smaller image is never scaled up', () {
       expect(target(50, 20, BoxFit.cover), (width: 50, height: 20));
     });
+  });
+
+  testWidgets('a picture that arrives under reduced motion replaces its '
+      'placeholder at once', (tester) async {
+    MediaByteCache.instance.clear();
+    addTearDown(MediaByteCache.instance.clear);
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwAD'
+      'hgGAWjR9awAAAABJRU5ErkJggg==',
+    );
+    MessageImageRepository.instance.fetcher = ({
+      required roomId,
+      required imageSource,
+      required imageThumbnailSource,
+      required width,
+      required height,
+      required original,
+      required animated,
+      required refetch,
+    }) async => png;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: const Center(
+          child: MessageImagePreview(
+            roomId: '!r:localhost',
+            imageSource: '{"url":"mxc://localhost/arriving"}',
+            imageThumbnailSource: null,
+            blurhash: null,
+            width: 20,
+            height: 20,
+            borderRadius: BorderRadius.zero,
+          ),
+        ),
+      ),
+    );
+    expect(find.byIcon(Icons.image_outlined), findsOneWidget);
+
+    await tester.pump();
+    final image = find.byType(Image);
+    await tester.runAsync(
+      () => precacheImage(
+        tester.widget<Image>(image).image,
+        tester.element(image),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    await tester.pump();
+    expect(find.byIcon(Icons.image_outlined), findsNothing);
+    await tester.pumpWidget(const SizedBox());
   });
 }

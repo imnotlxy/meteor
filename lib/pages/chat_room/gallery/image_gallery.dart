@@ -295,9 +295,15 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
       return;
     }
 
+    final motion = Motion.of(context);
+    // Scroll positions refuse to animate over no time.
+    if (motion.isReduced) {
+      _pageController.jumpToPage(index);
+      return;
+    }
     _pageController.animateToPage(
       index,
-      duration: Motion.of(context).short4,
+      duration: motion.short4,
       curve: Motion.inPlace,
     );
   }
@@ -740,6 +746,14 @@ class _GalleryImageViewState extends State<_GalleryImageView>
     _zoomAnimationController = AnimationController(vsync: this)
       ..addListener(_applyZoomAnimation);
     _syncImageRequest();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (Motion.of(context).isReduced && _zoomAnimationController.isAnimating) {
+      _zoomAnimationController.value = 1;
+    }
   }
 
   @override

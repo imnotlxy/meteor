@@ -35,6 +35,7 @@ import 'package:meteor/pages/chat_room/chat_text_style.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/composer/attachment_send_sheet.dart';
 import 'package:meteor/theme/motion.dart';
+import 'package:meteor/widgets/motion_animated_size.dart';
 
 part 'compose_voice_recording.dart';
 
@@ -270,9 +271,8 @@ class _ComposeFormattingToolbar extends StatelessWidget {
       builder: (context, _) {
         final isVisible =
             focusNode.hasFocus && textController.hasFormattableSelection;
-        return AnimatedSize(
+        return MotionAnimatedSize(
           duration: Motion.of(context).short3,
-          curve: Motion.inPlace,
           alignment: Alignment.bottomCenter,
           child: isVisible
               ? Padding(

@@ -677,12 +677,7 @@ class ChatTimeline extends ChangeNotifier {
       }
       final didScroll =
           messageId != null &&
-          (list?.scrollToMessage(
-                messageId,
-                animate:
-                    jump.animate && !MediaQuery.disableAnimationsOf(context),
-              ) ??
-              false);
+          (list?.scrollToMessage(messageId, animate: jump.animate) ?? false);
       if (didScroll) {
         _pendingJump = null;
       }

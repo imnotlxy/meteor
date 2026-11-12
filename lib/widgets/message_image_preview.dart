@@ -199,6 +199,11 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
     );
   }
 
+  /// The reveal can end while [Image] builds its frame: at once when there
+  /// is no time to fade in, and this state is above that build.
+  void _handleRevealedAfterFrame() =>
+      WidgetsBinding.instance.addPostFrameCallback((_) => _handleRevealed());
+
   void _handleRevealed() {
     if (mounted && _revealsOnLoad) {
       setState(() => _revealsOnLoad = false);
@@ -312,7 +317,7 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
     bool wasSynchronouslyLoaded,
   ) {
     if (wasSynchronouslyLoaded) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _handleRevealed());
+      _handleRevealedAfterFrame();
       return child;
     }
     return AnimatedOpacity(
@@ -321,7 +326,7 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
       // reduced motion for every still image.
       duration: Motion.of(context).short4,
       curve: Motion.enter,
-      onEnd: _handleRevealed,
+      onEnd: _handleRevealedAfterFrame,
       child: child,
     );
   }
