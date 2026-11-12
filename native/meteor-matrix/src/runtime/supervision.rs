@@ -457,6 +457,10 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
         account.clone(),
         running.session.clone(),
     ));
+    tasks.spawn(crate::notify::keep_asking_for_wanted_keys(
+        account.clone(),
+        running.session.clone(),
+    ));
     tasks.spawn(send::run(
         RoomMessages::new(running.session.clone()),
         running.left_elsewhere.clone(),

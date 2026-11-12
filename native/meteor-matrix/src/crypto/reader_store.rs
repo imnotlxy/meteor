@@ -6,9 +6,11 @@
 //! sent it and save the room key once more, as it was when read. Saved over
 //! what the holder of the lease wrote in between, that would take back a
 //! ratchet, a backup flag or what is known of the sender. The holder learns
-//! all of it itself when it takes in the event, so what the reader would save
-//! is only left out. The machine counts it as saved, as the decryption it was
-//! part of would fail otherwise.
+//! what there is to know of the sender itself when it takes in the event, and
+//! a push that lacks a key leaves it to the app to ask for, see
+//! `notify::wanted_keys`. So what the reader would save is only left out. The
+//! machine counts it as saved, as the decryption it was part of would fail
+//! otherwise.
 //!
 //! The wrapper is what makes this structural: all of the crypto library's
 //! writes go through this trait.

@@ -22,15 +22,16 @@
 //! and if not, whoever has the lease, whose result is in the store to read.
 //!
 //! There is no [`crate::crypto::Security`] here, which takes a session of the
-//! account, so that nothing is fetched from the backup either: the main app
-//! does that once it runs. Nor does this process ask other devices for a key
-//! it lacks, which the reader's machine would save without the lease: the app
-//! asks when it takes the event in.
+//! account, so that nothing is fetched from the backup either. Nor does this
+//! process ask other devices for a key it lacks, which the reader's machine
+//! would save without the lease. It leaves the event in the account's
+//! [`wanted_keys`] instead, for the app to ask for the key once it runs.
 
 use super::{
     CALLED_OFF, Resolving, STANDALONE_TURNS,
     avatar::attach_room_avatar,
     resolve::{Pushed, Trouble, find_event, present_event, present_invite},
+    wanted_keys,
 };
 use crate::accounts::layout::AccountDir;
 use crate::crypto::{
@@ -538,7 +539,7 @@ async fn look(
         viewing.hides_unknown_msgtypes,
     )
     .await?;
-    let work = look_up(standalone, &view, pushed);
+    let work = look_up(standalone, viewing.dir, &view, pushed);
     let looked = cancel.run_until_cancelled(work).await;
     view.remove().await;
     drop(turn);
@@ -550,6 +551,7 @@ async fn look(
 
 async fn look_up(
     standalone: &Standalone,
+    dir: &AccountDir,
     view: &RoomView,
     pushed: &Pushed,
 ) -> Result<Looked, Trouble> {
@@ -571,6 +573,7 @@ async fn look_up(
                 true => match decrypted(standalone, &pushed.room_id, &event).await {
                     Some(decrypted) => decrypted,
                     None => {
+                        leave_key_to_the_app(dir, &pushed.room_id, &event);
                         lacking_key = Some(event.clone());
                         event
                     }
@@ -584,6 +587,15 @@ async fn look_up(
     };
     data.awaiting_key = lacking_key.is_some();
     Ok(Looked { data, lacking_key })
+}
+
+/// The app asks for the key when it next runs, as nothing here asks for it,
+/// and nothing may bring the event before the app again. A key that comes
+/// before that leaves the app nothing to do.
+fn leave_key_to_the_app(dir: &AccountDir, room_id: &RoomId, event: &StoredEvent) {
+    if let Err(error) = wanted_keys::save(dir, room_id, event.raw.clone().cast_unchecked()) {
+        eprintln!("meteor: leaving the key a push lacks to the app failed: {error}");
+    }
 }
 
 /// A sender outside what the sync brought, whose member event only the server

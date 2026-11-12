@@ -2,6 +2,7 @@ mod calls;
 mod context;
 mod inbox;
 mod waiting;
+mod wanted_keys;
 
 use super::{
     ActionOutcome, NotificationScope, Resolving, Silence, fetch, perform_action, watch_ring,
@@ -341,6 +342,24 @@ impl Sender {
         self.device.send_room_key(ALICE, &room_id()).await;
     }
 
+    /// Starts a session whose key the account never gets.
+    async fn share_key_with_nobody(&self) {
+        let guard = self.device.driver.guard().await;
+        let shared = match &guard {
+            Ok(guard) => {
+                guard
+                    .share_room_key(
+                        &room_id(),
+                        std::iter::empty(),
+                        EncryptionSettings::default(),
+                    )
+                    .await
+            }
+            Err(error) => panic!("{error}"),
+        };
+        assert!(shared.is_ok(), "{shared:?}");
+    }
+
     /// The event of `body`, as a sync brings it.
     async fn encrypted(&self, body: &str) -> Value {
         let guard = match self.device.driver.guard().await {
@@ -432,21 +451,7 @@ async fn a_key_waiting_on_the_server_is_taken_in_for_the_push() {
 async fn a_message_whose_key_never_comes_still_notifies() {
     let (gone, _) = device_up_and_gone("notify-no-key").await;
     let sender = Sender::of(&gone).await;
-    let guard = sender.device.driver.guard().await;
-    let shared = match &guard {
-        Ok(guard) => {
-            guard
-                .share_room_key(
-                    &room_id(),
-                    std::iter::empty(),
-                    EncryptionSettings::default(),
-                )
-                .await
-        }
-        Err(error) => panic!("{error}"),
-    };
-    assert!(shared.is_ok(), "{shared:?}");
-    drop(guard);
+    sender.share_key_with_nobody().await;
     let event = sender.encrypted("unreadable").await;
     let response = push_response(encrypted_room(vec![event]));
     gone.server.state().push_room_responses.push_back(response);

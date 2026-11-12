@@ -82,16 +82,20 @@ fn file_name(entry: &ActionEntry) -> String {
 /// On disk for good when this returns: the button's work may end with the
 /// process right after.
 pub(super) fn save(dir: &AccountDir, entry: &ActionEntry) -> io::Result<()> {
-    let inbox = inbox_of(dir);
-    fs::create_dir_all(&inbox)?;
     let contents = serde_json::to_vec(entry).map_err(io::Error::other)?;
-    let name = file_name(entry);
-    let aside = inbox.join(format!("{name}.tmp"));
+    put_for_good(&inbox_of(dir), &file_name(entry), &contents)
+}
+
+/// Writes `contents` as the file `name` of `directory`, which nobody reads
+/// before it is complete, and which a crash right after leaves in place.
+pub(super) fn put_for_good(directory: &Path, name: &str, contents: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(directory)?;
+    let aside = directory.join(format!("{name}.tmp"));
     let mut file = File::create(&aside)?;
-    file.write_all(&contents)?;
+    file.write_all(contents)?;
     file.sync_all()?;
-    fs::rename(&aside, inbox.join(name))?;
-    sync_directory(&inbox)
+    fs::rename(&aside, directory.join(name))?;
+    sync_directory(directory)
 }
 
 #[cfg(unix)]

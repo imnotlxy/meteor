@@ -30,6 +30,7 @@ mod resolve;
 mod standalone;
 #[cfg(test)]
 mod tests;
+mod wanted_keys;
 
 pub(crate) use avatar::cached_avatar;
 pub(crate) use inbox::INBOX_DIR;
@@ -38,6 +39,7 @@ pub(crate) use standalone::crypto_store_of;
 pub use crate::rtc::Silence;
 pub use actions::ActionOutcome;
 pub use inbox::keep_taking_in_actions;
+pub use wanted_keys::keep_asking_for_wanted_keys;
 
 use crate::accounts::{
     Account, GlobalSettings,

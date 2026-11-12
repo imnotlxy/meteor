@@ -917,6 +917,19 @@ impl Security {
         }
     }
 
+    /// Whether what the backup answered for the key of `event` stands: the key
+    /// is here, or the backup lacks it. Not when there was no backup to ask,
+    /// or asking failed, which says nothing about the key.
+    pub(crate) fn has_lasting_answer(&self, room_id: &RoomId, event: &Raw<EncryptedEvent>) -> bool {
+        let Some((key, message_index)) = wanted_key_of(room_id, event) else {
+            return true;
+        };
+        let queue = self.key_downloads.queue();
+        queue.answers.get(&key).is_some_and(|answer| {
+            answer.message_index <= message_index && answer.kind != AnswerKind::Failed
+        })
+    }
+
     /// Asks once more for all keys any stored event of the room waits for,
     /// whatever the backup answered before, and returns when that is over.
     pub async fn retry_room_keys(&self, room_id: &RoomId) {
