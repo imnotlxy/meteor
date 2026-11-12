@@ -264,10 +264,7 @@ async fn a_code_leading_to_an_address_anyone_could_answer_at_is_not_followed() {
 #[test]
 fn a_code_for_something_else_is_no_login_code() {
     for code in [&b"https://example.org/"[..], b"MATRIX", b""] {
-        assert!(matches!(
-            Scanned::read(code),
-            Err(CodeError::NotALoginCode)
-        ));
+        assert!(matches!(Scanned::read(code), Err(CodeError::NotALoginCode)));
     }
 }
 

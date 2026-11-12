@@ -19,6 +19,7 @@ const SEQUENCED_PATH: &str = "/_matrix/client/unstable/io.element.msc4388/rendez
 pub struct FakeRendezvous {
     state: Arc<Mutex<State>>,
     open: watch::Sender<usize>,
+    answered: watch::Sender<u64>,
 }
 
 struct State {
@@ -35,6 +36,10 @@ struct Session {
     /// The transaction that wrote each version, so that a payload sent twice
     /// is taken once.
     written_by: Option<(String, u64)>,
+    /// Whether what was written last was fetched, and whether whoever
+    /// fetched it came back for more.
+    fetched: bool,
+    taken: bool,
 }
 
 impl Default for FakeRendezvous {
@@ -48,6 +53,7 @@ impl Default for FakeRendezvous {
                 creating_needs_token: false,
             })),
             open: watch::Sender::new(0),
+            answered: watch::Sender::new(0),
         }
     }
 }
@@ -106,12 +112,25 @@ impl FakeRendezvous {
         assert!(reached.is_ok(), "the sessions are gone");
     }
 
+    /// Waits until the other side has what was written last into every
+    /// session: a client asks again only once it is done with an answer.
+    pub async fn until_taken(&self) {
+        let mut answered = self.answered.subscribe();
+        loop {
+            if self.state().sessions.values().all(|session| session.taken) {
+                return;
+            }
+            assert!(answered.changed().await.is_ok(), "the sessions are gone");
+        }
+    }
+
     /// Writes into every session as someone who is neither side would.
     pub fn intrude(&self, data: &str) {
         for session in self.state().sessions.values_mut() {
             session.data = data.to_owned();
             session.version += 1;
             session.written_by = None;
+            session.wrote();
         }
     }
 
@@ -125,6 +144,7 @@ impl FakeRendezvous {
             self.answer_sequenced(asked, method, rest.trim_start_matches('/'))
         };
         self.open.send_replace(self.open());
+        self.answered.send_modify(|answered| *answered += 1);
         Some(route)
     }
 
@@ -158,9 +178,13 @@ impl FakeRendezvous {
         let tag = format!("\"{}\"", session.version);
         match method {
             "GET" if asked.header("if-none-match") == Some(&tag) => {
+                session.taken = session.fetched;
                 headed(Route::page("304 Not Modified", ""), session.version)
             }
-            "GET" => headed(Route::page("200 OK", &session.data), session.version),
+            "GET" => {
+                session.asked();
+                headed(Route::page("200 OK", &session.data), session.version)
+            }
             "PUT" if asked.header("if-match") != Some(&tag) => headed(
                 Route::with_status(
                     "412 Precondition Failed",
@@ -171,6 +195,7 @@ impl FakeRendezvous {
             "PUT" => {
                 session.data = String::from_utf8_lossy(&asked.body).into_owned();
                 session.version += 1;
+                session.wrote();
                 headed(Route::page("202 Accepted", ""), session.version)
             }
             "DELETE" => {
@@ -217,11 +242,14 @@ impl FakeRendezvous {
             return not_found();
         };
         match (method, transaction) {
-            ("GET", None) => Route::ok(json!({
-                "data": session.data,
-                "sequence_token": session.version.to_string(),
-                "expires_in_ms": expires_in_ms,
-            })),
+            ("GET", None) => {
+                session.asked();
+                Route::ok(json!({
+                    "data": session.data,
+                    "sequence_token": session.version.to_string(),
+                    "expires_in_ms": expires_in_ms,
+                }))
+            }
             ("PUT", Some(transaction)) => {
                 let body: Value = serde_json::from_slice(&asked.body).unwrap_or_default();
                 if let Some((written, version)) = &session.written_by
@@ -240,6 +268,7 @@ impl FakeRendezvous {
                 }
                 session.data = body["data"].as_str().unwrap_or_default().to_owned();
                 session.version += 1;
+                session.wrote();
                 session.written_by = Some((transaction.to_owned(), session.version));
                 Route::ok(json!({ "sequence_token": session.version.to_string() }))
             }
@@ -249,6 +278,18 @@ impl FakeRendezvous {
             }
             _ => not_found(),
         }
+    }
+}
+
+impl Session {
+    fn wrote(&mut self) {
+        self.fetched = false;
+        self.taken = false;
+    }
+
+    fn asked(&mut self) {
+        self.taken = self.fetched;
+        self.fetched = true;
     }
 }
 
@@ -262,6 +303,8 @@ impl State {
                 data: String::new(),
                 version: 0,
                 written_by: None,
+                fetched: false,
+                taken: false,
             },
         );
         id

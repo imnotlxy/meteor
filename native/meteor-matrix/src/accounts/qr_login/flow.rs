@@ -250,12 +250,28 @@ impl Flow {
         }
     }
 
+    /// The check code the user enters, unless the attempt ends before: the
+    /// other device may give up, and the session lasts only so long.
     async fn check_code(&mut self) -> Result<String, FlowEnd> {
+        let Some(channel) = self.channel.as_mut() else {
+            return Err(FlowEnd::Channel(ChannelError::Insecure));
+        };
         loop {
-            match self.inputs.recv().await {
-                Some(Input::CheckCode(code)) => return Ok(code),
-                Some(Input::VerificationOpened(_)) => {}
-                None => return Err(FlowEnd::Cancelled),
+            tokio::select! {
+                biased;
+                input = self.inputs.recv() => match input {
+                    Some(Input::CheckCode(code)) => return Ok(code),
+                    Some(Input::VerificationOpened(_)) => {}
+                    None => return Err(FlowEnd::Cancelled),
+                },
+                early = channel.receive_early() => match early? {
+                    // Taking leave is all that is believed of a device that
+                    // is not confirmed: whoever can write into the session
+                    // can end it anyway.
+                    Message::Failure(reason) => return Err(FlowEnd::OtherDevice(*reason)),
+                    Message::Declined => return Err(FlowEnd::Declined { tell: false }),
+                    _ => {}
+                },
             }
         }
     }
@@ -297,6 +313,14 @@ impl Flow {
             progress.error = error.map(|error| error.message);
         });
         let mut channel = self.channel.take()?;
+        // The other device's time is up as well; ending the session under it
+        // would have it tell its user that this one gave up.
+        if matches!(
+            end,
+            FlowEnd::Channel(ChannelError::Rendezvous(RendezvousError::Expired))
+        ) {
+            return None;
+        }
         match end.farewell() {
             Some(farewell) if channel.is_open() => {
                 if channel.send(&farewell).await.is_err() {

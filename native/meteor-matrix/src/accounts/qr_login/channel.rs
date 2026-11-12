@@ -15,6 +15,7 @@ use meteor_net::{
     Net,
     auth::rendezvous::{Rendezvous, RendezvousError, RendezvousKind},
 };
+use std::collections::VecDeque;
 use url::Url;
 
 use super::{
@@ -92,6 +93,9 @@ enum Stage {
 pub(super) struct SecureChannel {
     rendezvous: Rendezvous,
     stage: Stage,
+    /// What the other device said before the user brought its check code,
+    /// kept for when the channel is known to lead to that device.
+    early: VecDeque<Message>,
 }
 
 impl SecureChannel {
@@ -131,6 +135,7 @@ impl SecureChannel {
         let channel = Self {
             rendezvous,
             stage: Stage::Hosting(key),
+            early: VecDeque::new(),
         };
         Ok((channel, code))
     }
@@ -222,6 +227,7 @@ impl SecureChannel {
                 let channel = Self {
                     rendezvous,
                     stage: Stage::Open(cipher),
+                    early: VecDeque::new(),
                 };
                 Ok((channel, check_code))
             }
@@ -238,6 +244,7 @@ impl SecureChannel {
                 let mut channel = Self {
                     rendezvous,
                     stage: Stage::Broken,
+                    early: VecDeque::new(),
                 };
                 let aad = channel.aad(&spelled, channel.rendezvous.position());
                 let opened = HpkeSenderChannel::new()
@@ -292,11 +299,34 @@ impl SecureChannel {
     }
 
     pub(super) async fn receive(&mut self) -> Result<Message, ChannelError> {
+        if !self.is_open() {
+            return Err(ChannelError::Insecure);
+        }
+        match self.early.pop_front() {
+            Some(message) => Ok(message),
+            None => self.next_message().await,
+        }
+    }
+
+    /// Waits, while the user carries the check code over, for what the other
+    /// device says meanwhile, and for the session to end. The message is
+    /// kept for `receive` once the check code is confirmed: until then
+    /// whoever wrote it may be someone in between.
+    pub(super) async fn receive_early(&mut self) -> Result<&Message, ChannelError> {
+        if !matches!(self.stage, Stage::Unconfirmed(_)) {
+            return Err(ChannelError::Insecure);
+        }
+        let message = self.next_message().await?;
+        self.early.push_back(message);
+        self.early.back().ok_or(ChannelError::Insecure)
+    }
+
+    async fn next_message(&mut self) -> Result<Message, ChannelError> {
         let wire = self.rendezvous.kind();
         let position = self.rendezvous.position().to_owned();
         let aad_parts = self.aad_parts();
         let sealed = self.rendezvous.receive().await?;
-        let Stage::Open(cipher) = &mut self.stage else {
+        let (Stage::Open(cipher) | Stage::Unconfirmed(cipher)) = &mut self.stage else {
             return Err(ChannelError::Insecure);
         };
         let plaintext = match cipher {

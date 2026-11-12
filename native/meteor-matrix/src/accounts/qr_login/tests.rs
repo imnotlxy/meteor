@@ -611,6 +611,131 @@ async fn a_session_the_other_device_ended_ends_the_wait_for_approval() {
     assert_eq!(new.ended().await, None);
 }
 
+/// The new device asking for the check code of a stranger who scanned its
+/// code and speaks the protocol by hand.
+async fn new_device_asking_a_stranger(home: &Home) -> (Device<Arrived>, SecureChannel, String) {
+    let mut new = home.new_device_showing();
+    let code = new.showed_code().await;
+    let scanned = Scanned::read(&code).unwrap_or_else(|error| panic!("{error}"));
+    let (stranger, check_code) = match SecureChannel::join(&scanned).await {
+        Ok(joined) => joined,
+        Err(error) => panic!("{error}"),
+    };
+    new.reached(QrLoginStep::EnteringCheckCode).await;
+    (new, stranger, check_code)
+}
+
+async fn the_other_device_giving_up_ends_the_wait_for_the_check_code(kind: RendezvousKind) {
+    let home = Home::with(kind).await;
+    let (mut new, mut stranger, _) = new_device_asking_a_stranger(&home).await;
+
+    said(
+        &mut stranger,
+        Message::Failure(FailureReason::UserCancelled),
+    )
+    .await;
+
+    assert_eq!(new.failed().await, QrLoginFailure::OtherDeviceCancelled);
+    assert_eq!(new.ended().await, None);
+    assert_eq!(home.sessions.open(), 0);
+}
+
+#[tokio::test]
+async fn a_device_that_gave_up_ends_the_wait_for_the_check_code_of_a_2024_session() {
+    the_other_device_giving_up_ends_the_wait_for_the_check_code(Etag).await;
+}
+
+#[tokio::test]
+async fn a_device_that_gave_up_ends_the_wait_for_the_check_code_of_an_msc4388_session() {
+    the_other_device_giving_up_ends_the_wait_for_the_check_code(Sequenced).await;
+}
+
+#[tokio::test]
+async fn a_session_the_other_device_ended_ends_the_wait_for_the_check_code() {
+    let home = Home::with(Sequenced).await;
+    let (mut new, _stranger, _) = new_device_asking_a_stranger(&home).await;
+
+    home.sessions.end_all();
+
+    assert_eq!(new.failed().await, QrLoginFailure::OtherDeviceCancelled);
+    assert_eq!(new.ended().await, None);
+}
+
+async fn a_check_code_nobody_entered_in_time_ends_the_attempt(kind: RendezvousKind) {
+    let sessions = FakeRendezvous::default().living_for(Duration::from_secs(1));
+    let home = Home::serving(sessions, FakeDeviceGrant::of(ALICE), kind == Etag).await;
+    let mut existing = home.existing_device(GrantStart::Showing);
+    let code = existing.showed_code().await;
+    let _new = new_device(LoginStart::Scanned(code));
+    existing.reached(QrLoginStep::EnteringCheckCode).await;
+
+    assert_eq!(existing.failed().await, QrLoginFailure::Expired);
+    assert_eq!(existing.ended().await, None);
+}
+
+#[tokio::test]
+async fn a_check_code_nobody_entered_before_a_2024_session_ran_out_ends_the_attempt() {
+    a_check_code_nobody_entered_in_time_ends_the_attempt(Etag).await;
+}
+
+#[tokio::test]
+async fn a_check_code_nobody_entered_before_an_msc4388_session_ran_out_ends_the_attempt() {
+    a_check_code_nobody_entered_in_time_ends_the_attempt(Sequenced).await;
+}
+
+#[tokio::test]
+async fn what_came_before_the_check_code_is_dealt_with_once_it_is_entered() {
+    let home = Home::with(Sequenced).await;
+    let (mut new, mut stranger, check_code) = new_device_asking_a_stranger(&home).await;
+    let protocols = Message::Protocols {
+        homeserver: home.url.clone(),
+        offers_device_grant: true,
+    };
+    said(&mut stranger, protocols).await;
+    home.sessions.until_taken().await;
+    assert_eq!(new.steps().last(), Some(&QrLoginStep::EnteringCheckCode));
+    assert_eq!(home.grants.device_id(), None);
+
+    new.enters_check_code(&check_code).await;
+
+    assert!(matches!(heard(&mut stranger).await, Message::Protocol(_)));
+    assert!(home.grants.device_id().is_some());
+}
+
+#[tokio::test]
+async fn what_came_before_the_check_code_is_not_believed_without_it() {
+    let home = Home::with(Etag).await;
+    let (mut new, mut stranger, check_code) = new_device_asking_a_stranger(&home).await;
+    let elsewhere = Message::Protocols {
+        homeserver: "https://elsewhere.example".to_owned(),
+        offers_device_grant: false,
+    };
+    said(&mut stranger, elsewhere).await;
+    home.sessions.until_taken().await;
+
+    let mistyped = if check_code == "11" { "12" } else { "11" };
+    new.enters_check_code(mistyped).await;
+
+    assert_eq!(new.failed().await, QrLoginFailure::WrongCheckCode);
+    assert_eq!(new.ended().await, None);
+}
+
+#[tokio::test]
+async fn a_device_that_gave_up_after_it_said_something_ends_the_wait_for_the_check_code() {
+    let home = Home::with(Etag).await;
+    let (mut new, mut stranger, _) = new_device_asking_a_stranger(&home).await;
+    said(&mut stranger, Message::ProtocolAccepted).await;
+    home.sessions.until_taken().await;
+
+    said(
+        &mut stranger,
+        Message::Failure(FailureReason::UserCancelled),
+    )
+    .await;
+
+    assert_eq!(new.failed().await, QrLoginFailure::OtherDeviceCancelled);
+}
+
 #[tokio::test]
 async fn a_login_whose_secrets_never_came_is_kept() {
     let home = Home::with(Etag).await;
