@@ -53,8 +53,9 @@ pub(super) struct ReadRooms {
 pub(super) struct ReadProgress {
     fully_read: MarkerProgress,
     read: MarkerProgress,
-    /// Seen as the room's newest message, so the whole room counts as read
-    /// once its receipt is sent, unless a newer one arrived by then.
+    /// The end of the room when its newest message was seen, so the whole
+    /// room counts as read once its receipt is sent, unless a newer message
+    /// arrived by then.
     settles_room_at: Option<OwnedEventId>,
     /// What the store holds of this, once it has been asked.
     stored: Option<Option<PendingReadProgressRow>>,
@@ -93,25 +94,25 @@ impl ReadProgress {
         };
     }
 
-    /// Aims the markers at what `sight` saw, where it is past what they name
-    /// now.
-    fn advance(&mut self, seen: &EventId, sight: &Sight) {
+    /// Aims the markers at `read`, which is what `sight` is of, where it is
+    /// past what they name now.
+    fn advance(&mut self, read: &EventId, sight: &Sight) {
         // A marker no open timeline can place may name a newer event, seen
         // in a timeline that is closed by now: it stays.
         let moves_fully_read = sight.fully_read == Placement::Behind
             || (sight.fully_read == Placement::Unknown && sight.is_newest);
         if moves_fully_read {
-            self.fully_read.aim_at(seen);
+            self.fully_read.aim_at(read);
         }
         // The receipt follows the read marker where it cannot be placed: one
         // left on an old event that is no longer loaded would never move on.
         let moves_read = sight.read == Placement::Behind
             || (sight.read == Placement::Unknown && (sight.is_newest || moves_fully_read));
         if moves_read {
-            self.read.aim_at(seen);
+            self.read.aim_at(read);
         }
         if sight.is_newest && (moves_read || sight.read == Placement::AtOrAhead) {
-            self.settles_room_at = Some(seen.to_owned());
+            self.settles_room_at = Some(read.to_owned());
         }
     }
 }
@@ -135,7 +136,7 @@ impl MarkerProgress {
     }
 }
 
-/// How a marker relates to the event the user has seen.
+/// How a marker relates to the event the user has read up to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Placement {
     /// It names an event before it, or none.
@@ -146,9 +147,10 @@ enum Placement {
     Unknown,
 }
 
-/// What the store and the open timelines say about an event the user saw.
+/// What the store and the open timelines say about an event the user read
+/// up to.
 struct Sight {
-    /// The newest message is past anything the markers could name, wherever
+    /// The end of the room is past anything the markers could name, wherever
     /// the user read before.
     is_newest: bool,
     fully_read: Placement,
@@ -429,9 +431,11 @@ impl Timelines {
 
     /// Moves the read marker and the read receipt up to `seen`, the newest
     /// message the user has seen, unless they already name it or a later
-    /// event. Once that is the room's newest message (`reached_latest`) and
-    /// still is when its receipt has been sent, the whole room counts as read.
-    /// What fails stays stored, for [`Self::resume_read_progress`].
+    /// event. Once that is the room's newest message (`reached_latest`) they
+    /// move on to the room's end, see [`Self::end_of_room_after`], and if no
+    /// message has come by the time the receipt is sent, the whole room
+    /// counts as read. What fails stays stored, for
+    /// [`Self::resume_read_progress`].
     pub async fn mark_read_up_to(
         &self,
         room_id: &RoomId,
@@ -443,10 +447,15 @@ impl Timelines {
         // made.
         let mut progress = progress.lock().await;
         self.restore_progress(room_id, &mut progress).await?;
-        let sight = self
-            .sight(room_id, &seen, &progress, reached_latest)
-            .await?;
-        progress.advance(&seen, &sight);
+        let end = match reached_latest && self.shows_as_newest(room_id, &seen) {
+            true => self.end_of_room_after(room_id, &seen).await,
+            false => Ok(None),
+        };
+        let end = end.map_err(store_error)?;
+        let is_newest = end.is_some();
+        let read = end.unwrap_or(seen);
+        let sight = self.sight(room_id, &read, &progress, is_newest).await?;
+        progress.advance(&read, &sight);
         self.send_and_remember(room_id, &mut progress).await
     }
 
@@ -510,17 +519,23 @@ impl Timelines {
         Ok(())
     }
 
+    /// Whether the room's open timeline shows no message after `seen`.
+    fn shows_as_newest(&self, room_id: &RoomId, seen: &EventId) -> bool {
+        self.existing_core(room_id)
+            .is_some_and(|core| lock(&core).is_newest_message(seen))
+    }
+
     async fn sight(
         &self,
         room_id: &RoomId,
-        seen: &EventId,
+        read: &EventId,
         progress: &ReadProgress,
-        reached_latest: bool,
+        is_newest: bool,
     ) -> HubResult<Sight> {
         let core = self.existing_core(room_id);
         let own_user_id = self.inner.own_user_id.clone();
         let room_id = room_id.to_owned();
-        let seen = seen.to_owned();
+        let read = read.to_owned();
         let fully_read_target = progress.fully_read.target.clone();
         let read_target = progress.read.target.clone();
         self.inner
@@ -530,23 +545,19 @@ impl Timelines {
                 let order = EventOrder::of(tx, &room_id, core.as_deref())?;
                 let server_fully_read = state::fully_read(tx, &room_id)?;
                 let fully_read = order.placement(
-                    &seen,
+                    &read,
                     &[server_fully_read.as_deref(), fully_read_target.as_deref()],
                 )?;
                 let [server_read, server_read_private] =
                     own_read_receipts(tx, &own_user_id, &room_id)?;
                 let read = order.placement(
-                    &seen,
+                    &read,
                     &[
                         server_read.as_deref(),
                         server_read_private.as_deref(),
                         read_target.as_deref(),
                     ],
                 )?;
-                let is_newest = reached_latest
-                    && core
-                        .as_deref()
-                        .is_some_and(|core| core.is_newest_message(&seen));
                 Ok(Sight {
                     is_newest,
                     fully_read,
@@ -600,12 +611,12 @@ impl Timelines {
             }
         }
         if progress.read.pending().is_none()
-            && let Some(seen) = progress.settles_room_at.clone()
+            && let Some(end) = progress.settles_room_at.clone()
         {
             // A message that arrived meanwhile is still unread.
-            let still_newest = self.is_newest_message(room_id, &seen).await;
-            if still_newest.map_err(ReadFailure::store)? {
-                match self.settle_room_read(room_id, Some(seen)).await {
+            let still_the_end = self.end_of_room_after(room_id, &end).await;
+            if still_the_end.map_err(ReadFailure::store)?.is_some() {
+                match self.settle_room_read(room_id, Some(end)).await {
                     Ok(()) => progress.settles_room_at = None,
                     Err(failure) => result = result.and(Err(failure)),
                 }
@@ -616,13 +627,19 @@ impl Timelines {
         result
     }
 
+    /// The newest event of the room's main view, if no message follows
+    /// `read`. What follows it there shows as no message of its own, like the
+    /// later events of a call or an event no rule of ours shows, and has no
+    /// other place to be read at: a receipt left on `read` would keep what
+    /// such an event notified of unread for good.
+    ///
     /// Goes by what the store has last rather than by the room's live
     /// timeline, which a restart or closing the room may have taken away.
-    async fn is_newest_message(
+    async fn end_of_room_after(
         &self,
         room_id: &RoomId,
-        seen: &EventId,
-    ) -> Result<bool, StoreError> {
+        read: &EventId,
+    ) -> Result<Option<OwnedEventId>, StoreError> {
         let core = self.existing_core(room_id).unwrap_or_else(|| {
             Arc::new(std::sync::Mutex::new(RoomCore::new(
                 room_id.to_owned(),
@@ -630,13 +647,20 @@ impl Timelines {
             )))
         });
         let room_id = room_id.to_owned();
-        let seen = seen.to_owned();
+        let read = read.to_owned();
         self.run_on(core, move |core, tx, _| {
-            let newest = walk_back(tx, &room_id, None, |event| {
-                Ok(is_of_main_view(tx, &room_id, event)?
-                    && core.take_in_stored(tx, &event.event_id)?.is_some())
+            let mut end = None;
+            let stopped = walk_back(tx, &room_id, None, |event| {
+                if event.event_id == read {
+                    return Ok(true);
+                }
+                let is_of_main_view = is_of_main_view(tx, &room_id, event)?;
+                if is_of_main_view && end.is_none() {
+                    end = Some(event.event_id.clone());
+                }
+                Ok(is_of_main_view && core.take_in_stored(tx, &event.event_id)?.is_some())
             })?;
-            Ok(newest.as_deref() == Some(&*seen))
+            Ok((stopped.as_ref() == Some(&read)).then(|| end.unwrap_or(read)))
         })
         .await
     }

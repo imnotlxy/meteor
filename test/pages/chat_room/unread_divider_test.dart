@@ -96,6 +96,29 @@ ChatMessage _old(int index) => ChatMessage(
   timestamp: DateTime(2026, 1, 1, 12, index ~/ 60, index % 60),
 );
 
+Map<String, Object?> _room({required int unreadCount}) => {
+  'id': _roomId,
+  'name': 'Room',
+  'isInvited': false,
+  'isEncrypted': false,
+  'isPinned': false,
+  'isLowPriority': false,
+  'isDirect': false,
+  'isSpace': false,
+  'activeMembersCount': 2,
+  'joinedMembersCount': 2,
+  'unreadCount': unreadCount,
+  'unreadMentionsCount': 0,
+  'isMarkedUnread': false,
+  'isOutdatedVersion': false,
+  'showsMediaPreviews': true,
+  'canSendMessages': true,
+  'aliases': <String>[],
+  'folders': <String>[],
+  'heroNames': <String>[],
+  'notificationMode': 'allMessages',
+};
+
 void main() {
   late _FakeNative native;
   final l10n = lookupAppLocalizations(const Locale('en'));
@@ -624,6 +647,30 @@ void main() {
 
       expect(native.readPositions.last['eventId'], r'$event4');
     });
+
+    testWidgets('a room that counts something unread again is read to its '
+        'end on resuming', (tester) async {
+      final live = FakeTimeline(
+        messages: [for (var i = 0; i < 5; i++) _message(i)],
+      );
+      await pumpRoom(tester, onlyLive(live));
+      final readsBefore = native.readPositions.length;
+
+      leaveWindow(tester, AppLifecycleState.inactive);
+      await tester.pump();
+      native.emitRoom(_room(unreadCount: 1));
+      await tester.pumpAndSettle();
+      expect(native.readPositions, hasLength(readsBefore));
+
+      moveLifecycleTo(tester, AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(native.readPositions, hasLength(readsBefore + 1));
+      expect(native.readPositions.last, {
+        'roomId': _roomId,
+        'eventId': r'$event4',
+        'reachedLatest': true,
+      });
+    });
   });
 
   group('while another route covers the room', () {
@@ -848,6 +895,58 @@ void main() {
       native.readPositions.where((read) => read['eventId'] == r'$event59'),
       hasLength(2),
     );
+  });
+
+  group('a room read to its end that counts something unread again', () {
+    Future<void> readToItsEnd(WidgetTester tester) async {
+      final live = FakeTimeline(
+        messages: [for (var i = 0; i < 60; i++) _message(i)],
+      );
+      await pumpRoom(tester, onlyLive(live));
+      expect(native.readPositions.single['reachedLatest'], isTrue);
+    }
+
+    testWidgets('reports its newest message again, as no new message shows '
+        'what was counted', (tester) async {
+      await readToItsEnd(tester);
+
+      native.emitRoom(_room(unreadCount: 1));
+      await tester.pumpAndSettle();
+
+      expect(native.readPositions, hasLength(2));
+      expect(native.readPositions.last, {
+        'roomId': _roomId,
+        'eventId': r'$event59',
+        'reachedLatest': true,
+      });
+    });
+
+    testWidgets('reports nothing for a count that stays', (tester) async {
+      await readToItsEnd(tester);
+      native.emitRoom(_room(unreadCount: 1));
+      await tester.pumpAndSettle();
+
+      native.emitRoom({..._room(unreadCount: 1), 'name': 'Renamed'});
+      await tester.pumpAndSettle();
+
+      expect(native.readPositions, hasLength(2));
+    });
+
+    testWidgets('reports nothing while scrolled up, and its newest message '
+        'once back at it', (tester) async {
+      await readToItsEnd(tester);
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 2000));
+      await tester.pumpAndSettle();
+
+      native.emitRoom(_room(unreadCount: 1));
+      await tester.pumpAndSettle();
+      expect(native.readPositions, hasLength(1));
+
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(native.readPositions, hasLength(2));
+      expect(native.readPositions.last['eventId'], r'$event59');
+    });
   });
 
   Finder newMessageCount(String label) =>

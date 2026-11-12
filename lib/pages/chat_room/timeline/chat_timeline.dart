@@ -12,6 +12,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/models/pinned_messages.dart';
+import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
@@ -254,7 +255,7 @@ class ChatTimeline extends ChangeNotifier {
   /// disposes it.
   @override
   void dispose({bool keepShownOpen = false}) {
-    _reading._resumeListener.dispose();
+    _reading._dispose();
     _detachTimeline(keepShownOpen: keepShownOpen);
     _discardDissolves();
     _preparedSearchFocus?.timeline.dispose();

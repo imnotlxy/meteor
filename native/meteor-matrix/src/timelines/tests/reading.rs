@@ -505,7 +505,7 @@ async fn a_reaction_and_an_edit_after_the_last_message_leave_it_the_newest() {
 
     assert_eq!(unread_marks_written(&chat), [false]);
     let position = must(chat.session.rooms.read_position(room().to_owned()).await);
-    assert_eq!(position.local_read_echo, Some(id("$3")));
+    assert_eq!(position.local_read_echo, Some(id("$edit")));
 }
 
 #[tokio::test]
@@ -1001,4 +1001,193 @@ async fn reading_up_to_the_newest_message_clears_a_leftover_unstable_mark() {
     let cleared = chat.requests_with("/account_data/com.famedly.marked_unread");
     assert_eq!(cleared.len(), 1, "{cleared:?}");
     assert_eq!(cleared[0].1["unread"], false);
+}
+
+const CALL_MEMBER: &str = "org.matrix.msc3401.call.member";
+
+fn bobs_call_membership(id: &str, ts: u64, content: Value) -> Value {
+    let mut membership = event(id, BOB, ts, content);
+    membership["type"] = json!(CALL_MEMBER);
+    membership["state_key"] = json!(format!("_{BOB}_BOBDEV_m.call"));
+    membership
+}
+
+/// Bob calling Alice and hanging up, as Element Call writes it: his
+/// membership, the notification ringing her, and his leaving.
+fn a_call_come_and_gone(ts: u64) -> Vec<Value> {
+    let joined = bobs_call_membership(
+        "$joined",
+        ts,
+        json!({
+            "application": "m.call", "call_id": "", "scope": "m.room", "device_id": "BOBDEV",
+            "membershipID": format!("{BOB}:BOBDEV"), "expires": 14_400_000, "created_ts": ts,
+            "focus_active": { "type": "livekit", "focus_selection": "multi_sfu" },
+            "foci_preferred": [{ "type": "livekit", "livekit_service_url": "http://sfu.localhost" }],
+        }),
+    );
+    let mut ring = event(
+        "$ring",
+        BOB,
+        ts + 1,
+        json!({
+            "slot_id": "m.call#ROOM",
+            "m.mentions": { "user_ids": [ALICE], "room": true },
+            "notification_type": "ring",
+            "m.relates_to": { "rel_type": "m.reference", "event_id": "$joined" },
+            "sender_ts": ts + 1,
+            "lifetime": 30_000,
+            "m.call.intent": "audio",
+        }),
+    );
+    ring["type"] = json!("org.matrix.msc4075.rtc.notification");
+    let left = bobs_call_membership("$left", ts + 2, json!({}));
+    vec![joined, ring, left]
+}
+
+/// A call of the kind from before MatrixRTC, rung and hung up.
+fn a_legacy_call_come_and_gone(ts: u64) -> Vec<Value> {
+    let mut invite = event(
+        "$invite",
+        BOB,
+        ts,
+        json!({
+            "call_id": "c1", "party_id": "p1", "version": "1", "lifetime": 60_000,
+            "offer": { "type": "offer", "sdp": "v=0" },
+        }),
+    );
+    invite["type"] = json!("m.call.invite");
+    let mut hangup = event(
+        "$hangup",
+        BOB,
+        ts + 1,
+        json!({ "call_id": "c1", "party_id": "p1", "version": "1", "reason": "user_hangup" }),
+    );
+    hangup["type"] = json!("m.call.hangup");
+    vec![invite, hangup]
+}
+
+async fn unread(chat: &Chat) -> (u64, u64, u64) {
+    let state = must(chat.session.rooms.unread_state(room().to_owned()).await);
+    let state = state.unwrap_or_default();
+    (
+        state.unread_messages,
+        state.notification_count,
+        state.highlight_count,
+    )
+}
+
+/// What the user sees last in the open room, as the page reports it.
+fn newest_shown(chat: &Chat, target: &TimelineTarget) -> String {
+    let shown = chat.shown(target);
+    let newest = shown.last().and_then(|message| message["eventId"].as_str());
+    newest.unwrap_or_default().to_owned()
+}
+
+async fn reading_to_the_end_leaves_nothing_unread(name: &str, call: Vec<Value>, private: bool) {
+    let mut events = messages(0..2);
+    events.extend(call);
+    let chat = room_with(name, events, json!({}), vec![]).await;
+    if private {
+        chat.account.settings().set_send_read_receipts(false);
+    }
+    assert_ne!(unread(&chat).await, (0, 0, 0));
+    let target = chat.open().await;
+
+    let seen = newest_shown(&chat, &target);
+    assert!(see(&chat, &seen, true).await.is_ok());
+    assert_eq!(unread(&chat).await, (0, 0, 0), "after reading up to {seen}");
+
+    let receipt_type = if private { "m.read.private" } else { "m.read" };
+    let sent = receipts(&chat, receipt_type);
+    let Some(sent) = sent.last() else {
+        panic!("no receipt went out");
+    };
+    let echoed =
+        json!({ sent.as_str(): { receipt_type: { ALICE: { "ts": 1, "thread_id": "main" } } } });
+    chat.say_with(vec![], echoed, vec![]).await;
+    assert_eq!(
+        unread(&chat).await,
+        (0, 0, 0),
+        "after the receipt for {sent}"
+    );
+
+    let chat = restarted(chat).await;
+    first_sync_answers(&chat).await;
+    assert_eq!(unread(&chat).await, (0, 0, 0), "after a restart");
+}
+
+#[tokio::test]
+async fn a_call_read_to_its_end_leaves_nothing_unread() {
+    reading_to_the_end_leaves_nothing_unread("call-read", a_call_come_and_gone(10), false).await;
+}
+
+#[tokio::test]
+async fn a_call_read_to_its_end_with_private_receipts_leaves_nothing_unread() {
+    reading_to_the_end_leaves_nothing_unread("call-read-private", a_call_come_and_gone(10), true)
+        .await;
+}
+
+#[tokio::test]
+async fn a_legacy_call_read_to_its_end_leaves_nothing_unread() {
+    let call = a_legacy_call_come_and_gone(10);
+    reading_to_the_end_leaves_nothing_unread("legacy-call-read", call, false).await;
+}
+
+#[tokio::test]
+async fn what_a_call_adds_while_its_room_is_read_goes_with_seeing_it_again() {
+    let mut events = messages(0..2);
+    let mut call = a_call_come_and_gone(10);
+    let later = call.split_off(1);
+    events.extend(call);
+    let chat = room_with("call-goes-on", events, json!({}), vec![]).await;
+    let target = chat.open().await;
+    assert!(see(&chat, "$joined", true).await.is_ok());
+    assert_eq!(unread(&chat).await, (0, 0, 0));
+
+    chat.say(later).await;
+    chat.all_taken().await;
+    assert_eq!(unread(&chat).await, (0, 1, 0));
+    assert_eq!(newest_shown(&chat, &target), "$joined");
+
+    assert!(see(&chat, "$joined", true).await.is_ok());
+    assert_eq!(unread(&chat).await, (0, 0, 0));
+    assert_eq!(read_receipts(&chat), ["$joined", "$left"]);
+}
+
+#[tokio::test]
+async fn a_call_read_to_its_end_before_a_restart_settles_without_a_timeline() {
+    let mut events = messages(0..2);
+    events.extend(a_call_come_and_gone(10));
+    let chat = room_with("call-restart-settle", events, json!({}), vec![]).await;
+    let status = failing();
+    answering_with(&chat, status.clone());
+    chat.open().await;
+    assert!(see(&chat, "$joined", true).await.is_err());
+
+    let chat = restarted(chat).await;
+    *lock(&status) = None;
+    first_sync_answers(&chat).await;
+
+    assert_eq!(
+        read_receipts(&chat).last().map(String::as_str),
+        Some("$left")
+    );
+    let position = must(chat.session.rooms.read_position(room().to_owned()).await);
+    assert_eq!(position.local_read_echo, Some(id("$left")));
+    assert_eq!(unread(&chat).await, (0, 0, 0));
+}
+
+#[tokio::test]
+async fn a_message_after_a_call_stays_unread_when_the_call_was_seen() {
+    let mut events = messages(0..2);
+    events.extend(a_call_come_and_gone(10));
+    events.push(text("$after", "are you there?", 20));
+    let chat = room_with("call-then-message", events, json!({}), vec![]).await;
+    chat.open().await;
+
+    assert!(see(&chat, "$joined", true).await.is_ok());
+
+    assert_eq!(read_receipts(&chat), ["$joined"]);
+    let position = must(chat.session.rooms.read_position(room().to_owned()).await);
+    assert_eq!(position.local_read_echo, None);
 }

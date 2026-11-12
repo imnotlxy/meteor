@@ -15,6 +15,9 @@ part of 'chat_timeline.dart';
 /// cannot be looking at the room, because the window is out of use, another
 /// route covers it or a thread took over its area, nothing counts as read,
 /// and what the viewport shows is reported when they come back.
+///
+/// What comes after the newest message without showing as one, like a call
+/// ringing on, is read by reporting that message again: see [_onRoomUpdate].
 class _ReadingPosition {
   _ReadingPosition(this._view);
 
@@ -57,6 +60,12 @@ class _ReadingPosition {
   _ReadReport? _sendingRead;
 
   late final AppLifecycleListener _resumeListener;
+  StreamSubscription<RoomSummary>? _roomUpdatesSubscription;
+
+  /// What the room counted unread when it was last heard of, and whether
+  /// that has grown since its end was last reported: see [_onRoomUpdate].
+  int _unreadCount = 0;
+  bool _hasUnreadPastEnd = false;
 
   /// Whether no route covers this page. Two panes share one route, so the
   /// room list beside the page does not count.
@@ -68,8 +77,32 @@ class _ReadingPosition {
 
   void _initReadingStart(String? initialJumpEventId) {
     _resumeListener = AppLifecycleListener(onResume: _reportOnceInView);
+    if (!_view._isThread) {
+      _roomUpdatesSubscription = HubEvents.roomUpdates(_view.roomId)
+          .listen(_onRoomUpdate);
+    }
     if (_view._isThread || initialJumpEventId != null) {
       _readingStart = _ReadingStart.settled;
+    }
+  }
+
+  void _dispose() {
+    _resumeListener.dispose();
+    unawaited(_roomUpdatesSubscription?.cancel());
+  }
+
+  /// A room that counts more unread than before may have got an event that
+  /// shows as no message of its own. No new message will have the room's end
+  /// reported again then, so the report of it goes out anew, for the hub to
+  /// read the room up to that event. A count that only stays cannot be read
+  /// away, and is left alone.
+  void _onRoomUpdate(RoomSummary room) {
+    final unreadCount = room.unreadCount + room.unreadMentionsCount;
+    final hasMoreUnread = unreadCount > _unreadCount;
+    _unreadCount = unreadCount;
+    if (context.mounted && hasMoreUnread) {
+      _hasUnreadPastEnd = true;
+      _reportOnceInView();
     }
   }
 
@@ -430,14 +463,18 @@ class _ReadingPosition {
         _view._messages
             .skip(index + 1)
             .every((message) => message.eventId == null);
+    final readsEndAgain = reachedLatest && _hasUnreadPastEnd;
     if (_covers(_sendingRead, index, reachedLatest) ||
-        _covers(_confirmedRead, index, reachedLatest)) {
+        (!readsEndAgain && _covers(_confirmedRead, index, reachedLatest))) {
       return;
     }
     final report = (
       eventId: _view._messages[index].eventId!,
       reachedLatest: reachedLatest,
     );
+    if (reachedLatest) {
+      _hasUnreadPastEnd = false;
+    }
     _sendingRead = report;
     unawaited(_sendReadPosition(report));
   }
@@ -465,6 +502,11 @@ class _ReadingPosition {
       );
       if (context.mounted && roomId == _view.roomId) {
         _confirmedRead = report;
+        // What the room counted while this was on its way may have come
+        // after the hub took it.
+        if (_hasUnreadPastEnd) {
+          _reportOnceInView();
+        }
       }
     } on HubException catch (error) {
       if (context.mounted && roomId == _view.roomId) {
