@@ -32,6 +32,7 @@ import 'package:meteor/widgets/motion_animated_size.dart';
 
 part 'message_list_items.dart';
 part 'message_deletion_dissolve.dart';
+part 'message_row_entrance.dart';
 part 'history_extent_estimator.dart';
 part 'message_selection.dart';
 part 'jump_highlight.dart';
@@ -93,6 +94,10 @@ class MessageList extends StatefulWidget {
   /// id.
   final Map<String, MessageDissolve> dissolvingMessages;
 
+  /// The message that was just added below the others while the list
+  /// follows the newest, whose row eases in when it is first built.
+  final String? enteringMessageId;
+
   /// The oldest unread message, which a "new messages" divider precedes.
   final String? unreadDividerMessageId;
 
@@ -108,6 +113,7 @@ class MessageList extends StatefulWidget {
     required this.history,
     required this.rowInputs,
     this.dissolvingMessages = const {},
+    this.enteringMessageId,
     this.unreadDividerMessageId,
   });
 
@@ -1544,22 +1550,25 @@ class MessageListState extends State<MessageList> {
       transition: messageMetrics.regroupedBy?.progress,
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (daySeparator != null)
-              messageMetrics.daySeparatorLeaves && dissolve != null
-                  ? _HeightTransition(
-                      transition: dissolve.progress,
-                      collapses: true,
-                      child: daySeparator,
-                    )
-                  : daySeparator,
-            if (messageMetrics.startsUnread)
-              _UnreadDivider(textStyle: messageTextStyles.daySeparatorStyle),
-            messageRow,
-          ],
+        child: MessageRowEntrance(
+          enters: message.id == widget.enteringMessageId,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (daySeparator != null)
+                messageMetrics.daySeparatorLeaves && dissolve != null
+                    ? _HeightTransition(
+                        transition: dissolve.progress,
+                        collapses: true,
+                        child: daySeparator,
+                      )
+                    : daySeparator,
+              if (messageMetrics.startsUnread)
+                _UnreadDivider(textStyle: messageTextStyles.daySeparatorStyle),
+              messageRow,
+            ],
+          ),
         ),
       ),
     );

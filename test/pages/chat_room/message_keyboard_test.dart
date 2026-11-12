@@ -472,6 +472,9 @@ void main() {
       loaded.complete(true);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
+      // The preview fades over to the message.
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump();
 
       expect(replyPreviewBody(tester), 'older');
       expect(flashingMessageIds(tester), ['id4']);
@@ -512,6 +515,9 @@ void main() {
       retried.complete(true);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
+      // The preview fades over to the message.
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump();
 
       expect(replyPreviewBody(tester), 'older');
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));

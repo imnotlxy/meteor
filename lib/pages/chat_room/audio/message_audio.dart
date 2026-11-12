@@ -30,6 +30,7 @@ import 'package:meteor_speech/meteor_speech.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/motion_animated_size.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 part 'message_audio_repository.dart';
 part 'message_audio_transcription.dart';

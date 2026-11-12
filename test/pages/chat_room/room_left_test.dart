@@ -8,6 +8,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
@@ -124,6 +125,36 @@ void main() {
     expect(find.text("You're no longer in this room"), findsOneWidget);
     expect(composer.hitTestable(), findsNothing);
     expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('the banner opens over a step and closes over a shorter one', (
+    tester,
+  ) async {
+    double height() => tester
+        .getSize(find.ancestor(of: banner, matching: find.byType(MotionReveal)))
+        .height;
+    await pumpPage(tester);
+
+    native.emitMembership(_roomId, 'left');
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final opening = height();
+    expect(opening, greaterThan(0));
+    await tester.pump(const Duration(milliseconds: 151));
+    final open = height();
+    expect(open, greaterThan(opening));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(height(), open);
+
+    native.emitMembership(_roomId, 'joined');
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(height(), inExclusiveRange(0, open));
+    await tester.pump(const Duration(milliseconds: 101));
+    await tester.pump();
+    expect(banner, findsNothing);
   });
 
   testWidgets('a ban says so', (tester) async {

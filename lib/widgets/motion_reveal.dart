@@ -1,0 +1,285 @@
+import 'package:flutter/rendering.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/theme/motion.dart';
+
+/// How fast a [MotionReveal] opens and closes, and along which curves.
+enum RevealPace {
+  /// For banners and bars, which take a part of the page for themselves.
+  banner(enterCurve: Motion.inPlace, exitCurve: Motion.inPlace),
+
+  /// For a strip that belongs to a control, like what the composer replies
+  /// to.
+  strip(enterCurve: Motion.enter, exitCurve: Motion.exit);
+
+  const RevealPace({required this.enterCurve, required this.exitCurve});
+
+  final Curve enterCurve;
+  final Curve exitCurve;
+
+  Duration _enter(Motion motion) => switch (this) {
+    banner => motion.medium1,
+    strip => motion.short4,
+  };
+
+  Duration _exit(Motion motion) => switch (this) {
+    banner => motion.short4,
+    strip => motion.short3,
+  };
+}
+
+/// Makes room for [child] and fades it in when it appears, and closes over
+/// it while it fades out once [child] is null, instead of pushing what is
+/// next to it away at once. A child that is there from the start is simply
+/// shown, and under reduced motion every change happens at once.
+///
+/// It takes the width its child takes; [alignment] says which edge of the
+/// child stays where it is while the height changes.
+class MotionReveal extends StatefulWidget {
+  const MotionReveal({
+    super.key,
+    this.pace = RevealPace.banner,
+    this.alignment = Alignment.topCenter,
+    required this.child,
+  });
+
+  final RevealPace pace;
+  final Alignment alignment;
+  final Widget? child;
+
+  @override
+  State<MotionReveal> createState() => _MotionRevealState();
+}
+
+class _MotionRevealState extends State<MotionReveal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final CurvedAnimation _extent;
+
+  /// The child on screen, which stays while it leaves.
+  Widget? _shown;
+
+  bool get _isLeaving => widget.child == null && _shown != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _shown = widget.child;
+    _controller = AnimationController(
+      vsync: this,
+      value: _shown == null ? 0 : 1,
+    )..addStatusListener(_onStatusChanged);
+    _extent = CurvedAnimation(
+      parent: _controller,
+      curve: widget.pace.enterCurve,
+      reverseCurve: widget.pace.exitCurve.flipped,
+    );
+  }
+
+  @override
+  void didUpdateWidget(MotionReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pace != widget.pace) {
+      _extent
+        ..curve = widget.pace.enterCurve
+        ..reverseCurve = widget.pace.exitCurve.flipped;
+    }
+    final child = widget.child;
+    if (child != null) {
+      _shown = child;
+      if (oldWidget.child == null) {
+        _open();
+      }
+    } else if (oldWidget.child != null) {
+      _close();
+    }
+  }
+
+  void _open() {
+    final enter = widget.pace._enter(Motion.of(context));
+    if (enter == Duration.zero) {
+      _controller.value = 1;
+    } else {
+      _controller.animateTo(1, duration: enter);
+    }
+  }
+
+  void _close() {
+    final exit = widget.pace._exit(Motion.of(context));
+    if (exit == Duration.zero) {
+      _shown = null;
+      _controller.value = 0;
+    } else {
+      _controller.animateBack(0, duration: exit);
+    }
+  }
+
+  void _onStatusChanged(AnimationStatus status) {
+    if (status.isDismissed && _isLeaving) {
+      setState(() => _shown = null);
+    }
+  }
+
+  @override
+  void dispose() {
+    _extent.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = _shown;
+    if (shown == null) {
+      return const SizedBox.shrink();
+    }
+    return _RevealExtent(
+      extent: _extent,
+      alignment: widget.alignment,
+      child: FadeTransition(
+        opacity: _extent,
+        // What leaves answers to nothing anymore: its callbacks belong to a
+        // state that is gone.
+        child: IgnorePointer(ignoring: _isLeaving, child: shown),
+      ),
+    );
+  }
+}
+
+class _RevealExtent extends SingleChildRenderObjectWidget {
+  const _RevealExtent({
+    required this.extent,
+    required this.alignment,
+    required super.child,
+  });
+
+  final Animation<double> extent;
+  final Alignment alignment;
+
+  @override
+  _RenderRevealExtent createRenderObject(BuildContext context) =>
+      _RenderRevealExtent(extent: extent, alignment: alignment);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderRevealExtent renderObject,
+  ) {
+    renderObject
+      ..extent = extent
+      ..alignment = alignment;
+  }
+}
+
+/// As wide as its child and [extent] of its height, clipping the rest. The
+/// child is laid out as if it were alone, so it does not reflow while the
+/// height changes.
+class _RenderRevealExtent extends RenderShiftedBox {
+  _RenderRevealExtent({required this._extent, required this._alignment})
+    : super(null);
+
+  Animation<double> _extent;
+  Alignment _alignment;
+  final LayerHandle<ClipRectLayer> _clipLayer = LayerHandle<ClipRectLayer>();
+
+  set extent(Animation<double> value) {
+    if (identical(value, _extent)) {
+      return;
+    }
+    if (attached) {
+      _extent.removeListener(markNeedsLayout);
+      value.addListener(markNeedsLayout);
+    }
+    _extent = value;
+    markNeedsLayout();
+  }
+
+  set alignment(Alignment value) {
+    if (value == _alignment) {
+      return;
+    }
+    _alignment = value;
+    markNeedsLayout();
+  }
+
+  double get _fraction => _extent.value.clamp(0.0, 1.0);
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _extent.addListener(markNeedsLayout);
+  }
+
+  @override
+  void detach() {
+    _extent.removeListener(markNeedsLayout);
+    super.detach();
+  }
+
+  @override
+  void dispose() {
+    _clipLayer.layer = null;
+    super.dispose();
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      super.computeMinIntrinsicHeight(width) * _fraction;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      super.computeMaxIntrinsicHeight(width) * _fraction;
+
+  BoxConstraints _childConstraints(BoxConstraints constraints) =>
+      constraints.copyWith(minHeight: 0);
+
+  Size _sizeFor(BoxConstraints constraints, Size childSize) => constraints
+      .constrain(Size(childSize.width, childSize.height * _fraction));
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final child = this.child;
+    if (child == null) {
+      return constraints.smallest;
+    }
+    return _sizeFor(
+      constraints,
+      child.getDryLayout(_childConstraints(constraints)),
+    );
+  }
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    if (child == null) {
+      size = constraints.smallest;
+      return;
+    }
+    child.layout(_childConstraints(constraints), parentUsesSize: true);
+    size = _sizeFor(constraints, child.size);
+    (child.parentData! as BoxParentData).offset = Offset(
+      0,
+      (size.height - child.size.height) * (_alignment.y + 1) / 2,
+    );
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final child = this.child;
+    if (child == null || size.isEmpty) {
+      _clipLayer.layer = null;
+      return;
+    }
+    if (size.height >= child.size.height) {
+      _clipLayer.layer = null;
+      super.paint(context, offset);
+      return;
+    }
+    _clipLayer.layer = context.pushClipRect(
+      needsCompositing,
+      offset,
+      Offset.zero & size,
+      super.paint,
+      oldLayer: _clipLayer.layer,
+    );
+  }
+}

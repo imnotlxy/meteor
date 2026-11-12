@@ -48,6 +48,7 @@ import 'package:meteor/widgets/attachment_drop_region.dart';
 import 'package:meteor/widgets/chat_background.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 import 'package:meteor/widgets/loading_transition.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor_files/meteor_files.dart';
 
 /// Forgets the media, previews and per-room state the chat room keeps across
@@ -793,23 +794,33 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   ?_sidePaneThreadRootEventId,
                 },
               ),
-              if (_status.keyDownload case final keyDownload?)
-                KeyDownloadBanner(
-                  result: keyDownload,
-                  isRetrying: _status.isRetryingDecryption,
-                  onRetry: _status.retryDecryption,
-                  onOpenEncryptionSettings: _openEncryptionSettings,
-                  onDismiss: _status.dismissKeyDownload,
-                ),
-              if (_timeline.pinnedMessages case final pinnedMessages?
-                  when !_timeline.pinnedBannerSelection.isEmpty)
-                PinnedMessagesBanner(
-                  roomId: widget.roomId,
-                  pinnedMessages: pinnedMessages,
-                  selection: _timeline.pinnedBannerSelection,
-                  onTap: _timeline.showNextPinnedMessage,
-                  onViewAll: () => unawaited(_timeline.openPinnedMessages()),
-                ),
+              MotionReveal(
+                child: switch (_status.keyDownload) {
+                  final keyDownload? => KeyDownloadBanner(
+                    result: keyDownload,
+                    isRetrying: _status.isRetryingDecryption,
+                    onRetry: _status.retryDecryption,
+                    onOpenEncryptionSettings: _openEncryptionSettings,
+                    onDismiss: _status.dismissKeyDownload,
+                  ),
+                  null => null,
+                },
+              ),
+              MotionReveal(
+                child: switch (_timeline.pinnedMessages) {
+                  final pinnedMessages?
+                      when !_timeline.pinnedBannerSelection.isEmpty =>
+                    PinnedMessagesBanner(
+                      roomId: widget.roomId,
+                      pinnedMessages: pinnedMessages,
+                      selection: _timeline.pinnedBannerSelection,
+                      onTap: _timeline.showNextPinnedMessage,
+                      onViewAll: () =>
+                          unawaited(_timeline.openPinnedMessages()),
+                    ),
+                  _ => null,
+                },
+              ),
               if (!_isThread)
                 KnockRequestsBanner(
                   key: ValueKey('knock-requests-${widget.roomId}'),
@@ -823,23 +834,29 @@ class _ChatRoomPageState extends State<ChatRoomPage>
               ),
               // Identity changes concern the whole room, which only its main
               // view follows.
-              if (!_isThread && !isSelecting)
+              if (!_isThread)
                 IdentityWarningBanner(
                   key: ValueKey('identity-warnings-${widget.roomId}'),
                   roomId: widget.roomId,
+                  isHidden: isSelecting,
                 ),
-              if (_status.successor case final successor? when !isSelecting)
-                RoomReplacedBanner(
-                  key: ValueKey('room-replaced-${widget.roomId}'),
-                  roomId: widget.roomId,
-                  successor: successor,
-                )
-              else if (_status.lostMembership case final membership?
-                  when !isSelecting)
-                RoomLeftBanner(
-                  key: ValueKey('room-left-${widget.roomId}'),
-                  membership: membership,
-                ),
+              MotionReveal(
+                alignment: Alignment.bottomCenter,
+                child: isSelecting
+                    ? null
+                    : switch ((_status.successor, _status.lostMembership)) {
+                        (final successor?, _) => RoomReplacedBanner(
+                          key: ValueKey('room-replaced-${widget.roomId}'),
+                          roomId: widget.roomId,
+                          successor: successor,
+                        ),
+                        (null, final membership?) => RoomLeftBanner(
+                          key: ValueKey('room-left-${widget.roomId}'),
+                          membership: membership,
+                        ),
+                        (null, null) => null,
+                      },
+              ),
               _buildComposeBar(context, isSelecting, chatFontScale),
             ],
           ),
@@ -957,6 +974,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                             actions: _messageActions.rowActions,
                           ),
                           dissolvingMessages: _timeline.dissolvingMessages,
+                          enteringMessageId: _timeline.enteringMessageId,
                         ),
                       ),
                     ),

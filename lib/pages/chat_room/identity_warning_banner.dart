@@ -6,6 +6,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/identity_warning.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 
 /// Warns above the composer that room members' encryption identities changed
@@ -21,7 +22,15 @@ import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 class IdentityWarningBanner extends StatefulWidget {
   final String roomId;
 
-  const IdentityWarningBanner({super.key, required this.roomId});
+  /// Set while something else takes the banner's place, which keeps
+  /// following the warnings meanwhile.
+  final bool isHidden;
+
+  const IdentityWarningBanner({
+    super.key,
+    required this.roomId,
+    this.isHidden = false,
+  });
 
   @override
   State<IdentityWarningBanner> createState() => _IdentityWarningBannerState();
@@ -80,11 +89,14 @@ class _IdentityWarningBannerState extends State<IdentityWarningBanner> {
     return ListenableBuilder(
       listenable: _identityWarnings,
       builder: (context, _) {
-        final warnings = _identityWarnings.warnings;
-        if (warnings.isEmpty) {
-          return const SizedBox.shrink();
-        }
-        return _Banner(identityWarnings: _identityWarnings, onReview: _review);
+        final isShown =
+            !widget.isHidden && _identityWarnings.warnings.isNotEmpty;
+        return MotionReveal(
+          alignment: Alignment.bottomCenter,
+          child: isShown
+              ? _Banner(identityWarnings: _identityWarnings, onReview: _review)
+              : null,
+        );
       },
     );
   }

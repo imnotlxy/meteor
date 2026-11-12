@@ -272,6 +272,12 @@ Future<void> _submit(WidgetTester tester) async {
   await tester.pump();
 }
 
+/// The preview of what is edited or replied to closes over a short step.
+Future<void> _letPreviewClose(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 200));
+  await tester.pump();
+}
+
 void main() {
   tearDown(() {
     MeteorNative.instanceForTesting = null;
@@ -420,6 +426,7 @@ void main() {
     await tester.enterText(_composer, 'original, fixed');
     await tester.pump();
     await _submit(tester);
+    await _letPreviewClose(tester);
     expect(_composerText(tester), isEmpty);
     expect(find.text('Editing message'), findsNothing);
 
@@ -666,6 +673,7 @@ void main() {
       ..failAudio = false
       ..audioGate = null;
     await _submit(tester);
+    await _letPreviewClose(tester);
 
     expect(native.audioSends, 2);
     expect(find.text('Replying to bob'), findsNothing);

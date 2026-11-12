@@ -121,7 +121,11 @@ class _EmojiPickerMenu extends StatelessWidget {
   }
 }
 
-class _MessageReactionChips extends StatelessWidget {
+/// The reactions to a message, each as a chip, or nothing while there are
+/// none. A reaction that is added while the message is shown grows into
+/// place and one that is taken back shrinks away; those the message comes
+/// with are simply there.
+class _MessageReactionChips extends StatefulWidget {
   final String roomId;
   final List<ChatMessageReaction> reactions;
   final double chatFontScale;
@@ -146,34 +150,201 @@ class _MessageReactionChips extends StatelessWidget {
   });
 
   @override
+  State<_MessageReactionChips> createState() => _MessageReactionChipsState();
+}
+
+/// A chip on screen: a reaction of the message, or one that was taken back
+/// and is still leaving.
+class _ShownReaction {
+  _ShownReaction(this.reaction);
+
+  ChatMessageReaction reaction;
+
+  /// Null while the chip rests, which is nearly always.
+  AnimationController? transition;
+  bool isLeaving = false;
+
+  Animation<double> get opacity => transition ?? kAlwaysCompleteAnimation;
+}
+
+class _MessageReactionChipsState extends State<_MessageReactionChips>
+    with TickerProviderStateMixin {
+  static final Tween<double> _scale = Tween<double>(begin: 0.8, end: 1);
+
+  late List<_ShownReaction> _shown = [
+    for (final reaction in widget.reactions) _ShownReaction(reaction),
+  ];
+
+  @override
+  void didUpdateWidget(_MessageReactionChips oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.reactions, widget.reactions)) {
+      return;
+    }
+    final motion = Motion.of(context);
+    final previous = {for (final shown in _shown) shown.reaction.key: shown};
+    final next = <_ShownReaction>[];
+    for (final reaction in widget.reactions) {
+      final shown = previous.remove(reaction.key);
+      if (shown == null) {
+        next.add(_enter(_ShownReaction(reaction), motion));
+      } else {
+        shown.reaction = reaction;
+        next.add(shown.isLeaving ? _enter(shown, motion) : shown);
+      }
+    }
+    for (final (index, shown) in _shown.indexed) {
+      if (!previous.containsKey(shown.reaction.key)) {
+        continue;
+      }
+      if (_leave(shown, motion)) {
+        next.insert(math.min(index, next.length), shown);
+      }
+    }
+    _shown = next;
+  }
+
+  _ShownReaction _enter(_ShownReaction shown, Motion motion) {
+    shown.isLeaving = false;
+    if (motion.isReduced) {
+      _settle(shown);
+      return shown;
+    }
+    final transition = shown.transition ??= AnimationController(vsync: this);
+    unawaited(
+      transition
+          .animateTo(1, duration: motion.short3, curve: Motion.enter)
+          .whenComplete(() => _onTransitionEnded(shown, transition)),
+    );
+    return shown;
+  }
+
+  /// Whether the chip stays on screen to leave.
+  bool _leave(_ShownReaction shown, Motion motion) {
+    shown.isLeaving = true;
+    if (motion.isReduced) {
+      _settle(shown);
+      return false;
+    }
+    final transition = shown.transition ??= AnimationController(
+      vsync: this,
+      value: 1,
+    );
+    unawaited(
+      transition
+          .animateBack(0, duration: motion.short2, curve: Motion.exit)
+          .whenComplete(() => _onTransitionEnded(shown, transition)),
+    );
+    return true;
+  }
+
+  void _settle(_ShownReaction shown) {
+    shown.transition?.dispose();
+    shown.transition = null;
+  }
+
+  void _onTransitionEnded(
+    _ShownReaction shown,
+    AnimationController transition,
+  ) {
+    // Turning round mid-way ends the run it interrupted as well.
+    if (!mounted ||
+        !identical(shown.transition, transition) ||
+        transition.isAnimating) {
+      return;
+    }
+    setState(() {
+      _settle(shown);
+      if (shown.isLeaving) {
+        _shown.remove(shown);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    for (final shown in _shown) {
+      shown.transition?.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    if (_shown.isEmpty) {
+      return const SizedBox.shrink();
+    }
     final profiles = MemberProfilesScope.of(context);
-    return Wrap(
-      spacing: 4,
-      runSpacing: 4,
-      alignment: alignment,
-      children: [
-        for (final reaction in reactions)
-          _MessageReactionChip(
-            reaction: reaction,
-            sendersSummary: _reactionSendersSummary(
-              context.l10n,
-              reaction,
-              profiles,
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Wrap(
+        spacing: 4,
+        runSpacing: 4,
+        alignment: widget.alignment,
+        children: [
+          for (final shown in _shown)
+            _ReactionChipTransition(
+              key: ValueKey(shown.reaction.key),
+              opacity: shown.opacity,
+              scale: _scale.animate(shown.opacity),
+              isLeaving: shown.isLeaving,
+              child: _buildChip(context, shown.reaction, profiles),
             ),
-            chatFontScale: chatFontScale,
-            isPending: isReactionPending(reaction.key),
-            onReact: onReact,
-            onSummaryShown: () => _requestSummaryProfiles(reaction, profiles),
-            onShowSenders: () => _showReactionSenders(
-              context,
-              roomId: roomId,
-              reactions: watchReactions(),
-              initialKey: reaction.key,
-              onOpenProfile: onOpenProfile,
-            ),
-          ),
-      ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildChip(
+    BuildContext context,
+    ChatMessageReaction reaction,
+    RoomMemberProfileStore? profiles,
+  ) {
+    return _MessageReactionChip(
+      reaction: reaction,
+      sendersSummary: _reactionSendersSummary(context.l10n, reaction, profiles),
+      chatFontScale: widget.chatFontScale,
+      isPending: widget.isReactionPending(reaction.key),
+      onReact: widget.onReact,
+      onSummaryShown: () => _requestSummaryProfiles(reaction, profiles),
+      onShowSenders: () => _showReactionSenders(
+        context,
+        roomId: widget.roomId,
+        reactions: widget.watchReactions(),
+        initialKey: reaction.key,
+        onOpenProfile: widget.onOpenProfile,
+      ),
+    );
+  }
+}
+
+/// Always around a chip, so that the chip keeps its state when it comes to
+/// rest. A chip that leaves is no longer there to tap or to read out.
+class _ReactionChipTransition extends StatelessWidget {
+  final Animation<double> opacity;
+  final Animation<double> scale;
+  final bool isLeaving;
+  final Widget child;
+
+  const _ReactionChipTransition({
+    super.key,
+    required this.opacity,
+    required this.scale,
+    required this.isLeaving,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: isLeaving,
+      child: ExcludeSemantics(
+        excluding: isLeaving,
+        child: FadeTransition(
+          opacity: opacity,
+          child: ScaleTransition(scale: scale, child: child),
+        ),
+      ),
     );
   }
 }
@@ -257,9 +428,15 @@ class _MessageReactionChip extends StatelessWidget {
             child: AnimatedOpacity(
               duration: Motion.of(context).short3,
               opacity: isPending ? 0.62 : 1,
-              child: Material(
-                color: backgroundColor,
-                borderRadius: BorderRadius.circular(999),
+              child: TweenAnimationBuilder<Color?>(
+                tween: ColorTween(end: backgroundColor),
+                duration: Motion.of(context).short3,
+                curve: Motion.inPlace,
+                builder: (context, color, child) => Material(
+                  color: color,
+                  borderRadius: BorderRadius.circular(999),
+                  child: child,
+                ),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(999),
                   onTap: isPending

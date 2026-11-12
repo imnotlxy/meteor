@@ -824,28 +824,25 @@ class MessageBubble extends StatelessWidget {
                       onTap: () => _showUnsentMessageActions(context),
                     ),
                   ),
-                if (message.reactions.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-                      child: IgnorePointer(
-                        ignoring: isReadOnly,
-                        child: _MessageReactionChips(
-                          roomId: roomId,
-                          reactions: message.reactions,
-                          chatFontScale: chatFontScale,
-                          alignment: isMe
-                              ? WrapAlignment.end
-                              : WrapAlignment.start,
-                          isReactionPending: _isReactionPending,
-                          onReact: _toggleReaction,
-                          onOpenProfile: actions.openUserProfileByUserId,
-                          watchReactions: () => actions.watchReactions(message),
-                        ),
-                      ),
+                // Always there, and found by its key among the captions
+                // that come and go, so the chips see their reactions change.
+                ConstrainedBox(
+                  key: const ValueKey('reactions'),
+                  constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+                  child: IgnorePointer(
+                    ignoring: isReadOnly,
+                    child: _MessageReactionChips(
+                      roomId: roomId,
+                      reactions: message.reactions,
+                      chatFontScale: chatFontScale,
+                      alignment: isMe ? WrapAlignment.end : WrapAlignment.start,
+                      isReactionPending: _isReactionPending,
+                      onReact: _toggleReaction,
+                      onOpenProfile: actions.openUserProfileByUserId,
+                      watchReactions: () => actions.watchReactions(message),
                     ),
                   ),
+                ),
                 if (threadSummary != null &&
                     actions.canOpenThreads &&
                     eventId != null)

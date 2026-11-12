@@ -54,9 +54,7 @@ class VoicePlaybackBar extends StatelessWidget {
             snapshot.error == null &&
             !(track.roomId == shownRoomId &&
                 shownThreadRootEventIds.contains(track.threadRootEventId));
-        return MotionAnimatedSize(
-          duration: Motion.of(context).medium1,
-          alignment: Alignment.topCenter,
+        return MotionReveal(
           child: isShown
               ? _VoicePlaybackBarContent(
                   track: track,
@@ -66,7 +64,7 @@ class VoicePlaybackBar extends StatelessWidget {
                   onSeek: (position) => playback.seek(track.key, position),
                   onClose: playback.stop,
                 )
-              : const SizedBox(width: double.infinity),
+              : null,
         );
       },
     );

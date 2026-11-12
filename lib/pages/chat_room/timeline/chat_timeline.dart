@@ -294,6 +294,11 @@ class ChatTimeline extends ChangeNotifier {
   DissolveCaptures? get dissolveCaptures =>
       _animateMessageDeletion ? _dissolveCaptures : null;
   Map<String, MessageDissolve> get dissolvingMessages => _dissolvingMessages;
+
+  /// The one message that was just added below the others while the newest
+  /// are followed, for as long as it takes to build its row. Several at
+  /// once, history and jumps bring none.
+  String? get enteringMessageId => _enteringMessageId;
   void finishDissolving(String messageId) => _finishDissolving(messageId);
 
   PinnedMessages? get pinnedMessages => _pinnedMessages;
@@ -371,6 +376,7 @@ class ChatTimeline extends ChangeNotifier {
   /// by message id. While deleted messages are hidden, these stay in
   /// [_messages] until done.
   Map<String, MessageDissolve> _dissolvingMessages = const {};
+  String? _enteringMessageId;
 
   /// The [_timelineGeneration] the last snapshot came from. A snapshot of
   /// another one replaces messages wholesale, which deletes none of them.
@@ -957,12 +963,21 @@ class ChatTimeline extends ChangeNotifier {
 
     // A focused timeline only grows at the bottom by paginating forwards,
     // which must not carry the user along.
-    final shouldJumpToBottom =
-        jumpToBottom ||
-        _isLoading ||
-        (!_isFocused && change == _MessageListChange.append && _isNearBottom);
+    final previousMessages = _messages;
+    final followsAppended =
+        !_isFocused && change == _MessageListChange.append && _isNearBottom;
+    final shouldJumpToBottom = jumpToBottom || _isLoading || followsAppended;
+    final entering =
+        !_isFocused &&
+            _isNearBottom &&
+            !jumpToBottom &&
+            !_isLoading &&
+            _appendsOneMessage(previousMessages, messages)
+        ? messages.last.id
+        : null;
     _update(() {
       _messages = messages;
+      _enteringMessageId = entering;
       _reading._followUnreadDivider();
       _messageDataRevision++;
       // Older insertions keep every newer message in place; the list detects
@@ -981,6 +996,10 @@ class ChatTimeline extends ChangeNotifier {
     _host.resolveDraftTargetFromTimeline();
     _onMessagesApplied();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Its row was built in this frame, or not at all.
+      if (_enteringMessageId == entering) {
+        _enteringMessageId = null;
+      }
       if (!context.mounted) {
         return;
       }
@@ -1122,6 +1141,24 @@ class ChatTimeline extends ChangeNotifier {
     }
     for (var index = 0; index < next.length; index++) {
       if (!identical(previous[index], next[index])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Whether [next] is [previous] with one more message at its end. The
+  /// messages are compared by what they are and not by identity, as the one
+  /// that was last is read anew when another follows it.
+  static bool _appendsOneMessage(
+    List<ChatMessage> previous,
+    List<ChatMessage> next,
+  ) {
+    if (previous.isEmpty || next.length != previous.length + 1) {
+      return false;
+    }
+    for (var index = 0; index < previous.length; index++) {
+      if (previous[index].id != next[index].id) {
         return false;
       }
     }

@@ -3,6 +3,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_controller.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_page.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 /// Announces new requests to join below the room header to the members who
 /// may answer them. Dismissing it marks the requests as seen, as opening the
@@ -47,47 +48,49 @@ class _KnockRequestsBannerState extends State<KnockRequestsBanner> {
       builder: (context, _) {
         final unseen = _controller.unseen;
         if (unseen.isEmpty) {
-          return const SizedBox.shrink();
+          return const MotionReveal(child: null);
         }
         final l10n = context.l10n;
         final colorScheme = Theme.of(context).colorScheme;
         final textTheme = Theme.of(context).textTheme;
         final first = unseen.first;
-        return Material(
-          color: colorScheme.secondaryContainer,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-            child: Row(
-              children: [
-                Avatar(
-                  name: first.name,
-                  avatarUrl: first.avatarUrl,
-                  radius: 16,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    unseen.length == 1
-                        ? l10n.knockRequestsBannerOne(first.name)
-                        : l10n.knockRequestsBannerMany(unseen.length),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.onSecondaryContainer,
+        return MotionReveal(
+          child: Material(
+            color: colorScheme.secondaryContainer,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+              child: Row(
+                children: [
+                  Avatar(
+                    name: first.name,
+                    avatarUrl: first.avatarUrl,
+                    radius: 16,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      unseen.length == 1
+                          ? l10n.knockRequestsBannerOne(first.name)
+                          : l10n.knockRequestsBannerMany(unseen.length),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: colorScheme.onSecondaryContainer,
+                      ),
                     ),
                   ),
-                ),
-                TextButton(
-                  onPressed: _view,
-                  child: Text(l10n.knockRequestsView),
-                ),
-                IconButton(
-                  tooltip: l10n.knockRequestsDismiss,
-                  color: colorScheme.onSecondaryContainer,
-                  icon: const Icon(Icons.close),
-                  onPressed: () => _controller.markSeen(unseen),
-                ),
-              ],
+                  TextButton(
+                    onPressed: _view,
+                    child: Text(l10n.knockRequestsView),
+                  ),
+                  IconButton(
+                    tooltip: l10n.knockRequestsDismiss,
+                    color: colorScheme.onSecondaryContainer,
+                    icon: const Icon(Icons.close),
+                    onPressed: () => _controller.markSeen(unseen),
+                  ),
+                ],
+              ),
             ),
           ),
         );

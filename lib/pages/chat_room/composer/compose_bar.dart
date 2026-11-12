@@ -36,6 +36,7 @@ import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/composer/attachment_send_sheet.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/motion_animated_size.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 part 'compose_voice_recording.dart';
 
@@ -182,23 +183,25 @@ class ComposeBar extends StatelessWidget {
                   when editingMessage == null) ...[
                 _PendingEditBanner(onPressed: onResume),
               ],
-              if (editingMessage != null) ...[
-                _ComposeModePreview(
-                  message: editingMessage!,
-                  mode: _ComposeMode.edit,
-                  chatFontScale: chatFontScale,
-                  onCancel: onCancelEdit,
-                ),
-                const SizedBox(height: 8),
-              ] else if (replyingToMessage != null) ...[
-                _ComposeModePreview(
-                  message: replyingToMessage!,
-                  mode: _ComposeMode.reply,
-                  chatFontScale: chatFontScale,
-                  onCancel: onCancelReply,
-                ),
-                const SizedBox(height: 8),
-              ],
+              MotionReveal(
+                pace: RevealPace.strip,
+                alignment: Alignment.bottomCenter,
+                child: switch ((editingMessage, replyingToMessage)) {
+                  (final message?, _) => _ComposeModePreviewStrip(
+                    message: message,
+                    mode: _ComposeMode.edit,
+                    chatFontScale: chatFontScale,
+                    onCancel: onCancelEdit,
+                  ),
+                  (null, final message?) => _ComposeModePreviewStrip(
+                    message: message,
+                    mode: _ComposeMode.reply,
+                    chatFontScale: chatFontScale,
+                    onCancel: onCancelReply,
+                  ),
+                  (null, null) => null,
+                },
+              ),
               _ComposeFormattingToolbar(
                 textController: textController,
                 focusNode: focusNode,
@@ -334,6 +337,39 @@ Widget pendingVoiceControlsForTesting({
   onClear: onClear,
 );
 
+/// The preview above the input, which fades over to the next one when the
+/// user turns to another message while it is open.
+class _ComposeModePreviewStrip extends StatelessWidget {
+  final ChatMessage message;
+  final _ComposeMode mode;
+  final double chatFontScale;
+  final VoidCallback onCancel;
+
+  const _ComposeModePreviewStrip({
+    required this.message,
+    required this.mode,
+    required this.chatFontScale,
+    required this.onCancel,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: AnimatedSwitcher(
+        duration: Motion.of(context).short2,
+        child: _ComposeModePreview(
+          key: ValueKey((mode, message.id)),
+          message: message,
+          mode: mode,
+          chatFontScale: chatFontScale,
+          onCancel: onCancel,
+        ),
+      ),
+    );
+  }
+}
+
 class _ComposeModePreview extends StatelessWidget {
   static const double _cancelButtonWidth = 34;
   static const double _cancelButtonEndInset = 6;
@@ -344,6 +380,7 @@ class _ComposeModePreview extends StatelessWidget {
   final VoidCallback onCancel;
 
   const _ComposeModePreview({
+    super.key,
     required this.message,
     required this.mode,
     required this.chatFontScale,
