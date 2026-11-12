@@ -449,13 +449,39 @@ pub(super) async fn fetch_bytes(
     uri: &MxcUri,
     copy: Copy,
 ) -> Result<Vec<u8>, TransferError> {
+    fetch_bytes_within(net, uri, copy, u64::MAX).await
+}
+
+/// Like [`fetch_bytes`], refusing with [`TransferFailure::TooLarge`] what is
+/// larger than `limit`: as soon as the server says so, or as soon as more
+/// arrived, whatever it said.
+pub(super) async fn fetch_bytes_within(
+    net: &Net,
+    uri: &MxcUri,
+    copy: Copy,
+    limit: u64,
+) -> Result<Vec<u8>, TransferError> {
     let url = media_url(net, uri, copy).await?;
     let mut response = net
         .send_streamed(Retry::RateLimits, |client, token| get(client, &url, token))
         .await
         .map_err(|error| TransferError::from_net("Download failed", &error))?;
+    read_within(&mut response, limit).await
+}
+
+async fn read_within(response: &mut Response, limit: u64) -> Result<Vec<u8>, TransferError> {
+    let too_large = || TransferError::new(TransferFailure::TooLarge, "The download is too large");
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit)
+    {
+        return Err(too_large());
+    }
     let mut bytes = Vec::new();
-    while let Some(chunk) = next_chunk(&mut response).await? {
+    while let Some(chunk) = next_chunk(response).await? {
+        if (bytes.len() + chunk.len()) as u64 > limit {
+            return Err(too_large());
+        }
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
@@ -494,11 +520,7 @@ async fn one_thumbnail(net: &Net, uri: &MxcUri, size: u32) -> Result<Vec<u8>, Tr
         })
         .await
         .map_err(|error| TransferError::from_net("Download failed", &error))?;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = next_chunk(&mut response).await? {
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
+    read_within(&mut response, u64::MAX).await
 }
 
 fn decryption_error(error: impl std::fmt::Display) -> TransferError {

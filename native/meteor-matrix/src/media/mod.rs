@@ -34,11 +34,11 @@ pub use files::FileRequest;
 pub use images::MessageImageFormat;
 pub(crate) use imported::{ImportedAttachment, stage_imported};
 pub use outbox::Recipe;
-pub use pack_copy::PackCopy;
 pub use outgoing::{
     AttachmentBytes, Destination, FileAttachment, ImageAttachment, PictureAttachment,
     VideoAttachment, VideoThumbnailFile, VoiceAttachment,
 };
+pub use pack_copy::PackCopy;
 
 use crate::accounts::{Account, AccountEvent, AccountTasks, events::MediaFileProgress};
 use disk_cache::DiskCache;

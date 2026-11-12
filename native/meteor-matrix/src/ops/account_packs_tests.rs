@@ -152,7 +152,12 @@ fn inserting_images_preserves_unknown_fields_and_dedups_shortcodes() {
         "images": {"cat": {"url": "mxc://example.org/old", "x.extra": "keep"}}
     });
 
-    insert_image(&mut pack, &image(" :cat face: ", "mxc://example.org/new"), None).ok();
+    insert_image(
+        &mut pack,
+        &image(" :cat face: ", "mxc://example.org/new"),
+        None,
+    )
+    .ok();
     assert_eq!(pack["pack"]["x.custom"], json!(1));
     assert_eq!(pack["images"]["cat"]["x.extra"], json!("keep"));
     assert_eq!(
@@ -637,9 +642,56 @@ async fn a_copy_made_elsewhere_meanwhile_is_not_added_twice() -> Result<(), HubE
 
     add_message_image_to_user_pack(&account, source, image("again", ""), None).await?;
 
+    assert!(requests(&app, "/download/").is_empty());
+    assert!(app.server.state().uploads.is_empty());
     assert_eq!(pack_saves(&app), 0);
     assert_eq!(saved_pack(&app), elsewhere);
     Ok(())
+}
+
+/// Sync has not brought the pack the first one saved.
+#[tokio::test]
+async fn a_picture_added_again_right_away_is_not_uploaded_again() -> Result<(), HubError> {
+    let (app, account) = signed_in("packs_encrypted_unsynced").await;
+    let source = served_encrypted(&app, "secret", &picture());
+
+    add_message_image_to_user_pack(&account, source.clone(), image("cat", ""), None).await?;
+    let packs = add_message_image_to_user_pack(&account, source, image("again", ""), None).await?;
+
+    assert_eq!(app.server.state().uploads.len(), 1);
+    assert_eq!(pack_saves(&app), 1);
+    assert_eq!(packs[0].images.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_picture_added_twice_at_once_is_uploaded_once() -> Result<(), HubError> {
+    let (app, account) = signed_in("packs_encrypted_at_once").await;
+    let source = served_encrypted(&app, "secret", &picture());
+
+    let (first, second) = tokio::join!(
+        add_message_image_to_user_pack(&account, source.clone(), image("cat", ""), None),
+        add_message_image_to_user_pack(&account, source, image("again", ""), None),
+    );
+
+    first?;
+    second?;
+    assert_eq!(app.server.state().uploads.len(), 1);
+    assert_eq!(pack_saves(&app), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_picture_that_cannot_be_told_free_of_metadata_is_not_uploaded() {
+    let (app, account) = signed_in("packs_encrypted_unreadable").await;
+    let source = served_encrypted(&app, "secret", b"no picture this app can read");
+
+    let added = add_message_image_to_user_pack(&account, source, image("cat", ""), None).await;
+
+    let refusal = added.err().map(|error| error.code);
+    assert_eq!(refusal, Some(ErrorCode::MetadataNotRemovable));
+    assert!(app.server.state().uploads.is_empty());
+    assert_eq!(pack_saves(&app), 0);
 }
 
 #[tokio::test]
@@ -680,7 +732,10 @@ async fn a_picture_without_a_shortcode_is_refused_before_it_is_fetched() {
 
     let added = add_message_image_to_user_pack(&account, source, image(" ", ""), None).await;
 
-    assert_eq!(added.err().map(|error| error.code), Some(ErrorCode::Invalid));
+    assert_eq!(
+        added.err().map(|error| error.code),
+        Some(ErrorCode::Invalid)
+    );
     assert!(requests(&app, "/download/").is_empty());
     assert!(app.server.state().uploads.is_empty());
 }

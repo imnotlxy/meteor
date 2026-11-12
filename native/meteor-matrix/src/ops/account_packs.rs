@@ -103,27 +103,27 @@ pub async fn add_message_image_to_user_pack(
         MediaSource::Encrypted(file) => *file,
     };
     let original = file.url.to_string();
-    // Asked before anything is uploaded: a second copy would stay on the
-    // server with nothing pointing at it.
-    let user_pack = stored_account_data(&session, USER_EMOTES).await;
-    if is_in_pack(&user_pack, &original) {
-        let emote_rooms = stored_account_data(&session, EMOTE_ROOMS).await;
-        return collect_image_packs(account, &session, room_id, &user_pack, &emote_rooms).await;
+    // One flow from reading the pack to saving it: a picture added twice at
+    // once, or again before sync brought the first, is then found in the
+    // pack before a second copy goes to the server with nothing pointing at
+    // it, and so is one another device added.
+    let _edit = session.account.edits.lock().await;
+    let mut user_pack = fetched_account_data(account, &session, USER_EMOTES).await?;
+    if !is_in_pack(&user_pack, &original) {
+        let copy = session.media.pack_copy(file).await?;
+        (image.width, image.height) = (Some(copy.dimensions.0), Some(copy.dimensions.1));
+        image.mime_type = Some(copy.mime_type);
+        image.size = Some(copy.bytes.len() as u64);
+        let mut request = create_content::v3::Request::new(copy.bytes);
+        request.content_type = image.mime_type.clone();
+        let response = ask(account, &session, request, "Failed to upload image").await?;
+        image.url = response.content_uri.to_string();
+        if insert_image(&mut user_pack, &image, Some(&original))? == PackEdit::Changed {
+            save_account_data(account, &session, USER_EMOTES, &user_pack).await?;
+        }
     }
-    let copy = session.media.pack_copy(file).await?;
-    if let Some((width, height)) = copy.dimensions {
-        (image.width, image.height) = (Some(width), Some(height));
-    }
-    image.mime_type = copy.mime_type.or(image.mime_type);
-    image.size = Some(copy.bytes.len() as u64);
-    let mut request = create_content::v3::Request::new(copy.bytes);
-    request.content_type = image.mime_type.clone();
-    let response = ask(account, &session, request, "Failed to upload image").await?;
-    image.url = response.content_uri.to_string();
-    edit_user_pack(account, room_id, |pack| {
-        insert_image(pack, &image, Some(&original))
-    })
-    .await
+    let emote_rooms = stored_account_data(&session, EMOTE_ROOMS).await;
+    collect_image_packs(account, &session, room_id, &user_pack, &emote_rooms).await
 }
 
 /// Everything that can refuse the image is checked before it is uploaded,
