@@ -7233,6 +7233,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appLockOpenApp => 'Too many wrong PINs. Open Meteor to go on.';
 
   @override
+  String get appLockOpenAppToSignOut =>
+      'Signing out did not finish. Open Meteor to go on.';
+
+  @override
+  String get appLockAttemptNotCounted =>
+      'This attempt could not be saved, so the PIN was not checked. Try again.';
+
+  @override
   String get appLockUnlockReason => 'Unlock Meteor';
 }
 
@@ -14122,6 +14130,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get appLockOpenApp => 'PIN 输错次数过多。请打开 Meteor 继续。';
+
+  @override
+  String get appLockOpenAppToSignOut => '退出登录未完成。请打开 Meteor 继续。';
+
+  @override
+  String get appLockAttemptNotCounted => '无法保存这次尝试，因此没有验证 PIN。请重试。';
 
   @override
   String get appLockUnlockReason => '解锁 Meteor';

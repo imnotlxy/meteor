@@ -20,22 +20,16 @@ using winrt::Windows::Security::Credentials::UI::UserConsentVerifier;
 using winrt::Windows::Security::Credentials::UI::
     UserConsentVerifierAvailability;
 
-// What an answer posted to the window carries in its LPARAM.
-enum class Answer : LPARAM {
-  kNoBiometrics,
-  kWindowsHello,
-  kSuccess,
-  kCancelled,
-  kFailed,
-  kUnavailable,
-};
-
 // The same number in every process, and never one another plugin or the
 // runner picked for its own messages.
 UINT AnswerMessage() {
   static const UINT message =
       ::RegisterWindowMessageW(L"cc.lxy.meteor.app_lock.answer");
   return message;
+}
+
+void Wake(HWND window) {
+  ::PostMessageW(window, AnswerMessage(), 0, 0);
 }
 
 flutter::EncodableValue Encoded(Answer answer) {
@@ -129,16 +123,17 @@ void AppLockChannel::CheckAvailability(std::unique_ptr<Result> result) {
   }
   try {
     const auto operation = UserConsentVerifier::CheckAvailabilityAsync();
-    const WPARAM request = Keep(std::move(result));
-    operation.Completed([window, request](const auto& finished,
-                                          AsyncStatus status) {
+    const auto request =
+        Keep(RequestKind::kAvailability, std::move(result));
+    operation.Completed([window, request, answers = answers_](
+                            const auto& finished, AsyncStatus status) {
       auto answer = Answer::kNoBiometrics;
       if (status == AsyncStatus::Completed &&
           finished.GetResults() == UserConsentVerifierAvailability::Available) {
         answer = Answer::kWindowsHello;
       }
-      ::PostMessageW(window, AnswerMessage(), request,
-                     static_cast<LPARAM>(answer));
+      answers->Complete(request, RequestKind::kAvailability, answer);
+      Wake(window);
     });
   } catch (const winrt::hresult_error&) {
     if (result) {
@@ -165,15 +160,16 @@ void AppLockChannel::Authenticate(const std::string& reason,
         window, static_cast<HSTRING>(winrt::get_abi(message)),
         winrt::guid_of<IAsyncOperation<UserConsentVerificationResult>>(),
         winrt::put_abi(operation)));
-    const WPARAM request = Keep(std::move(result));
-    operation.Completed(
-        [window, request](const auto& finished, AsyncStatus status) {
-          const auto answer = status == AsyncStatus::Completed
-                                  ? AnswerOf(finished.GetResults())
-                                  : Answer::kFailed;
-          ::PostMessageW(window, AnswerMessage(), request,
-                         static_cast<LPARAM>(answer));
-        });
+    const auto request =
+        Keep(RequestKind::kAuthentication, std::move(result));
+    operation.Completed([window, request, answers = answers_](
+                            const auto& finished, AsyncStatus status) {
+      const auto answer = status == AsyncStatus::Completed
+                              ? AnswerOf(finished.GetResults())
+                              : Answer::kFailed;
+      answers->Complete(request, RequestKind::kAuthentication, answer);
+      Wake(window);
+    });
   } catch (const winrt::hresult_error&) {
     if (result) {
       result->Success(Encoded(Answer::kUnavailable));
@@ -181,8 +177,9 @@ void AppLockChannel::Authenticate(const std::string& reason,
   }
 }
 
-WPARAM AppLockChannel::Keep(std::unique_ptr<Result> result) {
-  const WPARAM request = next_request_++;
+AnswerQueue::Request AppLockChannel::Keep(RequestKind kind,
+                                          std::unique_ptr<Result> result) {
+  const auto request = answers_->Begin(kind);
   waiting_[request] = std::move(result);
   return request;
 }
@@ -194,13 +191,15 @@ std::optional<LRESULT> AppLockChannel::HandleWindowMessage(HWND window,
   if (message != AnswerMessage()) {
     return std::nullopt;
   }
-  const auto found = waiting_.find(wparam);
-  if (found == waiting_.end()) {
-    return std::nullopt;
+  for (const auto& [request, answer] : answers_->TakeCompleted()) {
+    const auto found = waiting_.find(request);
+    if (found == waiting_.end()) {
+      continue;
+    }
+    const auto result = std::move(found->second);
+    waiting_.erase(found);
+    result->Success(Encoded(answer));
   }
-  const auto result = std::move(found->second);
-  waiting_.erase(found);
-  result->Success(Encoded(static_cast<Answer>(lparam)));
   return 0;
 }
 

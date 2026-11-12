@@ -151,11 +151,11 @@ class MeteorApp {
 
   static Future<void> _seedAppLock(String dataDir, String pin) async {
     await Directory(dataDir).create(recursive: true);
-    await AppLockStore(dataDir).write(
-      AppLockRecord(
-        pin: await PinHash.of(pin, salt: Uint8List.fromList([5, 4, 3, 2, 1])),
-      ),
+    final record = AppLockRecord(
+      pin: await PinHash.of(pin, salt: Uint8List.fromList([5, 4, 3, 2, 1])),
     );
+    await AppLockStore(dataDir)
+        .transaction((transaction) => transaction.write(record));
   }
 
   /// Types [pin] on the PIN pad of the lock screen or of setting a PIN up.
@@ -170,12 +170,12 @@ class MeteorApp {
   /// window sway does not show gets no frames to wait with.
   Future<void> leaveFor(Duration away) async {
     final binding = _tester.binding;
-    final left = AppLockController.debugClock?.call() ?? DateTime.now();
+    final left = AppLockController.debugClock?.call() ?? Duration.zero;
     AppLockController.debugClock = () => left;
     addTearDown(() => AppLockController.debugClock = null);
     binding.handleAppLifecycleStateChanged(ui.AppLifecycleState.inactive);
     binding.handleAppLifecycleStateChanged(ui.AppLifecycleState.hidden);
-    AppLockController.debugClock = () => left.add(away);
+    AppLockController.debugClock = () => left + away;
     binding.handleAppLifecycleStateChanged(ui.AppLifecycleState.inactive);
     binding.handleAppLifecycleStateChanged(ui.AppLifecycleState.resumed);
     await _tester.pump();

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:meteor/services/app_lock/app_lock_store.dart';
+import 'package:meteor/services/app_lock/boot_clock.dart';
 import 'package:meteor/services/app_lock/pin_hash.dart';
 import 'package:meteor_app_lock/meteor_app_lock.dart';
 
@@ -52,6 +53,28 @@ class AppLockSystem {
       return;
     }
   }
+
+  /// Tells the system that what the app draws now may be seen: it keeps a
+  /// cover over the app from when it left until this. Until a frame built
+  /// after this call is on the surface, that still holds what the app showed
+  /// when it left. The engine takes a second frame only once the first one
+  /// has gone to be drawn, so the cover stays for two.
+  Future<void> showContent() async {
+    if (!MeteorAppLock.coversContent) {
+      return;
+    }
+    final binding = WidgetsBinding.instance;
+    await binding.endOfFrame;
+    binding.scheduleFrame();
+    await binding.endOfFrame;
+    try {
+      await MeteorAppLock.showContent();
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+  }
 }
 
 /// For the share extension, whose lock only knows the PIN.
@@ -69,6 +92,9 @@ class PinOnlyAppLockSystem extends AppLockSystem {
 
   @override
   Future<void> hideFromAppSwitcher(bool hidden) async {}
+
+  @override
+  Future<void> showContent() async {}
 }
 
 /// How entering a PIN on the lock screen ended.
@@ -76,8 +102,12 @@ enum PinUnlockResult {
   unlocked,
   wrong,
 
-  /// It was the last attempt, and every account is being signed out.
+  /// It was the last attempt, or a sign-out is owed already: no PIN is taken
+  /// any more.
   attemptsExhausted,
+
+  /// The attempt could not be counted on disk, so the PIN was not looked at.
+  notCounted,
 }
 
 /// Where signing out of every account stands, which the lock does after the
@@ -90,11 +120,17 @@ enum AppLockSignOut { none, running, failed }
 /// The lock belongs to the app, not to an account. It shuts on every start
 /// and when the app returns after [gracePeriod] in the background; sync and
 /// notifications go on behind it. The numbers are Element X's.
+///
+/// What is in memory is only a copy of the record on disk, which the share
+/// extension changes too. Every change reads the record anew inside a
+/// transaction of the store, and a wrong PIN is counted there before the PIN
+/// is looked at, so that neither a second process nor a disk that takes no
+/// writes hands out attempts.
 class AppLockController extends ChangeNotifier {
   AppLockController({
     required this._store,
     this._system = const AppLockSystem(),
-    DateTime Function()? clock,
+    Duration? Function()? clock,
     this._pinIterations = PinHash.defaultIterations,
   }) : _clock = clock ?? _defaultClock;
 
@@ -105,30 +141,32 @@ class AppLockController extends ChangeNotifier {
   /// PINs anyone would try first.
   static const forbiddenPins = {'0000', '1234'};
 
-  /// Replaces the wall clock, for scenarios that run the whole app and
-  /// cannot wait out [gracePeriod].
+  /// Replaces the clock, for scenarios that run the whole app and cannot
+  /// wait out [gracePeriod].
   @visibleForTesting
-  static DateTime Function()? debugClock;
+  static Duration? Function()? debugClock;
 
-  static DateTime _defaultClock() => (debugClock ?? DateTime.now)();
+  static Duration? _defaultClock() => (debugClock ?? readBootClock)();
 
   static bool isPinAllowed(String pin) => !forbiddenPins.contains(pin);
 
   final AppLockStore _store;
   final AppLockSystem _system;
 
-  /// The wall clock rather than a stopwatch, which stands still on some
-  /// systems while the device sleeps.
-  final DateTime Function() _clock;
+  /// Time since the device started, or null when that cannot be told.
+  final Duration? Function() _clock;
   final int _pinIterations;
   final _random = Random.secure();
 
   AppLockRecord? _record;
   bool _isLocked = false;
+  bool _countingFailed = false;
   BiometricKind? _biometricKind;
   AppLockSignOut _signOut = AppLockSignOut.none;
-  DateTime? _backgroundedAt;
+  bool _isAway = false;
+  Duration? _leftAt;
   Future<void> Function()? _signOutEverywhere;
+  bool _isDisposed = false;
 
   bool get isEnabled => _record != null;
   bool get isLocked => _isLocked;
@@ -137,8 +175,13 @@ class AppLockController extends ChangeNotifier {
       max(0, maxAttempts - (_record?.failedAttempts ?? 0));
   int get failedAttempts => _record?.failedAttempts ?? 0;
 
-  /// No PIN is taken any more: the accounts are to be signed out.
-  bool get attemptsExhausted => isEnabled && remainingAttempts == 0;
+  /// No PIN is taken any more and nothing unlocks: the accounts are to be
+  /// signed out, after the last wrong PIN or because the user said so.
+  bool get signOutOwed => _isOwed(_record);
+
+  /// The last PIN was not looked at, because the attempt could not be
+  /// counted on disk. The next one is looked at if it can be.
+  bool get countingFailed => _countingFailed;
 
   /// What the device could unlock with, whether or not the user wants it to.
   BiometricKind? get biometricKind => _biometricKind;
@@ -146,14 +189,15 @@ class AppLockController extends ChangeNotifier {
 
   /// Whether the lock screen offers the fingerprint or face.
   bool get canUnlockWithBiometrics =>
-      _isLocked &&
-      biometricsEnabled &&
-      _biometricKind != null &&
-      !attemptsExhausted;
+      _isLocked && biometricsEnabled && _biometricKind != null && !signOutOwed;
 
   /// Whether this process can sign the accounts out. The share extension
   /// cannot, and leaves that to the app.
   bool get canSignOut => _signOutEverywhere != null;
+
+  static bool _isOwed(AppLockRecord? record) =>
+      record != null &&
+      (record.signOutPending || record.failedAttempts >= maxAttempts);
 
   /// Call before the first frame: an app that is locked must not draw
   /// anything else first.
@@ -181,54 +225,119 @@ class AppLockController extends ChangeNotifier {
 
   void handleLifecycle(AppLifecycleState state) {
     switch (state) {
-      // Losing focus, a system dialog or the fingerprint prompt make the app
-      // inactive while it is still on screen, which is not being away.
-      case AppLifecycleState.inactive:
-        return;
       case AppLifecycleState.hidden ||
           AppLifecycleState.paused ||
           AppLifecycleState.detached:
-        _backgroundedAt ??= _clock();
+        if (!_isAway) {
+          _isAway = true;
+          _leftAt = _clock();
+        }
+      // Losing focus, a system dialog or the fingerprint prompt make the app
+      // inactive while it is still on screen, which is not being away. Coming
+      // back, it is on screen again from here on, focused or not.
+      case AppLifecycleState.inactive:
+        if (_isAway) {
+          _comeBack();
+        }
       case AppLifecycleState.resumed:
-        final since = _backgroundedAt;
-        _backgroundedAt = null;
-        if (since == null || !isEnabled) {
-          return;
-        }
-        unawaited(refreshBiometricKind());
-        unawaited(_adoptAttemptsFromDisk());
-        final away = _clock().difference(since);
-        // A clock set back while the app was away must not keep it open.
-        if (!_isLocked && (away >= gracePeriod || away.isNegative)) {
-          _isLocked = true;
-          notifyListeners();
-        }
+        _comeBack();
     }
   }
 
-  /// Checks [pin] and unlocks, or counts a failed attempt. The count is on
-  /// disk before the answer is.
+  void _comeBack() {
+    final wasAway = _isAway;
+    final leftAt = _leftAt;
+    _isAway = false;
+    _leftAt = null;
+    if (!isEnabled) {
+      return;
+    }
+    if (wasAway) {
+      final now = _clock();
+      // Without two readings there is nothing to compare, and one that went
+      // backwards is no measure of anything.
+      final wasBriefly =
+          leftAt != null &&
+          now != null &&
+          now >= leftAt &&
+          now - leftAt < gracePeriod;
+      if (!_isLocked && !wasBriefly) {
+        _isLocked = true;
+        notifyListeners();
+      }
+      unawaited(refreshBiometricKind());
+      unawaited(_adoptFromDisk());
+    }
+    // Only now that it is decided what the next frame shows.
+    unawaited(_system.showContent());
+  }
+
+  /// Checks [pin] and unlocks, or counts a failed attempt. The attempt is
+  /// counted on disk before the PIN is looked at, and taken back when the PIN
+  /// was right.
   Future<PinUnlockResult> unlockWithPin(String pin) async {
-    final record = _record;
-    if (record == null || !_isLocked) {
+    if (_record == null || !_isLocked) {
       return PinUnlockResult.unlocked;
     }
-    if (attemptsExhausted) {
-      return PinUnlockResult.attemptsExhausted;
+    final PinUnlockResult result;
+    try {
+      result = await _store.transaction((transaction) async {
+        final record = transaction.record;
+        _record = record;
+        if (record == null) {
+          return PinUnlockResult.unlocked;
+        }
+        if (_isOwed(record)) {
+          return PinUnlockResult.attemptsExhausted;
+        }
+        final counted = record.copyWith(
+          failedAttempts: record.failedAttempts + 1,
+        );
+        try {
+          await transaction.write(counted);
+        } on FileSystemException catch (error) {
+          debugPrint('AppLockController: counting the attempt failed: $error');
+          return PinUnlockResult.notCounted;
+        }
+        _record = counted;
+        if (await record.pin.matches(pin)) {
+          final cleared = record.copyWith(failedAttempts: 0);
+          await _writeIfPossible(transaction, cleared);
+          _record = transaction.record;
+          return PinUnlockResult.unlocked;
+        }
+        if (!_isOwed(counted)) {
+          return PinUnlockResult.wrong;
+        }
+        // The count alone says as much; this only says it plainly.
+        await _writeIfPossible(
+          transaction,
+          counted.copyWith(signOutPending: true),
+        );
+        _record = transaction.record;
+        return PinUnlockResult.attemptsExhausted;
+      });
+    } on FileSystemException catch (error) {
+      debugPrint('AppLockController: the lock record is out of reach: $error');
+      _countingFailed = true;
+      notifyListeners();
+      return PinUnlockResult.notCounted;
     }
-    if (await record.pin.matches(pin)) {
-      await _unlock();
+    _countingFailed = result == PinUnlockResult.notCounted;
+    if (_record == null) {
+      _forget();
       return PinUnlockResult.unlocked;
     }
-    final failed = record.copyWith(failedAttempts: record.failedAttempts + 1);
-    _record = failed;
-    await _save(failed);
+    switch (result) {
+      case PinUnlockResult.unlocked:
+        _isLocked = false;
+      case PinUnlockResult.attemptsExhausted:
+        unawaited(resumeSignOut());
+      case PinUnlockResult.wrong || PinUnlockResult.notCounted:
+        break;
+    }
     notifyListeners();
-    if (!attemptsExhausted) {
-      return PinUnlockResult.wrong;
-    }
-    unawaited(signOutEverywhere());
-    return PinUnlockResult.attemptsExhausted;
+    return result;
   }
 
   Future<BiometricOutcome> unlockWithBiometrics({
@@ -244,9 +353,7 @@ class AppLockController extends ChangeNotifier {
     );
     switch (outcome) {
       case BiometricOutcome.success:
-        if (canUnlockWithBiometrics) {
-          await _unlock();
-        }
+        await _unlockAfterBiometrics();
       case BiometricOutcome.unavailable:
         await refreshBiometricKind();
       case BiometricOutcome.cancelled || BiometricOutcome.failed:
@@ -262,12 +369,16 @@ class AppLockController extends ChangeNotifier {
     final salt = Uint8List.fromList(
       List.generate(16, (_) => _random.nextInt(256)),
     );
-    final record = AppLockRecord(
-      pin: await PinHash.of(pin, salt: salt, iterations: _pinIterations),
-      biometrics: biometricsEnabled,
-    );
-    await _store.write(record);
-    _record = record;
+    final hash = await PinHash.of(pin, salt: salt, iterations: _pinIterations);
+    _record = await _store.transaction((transaction) async {
+      await transaction.write(
+        AppLockRecord(
+          pin: hash,
+          biometrics: transaction.record?.biometrics ?? false,
+        ),
+      );
+      return transaction.record;
+    });
     notifyListeners();
     unawaited(_system.hideFromAppSwitcher(true));
     unawaited(refreshBiometricKind());
@@ -276,19 +387,19 @@ class AppLockController extends ChangeNotifier {
   /// Turns the lock off. Throws a [FileSystemException] when the record
   /// cannot be removed.
   Future<void> disable() async {
-    await _store.delete();
+    await _store.transaction((transaction) => transaction.delete());
     _forget();
   }
 
   /// Lets the fingerprint or face unlock, once the system has recognized
-  /// the user, or stops it. Returns how asking the system went.
+  /// the user, or stops it. Returns how asking the system went. Throws a
+  /// [FileSystemException] when the choice cannot be stored.
   Future<BiometricOutcome> setBiometricsEnabled(
     bool enabled, {
     required String reason,
     required String cancelLabel,
   }) async {
-    final record = _record;
-    if (record == null) {
+    if (_record == null) {
       return BiometricOutcome.unavailable;
     }
     if (enabled) {
@@ -300,17 +411,28 @@ class AppLockController extends ChangeNotifier {
         return outcome;
       }
     }
-    final changed = (_record ?? record).copyWith(biometrics: enabled);
-    await _store.write(changed);
-    _record = changed;
+    final record = await _store.transaction((transaction) async {
+      final record = transaction.record;
+      if (record != null) {
+        await transaction.write(record.copyWith(biometrics: enabled));
+      }
+      return transaction.record;
+    });
+    if (record == null) {
+      _forget();
+      return BiometricOutcome.unavailable;
+    }
+    _record = record;
     notifyListeners();
     return BiometricOutcome.success;
   }
 
   /// Signs every account out and turns the lock off: what follows the last
-  /// wrong PIN, and the way out for someone who forgot theirs. A failure
-  /// leaves the app locked with [signOut] at [AppLockSignOut.failed], to be
-  /// tried again when the user says so.
+  /// wrong PIN, and the way out for someone who forgot theirs. That this is
+  /// owed goes to disk before the first account is signed out, and from then
+  /// on nothing unlocks, in this process or the next. A failure leaves the
+  /// app locked with [signOut] at [AppLockSignOut.failed], to be tried again
+  /// when the user says so.
   Future<void> signOutEverywhere() async {
     final signOutEverywhere = _signOutEverywhere;
     if (signOutEverywhere == null || _signOut == AppLockSignOut.running) {
@@ -319,8 +441,20 @@ class AppLockController extends ChangeNotifier {
     _signOut = AppLockSignOut.running;
     notifyListeners();
     try {
-      await signOutEverywhere();
-      await _store.delete();
+      final owed = await _store.transaction((transaction) async {
+        final record = transaction.record;
+        if (record != null && !record.signOutPending) {
+          await transaction.write(record.copyWith(signOutPending: true));
+        }
+        return transaction.record;
+      });
+      if (owed != null) {
+        _record = owed;
+        _isLocked = true;
+        notifyListeners();
+        await signOutEverywhere();
+        await _store.transaction((transaction) => transaction.delete());
+      }
     } on Object catch (error) {
       debugPrint('AppLockController: signing out failed: $error');
       _signOut = AppLockSignOut.failed;
@@ -331,48 +465,76 @@ class AppLockController extends ChangeNotifier {
     _forget();
   }
 
-  /// Goes on with a sign-out that the last wrong PIN started and that did
-  /// not finish, in this process or in the one before.
+  /// Goes on with a sign-out that is owed and does not run: one that did not
+  /// finish in the process before, or that the share extension's last wrong
+  /// PIN left to the app.
   Future<void> resumeSignOut() async {
-    if (attemptsExhausted && _signOut == AppLockSignOut.none) {
+    if (signOutOwed && _signOut == AppLockSignOut.none) {
       await signOutEverywhere();
     }
   }
 
-  /// The share extension asks for the PIN in a process of its own, and its
-  /// wrong attempts count here too.
-  Future<void> _adoptAttemptsFromDisk() async {
-    final onDisk = await _store.read();
-    final record = _record;
-    if (onDisk == null ||
-        record == null ||
-        onDisk.failedAttempts <= record.failedAttempts) {
+  /// The share extension asks for the PIN in a process of its own, and what
+  /// it counted or the app changed meanwhile holds here too.
+  Future<void> _adoptFromDisk() async {
+    final AppLockRecord? onDisk;
+    try {
+      onDisk = await _store.transaction(
+        (transaction) async => transaction.record,
+      );
+    } on FileSystemException catch (error) {
+      debugPrint('AppLockController: the lock record is out of reach: $error');
       return;
     }
-    _record = record.copyWith(failedAttempts: onDisk.failedAttempts);
-    if (attemptsExhausted) {
+    if (onDisk == null) {
+      if (_record != null) {
+        _forget();
+      }
+      return;
+    }
+    _record = onDisk;
+    if (signOutOwed) {
       _isLocked = true;
     }
     notifyListeners();
     await resumeSignOut();
   }
 
-  Future<void> _unlock() async {
-    final record = _record;
-    _isLocked = false;
-    if (record != null && record.failedAttempts != 0) {
-      final cleared = record.copyWith(failedAttempts: 0);
-      _record = cleared;
-      await _save(cleared);
+  Future<void> _unlockAfterBiometrics() async {
+    try {
+      _record = await _store.transaction((transaction) async {
+        final record = transaction.record;
+        if (record != null && !_isOwed(record) && record.failedAttempts != 0) {
+          await _writeIfPossible(
+            transaction,
+            record.copyWith(failedAttempts: 0),
+          );
+        }
+        return transaction.record;
+      });
+    } on FileSystemException catch (error) {
+      debugPrint('AppLockController: the lock record is out of reach: $error');
+      return;
     }
-    notifyListeners();
+    if (_record == null) {
+      _forget();
+    } else if (!signOutOwed) {
+      _isLocked = false;
+      notifyListeners();
+    } else {
+      notifyListeners();
+      await resumeSignOut();
+    }
   }
 
-  /// The count in memory holds for as long as the app runs even when the
-  /// disk refuses it.
-  Future<void> _save(AppLockRecord record) async {
+  /// For writes that only take a count back or repeat what the record says
+  /// already: without them the record on disk is the stricter one.
+  static Future<void> _writeIfPossible(
+    AppLockTransaction transaction,
+    AppLockRecord record,
+  ) async {
     try {
-      await _store.write(record);
+      await transaction.write(record);
     } on FileSystemException catch (error) {
       debugPrint('AppLockController: saving the lock failed: $error');
     }
@@ -381,8 +543,24 @@ class AppLockController extends ChangeNotifier {
   void _forget() {
     _record = null;
     _isLocked = false;
+    _countingFailed = false;
     notifyListeners();
     unawaited(_system.hideFromAppSwitcher(false));
+  }
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    super.dispose();
+  }
+
+  /// What waits for the record on disk may come back after the last listener
+  /// has gone.
+  @override
+  void notifyListeners() {
+    if (!_isDisposed) {
+      super.notifyListeners();
+    }
   }
 }
 

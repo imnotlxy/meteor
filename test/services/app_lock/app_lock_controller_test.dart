@@ -14,12 +14,12 @@ const _wrongPin = '1111';
 void main() {
   late String dataDir;
   late FakeAppLockSystem system;
-  late DateTime now;
+  late Duration? now;
 
   setUp(() {
     dataDir = createAppLockDir();
     system = FakeAppLockSystem();
-    now = DateTime(2026, 11, 11, 12);
+    now = const Duration(hours: 5);
   });
 
   AppLockController create() =>
@@ -42,7 +42,7 @@ void main() {
       ..handleLifecycle(AppLifecycleState.inactive)
       ..handleLifecycle(AppLifecycleState.hidden)
       ..handleLifecycle(AppLifecycleState.paused);
-    now = now.add(away);
+    now = now! + away;
     controller
       ..handleLifecycle(AppLifecycleState.hidden)
       ..handleLifecycle(AppLifecycleState.inactive)
@@ -146,6 +146,60 @@ void main() {
       expect((await restart()).failedAttempts, 2);
     });
 
+    test('two processes count their wrong ones together', () async {
+      final app = await lockedWithPin();
+      final extension = await restart();
+
+      await Future.wait([
+        app.unlockWithPin(_wrongPin),
+        extension.unlockWithPin(_wrongPin),
+      ]);
+
+      expect((await restart()).failedAttempts, 2);
+      expect(
+        await app.unlockWithPin(_wrongPin),
+        PinUnlockResult.attemptsExhausted,
+      );
+      expect(
+        await extension.unlockWithPin(_pin),
+        PinUnlockResult.attemptsExhausted,
+      );
+      expect(extension.isLocked, isTrue);
+    });
+
+    test('is counted against what the other process left', () async {
+      final app = await lockedWithPin();
+      final extension = await restart();
+      await extension.unlockWithPin(_wrongPin);
+      await extension.unlockWithPin(_wrongPin);
+
+      expect(
+        await app.unlockWithPin(_wrongPin),
+        PinUnlockResult.attemptsExhausted,
+      );
+    });
+
+    test('is counted on disk while it is looked at', () async {
+      final store = _WatchedStore(MemoryAppLockStore());
+      await createAppLockOn(store).setPin(_pin);
+      final controller = createAppLockOn(store);
+      await controller.load();
+      store.writes.clear();
+
+      await controller.unlockWithPin(_pin);
+
+      expect(store.writes, [1, 0]);
+    });
+
+    test('unlocks a lock the other process turned off', () async {
+      final app = await lockedWithPin();
+      await create().disable();
+
+      expect(await app.unlockWithPin(_wrongPin), PinUnlockResult.unlocked);
+      expect(app.isEnabled, isFalse);
+      expect(app.isLocked, isFalse);
+    });
+
     test('the right PIN gives the attempts back', () async {
       final controller = await lockedWithPin();
       await controller.unlockWithPin(_wrongPin);
@@ -153,6 +207,81 @@ void main() {
 
       expect(controller.failedAttempts, 0);
       expect((await restart()).failedAttempts, 0);
+    });
+  });
+
+  group('an attempt that cannot be counted', () {
+    late MemoryAppLockStore store;
+
+    Future<AppLockController> start() async {
+      final controller = createAppLockOn(store, system: system);
+      await controller.load();
+      return controller;
+    }
+
+    setUp(() async {
+      store = MemoryAppLockStore();
+      await createAppLockOn(store).setPin(_pin);
+      store.failsToWrite = true;
+    });
+
+    test('does not look at the PIN, right or wrong', () async {
+      final controller = await start();
+
+      expect(await controller.unlockWithPin(_pin), PinUnlockResult.notCounted);
+      expect(controller.isLocked, isTrue);
+      expect(controller.countingFailed, isTrue);
+      expect(
+        await controller.unlockWithPin(_wrongPin),
+        PinUnlockResult.notCounted,
+      );
+      expect(controller.failedAttempts, 0);
+    });
+
+    test('is not made up for by starting again', () async {
+      await (await start()).unlockWithPin(_pin);
+
+      final next = await start();
+
+      expect(await next.unlockWithPin(_pin), PinUnlockResult.notCounted);
+      expect(next.isLocked, isTrue);
+    });
+
+    test('is over once the record can be written again', () async {
+      final controller = await start();
+      await controller.unlockWithPin(_pin);
+      store.failsToWrite = false;
+
+      expect(await controller.unlockWithPin(_wrongPin), PinUnlockResult.wrong);
+      expect(controller.countingFailed, isFalse);
+      expect(controller.failedAttempts, 1);
+      expect(await controller.unlockWithPin(_pin), PinUnlockResult.unlocked);
+      expect(controller.isLocked, isFalse);
+    });
+
+    test('leaves the fingerprint or face to unlock', () async {
+      store.failsToWrite = false;
+      system.kind = BiometricKind.biometrics;
+      final setup = await start();
+      await setup.setBiometricsEnabled(true, reason: '', cancelLabel: '');
+      await setup.unlockWithPin(_wrongPin);
+      store.failsToWrite = true;
+      final controller = await start();
+
+      await controller.unlockWithBiometrics(reason: '', cancelLabel: '');
+
+      expect(controller.isLocked, isFalse);
+    });
+
+    test('is one where the lock cannot be taken either', () async {
+      final controller = await lockedWithPin();
+      final lockPath = '$dataDir/${AppLockStore.lockFileName}';
+      File(lockPath).deleteSync();
+      Directory(lockPath).createSync();
+
+      expect(await controller.unlockWithPin(_pin), PinUnlockResult.notCounted);
+      expect(controller.isLocked, isTrue);
+      expect(controller.countingFailed, isTrue);
     });
   });
 
@@ -178,13 +307,16 @@ void main() {
     test('signs every account out and takes the lock away', () async {
       final controller = await lockedWithPin();
       final signedOut = Completer<void>();
+      final began = Completer<void>();
       var signOuts = 0;
       controller.attachSignOut(() {
         signOuts++;
+        began.complete();
         return signedOut.future;
       });
 
       await exhaust(controller);
+      await began.future;
 
       expect(signOuts, 1);
       expect(controller.signOut, AppLockSignOut.running);
@@ -244,13 +376,22 @@ void main() {
 
       final next = await restart();
       expect(next.isLocked, isTrue);
-      expect(next.attemptsExhausted, isTrue);
+      expect(next.signOutOwed, isTrue);
       var signOuts = 0;
       next.attachSignOut(() async => signOuts++);
       await next.resumeSignOut();
 
       expect(signOuts, 1);
       expect(next.isEnabled, isFalse);
+    });
+
+    test('says on disk that the sign-out is owed', () async {
+      final controller = await lockedWithPin();
+      await exhaust(controller);
+
+      final record = (await AppLockStore(dataDir).read())!;
+      expect(record.signOutPending, isTrue);
+      expect(record.failedAttempts, AppLockController.maxAttempts);
     });
 
     test('nothing is resumed while attempts are left', () async {
@@ -275,6 +416,119 @@ void main() {
       expect(signOuts, 1);
       expect(controller.isLocked, isFalse);
       expect(controller.isEnabled, isFalse);
+    });
+  });
+
+  group('a sign-out the user asked for', () {
+    test('is on disk before the first account goes', () async {
+      final controller = await lockedWithPin();
+      AppLockRecord? whileSigningOut;
+      controller.attachSignOut(() async {
+        whileSigningOut = await AppLockStore(dataDir).read();
+      });
+
+      await controller.signOutEverywhere();
+
+      expect(whileSigningOut!.signOutPending, isTrue);
+      expect(await AppLockStore(dataDir).read(), isNull);
+    });
+
+    test('that did not finish leaves nothing to unlock with', () async {
+      system.kind = BiometricKind.biometrics;
+      final setup = create();
+      await setup.setPin(_pin);
+      await setup.setBiometricsEnabled(true, reason: '', cancelLabel: '');
+      final controller = await restart();
+      controller.attachSignOut(() async => throw const SocketException('off'));
+      await controller.signOutEverywhere();
+      expect(controller.signOut, AppLockSignOut.failed);
+
+      for (final next in [controller, await restart()]) {
+        expect(next.isLocked, isTrue);
+        expect(next.signOutOwed, isTrue);
+        expect(next.failedAttempts, 0);
+        expect(
+          await next.unlockWithPin(_pin),
+          PinUnlockResult.attemptsExhausted,
+        );
+        expect(next.canUnlockWithBiometrics, isFalse);
+        expect(
+          await next.unlockWithBiometrics(reason: '', cancelLabel: ''),
+          BiometricOutcome.unavailable,
+        );
+        expect(next.isLocked, isTrue);
+      }
+    });
+
+    test('is finished by the next start', () async {
+      final controller = await lockedWithPin();
+      controller.attachSignOut(() async => throw const SocketException('off'));
+      await controller.signOutEverywhere();
+
+      final next = await restart();
+      var signOuts = 0;
+      next.attachSignOut(() async => signOuts++);
+      await next.resumeSignOut();
+
+      expect(signOuts, 1);
+      expect(next.isEnabled, isFalse);
+      expect(next.isLocked, isFalse);
+      expect((await restart()).isEnabled, isFalse);
+    });
+
+    test('is not called off by an unlocked app either', () async {
+      final controller = await lockedWithPin();
+      await controller.unlockWithPin(_pin);
+      controller.attachSignOut(() async => throw const SocketException('off'));
+
+      await controller.signOutEverywhere();
+
+      expect(controller.isLocked, isTrue);
+    });
+
+    test('does not begin unless it can be remembered', () async {
+      final store = MemoryAppLockStore();
+      await createAppLockOn(store).setPin(_pin);
+      final controller = createAppLockOn(store);
+      await controller.load();
+      var signOuts = 0;
+      controller.attachSignOut(() async => signOuts++);
+      store.failsToWrite = true;
+
+      await controller.signOutEverywhere();
+
+      expect(signOuts, 0);
+      expect(controller.signOut, AppLockSignOut.failed);
+      expect(controller.isLocked, isTrue);
+      expect(await controller.unlockWithPin(_pin), PinUnlockResult.notCounted);
+    });
+
+    test('keeps the lock when the record cannot be removed', () async {
+      final store = _WatchedStore(MemoryAppLockStore())..failsToDelete = true;
+      await createAppLockOn(store).setPin(_pin);
+      final controller = createAppLockOn(store);
+      await controller.load();
+      controller.attachSignOut(() async {});
+
+      await controller.signOutEverywhere();
+
+      expect(controller.signOut, AppLockSignOut.failed);
+      expect(controller.isLocked, isTrue);
+      expect(controller.signOutOwed, isTrue);
+    });
+
+    test('begun in the app shuts the share extension too', () async {
+      final app = await lockedWithPin();
+      final extension = await restart();
+      app.attachSignOut(() async => throw const SocketException('off'));
+      await app.signOutEverywhere();
+
+      expect(
+        await extension.unlockWithPin(_pin),
+        PinUnlockResult.attemptsExhausted,
+      );
+      expect(extension.isLocked, isTrue);
+      expect(extension.signOutOwed, isTrue);
     });
   });
 
@@ -315,11 +569,51 @@ void main() {
       expect(controller.isLocked, isTrue);
     });
 
+    for (final (name, atLeaving, atReturning) in [
+      ('no reading at leaving', null, Duration(hours: 5)),
+      ('no reading at returning', Duration(hours: 5), null),
+      ('no reading at all', null, null),
+      ('a clock that started anew', Duration(hours: 5), Duration(seconds: 3)),
+    ]) {
+      test('with $name locks it', () async {
+        final controller = await unlocked();
+
+        now = atLeaving;
+        controller.handleLifecycle(AppLifecycleState.hidden);
+        now = atReturning;
+        controller.handleLifecycle(AppLifecycleState.resumed);
+
+        expect(controller.isLocked, isTrue);
+      });
+    }
+
+    test('is measured from when it left, not from later states', () async {
+      final controller = await unlocked();
+
+      controller.handleLifecycle(AppLifecycleState.hidden);
+      now = now! + AppLockController.gracePeriod;
+      controller
+        ..handleLifecycle(AppLifecycleState.paused)
+        ..handleLifecycle(AppLifecycleState.resumed);
+
+      expect(controller.isLocked, isTrue);
+    });
+
+    test('is over when it is on screen again, focused or not', () async {
+      final controller = await unlocked();
+
+      controller.handleLifecycle(AppLifecycleState.hidden);
+      now = now! + AppLockController.gracePeriod;
+      controller.handleLifecycle(AppLifecycleState.inactive);
+
+      expect(controller.isLocked, isTrue);
+    });
+
     test('is not what losing the focus is', () async {
       final controller = await unlocked();
 
       controller.handleLifecycle(AppLifecycleState.inactive);
-      now = now.add(AppLockController.gracePeriod * 2);
+      now = now! + AppLockController.gracePeriod * 2;
       controller.handleLifecycle(AppLifecycleState.resumed);
 
       expect(controller.isLocked, isFalse);
@@ -357,6 +651,68 @@ void main() {
       await adopted.future;
 
       expect(controller.isLocked, isFalse);
+    });
+
+    test(
+      'signs out when the share extension took the last wrong PIN',
+      () async {
+        final controller = await unlocked();
+        final signedOut = Completer<void>();
+        controller.attachSignOut(() async => signedOut.complete());
+        final extension = await restart();
+        for (
+          var attempt = 0;
+          attempt < AppLockController.maxAttempts;
+          attempt++
+        ) {
+          await extension.unlockWithPin(_wrongPin);
+        }
+
+        leaveFor(controller, Duration.zero);
+        await signedOut.future;
+
+        expect(controller.isLocked, isTrue);
+      },
+    );
+  });
+
+  group('what the system covered while the app was away', () {
+    Future<AppLockController> unlocked() async {
+      final controller = await lockedWithPin();
+      await controller.unlockWithPin(_pin);
+      return controller;
+    }
+
+    test('is shown only once the lock has shut', () async {
+      final controller = await unlocked();
+      final lockedWhenShown = <bool>[];
+      system.onShowContent = () => lockedWhenShown.add(controller.isLocked);
+
+      controller.handleLifecycle(AppLifecycleState.hidden);
+      now = now! + AppLockController.gracePeriod;
+      expect(system.shownContent, 0);
+      controller.handleLifecycle(AppLifecycleState.inactive);
+
+      expect(lockedWhenShown, [true]);
+    });
+
+    test('is shown again after a short time away', () async {
+      final controller = await unlocked();
+
+      leaveFor(controller, Duration.zero);
+
+      expect(system.shownContent, 2);
+      expect(controller.isLocked, isFalse);
+    });
+
+    test('is shown when the app is active again', () async {
+      final controller = await unlocked();
+
+      controller.handleLifecycle(AppLifecycleState.inactive);
+      expect(system.shownContent, 0);
+      controller.handleLifecycle(AppLifecycleState.resumed);
+
+      expect(system.shownContent, 1);
     });
   });
 
@@ -466,4 +822,44 @@ void main() {
       expect(controller.isLocked, isTrue);
     });
   });
+}
+
+/// Notes what goes to the record, and can refuse to remove it.
+class _WatchedStore implements AppLockStore {
+  _WatchedStore(this._store);
+
+  final MemoryAppLockStore _store;
+  final writes = <int>[];
+  bool failsToDelete = false;
+
+  @override
+  Future<AppLockRecord?> read() => _store.read();
+
+  @override
+  Future<T> transaction<T>(
+    Future<T> Function(AppLockTransaction transaction) body,
+  ) => _store.transaction((_) => body(_WatchedTransaction(this)));
+}
+
+class _WatchedTransaction implements AppLockTransaction {
+  _WatchedTransaction(this._watched);
+
+  final _WatchedStore _watched;
+
+  @override
+  AppLockRecord? get record => _watched._store.record;
+
+  @override
+  Future<void> write(AppLockRecord record) {
+    _watched.writes.add(record.failedAttempts);
+    return _watched._store.write(record);
+  }
+
+  @override
+  Future<void> delete() async {
+    if (_watched.failsToDelete) {
+      throw const FileSystemException('The disk does not answer');
+    }
+    await _watched._store.delete();
+  }
 }

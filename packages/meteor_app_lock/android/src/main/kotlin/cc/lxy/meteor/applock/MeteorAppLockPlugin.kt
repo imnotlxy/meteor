@@ -1,11 +1,16 @@
 package cc.lxy.meteor.applock
 
 import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
+import android.os.Bundle
 import android.os.CancellationSignal
+import android.util.TypedValue
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -15,8 +20,9 @@ import io.flutter.plugin.common.MethodChannel
 
 /**
  * The `cc.lxy.meteor/app_lock` channel: asks for a fingerprint or face with
- * the system's own prompt, and keeps the activity out of the recents
- * thumbnails while the app lock is on.
+ * the system's own prompt, keeps the activity out of the recents thumbnails
+ * while the app lock is on, and covers it from when it stops until Flutter
+ * has drawn again (see [ContentCover]).
  */
 class MeteorAppLockPlugin :
     FlutterPlugin,
@@ -27,6 +33,27 @@ class MeteorAppLockPlugin :
     private var activity: Activity? = null
     private var hiddenFromSwitcher = false
     private var prompt: CancellationSignal? = null
+    private val cover = ContentCover()
+    private var coverView: View? = null
+
+    private val screenWatcher = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityStarted(started: Activity) {
+            if (started === activity) cover.cameBack()
+        }
+
+        override fun onActivityStopped(stopped: Activity) {
+            if (stopped === activity) {
+                cover.leftScreen()
+                applyCover()
+            }
+        }
+
+        override fun onActivityCreated(created: Activity, state: Bundle?) = Unit
+        override fun onActivityResumed(resumed: Activity) = Unit
+        override fun onActivityPaused(paused: Activity) = Unit
+        override fun onActivitySaveInstanceState(saved: Activity, state: Bundle) = Unit
+        override fun onActivityDestroyed(destroyed: Activity) = Unit
+    }
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
@@ -41,8 +68,11 @@ class MeteorAppLockPlugin :
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         activity = binding.activity
-        // A recreated activity starts without the flags the one before had.
+        binding.activity.application.registerActivityLifecycleCallbacks(screenWatcher)
+        // A recreated activity starts without the flags and the cover the one
+        // before had.
         applySwitcherPrivacy(binding.activity)
+        applyCover()
     }
 
     override fun onDetachedFromActivityForConfigChanges() = onDetachedFromActivity()
@@ -53,6 +83,8 @@ class MeteorAppLockPlugin :
     override fun onDetachedFromActivity() {
         prompt?.cancel()
         prompt = null
+        activity?.application?.unregisterActivityLifecycleCallbacks(screenWatcher)
+        removeCoverView()
         activity = null
     }
 
@@ -67,6 +99,13 @@ class MeteorAppLockPlugin :
             "hideFromAppSwitcher" -> {
                 hiddenFromSwitcher = call.argument<Boolean>("hidden") == true
                 activity?.let(::applySwitcherPrivacy)
+                cover.setEnabled(hiddenFromSwitcher)
+                applyCover()
+                result.success(null)
+            }
+            "showContent" -> {
+                cover.showContent()
+                applyCover()
                 result.success(null)
             }
             else -> result.notImplemented()
@@ -148,6 +187,33 @@ class MeteorAppLockPlugin :
         } else {
             activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
+    }
+
+    private fun applyCover() {
+        val activity = activity ?: return
+        if (!cover.isCovering) {
+            removeCoverView()
+        } else if (coverView == null) {
+            val background = TypedValue()
+            activity.theme.resolveAttribute(android.R.attr.colorBackground, background, true)
+            coverView = View(activity).apply {
+                setBackgroundColor(background.data)
+                // Touches must not reach what is under the cover.
+                isClickable = true
+                activity.addContentView(
+                    this,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun removeCoverView() {
+        coverView?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        coverView = null
     }
 
     private companion object {

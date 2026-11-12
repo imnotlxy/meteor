@@ -1,6 +1,7 @@
 /// What the app lock needs from the system: its fingerprint or face prompt,
-/// and keeping the app's content out of the app switcher. Android, iOS, macOS
-/// and Windows have these; GNU/Linux has neither, and no channel.
+/// and keeping the app's content out of the app switcher and off the screen
+/// until the app has drawn anew. Android, iOS, macOS and Windows have the
+/// prompt; GNU/Linux has none of this, and no channel.
 library;
 
 import 'package:flutter/foundation.dart';
@@ -72,9 +73,19 @@ class MeteorAppLock {
         BiometricOutcome.unavailable;
   }
 
-  /// Keeps what the app shows out of the app switcher: Android leaves the
-  /// thumbnail blank, iOS gets a blank cover whenever the app is not active.
-  /// Desktop systems show live windows, where this does nothing.
+  /// Whether the system puts the app's last picture back on screen when the
+  /// app returns, before the app has drawn again. There the plugin covers
+  /// the app when it leaves, and only [showContent] takes the cover off.
+  static bool get coversContent =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  /// Keeps what the app shows out of the app switcher, and covers the app
+  /// from when it leaves the screen until [showContent]: Android leaves the
+  /// thumbnail blank and covers the activity when it stops, iOS covers its
+  /// windows whenever the app is not active. Desktop systems show live
+  /// windows, where this does nothing.
   static Future<void> hideFromAppSwitcher(bool hidden) async {
     if (!isSupported) {
       return;
@@ -82,5 +93,14 @@ class MeteorAppLock {
     await _channel.invokeMethod<void>('hideFromAppSwitcher', {
       'hidden': hidden,
     });
+  }
+
+  /// Takes the cover off, if the app is on screen. Call once the frame that
+  /// may be seen is out.
+  static Future<void> showContent() async {
+    if (!coversContent) {
+      return;
+    }
+    await _channel.invokeMethod<void>('showContent');
   }
 }

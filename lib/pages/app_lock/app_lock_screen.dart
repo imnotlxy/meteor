@@ -108,13 +108,13 @@ class _AppLockScreenState extends State<AppLockScreen> {
     final controller = AppLockScope.of(context);
     final Widget body;
     if (controller.signOut != AppLockSignOut.none ||
-        (controller.attemptsExhausted && controller.canSignOut)) {
+        (controller.signOutOwed && controller.canSignOut)) {
       body = _SignOutProgress(
         failed: controller.signOut == AppLockSignOut.failed,
         onRetry: controller.signOutEverywhere,
       );
-    } else if (controller.attemptsExhausted) {
-      body = const _AttemptsExhaustedNotice();
+    } else if (controller.signOutOwed) {
+      body = _OpenAppNotice(afterWrongPins: controller.remainingAttempts == 0);
     } else {
       body = _buildPinEntry(context, controller);
     }
@@ -139,7 +139,9 @@ class _AppLockScreenState extends State<AppLockScreen> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final kind = controller.biometricKind;
-    final String? attemptsText = _wasWrong
+    final String? attemptsText = controller.countingFailed
+        ? l10n.appLockAttemptNotCounted
+        : _wasWrong
         ? l10n.appLockWrongPin(controller.remainingAttempts)
         : controller.failedAttempts > 0
         ? l10n.appLockAttemptsLeft(controller.remainingAttempts)
@@ -160,6 +162,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
                     liveRegion: true,
                     child: Text(
                       attemptsText,
+                      textAlign: TextAlign.center,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: colorScheme.error,
                       ),
@@ -264,10 +267,14 @@ class _SignOutProgress extends StatelessWidget {
   }
 }
 
-/// The share extension cannot sign accounts out, so after the last wrong PIN
-/// it sends the user to the app, which does.
-class _AttemptsExhaustedNotice extends StatelessWidget {
-  const _AttemptsExhaustedNotice();
+/// The share extension cannot sign accounts out, so once that is owed it
+/// sends the user to the app, which does.
+class _OpenAppNotice extends StatelessWidget {
+  const _OpenAppNotice({required this.afterWrongPins});
+
+  /// Whether the last wrong PIN brought this about, and not a sign-out the
+  /// app began and did not finish.
+  final bool afterWrongPins;
 
   @override
   Widget build(BuildContext context) {
@@ -277,7 +284,12 @@ class _AttemptsExhaustedNotice extends StatelessWidget {
       children: [
         Icon(Icons.lock_outline, size: 40, color: theme.colorScheme.error),
         const SizedBox(height: 16),
-        Text(context.l10n.appLockOpenApp, style: theme.textTheme.bodyLarge),
+        Text(
+          afterWrongPins
+              ? context.l10n.appLockOpenApp
+              : context.l10n.appLockOpenAppToSignOut,
+          style: theme.textTheme.bodyLarge,
+        ),
       ],
     );
   }

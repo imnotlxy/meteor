@@ -11569,6 +11569,18 @@ abstract class AppLocalizations {
   /// **'Too many wrong PINs. Open Meteor to go on.'**
   String get appLockOpenApp;
 
+  /// No description provided for @appLockOpenAppToSignOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Signing out did not finish. Open Meteor to go on.'**
+  String get appLockOpenAppToSignOut;
+
+  /// No description provided for @appLockAttemptNotCounted.
+  ///
+  /// In en, this message translates to:
+  /// **'This attempt could not be saved, so the PIN was not checked. Try again.'**
+  String get appLockAttemptNotCounted;
+
   /// No description provided for @appLockUnlockReason.
   ///
   /// In en, this message translates to:

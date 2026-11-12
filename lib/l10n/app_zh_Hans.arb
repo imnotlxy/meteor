@@ -1903,5 +1903,7 @@
   "appLockSignOutFailed": "退出登录未完成。",
   "appLockSignOutRetry": "重试",
   "appLockOpenApp": "PIN 输错次数过多。请打开 Meteor 继续。",
+  "appLockOpenAppToSignOut": "退出登录未完成。请打开 Meteor 继续。",
+  "appLockAttemptNotCounted": "无法保存这次尝试，因此没有验证 PIN。请重试。",
   "appLockUnlockReason": "解锁 Meteor"
 }

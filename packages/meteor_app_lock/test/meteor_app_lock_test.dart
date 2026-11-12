@@ -74,4 +74,25 @@ void main() {
     expect(calls.single.method, 'hideFromAppSwitcher');
     expect(calls.single.arguments, {'hidden': true});
   });
+
+  test('only asks to show content where the plugin covers it', () async {
+    for (final platform in [
+      TargetPlatform.linux,
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+    ]) {
+      debugDefaultTargetPlatformOverride = platform;
+      expect(MeteorAppLock.coversContent, isFalse);
+      await MeteorAppLock.showContent();
+    }
+    expect(calls, isEmpty);
+
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      debugDefaultTargetPlatformOverride = platform;
+      calls.clear();
+      expect(MeteorAppLock.coversContent, isTrue);
+      await MeteorAppLock.showContent();
+      expect(calls.single.method, 'showContent');
+    }
+  });
 }

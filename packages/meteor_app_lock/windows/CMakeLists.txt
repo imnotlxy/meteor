@@ -13,6 +13,7 @@ add_library(${PLUGIN_NAME} SHARED
   "meteor_app_lock_plugin_c_api.cpp"
   "app_lock_channel.cpp"
   "app_lock_channel.h"
+  "answer_queue.h"
 )
 
 apply_standard_settings(${PLUGIN_NAME})

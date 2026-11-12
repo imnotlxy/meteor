@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -27,34 +28,115 @@ void main() {
     ),
     failedAttempts: 2,
     biometrics: true,
+    signOutPending: true,
   );
+
+  Future<void> write(AppLockRecord record) =>
+      store.transaction((transaction) => transaction.write(record));
+
+  Future<void> delete() =>
+      store.transaction((transaction) => transaction.delete());
 
   test('there is no record while the lock is off', () async {
     expect(await store.read(), isNull);
   });
 
   test('a record comes back as it was written', () async {
-    await store.write(await record());
+    await write(await record());
 
     final read = (await store.read())!;
     expect(read.failedAttempts, 2);
     expect(read.biometrics, isTrue);
+    expect(read.signOutPending, isTrue);
     expect(await read.pin.matches('2580'), isTrue);
     expect(await read.pin.matches('2581'), isFalse);
   });
 
   test('the file does not hold the PIN', () async {
-    await store.write(await record());
+    await write(await record());
 
     expect(file.readAsStringSync(), isNot(contains('2580')));
   });
 
   test('deleting turns the lock off, also when it is off already', () async {
-    await store.write(await record());
-    await store.delete();
-    await store.delete();
+    await write(await record());
+    await delete();
+    await delete();
 
     expect(await store.read(), isNull);
+  });
+
+  group('a transaction', () {
+    test('sees what it wrote and what the one before wrote', () async {
+      final first = await record();
+      await store.transaction((transaction) async {
+        expect(transaction.record, isNull);
+        await transaction.write(first);
+        expect(transaction.record, same(first));
+      });
+
+      await AppLockStore(dataDir).transaction((transaction) async {
+        expect(transaction.record!.failedAttempts, 2);
+        await transaction.delete();
+        expect(transaction.record, isNull);
+      });
+    });
+
+    test('waits for the one before, also from another store', () async {
+      await write((await record()).copyWith(failedAttempts: 0));
+      Future<void> count(AppLockStore store) =>
+          store.transaction((transaction) async {
+            final read = transaction.record!;
+            await transaction.write(
+              read.copyWith(failedAttempts: read.failedAttempts + 1),
+            );
+          });
+
+      await Future.wait([
+        for (var i = 0; i < 8; i++)
+          count(i.isEven ? store : AppLockStore(dataDir)),
+      ]);
+
+      expect((await store.read())!.failedAttempts, 8);
+    });
+
+    test('keeps other processes out until it ends', () async {
+      final entered = Completer<void>();
+      final leave = Completer<void>();
+      final running = store.transaction((transaction) async {
+        entered.complete();
+        await leave.future;
+      });
+      await entered.future;
+
+      final during = await canAnotherProcessLock(dataDir);
+      leave.complete();
+      await running;
+      final after = await canAnotherProcessLock(dataDir);
+
+      expect(during, isFalse);
+      expect(after, isTrue);
+    });
+
+    test('that fails lets the next one in', () async {
+      await expectLater(
+        store.transaction<void>((_) async => throw StateError('failed')),
+        throwsStateError,
+      );
+
+      await write(await record());
+      expect(await canAnotherProcessLock(dataDir), isTrue);
+    });
+
+    test('cannot begin where the lock cannot be taken', () async {
+      Directory('$dataDir/${AppLockStore.lockFileName}').createSync();
+
+      await expectLater(
+        write(await record()),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await store.read(), isNull);
+    });
   });
 
   for (final (name, contents) in [
@@ -64,6 +146,7 @@ void main() {
     ('a hash that is not base64', _json(hash: '***')),
     ('no rounds', _json(iterations: 0)),
     ('a negative count', _json(failedAttempts: -1)),
+    ('nothing on whether a sign-out is owed', _json(signOutPending: null)),
   ]) {
     test('a file with $name keeps the app locked', () async {
       file.writeAsStringSync(contents);
@@ -81,6 +164,7 @@ String _json({
   String hash = 'AAAA',
   int iterations = 2,
   int failedAttempts = 0,
+  bool? signOutPending = false,
 }) => jsonEncode({
   'version': 1,
   'salt': 'AAAA',
@@ -88,4 +172,5 @@ String _json({
   'hash': hash,
   'failedAttempts': failedAttempts,
   'biometrics': false,
+  'signOutPending': ?signOutPending,
 });

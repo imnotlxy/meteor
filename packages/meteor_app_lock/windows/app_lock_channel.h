@@ -9,13 +9,17 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <string>
+
+#include "answer_queue.h"
 
 namespace meteor_app_lock {
 
 // The `cc.lxy.meteor/app_lock` channel: asks Windows Hello to verify the
-// user. Windows answers on a thread of its own, so each answer is posted to
-// the app's window, whose messages arrive on the platform thread where the
-// channel must be answered.
+// user. Windows answers on a thread of its own, which leaves the answer in
+// an `AnswerQueue` and posts a message to the app's window; that arrives on
+// the platform thread, where the channel must be answered. The message only
+// wakes: what it carries is ignored, as anyone can post one.
 class AppLockChannel : public flutter::Plugin {
  public:
   static void RegisterWithRegistrar(flutter::PluginRegistrarWindows* registrar);
@@ -34,8 +38,8 @@ class AppLockChannel : public flutter::Plugin {
   void CheckAvailability(std::unique_ptr<Result> result);
   void Authenticate(const std::string& reason, std::unique_ptr<Result> result);
 
-  // Keeps `result` until the answer numbered by the return value is posted.
-  WPARAM Keep(std::unique_ptr<Result> result);
+  // Keeps `result` until the request the return value names is answered.
+  AnswerQueue::Request Keep(RequestKind kind, std::unique_ptr<Result> result);
   std::optional<LRESULT> HandleWindowMessage(HWND window, UINT message,
                                              WPARAM wparam, LPARAM lparam);
   HWND TopLevelWindow() const;
@@ -43,8 +47,9 @@ class AppLockChannel : public flutter::Plugin {
   flutter::PluginRegistrarWindows* registrar_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
   int window_proc_delegate_ = -1;
-  WPARAM next_request_ = 1;
-  std::map<WPARAM, std::unique_ptr<Result>> waiting_;
+  // Shared with the completion handlers, which may outlive the channel.
+  std::shared_ptr<AnswerQueue> answers_ = std::make_shared<AnswerQueue>();
+  std::map<AnswerQueue::Request, std::unique_ptr<Result>> waiting_;
 };
 
 }  // namespace meteor_app_lock

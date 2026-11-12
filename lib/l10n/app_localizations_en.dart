@@ -7233,5 +7233,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get appLockOpenApp => 'Too many wrong PINs. Open Meteor to go on.';
 
   @override
+  String get appLockOpenAppToSignOut =>
+      'Signing out did not finish. Open Meteor to go on.';
+
+  @override
+  String get appLockAttemptNotCounted =>
+      'This attempt could not be saved, so the PIN was not checked. Try again.';
+
+  @override
   String get appLockUnlockReason => 'Unlock Meteor';
 }

@@ -17,13 +17,13 @@ void main() {
   late MemoryAppLockStore store;
   late FakeAppLockSystem system;
   late AppLockController controller;
-  late DateTime now;
+  late Duration now;
   final lockNavigatorKey = GlobalKey<NavigatorState>();
 
   setUp(() {
     store = MemoryAppLockStore();
     system = FakeAppLockSystem();
-    now = DateTime(2026, 11, 11, 12);
+    now = const Duration(hours: 5);
   });
 
   /// An app that was locked with [_pin] and has just been started.
@@ -133,6 +133,68 @@ void main() {
     expect(find.text('Wrong PIN. 1 attempt left.'), findsOneWidget);
   });
 
+  testWidgets('an attempt that cannot be saved says so and opens nothing', (
+    tester,
+  ) async {
+    const notice =
+        'This attempt could not be saved, so the PIN was not checked. '
+        'Try again.';
+    await pumpLockedApp(tester);
+    store.failsToWrite = true;
+
+    await enter(tester, _pin);
+
+    expectLocked();
+    expect(find.text(notice), findsOneWidget);
+
+    store.failsToWrite = false;
+    await enter(tester, '1111');
+
+    expect(find.text(notice), findsNothing);
+    expect(find.text('Wrong PIN. 2 attempts left.'), findsOneWidget);
+
+    await enter(tester, _pin);
+
+    expectOpen();
+  });
+
+  testWidgets('a sign-out the start before did not finish goes on', (
+    tester,
+  ) async {
+    final earlierRun = createAppLockOn(store, system: system);
+    await earlierRun.setPin(_pin);
+    earlierRun.attachSignOut(() async => throw const SocketException('off'));
+    await earlierRun.signOutEverywhere();
+    final signedOut = Completer<void>();
+    controller = createAppLockOn(store, system: system);
+    await controller.load();
+    controller.attachSignOut(() => signedOut.future);
+    await tester.pumpWidget(
+      AppLockScope(
+        controller: controller,
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) =>
+              AppLockGate(lockNavigatorKey: lockNavigatorKey, child: child!),
+          home: const Scaffold(body: Text(_secret)),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expectLocked();
+    expect(find.byKey(const ValueKey('pin-key-1')), findsNothing);
+    expect(find.text('Signing out of every account…'), findsOneWidget);
+
+    unawaited(controller.resumeSignOut());
+    signedOut.complete();
+    await tester.pumpAndSettle();
+
+    expectOpen();
+  });
+
   testWidgets('a start after a wrong PIN still says what is left', (
     tester,
   ) async {
@@ -218,7 +280,7 @@ void main() {
     await enter(tester, _pin);
 
     controller.handleLifecycle(AppLifecycleState.hidden);
-    now = now.add(AppLockController.gracePeriod);
+    now += AppLockController.gracePeriod;
     controller.handleLifecycle(AppLifecycleState.resumed);
     await tester.pump();
 
@@ -332,5 +394,33 @@ void main() {
     );
     expect(find.byKey(const ValueKey('pin-key-1')), findsNothing);
     expect(controller.isLocked, isTrue);
+  });
+
+  testWidgets('the share extension leaves an unfinished sign-out to the app', (
+    tester,
+  ) async {
+    final app = createAppLockOn(store, system: system);
+    await app.setPin(_pin);
+    app.attachSignOut(() async => throw const SocketException('off'));
+    await app.signOutEverywhere();
+    controller = createAppLockOn(store, system: system);
+    await controller.load();
+    await tester.pumpWidget(
+      AppLockScope(
+        controller: controller,
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: AppLockScreen(onCancel: () {}),
+        ),
+      ),
+    );
+
+    expect(
+      find.text('Signing out did not finish. Open Meteor to go on.'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('pin-key-1')), findsNothing);
   });
 }

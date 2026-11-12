@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,8 @@ class FakeAppLockSystem extends AppLockSystem {
   BiometricOutcome outcome = BiometricOutcome.success;
   int prompts = 0;
   final hiddenFromSwitcher = <bool>[];
+  int shownContent = 0;
+  void Function()? onShowContent;
 
   @override
   Future<BiometricKind?> biometricKind() async => kind;
@@ -26,6 +29,12 @@ class FakeAppLockSystem extends AppLockSystem {
   @override
   Future<void> hideFromAppSwitcher(bool hidden) async =>
       hiddenFromSwitcher.add(hidden);
+
+  @override
+  Future<void> showContent() async {
+    shownContent++;
+    onShowContent?.call();
+  }
 }
 
 /// A data directory of the test's own, gone when it ends.
@@ -41,12 +50,35 @@ const testPinIterations = 2;
 
 /// Keeps the record in memory, for widget tests, whose fake clock does not
 /// see file work finish.
-class MemoryAppLockStore implements AppLockStore {
+class MemoryAppLockStore implements AppLockStore, AppLockTransaction {
+  @override
   AppLockRecord? record;
   bool failsToWrite = false;
 
+  /// Null again whenever nothing runs: a finished future a test's setup left
+  /// here would carry what waits for it out of the fake clock of the test.
+  Future<void>? _last;
+
   @override
   Future<AppLockRecord?> read() async => record;
+
+  @override
+  Future<T> transaction<T>(
+    Future<T> Function(AppLockTransaction transaction) body,
+  ) {
+    final before = _last;
+    final result = before == null ? body(this) : before.then((_) => body(this));
+    final done = result.then<void>((_) {}, onError: (_) {});
+    _last = done;
+    unawaited(
+      done.whenComplete(() {
+        if (identical(_last, done)) {
+          _last = null;
+        }
+      }),
+    );
+    return result;
+  }
 
   @override
   Future<void> write(AppLockRecord record) async {
@@ -60,16 +92,41 @@ class MemoryAppLockStore implements AppLockStore {
   Future<void> delete() async => record = null;
 }
 
+/// Whether another process can take the lock an [AppLockStore.transaction]
+/// on [dataDir] holds, asked of a process that tries once and does not wait.
+Future<bool> canAnotherProcessLock(String dataDir) async {
+  final separator = Platform.pathSeparator;
+  final result = await Process.run(
+    [
+      Platform.environment['FLUTTER_ROOT']!,
+      'bin',
+      'cache',
+      'dart-sdk',
+      'bin',
+      Platform.isWindows ? 'dart.exe' : 'dart',
+    ].join(separator),
+    [
+      ['test', 'support', 'try_file_lock.dart'].join(separator),
+      '$dataDir$separator${AppLockStore.lockFileName}',
+    ],
+  );
+  return switch ((result.stdout as String).trim()) {
+    'free' => true,
+    'busy' => false,
+    _ => throw StateError('try_file_lock: ${result.stdout}${result.stderr}'),
+  };
+}
+
 AppLockController createAppLock(
   String dataDir, {
   AppLockSystem? system,
-  DateTime Function()? clock,
+  Duration? Function()? clock,
 }) => createAppLockOn(AppLockStore(dataDir), system: system, clock: clock);
 
 AppLockController createAppLockOn(
   AppLockStore store, {
   AppLockSystem? system,
-  DateTime Function()? clock,
+  Duration? Function()? clock,
 }) {
   final controller = AppLockController(
     store: store,

@@ -4,8 +4,20 @@ The lock belongs to the app, not to an account. It is on exactly when `app_lock.
 
 `AppLockController` decides when the app is locked: on a cold start, and on coming back after `gracePeriod` away. `AppLockGate` sits in `MaterialApp.builder` and keeps everything below it out of sight, focus and hit testing while the lock screen shows; the pages stay mounted, and sync and notifications never learn of the lock. The share extension asks for the PIN on its own and cannot sign out.
 
-After `maxAttempts` wrong PINs, or from "Forgot PIN?", `signOutEverywhere` signs every account out and removes the lock. The record remembers that this was owed, so a quit in the middle finishes on the next start.
+The app and its share extension are two processes with one record. Whatever changes it does so in `AppLockStore.transaction`, which holds an exclusive file lock on `app_lock.lock` beside the record (and a queue inside the process, since file locks do not keep two holders in one process apart). A PIN attempt is one transaction: read, count the attempt on disk, only then compare the PIN, and take the count back when it was right. An attempt that cannot be counted, or a lock that cannot be taken, leaves the PIN unchecked (`PinUnlockResult.notCounted`).
 
-Native parts are in `packages/meteor_app_lock`, over the channel `cc.lxy.meteor/app_lock`: the system's biometric prompt (Android `BiometricPrompt`, `LocalAuthentication` on iOS and macOS, Windows Hello; none on Linux) and keeping the window out of the app switcher (Android recents screenshots, a cover over the iOS scene).
+After `maxAttempts` wrong PINs, or from "Forgot PIN?", `signOutEverywhere` writes `signOutPending` before it signs the first account out, and removes the record only after the last. While that is owed (`signOutOwed`) neither PIN nor biometrics unlock, in either process; the app goes on with it at the next start or return (`resumeSignOut`), and the share extension sends the user to the app.
+
+Time away is measured with `readBootClock` (`boot_clock.dart`), a clock that counts sleep and that setting the time does not move: `CLOCK_BOOTTIME` on Linux and Android, `CLOCK_MONOTONIC` on iOS and macOS, `GetTickCount64` on Windows. It starts over with the device, and so does the process, which starts locked. Without two readings, or with a second one before the first, the app locks.
+
+Native parts are in `packages/meteor_app_lock`, over the channel `cc.lxy.meteor/app_lock`: the system's biometric prompt (Android `BiometricPrompt`, `LocalAuthentication` on iOS and macOS, Windows Hello; none on Linux) and keeping the window out of the app switcher (Android recents screenshots, a cover over the iOS scene and the Android activity). The cover goes up when the app leaves the screen and comes down only on `showContent`, which the controller sends after it decided whether to lock and two frames went out since (`AppLockSystem.showContent`). On Windows the prompt's answer waits in `AnswerQueue` under the request's number and kind; the window message that follows carries nothing and only says to look.
 
 Scenarios seed a lock with `launchApp(appLockPin:)` and move time with `MeteorApp.leaveFor`.
+
+
+Besides `flutter test`, the native parts have checks of their own:
+
+- Android: `./gradlew :meteor_app_lock:testDebugUnitTest` in `android/` (`ContentCoverTest`).
+- iOS and macOS: `packages/meteor_app_lock/darwin/checks/main.swift`, run as its first lines say.
+- Windows: `packages/meteor_app_lock/windows/test/answer_queue_test.cpp`; the package's `flutter test` builds and runs it where a C++ compiler is on the path.
+- Every system: `dart run tool/boot_clock_check.dart` compares the clock with the system's own uptime.

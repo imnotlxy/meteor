@@ -8,8 +8,9 @@ import Foundation
 import LocalAuthentication
 
 /// The `cc.lxy.meteor/app_lock` channel: asks for Touch ID, Face ID or Optic
-/// ID, and on iOS covers the app while it is not active, so that the app
-/// switcher has nothing of it to show.
+/// ID, and on iOS covers the app from when it stops being active until
+/// Flutter has drawn again (see `ContentCover`), so that neither the app
+/// switcher nor the return shows what it held before.
 public final class MeteorAppLockPlugin: NSObject, FlutterPlugin {
   public static func register(with registrar: FlutterPluginRegistrar) {
     #if os(iOS)
@@ -44,6 +45,11 @@ public final class MeteorAppLockPlugin: NSObject, FlutterPlugin {
       switcherCover.isEnabled = arguments["hidden"] as? Bool ?? false
       #endif
       // Mission Control shows windows as they are, like the desktop itself.
+      result(nil)
+    case "showContent":
+      #if os(iOS)
+      switcherCover.showContent()
+      #endif
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
@@ -102,15 +108,17 @@ public final class MeteorAppLockPlugin: NSObject, FlutterPlugin {
 }
 
 #if os(iOS)
-/// Puts a blank view over every window from when the app stops being active
-/// until it is active again: iOS takes the app switcher's picture in between.
+/// Puts a blank view over every window while `ContentCover` says so.
 private final class AppSwitcherCover {
-  var isEnabled = false {
-    didSet {
-      if !isEnabled { remove() }
+  var isEnabled: Bool {
+    get { state.isEnabled }
+    set {
+      state.isEnabled = newValue
+      apply()
     }
   }
 
+  private var state = ContentCover()
   private var covers: [UIView] = []
   private var observers: [NSObjectProtocol] = []
 
@@ -121,12 +129,15 @@ private final class AppSwitcherCover {
         forName: UIApplication.willResignActiveNotification,
         object: nil,
         queue: .main
-      ) { [weak self] _ in self?.show() },
+      ) { [weak self] _ in
+        self?.state.resignedActive()
+        self?.apply()
+      },
       center.addObserver(
         forName: UIApplication.didBecomeActiveNotification,
         object: nil,
         queue: .main
-      ) { [weak self] _ in self?.remove() },
+      ) { [weak self] _ in self?.state.becameActive() },
     ]
   }
 
@@ -134,8 +145,18 @@ private final class AppSwitcherCover {
     observers.forEach(NotificationCenter.default.removeObserver)
   }
 
-  private func show() {
-    guard isEnabled, covers.isEmpty else {
+  func showContent() {
+    state.showContent()
+    apply()
+  }
+
+  private func apply() {
+    if !state.isCovering {
+      covers.forEach { $0.removeFromSuperview() }
+      covers = []
+      return
+    }
+    guard covers.isEmpty else {
       return
     }
     for scene in UIApplication.shared.connectedScenes {
@@ -150,11 +171,6 @@ private final class AppSwitcherCover {
         covers.append(cover)
       }
     }
-  }
-
-  private func remove() {
-    covers.forEach { $0.removeFromSuperview() }
-    covers = []
   }
 }
 #endif

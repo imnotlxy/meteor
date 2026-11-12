@@ -44,6 +44,14 @@ android {
     defaultConfig {
         minSdk = 29
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
 }
 
 kotlin {
