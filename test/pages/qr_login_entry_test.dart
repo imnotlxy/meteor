@@ -28,6 +28,7 @@ Map<String, Object?> _probe({
   'ssoIdentityProviders': <Object>[],
   'supportsQrLogin': supportsQrLogin,
   'qrLoginCanShow': qrLoginCanShow,
+  'supportsRegistration': false,
 };
 
 void main() {

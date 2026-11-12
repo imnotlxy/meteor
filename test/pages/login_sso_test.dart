@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:url_launcher_platform_interface/link.dart';
@@ -116,6 +117,7 @@ void main() {
           'ssoIdentityProviders': <Object>[],
           'supportsQrLogin': false,
           'qrLoginCanShow': false,
+          'supportsRegistration': false,
         },
         'oauth_login': (_) => _loginUrl(nextAttempt++),
       },
@@ -137,19 +139,24 @@ void main() {
     settings.dispose();
   });
 
-  Future<void> showSsoSection(WidgetTester tester) async {
+  Future<void> showSsoSection(
+    WidgetTester tester, {
+    AccountSummary? signInAgainTo,
+  }) async {
     await tester.pumpWidget(
       AppSettingsScope(
         controller: settings,
-        child: const MaterialApp(
-          locale: Locale('en'),
+        child: MaterialApp(
+          locale: const Locale('en'),
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: appSupportedLocales,
-          home: LoginPage(),
+          home: LoginPage(signInAgainTo: signInAgainTo),
         ),
       ),
     );
-    await tester.enterText(find.byType(TextFormField), 'example.org');
+    if (signInAgainTo == null) {
+      await tester.enterText(find.byType(TextFormField), 'example.org');
+    }
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
   }
@@ -394,6 +401,124 @@ void main() {
     }, variant: _desktop);
   });
 
+  group('where the server registers accounts', () {
+    void offerRegistration() {
+      final probe =
+          native.responses['probe_login_types']! as Map<String, Object?>;
+      probe['supportsRegistration'] = true;
+    }
+
+    Future<void> startRegistration(WidgetTester tester) async {
+      await tester.tap(find.text('Create account'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    testWidgets('creating an account is the same login, started there', (
+      tester,
+    ) async {
+      offerRegistration();
+      await showSsoSection(tester);
+
+      await startRegistration(tester);
+
+      final args = native.argsOf('oauth_login').single;
+      expect(args['createAccount'], isTrue);
+      expect(args['serverNameOrUrl'], 'https://matrix.example.org/');
+      expect(browser.opened, [_authUrl]);
+      expect(find.text('Waiting for browser…'), findsOneWidget);
+      expect(find.text('Continue with Single Sign-On'), findsOneWidget);
+      expect(find.text('Create account'), findsNothing);
+    }, variant: _desktop);
+
+    testWidgets('signing in there asks for no registration', (tester) async {
+      offerRegistration();
+      await showSsoSection(tester);
+
+      await startLogin(tester);
+
+      expect(native.argsOf('oauth_login').single['createAccount'], isFalse);
+      expect(find.text('Create account'), findsOneWidget);
+      expect(find.text('Continue with Single Sign-On'), findsNothing);
+    }, variant: _desktop);
+
+    testWidgets('a registration given up can be followed by a login', (
+      tester,
+    ) async {
+      offerRegistration();
+      await showSsoSection(tester);
+      await startRegistration(tester);
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      await startLogin(tester);
+
+      expect(aborted(), [1]);
+      expect(
+        [
+          for (final args in native.argsOf('oauth_login'))
+            args['createAccount'],
+        ],
+        [true, false],
+      );
+      expect(find.text('Create account'), findsOneWidget);
+    }, variant: _desktop);
+
+    testWidgets('an account signed in to again is not created', (tester) async {
+      offerRegistration();
+      await showSsoSection(
+        tester,
+        signInAgainTo: const AccountSummary(
+          id: 'account',
+          userId: '@me:example.org',
+          homeserverUrl: 'https://matrix.example.org/',
+          needsSignIn: true,
+        ),
+      );
+
+      expect(find.text('Continue with Single Sign-On'), findsOneWidget);
+      expect(find.text('Create account'), findsNothing);
+    }, variant: _desktop);
+
+    testWidgets('on mobile it goes through the session of the system as well', (
+      tester,
+    ) async {
+      offerRegistration();
+      native.responses['oauth_login'] = (_) => _loginUrl(
+        nextAttempt++,
+        redirectUri: _redirectUri,
+        redirectState: 's',
+      );
+      await showSsoSection(tester);
+
+      await startRegistration(tester);
+
+      expect(native.argsOf('oauth_login').single['createAccount'], isTrue);
+      expect(session.opened, [
+        {'url': _authUrl, 'callbackUri': _redirectUri, 'callbackState': 's'},
+      ]);
+      expect(browser.opened, isEmpty);
+
+      const redirect = '$_redirectUri?state=s&code=c';
+      session.comeBackWith(redirect);
+      await tester.pump();
+
+      final delivered = native.commands.last;
+      expect(delivered.name, 'oauth_redirect');
+      expect(delivered.args, {'attempt': 1, 'redirectUrl': redirect});
+      expect(aborted(), isEmpty);
+    });
+  });
+
+  testWidgets('a server that registers no accounts offers none', (
+    tester,
+  ) async {
+    await showSsoSection(tester);
+
+    expect(find.text('Continue with Single Sign-On'), findsOneWidget);
+    expect(find.text('Create account'), findsNothing);
+  }, variant: _desktop);
+
   group('with only m.login.sso', () {
     void offerLegacySso(List<Object> providers) {
       native.responses['probe_login_types'] = {
@@ -405,6 +530,7 @@ void main() {
         'ssoIdentityProviders': providers,
         'supportsQrLogin': false,
         'qrLoginCanShow': false,
+        'supportsRegistration': false,
       };
       native.responses['sso_login'] = (_) => _loginUrl(nextAttempt++);
     }
@@ -434,6 +560,19 @@ void main() {
       expect(find.text('Continue with Rocket ID'), findsOneWidget);
       expect(find.text('Waiting for browser…'), findsOneWidget);
       expect(browser.opened, [_authUrl]);
+    }, variant: _desktop);
+
+    testWidgets('registration is no part of this login, whatever is said', (
+      tester,
+    ) async {
+      offerLegacySso([]);
+      final probe =
+          native.responses['probe_login_types']! as Map<String, Object?>;
+      probe['supportsRegistration'] = true;
+      await showSsoSection(tester);
+
+      expect(find.text('Continue with Single Sign-On'), findsOneWidget);
+      expect(find.text('Create account'), findsNothing);
     }, variant: _desktop);
 
     testWidgets('without named providers one button starts the login', (

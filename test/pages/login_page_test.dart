@@ -59,6 +59,7 @@ void main() {
           'ssoIdentityProviders': <Object>[],
           'supportsQrLogin': false,
           'qrLoginCanShow': false,
+          'supportsRegistration': false,
         },
       },
     );

@@ -2170,6 +2170,10 @@
   },
   "loginFinishing": "Finishing sign-in…",
   "loginContinueWithSso": "Continue with Single Sign-On",
+  "loginCreateAccount": "Create account",
+  "@loginCreateAccount": {
+    "description": "Button on the login page that opens the server's registration in the browser, and the title of that page on mobile."
+  },
   "loginContinueWithProvider": "Continue with {provider}",
   "@loginContinueWithProvider": {
     "placeholders": {

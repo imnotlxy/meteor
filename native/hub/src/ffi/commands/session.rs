@@ -9,6 +9,7 @@ use meteor_dto::{BrowserLoginPage, SyncState, SyncStatusData};
 use meteor_matrix::accounts::{
     AppEvent, PasswordLogin, QrGrantStart, QrLoginInput, QrLoginStart, events::LoginCompleted,
 };
+use meteor_net::OAuthIntent;
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -27,9 +28,15 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
         })),
         "oauth_login" => Ok(Box::pin(async move {
             let a: OAuthLoginArgs = parse(call.args)?;
+            let intent = if a.create_account {
+                OAuthIntent::CreateAccount
+            } else {
+                OAuthIntent::SignIn
+            };
             let url = browser_logins()
                 .start_oauth(
                     &a.server_name_or_url,
+                    intent,
                     a.expected_user_id,
                     a.callback_page,
                     call.issued.generation(),
@@ -234,6 +241,9 @@ struct LoginArgs {
 #[serde(rename_all = "camelCase")]
 struct OAuthLoginArgs {
     server_name_or_url: String,
+    /// Starts at the server's registration instead of its login.
+    #[serde(default)]
+    create_account: bool,
     expected_user_id: Option<String>,
     callback_page: BrowserLoginPage,
 }

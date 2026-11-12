@@ -218,6 +218,10 @@ pub enum OAuthError {
     /// server does not register clients dynamically.
     #[error("the server does not support OAuth 2.0 login")]
     NotSupported,
+    /// The authorization server does not say that it registers users who are
+    /// sent to it for a new account.
+    #[error("the server does not offer to create accounts")]
+    RegistrationNotOffered,
     /// The authorization server's metadata could not be fetched.
     #[error("the authorization server metadata could not be fetched: {0}")]
     Metadata(Box<NetError>),
@@ -315,7 +319,9 @@ impl NetError {
                 | OAuthError::CodeExchange(error)
                 | OAuthError::Refresh(error)
                 | OAuthError::Revocation(error) => error.code(),
-                OAuthError::InvalidMetadata(_) | OAuthError::Denied { .. } => ErrorCode::Unknown,
+                OAuthError::InvalidMetadata(_)
+                | OAuthError::Denied { .. }
+                | OAuthError::RegistrationNotOffered => ErrorCode::Unknown,
             },
             Self::Storage(error) => io_code(error),
             Self::InvalidServerAddress => ErrorCode::InvalidServerAddress,

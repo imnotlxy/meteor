@@ -113,6 +113,7 @@ pub async fn probe_login_types(server_name_or_url: &str) -> HubResult<ProbeLogin
 
     let metadata = oauth::server_metadata(net).await;
     let supports_oauth = metadata.is_ok();
+    let supports_registration = metadata.as_ref().is_ok_and(oauth::offers_registration);
     let takes_device_codes =
         metadata.is_ok_and(|metadata| metadata.device_authorization_endpoint.is_some());
     let (supports_qr_login, qr_login_can_show) = if takes_device_codes {
@@ -141,6 +142,7 @@ pub async fn probe_login_types(server_name_or_url: &str) -> HubResult<ProbeLogin
                 sso_identity_providers: vec![],
                 supports_qr_login,
                 qr_login_can_show,
+                supports_registration,
             });
         }
         Err(error) => return Err(error.to_hub("Failed to get login types")),
@@ -180,6 +182,7 @@ pub async fn probe_login_types(server_name_or_url: &str) -> HubResult<ProbeLogin
         sso_identity_providers,
         supports_qr_login,
         qr_login_can_show,
+        supports_registration,
     })
 }
 

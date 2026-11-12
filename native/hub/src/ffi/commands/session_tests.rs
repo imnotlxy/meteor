@@ -5,9 +5,15 @@ use crate::ffi::runtime::posted_events_for_tests;
 use crate::ffi::test_fixture::{Fixture, two_accounts};
 use meteor_dto::{AccountId, ErrorCode, HubError};
 use meteor_matrix::accounts::{AccountManager, SyncPolicy};
-use meteor_net::RetryWatch;
+use meteor_net::{
+    RetryWatch,
+    testing::{Route, scripted_server},
+};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
 async fn run(
     manager: &AccountManager,
@@ -225,4 +231,85 @@ async fn unreadable_arguments_are_invalid() {
     let fixture = two_accounts("bad-args", SyncPolicy::ForegroundOnly);
     let result = run(&fixture.manager, None, "switch_account", json!({})).await;
     assert_eq!(code(result), Some(ErrorCode::Invalid));
+}
+
+/// A server with OAuth that says it registers users, as far as starting a
+/// browser login goes.
+async fn oauth_server_with_registration() -> String {
+    let base: Arc<OnceLock<String>> = Arc::default();
+    let own_base = base.clone();
+    let (url, _) = scripted_server(move |line, _, _| {
+        let base = own_base.get().map_or("", String::as_str);
+        if line.contains("/_matrix/client/versions") {
+            return Route::ok(json!({
+                "versions": ["v1.15"],
+                "unstable_features": { "org.matrix.simplified_msc3575": true },
+            }));
+        }
+        if line.contains("auth_metadata") {
+            return Route::ok(json!({
+                "issuer": format!("{base}/"),
+                "authorization_endpoint": format!("{base}/authorize"),
+                "token_endpoint": format!("{base}/oauth2/token"),
+                "revocation_endpoint": format!("{base}/oauth2/revoke"),
+                "registration_endpoint": format!("{base}/oauth2/registration"),
+                "response_types_supported": ["code"],
+                "response_modes_supported": ["query", "fragment"],
+                "grant_types_supported": ["authorization_code", "refresh_token"],
+                "code_challenge_methods_supported": ["S256"],
+                "prompt_values_supported": ["create"],
+            }));
+        }
+        if line.contains("/oauth2/registration") {
+            return Route::with_status("201 Created", json!({ "client_id": "meteor" }));
+        }
+        Route::with_status(
+            "404 Not Found",
+            json!({ "errcode": "M_UNRECOGNIZED", "error": "not here" }),
+        )
+    })
+    .await;
+    let _ = base.set(url.clone());
+    url
+}
+
+fn prompts_in(login: Option<Value>) -> Vec<String> {
+    let Some(auth_url) = login.as_ref().and_then(|login| login["authUrl"].as_str()) else {
+        panic!("no login URL in {login:?}");
+    };
+    let Ok(auth_url) = url::Url::parse(auth_url) else {
+        panic!("{auth_url} is no URL");
+    };
+    auth_url
+        .query_pairs()
+        .filter(|(name, _)| name == "prompt")
+        .map(|(_, value)| value.into_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_login_page_learns_of_registration_and_starts_it_only_when_asked() {
+    let fixture = two_accounts("register", SyncPolicy::ForegroundOnly);
+    let manager = &fixture.manager;
+    let homeserver = oauth_server_with_registration().await;
+    let page = json!({
+        "finishingTitle": "", "successTitle": "", "successMessage": "",
+        "failureTitle": "", "failureMessage": "",
+    });
+    let server = json!({"serverNameOrUrl": homeserver});
+    let sign_in = json!({"serverNameOrUrl": homeserver, "callbackPage": page});
+    let create = json!({
+        "serverNameOrUrl": homeserver, "callbackPage": page, "createAccount": true,
+    });
+
+    let probed = json_of(run(manager, None, "probe_login_types", server).await);
+    let signing_in = json_of(run(manager, None, "oauth_login", sign_in).await);
+    let creating = json_of(run(manager, None, "oauth_login", create).await);
+
+    assert_eq!(
+        probed.map(|probed| probed["supportsRegistration"].clone()),
+        Some(json!(true))
+    );
+    assert_eq!(prompts_in(signing_in), Vec::<String>::new());
+    assert_eq!(prompts_in(creating), ["create"]);
 }

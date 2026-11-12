@@ -22,7 +22,9 @@ use ruma::{
         device::update_device,
         discovery::get_authorization_server_metadata::{
             self,
-            v1::{AccountManagementActionData, AuthorizationServerMetadata, DeviceDeleteData},
+            v1::{
+                AccountManagementActionData, AuthorizationServerMetadata, DeviceDeleteData, Prompt,
+            },
         },
     },
 };
@@ -33,6 +35,15 @@ use url::Url;
 pub(crate) const CLIENT_URI: &str = "https://github.com/imnotlxy/meteor";
 pub(crate) const API_SCOPE: &str = "urn:matrix:org.matrix.msc2967.client:api:*";
 pub(crate) const DEVICE_SCOPE_PREFIX: &str = "urn:matrix:org.matrix.msc2967.client:device:";
+
+/// What the user goes to the authorization server for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OAuthIntent {
+    SignIn,
+    /// The server starts at its registration, and the account made there is
+    /// signed in to like any other.
+    CreateAccount,
+}
 
 /// What the authorization server said to go to, and how to come back.
 #[derive(Debug)]
@@ -88,6 +99,15 @@ pub(crate) async fn server_metadata(net: &Net) -> Result<AuthorizationServerMeta
     Ok(metadata)
 }
 
+/// Whether the authorization server takes users who come for a new account
+/// to its registration.
+pub(crate) fn offers_registration(metadata: &AuthorizationServerMetadata) -> bool {
+    metadata
+        .prompt_values_supported
+        .iter()
+        .any(|prompt| matches!(prompt, Prompt::Create))
+}
+
 /// The page of the authorization server where the account is managed, if the
 /// server can be asked and names one.
 pub async fn account_management_url(net: &Net) -> Option<Url> {
@@ -105,8 +125,17 @@ pub async fn device_delete_url(net: &Net, device_id: &DeviceId) -> Option<String
 }
 
 /// Registers Meteor and puts together the address that starts the login.
-pub(crate) async fn authorize(net: &Net, redirect_uri: &Url) -> Result<Authorization, OAuthError> {
+pub(crate) async fn authorize(
+    net: &Net,
+    redirect_uri: &Url,
+    intent: OAuthIntent,
+) -> Result<Authorization, OAuthError> {
     let metadata = server_metadata(net).await?;
+    let creates_account = intent == OAuthIntent::CreateAccount;
+    // A server that does not know the prompt would show its login instead.
+    if creates_account && !offers_registration(&metadata) {
+        return Err(OAuthError::RegistrationNotOffered);
+    }
     let registration_endpoint = metadata
         .registration_endpoint
         .clone()
@@ -115,16 +144,20 @@ pub(crate) async fn authorize(net: &Net, redirect_uri: &Url) -> Result<Authoriza
 
     let device_id = DeviceId::new();
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
-    let (url, state) = BasicClient::new(ClientId::new(client_id.clone()))
-        .set_auth_uri(AuthUrl::from_url(metadata.authorization_endpoint))
+    let client = BasicClient::new(ClientId::new(client_id.clone()))
+        .set_auth_uri(AuthUrl::from_url(metadata.authorization_endpoint));
+    let mut request = client
         .authorize_url(CsrfToken::new_random)
         .add_scopes([
             Scope::new(API_SCOPE.to_owned()),
             Scope::new(format!("{DEVICE_SCOPE_PREFIX}{device_id}")),
         ])
         .set_redirect_uri(Cow::Owned(RedirectUrl::from_url(redirect_uri.clone())))
-        .set_pkce_challenge(challenge)
-        .url();
+        .set_pkce_challenge(challenge);
+    if creates_account {
+        request = request.add_extra_param("prompt", Prompt::Create.as_str());
+    }
+    let (url, state) = request.url();
     Ok(Authorization {
         url,
         state,

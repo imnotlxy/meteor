@@ -59,6 +59,17 @@ METEOR_TEST_HOMESERVER=http://127.0.0.1:PORT \
 
 These cover what has to hold on Synapse as well as on continuwuity. For Synapse, start the Complement image the way `tool/stack-diff/harness/homeservers.py` does and register the three accounts. `ops::account_live_tests` share an account's data, so run them separately with `-j1` on a new server. The call tests need the call environment, see [Call testing](calls.md).
 
+### A server that registers accounts
+
+Creating an account needs a server whose authorization server names `create` in `prompt_values_supported`. Synapse with matrix-authentication-service (MAS) does while MAS has `account.password_registration_enabled: true`; Synapse reads the metadata once, so restart it after changing that. Run both with a Postgres for MAS in one pod, published on loopback only:
+
+```sh
+podman pod create --name mas -p 127.0.0.1:8757:8757 -p 127.0.0.1:8758:8758
+```
+
+- MAS (`mas-cli config generate` writes the keys): listen on `[::]:8758`, `http.public_base` and `http.issuer` `http://127.0.0.1:8758/`, `matrix.endpoint` `http://127.0.0.1:8757/`, `account.password_registration_email_required: false`, and `allow_insecure_uris: true` under `policy.data.client_registration`, as nothing here is HTTPS.
+- Synapse: listen on 8757 with that as `public_baseurl`, and `matrix_authentication_service` with `enabled: true`, `endpoint: http://127.0.0.1:8758/` and the `matrix.secret` of MAS.
+
 ## End-to-end tests
 
 The scenarios in `integration_test/` run the real app, with the real Rust hub, against a throwaway continuwuity on Linux:

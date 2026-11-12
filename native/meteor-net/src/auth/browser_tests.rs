@@ -3,8 +3,8 @@
 //! or answered with something else than it asked for.
 
 use super::{
-    APP_REDIRECT_URI, BrowserLoginHost, BrowserLogins, Installing, System, WayBack, WaysBack,
-    oauth::CLIENT_URI, sso_provider_icon,
+    APP_REDIRECT_URI, BrowserLoginHost, BrowserLogins, Installing, OAuthIntent, System, WayBack,
+    WaysBack, oauth::CLIENT_URI, sso_provider_icon,
 };
 use crate::{
     auth::LoggedIn,
@@ -155,6 +155,23 @@ fn issued_tokens() -> Route {
 async fn oauth_server_answering(
     special: impl Fn(&str) -> Option<Route> + Send + Sync + 'static,
 ) -> (String, Requests) {
+    oauth_server_prompting(&[], special).await
+}
+
+/// A server that hands out a session and takes registrations.
+async fn oauth_server_with_registration() -> (String, Requests) {
+    oauth_server_prompting(&["create"], |line| {
+        line.contains("/oauth2/token").then(issued_tokens)
+    })
+    .await
+}
+
+/// [`oauth_server_answering`], on a server that names `prompts` as the ones
+/// it knows, if any.
+async fn oauth_server_prompting(
+    prompts: &'static [&'static str],
+    special: impl Fn(&str) -> Option<Route> + Send + Sync + 'static,
+) -> (String, Requests) {
     let base: Arc<OnceLock<String>> = Arc::default();
     let own_base = base.clone();
     let (url, requests) = scripted_server(move |line, _, _| {
@@ -166,7 +183,7 @@ async fn oauth_server_answering(
             return versions();
         }
         if line.contains("auth_metadata") {
-            return Route::ok(json!({
+            let mut metadata = json!({
                 "issuer": format!("{base}/"),
                 "authorization_endpoint": format!("{base}/authorize"),
                 "token_endpoint": format!("{base}/oauth2/token"),
@@ -176,7 +193,11 @@ async fn oauth_server_answering(
                 "response_modes_supported": ["query", "fragment"],
                 "grant_types_supported": ["authorization_code", "refresh_token"],
                 "code_challenge_methods_supported": ["S256"],
-            }));
+            });
+            if !prompts.is_empty() {
+                metadata["prompt_values_supported"] = json!(prompts);
+            }
+            return Route::ok(metadata);
         }
         if line.contains("/oauth2/registration") {
             return Route::with_status("201 Created", json!({ "client_id": "meteor" }));
@@ -198,7 +219,10 @@ async fn oauth_server_answering(
 }
 
 async fn started_login(logins: &Arc<BrowserLogins>, homeserver: &str) -> BrowserLoginUrl {
-    match logins.start_oauth(homeserver, None, page(), 0).await {
+    match logins
+        .start_oauth(homeserver, OAuthIntent::SignIn, None, page(), 0)
+        .await
+    {
         Ok(url) => url,
         Err(error) => panic!("starting the login failed: {error:?}"),
     }
@@ -212,10 +236,17 @@ fn parsed(url: &str) -> Url {
 }
 
 fn query_value(url: &Url, name: &str) -> String {
-    match url.query_pairs().find(|(key, _)| key == name) {
-        Some((_, value)) => value.into_owned(),
-        None => panic!("{url} has no {name}"),
+    match query_values(url, name).as_slice() {
+        [value] => value.clone(),
+        values => panic!("{url} has {} of {name}", values.len()),
     }
+}
+
+fn query_values(url: &Url, name: &str) -> Vec<String> {
+    url.query_pairs()
+        .filter(|(key, _)| key == name)
+        .map(|(_, value)| value.into_owned())
+        .collect()
 }
 
 /// Where the browser would be sent back to for `login`, with `query`.
@@ -264,7 +295,13 @@ async fn a_finished_oauth_login_is_installed_as_what_it_is() {
     let (host, logins) = logins();
     let (homeserver, requests) = oauth_server_with_tokens().await;
     let login = match logins
-        .start_oauth(&homeserver, Some("@me:localhost".to_owned()), page(), 0)
+        .start_oauth(
+            &homeserver,
+            OAuthIntent::SignIn,
+            Some("@me:localhost".to_owned()),
+            page(),
+            0,
+        )
         .await
     {
         Ok(login) => login,
@@ -315,6 +352,94 @@ async fn a_finished_oauth_login_is_installed_as_what_it_is() {
     );
     let reports = locked(&host.reports);
     assert!(matches!(reports.as_slice(), [(_, Ok(()))]));
+}
+
+#[tokio::test]
+async fn creating_an_account_starts_at_the_registration_and_ends_as_a_login() {
+    let (host, logins) = logins();
+    let (homeserver, requests) = oauth_server_with_registration().await;
+    let started = logins
+        .start_oauth(&homeserver, OAuthIntent::CreateAccount, None, page(), 0)
+        .await;
+    let login = match started {
+        Ok(login) => login,
+        Err(error) => panic!("{error:?}"),
+    };
+    let auth_url = parsed(&login.auth_url);
+    assert_eq!(query_value(&auth_url, "prompt"), "create");
+    assert_eq!(query_value(&auth_url, "response_type"), "code");
+    assert_eq!(query_value(&auth_url, "code_challenge_method"), "S256");
+    let scope = query_value(&auth_url, "scope");
+    assert!(scope.contains("urn:matrix:org.matrix.msc2967.client:api:*"));
+    assert!(scope.contains("urn:matrix:org.matrix.msc2967.client:device:"));
+
+    let outcome = logins
+        .complete(login.attempt, redirect_of(&login, "code=the-code"))
+        .await;
+
+    assert_eq!(outcome, Some(Ok(())));
+    let installed = locked(&host.installed);
+    let [(logged_in, None)] = installed.as_slice() else {
+        panic!("installed {} logins", installed.len());
+    };
+    assert_eq!(logged_in.session.meta().user_id, "@me:localhost");
+    assert!(matches!(logged_in.session, StoredAuthSession::OAuth { .. }));
+    assert_eq!(requests.count("/oauth2/token"), 1);
+}
+
+#[tokio::test]
+async fn an_account_created_in_a_session_comes_back_to_the_scheme_of_the_app() {
+    let (_, logins) = session_logins();
+    let (homeserver, _) = oauth_server_with_registration().await;
+
+    let started = logins
+        .start_oauth(&homeserver, OAuthIntent::CreateAccount, None, page(), 0)
+        .await;
+
+    let login = match started {
+        Ok(login) => login,
+        Err(error) => panic!("{error:?}"),
+    };
+    let auth_url = parsed(&login.auth_url);
+    assert_eq!(query_value(&auth_url, "prompt"), "create");
+    assert_eq!(query_value(&auth_url, "redirect_uri"), APP_REDIRECT_URI);
+    assert_eq!(login.redirect_uri.as_deref(), Some(APP_REDIRECT_URI));
+    logins.abort(login.attempt);
+}
+
+#[tokio::test]
+async fn signing_in_where_accounts_can_be_created_asks_for_no_registration() {
+    let (_, logins) = logins();
+    let (homeserver, _) = oauth_server_with_registration().await;
+
+    let login = started_login(&logins, &homeserver).await;
+
+    assert_eq!(
+        query_values(&parsed(&login.auth_url), "prompt"),
+        Vec::<String>::new()
+    );
+    logins.abort(login.attempt);
+}
+
+/// Such a server would show its login, to a user who came for an account.
+#[tokio::test]
+async fn no_account_is_created_where_the_server_does_not_say_it_registers() {
+    for prompts in [&[][..], &["login", "consent"][..]] {
+        let (host, logins) = logins();
+        let (homeserver, requests) = oauth_server_prompting(prompts, |_| None).await;
+
+        let started = logins
+            .start_oauth(&homeserver, OAuthIntent::CreateAccount, None, page(), 0)
+            .await;
+
+        assert_eq!(
+            started.err().map(|error| error.code),
+            Some(ErrorCode::Unknown),
+            "{prompts:?}"
+        );
+        assert!(!requests.has("/oauth2/registration"), "{prompts:?}");
+        assert!(locked(&host.reports).is_empty());
+    }
 }
 
 /// RFC 8252 §7.3: the port of a loopback redirect is no part of what a client
@@ -734,7 +859,9 @@ async fn the_install_is_told_the_session_of_the_attempt() {
     let (host, logins) = logins();
     host.session.store(7, Ordering::SeqCst);
     let (homeserver, _) = oauth_server_with_tokens().await;
-    let started = logins.start_oauth(&homeserver, None, page(), 7).await;
+    let started = logins
+        .start_oauth(&homeserver, OAuthIntent::SignIn, None, page(), 7)
+        .await;
     let login = match started {
         Ok(login) => login,
         Err(error) => panic!("{error:?}"),

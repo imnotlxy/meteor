@@ -5499,6 +5499,12 @@ abstract class AppLocalizations {
   /// **'Continue with Single Sign-On'**
   String get loginContinueWithSso;
 
+  /// Button on the login page that opens the server's registration in the browser, and the title of that page on mobile.
+  ///
+  /// In en, this message translates to:
+  /// **'Create account'**
+  String get loginCreateAccount;
+
   /// No description provided for @loginContinueWithProvider.
   ///
   /// In en, this message translates to:

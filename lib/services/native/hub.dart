@@ -2173,13 +2173,17 @@ final class ForegroundHub extends AccountCommands {
       _noAccount._call('remove_account', {'accountId': accountId});
 
   /// [expectedUserId] is the account the login has to end up in, for signing
-  /// in again to one that lost its session.
+  /// in again to one that lost its session. With [createAccount] the browser
+  /// starts at the server's registration, which only a server whose
+  /// [LoginTypes.supportsRegistration] is set has.
   Future<BrowserLoginUrl> oauthLogin(
     String serverNameOrUrl, {
     String? expectedUserId,
+    bool createAccount = false,
     required BrowserLoginPage callbackPage,
   }) => _noAccount._decode('oauth_login', {
     'serverNameOrUrl': serverNameOrUrl,
+    'createAccount': createAccount,
     'expectedUserId': ?expectedUserId,
     'callbackPage': callbackPage.toJson(),
   }, BrowserLoginUrl.fromJson);

@@ -3348,6 +3348,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loginContinueWithSso => 'Continue with Single Sign-On';
 
   @override
+  String get loginCreateAccount => 'Create account';
+
+  @override
   String loginContinueWithProvider(String provider) {
     return 'Continue with $provider';
   }
@@ -10288,6 +10291,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get loginContinueWithSso => '使用单点登录继续';
+
+  @override
+  String get loginCreateAccount => '创建账号';
 
   @override
   String loginContinueWithProvider(String provider) {

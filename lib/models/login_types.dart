@@ -21,6 +21,10 @@ class LoginTypes {
   /// ... and can show a code for that device to scan as well.
   final bool qrLoginCanShow;
 
+  /// Whether the OAuth 2.0 login can start at the server's registration, for
+  /// a user who has no account there yet.
+  final bool supportsRegistration;
+
   const LoginTypes({
     required this.homeserverUrl,
     required this.supportsPassword,
@@ -30,6 +34,7 @@ class LoginTypes {
     required this.ssoIdentityProviders,
     this.supportsQrLogin = false,
     this.qrLoginCanShow = false,
+    required this.supportsRegistration,
   });
 
   factory LoginTypes.fromJson(JsonMap json) {
@@ -45,6 +50,7 @@ class LoginTypes {
       ),
       supportsQrLogin: json.boolean('supportsQrLogin'),
       qrLoginCanShow: json.boolean('qrLoginCanShow'),
+      supportsRegistration: json.boolean('supportsRegistration'),
     );
   }
 }

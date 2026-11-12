@@ -3348,6 +3348,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginContinueWithSso => 'Continue with Single Sign-On';
 
   @override
+  String get loginCreateAccount => 'Create account';
+
+  @override
   String loginContinueWithProvider(String provider) {
     return 'Continue with $provider';
   }

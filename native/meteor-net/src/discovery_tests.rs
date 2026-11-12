@@ -232,6 +232,72 @@ async fn a_server_only_speaking_oauth_needs_no_login_endpoint() {
     assert!(probed.supports_oauth && probed.supports_sso);
     assert!(probed.sso_oauth_aware_preferred);
     assert!(!probed.supports_password);
+    assert!(!probed.supports_registration);
+}
+
+/// What a server says about registering, with and without a `/login` of its
+/// own next to OAuth.
+async fn registration_probed(prompts: Option<serde_json::Value>, has_login: bool) -> bool {
+    let (homeserver, _) = scripted_server(move |line, _, _| {
+        if line.contains("/_matrix/client/versions") {
+            return versions_with_sliding_sync();
+        }
+        if line.contains("auth_metadata") {
+            let mut metadata = oauth_metadata("http://127.0.0.1:9");
+            if let Some(prompts) = &prompts {
+                metadata["prompt_values_supported"] = prompts.clone();
+            }
+            return Route::ok(metadata);
+        }
+        if has_login && line.contains("/login") {
+            return Route::ok(json!({ "flows": [{ "type": "m.login.sso" }] }));
+        }
+        Route::with_status(
+            "404 Not Found",
+            json!({ "errcode": "M_UNRECOGNIZED", "error": "not here" }),
+        )
+    })
+    .await;
+    match probe_login_types(&homeserver).await {
+        Ok(probed) => probed.supports_registration,
+        Err(error) => panic!("{error:?}"),
+    }
+}
+
+#[tokio::test]
+async fn accounts_can_be_created_where_the_authorization_server_names_the_prompt() {
+    for has_login in [false, true] {
+        assert!(registration_probed(Some(json!(["create"])), has_login).await);
+        assert!(registration_probed(Some(json!(["login", "create"])), has_login).await);
+        assert!(!registration_probed(Some(json!(["login", "consent"])), has_login).await);
+        assert!(!registration_probed(Some(json!([])), has_login).await);
+        assert!(!registration_probed(None, has_login).await);
+    }
+}
+
+#[tokio::test]
+async fn a_server_without_oauth_creates_no_accounts_here() {
+    let (homeserver, _) = scripted_server(|line, _, _| {
+        if line.contains("/_matrix/client/versions") {
+            return versions_with_sliding_sync();
+        }
+        if line.contains("/login") {
+            return Route::ok(json!({ "flows": [{ "type": "m.login.password" }] }));
+        }
+        Route::with_status(
+            "404 Not Found",
+            json!({ "errcode": "M_UNRECOGNIZED", "error": "not here" }),
+        )
+    })
+    .await;
+
+    let probed = match probe_login_types(&homeserver).await {
+        Ok(probed) => probed,
+        Err(error) => panic!("{error:?}"),
+    };
+
+    assert!(probed.supports_password && !probed.supports_oauth);
+    assert!(!probed.supports_registration);
 }
 
 /// What probing tells of QR code login at a server whose authorization

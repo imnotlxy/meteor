@@ -359,6 +359,11 @@ class _LoginMethodsPage extends StatelessWidget {
                         serverNameOrUrl: probeResult.homeserverUrl,
                         usesOAuth: probeResult.supportsOauth,
                         identityProviders: probeResult.ssoIdentityProviders,
+                        // An account that is signed in to again exists.
+                        offersRegistration:
+                            probeResult.supportsOauth &&
+                            probeResult.supportsRegistration &&
+                            signInAgainAs == null,
                         signInAgainAs: signInAgainAs,
                       ),
                   ],
@@ -679,17 +684,23 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
 /// system browser. With OAuth 2.0 the server's own page offers the identity
 /// providers, so their names are only a hint here. With `m.login.sso` the
 /// choice is made here, with a button for each.
+///
+/// With [offersRegistration] the same login can start at the server's
+/// registration: the account made there is signed in to when the browser
+/// comes back, like one that existed before.
 class _SsoLoginSection extends StatefulWidget {
   const _SsoLoginSection({
     required this.serverNameOrUrl,
     required this.usesOAuth,
     required this.identityProviders,
+    required this.offersRegistration,
     this.signInAgainAs,
   });
 
   final String serverNameOrUrl;
   final bool usesOAuth;
   final List<SsoIdentityProvider> identityProviders;
+  final bool offersRegistration;
   final String? signInAgainAs;
 
   @override
@@ -714,6 +725,9 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
 
   /// The provider of the attempt in progress, for its button to show it.
   SsoIdentityProvider? _chosenProvider;
+
+  /// Whether the attempt in progress started at the registration.
+  bool _isCreatingAccount = false;
 
   @override
   void initState() {
@@ -875,7 +889,9 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
             _SsoButton(
               label: l10n.loginContinueWithSso,
               icon: const Icon(Icons.login),
-              waitingLabel: _isLoading ? _waitingLabel(l10n) : null,
+              waitingLabel: _isLoading && !_isCreatingAccount
+                  ? _waitingLabel(l10n)
+                  : null,
               onPressed: _isLoading ? null : _handleSsoLogin,
             )
           else
@@ -891,9 +907,25 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
                 waitingLabel: _isLoading && identical(provider, _chosenProvider)
                     ? _waitingLabel(l10n)
                     : null,
-                onPressed: _isLoading ? null : () => _handleSsoLogin(provider),
+                onPressed: _isLoading
+                    ? null
+                    : () => _handleSsoLogin(provider: provider),
               ),
             ],
+          if (widget.offersRegistration) ...[
+            const SizedBox(height: 8),
+            _SsoButton(
+              label: l10n.loginCreateAccount,
+              icon: const Icon(Icons.person_add_outlined),
+              isSecondary: true,
+              waitingLabel: _isLoading && _isCreatingAccount
+                  ? _waitingLabel(l10n)
+                  : null,
+              onPressed: _isLoading
+                  ? null
+                  : () => _handleSsoLogin(createAccount: true),
+            ),
+          ],
           if (_isLoading && !_isFinishing) ...[
             const SizedBox(height: 12),
             Text(
@@ -914,11 +946,15 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
   String _waitingLabel(AppLocalizations l10n) =>
       _isFinishing ? l10n.loginFinishing : l10n.loginWaitingForBrowser;
 
-  Future<void> _handleSsoLogin([SsoIdentityProvider? provider]) async {
+  Future<void> _handleSsoLogin({
+    SsoIdentityProvider? provider,
+    bool createAccount = false,
+  }) async {
     final l10n = context.l10n;
     final starting = _starting = Object();
     setState(() {
       _chosenProvider = provider;
+      _isCreatingAccount = createAccount;
       _isLoading = true;
       _errorMessage = null;
     });
@@ -935,6 +971,7 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
           ? await Hub.oauthLogin(
               widget.serverNameOrUrl,
               expectedUserId: widget.signInAgainAs,
+              createAccount: createAccount,
               callbackPage: callbackPage,
             )
           : await Hub.ssoLogin(
@@ -973,10 +1010,14 @@ class _SsoButton extends StatelessWidget {
     required this.icon,
     required this.waitingLabel,
     required this.onPressed,
+    this.isSecondary = false,
   });
 
   final String label;
   final Widget icon;
+
+  /// Stands back behind the buttons next to it.
+  final bool isSecondary;
 
   /// What it says instead of [label] while its login is under way.
   final String? waitingLabel;
@@ -984,20 +1025,28 @@ class _SsoButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FilledButton.tonalIcon(
-      onPressed: onPressed,
-      icon: waitingLabel != null
-          ? SizedBox(
-              height: 18,
-              width: 18,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            )
-          : icon,
-      label: Text(waitingLabel ?? label),
-    );
+    final shownIcon = waitingLabel != null
+        ? SizedBox(
+            height: 18,
+            width: 18,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          )
+        : icon;
+    final shownLabel = Text(waitingLabel ?? label);
+    return isSecondary
+        ? OutlinedButton.icon(
+            onPressed: onPressed,
+            icon: shownIcon,
+            label: shownLabel,
+          )
+        : FilledButton.tonalIcon(
+            onPressed: onPressed,
+            icon: shownIcon,
+            label: shownLabel,
+          );
   }
 }
 

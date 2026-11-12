@@ -15,7 +15,7 @@
 
 use super::{
     AuthFlow, LoggedIn, UnfinishedLogin, callback,
-    oauth::{self, PendingGrant},
+    oauth::{self, OAuthIntent, PendingGrant},
     sso::invalid_redirect,
 };
 use crate::error::NetError;
@@ -194,6 +194,7 @@ impl BrowserLogins {
     pub async fn start_oauth(
         self: &Arc<Self>,
         server_name_or_url: &str,
+        intent: OAuthIntent,
         expected_user_id: Option<String>,
         page: BrowserLoginPage,
         started_in: u64,
@@ -202,7 +203,7 @@ impl BrowserLogins {
         let auth = AuthFlow::discover(server_name_or_url).await?;
         auth.ensure_sliding_sync_supported().await?;
         let (redirect_uri, listener) = self.ways_back.oauth.bind().await?;
-        let authorization = oauth::authorize(auth.net(), &redirect_uri)
+        let authorization = oauth::authorize(auth.net(), &redirect_uri, intent)
             .await
             .map_err(|error| NetError::from(error).to_hub("Failed to start OAuth login"))?;
         Ok(self.wait_for_browser(

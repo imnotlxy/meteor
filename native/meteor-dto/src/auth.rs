@@ -65,6 +65,9 @@ pub struct ProbeLoginTypesResponse {
     /// ... and whether it can show a code itself, which takes one that lets
     /// a device that is not signed in open such a session.
     pub qr_login_can_show: bool,
+    /// Whether the OAuth 2.0 login can start at the server's registration,
+    /// for a user who has no account there yet.
+    pub supports_registration: bool,
 }
 
 #[derive(Serialize)]
