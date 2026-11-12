@@ -518,10 +518,30 @@ class _MessageParagraphState extends State<_MessageParagraph> {
           fontSize: (style.fontSize ?? 14) * _scriptScale,
         );
         final scriptChildren = <InlineSpan>[];
+        final scriptCode = <TextRange>[];
+        var scriptLength = 0;
         while (index < runs.length && runs[index].end <= segment.end) {
-          scriptChildren.add(
-            _runSpan(content, runs[index], scriptStyle, fonts, spoilerLabels),
+          final scriptRun = runs[index];
+          final span = _runSpan(
+            content,
+            scriptRun,
+            scriptStyle,
+            fonts,
+            spoilerLabels,
           );
+          final end =
+              scriptLength +
+              span.toPlainText(includeSemanticsLabels: false).length;
+          if (_hasInlineCodeBackground(content.codeBlockRanges, scriptRun)) {
+            final last = scriptCode.lastOrNull;
+            if (last != null && last.end == scriptLength) {
+              scriptCode.last = TextRange(start: last.start, end: end);
+            } else {
+              scriptCode.add(TextRange(start: scriptLength, end: end));
+            }
+          }
+          scriptLength = end;
+          scriptChildren.add(span);
           index++;
         }
         children.add(
@@ -531,6 +551,10 @@ class _MessageParagraphState extends State<_MessageParagraph> {
               fonts.emoji,
             ),
             superscript: segment.superscript,
+            code: scriptCode,
+            codeBackground: _inlineCodeBackground(
+              style.color ?? Theme.of(context).colorScheme.onSurface,
+            ),
           ),
         );
         cursor = segment.end;
@@ -566,13 +590,29 @@ class _MessageParagraphState extends State<_MessageParagraph> {
 
   /// Raises or lowers [span] by a fraction of its own height while painting
   /// only, so that the line keeps its height and baseline at any text scale.
-  WidgetSpan _scriptSpan(InlineSpan span, {required bool superscript}) {
+  ///
+  /// The script is a paragraph of its own, out of reach of the decoration
+  /// painter, so its [code] ranges get their background here.
+  WidgetSpan _scriptSpan(
+    InlineSpan span, {
+    required bool superscript,
+    required List<TextRange> code,
+    required Color codeBackground,
+  }) {
+    final text = Text.rich(span);
     return WidgetSpan(
       alignment: PlaceholderAlignment.baseline,
       baseline: TextBaseline.alphabetic,
       child: FractionalTranslation(
         translation: Offset(0, superscript ? -0.35 : 0.22),
-        child: Text.rich(span),
+        child: code.isEmpty
+            ? text
+            : InlineCodeParagraphBackdrop(
+                ranges: code,
+                color: codeBackground,
+                scale: _scriptScale,
+                child: text,
+              ),
       ),
     );
   }
@@ -599,14 +639,6 @@ class _MessageParagraphState extends State<_MessageParagraph> {
       linkColor: widget.linkColor,
       fonts: fonts,
     );
-    // A superscript or subscript is a separate paragraph in a placeholder,
-    // out of reach of the decoration painter.
-    if (run.scriptIndex != null &&
-        _hasInlineCodeBackground(content.codeBlockRanges, run)) {
-      runStyle = runStyle.copyWith(
-        backgroundColor: _inlineCodeBackground(foreground),
-      );
-    }
     if (run.mention && run.mentionUserId != null) {
       runStyle = runStyle.copyWith(color: _mentionColors.foreground);
     }

@@ -418,6 +418,59 @@ void main() {
       expect(block.bottom - text.bottom, greaterThanOrEqualTo(6));
     });
 
+    testWidgets('rounds code in a superscript at its smaller size', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          messageTextForTesting(
+            text: 'unused',
+            formattedText: 'x<sup>n <code>ab</code></sup>',
+            style: const TextStyle(fontSize: 16, color: _black),
+          ),
+        ),
+      );
+
+      final backdrop = tester.renderObject<RenderBox>(
+        find.byType(InlineCodeParagraphBackdrop),
+      );
+      final script = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: find.byType(InlineCodeParagraphBackdrop),
+          matching: find.byType(RichText),
+        ),
+      );
+      final code = script
+          .getBoxesForSelection(
+            const TextSelection(baseOffset: 2, extentOffset: 4),
+          )
+          .single
+          .toRect()
+          .shift(script.localToGlobal(Offset.zero, ancestor: backdrop));
+      const scale = 0.75;
+
+      final background = _paintedRRects(
+        backdrop,
+        _black.withValues(alpha: 0.15),
+      ).single;
+      _expectRadius(background, InlineCodeBackground.radius * scale);
+      expect(
+        background.outerRect,
+        rectMoreOrLessEquals(
+          Rect.fromLTRB(
+            code.left - InlineCodeBackground.horizontalPadding * scale,
+            code.top,
+            code.right + InlineCodeBackground.horizontalPadding * scale,
+            code.bottom,
+          ),
+        ),
+      );
+      script.text.visitChildren((span) {
+        expect(span.style?.backgroundColor, isNull);
+        return true;
+      });
+    });
+
     testWidgets(
       'select all copies the code as text',
       variant: TargetPlatformVariant.only(TargetPlatform.linux),

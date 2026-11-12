@@ -6,6 +6,7 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -14,21 +15,25 @@ abstract final class InlineCodeBackground {
   static const double horizontalPadding = 3;
   static const Radius radius = Radius.circular(6);
 
-  /// Paints [lines], from [lineRectsOf], shifted by [offset].
+  /// Paints [lines], from [lineRectsOf], shifted by [offset]. Text smaller
+  /// than its surroundings, such as a superscript, gives its [scale] so
+  /// that its background keeps the same shape.
   static void paint(
     Canvas canvas,
     Iterable<Rect> lines,
     Paint paint, {
     Offset offset = Offset.zero,
+    double scale = 1,
   }) {
+    final padding = horizontalPadding * scale;
     for (final line in lines) {
       final rect = Rect.fromLTRB(
-        line.left - horizontalPadding,
+        line.left - padding,
         line.top,
-        line.right + horizontalPadding,
+        line.right + padding,
         line.bottom,
       ).shift(offset);
-      canvas.drawRRect(RRect.fromRectAndRadius(rect, radius), paint);
+      canvas.drawRRect(RRect.fromRectAndRadius(rect, radius * scale), paint);
     }
   }
 
@@ -114,6 +119,105 @@ abstract final class InlineCodeBackground {
       }
     }
     return lines;
+  }
+}
+
+/// Paints the inline code backgrounds of the paragraph below it, given as
+/// [ranges] of its text, behind the text.
+class InlineCodeParagraphBackdrop extends SingleChildRenderObjectWidget {
+  final List<TextRange> ranges;
+  final Color color;
+
+  /// See [InlineCodeBackground.paint].
+  final double scale;
+
+  const InlineCodeParagraphBackdrop({
+    super.key,
+    required this.ranges,
+    required this.color,
+    this.scale = 1,
+    required super.child,
+  });
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      RenderInlineCodeParagraphBackdrop(ranges, color, scale);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderInlineCodeParagraphBackdrop renderObject,
+  ) {
+    renderObject
+      ..ranges = ranges
+      ..color = color
+      ..scale = scale;
+  }
+}
+
+/// The render object of [InlineCodeParagraphBackdrop].
+class RenderInlineCodeParagraphBackdrop extends RenderProxyBox {
+  RenderInlineCodeParagraphBackdrop(this._ranges, this._color, this._scale);
+
+  List<TextRange> _ranges;
+  set ranges(List<TextRange> value) {
+    if (listEquals(value, _ranges)) return;
+    _ranges = value;
+    markNeedsPaint();
+  }
+
+  Color _color;
+  set color(Color value) {
+    if (value == _color) return;
+    _color = value;
+    markNeedsPaint();
+  }
+
+  double _scale;
+  set scale(double value) {
+    if (value == _scale) return;
+    _scale = value;
+    markNeedsPaint();
+  }
+
+  RenderParagraph? _findParagraph(RenderObject root) {
+    if (root is RenderParagraph) {
+      return root;
+    }
+    RenderParagraph? found;
+    root.visitChildren((child) {
+      found ??= _findParagraph(child);
+    });
+    return found;
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final paragraph = child == null ? null : _findParagraph(child!);
+    if (paragraph != null && paragraph.hasSize) {
+      final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
+      final origin =
+          offset + paragraph.localToGlobal(Offset.zero, ancestor: this);
+      final paint = Paint()..color = _color;
+      for (final range in _ranges) {
+        if (range.end > text.length) {
+          continue;
+        }
+        InlineCodeBackground.paint(
+          context.canvas,
+          InlineCodeBackground.lineRectsOf(
+            text: text,
+            range: range,
+            boxesFor: paragraph.getBoxesForSelection,
+            positionAt: paragraph.getPositionForOffset,
+          ),
+          paint,
+          offset: origin,
+          scale: _scale,
+        );
+      }
+    }
+    super.paint(context, offset);
   }
 }
 
