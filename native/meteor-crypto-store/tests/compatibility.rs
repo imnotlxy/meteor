@@ -456,7 +456,7 @@ async fn sdk_store(dir: &Path) -> SqliteCryptoStore {
 }
 
 async fn own_store(dir: &Path) -> OlmStore {
-    OlmStore::open(dir, "test").await.unwrap()
+    OlmStore::open_alone(dir).await.unwrap()
 }
 
 /// What the importer tests run on: a store the SDK 0.18 left.

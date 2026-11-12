@@ -51,6 +51,8 @@ use zeroize::Zeroizing;
 
 /// The file in a store's folder.
 pub const DATABASE_NAME: &str = "matrix-sdk-crypto.sqlite3";
+/// The holder name of a store opened alone, which takes no lease.
+const ALONE: &str = "alone";
 
 const ACCOUNT_KEY: &str = "account";
 const IDENTITY_KEY: &str = "identity";
@@ -659,10 +661,24 @@ impl OlmStore {
         Self::open_with_clock(dir, holder, Arc::new(SystemClock)).await
     }
 
+    /// [`Self::open`] for a store that no other process opens, so that it
+    /// writes without a lease: tests of what it keeps, and tools.
+    pub async fn open_alone(dir: impl AsRef<Path>) -> Result<Self> {
+        Self::open_fenced(dir, Fence::alone(ALONE), Arc::new(SystemClock)).await
+    }
+
     /// [`Self::open`] for a test of what the clocks do to leases and holds.
     pub async fn open_with_clock(
         dir: impl AsRef<Path>,
         holder: &str,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self> {
+        Self::open_fenced(dir, Fence::new(holder), clock).await
+    }
+
+    async fn open_fenced(
+        dir: impl AsRef<Path>,
+        fence: Fence,
         clock: Arc<dyn Clock>,
     ) -> Result<Self> {
         let dir = dir.as_ref().to_owned();
@@ -689,7 +705,7 @@ impl OlmStore {
             .await?;
         Ok(Self(Arc::new(Inner {
             connections,
-            fence: Arc::new(Fence::new(holder)),
+            fence: Arc::new(fence),
             clock,
             static_account: RwLock::default(),
             saving: Mutex::default(),
@@ -853,8 +869,8 @@ impl OlmStore {
                 let changes_before = transaction.total_changes();
                 let value = work(transaction)?;
                 let changed = transaction.total_changes() != changes_before;
-                if changed && !fence.allows_commit(transaction)? {
-                    return Err(StoreError::LeaseLost);
+                if changed {
+                    fence.check_commit(transaction)?;
                 }
                 Ok(value)
             })

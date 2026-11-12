@@ -10,6 +10,7 @@ use super::{
     early_dones::EarlyDones,
     handover::{self, HANDED_OVER, is_verification},
     outgoing, pause,
+    reader_store::{ReaderStore, Unsaved},
     refresh_lock::{LeaseRefreshLock, RefreshTurn},
     store::CrashPointStore,
 };
@@ -508,15 +509,21 @@ impl CryptoStoreAccess {
     }
 
     /// A machine for decrypting with the keys in the store, which sees what
-    /// other processes save there. It is not to take in anything Olm: without
-    /// the lease that would write over what they saved. `None` if the store
-    /// has no account yet, as making one is not for this process to do.
-    pub async fn reader(&self) -> Result<Option<OlmMachine>, CryptoError> {
+    /// other processes save there and saves nothing itself: without the
+    /// lease, that would write over what they saved. `None` if the store has
+    /// no account yet, as making one is not for this process to do.
+    pub async fn reader(&self) -> Result<Option<Reader>, CryptoError> {
         if self.store.load_account().await?.is_none() {
             return Ok(None);
         }
-        let machine = build_machine(&self.store, &self.user_id, &self.device_id).await?;
-        Ok(Some(machine))
+        let store = ReaderStore::over(self.store.clone());
+        let machine = build_machine(
+            &store.clone().into_crypto_store(),
+            &self.user_id,
+            &self.device_id,
+        )
+        .await?;
+        Ok(Some(Reader { machine, store }))
     }
 
     /// The token of the to-device messages taken in so far, as any process
@@ -626,6 +633,27 @@ impl CryptoStoreAccess {
     /// have got as far as a driver.
     pub async fn close(&self) {
         close_leases(&self.gate, &self.fence, &self.lease_hold).await;
+    }
+}
+
+/// See [`CryptoStoreAccess::reader`]. Dereferences to its machine.
+pub struct Reader {
+    machine: OlmMachine,
+    store: ReaderStore,
+}
+
+impl Reader {
+    /// What the machine saved so far that the store never got.
+    pub fn unsaved(&self) -> BTreeSet<Unsaved> {
+        self.store.unsaved()
+    }
+}
+
+impl Deref for Reader {
+    type Target = OlmMachine;
+
+    fn deref(&self) -> &OlmMachine {
+        &self.machine
     }
 }
 

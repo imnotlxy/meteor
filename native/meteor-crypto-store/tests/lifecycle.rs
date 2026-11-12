@@ -99,6 +99,13 @@ async fn taken_by(store: &OlmStore, duration_ms: u32, holder: &str) -> Result<u6
     Ok(generation)
 }
 
+/// A store of `holder` that holds the lease, as anyone who writes does.
+async fn leased(dir: &Path, holder: &str) -> Result<OlmStore, StoreError> {
+    let store = OlmStore::open(dir, holder).await?;
+    taken_by(&store, 60_000, holder).await?;
+    Ok(store)
+}
+
 fn lease_runs_out(dir: &Path) -> rusqlite::Result<()> {
     let connection = Connection::open(dir.join(DATABASE_NAME))?;
     connection.execute(
@@ -109,9 +116,40 @@ fn lease_runs_out(dir: &Path) -> rusqlite::Result<()> {
 }
 
 #[tokio::test]
-async fn a_store_without_a_turn_claims_nothing() -> TestResult {
+async fn a_store_without_a_turn_writes_nothing() -> TestResult {
     let dir = tempdir()?;
     let store = OlmStore::open(dir.path(), "main").await?;
+
+    let refused = store.set_custom_value(KEY, vec![1]).await;
+
+    assert!(
+        matches!(refused, Err(StoreError::LeaseNotTaken)),
+        "{refused:?}"
+    );
+    assert_eq!(store.get_custom_value(KEY).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_store_done_with_its_turn_writes_nothing() -> TestResult {
+    let dir = tempdir()?;
+    let store = leased(dir.path(), "main").await?;
+    store.fence().forget();
+
+    let refused = store.set_custom_value(KEY, vec![1]).await;
+
+    assert!(
+        matches!(refused, Err(StoreError::LeaseNotTaken)),
+        "{refused:?}"
+    );
+    assert_eq!(store.get_custom_value(KEY).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_store_opened_alone_writes_without_a_lease() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open_alone(dir.path()).await?;
 
     store.set_custom_value(KEY, vec![1]).await?;
 
@@ -506,7 +544,7 @@ async fn ending_a_hold_leaves_that_of_another_holder() -> TestResult {
 #[tokio::test]
 async fn a_closed_store_refuses_and_a_reopened_one_goes_on() -> TestResult {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "main").await?;
+    let store = leased(dir.path(), "main").await?;
     store.set_custom_value(KEY, vec![1]).await?;
 
     store.close().await?;
@@ -528,7 +566,7 @@ async fn a_closed_store_refuses_and_a_reopened_one_goes_on() -> TestResult {
 #[tokio::test]
 async fn closing_empties_the_log_while_another_process_is_on_the_file() -> TestResult {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "main").await?;
+    let store = leased(dir.path(), "main").await?;
     let _other_process = OlmStore::open(dir.path(), "push").await?;
     store.set_custom_value(KEY, vec![1]).await?;
 
@@ -588,7 +626,7 @@ async fn processes_opening_a_file_to_migrate_together_all_get_it() -> TestResult
 #[tokio::test(flavor = "multi_thread")]
 async fn saves_at_the_same_time_all_arrive() -> TestResult {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "main").await?;
+    let store = leased(dir.path(), "main").await?;
     let barrier = Arc::new(Barrier::new(16));
     let writers: Vec<_> = (0..16u8)
         .map(|value| {
@@ -651,7 +689,7 @@ async fn a_held_save_reaches_the_file_with_what_is_committed_along() -> TestResu
 #[tokio::test]
 async fn a_save_ahead_of_the_token_is_not_held() -> TestResult {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "push").await?;
+    let store = leased(dir.path(), "push").await?;
 
     let held = store.hold_sync_saves().await;
     let ahead = Changes {
@@ -666,7 +704,7 @@ async fn a_save_ahead_of_the_token_is_not_held() -> TestResult {
 
     let backup = store.load_backup_keys().await?;
     assert_eq!(backup.backup_version.as_deref(), Some("1"));
-    drop(held);
+    held.commit().await?;
     assert!(!store.fence().is_lost());
     Ok(())
 }
@@ -674,7 +712,7 @@ async fn a_save_ahead_of_the_token_is_not_held() -> TestResult {
 #[tokio::test]
 async fn saves_that_follow_the_held_one_are_written_at_once() -> TestResult {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "push").await?;
+    let store = leased(dir.path(), "push").await?;
 
     let held = store.hold_sync_saves().await;
     let after = Changes {
@@ -777,7 +815,7 @@ async fn a_commit_the_lease_refuses_saves_neither_the_token_nor_what_goes_along(
 #[tokio::test]
 async fn a_commit_that_held_nothing_still_saves_what_goes_along() -> TestResult {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "push").await?;
+    let store = leased(dir.path(), "push").await?;
 
     let held = store.hold_sync_saves().await;
     held.commit_with(HANDED_ON, appended(1)).await?;
@@ -880,7 +918,7 @@ fn backup_version_saving() -> Changes {
 #[tokio::test]
 async fn sessions_saved_while_taking_in_a_sync_reach_the_file_with_its_commit() -> TestResult {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "main").await?;
+    let store = leased(dir.path(), "main").await?;
     let (account, sessions) = account_with_sessions(1)?;
     save_account(&store, &account).await?;
 
@@ -902,7 +940,7 @@ async fn sessions_saved_while_taking_in_a_sync_reach_the_file_with_its_commit() 
 #[tokio::test]
 async fn an_account_saved_while_taking_in_a_sync_waits_for_its_commit() -> TestResult {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "main").await?;
+    let store = leased(dir.path(), "main").await?;
     let (account, _) = account_with_sessions(0)?;
 
     let held = store.hold_sync_saves().await;
@@ -918,7 +956,7 @@ async fn an_account_saved_while_taking_in_a_sync_waits_for_its_commit() -> TestR
 #[tokio::test]
 async fn saves_of_other_tasks_reach_the_file_at_once() -> TestResult {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "main").await?;
+    let store = leased(dir.path(), "main").await?;
     let (account, sessions) = account_with_sessions(2)?;
     let (taken_in, sent_with) = sessions.split_at(1);
 
@@ -945,7 +983,7 @@ async fn saves_of_other_tasks_reach_the_file_at_once() -> TestResult {
 #[tokio::test]
 async fn a_session_the_sync_holds_waits_for_it_whoever_saves_it() -> TestResult {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "main").await?;
+    let store = leased(dir.path(), "main").await?;
     let (account, sessions) = account_with_sessions(1)?;
     store.save_pending_changes(account_saving(&account)).await?;
 
@@ -1015,7 +1053,7 @@ async fn a_write_of_another_task_that_fails_leaves_the_sync_alone() -> TestResul
 #[tokio::test]
 async fn a_room_key_held_with_the_token_can_be_read_before_the_commit() -> TestResult {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "main").await?;
+    let store = leased(dir.path(), "main").await?;
     let (account, _) = account_with_sessions(0)?;
     let room = room_id!("!room:example.org");
     let (_, room_key) = account.create_group_session_pair_with_defaults(room).await;

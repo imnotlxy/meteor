@@ -59,6 +59,10 @@ pub enum StoreError {
     /// transaction was saved.
     #[error("the crypto store's lease went to another process")]
     LeaseLost,
+    /// The process never took the lease, or let go of the store, so nothing
+    /// of the transaction was saved.
+    #[error("the crypto store was written to without its lease")]
+    LeaseNotTaken,
     /// Nothing of the transaction was saved, and nothing else is until a new
     /// turn starts.
     #[error("{0}")]

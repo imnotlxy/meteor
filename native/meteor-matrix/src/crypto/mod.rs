@@ -22,6 +22,7 @@ mod key_downloads;
 mod outgoing;
 mod parked;
 pub(crate) mod pause;
+mod reader_store;
 mod recovery;
 mod refresh_lock;
 mod room_messages;
@@ -41,7 +42,8 @@ pub use backup::{BackedUpKey, BackupPhase, ImportedKeys};
 pub use bootstrap::OwnVerification;
 pub use catch_up::CatchUp;
 pub use driver::{
-    CryptoDriver, CryptoError, CryptoGuard, CryptoStoreAccess, Holder, LeaseLooks, VerificationHold,
+    CryptoDriver, CryptoError, CryptoGuard, CryptoStoreAccess, Holder, LeaseLooks, Reader,
+    VerificationHold,
 };
 #[cfg(test)]
 pub(crate) use key_downloads::UNDECRYPTABLE_GRACE;
@@ -49,6 +51,7 @@ pub use key_downloads::{
     DecryptedEvents, FetchedRoomKeys, KeyReport, KeyRequest, KeysOnScreen, RoomKeysOutcome,
 };
 pub use outgoing::{HoldBack, OutgoingHost, OutgoingRequests};
+pub use reader_store::{ReaderTakesNoLease, Unsaved};
 pub use recovery::RecoveryState;
 pub use refresh_lock::LeaseRefreshLock;
 pub use room_messages::RoomEvents;
@@ -81,6 +84,8 @@ mod live_tests;
 mod outgoing_tests;
 #[cfg(test)]
 mod processes_tests;
+#[cfg(test)]
+mod reader_tests;
 #[cfg(test)]
 mod security_tests;
 #[cfg(test)]

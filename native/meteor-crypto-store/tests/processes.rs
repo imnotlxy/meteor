@@ -127,7 +127,7 @@ async fn process() -> TestResult {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_write_waits_for_another_process_however_long_it_takes() -> TestResult {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "main").await?;
+    let store = OlmStore::open_alone(dir.path()).await?;
     let mut other = Process::spawn(dir.path(), "write")?;
     assert_eq!(other.reply()?, "writing");
 
@@ -164,7 +164,7 @@ async fn opening_waits_for_another_process_however_long_it_takes() -> TestResult
 #[tokio::test(flavor = "multi_thread")]
 async fn a_process_dying_in_a_write_lets_the_others_go_on() -> TestResult {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "main").await?;
+    let store = OlmStore::open_alone(dir.path()).await?;
     let other = Process::spawn(dir.path(), "write")?;
     assert_eq!(other.reply()?, "writing");
 
@@ -201,7 +201,7 @@ async fn eight_processes_making_a_new_file_together_all_get_it() -> TestResult {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tool_outside_of_the_lock_is_a_busy_store() -> TestResult {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "main").await?;
+    let store = OlmStore::open_alone(dir.path()).await?;
     let tool = Connection::open(dir.path().join(DATABASE_NAME))?;
     tool.execute_batch("BEGIN IMMEDIATE")?;
 

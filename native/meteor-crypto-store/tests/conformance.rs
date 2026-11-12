@@ -16,9 +16,7 @@ async fn get_store(name: &str, _passphrase: Option<&str>, clear_data: bool) -> O
     if clear_data {
         let _ = tokio::fs::remove_dir_all(&dir).await;
     }
-    OlmStore::open(dir, "test")
-        .await
-        .expect("opening the store")
+    OlmStore::open_alone(dir).await.expect("opening the store")
 }
 
 cryptostore_integration_tests!();

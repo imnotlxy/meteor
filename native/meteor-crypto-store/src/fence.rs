@@ -16,8 +16,15 @@
 //!
 //! A lease that can't be read is neither held nor lost. Nothing is saved then
 //! either, but the failure stays what it is instead of passing for a takeover.
+//!
+//! A process that never took the lease saves nothing either, however sure it
+//! is that nobody else is at the store: what it would save is what it read
+//! while the holder went on writing. Opening and upgrading the file is not
+//! saving, and the machine of a lease holder is only built under the lease.
+//! Only a store opened with [`crate::OlmStore::open_alone`], which no other
+//! process opens, writes without one.
 
-use crate::error::LeaseFault;
+use crate::error::{LeaseFault, StoreError};
 use rusqlite::{Connection, OptionalExtension};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -40,6 +47,7 @@ struct Turn {
 #[derive(Debug)]
 pub struct Fence {
     holder: String,
+    alone: bool,
     turn: Mutex<Option<Turn>>,
 }
 
@@ -47,7 +55,16 @@ impl Fence {
     pub(crate) fn new(holder: &str) -> Self {
         Self {
             holder: holder.to_owned(),
+            alone: false,
             turn: Mutex::default(),
+        }
+    }
+
+    /// For a store no other process opens, which needs no lease.
+    pub(crate) fn alone(holder: &str) -> Self {
+        Self {
+            alone: true,
+            ..Self::new(holder)
         }
     }
 
@@ -116,18 +133,21 @@ impl Fence {
     }
 
     /// To be asked in the transaction that is about to commit, which sees what
-    /// the last commit left. A process that took no lease claims nothing, like
-    /// one opening a store or a reader.
-    pub(crate) fn allows_commit(&self, transaction: &Connection) -> Result<bool, LeaseFault> {
+    /// the last commit left. A process that took no lease, or is done with
+    /// it, claims nothing to write under.
+    pub(crate) fn check_commit(&self, transaction: &Connection) -> Result<(), StoreError> {
         let mut turn = self.turn();
         let Some(turn) = turn.as_mut() else {
-            return Ok(true);
+            return match self.alone {
+                true => Ok(()),
+                false => Err(StoreError::LeaseNotTaken),
+            };
         };
         if let Some(fault) = &turn.fault {
-            return Err(fault.clone());
+            return Err(fault.clone().into());
         }
         if turn.lost {
-            return Ok(false);
+            return Err(StoreError::LeaseLost);
         }
         let current = lease_row(transaction).map_err(|error| {
             let fault = LeaseFault::from(error);
@@ -138,7 +158,10 @@ impl Fence {
             holder == self.holder && generation == turn.generation
         });
         turn.lost = !allowed;
-        Ok(allowed)
+        match allowed {
+            true => Ok(()),
+            false => Err(StoreError::LeaseLost),
+        }
     }
 }
 

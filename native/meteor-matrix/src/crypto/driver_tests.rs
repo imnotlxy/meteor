@@ -149,7 +149,7 @@ async fn giving_up_on_a_guard_never_keeps_an_outdated_machine() {
 #[tokio::test]
 async fn the_counter_of_an_earlier_version_goes_on() {
     let dir = scratch_dir("earlier-counter");
-    let sqlite = OlmStore::open(&*dir, "another-process").await;
+    let sqlite = OlmStore::open_alone(&*dir).await;
     let Ok(sqlite) = sqlite else {
         panic!("opening the store failed");
     };

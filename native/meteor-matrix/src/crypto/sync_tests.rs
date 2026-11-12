@@ -9,7 +9,7 @@ use super::{
 use futures_util::FutureExt;
 use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
 use matrix_sdk_crypto::store::CryptoStore;
-use meteor_crypto_store::OlmStore;
+use meteor_crypto_store::{LOCK_KEY, OlmStore};
 use meteor_net::{
     NetError,
     testing::{HeldAnswers, Route},
@@ -508,6 +508,22 @@ async fn another_process_takes_over(dir: &std::path::Path) {
     let Ok(sqlite) = sqlite else {
         panic!("opening the store failed");
     };
+    let lapsed = rusqlite::Connection::open(dir.join(meteor_crypto_store::DATABASE_NAME)).and_then(
+        |connection| {
+            connection.execute(
+                "UPDATE lease_locks SET expiration = 0 WHERE key = ?1",
+                [LOCK_KEY],
+            )
+        },
+    );
+    assert!(lapsed.is_ok(), "{lapsed:?}");
+    let taken = sqlite
+        .try_take_leased_lock(60_000, LOCK_KEY, "another-process")
+        .await;
+    let Ok(Some(generation)) = taken else {
+        panic!("taking the lease failed: {taken:?}");
+    };
+    sqlite.fence().lease_taken(generation);
     let set = CryptoStore::set_custom_value(
         &sqlite,
         "generation-counter",
@@ -515,6 +531,8 @@ async fn another_process_takes_over(dir: &std::path::Path) {
     )
     .await;
     assert!(set.is_ok(), "{set:?}");
+    let given_up = sqlite.lease_hold().give_up_lease(LOCK_KEY).await;
+    assert!(given_up.is_ok(), "{given_up:?}");
 }
 
 pub(super) fn rename_lease_table(dir: &std::path::Path, from: &str, to: &str) {

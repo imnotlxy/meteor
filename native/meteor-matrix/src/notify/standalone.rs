@@ -23,7 +23,9 @@
 //!
 //! There is no [`crate::crypto::Security`] here, which takes a session of the
 //! account, so that nothing is fetched from the backup either: the main app
-//! does that once it runs.
+//! does that once it runs. Nor does this process ask other devices for a key
+//! it lacks, which the reader's machine would save without the lease: the app
+//! asks when it takes the event in.
 
 use super::{
     CALLED_OFF, Resolving, STANDALONE_TURNS,
