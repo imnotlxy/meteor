@@ -136,6 +136,10 @@ void main() {
     /// older messages until there is one.
     Future<Offset> imageInView() async {
       while (true) {
+        // A tap on a list that still moves only stops it.
+        while (position().isScrollingNotifier.value) {
+          await wait(50);
+        }
         final list = tester.getRect(chatScrollable()).deflate(48);
         final pictures = find.descendant(
           of: find.byWidgetPredicate(
