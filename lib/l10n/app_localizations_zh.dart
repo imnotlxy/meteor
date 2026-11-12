@@ -5140,6 +5140,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String get shortcutsPreviousNextImage => 'Previous or next image';
 
   @override
+  String get shortcutsSelectionSection => 'Selecting messages';
+
+  @override
+  String get shortcutsClick => 'click';
+
+  @override
+  String get shortcutsSelectUpToClicked =>
+      'Select everything up to the clicked message';
+
+  @override
+  String get shortcutsExtendSelection =>
+      'Extend or shrink the selection by a message';
+
+  @override
   String get shortcutsPreviousNextRoom => 'Previous or next room';
 
   @override
@@ -12220,6 +12234,18 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get shortcutsPreviousNextImage => '上一张或下一张图片';
+
+  @override
+  String get shortcutsSelectionSection => '选择消息';
+
+  @override
+  String get shortcutsClick => '点击';
+
+  @override
+  String get shortcutsSelectUpToClicked => '选中到所点消息为止的一段';
+
+  @override
+  String get shortcutsExtendSelection => '把选中范围扩大或缩小一条';
 
   @override
   String get shortcutsPreviousNextRoom => '上一个或下一个会话';

@@ -8119,6 +8119,30 @@ abstract class AppLocalizations {
   /// **'Previous or next image'**
   String get shortcutsPreviousNextImage;
 
+  /// No description provided for @shortcutsSelectionSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Selecting messages'**
+  String get shortcutsSelectionSection;
+
+  /// No description provided for @shortcutsClick.
+  ///
+  /// In en, this message translates to:
+  /// **'click'**
+  String get shortcutsClick;
+
+  /// No description provided for @shortcutsSelectUpToClicked.
+  ///
+  /// In en, this message translates to:
+  /// **'Select everything up to the clicked message'**
+  String get shortcutsSelectUpToClicked;
+
+  /// No description provided for @shortcutsExtendSelection.
+  ///
+  /// In en, this message translates to:
+  /// **'Extend or shrink the selection by a message'**
+  String get shortcutsExtendSelection;
+
   /// No description provided for @shortcutsPreviousNextRoom.
   ///
   /// In en, this message translates to:

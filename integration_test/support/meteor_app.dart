@@ -311,9 +311,15 @@ class MeteorApp {
   /// [by], moving as slowly as a careful hand does: 1.5 pixels at a time.
   Future<void> dragMouse(Finder finder, Offset by) async {
     await waitFor(finder.hitTestable());
+    await dragMouseFrom(_tester.getCenter(finder), by);
+  }
+
+  /// [dragMouse] from a place on the screen, for what is under something
+  /// that takes the pointer in its stead, as a message being selected is.
+  Future<void> dragMouseFrom(Offset start, Offset by) async {
     final steps = (by.distance / 1.5).ceil();
     final gesture = await _tester.startGesture(
-      _tester.getCenter(finder),
+      start,
       kind: PointerDeviceKind.mouse,
     );
     for (var step = 0; step < steps; step++) {

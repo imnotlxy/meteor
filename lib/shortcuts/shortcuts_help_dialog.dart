@@ -96,6 +96,20 @@ class _ShortcutsHelpDialog extends StatelessWidget {
         ],
       ),
       (
+        l10n.shortcutsSelectionSection,
+        null,
+        [
+          _ShortcutEntry(
+            shiftShortcutLabel(l10n.shortcutsClick, platform),
+            l10n.shortcutsSelectUpToClicked,
+          ),
+          _ShortcutEntry(
+            shiftShortcutLabel('↑ ↓', platform),
+            l10n.shortcutsExtendSelection,
+          ),
+        ],
+      ),
+      (
         l10n.shortcutsFormattingSection,
         l10n.shortcutsFormattingNote,
         [

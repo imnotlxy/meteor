@@ -10,6 +10,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/chat_background.dart';
@@ -29,12 +31,14 @@ import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 import 'package:meteor/pages/chat_room/media/message_media.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/motion_animated_size.dart';
+import 'package:meteor/widgets/route_on_top.dart';
 
 part 'message_list_items.dart';
 part 'message_deletion_dissolve.dart';
 part 'message_row_entrance.dart';
 part 'history_extent_estimator.dart';
 part 'message_selection.dart';
+part 'message_range_selection.dart';
 part 'jump_highlight.dart';
 part 'read_only_history.dart';
 
@@ -121,7 +125,7 @@ class MessageList extends StatefulWidget {
   State<MessageList> createState() => MessageListState();
 }
 
-class MessageListState extends State<MessageList> {
+class MessageListState extends State<MessageList> implements _SelectableRows {
   MessageRowInputs get _rowInputs => widget.rowInputs;
 
   HistorySlots get _slots => HistorySlots(widget.messages.length);
@@ -470,6 +474,30 @@ class MessageListState extends State<MessageList> {
     viewport.keepVisibleRowInPlace(_slots.slotOfMessage(messageIndex));
   }
 
+  @override
+  List<ChatMessage> get messages => widget.messages;
+
+  @override
+  ChatMessage? messageAt(Offset globalPosition, {required bool orNearest}) {
+    final viewport = _viewportKey.currentContext?.findRenderObject();
+    if (viewport is! RenderHistoryViewport ||
+        !viewport.hasSize ||
+        widget.messages.isEmpty) {
+      return null;
+    }
+    final y = viewport.globalToLocal(globalPosition).dy;
+    var slot = _geometry.indexAtOffset(viewport.scrollOffsetAt(y));
+    if (orNearest) {
+      slot = slot.clamp(HistorySlots.newestMessage, _slots.pagination - 1);
+    }
+    final messageIndex = _slots.messageIndexAt(slot);
+    return messageIndex == null ? null : widget.messages[messageIndex];
+  }
+
+  @override
+  void showMessage(String messageId) =>
+      unawaited(bringMessageIntoView(messageId));
+
   int _messageIndexOf(String messageId) =>
       widget.messages.indexWhere((message) => message.id == messageId);
 
@@ -662,15 +690,20 @@ class MessageListState extends State<MessageList> {
           controller: widget.scrollController,
           axisDirection: AxisDirection.up,
           physics: _scrollPhysics,
-          viewportBuilder: (context, offset) => ListenableBuilder(
-            listenable: _materializedRevision,
-            builder: (context, _) => _buildViewport(
-              context,
-              constraints,
-              offset,
-              showHistoryStatus,
-              maxBubbleWidth,
-              messageTextStyles,
+          viewportBuilder: (context, offset) => _RangeSelectionGestures(
+            selection: _rowInputs.selection,
+            scrollController: widget.scrollController,
+            rows: this,
+            child: ListenableBuilder(
+              listenable: _materializedRevision,
+              builder: (context, _) => _buildViewport(
+                context,
+                constraints,
+                offset,
+                showHistoryStatus,
+                maxBubbleWidth,
+                messageTextStyles,
+              ),
             ),
           ),
         );
@@ -1602,6 +1635,7 @@ class MessageListState extends State<MessageList> {
             jumpHighlight: _jumpHighlight,
             previousRowMessageId: messageMetrics.highlightJoinsPreviousId,
             nextRowMessageId: messageMetrics.highlightJoinsNextId,
+            rows: this,
             child: SwipeToReply(
               key: ValueKey('swipe-to-reply-${message.id}'),
               enabled: message.eventId != null,

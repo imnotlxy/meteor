@@ -5140,6 +5140,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get shortcutsPreviousNextImage => 'Previous or next image';
 
   @override
+  String get shortcutsSelectionSection => 'Selecting messages';
+
+  @override
+  String get shortcutsClick => 'click';
+
+  @override
+  String get shortcutsSelectUpToClicked =>
+      'Select everything up to the clicked message';
+
+  @override
+  String get shortcutsExtendSelection =>
+      'Extend or shrink the selection by a message';
+
+  @override
   String get shortcutsPreviousNextRoom => 'Previous or next room';
 
   @override

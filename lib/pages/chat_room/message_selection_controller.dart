@@ -6,9 +6,17 @@ import 'package:meteor/models/chat_message.dart';
 /// Messages are keyed by [ChatMessage.id], which survives the local echo to
 /// remote echo swap, and the stored objects are refreshed on every timeline
 /// update so the bulk actions see current permissions.
+///
+/// A range of consecutive messages is selected from an anchor: the message
+/// that was last picked alone, or the one a drag over the rows began on.
+/// What was selected when the anchor was set is kept, so that a range can
+/// shrink again and gives back the messages it no longer covers as they were.
 class MessageSelectionController extends ChangeNotifier {
-  final Map<String, ChatMessage> _selected = {};
+  Map<String, ChatMessage> _selected = {};
   bool _isActive = false;
+  _RangeAnchor? _anchor;
+  String? _rangeEndId;
+  bool _isDragging = false;
 
   bool get isActive => _isActive;
 
@@ -36,6 +44,7 @@ class MessageSelectionController extends ChangeNotifier {
     _selected
       ..clear()
       ..[message.id] = message;
+    _anchorAt(message, selects: true);
     notifyListeners();
   }
 
@@ -48,43 +57,180 @@ class MessageSelectionController extends ChangeNotifier {
     } else if (_selected.isEmpty) {
       _isActive = false;
     }
+    if (_isActive) {
+      _anchorAt(message, selects: true);
+    } else {
+      _forgetRange();
+    }
     notifyListeners();
+  }
+
+  /// The message a range was last extended to, or else its anchor.
+  String? get rangeEndId => _rangeEndId ?? _anchor?.messageId;
+
+  /// Begins a drag over the rows at [message], which selects the messages it
+  /// passes when that one was not selected, and deselects them when it was.
+  /// Until [endDrag] the mode stays even with nothing selected, so that the
+  /// drag can go on.
+  void startDrag(ChatMessage message) {
+    if (!_isActive || !isSelectable(message)) return;
+    _isDragging = true;
+    final selects = !isSelected(message.id);
+    _anchorAt(message, selects: selects);
+    if (selects) {
+      _selected[message.id] = message;
+    } else {
+      _selected.remove(message.id);
+    }
+    notifyListeners();
+  }
+
+  bool get isDragging => _isDragging;
+
+  void endDrag() {
+    if (!_isDragging) return;
+    _isDragging = false;
+    if (_selected.isEmpty) {
+      _isActive = false;
+      _forgetRange();
+      notifyListeners();
+      return;
+    }
+    // A range picked afterwards starts where the drag ended and selects,
+    // whatever the drag did.
+    final endId = rangeEndId;
+    if (endId != null) {
+      _anchor = _RangeAnchor(
+        messageId: endId,
+        selects: true,
+        selectedBefore: {..._selected},
+      );
+      _rangeEndId = null;
+    }
+  }
+
+  /// Makes the range reach from the anchor to [target], both of which are
+  /// looked up in [timeline]. Returns whether that changed the selection.
+  bool extendRangeTo(ChatMessage target, List<ChatMessage> timeline) {
+    final anchor = _anchor;
+    if (!_isActive) return false;
+    final anchorIndex = timeline.indexWhere((m) => m.id == anchor?.messageId);
+    final targetIndex = timeline.indexWhere((m) => m.id == target.id);
+    if (targetIndex < 0) return false;
+    if (anchorIndex < 0) {
+      // The anchor left the timeline, so the range begins anew here.
+      if (!isSelectable(target)) return false;
+      final wasSelected = isSelected(target.id);
+      _selected[target.id] = target;
+      _anchorAt(target, selects: true);
+      if (!wasSelected) notifyListeners();
+      return !wasSelected;
+    }
+    _rangeEndId = target.id;
+
+    final selected = {...anchor!.selectedBefore};
+    final first = anchorIndex < targetIndex ? anchorIndex : targetIndex;
+    final last = anchorIndex < targetIndex ? targetIndex : anchorIndex;
+    for (final message in timeline.getRange(first, last + 1)) {
+      if (!isSelectable(message)) continue;
+      if (anchor.selects) {
+        selected[message.id] = message;
+      } else {
+        selected.remove(message.id);
+      }
+    }
+    if (selected.length == _selected.length &&
+        selected.keys.every(_selected.containsKey)) {
+      return false;
+    }
+    _selected = selected;
+    if (_selected.isEmpty && !_isDragging) {
+      _isActive = false;
+      _forgetRange();
+    }
+    notifyListeners();
+    return true;
+  }
+
+  void _anchorAt(ChatMessage message, {required bool selects}) {
+    _anchor = _RangeAnchor(
+      messageId: message.id,
+      selects: selects,
+      selectedBefore: {..._selected}..remove(message.id),
+    );
+    _rangeEndId = null;
+  }
+
+  void _forgetRange() {
+    _anchor = null;
+    _rangeEndId = null;
+    _isDragging = false;
   }
 
   void clear() {
     if (!_isActive && _selected.isEmpty) return;
     _isActive = false;
     _selected.clear();
+    _forgetRange();
     notifyListeners();
   }
 
   /// Drops messages that left the timeline or became unselectable (e.g.
   /// redacted into a system event) and picks up their latest state.
   void syncWith(List<ChatMessage> timeline) {
-    if (_selected.isEmpty) return;
-    var changed = false;
+    final selectedBefore = _anchor?.selectedBefore;
+    if (_selected.isEmpty && (selectedBefore?.isEmpty ?? true)) return;
     final byId = {for (final message in timeline) message.id: message};
-    for (final id in _selected.keys.toList()) {
-      final current = byId[id];
-      if (current == null || !isSelectable(current)) {
-        _selected.remove(id);
-        changed = true;
-      } else if (!identical(current, _selected[id])) {
-        _selected[id] = current;
-        changed = true;
-      }
+    final changed = _refresh(_selected, byId);
+    if (selectedBefore != null) {
+      _refresh(selectedBefore, byId);
     }
-    if (_selected.isEmpty) {
+    if (_selected.isEmpty && !_isDragging && _isActive) {
       _isActive = false;
+      _forgetRange();
     }
     if (changed) {
       notifyListeners();
     }
   }
 
+  static bool _refresh(
+    Map<String, ChatMessage> messages,
+    Map<String, ChatMessage> timelineById,
+  ) {
+    var changed = false;
+    for (final id in messages.keys.toList()) {
+      final current = timelineById[id];
+      if (current == null || !isSelectable(current)) {
+        messages.remove(id);
+        changed = true;
+      } else if (!identical(current, messages[id])) {
+        messages[id] = current;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   /// The selected messages in [timeline] order, which is chronological.
   List<ChatMessage> selectedIn(List<ChatMessage> timeline) =>
       timeline.where((message) => isSelected(message.id)).toList();
+}
+
+class _RangeAnchor {
+  final String messageId;
+
+  /// Whether the range selects the messages it covers, or deselects them.
+  final bool selects;
+
+  /// The selection without the range, which the messages outside of it keep.
+  final Map<String, ChatMessage> selectedBefore;
+
+  const _RangeAnchor({
+    required this.messageId,
+    required this.selects,
+    required this.selectedBefore,
+  });
 }
 
 /// Text copied for a multi-message selection: a lone message is copied as is,

@@ -24,6 +24,10 @@ class _SelectableMessageRow extends StatefulWidget {
   /// this one; null when a day separator, system event or list end is there.
   final String? previousRowMessageId;
   final String? nextRowMessageId;
+
+  /// The rows this one is among, which a range is selected from; null when
+  /// it stands alone.
+  final _SelectableRows? rows;
   final Widget child;
 
   const _SelectableMessageRow({
@@ -33,6 +37,7 @@ class _SelectableMessageRow extends StatefulWidget {
     this.jumpHighlight,
     this.previousRowMessageId,
     this.nextRowMessageId,
+    this.rows,
     required this.child,
   });
 
@@ -53,6 +58,17 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
   };
 
   void _toggle() => widget.selection.toggle(widget.message);
+
+  /// With Shift held, a click selects everything from the message picked
+  /// before up to this one, as in a list of files.
+  void _handleTap() {
+    final rows = widget.rows;
+    if (rows != null && HardwareKeyboard.instance.isShiftPressed) {
+      widget.selection.extendRangeTo(widget.message, rows.messages);
+    } else {
+      _toggle();
+    }
+  }
 
   void _onShowFocusHighlight(bool showFocusHighlight) {
     setState(() => _showFocusHighlight = showFocusHighlight);
@@ -109,8 +125,10 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
         onShowFocusHighlight: _onShowFocusHighlight,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: isActive ? _toggle : null,
-          onLongPress: isActive ? _toggle : null,
+          onTap: isActive ? _handleTap : null,
+          // Among other rows, a long press belongs to
+          // [_RangeSelectionGestures], which lets it go on as a drag.
+          onLongPress: isActive && widget.rows == null ? _toggle : null,
           child: Stack(
             clipBehavior: Clip.none,
             children: [

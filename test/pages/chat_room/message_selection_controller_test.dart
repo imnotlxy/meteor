@@ -28,6 +28,99 @@ ChatMessage _message(
 );
 
 void main() {
+  group('Ranges of a MessageSelectionController', () {
+    late MessageSelectionController selection;
+    final timeline = [for (final id in 'abcdef'.split('')) _message(id)];
+
+    setUp(() => selection = MessageSelectionController());
+    tearDown(() => selection.dispose());
+
+    List<String> selectedIds() => [
+      for (final message in selection.selectedIn(timeline)) message.id,
+    ];
+
+    test('a range notifies only when it changes what is selected', () {
+      selection.start(timeline[1]);
+      var notifications = 0;
+      selection.addListener(() => notifications++);
+
+      expect(selection.extendRangeTo(timeline[3], timeline), isTrue);
+      expect(selection.extendRangeTo(timeline[3], timeline), isFalse);
+
+      expect(selectedIds(), ['b', 'c', 'd']);
+      expect(notifications, 1);
+    });
+
+    test('a range begins anew at its target once its anchor is gone', () {
+      selection
+        ..start(timeline[1])
+        ..toggle(timeline[4]);
+      final withoutAnchor = [...timeline]..removeAt(4);
+      selection.syncWith(withoutAnchor);
+
+      expect(selection.extendRangeTo(timeline[2], withoutAnchor), isTrue);
+      expect(selectedIds(), ['b', 'c']);
+
+      selection.extendRangeTo(timeline[0], withoutAnchor);
+      expect(selectedIds(), ['a', 'b', 'c']);
+    });
+
+    test('a range that shrinks does not bring back a message that left', () {
+      selection
+        ..start(timeline[0])
+        ..toggle(timeline[2])
+        ..startDrag(timeline[3])
+        ..extendRangeTo(timeline[1], timeline);
+      expect(selectedIds(), ['a', 'b', 'c', 'd']);
+
+      final withoutC = [...timeline]..removeAt(2);
+      selection
+        ..syncWith(withoutC)
+        ..extendRangeTo(timeline[3], withoutC);
+
+      expect(selection.selectedMessages.map((m) => m.id), ['a', 'd']);
+    });
+
+    test('the timeline changing during a drag that has deselected '
+        'everything does not end the mode', () {
+      selection
+        ..start(timeline[0])
+        ..startDrag(timeline[0])
+        ..syncWith(timeline);
+      expect(selection.isActive, isTrue);
+
+      selection.extendRangeTo(timeline[1], timeline);
+      selection.extendRangeTo(timeline[0], timeline);
+      expect(selection.isActive, isTrue);
+
+      selection.endDrag();
+      expect(selection.isActive, isFalse);
+    });
+
+    test('after a drag that deselected, a range from where it ended '
+        'selects', () {
+      selection.start(timeline[0]);
+      for (final message in timeline.skip(1)) {
+        selection.toggle(message);
+      }
+      selection
+        ..startDrag(timeline[2])
+        ..extendRangeTo(timeline[4], timeline)
+        ..endDrag();
+      expect(selectedIds(), ['a', 'b', 'f']);
+
+      selection.extendRangeTo(timeline[3], timeline);
+      expect(selectedIds(), ['a', 'b', 'd', 'e', 'f']);
+    });
+
+    test('nothing is dragged outside the selection mode', () {
+      selection.startDrag(timeline[0]);
+
+      expect(selection.isDragging, isFalse);
+      expect(selection.isActive, isFalse);
+    });
+  });
+
   group('MessageSelectionController', () {
     late MessageSelectionController selection;
 

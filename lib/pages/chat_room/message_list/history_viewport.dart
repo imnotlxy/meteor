@@ -196,6 +196,9 @@ class RenderHistoryViewport extends RenderBox
     markNeedsLayout();
   }
 
+  /// The scroll offset shown at [y] below the top edge of the viewport.
+  double scrollOffsetAt(double y) => size.height - y + _paintScrollPixels();
+
   /// Keeps the row at viewport [index] in place on the next layout like
   /// [keepInPlace], provided any of it is on screen.
   void keepVisibleRowInPlace(int index) {
