@@ -8,6 +8,7 @@ import 'package:meteor/pages/new_chat/discover_page.dart';
 import 'package:meteor/pages/spaces/new_space_page.dart';
 import 'package:meteor/pages/spaces/space_room_list_view.dart';
 import 'package:meteor/pages/spaces/spaces_pane_header.dart';
+import 'package:meteor/widgets/add_menu_button.dart';
 import 'package:meteor/widgets/fab_clearance.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/theme/motion.dart';
@@ -30,6 +31,10 @@ class SpacesPane extends StatefulWidget {
   final String? selectedRoomId;
   final bool isActive;
   final bool isTwoPane;
+
+  /// Whether spaces are added from a button in the header, as beside a
+  /// navigation rail, rather than from a floating one.
+  final bool addsFromHeader;
   final ValueChanged<SpaceRoom> onOpenRoom;
   final VoidCallback onOpenSettings;
 
@@ -38,6 +43,7 @@ class SpacesPane extends StatefulWidget {
     required this.spaceInvites,
     required this.isActive,
     required this.isTwoPane,
+    required this.addsFromHeader,
     required this.onOpenRoom,
     required this.onOpenSettings,
     this.selectedRoomId,
@@ -52,6 +58,7 @@ class SpacesPaneState extends State<SpacesPane> {
   List<SpaceRoom>? _spaces;
   final List<SpaceRoom> _openSpaces = <SpaceRoom>[];
   final Set<String> _pendingInviteIds = <String>{};
+  final GlobalKey<AddMenuButtonState> _addSpaceButtonKey = GlobalKey();
 
   @override
   void initState() {
@@ -95,7 +102,16 @@ class SpacesPaneState extends State<SpacesPane> {
     });
   }
 
-  Future<void> _showAddSpaceMenu() async {
+  void _showAddSpaceMenu() {
+    final button = _addSpaceButtonKey.currentState;
+    if (button == null) {
+      unawaited(_showAddSpaceSheet());
+    } else {
+      button.open();
+    }
+  }
+
+  Future<void> _showAddSpaceSheet() async {
     final action = await showModalBottomSheet<_AddSpaceAction>(
       context: context,
       showDragHandle: true,
@@ -104,6 +120,10 @@ class SpacesPaneState extends State<SpacesPane> {
     if (!mounted || action == null) {
       return;
     }
+    await _addSpace(action);
+  }
+
+  Future<void> _addSpace(_AddSpaceAction action) async {
     switch (action) {
       case _AddSpaceAction.create:
         await _openSpaceFrom(const NewSpacePage());
@@ -172,6 +192,31 @@ class SpacesPaneState extends State<SpacesPane> {
     }
   }
 
+  Widget _buildAddSpaceButton() {
+    final l10n = context.l10n;
+
+    return AddMenuButton(
+      key: _addSpaceButtonKey,
+      icon: Icons.add,
+      tooltip: l10n.spacesAddTooltip,
+      dimension: 40,
+      entries: [
+        AddMenuEntry(
+          icon: Icons.add_circle_outline,
+          title: l10n.spacesCreate,
+          subtitle: l10n.spacesCreateSubtitle,
+          onSelected: () => unawaited(_addSpace(_AddSpaceAction.create)),
+        ),
+        AddMenuEntry(
+          icon: Icons.travel_explore,
+          title: l10n.spacesJoin,
+          subtitle: l10n.spacesJoinSubtitle,
+          onSelected: () => unawaited(_addSpace(_AddSpaceAction.join)),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final depth = _openSpaces.length;
@@ -204,6 +249,9 @@ class SpacesPaneState extends State<SpacesPane> {
                 invites: widget.spaceInvites,
                 pendingInviteIds: _pendingInviteIds,
                 isTwoPane: widget.isTwoPane,
+                addButton: widget.addsFromHeader
+                    ? _buildAddSpaceButton()
+                    : null,
                 onOpenSpace: _openSpace,
                 onOpenSettings: widget.onOpenSettings,
                 onAddSpace: _showAddSpaceMenu,
@@ -233,6 +281,9 @@ class _SpaceListView extends StatelessWidget {
   final List<RoomSummary> invites;
   final Set<String> pendingInviteIds;
   final bool isTwoPane;
+
+  /// Adds spaces from the header; without it a floating button does.
+  final Widget? addButton;
   final ValueChanged<SpaceRoom> onOpenSpace;
   final VoidCallback onOpenSettings;
   final VoidCallback onAddSpace;
@@ -246,6 +297,7 @@ class _SpaceListView extends StatelessWidget {
     required this.invites,
     required this.pendingInviteIds,
     required this.isTwoPane,
+    required this.addButton,
     required this.onOpenSpace,
     required this.onOpenSettings,
     required this.onAddSpace,
@@ -257,6 +309,7 @@ class _SpaceListView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final addButton = this.addButton;
 
     return Stack(
       children: [
@@ -271,6 +324,15 @@ class _SpaceListView extends StatelessWidget {
                   icon: const Icon(Icons.settings),
                   onPressed: onOpenSettings,
                 ),
+                if (addButton != null)
+                  // Ends where the button beside the room search does.
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(
+                      start: 4,
+                      end: 12,
+                    ),
+                    child: addButton,
+                  ),
               ],
             ),
             Expanded(
@@ -278,16 +340,17 @@ class _SpaceListView extends StatelessWidget {
             ),
           ],
         ),
-        PositionedDirectional(
-          end: kFloatingActionButtonMargin,
-          bottom: floatingFabBottomOffset(context),
-          child: FloatingActionButton.extended(
-            heroTag: null,
-            onPressed: onAddSpace,
-            icon: const Icon(Icons.add),
-            label: Text(l10n.spacesAddTooltip),
+        if (addButton == null)
+          PositionedDirectional(
+            end: kFloatingActionButtonMargin,
+            bottom: floatingFabBottomOffset(context),
+            child: FloatingActionButton.extended(
+              heroTag: null,
+              onPressed: onAddSpace,
+              icon: const Icon(Icons.add),
+              label: Text(l10n.spacesAddTooltip),
+            ),
           ),
-        ),
       ],
     );
   }
@@ -302,7 +365,9 @@ class _SpaceListView extends StatelessWidget {
     }
 
     return ListView(
-      padding: EdgeInsets.only(bottom: extendedFabClearance(context)),
+      padding: addButton == null
+          ? EdgeInsets.only(bottom: extendedFabClearance(context))
+          : null,
       children: [
         if (invites.isNotEmpty) ...[
           _SectionLabel(l10n.spacesInvites),

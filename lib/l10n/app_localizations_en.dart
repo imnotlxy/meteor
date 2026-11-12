@@ -2825,6 +2825,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomListNewChat => 'New Chat';
 
   @override
+  String roomListNewChatTooltip(String shortcut) {
+    return 'New Chat ($shortcut)';
+  }
+
+  @override
   String get roomListChats => 'Chats';
 
   @override

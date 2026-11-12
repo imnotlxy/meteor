@@ -42,6 +42,10 @@ class _ShortcutsHelpDialog extends StatelessWidget {
             l10n.shortcutsOpenRoomSwitcher,
           ),
           _ShortcutEntry(
+            primaryShortcutLabel('N', platform),
+            l10n.roomListNewChat,
+          ),
+          _ShortcutEntry(
             primaryShortcutLabel('F', platform),
             l10n.shortcutsSearchRoom,
           ),

@@ -743,6 +743,7 @@
   "ignoredUsersEmptyDescription": "你在用户资料页屏蔽的用户会显示在这里。",
   "ignoredUsersUnblock": "取消屏蔽",
   "roomListNewChat": "新聊天",
+  "roomListNewChatTooltip": "新聊天（{shortcut}）",
   "roomListChats": "聊天",
   "roomListSpaces": "空间",
   "roomListAcceptInviteFailed": "无法接受邀请",

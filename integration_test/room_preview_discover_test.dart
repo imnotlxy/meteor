@@ -23,7 +23,7 @@ void main() {
     await host.publishToDirectory(club);
 
     final app = await scenario.launchApp(signedInAs: me);
-    await app.tap(find.byTooltip('New Chat'));
+    await app.tap(find.byTooltip('New Chat (Ctrl+N)'));
     await app.tap(find.text('Discover'));
     await app.tap(find.widgetWithText(ListTile, 'Book Club'));
 

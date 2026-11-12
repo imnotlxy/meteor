@@ -50,7 +50,7 @@ const _medium = 700.0;
 const _expanded = 1200.0;
 
 /// Checks the room list's adaptive layout in the three Material 3 width
-/// classes: how it navigates, where the new chat button sits, and that pages
+/// classes: how it navigates, and that pages
 /// opened beside the list open in the detail pane and stay open while the
 /// window changes between one and two panes.
 void main() {
@@ -130,7 +130,6 @@ void main() {
   Finder inDetailPane(Finder finder) =>
       find.descendant(of: find.byType(DetailPaneNavigator), matching: finder);
   final roomList = find.byType(RoomSearchBar);
-  final newChatButton = find.byTooltip('New Chat');
 
   Future<void> openSettings(WidgetTester tester) async {
     await tester.tap(find.byTooltip('Settings'));
@@ -180,7 +179,7 @@ void main() {
       ('medium', _medium),
       ('expanded', _expanded),
     ]) {
-      testWidgets('a $name window has a rail with the button atop it', (
+      testWidgets('a $name window has a rail of nothing but destinations', (
         tester,
       ) async {
         await pumpPage(tester, width: width);
@@ -188,24 +187,12 @@ void main() {
         expect(find.byType(NavigationBar), findsNothing);
         final rail = find.byType(NavigationRail);
         expect(rail, findsOneWidget);
+        expect(tester.widget<NavigationRail>(rail).leading, isNull);
+        expect(find.byType(FloatingActionButton), findsNothing);
         expect(
-          find.descendant(of: rail, matching: newChatButton),
-          findsOneWidget,
+          find.descendant(of: rail, matching: find.byType(IconButton)),
+          findsNothing,
         );
-        expect(find.byType(FloatingActionButton), findsOneWidget);
-        final buttonRect = tester.getRect(newChatButton);
-        final chatsRect = tester.getRect(
-          find.descendant(of: rail, matching: find.text('Chats')),
-        );
-        expect(buttonRect.bottom, lessThanOrEqualTo(chatsRect.top));
-        expect(
-          buttonRect.right,
-          lessThanOrEqualTo(tester.getRect(roomList).left),
-        );
-
-        await tester.tap(newChatButton);
-        await tester.pumpAndSettle();
-        expect(find.text('Discover'), findsOneWidget);
       }, variant: linux);
     }
 
@@ -227,7 +214,6 @@ void main() {
             .top,
         chatsTop,
       );
-      expect(newChatButton.hitTestable(), findsNothing);
     }, variant: linux);
 
     testWidgets('a medium window still opens a room over the list', (

@@ -4569,6 +4569,12 @@ abstract class AppLocalizations {
   /// **'New Chat'**
   String get roomListNewChat;
 
+  /// Tooltip of the new chat button on desktop: its name and keyboard shortcut.
+  ///
+  /// In en, this message translates to:
+  /// **'New Chat ({shortcut})'**
+  String roomListNewChatTooltip(String shortcut);
+
   /// Navigation destination listing the user's chats.
   ///
   /// In en, this message translates to:

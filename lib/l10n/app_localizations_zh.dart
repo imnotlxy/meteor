@@ -2825,6 +2825,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomListNewChat => 'New Chat';
 
   @override
+  String roomListNewChatTooltip(String shortcut) {
+    return 'New Chat ($shortcut)';
+  }
+
+  @override
   String get roomListChats => 'Chats';
 
   @override
@@ -9974,6 +9979,11 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomListNewChat => '新聊天';
+
+  @override
+  String roomListNewChatTooltip(String shortcut) {
+    return '新聊天（$shortcut）';
+  }
 
   @override
   String get roomListChats => '聊天';

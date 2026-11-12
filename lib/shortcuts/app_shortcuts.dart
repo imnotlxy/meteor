@@ -22,6 +22,11 @@ class SearchAllMessagesIntent extends Intent {
   const SearchAllMessagesIntent();
 }
 
+/// Opens the ways to start a new chat.
+class NewChatIntent extends Intent {
+  const NewChatIntent();
+}
+
 class FocusComposerIntent extends Intent {
   const FocusComposerIntent();
 }
@@ -128,6 +133,7 @@ Map<ShortcutActivator, Intent> appShortcutBindings(TargetPlatform platform) {
         const SearchRoomMessagesIntent(),
     primaryShortcut(LogicalKeyboardKey.keyF, platform, shift: true):
         const SearchAllMessagesIntent(),
+    primaryShortcut(LogicalKeyboardKey.keyN, platform): const NewChatIntent(),
     primaryShortcut(LogicalKeyboardKey.slash, platform):
         const ShowShortcutsHelpIntent(),
     const CharacterActivator('?'): const ShowShortcutsHelpIntent(),

@@ -49,6 +49,7 @@ import 'package:meteor/pages/room_list/sync_status_title.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/widgets/account_switcher.dart';
+import 'package:meteor/widgets/add_menu_button.dart';
 import 'package:meteor/widgets/decline_invite_dialog.dart';
 import 'package:meteor/pages/invite_preview_sheet.dart';
 import 'package:meteor/theme/motion.dart';
@@ -97,6 +98,7 @@ class _RoomListPageState extends State<RoomListPage>
   static const Duration _searchDebounce = Duration(milliseconds: 250);
 
   final GlobalKey<SpacesPaneState> _spacesPaneKey = GlobalKey();
+  final GlobalKey<AddMenuButtonState> _newChatButtonKey = GlobalKey();
   late final ScrollController _roomListScrollController;
   late final StreamSubscription _roomListSubscription;
   late final StreamSubscription _roomSummaryUpdateSubscription;
@@ -477,6 +479,9 @@ class _RoomListPageState extends State<RoomListPage>
       SearchAllMessagesIntent: AppShortcutAction<SearchAllMessagesIntent>(
         onInvoke: () => unawaited(_openGlobalSearch('')),
       ),
+      NewChatIntent: AppShortcutAction<NewChatIntent>(
+        onInvoke: _openNewChatFromKeyboard,
+      ),
       // Escape closes a page open in the detail pane before it goes back to
       // the room's composer.
       FocusComposerIntent: AppShortcutAction<FocusComposerIntent>(
@@ -655,7 +660,6 @@ class _RoomListPageState extends State<RoomListPage>
 
   Widget _buildNavigationRail({required Color backgroundColor}) {
     final l10n = context.l10n;
-    final isChats = _section == _RoomListSection.chats;
 
     return NavigationRail(
       backgroundColor: backgroundColor,
@@ -663,24 +667,6 @@ class _RoomListPageState extends State<RoomListPage>
       onDestinationSelected: _selectSection,
       labelType: NavigationRailLabelType.all,
       groupAlignment: -1,
-      // The spaces keep their own buttons in their pane; the slot stays so
-      // that the destinations do not move between sections.
-      leading: Visibility(
-        visible: isChats,
-        maintainSize: true,
-        maintainAnimation: true,
-        maintainState: true,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 8, bottom: 4),
-          child: FloatingActionButton(
-            heroTag: null,
-            elevation: 0,
-            tooltip: l10n.roomListNewChat,
-            onPressed: isChats ? _openNewChatActions : null,
-            child: const Icon(Icons.add),
-          ),
-        ),
-      ),
       destinations: [
         NavigationRailDestination(
           icon: _ChatsIcon(waitingCount: _waitingChatsCount),
@@ -735,13 +721,13 @@ class _RoomListPageState extends State<RoomListPage>
         children: [
           // The spaces section has no app bar to sit under.
           if (isChats) const VoicePlaybackBar(),
-          Expanded(child: _buildSinglePaneSections()),
+          Expanded(child: _buildSinglePaneSections(hasRail: hasRail)),
         ],
       ),
       floatingActionButton: isChats && !hasRail
           ? FloatingActionButton.extended(
               heroTag: null,
-              onPressed: _openNewChatActions,
+              onPressed: _openNewChatSheet,
               icon: const Icon(Icons.add),
               label: Text(l10n.roomListNewChat),
             )
@@ -782,29 +768,73 @@ class _RoomListPageState extends State<RoomListPage>
     children: [const CallMiniBarSlot(), navigationBar],
   );
 
-  Widget _buildSinglePaneSections() {
+  Widget _buildSinglePaneSections({required bool hasRail}) {
     return IndexedStack(
       index: _section.index,
       children: [
         Column(
           children: [
-            RoomSearchBar(controller: _searchController),
+            RoomSearchBar(
+              controller: _searchController,
+              action: hasRail ? _buildNewChatButton() : null,
+            ),
             _buildFilterBar(),
             Expanded(child: _buildRoomListBody(isTwoPane: false)),
           ],
         ),
-        SafeArea(bottom: false, child: _buildSpacesPane(isTwoPane: false)),
+        SafeArea(
+          bottom: false,
+          child: _buildSpacesPane(isTwoPane: false, hasRail: hasRail),
+        ),
       ],
     );
   }
 
-  Widget _buildSpacesPane({required bool isTwoPane}) {
+  /// Beside a navigation rail the ways to start a chat open from the list
+  /// they add to, where a narrow window has its floating button.
+  Widget _buildNewChatButton() {
+    final l10n = context.l10n;
+    final platform = Theme.of(context).platform;
+
+    return AddMenuButton(
+      key: _newChatButtonKey,
+      icon: Icons.edit_outlined,
+      tooltip: isDesktopPlatform(platform)
+          ? l10n.roomListNewChatTooltip(primaryShortcutLabel('N', platform))
+          : l10n.roomListNewChat,
+      dimension: RoomSearchBar.height,
+      entries: [
+        AddMenuEntry(
+          icon: Icons.person_add_outlined,
+          title: l10n.roomListDirectChat,
+          subtitle: l10n.roomListDirectChatSubtitle,
+          onSelected: () =>
+              unawaited(_startNewChat(_NewChatAction.newDirectChat)),
+        ),
+        AddMenuEntry(
+          icon: Icons.group_add_outlined,
+          title: l10n.roomListNewRoom,
+          subtitle: l10n.roomListNewRoomSubtitle,
+          onSelected: () => unawaited(_startNewChat(_NewChatAction.newRoom)),
+        ),
+        AddMenuEntry(
+          icon: Icons.explore_outlined,
+          title: l10n.roomListDiscover,
+          subtitle: l10n.roomListDiscoverSubtitle,
+          onSelected: () => unawaited(_startNewChat(_NewChatAction.discover)),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSpacesPane({required bool isTwoPane, required bool hasRail}) {
     return SpacesPane(
       key: _spacesPaneKey,
       spaceInvites: _spaceInvites,
       selectedRoomId: isTwoPane ? _selectedRoomId : null,
       isActive: _section == _RoomListSection.spaces,
       isTwoPane: isTwoPane,
+      addsFromHeader: hasRail,
       onOpenRoom: _openSpaceRoom,
       onOpenSettings: _openSettings,
     );
@@ -846,12 +876,15 @@ class _RoomListPageState extends State<RoomListPage>
                           ),
                           if (_selectedRoom == null)
                             const VoicePlaybackBar(inset: true),
-                          RoomSearchBar(controller: _searchController),
+                          RoomSearchBar(
+                            controller: _searchController,
+                            action: _buildNewChatButton(),
+                          ),
                           _buildFilterBar(),
                           Expanded(child: _buildRoomListBody(isTwoPane: true)),
                         ],
                       ),
-                      _buildSpacesPane(isTwoPane: true),
+                      _buildSpacesPane(isTwoPane: true, hasRail: true),
                     ],
                   ),
                 ),
@@ -1962,32 +1995,34 @@ class _RoomListPageState extends State<RoomListPage>
     );
   }
 
-  Future<void> _openNewChatActions() async {
-    // A bottom sheet spreads across a wide window and runs out of height in
-    // a short one, so wide layouts ask in a dialog.
-    final action = MediaQuery.widthOf(context) >= kTwoPaneBreakpoint
-        ? await showDialog<_NewChatAction>(
-            context: context,
-            builder: (context) => Dialog(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 440),
-                child: const SingleChildScrollView(
-                  padding: EdgeInsets.only(top: 16),
-                  child: _NewChatActionsSheet(),
-                ),
-              ),
-            ),
-          )
-        : await showModalBottomSheet<_NewChatAction>(
-            context: context,
-            showDragHandle: true,
-            builder: (context) => const _NewChatActionsSheet(),
-          );
+  /// The shortcut opens the menu of the button beside the room search, and
+  /// the sheet of the floating button where the layout has no such button.
+  void _openNewChatFromKeyboard() {
+    if (_section != _RoomListSection.chats) {
+      setState(() => _section = _RoomListSection.chats);
+    }
+    final button = _newChatButtonKey.currentState;
+    if (button == null) {
+      unawaited(_openNewChatSheet());
+    } else {
+      button.openFromKeyboard();
+    }
+  }
+
+  Future<void> _openNewChatSheet() async {
+    final action = await showModalBottomSheet<_NewChatAction>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => const _NewChatActionsSheet(),
+    );
 
     if (!mounted || action == null) {
       return;
     }
+    await _startNewChat(action);
+  }
 
+  Future<void> _startNewChat(_NewChatAction action) async {
     switch (action) {
       case _NewChatAction.discover:
         final opened = await _pageNavigator().push<Object>(
@@ -2530,8 +2565,8 @@ class _ShortcutScope extends StatelessWidget {
   }
 }
 
-/// The ways to start a new conversation, offered in a bottom sheet or, on
-/// wide layouts, a dialog.
+/// The ways to start a new conversation, as the bottom sheet of the floating
+/// button.
 class _NewChatActionsSheet extends StatelessWidget {
   const _NewChatActionsSheet();
 

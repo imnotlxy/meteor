@@ -287,27 +287,21 @@ void main() {
     );
   });
 
-  for (final (layout, width, sheet) in [
-    ('single-pane', 500.0, BottomSheet),
-    ('two-pane', 1000.0, Dialog),
-  ]) {
-    testWidgets(
-      'new chat options come in a ${sheet == Dialog ? 'dialog' : 'bottom sheet'} ($layout)',
-      (tester) async {
-        await pumpPage(tester, width: width);
-        await tester.tap(find.byType(FloatingActionButton));
-        await tester.pumpAndSettle();
+  testWidgets('new chat options come in a bottom sheet (single-pane)', (
+    tester,
+  ) async {
+    await pumpPage(tester, width: 500);
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
 
-        expect(
-          find.descendant(
-            of: find.byType(sheet),
-            matching: find.text('Discover'),
-          ),
-          findsOneWidget,
-        );
-      },
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Discover'),
+      ),
+      findsOneWidget,
     );
-  }
+  });
 
   testWidgets('filters combine with the name search', (tester) async {
     await pumpPage(tester);

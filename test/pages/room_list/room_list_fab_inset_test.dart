@@ -118,17 +118,10 @@ void main() {
     await expectLastRoomClearOfFab(tester);
   });
 
-  testWidgets('wide layout has the button in the rail, off the rooms', (
-    tester,
-  ) async {
+  testWidgets('wide layout has no button over the rooms', (tester) async {
     await pumpPage(tester, size: const Size(1200, 800), bottomInset: 40);
-    final fab = find.byType(FloatingActionButton);
-    expect(
-      find.descendant(of: find.byType(NavigationRail), matching: fab),
-      findsOneWidget,
-    );
+    expect(find.byType(FloatingActionButton), findsNothing);
     final lastTileRect = await scrollToLastRoom(tester);
-    expect(lastTileRect.overlaps(tester.getRect(fab)), isFalse);
     expect(lastTileRect.bottom, lessThanOrEqualTo(800 - 40));
   });
 }

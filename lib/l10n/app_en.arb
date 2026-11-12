@@ -1878,6 +1878,15 @@
   "ignoredUsersEmptyDescription": "Users you block from their profile will appear here.",
   "ignoredUsersUnblock": "Unblock",
   "roomListNewChat": "New Chat",
+  "roomListNewChatTooltip": "New Chat ({shortcut})",
+  "@roomListNewChatTooltip": {
+    "description": "Tooltip of the new chat button on desktop: its name and keyboard shortcut.",
+    "placeholders": {
+      "shortcut": {
+        "type": "String"
+      }
+    }
+  },
   "roomListChats": "Chats",
   "@roomListChats": {
     "description": "Navigation destination listing the user's chats."

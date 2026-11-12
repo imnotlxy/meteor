@@ -37,16 +37,22 @@ class DetailPaneNavigator extends StatelessWidget {
             onHistoryChanged(notification.canHandlePop || canPop);
             return true;
           },
-          child: Navigator(
-            key: navigatorKey,
-            onGenerateInitialRoutes: (navigator, initialRoute) => [
-              PageRouteBuilder<void>(
-                transitionDuration: Duration.zero,
-                reverseTransitionDuration: Duration.zero,
-                pageBuilder: (context, animation, secondaryAnimation) =>
-                    const _DetailPaneRoot(),
-              ),
-            ],
+          // A route's barrier hides from assistive technology whatever was
+          // painted before it in its container, which without one of its own
+          // is the list beside the pane.
+          child: Semantics(
+            container: true,
+            child: Navigator(
+              key: navigatorKey,
+              onGenerateInitialRoutes: (navigator, initialRoute) => [
+                PageRouteBuilder<void>(
+                  transitionDuration: Duration.zero,
+                  reverseTransitionDuration: Duration.zero,
+                  pageBuilder: (context, animation, secondaryAnimation) =>
+                      const _DetailPaneRoot(),
+                ),
+              ],
+            ),
           ),
         ),
       ),
