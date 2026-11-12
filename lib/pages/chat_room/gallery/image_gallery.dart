@@ -1564,6 +1564,10 @@ class _GalleryImageViewState extends State<_GalleryImageView>
           minScale: 1,
           maxScale: _maxScale,
           boundaryMargin: EdgeInsets.zero,
+          // On its way the page shrinks with its image, and what it cut
+          // off a zoomed image would then be missing from the thumbnail's
+          // place. The way has its own cut.
+          clipBehavior: _flight == null ? Clip.hardEdge : Clip.none,
           panEnabled: !_isTurningPage,
           scaleEnabled: bytes != null,
           trackpadScrollCausesScale: true,

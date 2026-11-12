@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -279,6 +280,32 @@ void main() {
     ),
     imageSize,
   );
+
+  /// The part of [shownImage] that is not cut off by anything around it.
+  Rect shownPart(WidgetTester tester, {Size imageSize = _imageSize}) {
+    final image = tester.renderObject(
+      find.descendant(of: gallery, matching: find.byType(Image)).first,
+    );
+    var part = shownImage(tester, imageSize: imageSize);
+    RenderObject child = image;
+    for (
+      var ancestor = image.parent;
+      ancestor != null;
+      child = ancestor, ancestor = ancestor.parent
+    ) {
+      final cut = switch (ancestor) {
+        RenderClipRRect(:final clipper?, :final size) =>
+          clipper.getClip(size).outerRect,
+        _ => ancestor.describeApproximatePaintClip(child),
+      };
+      if (cut != null) {
+        part = part.intersect(
+          MatrixUtils.transformRect(ancestor.getTransformTo(null), cut),
+        );
+      }
+    }
+    return part;
+  }
 
   /// What the gallery cuts its image to on its way, or null at rest.
   RRect? flightClip(WidgetTester tester) {
@@ -588,24 +615,36 @@ void main() {
         reason: 'the zoom is under way',
       );
 
+      final inPage = zoomed.intersect(Offset.zero & _pageSize);
+      expect(inPage, isNot(zoomed), reason: 'the page cuts the image');
+      expect(shownPart(tester, imageSize: _tallImageSize), rectCloseTo(inPage));
+
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       expect(
         shownImage(tester, imageSize: _tallImageSize),
         rectCloseTo(zoomed),
       );
+      expect(shownPart(tester, imageSize: _tallImageSize), rectCloseTo(inPage));
 
       await tester.pump(const Duration(milliseconds: 125));
+      final halfway = 1 - Motion.exit.transform(0.5);
       expect(
         shownImage(tester, imageSize: _tallImageSize),
-        rectCloseTo(
-          Rect.lerp(thumbnailImage, zoomed, 1 - Motion.exit.transform(0.5))!,
-        ),
+        rectCloseTo(Rect.lerp(thumbnailImage, zoomed, halfway)!),
+      );
+      expect(
+        shownPart(tester, imageSize: _tallImageSize),
+        rectCloseTo(Rect.lerp(thumbnailImage, inPage, halfway)!),
       );
 
       await tester.pump(const Duration(milliseconds: 125));
       expect(
         shownImage(tester, imageSize: _tallImageSize),
+        rectCloseTo(thumbnailImage),
+      );
+      expect(
+        shownPart(tester, imageSize: _tallImageSize),
         rectCloseTo(thumbnailImage),
       );
       expect(flightClip(tester), _thumbnailRadius.toRRect(thumbnailImage));
