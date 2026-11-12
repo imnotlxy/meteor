@@ -39,11 +39,13 @@ GlobalMessageSearchPage _page(
   String? cursor,
   bool stored = false,
   bool skipped = false,
+  bool restarted = false,
 }) => GlobalMessageSearchPage(
   results: results,
   cursor: cursor,
   searchedStoredMessages: stored,
   skippedEncryptedRooms: skipped,
+  restarted: restarted,
 );
 
 Finder _hit(String id) => find.textContaining(id, findRichText: true);
@@ -221,6 +223,43 @@ void main() {
     expect(_hit(r'$one'), findsOneWidget);
     expect(_hit(r'$two'), findsOneWidget);
     expect(find.text('Continue searching'), findsNothing);
+  });
+
+  testWidgets('a page of the search started over replaces what was found', (
+    tester,
+  ) async {
+    await _open(tester, [
+      _page([for (var i = 0; i < 25; i++) _found('\$a$i')], cursor: 'run1'),
+      _page([
+        _found(r'$first'),
+        for (var i = 0; i < 25; i++) _found('\$b$i'),
+      ], restarted: true),
+    ]);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -5000));
+    await tester.pumpAndSettle();
+
+    expect(_hit(r'$a'), findsNothing);
+    expect(_hit(r'$first'), findsOneWidget);
+  });
+
+  testWidgets('a search started over forgets the result the keys chose', (
+    tester,
+  ) async {
+    final search = await _open(tester, [
+      _page([_found(r'$one')], cursor: 'run1'),
+      _page([_found(r'$other')], restarted: true),
+    ]);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Continue searching'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(_hit(r'$other'), findsOneWidget);
+    expect(search.closed, isFalse);
   });
 
   testWidgets('scrolling to the end loads the next page', (tester) async {

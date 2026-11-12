@@ -90,6 +90,7 @@ void main() {
           'cursor': null,
           'searchedStoredMessages': false,
           'skippedEncryptedRooms': false,
+          'restarted': false,
         },
       },
     );

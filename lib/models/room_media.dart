@@ -292,11 +292,16 @@ class GlobalMessageSearchPage {
   /// cannot look for this query.
   final bool skippedEncryptedRooms;
 
+  /// Whether this is the first page of the search started over, as the
+  /// rooms changed under it: it takes the place of the pages before it.
+  final bool restarted;
+
   const GlobalMessageSearchPage({
     required this.results,
     this.cursor,
     this.searchedStoredMessages = false,
     this.skippedEncryptedRooms = false,
+    this.restarted = false,
   });
 
   factory GlobalMessageSearchPage.fromJson(JsonMap json) {
@@ -305,6 +310,7 @@ class GlobalMessageSearchPage {
       cursor: json.stringOrNull('cursor'),
       searchedStoredMessages: json.boolean('searchedStoredMessages'),
       skippedEncryptedRooms: json.boolean('skippedEncryptedRooms'),
+      restarted: json.boolean('restarted'),
     );
   }
 }

@@ -148,4 +148,19 @@ void main() {
       expect(groupRoomMediaByMonth(const []), isEmpty);
     });
   });
+
+  group('GlobalMessageSearchPage.fromJson', () {
+    test('tells a search that started over', () {
+      final page = GlobalMessageSearchPage.fromJson({
+        'results': <Object>[],
+        'cursor': '3',
+        'searchedStoredMessages': false,
+        'skippedEncryptedRooms': false,
+        'restarted': true,
+      });
+
+      expect(page.restarted, isTrue);
+      expect(page.cursor, '3');
+    });
+  });
 }

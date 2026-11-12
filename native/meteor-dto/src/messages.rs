@@ -137,6 +137,9 @@ pub struct GlobalMessageSearchPage {
     /// Whether there are encrypted rooms this search could not look into:
     /// their index is out of use, or cannot look for a term such as this.
     pub skipped_encrypted_rooms: bool,
+    /// Whether this page is the first of the search started over, the rooms
+    /// having changed under it: it takes the place of the pages before it.
+    pub restarted: bool,
 }
 
 /// A warning about the authenticity of a message in an encrypted room.

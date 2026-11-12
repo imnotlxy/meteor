@@ -296,7 +296,15 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       _searchedStoredMessages = page.searchedStoredMessages;
       _searchedOnServer = useServerSearch && !page.searchedStoredMessages;
       _skippedEncryptedRooms = page.skippedEncryptedRooms;
-      _results = cursor == null ? page.results : [..._results, ...page.results];
+      if (cursor == null) {
+        _results = page.results;
+      } else if (page.restarted) {
+        _results = page.results;
+        _highlightedIndex = null;
+        _highlightReveal.resetToTop();
+      } else {
+        _results = [..._results, ...page.results];
+      }
     });
   }
 

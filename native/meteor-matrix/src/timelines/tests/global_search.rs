@@ -1,7 +1,7 @@
 //! Searching every room at once: the clear ones on the homeserver or in the
 //! store, the encrypted one in the index, and their results in one order.
 
-use super::{Chat, ROOM, must, text};
+use super::{Chat, ROOM, event, must, text};
 use crate::crypto::test_server::{ALICE, BOB};
 use crate::runtime::testing::{member, new_room, state_event};
 use crate::search::GlobalMessageSearchRequest;
@@ -15,6 +15,7 @@ use std::sync::{
 
 const CLEAR: &str = "!clear:localhost";
 const OTHER: &str = "!other:localhost";
+const CAROL: &str = "@carol:localhost";
 
 fn clear_room() -> Value {
     let mut state = vec![
@@ -192,6 +193,7 @@ async fn the_newest_of_the_server_and_the_index_come_first() {
 
     let second = search(&chat, request(4, first.cursor)).await;
 
+    assert!(!second.restarted);
     assert_eq!(ids(&second), [(OTHER, "$s2"), (ROOM, "$e1")]);
     assert_eq!(second.cursor, None);
     assert_eq!(chat.requests_with("/search").len(), 2);
@@ -264,6 +266,177 @@ async fn a_server_paging_each_room_is_asked_room_by_room_from_then_on() {
         .iter()
         .filter(|(_, body)| rooms_asked_for(body).is_null());
     assert_eq!(of_all_rooms.count(), 1);
+}
+
+async fn ignore(chat: &Chat, user: &str) {
+    let list = json!({
+        "type": "m.ignored_user_list",
+        "content": { "ignored_users": { user: {} } },
+    });
+    chat.app
+        .sync_response(json!({}), json!({ "account_data": { "global": [list] } }))
+        .await;
+}
+
+async fn all_pages(chat: &Chat, limit: u32) -> Vec<String> {
+    let mut cursor = None;
+    let mut found = Vec::new();
+    loop {
+        let page = search(chat, request(limit, cursor)).await;
+        found.extend(page.results.iter().map(|result| result.message.id.clone()));
+        cursor = page.cursor;
+        if cursor.is_none() {
+            return found;
+        }
+    }
+}
+
+/// The first page of a room may hold nothing to show and the room more
+/// pages all the same.
+#[tokio::test]
+async fn a_room_whose_first_page_is_all_of_someone_ignored_is_asked_on() {
+    let chat = in_three_rooms("global-per-room-ignored").await;
+    ignore(&chat, CAROL).await;
+    let ignored = |id: &str, ts| {
+        let mut said = event(
+            id,
+            CAROL,
+            ts,
+            json!({ "msgtype": "m.text", "body": "needle" }),
+        );
+        said["room_id"] = json!(CLEAR);
+        said
+    };
+    let other = |id: &str, ts| said_in(OTHER, id, "needle", ts);
+    chat.answer(move |line, body| {
+        if !line.contains("/search") {
+            return None;
+        }
+        let continues = line.contains("next_batch=2");
+        let rooms = rooms_asked_for(body);
+        let of_clear = vec![ignored("$x2", 40), ignored("$x1", 30)];
+        let of_other = vec![other("$o2", 35), other("$o1", 5)];
+        Some(if rooms.is_null() {
+            results([of_clear, of_other].concat(), Some("4"))
+        } else if rooms[0] == CLEAR && continues {
+            results(vec![said_in(CLEAR, "$c1", "needle", 10)], None)
+        } else if rooms[0] == CLEAR {
+            results(of_clear, Some("2"))
+        } else {
+            results(of_other, None)
+        })
+    });
+
+    let found = all_pages(&chat, 2).await;
+
+    assert_eq!(found, ["$o2", "$c1", "$o1"]);
+}
+
+/// The server knows that the account is out of a room before a sync tells
+/// this device.
+#[tokio::test]
+async fn a_room_the_server_refuses_does_not_fail_the_other_rooms() {
+    let chat = in_three_rooms("global-per-room-forbidden").await;
+    chat.answer(move |line, body| {
+        if !line.contains("/search") {
+            return None;
+        }
+        let rooms = rooms_asked_for(body);
+        let of_other = vec![
+            said_in(OTHER, "$o2", "needle", 35),
+            said_in(OTHER, "$o1", "needle", 5),
+        ];
+        Some(if rooms.is_null() {
+            let of_clear = vec![
+                said_in(CLEAR, "$c4", "needle", 40),
+                said_in(CLEAR, "$c3", "needle", 30),
+            ];
+            results([of_clear, of_other].concat(), Some("4"))
+        } else if rooms[0] == CLEAR {
+            let mut route = Route::ok(json!({ "errcode": "M_FORBIDDEN", "error": "left" }));
+            route.status = "403 Forbidden";
+            route
+        } else {
+            results(of_other, None)
+        })
+    });
+
+    let found = all_pages(&chat, 2).await;
+
+    assert_eq!(found, ["$c4", "$o2", "$c3", "$o1"]);
+}
+
+/// Has the server find the same in both clear rooms for every request.
+fn finding_in_both_rooms(chat: &Chat) {
+    chat.answer(|line, _| {
+        if line.contains("/leave") {
+            return Some(Route::ok(json!({})));
+        }
+        line.contains("/search").then(|| {
+            let found = vec![
+                said_in(CLEAR, "$c2", "needle", 40),
+                said_in(OTHER, "$o2", "needle", 30),
+                said_in(CLEAR, "$c1", "needle", 20),
+                said_in(OTHER, "$o1", "needle", 10),
+            ];
+            results(found, Some("more"))
+        })
+    });
+}
+
+#[tokio::test]
+async fn leaving_a_room_starts_the_search_over_without_it() {
+    let chat = in_three_rooms("global-left").await;
+    finding_in_both_rooms(&chat);
+    let first = search(&chat, request(2, None)).await;
+    assert_eq!(ids(&first), [(CLEAR, "$c2"), (OTHER, "$o2")]);
+    assert!(!first.restarted);
+
+    must(crate::ops::leave_room(&chat.account, CLEAR).await);
+    let again = search(&chat, request(2, first.cursor)).await;
+
+    assert!(again.restarted);
+    assert_eq!(ids(&again), [(OTHER, "$o2"), (OTHER, "$o1")]);
+    let asked = chat.requests_with("/search");
+    assert_eq!(asked.len(), 2);
+    assert!(!asked[1].0.contains("next_batch"));
+}
+
+#[tokio::test]
+async fn a_room_turning_encrypted_starts_the_search_over_without_the_servers_results_of_it() {
+    let chat = in_three_rooms("global-turned-encrypted").await;
+    finding_in_both_rooms(&chat);
+    let first = search(&chat, request(2, None)).await;
+    assert_eq!(ids(&first), [(CLEAR, "$c2"), (OTHER, "$o2")]);
+
+    let encryption = state_event(
+        "m.room.encryption",
+        "",
+        json!({ "algorithm": "m.megolm.v1.aes-sha2" }),
+    );
+    chat.app
+        .sync_rooms(json!({ CLEAR: { "required_state": [encryption] } }))
+        .await;
+    let again = search(&chat, request(2, first.cursor)).await;
+
+    assert!(again.restarted);
+    assert_eq!(ids(&again), [(OTHER, "$o2"), (OTHER, "$o1")]);
+}
+
+#[tokio::test]
+async fn leaving_an_encrypted_room_starts_the_search_over_without_it() {
+    let chat = in_three_rooms("global-left-encrypted").await;
+    chat.say(vec![text("$e2", "needle", 50), text("$e1", "needle", 5)])
+        .await;
+    finding_in_both_rooms(&chat);
+    let first = search(&chat, request(2, None)).await;
+    assert_eq!(ids(&first), [(ROOM, "$e2"), (CLEAR, "$c2")]);
+
+    must(crate::ops::leave_room(&chat.account, ROOM).await);
+    let again = search(&chat, request(2, first.cursor)).await;
+
+    assert!(again.restarted);
+    assert_eq!(ids(&again), [(CLEAR, "$c2"), (OTHER, "$o2")]);
 }
 
 #[tokio::test]

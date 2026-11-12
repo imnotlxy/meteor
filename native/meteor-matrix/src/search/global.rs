@@ -13,6 +13,11 @@
 //! cannot go on from there without losing results, which shows in more
 //! results than were asked for. The search then goes on room by room, asking
 //! only for the rooms that may have more.
+//!
+//! What a search holds is of the rooms as they were when it started. Once
+//! the account left one, joined one, or one turned out to be encrypted, the
+//! next page starts the search over and says so, rather than go on with
+//! results and sources that are no longer its to show.
 
 use super::Search;
 use super::analyzer::query_groups;
@@ -24,7 +29,7 @@ use crate::timelines::{
     AllRoomsSearchPage, AllRoomsSearchRequest, FoundInRoom, HitLoader, StoredPosition,
 };
 use meteor_dto::{
-    GlobalMessageSearchPage, GlobalMessageSearchResult, HubError, HubResult,
+    ErrorCode, GlobalMessageSearchPage, GlobalMessageSearchResult, HubError, HubResult,
     MessageSearchFilterData,
 };
 use ruma::{EventId, OwnedRoomId, OwnedUserId, RoomId, UserId};
@@ -137,6 +142,7 @@ struct Progress {
     senders: Vec<OwnedUserId>,
     limit: usize,
     clear_rooms: Arc<HashSet<OwnedRoomId>>,
+    encrypted_rooms: HashSet<OwnedRoomId>,
     loader: HitLoader,
     streams: Vec<Stream>,
     /// The page under way.
@@ -203,6 +209,13 @@ impl Search {
         let id = run.id;
         let search = async {
             let mut progress = run.progress.lock().await;
+            let mut restarted = false;
+            if let Some(under_way) = progress.as_ref()
+                && !self.rooms_stand(under_way).await?
+            {
+                *progress = None;
+                restarted = true;
+            }
             if progress.is_none() {
                 *progress = self.start_global(&request).await?;
             }
@@ -213,7 +226,9 @@ impl Search {
             self.timelines
                 .name_senders(&mut progress.loader, &mut progress.page)
                 .await;
-            Ok::<_, HubError>(progress.take_page(id))
+            let mut page = progress.take_page(id);
+            page.restarted = restarted;
+            Ok::<_, HubError>(page)
         };
         let page = run
             .cancel
@@ -224,6 +239,18 @@ impl Search {
             self.end_global_run(id);
         }
         Ok(page)
+    }
+
+    /// Whether the rooms are still whose and what they were when the search
+    /// started.
+    async fn rooms_stand(&self, progress: &Progress) -> HubResult<bool> {
+        let rooms = self.timelines.searchable_rooms().await?;
+        Ok(rooms.clear == progress.clear_rooms
+            && rooms.encrypted.len() == progress.encrypted_rooms.len()
+            && rooms
+                .encrypted
+                .iter()
+                .all(|room| progress.encrypted_rooms.contains(room)))
     }
 
     /// `None` when there is nothing to search for: this search needs a term.
@@ -248,6 +275,7 @@ impl Search {
             criteria,
             limit: request.limit.clamp(1, 50) as usize,
             clear_rooms: rooms.clear.clone(),
+            encrypted_rooms: rooms.encrypted.iter().cloned().collect(),
             loader: self.timelines.hit_loader().await?,
             streams: Vec::new(),
             page: Vec::new(),
@@ -350,6 +378,7 @@ impl Progress {
             cursor: has_more.then(|| id.to_string()),
             searched_stored_messages: self.searched_stored_messages,
             skipped_encrypted_rooms: self.skipped_encrypted_rooms,
+            restarted: false,
         }
     }
 
@@ -366,8 +395,19 @@ impl Progress {
             }) => {
                 let page = self
                     .ask_server(search, Some(room_id.clone()), next_batch.clone())
-                    .await?;
-                Ok(self.room_page(room_id, page, stream))
+                    .await;
+                match page {
+                    Ok(page) => Ok(self.room_page(room_id, page, stream)),
+                    // The server knows before this device does that the
+                    // account is out of the room, and the other rooms are
+                    // still to be searched.
+                    // A stream asks only once it has nothing left to give,
+                    // so nothing of the room is waiting to be shown.
+                    Err(error) if error.code == ErrorCode::Forbidden => {
+                        Ok(Fetched::of(Vec::new(), None))
+                    }
+                    Err(error) => Err(error),
+                }
             }
             Some(Source::Stored { rooms, position }) => {
                 self.read_stored(search, rooms, position.clone()).await
@@ -429,14 +469,20 @@ impl Progress {
     }
 
     /// Every room with results is on this page, with at most as many of them
-    /// as were asked for, so only a room with that many can have more.
+    /// as were asked for, so only a room with that many can have more. That
+    /// counts what the server sent: a room of which nothing is left to show,
+    /// all of it being of ignored users, may have more as well.
     fn split_by_room(&self, page: AllRoomsSearchPage) -> Fetched {
-        let mut by_room: Vec<(OwnedRoomId, Vec<FoundInRoom>)> = Vec::new();
+        let mut by_room: BTreeMap<OwnedRoomId, Vec<FoundInRoom>> = page
+            .returned_in
+            .keys()
+            .map(|room_id| (room_id.clone(), Vec::new()))
+            .collect();
         for found in page.found {
-            match by_room.iter_mut().find(|(room, _)| *room == found.room_id) {
-                Some((_, of_room)) => of_room.push(found),
-                None => by_room.push((found.room_id.clone(), vec![found])),
-            }
+            by_room
+                .entry(found.room_id.clone())
+                .or_default()
+                .push(found);
         }
         let mut streams = Vec::new();
         for (room_id, of_room) in by_room {
@@ -633,6 +679,7 @@ fn cancelled_global_page() -> GlobalMessageSearchPage {
         cursor: None,
         searched_stored_messages: false,
         skipped_encrypted_rooms: false,
+        restarted: false,
     }
 }
 
