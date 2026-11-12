@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
+import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/services/media_byte_cache.dart';
 
 import 'support/scenario.dart';
@@ -18,6 +20,12 @@ Finder _tileOf(String fileName) => find.byWidgetPredicate(
   (widget) =>
       widget is Semantics && widget.properties.label == 'Image $fileName',
 );
+
+int _hiddenThumbnails() => find
+    .byType(GalleryThumbnail)
+    .evaluate()
+    .where((thumbnail) => isGalleryThumbnailHidden(thumbnail.renderObject!))
+    .length;
 
 void main() {
   scenario('the room media grid opens its images in the gallery', (
@@ -64,5 +72,16 @@ void main() {
     await app.tap(_tileOf('first.png'));
     await app.waitFor(find.byTooltip('Share'));
     await app.shot('gallery');
+
+    await app.tap(find.byTooltip('Back'));
+    await app.waitUntil(
+      'the gallery to have shrunk back into the grid',
+      () => find.byType(ImageGalleryPage).evaluate().isEmpty,
+    );
+    await app.waitUntil('every thumbnail to be painted again', () {
+      return _hiddenThumbnails() == 0;
+    });
+    await app.tap(_tileOf('second.png'));
+    await app.waitFor(find.byTooltip('Share'));
   });
 }

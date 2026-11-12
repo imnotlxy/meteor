@@ -167,6 +167,7 @@ Every scenario runs in a 1280×720 window with the two-pane layout.
 | `delete` | Sends six own messages, then deletes one every 700 ms, which plays the dissolve animation. |
 | `scroll_text`, `fling_text` | The scroll and fling scenarios in "Perf text" (five flings each way). |
 | `scroll_media`, `fling_media` | The same in "Perf media". |
+| `open_image` | Opens an image of "Perf media" in the gallery and closes it again, six times: the image grows out of its thumbnail and shrinks back into it. |
 | `switch_rooms` | Opens the three rooms in turn, seven times in all. `metrics.json` has the milliseconds until each one is interactive. |
 | `resize` | Resizes the window from 1280 to 600 px wide and back in 40 px steps. This crosses the 840 px single/two-pane breakpoint both ways. |
 | `snapshot` | Not traced. Times `NativeTimeline.readMessages` directly, cold (new decode cache) and warm. |

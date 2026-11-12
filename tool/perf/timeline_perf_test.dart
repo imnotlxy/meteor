@@ -11,8 +11,11 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:material_ui/material_ui.dart' show Icons;
 import 'package:meteor/main.dart' as app;
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
+import 'package:meteor/pages/chat_room/media/message_media.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/native_timeline.dart';
@@ -277,6 +280,18 @@ void main() {
     await trace('fling_media', () async {
       await flings(5, older: true);
       await flings(5, older: false);
+    });
+    await trace('open_image', () async {
+      for (var i = 0; i < 6; i++) {
+        await tester.tap(
+          find.byType(ImageMessageContent).hitTestable().first,
+          warnIfMissed: false,
+        );
+        await waitFor(find.byType(ImageGalleryPage), what: 'the gallery');
+        await wait(900);
+        await tester.tap(find.byIcon(Icons.arrow_back).hitTestable().last);
+        await wait(900);
+      }
     });
 
     await trace('switch_rooms', () async {
