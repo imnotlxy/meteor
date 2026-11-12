@@ -17,6 +17,8 @@ import 'package:meteor/pages/chat_room/composer/chat_composer.dart';
 import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
 import 'package:meteor/pages/chat_room/create_poll_dialog.dart';
 import 'package:meteor/pages/chat_room/event_source_page.dart';
+import 'package:meteor/pages/chat_room/gallery/gallery_route.dart';
+import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/pages/chat_room/media/file_download.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
@@ -39,6 +41,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/report_message_dialog.dart';
 import 'package:meteor/widgets/route_on_top.dart';
@@ -114,6 +117,9 @@ class ChatMessageActions extends ChangeNotifier {
   }
 
   final MessageSelectionController selection = MessageSelectionController();
+
+  /// The images the messages show, for the gallery to open out of.
+  final GalleryThumbnails galleryThumbnails = GalleryThumbnails();
 
   // Bumped when bubble-visible state that is only reachable through
   // callbacks (e.g. pending reaction toggles) changes.
@@ -509,7 +515,9 @@ class ChatMessageActions extends ChangeNotifier {
       // Media fills the window, not the detail pane the room may be in.
       Navigator.of(context, rootNavigator: true)
           .push(
-            MaterialPageRoute(
+            GalleryRoute<void>(
+              motion: Motion.of(context),
+              thumbnails: galleryThumbnails,
               builder: (context) => ImageGalleryPage(
                 roomId: roomId,
                 images: images,

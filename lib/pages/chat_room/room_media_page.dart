@@ -8,6 +8,7 @@ import 'package:intl/intl.dart' show DateFormat;
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/media_preview_policy.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/media_preview_gate.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/transfer.dart';
@@ -20,6 +21,8 @@ import 'package:meteor/widgets/video_thumbnail.dart';
 import 'package:meteor/widgets/transfer_progress.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
+import 'package:meteor/pages/chat_room/gallery/gallery_route.dart';
+import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/pages/chat_room/media/file_download.dart';
 import 'package:meteor/widgets/loading_transition.dart';
@@ -61,6 +64,7 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
   static const double _tileSpacing = 3;
 
   final ScrollController _scrollController = ScrollController();
+  final GalleryThumbnails _galleryThumbnails = GalleryThumbnails();
   final List<RoomMediaHistoryItem> _items = [];
   final Set<String> _eventIds = {};
   List<RoomMediaMonthGroup> _groups = const [];
@@ -265,7 +269,9 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
     unawaited(
       Navigator.of(context, rootNavigator: true)
           .push(
-            MaterialPageRoute<void>(
+            GalleryRoute<void>(
+              motion: Motion.of(context),
+              thumbnails: _galleryThumbnails,
               builder: (context) => ImageGalleryPage(
                 roomId: widget.roomId,
                 images: images,
@@ -334,7 +340,10 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
     return Scaffold(
       backgroundColor: colorScheme.surface,
       appBar: AppBar(title: Text(context.l10n.roomMediaTitle)),
-      body: LoadingTransition(child: _buildBody(context)),
+      body: GalleryThumbnailScope(
+        thumbnails: _galleryThumbnails,
+        child: LoadingTransition(child: _buildBody(context)),
+      ),
     );
   }
 
@@ -535,15 +544,19 @@ class _RoomMediaPicture extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return switch (item.kind) {
-      RoomMediaKind.image => MessageImagePreview(
-        roomId: roomId,
-        imageSource: item.source,
-        imageThumbnailSource: item.thumbnailSource,
-        blurhash: item.blurhash,
-        width: extent,
-        height: extent,
-        borderRadius: BorderRadius.zero,
+      RoomMediaKind.image => GalleryThumbnail(
+        messageId: item.eventId,
         fit: BoxFit.cover,
+        child: MessageImagePreview(
+          roomId: roomId,
+          imageSource: item.source,
+          imageThumbnailSource: item.thumbnailSource,
+          blurhash: item.blurhash,
+          width: extent,
+          height: extent,
+          borderRadius: BorderRadius.zero,
+          fit: BoxFit.cover,
+        ),
       ),
       RoomMediaKind.video => VideoThumbnail(
         roomId: roomId,

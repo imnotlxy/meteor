@@ -8,6 +8,7 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_background_page.dart';
+import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 import 'package:meteor/pages/chat_room/chat_room_header.dart';
@@ -689,7 +690,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       key: _roomContentKey,
       child: Actions(
         actions: _shortcutActions,
-        child: _buildTimelineContent(context),
+        child: GalleryThumbnailScope(
+          thumbnails: _messageActions.galleryThumbnails,
+          child: _buildTimelineContent(context),
+        ),
       ),
     );
     final threadRootEventId = _sidePaneThreadRootEventId;

@@ -17,6 +17,8 @@ import 'package:meteor/widgets/media_preview_gate.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/sync_state.dart';
+import 'package:meteor/pages/chat_room/gallery/gallery_route.dart';
+import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
 import 'package:meteor/pages/chat_room/history_pagination_backoff.dart';
 import 'package:meteor/pages/chat_room/image_mosaic.dart';
 import 'package:meteor/pages/chat_room/media/file_download.dart';
@@ -162,6 +164,88 @@ Widget imageGalleryForTesting({
   );
 }
 
+/// How the gallery comes and goes, shared by its pages: the time its route
+/// keeps, the thumbnails it was opened from, and how far the image has been
+/// dragged towards closing.
+class _GalleryTransition {
+  _GalleryTransition(ModalRoute<Object?>? route)
+    : route = route is GalleryRoute ? route : null,
+      status = route?.animation ?? kAlwaysCompleteAnimation {
+    progress = CurvedAnimation(
+      parent: status,
+      curve: Motion.enter,
+      // Run backwards, a curve is seen mirrored: this one speeds up.
+      reverseCurve: Motion.exit.flipped,
+    );
+  }
+
+  final GalleryRoute<Object?>? route;
+
+  /// The route's own animation, for where it is heading.
+  final Animation<double> status;
+
+  /// From 0, nothing of the gallery, to 1, all of it.
+  late final CurvedAnimation progress;
+
+  /// From 0, the image at rest, to 1, dragged far enough that only the
+  /// page below is left to see around it.
+  final ValueNotifier<double> dismissDrag = ValueNotifier(0);
+
+  GalleryThumbnails? get thumbnails => route?.thumbnails;
+
+  void dispose() {
+    progress.dispose();
+    dismissDrag.dispose();
+  }
+}
+
+/// Between an image's thumbnail and its place in the gallery, in the
+/// coordinates of the gallery's page.
+@immutable
+class _GalleryFlight {
+  /// Where the whole image is when it shows as the thumbnail.
+  final Rect thumbnailImage;
+
+  /// What the thumbnail shows of it.
+  final Rect thumbnailClip;
+  final BorderRadius thumbnailRadius;
+
+  /// Where the image is in the gallery.
+  final Rect image;
+
+  /// What the gallery shows of it.
+  final Rect imageClip;
+
+  const _GalleryFlight({
+    required this.thumbnailImage,
+    required this.thumbnailClip,
+    required this.thumbnailRadius,
+    required this.image,
+    required this.imageClip,
+  });
+}
+
+class _GalleryFlightClipper extends CustomClipper<RRect> {
+  _GalleryFlightClipper(this.flight, this.progress) : super(reclip: progress);
+
+  final _GalleryFlight flight;
+  final Animation<double> progress;
+
+  @override
+  RRect getClip(Size size) {
+    final t = progress.value;
+    return BorderRadius.lerp(
+      flight.thumbnailRadius,
+      BorderRadius.zero,
+      t,
+    )!.toRRect(Rect.lerp(flight.thumbnailClip, flight.imageClip, t)!);
+  }
+
+  @override
+  bool shouldReclip(_GalleryFlightClipper oldClipper) =>
+      oldClipper.flight != flight || oldClipper.progress != progress;
+}
+
 class ImageGalleryPage extends StatefulWidget {
   final String roomId;
   final List<GalleryImageItem> images;
@@ -198,6 +282,7 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
   final _GalleryEnd _oldest = _GalleryEnd(RoomMediaPageDirection.older);
   final _GalleryEnd _newest = _GalleryEnd(RoomMediaPageDirection.newer);
   late final StreamSubscription<SyncStatus> _syncRecovery;
+  _GalleryTransition? _transition;
 
   @override
   void initState() {
@@ -213,8 +298,21 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_transition == null) {
+      _transition = _GalleryTransition(ModalRoute.of(context))
+        ..status.addStatusListener(_handleRouteStatus);
+      _hideShownThumbnail();
+    }
+  }
+
+  @override
   void dispose() {
     unawaited(_syncRecovery.cancel());
+    _transition?.status.removeStatusListener(_handleRouteStatus);
+    _transition?.thumbnails?.hideOnly(null);
+    _transition?.dispose();
     _pageController.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -226,7 +324,7 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
     }
 
     if (event.logicalKey == LogicalKeyboardKey.escape) {
-      Navigator.of(context).maybePop();
+      unawaited(_close());
       return;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
@@ -238,11 +336,27 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
     }
   }
 
+  /// The list below leaves out the image the gallery shows, which is that
+  /// image having moved here, until the gallery is gone.
+  void _hideShownThumbnail() {
+    _transition?.thumbnails?.hideOnly(_images[_currentIndex].messageId);
+  }
+
+  void _handleRouteStatus(AnimationStatus status) {
+    if (status.isDismissed) {
+      _transition?.thumbnails?.hideOnly(null);
+    }
+  }
+
   void _handlePageChanged(int index) {
     setState(() {
       _currentIndex = index;
     });
+    _hideShownThumbnail();
   }
+
+  /// Tells whether the gallery does close.
+  Future<bool> _close() => Navigator.of(context).maybePop();
 
   void _handlePageDragUpdate(DragUpdateDetails details) {
     if (!_pageController.hasClients) {
@@ -408,6 +522,7 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
       }
     });
     if (newItems.isNotEmpty) {
+      _hideShownThumbnail();
       _jumpGalleryToIndex(targetIndex);
     }
   }
@@ -513,95 +628,171 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
     final targetHeight = (viewportSize.height * devicePixelRatio).ceil();
     final showDesktopControls = viewportSize.width >= 720;
 
+    final transition = _transition!;
+
     return Scaffold(
-      backgroundColor: colorScheme.scrim,
+      backgroundColor: Colors.transparent,
       body: KeyboardListener(
         autofocus: true,
         focusNode: _focusNode,
         onKeyEvent: _handleKeyEvent,
-        child: ColoredBox(
-          color: colorScheme.scrim,
-          child: Stack(
-            children: [
-              PageView.builder(
-                controller: _pageController,
-                // PageView's own drag recognizer would win the gesture arena
-                // as soon as the first finger slides, starving the pinch of
-                // the second finger. The pages own every touch instead and
-                // forward one-finger swipes through [_handlePageDragUpdate].
-                physics: const NeverScrollableScrollPhysics(
-                  parent: BouncingScrollPhysics(),
-                ),
-                itemCount: _images.length,
-                onPageChanged: _handlePageChanged,
-                // Settings that change while the gallery is open hide what
-                // they now hide, before it is fetched.
-                itemBuilder: (context, index) => LayoutBuilder(
-                  builder: (context, constraints) => MediaPreviewGate(
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: _GalleryScrim(
+                transition: transition,
+                color: colorScheme.scrim,
+              ),
+            ),
+            PageView.builder(
+              controller: _pageController,
+              // PageView's own drag recognizer would win the gesture arena
+              // as soon as the first finger slides, starving the pinch of
+              // the second finger. The pages own every touch instead and
+              // forward one-finger swipes through [_handlePageDragUpdate].
+              physics: const NeverScrollableScrollPhysics(
+                parent: BouncingScrollPhysics(),
+              ),
+              itemCount: _images.length,
+              onPageChanged: _handlePageChanged,
+              // Settings that change while the gallery is open hide what
+              // they now hide, before it is fetched.
+              itemBuilder: (context, index) => LayoutBuilder(
+                builder: (context, constraints) => MediaPreviewGate(
+                  roomId: widget.roomId,
+                  messageId: _images[index].messageId,
+                  isOwn: _images[index].isOwn,
+                  kind: HiddenMediaKind.image,
+                  width: constraints.maxWidth,
+                  height: constraints.maxHeight,
+                  builder: (context) => _GalleryImageView(
                     roomId: widget.roomId,
-                    messageId: _images[index].messageId,
-                    isOwn: _images[index].isOwn,
-                    kind: HiddenMediaKind.image,
-                    width: constraints.maxWidth,
-                    height: constraints.maxHeight,
-                    builder: (context) => _GalleryImageView(
-                      roomId: widget.roomId,
-                      image: _images[index],
-                      targetWidth: targetWidth,
-                      targetHeight: targetHeight,
-                      onPageDragUpdate: _handlePageDragUpdate,
-                      onPageDragEnd: _handlePageDragEnd,
+                    image: _images[index],
+                    targetWidth: targetWidth,
+                    targetHeight: targetHeight,
+                    transition: transition,
+                    onPageDragUpdate: _handlePageDragUpdate,
+                    onPageDragEnd: _handlePageDragEnd,
+                    onDismiss: _close,
+                  ),
+                ),
+              ),
+            ),
+            Positioned.fill(
+              child: _GalleryControlsFade(
+                transition: transition,
+                child: Stack(
+                  children: [
+                    PositionedDirectional(
+                      top: 0,
+                      start: 0,
+                      end: 0,
+                      child: ListenableBuilder(
+                        listenable: MediaPreviewPolicy.instance,
+                        builder: (context, _) => _GalleryToolbar(
+                          currentIndex: _currentIndex,
+                          imageCount: _images.length,
+                          onBack: _close,
+                          onEdit: _isCurrentHidden
+                              ? null
+                              : _openCurrentImageEditor,
+                        ),
+                      ),
                     ),
-                  ),
+                    if (_oldest.isLoading || _newest.isLoading)
+                      const PositionedDirectional(
+                        top: 0,
+                        start: 0,
+                        end: 0,
+                        child: SafeArea(
+                          bottom: false,
+                          child: LinearProgressIndicator(minHeight: 2),
+                        ),
+                      ),
+                    if (showDesktopControls) ...[
+                      _GalleryPageButton(
+                        alignment: Alignment.centerLeft,
+                        icon: Icons.chevron_left,
+                        enabled: _currentIndex > 0 || _oldest.canLoad,
+                        onPressed: _currentIndex > 0
+                            ? () => _goToIndex(_currentIndex - 1)
+                            : () => _loadImages(_oldest),
+                      ),
+                      _GalleryPageButton(
+                        alignment: Alignment.centerRight,
+                        icon: Icons.chevron_right,
+                        enabled:
+                            _currentIndex < _images.length - 1 ||
+                            _newest.canLoad,
+                        onPressed: _currentIndex < _images.length - 1
+                            ? () => _goToIndex(_currentIndex + 1)
+                            : () => _loadImages(_newest),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-              PositionedDirectional(
-                top: 0,
-                start: 0,
-                end: 0,
-                child: ListenableBuilder(
-                  listenable: MediaPreviewPolicy.instance,
-                  builder: (context, _) => _GalleryToolbar(
-                    currentIndex: _currentIndex,
-                    imageCount: _images.length,
-                    onBack: () => Navigator.of(context).maybePop(),
-                    onEdit: _isCurrentHidden ? null : _openCurrentImageEditor,
-                  ),
-                ),
-              ),
-              if (_oldest.isLoading || _newest.isLoading)
-                const PositionedDirectional(
-                  top: 0,
-                  start: 0,
-                  end: 0,
-                  child: SafeArea(
-                    bottom: false,
-                    child: LinearProgressIndicator(minHeight: 2),
-                  ),
-                ),
-              if (showDesktopControls) ...[
-                _GalleryPageButton(
-                  alignment: Alignment.centerLeft,
-                  icon: Icons.chevron_left,
-                  enabled: _currentIndex > 0 || _oldest.canLoad,
-                  onPressed: _currentIndex > 0
-                      ? () => _goToIndex(_currentIndex - 1)
-                      : () => _loadImages(_oldest),
-                ),
-                _GalleryPageButton(
-                  alignment: Alignment.centerRight,
-                  icon: Icons.chevron_right,
-                  enabled:
-                      _currentIndex < _images.length - 1 || _newest.canLoad,
-                  onPressed: _currentIndex < _images.length - 1
-                      ? () => _goToIndex(_currentIndex + 1)
-                      : () => _loadImages(_newest),
-                ),
-              ],
-            ],
-          ),
+            ),
+          ],
         ),
       ),
+    );
+  }
+}
+
+/// The dark ground behind the images. It comes with the gallery and thins
+/// out as an image is dragged away, to show the page it would close to.
+class _GalleryScrim extends StatelessWidget {
+  final _GalleryTransition transition;
+  final Color color;
+
+  const _GalleryScrim({required this.transition, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        transition.progress,
+        transition.dismissDrag,
+      ]),
+      builder: (context, _) => ColoredBox(
+        color: color.withValues(
+          alpha:
+              color.a *
+              transition.progress.value *
+              (1 - transition.dismissDrag.value),
+        ),
+      ),
+    );
+  }
+}
+
+/// Fades the gallery's buttons in and out with it and with its scrim. They
+/// do nothing while an image is being dragged away.
+class _GalleryControlsFade extends StatelessWidget {
+  final _GalleryTransition transition;
+  final Widget child;
+
+  const _GalleryControlsFade({required this.transition, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        transition.progress,
+        transition.dismissDrag,
+      ]),
+      builder: (context, child) {
+        final dragged = transition.dismissDrag.value;
+        return IgnorePointer(
+          ignoring: dragged > 0,
+          child: Opacity(
+            opacity: transition.progress.value * (1 - dragged),
+            child: child,
+          ),
+        );
+      },
+      child: child,
     );
   }
 }
@@ -712,16 +903,23 @@ class _GalleryImageView extends StatefulWidget {
   final GalleryImageItem image;
   final int targetWidth;
   final int targetHeight;
+  final _GalleryTransition transition;
   final GestureDragUpdateCallback onPageDragUpdate;
   final void Function({required bool allowFling}) onPageDragEnd;
+
+  /// Closes the gallery after a drag that asked for it, and tells whether
+  /// it does close.
+  final Future<bool> Function() onDismiss;
 
   const _GalleryImageView({
     required this.roomId,
     required this.image,
     required this.targetWidth,
     required this.targetHeight,
+    required this.transition,
     required this.onPageDragUpdate,
     required this.onPageDragEnd,
+    required this.onDismiss,
   });
 
   @override
@@ -729,14 +927,30 @@ class _GalleryImageView extends StatefulWidget {
 }
 
 /// One zoomable gallery page. It is the only touch gesture owner in the
-/// gallery, so it decides per gesture whether a single finger pans the image
-/// or swipes the page, and hands page swipes to the gallery's [PageView].
+/// gallery, so it decides per gesture whether a single finger pans the image,
+/// swipes the page or drags the image down to close the gallery, and hands
+/// page swipes to the gallery's [PageView].
+///
+/// It also draws the gallery's way in and out for its image: out of the
+/// thumbnail the image was opened from and back into it, from wherever a
+/// zoom or a drag left the image, or a fade when that thumbnail is not in
+/// view or the image's shape is not known.
 class _GalleryImageViewState extends State<_GalleryImageView>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   static const double _maxScale = 5;
   static const double _doubleTapScale = 2.5;
   static const double _zoomedScale = 1.01;
   static const double _edgeTolerance = 8;
+
+  /// The share of the page's height a drag covers until nothing is left of
+  /// the scrim, and how much smaller the image is by then.
+  static const double _dismissFadeExtent = 0.5;
+  static const double _dismissShrink = 0.3;
+
+  /// A drag closes the gallery when let go this far down the page's height,
+  /// or this fast downwards.
+  static const double _dismissExtent = 0.15;
+  static const double _dismissFlingVelocity = 700;
   static final MessageImageRepository _repository =
       MessageImageRepository.instance;
 
@@ -744,6 +958,15 @@ class _GalleryImageViewState extends State<_GalleryImageView>
       TransformationController();
   late final AnimationController _zoomAnimationController;
   Animation<Matrix4>? _zoomAnimation;
+
+  /// How far the image has been dragged towards closing the gallery.
+  final ValueNotifier<Offset> _dismissOffset = ValueNotifier(Offset.zero);
+  late final AnimationController _dismissReturnController;
+  late final Listenable _placementChanges;
+  Offset _dismissReturnStart = Offset.zero;
+  Size _dismissPageSize = Size.zero;
+  bool _isDismissing = false;
+  _GalleryFlight? _flight;
 
   KeyedSubscription? _subscription;
   String? _activeKey;
@@ -762,7 +985,22 @@ class _GalleryImageViewState extends State<_GalleryImageView>
     super.initState();
     _zoomAnimationController = AnimationController(vsync: this)
       ..addListener(_applyZoomAnimation);
+    _dismissReturnController = AnimationController(vsync: this)
+      ..addListener(_applyDismissReturn)
+      ..addStatusListener(_handleDismissReturnStatus);
+    _placementChanges = Listenable.merge([
+      widget.transition.progress,
+      _dismissOffset,
+    ]);
+    widget.transition.status.addStatusListener(_handleRouteStatus);
     _syncImageRequest();
+    if (widget.transition.status.status == AnimationStatus.forward) {
+      final page = widget.transition.route?.navigator?.context
+          .findRenderObject();
+      if (page is RenderBox && page.hasSize) {
+        _flight = _flightIn(page);
+      }
+    }
   }
 
   @override
@@ -789,9 +1027,113 @@ class _GalleryImageViewState extends State<_GalleryImageView>
   @override
   void dispose() {
     _subscription?.cancel();
+    widget.transition.status.removeStatusListener(_handleRouteStatus);
     _zoomAnimationController.dispose();
+    _dismissReturnController.dispose();
+    _dismissOffset.dispose();
     _transformationController.dispose();
     super.dispose();
+  }
+
+  void _handleRouteStatus(AnimationStatus status) {
+    final _GalleryFlight? flight;
+    switch (status) {
+      case AnimationStatus.reverse:
+        // The thumbnail may have moved since, and so may the image.
+        final page = context.findRenderObject();
+        flight = page is RenderBox && page.hasSize ? _flightIn(page) : null;
+      case AnimationStatus.completed:
+        flight = null;
+      case AnimationStatus.forward || AnimationStatus.dismissed:
+        return;
+    }
+    if (flight != _flight) {
+      setState(() => _flight = flight);
+    }
+  }
+
+  /// The way between the thumbnail and where the image is now, in the
+  /// coordinates of [page], which fills the gallery. Null when there is no
+  /// such way to show.
+  _GalleryFlight? _flightIn(RenderBox page) {
+    final place = widget.transition.thumbnails?.placeOf(widget.image.messageId);
+    final width = widget.image.imageWidth;
+    final height = widget.image.imageHeight;
+    if (place == null ||
+        width == null ||
+        height == null ||
+        width <= 0 ||
+        height <= 0) {
+      return null;
+    }
+    final imageSize = Size(width.toDouble(), height.toDouble());
+    final pageRect = Offset.zero & page.size;
+    final fromGlobal = page.globalToLocal(Offset.zero);
+    final thumbnailImage = place.imageRect(imageSize).shift(fromGlobal);
+    final thumbnailClip = place.visible
+        .shift(fromGlobal)
+        .intersect(thumbnailImage)
+        .intersect(pageRect);
+    if (thumbnailClip.width <= 0 || thumbnailClip.height <= 0) {
+      return null;
+    }
+
+    final fitted = applyBoxFit(BoxFit.contain, imageSize, page.size);
+    final zoomed = MatrixUtils.transformRect(
+      _transformationController.value,
+      Alignment.center.inscribe(fitted.destination, pageRect),
+    );
+    final (scale, offset) = _dismissPlacement;
+    final image = Rect.fromLTWH(
+      zoomed.left * scale + offset.dx,
+      zoomed.top * scale + offset.dy,
+      zoomed.width * scale,
+      zoomed.height * scale,
+    );
+    return _GalleryFlight(
+      thumbnailImage: thumbnailImage,
+      thumbnailClip: thumbnailClip,
+      thumbnailRadius: place.borderRadius,
+      image: image,
+      imageClip: image.intersect(pageRect),
+    );
+  }
+
+  double get _dismissProgress {
+    final fadeDistance = _dismissPageSize.height * _dismissFadeExtent;
+    return fadeDistance <= 0
+        ? 0
+        : (_dismissOffset.value.dy / fadeDistance).clamp(0.0, 1.0);
+  }
+
+  /// The scale and the offset that put the page where it was dragged to: it
+  /// follows the finger and shrinks towards its middle on the way down.
+  (double, Offset) get _dismissPlacement {
+    final scale = 1 - _dismissShrink * _dismissProgress;
+    final center = _dismissPageSize.center(Offset.zero);
+    return (scale, center * (1 - scale) + _dismissOffset.value);
+  }
+
+  /// Where the page is drawn: dragged, and on the gallery's way in or out
+  /// moved along so that its image is on its way too.
+  Matrix4 get _placement {
+    var (scale, offset) = _dismissPlacement;
+    if (_flight case final flight?) {
+      final now = Rect.lerp(
+        flight.thumbnailImage,
+        flight.image,
+        widget.transition.progress.value,
+      )!;
+      final flightScale = now.width / flight.image.width;
+      offset =
+          offset * flightScale +
+          now.topLeft -
+          flight.image.topLeft * flightScale;
+      scale *= flightScale;
+    }
+    return Matrix4.identity()
+      ..translateByDouble(offset.dx, offset.dy, 0, 1)
+      ..scaleByDouble(scale, scale, 1, 1);
   }
 
   void _syncImageRequest() {
@@ -875,6 +1217,14 @@ class _GalleryImageViewState extends State<_GalleryImageView>
   }
 
   void _handleInteractionUpdate(ScaleUpdateDetails details) {
+    if (_isDismissing) {
+      if (details.pointerCount == 1) {
+        _dragTowardsDismissal(details);
+      } else {
+        _stopDismissing(closes: false);
+      }
+      return;
+    }
     if (_isTurningPage) {
       if (details.pointerCount == 1) {
         _forwardPageDrag(details);
@@ -904,6 +1254,49 @@ class _GalleryImageViewState extends State<_GalleryImageView>
     _mayTurnPage = false;
     if (travelled.dx.abs() > travelled.dy.abs()) {
       _startTurningPage(details);
+    } else if (travelled.dy > 0) {
+      _startDismissing(details);
+    }
+  }
+
+  void _startDismissing(ScaleUpdateDetails details) {
+    _dismissReturnController.stop();
+    _isDismissing = true;
+    _dismissPageSize = context.size ?? Size.zero;
+    widget.transition.route?.showsPageBelow = true;
+    _dragTowardsDismissal(details);
+  }
+
+  void _dragTowardsDismissal(ScaleUpdateDetails details) {
+    _dismissOffset.value += details.focalPointDelta;
+    widget.transition.dismissDrag.value = _dismissProgress;
+  }
+
+  /// Ends the drag: with the gallery closing from where the image is when
+  /// it [closes] and can, and with the image back in its place otherwise.
+  Future<void> _stopDismissing({required bool closes}) async {
+    _isDismissing = false;
+    if (closes && await widget.onDismiss() || !mounted) {
+      return;
+    }
+    _dismissReturnStart = _dismissOffset.value;
+    _dismissReturnController
+      ..duration = Motion.of(context).short4
+      ..forward(from: 0);
+  }
+
+  void _applyDismissReturn() {
+    _dismissOffset.value = Offset.lerp(
+      _dismissReturnStart,
+      Offset.zero,
+      Motion.inPlace.transform(_dismissReturnController.value),
+    )!;
+    widget.transition.dismissDrag.value = _dismissProgress;
+  }
+
+  void _handleDismissReturnStatus(AnimationStatus status) {
+    if (status.isCompleted) {
+      widget.transition.route?.showsPageBelow = false;
     }
   }
 
@@ -952,6 +1345,17 @@ class _GalleryImageViewState extends State<_GalleryImageView>
 
   void _handleInteractionEnd(ScaleEndDetails details) {
     _mayTurnPage = false;
+    if (_isDismissing) {
+      final pageHeight = _dismissPageSize.height;
+      unawaited(
+        _stopDismissing(
+          closes:
+              details.pointerCount == 0 &&
+              (_dismissOffset.value.dy > pageHeight * _dismissExtent ||
+                  details.velocity.pixelsPerSecond.dy > _dismissFlingVelocity),
+        ),
+      );
+    }
     if (_isTurningPage) {
       // A finger joining mid-swipe ends the swipe too; settle on the nearest
       // page instead of flinging away from the image about to be pinched.
@@ -1051,6 +1455,27 @@ class _GalleryImageViewState extends State<_GalleryImageView>
 
   @override
   Widget build(BuildContext context) {
+    final flight = _flight;
+    final progress = widget.transition.progress;
+
+    return FadeTransition(
+      opacity: flight == null ? progress : kAlwaysCompleteAnimation,
+      child: ClipRRect(
+        clipper: flight == null
+            ? null
+            : _GalleryFlightClipper(flight, progress),
+        clipBehavior: flight == null ? Clip.none : Clip.antiAlias,
+        child: AnimatedBuilder(
+          animation: _placementChanges,
+          builder: (context, child) =>
+              Transform(transform: _placement, child: child),
+          child: _buildZoomableImage(context),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildZoomableImage(BuildContext context) {
     final foregroundColor = ScrimColors.of(context).onScrim;
     final bytes = _bytes;
 

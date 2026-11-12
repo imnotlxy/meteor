@@ -10,6 +10,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/widgets/media_preview_gate.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
 import 'package:meteor/pages/video_player_page.dart';
 import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/services/media_autoplay.dart';
@@ -121,30 +122,37 @@ class ImageMessageContent extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ClipRRect(
+        GalleryThumbnail(
+          messageId: message.id,
           borderRadius: imageBorderRadius,
-          child: MediaPreviewGate(
-            roomId: roomId,
-            messageId: message.id,
-            isOwn: message.isMe,
-            kind: HiddenMediaKind.image,
-            width: imageSize.width,
-            height: imageSize.height,
-            builder: (context) => MediaSpoilerCover(
+          child: ClipRRect(
+            borderRadius: imageBorderRadius,
+            child: MediaPreviewGate(
+              roomId: roomId,
               messageId: message.id,
-              isSpoiler: message.spoiler != null,
-              reason: message.spoiler?.reason,
-              child: switch (copy) {
-                TimelineImageCopy.thumbnail || TimelineImageCopy.none =>
-                  preview(playsAnimation: message.isSticker, onTap: openImage),
-                TimelineImageCopy.original ||
-                TimelineImageCopy.animatedThumbnail => _AnimationAutoplay(
-                  builder: (context, plays, playOnTap) => preview(
-                    playsAnimation: plays,
-                    onTap: playOnTap ?? openImage,
+              isOwn: message.isMe,
+              kind: HiddenMediaKind.image,
+              width: imageSize.width,
+              height: imageSize.height,
+              builder: (context) => MediaSpoilerCover(
+                messageId: message.id,
+                isSpoiler: message.spoiler != null,
+                reason: message.spoiler?.reason,
+                child: switch (copy) {
+                  TimelineImageCopy.thumbnail ||
+                  TimelineImageCopy.none => preview(
+                    playsAnimation: message.isSticker,
+                    onTap: openImage,
                   ),
-                ),
-              },
+                  TimelineImageCopy.original ||
+                  TimelineImageCopy.animatedThumbnail => _AnimationAutoplay(
+                    builder: (context, plays, playOnTap) => preview(
+                      playsAnimation: plays,
+                      onTap: playOnTap ?? openImage,
+                    ),
+                  ),
+                },
+              ),
             ),
           ),
         ),
