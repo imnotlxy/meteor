@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/services/highlight/code_highlighter.dart';
 import 'package:meteor/theme/app_theme.dart';
@@ -13,6 +14,15 @@ const _html =
 
 const _darkText = Color(0xFF101010);
 const _lightText = Color(0xFFF0F0F0);
+
+ChatMessage _message(String html) => ChatMessage(
+  id: 'message',
+  senderId: '@alice:localhost',
+  senderName: 'Alice',
+  body: 'unused',
+  formattedBody: html,
+  timestamp: DateTime.utc(2026),
+);
 
 void main() {
   Future<void> pump(
@@ -210,33 +220,50 @@ void main() {
     expect(coloredPieces(tester, _darkText), isEmpty);
   });
 
-  testWidgets('a block is colored from the first frame it is shown in', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        theme: buildAppTheme(
-          colorScheme: buildAppColorScheme(
-            seedColor: const Color(0xFF1976D2),
-            brightness: Brightness.light,
-            usePureBackground: false,
-          ),
-        ),
-        home: Scaffold(
-          body: messageTextForTesting(
-            text: 'unused',
-            formattedText: _html.replaceFirst('7', '8'),
-            style: const TextStyle(color: _darkText),
-          ),
-        ),
+  Widget shown(String html) => MaterialApp(
+    localizationsDelegates: appLocalizationsDelegates,
+    theme: buildAppTheme(
+      colorScheme: buildAppColorScheme(
+        seedColor: const Color(0xFF1976D2),
+        brightness: Brightness.light,
+        usePureBackground: false,
       ),
+    ),
+    home: Scaffold(
+      body: messageTextForTesting(
+        text: 'unused',
+        formattedText: html,
+        style: const TextStyle(color: _darkText),
+      ),
+    ),
+  );
+
+  List<(String, Color)> piecesWithLastNumber(String number) => [
+    ...expectedPieces(CodeColors.light.onLight).take(7),
+    (number, CodeColors.light.onLight.number),
+    (';', CodeColors.light.onLight.punctuation),
+  ];
+
+  testWidgets('a block of a message that arrived is colored from the first '
+      'frame it is shown in', (tester) async {
+    final html = _html.replaceFirst('7', '8');
+    MessageDocumentCache.instance.prepare([_message(html)]);
+    await tester.pumpWidget(shown(html));
+    expect(coloredPieces(tester, _darkText), piecesWithLastNumber('8'));
+  });
+
+  testWidgets('the frame that first shows a block no one prepared does not '
+      'read its code', (tester) async {
+    final html = _html.replaceFirst('7', '9');
+    await tester.pumpWidget(shown(html));
+    expect(coloredPieces(tester, _darkText), isEmpty);
+    expect(
+      find.text('see\n\n${_code.replaceFirst('7', '9')}', findRichText: true),
+      findsOneWidget,
     );
-    expect(coloredPieces(tester, _darkText), [
-      ...expectedPieces(CodeColors.light.onLight).take(7),
-      ('8', CodeColors.light.onLight.number),
-      (';', CodeColors.light.onLight.punctuation),
-    ]);
+
+    await tester.pump();
+    expect(coloredPieces(tester, _darkText), piecesWithLastNumber('9'));
   });
 
   testWidgets('code the sender colored keeps that color', (tester) async {

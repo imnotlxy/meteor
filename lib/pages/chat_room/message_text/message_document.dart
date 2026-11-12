@@ -31,6 +31,27 @@ class _MessageDocument {
         details.summaryMarkup?.text ?? '',
   ].join('\n\n');
 
+  Iterable<_CodeBlockHighlight> get _codeBlockHighlights sync* {
+    for (final block in blocks) {
+      final markups = [
+        ?block.markup,
+        ?block.details?.summaryMarkup,
+        for (final row in block.table?.rows ?? const <_MessageTableRow>[])
+          for (final cell in row.cells) cell.markup,
+      ];
+      for (final markup in markups) {
+        for (final range in markup.codeBlockRanges) {
+          if (range.highlight case final highlight?) {
+            yield highlight;
+          }
+        }
+      }
+      for (final nested in [?block.quote, ?block.details?.body]) {
+        yield* nested._codeBlockHighlights;
+      }
+    }
+  }
+
   double get additionalEstimatedHeight {
     if (!hasBlocks) {
       return 0;
@@ -144,6 +165,22 @@ class MessageDocumentCache {
   /// See [_MessageDocument.additionalEstimatedHeight].
   double additionalEstimatedHeight(String html) =>
       _obtain(html).additionalEstimatedHeight;
+
+  /// Parses and highlights the code blocks of [messages] that name their
+  /// language. Called where messages arrive, and never from a `build()`,
+  /// this leaves nothing of that for the frame that first shows them.
+  void prepare(Iterable<ChatMessage> messages) {
+    for (final message in messages) {
+      final html = message.formattedBody;
+      if (html == null ||
+          !html.contains(_MessageCodeBlockRange._languageClass)) {
+        continue;
+      }
+      for (final highlight in _obtain(html)._codeBlockHighlights) {
+        highlight.read();
+      }
+    }
+  }
 
   _MessageDocument _obtain(String html) {
     final cached = _documents.remove(html);

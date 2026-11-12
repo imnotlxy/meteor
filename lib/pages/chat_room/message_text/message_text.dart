@@ -279,6 +279,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
   final GlobalKey _paragraphKey = GlobalKey();
   final List<TapGestureRecognizer> _recognizers = [];
   final Set<int> _locallyRevealedSpoilers = {};
+  final List<_CodeBlockHighlight> _awaitedHighlights = [];
   late _MessageParagraphContent _content;
   late TextSpan _span;
   Set<int> _revealedSpoilers = const {};
@@ -325,6 +326,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
   @override
   void dispose() {
     SpoilerReveals.instance.removeListener(_handleSpoilerRevealsChanged);
+    _forgetAwaitedHighlights();
     _disposeRecognizers();
     super.dispose();
   }
@@ -379,9 +381,31 @@ class _MessageParagraphState extends State<_MessageParagraph> {
       markup: widget.markup,
     );
     _revealedSpoilers = _resolveRevealedSpoilers();
+    _awaitHighlights();
     final fonts = _fonts!;
     _span = withEmojiFont(_buildSpan(_content, fonts), fonts.emoji) as TextSpan;
   }
+
+  void _awaitHighlights() {
+    _forgetAwaitedHighlights();
+    for (final block in _content.codeBlockRanges) {
+      final highlight = block.highlight;
+      if (highlight != null && highlight.isPending) {
+        highlight.addListener(_handleHighlightRead);
+        _awaitedHighlights.add(highlight);
+        highlight.readAfterFrame();
+      }
+    }
+  }
+
+  void _forgetAwaitedHighlights() {
+    for (final highlight in _awaitedHighlights) {
+      highlight.removeListener(_handleHighlightRead);
+    }
+    _awaitedHighlights.clear();
+  }
+
+  void _handleHighlightRead() => setState(_rebuild);
 
   @override
   Widget build(BuildContext context) {
@@ -698,7 +722,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     final block = content.codeBlockRanges
         .where((block) => block.start <= run.start && run.start < block.end)
         .firstOrNull;
-    final tokens = block?.tokens;
+    final tokens = block?.highlight?.tokens;
     if (block == null || tokens == null) {
       return null;
     }

@@ -16,6 +16,7 @@ import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
+import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/pages/chat_room/pinned/pinned_messages_page.dart';
 import 'package:meteor/pages/chat_room/timeline/jump_buttons.dart';
 import 'package:meteor/pages/chat_room/timeline_pagination.dart';
@@ -930,6 +931,7 @@ class ChatTimeline extends ChangeNotifier {
   }) {
     final previousTimelineMessages = _timelineMessages;
     _timelineMessages = timelineMessages;
+    MessageDocumentCache.instance.prepare(timelineMessages);
     _startDissolvingDeletedMessages(previousTimelineMessages, timelineMessages);
     final messages = _showDeletedMessages
         ? timelineMessages

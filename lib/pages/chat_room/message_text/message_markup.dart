@@ -113,30 +113,30 @@ class _MessageCodeBlockRange extends _MessageTextRange {
   /// blocks are highlighted: the language of code is never guessed.
   final String? language;
 
-  /// The tokens of the block as `start, end, token` for each, counted from
-  /// [start] and with the index of a [CodeToken], if its language is known
-  /// and it is short enough to highlight.
-  final List<int>? tokens;
+  /// The tokens of the block, if its language is known and it is short
+  /// enough to highlight.
+  final _CodeBlockHighlight? highlight;
 
   const _MessageCodeBlockRange({
     required super.start,
     required super.end,
     required this.language,
-    this.tokens,
+    this.highlight,
   });
 
-  /// This block as it ends up in [text], with its tokens.
+  /// This block as it ends up in [text], with what highlights it.
   _MessageCodeBlockRange within(String text) {
     final clampedEnd = math.min(end, text.length);
     final name = language;
+    final known = name == null ? null : CodeLanguage.named(name);
     return _MessageCodeBlockRange(
       start: start,
       end: clampedEnd,
       language: name,
-      tokens: name == null
+      highlight:
+          known == null || clampedEnd - start > maximumHighlightedCodeLength
           ? null
-          : CodeLanguage.named(name)
-                ?.highlight(text.substring(start, clampedEnd)),
+          : _CodeBlockHighlight(known, text.substring(start, clampedEnd)),
     );
   }
 
@@ -156,6 +156,55 @@ class _MessageCodeBlockRange extends _MessageTextRange {
   }
 
   static final RegExp _asciiSpace = RegExp(r'[ \t\n\r\f]+');
+}
+
+/// The tokens of one code block, which take reading all of its code. That
+/// is done where messages arrive ([MessageDocumentCache.prepare]) and never
+/// by the widgets that show it: a block they find unread stays plain for
+/// the frame they are built in, is read once that frame is done, and
+/// [addListener] tells them of its tokens.
+class _CodeBlockHighlight extends ChangeNotifier {
+  _CodeBlockHighlight(this._language, String code) : _unreadCode = code;
+
+  static final List<_CodeBlockHighlight> _awaitingFrameEnd = [];
+
+  final CodeLanguage _language;
+  String? _unreadCode;
+  List<int>? _tokens;
+
+  /// The tokens as `start, end, token` for each, counted from the start of
+  /// the block and with the index of a [CodeToken]; null until the code was
+  /// read.
+  List<int>? get tokens => _tokens;
+
+  bool get isPending => _unreadCode != null;
+
+  void read() {
+    final code = _unreadCode;
+    if (code == null) {
+      return;
+    }
+    _unreadCode = null;
+    _tokens = _language.highlight(code);
+    notifyListeners();
+  }
+
+  /// For widgets, which are built during a frame.
+  void readAfterFrame() {
+    if (!isPending) {
+      return;
+    }
+    if (_awaitingFrameEnd.isEmpty) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        final awaiting = List.of(_awaitingFrameEnd);
+        _awaitingFrameEnd.clear();
+        for (final highlight in awaiting) {
+          highlight.read();
+        }
+      });
+    }
+    _awaitingFrameEnd.add(this);
+  }
 }
 
 class _MessageMarkupRun {
