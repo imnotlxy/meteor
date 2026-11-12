@@ -212,6 +212,13 @@ impl FakeSource {
         }
     }
 
+    /// What the server answers `token` with from now on.
+    fn answer(&self, token: &str, events: Vec<FakeEvent>, next: Option<&str>) {
+        let next = next.map(str::to_owned);
+        let page = FakePage { events, next };
+        self.pages.lock().insert(token.to_owned(), page);
+    }
+
     /// A room of one chunk per entry, numbered from 0, oldest first.
     fn with_chunks(chunks: Vec<Vec<FakeEvent>>) -> Arc<Self> {
         let source = Arc::new(Self::default());

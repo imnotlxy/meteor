@@ -62,6 +62,8 @@ pub(super) enum IndexingError {
     Index(#[from] tantivy::TantivyError),
     #[error("index worker: {0}")]
     Worker(#[from] tokio::task::JoinError),
+    #[error("the server's page leads back to where the walk has been")]
+    WalkStalled,
 }
 
 impl IndexingError {
@@ -100,6 +102,7 @@ pub(super) struct AccountSearchIndex {
 pub(super) struct IndexingState {
     pub(super) progress: IndexProgress,
     store_reads: StoreReads,
+    walk_trails: WalkTrails,
 }
 
 impl IndexingState {
@@ -110,6 +113,42 @@ impl IndexingState {
         if let Some(progress) = self.progress.rooms.get_mut(room_id.as_str()) {
             progress.interrupted_read = None;
         }
+    }
+}
+
+/// The tokens the walk under way in each room has been at this session. A
+/// server that hands one of them out again would have the walk go round for
+/// good, be it by answering a page with the token it was asked with or by a
+/// longer way back. A session knows nothing of the trail of the one before,
+/// which costs it one round at most.
+#[derive(Default)]
+struct WalkTrails {
+    rooms: HashMap<OwnedRoomId, WalkTrail>,
+}
+
+#[derive(Default)]
+struct WalkTrail {
+    gap: String,
+    been_at: HashSet<String>,
+}
+
+impl WalkTrails {
+    /// Whether `next` is new to the walk of `gap` that a page asked for
+    /// `from` gave it.
+    fn leads_on(&mut self, room_id: &RoomId, gap: &str, from: Option<&str>, next: &str) -> bool {
+        let trail = self.rooms.entry(room_id.to_owned()).or_default();
+        if trail.gap != gap {
+            *trail = WalkTrail {
+                gap: gap.to_owned(),
+                been_at: HashSet::new(),
+            };
+        }
+        trail.been_at.extend(from.map(str::to_owned));
+        trail.been_at.insert(next.to_owned())
+    }
+
+    fn walk_ended(&mut self, room_id: &RoomId) {
+        self.rooms.remove(room_id);
     }
 }
 
@@ -186,6 +225,7 @@ impl AccountSearchIndex {
             state: Mutex::new(IndexingState {
                 progress,
                 store_reads: StoreReads::default(),
+                walk_trails: WalkTrails::default(),
             }),
             commit_turn: Arc::default(),
             backfill_wake: Notify::new(),
@@ -585,6 +625,8 @@ impl AccountSearchIndex {
     /// the way, and moves the room's walk along if it still is where the page
     /// starts. Only a store unchanged since `asked_at` lets the end of the
     /// walk finish the room: a gap that came up meanwhile is no walk of it.
+    /// A page that leads to where the walk has been is indexed, and fails
+    /// with the walk left where it is: the room's start it is not.
     pub(super) async fn take_history_page(
         &self,
         room_id: &RoomId,
@@ -602,11 +644,15 @@ impl AccountSearchIndex {
         let new = self.without_indexed_messages(room_id, page.events).await?;
 
         let mut state = self.state.lock().await;
-        self.index_events(&mut state, room_id, &new).await?;
+        let state = &mut *state;
+        self.index_events(state, room_id, &new).await?;
         let store_changed = state.store_reads.version(room_id) != asked_at;
         let progress = state.progress.rooms.entry(room_id.to_string()).or_default();
         if progress.next_page_from() != from.as_deref() {
-            return self.save_progress(&state).await;
+            return self.save_progress(state).await;
+        }
+        if page.end.is_none() || joins_the_store {
+            state.walk_trails.walk_ended(room_id);
         }
         match page.end {
             None if store_changed => {
@@ -621,9 +667,18 @@ impl AccountSearchIndex {
                 progress.newest_read = None;
                 state.room_changed(room_id);
             }
-            Some(next) => progress.continue_walk(next),
+            Some(next) => {
+                let walks = progress.history_walks.first();
+                let gap = walks.map_or(next.as_str(), |walk| walk.gap.as_str());
+                let trails = &mut state.walk_trails;
+                if !trails.leads_on(room_id, gap, from.as_deref(), &next) {
+                    self.save_progress(state).await?;
+                    return Err(IndexingError::WalkStalled);
+                }
+                progress.continue_walk(next);
+            }
         }
-        self.save_progress(&state).await
+        self.save_progress(state).await
     }
 
     /// Makes the room the backfill's next one, and tries it again if it

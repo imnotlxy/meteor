@@ -343,6 +343,90 @@ async fn a_room_that_fails_waits_for_sync_to_change_state() {
     assert_eq!(source.fetched(), ["p0", "p1", "p1", "p2"]);
 }
 
+/// Past this the backfill left the room without calling its history complete,
+/// and waking it up fetches nothing.
+async fn until_left_alone(running: &mut Running, index: &AccountSearchIndex, source: &FakeSource) {
+    running.until_stopped().await;
+    let fetched = source.fetched();
+    let mut rests = index.backfill_rests.subscribe();
+    index.backfill_wake.notify_one();
+    until_resting(&mut rests).await;
+    assert_eq!(source.fetched(), fetched);
+    assert!(!index.coverage(room()).await.history_complete);
+}
+
+#[tokio::test]
+async fn an_empty_page_that_ends_where_it_began_stops_the_room_until_sync_changes_state() {
+    let source = FakeSource::of_three_pages();
+    source.answer("p1", vec![], Some("p1"));
+    let dir = scratch_dir("backfill");
+    let index = shared_index(&dir, &source);
+
+    let mut running = Running::start(&index, SyncState::Idle);
+    until_left_alone(&mut running, &index, &source).await;
+    assert_eq!(source.fetched(), ["p0", "p1"]);
+    assert_eq!(walk_of(&index).as_deref(), Some("p1"));
+
+    source.answer("p1", vec![message("$p1", "middle page", 20)], Some("p2"));
+    running.set_sync(SyncState::Connecting);
+    running.set_sync(SyncState::Idle);
+    running.until_complete().await;
+    running.stop().await;
+    assert_eq!(source.fetched(), ["p0", "p1", "p1", "p2"]);
+    assert_eq!(hits(&index.index, ROOM_ID, "oldest"), ["$p2"]);
+}
+
+#[tokio::test]
+async fn a_page_of_messages_that_ends_where_it_began_is_indexed_and_stops_the_room() {
+    let source = FakeSource::of_three_pages();
+    source.answer("p1", vec![message("$p1", "middle page", 20)], Some("p1"));
+    let dir = scratch_dir("backfill");
+    let index = shared_index(&dir, &source);
+
+    let mut running = Running::start(&index, SyncState::Idle);
+    until_left_alone(&mut running, &index, &source).await;
+    running.stop().await;
+
+    assert_eq!(source.fetched(), ["p0", "p1"]);
+    assert_eq!(hits(&index.index, ROOM_ID, "middle"), ["$p1"]);
+}
+
+#[tokio::test]
+async fn pages_that_lead_round_in_a_circle_stop_the_room_where_the_circle_closes() {
+    let source = FakeSource::of_three_pages();
+    source.answer("p2", vec![message("$p2", "oldest page", 10)], Some("p0"));
+    let dir = scratch_dir("backfill");
+    let index = shared_index(&dir, &source);
+
+    let mut running = Running::start(&index, SyncState::Idle);
+    until_left_alone(&mut running, &index, &source).await;
+    assert_eq!(source.fetched(), ["p0", "p1", "p2"]);
+    assert_eq!(hits(&index.index, ROOM_ID, "oldest"), ["$p2"]);
+
+    running.set_sync(SyncState::Connecting);
+    running.set_sync(SyncState::Idle);
+    until_left_alone(&mut running, &index, &source).await;
+    running.stop().await;
+    assert_eq!(source.fetched(), ["p0", "p1", "p2", "p2"]);
+}
+
+#[tokio::test]
+async fn searching_a_room_whose_pages_led_nowhere_tries_it_again() {
+    let source = FakeSource::of_three_pages();
+    source.answer("p1", vec![], Some("p1"));
+    let dir = scratch_dir("backfill");
+    let index = shared_index(&dir, &source);
+
+    let mut running = Running::start(&index, SyncState::Idle);
+    until_left_alone(&mut running, &index, &source).await;
+    source.answer("p1", vec![message("$p1", "middle page", 20)], Some("p2"));
+
+    index.prefer_for_backfill(room());
+    running.until_complete().await;
+    running.stop().await;
+    assert_eq!(source.fetched(), ["p0", "p1", "p1", "p2"]);
+}
+
 #[tokio::test]
 async fn searching_a_room_that_failed_tries_it_again() {
     let source = FakeSource::of_three_pages();
