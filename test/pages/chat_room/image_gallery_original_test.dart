@@ -117,6 +117,44 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('an original too large to load offers to save it instead', (
+    tester,
+  ) async {
+    useFetcher(
+      ({required original}) async => original
+          ? throw const HubException('too large', code: HubErrorCode.tooLarge)
+          : thumbnail,
+    );
+    await cacheTimelineThumbnail();
+    await pumpGallery(tester);
+    await tester.pump();
+
+    expect(
+      find.text(
+        'This image is too large to show here. '
+        'Save it to open it in another app.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('Download image'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an original that failed otherwise offers no saving', (
+    tester,
+  ) async {
+    useFetcher(
+      ({required original}) async =>
+          original ? throw const HubException('offline') : thumbnail,
+    );
+    await cacheTimelineThumbnail();
+    await pumpGallery(tester);
+    await tester.pump();
+
+    expect(find.byTooltip('Download image'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('reopening an original that did not decode downloads it again', (
     tester,
   ) async {

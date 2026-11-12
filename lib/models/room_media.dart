@@ -11,6 +11,9 @@ class RoomMediaItem {
   final String? imageBlurhash;
   final int? imageWidth;
   final int? imageHeight;
+  final String? imageFileName;
+  final String? imageMimeType;
+  final int? imageSize;
   final DateTime timestamp;
 
   /// MSC4193 spoiler; such images stay out of the gallery until revealed.
@@ -26,6 +29,9 @@ class RoomMediaItem {
     this.imageBlurhash,
     this.imageWidth,
     this.imageHeight,
+    this.imageFileName,
+    this.imageMimeType,
+    this.imageSize,
     required this.timestamp,
     this.isSpoiler = false,
     this.isMe = false,
@@ -39,6 +45,9 @@ class RoomMediaItem {
       imageBlurhash: json.stringOrNull('imageBlurhash'),
       imageWidth: json.integerOrNull('imageWidth'),
       imageHeight: json.integerOrNull('imageHeight'),
+      imageFileName: json.stringOrNull('imageFileName'),
+      imageMimeType: json.stringOrNull('imageMimeType'),
+      imageSize: json.integerOrNull('imageSize'),
       timestamp: DateTime.fromMillisecondsSinceEpoch(
         json.integer('timestampMillis'),
       ),

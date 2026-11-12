@@ -139,7 +139,11 @@ extension _MessageMenu on ChatMessageActions {
     final download = FileDownloads.instance.of(
       roomId: roomId,
       source: image.source,
-      fileName: _imageFileName(message, image),
+      fileName: imageSaveFileName(
+        fileName: message.isSticker ? null : image.fileName,
+        mimeType: image.mimeType,
+        isSticker: message.isSticker,
+      ),
       mimeType: image.mimeType,
       declaredSize: image.size,
     );
@@ -462,30 +466,6 @@ String packDescriptionOf(ChatMessage message, ChatImage image) {
   return extension.isEmpty
       ? fileName
       : fileName.substring(0, fileName.length - extension.length - 1);
-}
-
-/// What saving an image names the file; stickers have only a description,
-/// and some clients send a caption where the file name belongs.
-String _imageFileName(ChatMessage message, ChatImage image) {
-  final extension = switch (image.mimeType) {
-    'image/png' => 'png',
-    'image/jpeg' => 'jpg',
-    'image/gif' => 'gif',
-    'image/webp' => 'webp',
-    'image/bmp' => 'bmp',
-    'image/avif' => 'avif',
-    _ => null,
-  };
-  final name = message.isSticker
-      ? null
-      : image.fileName?.trim().replaceAll(RegExp(r'\s+'), ' ');
-  final base = name == null || name.isEmpty
-      ? (message.isSticker ? 'sticker' : 'image')
-      : name;
-  if (extension == null || fileExtension(base).isNotEmpty) {
-    return base;
-  }
-  return '$base.$extension';
 }
 
 /// The [MessageRowActions] of a chat room page, which forward to its

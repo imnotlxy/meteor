@@ -129,7 +129,8 @@ mod avatars {
     async fn an_avatar_of_too_many_pixels_is_dropped() {
         let rig = Rig::start("avatar-too-many-pixels").await;
         let side = (AVATAR_MAX_PIXELS as f64).sqrt() as u32;
-        rig.server.serve("face", Content::bytes(png(side + 1, side)));
+        rig.server
+            .serve("face", Content::bytes(png(side + 1, side)));
         rig.server.serve("small", Content::bytes(png(side, side)));
         let net = &rig.media.inner.net;
 

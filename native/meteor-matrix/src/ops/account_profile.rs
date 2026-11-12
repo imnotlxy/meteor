@@ -49,9 +49,7 @@ pub async fn account_avatar(
     height: u32,
 ) -> Result<Option<Vec<u8>>, HubError> {
     let session = session_of(account)?;
-    let image = session
-        .media
-        .avatar_image(avatar_url, width, height);
+    let image = session.media.avatar_image(avatar_url, width, height);
     let Some(bytes) = while_running(account, image).await?? else {
         return Ok(None);
     };

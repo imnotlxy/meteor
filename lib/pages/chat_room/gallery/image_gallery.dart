@@ -19,6 +19,8 @@ import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/pages/chat_room/history_pagination_backoff.dart';
 import 'package:meteor/pages/chat_room/image_mosaic.dart';
+import 'package:meteor/pages/chat_room/media/file_download.dart';
+import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/services/keyed_listeners.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -64,6 +66,11 @@ class GalleryImageItem {
   final String? imageBlurhash;
   final int? imageWidth;
   final int? imageHeight;
+
+  /// What saving the image names the file, and what it says of itself.
+  final String? imageFileName;
+  final String? imageMimeType;
+  final int? imageSize;
   final DateTime timestamp;
   final bool isSpoiler;
   final bool isOwn;
@@ -75,6 +82,9 @@ class GalleryImageItem {
     required this.imageBlurhash,
     required this.imageWidth,
     required this.imageHeight,
+    this.imageFileName,
+    this.imageMimeType,
+    this.imageSize,
     required this.timestamp,
     this.isSpoiler = false,
     this.isOwn = false,
@@ -92,6 +102,9 @@ class GalleryImageItem {
       imageBlurhash: image.blurhash,
       imageWidth: image.width,
       imageHeight: image.height,
+      imageFileName: image.fileName,
+      imageMimeType: image.mimeType,
+      imageSize: image.size,
       timestamp: message.timestamp,
       isSpoiler: isSpoiler,
       isOwn: message.isMe,
@@ -106,6 +119,9 @@ class GalleryImageItem {
       imageBlurhash: data.imageBlurhash,
       imageWidth: data.imageWidth,
       imageHeight: data.imageHeight,
+      imageFileName: data.imageFileName,
+      imageMimeType: data.imageMimeType,
+      imageSize: data.imageSize,
       timestamp: data.timestamp,
       isSpoiler: data.isSpoiler,
       isOwn: data.isMe,
@@ -733,6 +749,7 @@ class _GalleryImageViewState extends State<_GalleryImageView>
   String? _activeKey;
   Uint8List? _bytes;
   bool _isUnavailable = false;
+  bool _isTooLarge = false;
   final Set<int> _touchingPointers = {};
   Offset? _singlePointerDownPosition;
   bool _mayTurnPage = false;
@@ -806,6 +823,7 @@ class _GalleryImageViewState extends State<_GalleryImageView>
       );
     }
     _isUnavailable = _repository.isUnavailable(key);
+    _isTooLarge = _repository.isTooLarge(key);
   }
 
   void _handleImageChanged() {
@@ -1036,7 +1054,7 @@ class _GalleryImageViewState extends State<_GalleryImageView>
     final foregroundColor = ScrimColors.of(context).onScrim;
     final bytes = _bytes;
 
-    return Listener(
+    final view = Listener(
       onPointerDown: _handlePointerDown,
       onPointerUp: _handlePointerUpOrCancel,
       onPointerCancel: _handlePointerUpOrCancel,
@@ -1072,6 +1090,87 @@ class _GalleryImageViewState extends State<_GalleryImageView>
                       );
                     },
                   ),
+          ),
+        ),
+      ),
+    );
+    if (!_isTooLarge) {
+      return view;
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        view,
+        _OriginalTooLargeNotice(roomId: widget.roomId, image: widget.image),
+      ],
+    );
+  }
+}
+
+/// Stands in for an original too large to load, which can still be saved:
+/// saving streams it to disk rather than through memory.
+class _OriginalTooLargeNotice extends StatelessWidget {
+  final String roomId;
+  final GalleryImageItem image;
+
+  const _OriginalTooLargeNotice({required this.roomId, required this.image});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scrims = ScrimColors.of(context);
+    final textStyle = Theme.of(context).textTheme.bodyMedium
+        ?.copyWith(color: scrims.onScrim);
+    final download = FileDownloads.instance.of(
+      roomId: roomId,
+      source: image.imageSource,
+      fileName: imageSaveFileName(
+        fileName: image.imageFileName,
+        mimeType: image.imageMimeType,
+      ),
+      mimeType: image.imageMimeType,
+      declaredSize: image.imageSize,
+    );
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: scrims.strong,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 8),
+                child: ListenableBuilder(
+                  listenable: download,
+                  builder: (context, _) {
+                    final status = fileDownloadStatusLabel(l10n, download);
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            status ?? l10n.galleryImageTooLarge,
+                            style: textStyle,
+                          ),
+                        ),
+                        FileDownloadAction(
+                          download: download,
+                          color: scrims.onScrim,
+                          onStart: () => unawaited(
+                            download.start(confirmButtonText: l10n.save),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
           ),
         ),
       ),

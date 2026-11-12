@@ -6657,6 +6657,12 @@ abstract class AppLocalizations {
   /// **'Share'**
   String get galleryShare;
 
+  /// Shown in the image gallery over an image whose original is too large to load, beside the button that saves it.
+  ///
+  /// In en, this message translates to:
+  /// **'This image is too large to show here. Save it to open it in another app.'**
+  String get galleryImageTooLarge;
+
   /// Accessibility label of hidden spoiler text.
   ///
   /// In en, this message translates to:

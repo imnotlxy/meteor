@@ -117,3 +117,36 @@ class MediaDownloadButton extends StatelessWidget {
     );
   }
 }
+
+/// What saving an image names the file; stickers have only a description,
+/// and some clients send a caption where the file name belongs.
+String imageSaveFileName({
+  required String? fileName,
+  required String? mimeType,
+  bool isSticker = false,
+}) {
+  final extension = switch (mimeType) {
+    'image/png' => 'png',
+    'image/jpeg' => 'jpg',
+    'image/gif' => 'gif',
+    'image/webp' => 'webp',
+    'image/bmp' => 'bmp',
+    'image/avif' => 'avif',
+    _ => null,
+  };
+  final name = fileName?.trim().replaceAll(RegExp(r'\s+'), ' ');
+  final base = name == null || name.isEmpty
+      ? (isSticker ? 'sticker' : 'image')
+      : name;
+  if (extension == null || fileExtension(base).isNotEmpty) {
+    return base;
+  }
+  return '$base.$extension';
+}
+
+String fileExtension(String fileName) {
+  final dot = fileName.lastIndexOf('.');
+  return dot <= 0 || dot == fileName.length - 1
+      ? ''
+      : fileName.substring(dot + 1).toLowerCase();
+}

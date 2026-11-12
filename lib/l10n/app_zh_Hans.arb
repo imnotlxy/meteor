@@ -1091,6 +1091,7 @@
   "galleryImageStillLoading": "图片仍在加载中",
   "galleryBack": "返回",
   "galleryShare": "分享",
+  "galleryImageTooLarge": "图片太大，无法在此显示。可保存后用其他应用打开。",
   "spoilerTapToReveal": "剧透内容，点按显示",
   "spoilerWithReasonTapToReveal": "剧透：{reason}，点按显示",
   "spoilerImageTapToReveal": "剧透图片，点按显示",

@@ -218,11 +218,16 @@ fn message_image_requests(
     // for encrypted media is the whole original, which an autoplay request
     // must never download.
     let generated = (!is_encrypted).then(|| {
-        let request = ImageRequest::thumbnail(source.clone(), width, height, animated, Kind::Thumbnail);
+        let request =
+            ImageRequest::thumbnail(source.clone(), width, height, animated, Kind::Thumbnail);
         (Label::Generated, request)
     });
-    let attached = thumbnail_source
-        .map(|source| (Label::Attached, ImageRequest::whole(source, Kind::Thumbnail)));
+    let attached = thumbnail_source.map(|source| {
+        (
+            Label::Attached,
+            ImageRequest::whole(source, Kind::Thumbnail),
+        )
+    });
     let whole = (!animated).then(|| (Label::Original, ImageRequest::file(source)));
     // For a still image the sender's thumbnail comes first: servers ignore
     // the EXIF orientation of an original sent as it is. Only a server can

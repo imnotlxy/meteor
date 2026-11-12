@@ -4043,6 +4043,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get galleryShare => 'Share';
 
   @override
+  String get galleryImageTooLarge =>
+      'This image is too large to show here. Save it to open it in another app.';
+
+  @override
   String get spoilerTapToReveal => 'Spoiler, tap to reveal';
 
   @override

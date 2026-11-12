@@ -124,6 +124,10 @@ class MediaByteCache {
   bool isUnavailable(String key) =>
       _failures.containsKey(key) && !_inFlightByKey.containsKey(key);
 
+  /// What made [key] unavailable, if Rust said; see [isUnavailable].
+  HubErrorCode? failureOf(String key) =>
+      isUnavailable(key) ? _failures[key]?.code : null;
+
   KeyedSubscription watch(String key, VoidCallback listener) =>
       _listeners.watch(key, listener);
 
@@ -242,9 +246,11 @@ class MediaByteCache {
     final session = AccountSession.current;
     Uint8List? bytes;
     var mayPass = false;
+    HubErrorCode? code;
     try {
       bytes = await download.fetch(refetch: refetch);
     } on HubException catch (error) {
+      code = error.code;
       mayPass = _mayPassLater(error.code);
     }
     if (!session.isCurrent) {
@@ -287,7 +293,12 @@ class MediaByteCache {
     // Holds back new downloads even while other sizes are still running;
     // those stay joinable and clear the failure once they succeed.
     _failures.remove(key);
-    _failures[key] = _Failure(download, mayPass: mayPass, order: order);
+    _failures[key] = _Failure(
+      download,
+      mayPass: mayPass,
+      order: order,
+      code: code,
+    );
     _trimFailures();
     _listeners.notify(key);
   }
@@ -461,5 +472,12 @@ class _Failure {
   /// When the failed download started, see [MediaByteCache._startedDownloads].
   final int order;
 
-  const _Failure(this.download, {required this.mayPass, required this.order});
+  final HubErrorCode? code;
+
+  const _Failure(
+    this.download, {
+    required this.mayPass,
+    required this.order,
+    required this.code,
+  });
 }

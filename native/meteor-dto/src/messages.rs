@@ -28,6 +28,10 @@ pub struct RoomMediaItemData {
     pub image_blurhash: Option<String>,
     pub image_width: Option<u32>,
     pub image_height: Option<u32>,
+    /// What saving the image names the file, and what it says of itself.
+    pub image_file_name: Option<String>,
+    pub image_mime_type: Option<String>,
+    pub image_size: Option<u64>,
     pub is_spoiler: bool,
     /// Sent by the user, whose own media always shows.
     pub is_me: bool,

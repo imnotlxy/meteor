@@ -18,7 +18,7 @@ import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
 import 'package:meteor/pages/chat_room/create_poll_dialog.dart';
 import 'package:meteor/pages/chat_room/event_source_page.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
-import 'package:meteor/pages/chat_room/media/message_media.dart';
+import 'package:meteor/pages/chat_room/media/file_download.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
 import 'package:meteor/pages/chat_room/message_menu_actions.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';

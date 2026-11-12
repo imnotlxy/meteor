@@ -2629,6 +2629,10 @@
   "galleryImageStillLoading": "Image is still loading",
   "galleryBack": "Back",
   "galleryShare": "Share",
+  "galleryImageTooLarge": "This image is too large to show here. Save it to open it in another app.",
+  "@galleryImageTooLarge": {
+    "description": "Shown in the image gallery over an image whose original is too large to load, beside the button that saves it."
+  },
   "spoilerTapToReveal": "Spoiler, tap to reveal",
   "@spoilerTapToReveal": {
     "description": "Accessibility label of hidden spoiler text."

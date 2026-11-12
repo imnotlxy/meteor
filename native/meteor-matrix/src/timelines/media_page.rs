@@ -48,6 +48,9 @@ struct ShownImage {
     blurhash: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
+    file_name: Option<String>,
+    mime_type: Option<String>,
+    size: Option<u64>,
 }
 
 fn media_item(item: &SnapshotItem) -> Option<RoomMediaItemData> {
@@ -62,6 +65,9 @@ fn media_item(item: &SnapshotItem) -> Option<RoomMediaItemData> {
         image_blurhash: image.blurhash,
         image_width: image.width,
         image_height: image.height,
+        image_file_name: image.file_name,
+        image_mime_type: image.mime_type,
+        image_size: image.size,
         is_spoiler: spoiler.is_some(),
         is_me: shown.is_me,
         timestamp_millis: shown.timestamp_millis,

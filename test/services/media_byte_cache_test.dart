@@ -86,6 +86,17 @@ void main() {
     expect(fetches, hasLength(1));
   });
 
+  test('a failed key says what it failed with until it loads again', () async {
+    await fail(code: HubErrorCode.tooLarge);
+    expect(cache.failureOf(key), HubErrorCode.tooLarge);
+
+    unawaited(request(64, retryIfFailed: true));
+    expect(cache.failureOf(key), isNull);
+    fetches.last.result.complete(Uint8List(1));
+    await pumpEventQueue();
+    expect(cache.failureOf(key), isNull);
+  });
+
   test('a failed key waits for a retry instead of downloading again', () async {
     await fail();
     expect(cache.isUnavailable(key), isTrue);

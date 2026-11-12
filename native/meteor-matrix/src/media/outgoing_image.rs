@@ -242,11 +242,7 @@ fn decoder_within_budget(
         .then_some((format, decoder))
 }
 
-fn fits_memory_budget(
-    (width, height): (u32, u32),
-    total_bytes: u64,
-    budget: DecodeBudget,
-) -> bool {
+fn fits_memory_budget((width, height): (u32, u32), total_bytes: u64, budget: DecodeBudget) -> bool {
     u64::from(width)
         .checked_mul(u64::from(height))
         .is_some_and(|pixels| pixels <= budget.pixels)
@@ -434,8 +430,8 @@ pub(crate) fn file_name_for(file_name: &str, mime_type: &mime::Mime) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        ALREADY_SMALL_BYTES, MAX_DECODED_BYTES, MAX_LONG_SIDE, OutgoingImage, SENDING, THUMBNAIL_LONG_SIDE,
-        decoder_within_budget, file_name_for, fits_memory_budget,
+        ALREADY_SMALL_BYTES, MAX_DECODED_BYTES, MAX_LONG_SIDE, OutgoingImage, SENDING,
+        THUMBNAIL_LONG_SIDE, decoder_within_budget, file_name_for, fits_memory_budget,
         prepare_outgoing_image as prepare,
     };
     use image::{

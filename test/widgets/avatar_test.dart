@@ -49,6 +49,42 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('an avatar too large shows the initials and is not retried', (
+    tester,
+  ) async {
+    var fetches = 0;
+    MediaByteCache.instance.clear();
+    addTearDown(MediaByteCache.instance.clear);
+    Avatar.fetcherForTesting =
+        ({
+          required roomId,
+          required avatarUrl,
+          required width,
+          required height,
+        }) async {
+          fetches++;
+          throw const HubException('too large', code: HubErrorCode.tooLarge);
+        };
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Avatar(
+          name: 'Room',
+          roomId: '!r:localhost',
+          avatarUrl: 'mxc://localhost/huge-avatar',
+        ),
+      ),
+    );
+    await tester.pump();
+    MediaByteCache.instance.retryFailed();
+    await tester.pump();
+
+    expect(fetches, 1);
+    expect(find.byType(Image), findsNothing);
+    expect(find.text('R'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a failed avatar downloads again once failures are retried', (
     tester,
   ) async {

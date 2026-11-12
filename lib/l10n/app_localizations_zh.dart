@@ -4043,6 +4043,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get galleryShare => 'Share';
 
   @override
+  String get galleryImageTooLarge =>
+      'This image is too large to show here. Save it to open it in another app.';
+
+  @override
   String get spoilerTapToReveal => 'Spoiler, tap to reveal';
 
   @override
@@ -11145,6 +11149,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get galleryShare => '分享';
+
+  @override
+  String get galleryImageTooLarge => '图片太大，无法在此显示。可保存后用其他应用打开。';
 
   @override
   String get spoilerTapToReveal => '剧透内容，点按显示';

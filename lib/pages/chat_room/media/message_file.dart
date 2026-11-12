@@ -239,13 +239,6 @@ class FileSummary extends StatelessWidget {
   }
 }
 
-String fileExtension(String fileName) {
-  final dot = fileName.lastIndexOf('.');
-  return dot <= 0 || dot == fileName.length - 1
-      ? ''
-      : fileName.substring(dot + 1).toLowerCase();
-}
-
 String _fileTypeLabel(
   AppLocalizations l10n,
   String fileName,

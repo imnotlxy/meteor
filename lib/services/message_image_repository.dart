@@ -54,6 +54,9 @@ class MessageImageRepository {
 
   bool isUnavailable(String key) => _cache.isUnavailable(key);
 
+  /// Whether the image is too large to show, and can only be saved.
+  bool isTooLarge(String key) => _cache.failureOf(key) == HubErrorCode.tooLarge;
+
   KeyedSubscription watch(String key, VoidCallback listener) =>
       _cache.watch(key, listener);
 

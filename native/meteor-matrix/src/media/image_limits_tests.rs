@@ -226,16 +226,16 @@ async fn an_avatar_too_large_is_refused_by_its_thumbnail_and_its_file() {
     let rig = rig_within("image-avatar-too-large", limits).await;
     rig.server.serve("face", Content::bytes(png(64, 48)));
 
-    let avatar = rig
-        .media
-        .avatar_image("mxc://localhost/face", 64, 64)
-        .await;
+    let avatar = rig.media.avatar_image("mxc://localhost/face", 64, 64).await;
     let sticker = rig
         .media
         .mxc_image("mxc://localhost/face", 64, 64, false, false)
         .await;
 
-    assert_eq!(avatar.err().map(|error| error.code), Some(ErrorCode::TooLarge));
+    assert_eq!(
+        avatar.err().map(|error| error.code),
+        Some(ErrorCode::TooLarge)
+    );
     assert_eq!(rig.server.count("/thumbnail/"), 2);
     assert_eq!(rig.server.count("/download/"), 1);
     assert!(matches!(sticker, Ok(Some(_))));

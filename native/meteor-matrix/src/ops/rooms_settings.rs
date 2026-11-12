@@ -372,9 +372,7 @@ pub async fn room_avatar(
 ) -> Result<Option<Vec<u8>>, HubError> {
     let session = session_of(account)?;
     session.known_room(room_id).await?;
-    let image = session
-        .media
-        .avatar_image(avatar_url, width, height);
+    let image = session.media.avatar_image(avatar_url, width, height);
     while_running(account, image).await?
 }
 
