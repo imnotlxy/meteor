@@ -4,7 +4,10 @@
 //! their text: the source of a `<script>` or `<style>` would show up as
 //! message text, so such elements go along with their content.
 
-use crate::html_budget;
+use crate::{
+    html_budget,
+    spoilers::{may_hide_spoiler, spoiler_fallback},
+};
 use ruma::{
     events::room::message::{
         FormattedBody, MessageFormat, MessageType, sanitize::remove_plain_reply_fallback,
@@ -48,9 +51,26 @@ pub fn sanitized_message_html(raw: &str, reply_fallback: RemoveReplyFallback) ->
     }
     let html = html_budget::parse(raw)?;
     html.sanitize_with(&config);
-    // Serializing closes what was left open and escapes, so the result can
-    // be longer than what Dart may parse.
-    Some(html.to_string()).filter(|html| html.len() <= html_budget::MAX_BYTES)
+    // What is shown is parsed again, and is not the HTML that was measured:
+    // serializing escapes and closes what was left open, and an element that
+    // is gone no longer keeps the formatting around it out of what it held.
+    Some(html.to_string()).filter(|html| html_budget::parse(html).is_some())
+}
+
+/// What is shown of a text sent as `body` and `raw_html`: the sanitized HTML,
+/// or only the body when the HTML is over the [`html_budget`]. Nothing read
+/// which text such HTML hides in spoilers, so a body that may repeat it
+/// becomes the spoiler fallback.
+pub fn shown_body_and_html(
+    body: &str,
+    raw_html: &str,
+    reply_fallback: RemoveReplyFallback,
+) -> (String, Option<String>) {
+    match sanitized_message_html(raw_html, reply_fallback) {
+        Some(html) => (body.to_owned(), Some(html)),
+        None if may_hide_spoiler(raw_html) => (spoiler_fallback(None), None),
+        None => (body.to_owned(), None),
+    }
 }
 
 /// Makes `msgtype` what a bubble shows: its HTML sanitized, or gone when it
@@ -58,25 +78,25 @@ pub fn sanitized_message_html(raw: &str, reply_fallback: RemoveReplyFallback) ->
 /// that is a reply.
 pub fn sanitize_msgtype(msgtype: &mut MessageType, reply_fallback: RemoveReplyFallback) {
     // The spec has reply fallbacks in the body of these alone.
-    let (formatted, body_with_reply_fallback) = match msgtype {
-        MessageType::Text(text) => (&mut text.formatted, Some(&mut text.body)),
-        MessageType::Notice(notice) => (&mut notice.formatted, Some(&mut notice.body)),
-        MessageType::Emote(emote) => (&mut emote.formatted, Some(&mut emote.body)),
-        MessageType::Image(image) => (&mut image.formatted, None),
-        MessageType::Video(video) => (&mut video.formatted, None),
-        MessageType::Audio(audio) => (&mut audio.formatted, None),
-        MessageType::File(file) => (&mut file.formatted, None),
+    let (formatted, body, body_has_reply_fallback) = match msgtype {
+        MessageType::Text(text) => (&mut text.formatted, &mut text.body, true),
+        MessageType::Notice(notice) => (&mut notice.formatted, &mut notice.body, true),
+        MessageType::Emote(emote) => (&mut emote.formatted, &mut emote.body, true),
+        MessageType::Image(image) => (&mut image.formatted, &mut image.body, false),
+        MessageType::Video(video) => (&mut video.formatted, &mut video.body, false),
+        MessageType::Audio(audio) => (&mut audio.formatted, &mut audio.body, false),
+        MessageType::File(file) => (&mut file.formatted, &mut file.body, false),
         _ => return,
     };
     if let Some(html) = formatted
         .as_ref()
         .filter(|formatted| formatted.format == MessageFormat::Html)
     {
-        *formatted = sanitized_message_html(&html.body, reply_fallback).map(FormattedBody::html);
+        let (shown_body, shown_html) = shown_body_and_html(body, &html.body, reply_fallback);
+        *body = shown_body;
+        *formatted = shown_html.map(FormattedBody::html);
     }
-    if let Some(body) = body_with_reply_fallback
-        && reply_fallback == RemoveReplyFallback::Yes
-    {
+    if body_has_reply_fallback && reply_fallback == RemoveReplyFallback::Yes {
         *body = remove_plain_reply_fallback(body).to_owned();
     }
 }
@@ -183,6 +203,78 @@ mod tests {
         };
         assert!(image.formatted.is_none());
         assert_eq!(image.body, "a cat");
+    }
+
+    #[test]
+    fn a_body_that_may_repeat_a_spoiler_of_html_over_budget_is_not_shown() {
+        let too_deep = "<div>".repeat(html_budget::MAX_DEPTH + 1);
+        let mut msgtype = MessageType::text_html(
+            "the butler did it",
+            format!("{too_deep}<span data-mx-spoiler>the butler did it</span>"),
+        );
+
+        sanitize_msgtype(&mut msgtype, RemoveReplyFallback::No);
+
+        let MessageType::Text(text) = msgtype else {
+            panic!("a text message");
+        };
+        assert!(text.formatted.is_none());
+        assert_eq!(text.body, "[Spoiler]");
+    }
+
+    #[test]
+    fn a_caption_that_may_repeat_a_spoiler_of_html_over_budget_is_not_shown() {
+        let mut image = ruma::events::room::message::ImageMessageEventContent::plain(
+            "the butler did it".to_owned(),
+            ruma::owned_mxc_uri!("mxc://localhost/cat"),
+        );
+        image.filename = Some("cat.png".to_owned());
+        image.formatted = Some(FormattedBody::html(format!(
+            "<span data-mx-spoiler>the butler did it</span>{}",
+            "<i>".repeat(html_budget::MAX_DEPTH + 1)
+        )));
+        let mut msgtype = MessageType::Image(image);
+
+        sanitize_msgtype(&mut msgtype, RemoveReplyFallback::No);
+
+        let MessageType::Image(image) = msgtype else {
+            panic!("an image");
+        };
+        assert!(image.formatted.is_none());
+        assert_eq!(image.caption(), Some("[Spoiler]"));
+    }
+
+    #[test]
+    fn a_body_of_html_that_serializes_over_budget_with_a_spoiler_is_not_shown() {
+        let raw = format!(
+            "<span data-mx-spoiler>secret</span>{}",
+            "&".repeat(html_budget::MAX_BYTES / 2)
+        );
+
+        assert_eq!(
+            shown_body_and_html("secret", &raw, RemoveReplyFallback::No),
+            ("[Spoiler]".to_owned(), None)
+        );
+    }
+
+    #[test]
+    fn html_that_is_over_budget_only_once_sanitized_is_not_shown() {
+        let formats: String = (0..95)
+            .map(|n| format!("<code class=\"language-l{n}\">"))
+            .collect();
+        let held_by_object = format!("<p>{formats}<object><div>{}", "<p>x".repeat(200));
+        let raw = format!("<span data-mx-spoiler>secret</span>{held_by_object}");
+        assert!(html_budget::parse(&raw).is_some());
+
+        assert_eq!(sanitized_message_html(&raw, RemoveReplyFallback::No), None);
+        assert_eq!(
+            shown_body_and_html("secret", &raw, RemoveReplyFallback::No),
+            ("[Spoiler]".to_owned(), None)
+        );
+        assert_eq!(
+            shown_body_and_html("x", &held_by_object, RemoveReplyFallback::No),
+            ("x".to_owned(), None)
+        );
     }
 
     #[test]

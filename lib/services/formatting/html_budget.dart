@@ -16,23 +16,21 @@ import 'package:html/parser.dart' show HtmlParser;
 import 'package:meta/meta.dart';
 // The parser takes its tree builder as an argument, but exports no builder.
 // ignore: implementation_imports
-import 'package:html/src/token.dart'
-    show CharactersToken, SpaceCharactersToken, StartTagToken;
-// ignore: implementation_imports
-import 'package:html/src/tokenizer.dart' show HtmlTokenizer;
+import 'package:html/src/token.dart' show StartTagToken;
 // ignore: implementation_imports
 import 'package:html/src/treebuilder.dart' show TreeBuilder;
 
-/// The size limit of a whole Matrix event in bytes, which is never less than
-/// the length of the string.
-const int maxHtmlLength = 65536;
+/// The size limit of a whole Matrix event, in the UTF-8 bytes Rust counts.
+const int maxHtmlBytes = 65536;
 
 const int maxHtmlElements = 10000;
 
 /// How deep the HTML specification of Matrix lets elements nest.
 const int maxHtmlDepth = 100;
 
-/// The nodes of [html], or null when it is over budget.
+/// The nodes of [html], or null when it is over budget. Nothing may be shown
+/// of such HTML, as whatever reads only its text shows what its spoilers
+/// hide; its message has a plain body to show instead.
 List<dom.Node>? parseHtmlWithinBudget(String html) {
   final fragment = _parse(html, _BudgetedTreeBuilder());
   return fragment != null && _isWithinBudget(fragment) ? fragment.nodes : null;
@@ -48,7 +46,7 @@ int elementsInsertedParsing(String html) {
 }
 
 dom.DocumentFragment? _parse(String html, _BudgetedTreeBuilder tree) {
-  if (html.length > maxHtmlLength) return null;
+  if (isLongerInUtf8Than(html, maxHtmlBytes)) return null;
   try {
     return HtmlParser(html, tree: tree).parseFragment();
   } on _OverBudget {
@@ -56,9 +54,36 @@ dom.DocumentFragment? _parse(String html, _BudgetedTreeBuilder tree) {
   }
 }
 
-/// The nodes of [html], or only its text when it is over budget.
-List<dom.Node> messageHtmlNodes(String html) =>
-    parseHtmlWithinBudget(html) ?? [dom.Text(_textOf(html))];
+/// Whether [text] takes more than [limit] bytes as UTF-8, which is counted
+/// no further than it takes to tell.
+@visibleForTesting
+bool isLongerInUtf8Than(String text, int limit) {
+  // A code unit is one to three bytes; the two of a pair are four together.
+  if (text.length > limit) return true;
+  if (text.length * 3 <= limit) return false;
+  var bytes = 0;
+  for (var index = 0; index < text.length; index++) {
+    final unit = text.codeUnitAt(index);
+    if (unit < 0x80) {
+      bytes += 1;
+    } else if (unit < 0x800) {
+      bytes += 2;
+    } else if (_isLeadSurrogate(unit) &&
+        index + 1 < text.length &&
+        _isTrailSurrogate(text.codeUnitAt(index + 1))) {
+      bytes += 4;
+      index++;
+    } else {
+      bytes += 3;
+    }
+    if (bytes > limit) return true;
+  }
+  return false;
+}
+
+bool _isLeadSurrogate(int unit) => unit & 0xFC00 == 0xD800;
+
+bool _isTrailSurrogate(int unit) => unit & 0xFC00 == 0xDC00;
 
 class _OverBudget implements Exception {
   const _OverBudget();
@@ -100,15 +125,4 @@ bool _isWithinBudget(dom.DocumentFragment fragment) {
     }
   }
   return true;
-}
-
-String _textOf(String html) {
-  final text = StringBuffer();
-  final tokens = HtmlTokenizer(html);
-  while (tokens.moveNext()) {
-    final token = tokens.current;
-    if (token is CharactersToken) text.write(token.data);
-    if (token is SpaceCharactersToken) text.write(token.data);
-  }
-  return text.toString();
 }

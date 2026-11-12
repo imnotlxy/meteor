@@ -23,7 +23,7 @@ use meteor_rules::{
         media_source_json, message_type_is_forwardable, message_type_supports_edit,
         room_preview_from_msgtype, sticker_preview, visual_media,
     },
-    html::{is_plain_text_html, sanitized_message_html},
+    html::{is_plain_text_html, shown_body_and_html},
     polls::ResolvedPoll,
     redactions::{Redaction, chat_redaction},
     spoilers::{media_spoiler_from_event_json, spoiler_safe_body},
@@ -567,15 +567,18 @@ fn fill_msgtype(data: &mut ChatMessageData, msgtype: &MessageType, is_reply: boo
             } else {
                 RemoveReplyFallback::No
             };
-            data.body = if is_reply {
-                remove_plain_reply_fallback(other.body()).to_owned()
+            let body = if is_reply {
+                remove_plain_reply_fallback(other.body())
             } else {
-                other.body().to_owned()
+                other.body()
             };
-            data.formatted_body = custom_formatted_body(other)
+            (data.body, data.formatted_body) = match custom_formatted_body(other)
                 .as_ref()
                 .and_then(html_formatted_body)
-                .and_then(|html| sanitized_message_html(&html, reply_fallback));
+            {
+                Some(html) => shown_body_and_html(body, &html, reply_fallback),
+                None => (body.to_owned(), None),
+            };
             return;
         }
     };

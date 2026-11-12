@@ -6,8 +6,8 @@
 use crate::{
     blurhash::{media_blurhash, valid_blurhash},
     emoticons::{emoticon_spans, spans_plain_text},
-    html::sanitized_message_html,
-    spoilers::{formatted_plain_text, media_spoiler_from_event_json},
+    html::shown_body_and_html,
+    spoilers::{formatted_plain_text, media_spoiler_from_event_json, spoiler_fallback},
 };
 use meteor_dto::{MessagePreviewData, PreviewThumbnailData, RoomMediaKind};
 use ruma::{
@@ -256,7 +256,7 @@ pub fn room_preview_from_msgtype(
         }
     };
     let is_emote = matches!(msgtype, MessageType::Emote(_));
-    let html = shown_html(formatted, hints);
+    let (body, html) = shown_text(body, formatted, hints);
     let html = html.as_deref();
     if let Some(spans) = html.and_then(emoticon_spans) {
         let body = spans_plain_text(&spans);
@@ -268,7 +268,7 @@ pub fn room_preview_from_msgtype(
             };
         }
     }
-    let body = preview_plain_text(shown_plain_text(body, hints), html);
+    let body = preview_plain_text(body, html);
     let body = body.trim();
     if !body.is_empty() {
         return MessagePreviewData::Text {
@@ -321,37 +321,42 @@ fn media_caption(
     is_edited: bool,
     hints: &MediaPreviewHints,
 ) -> Option<String> {
-    let html = shown_html(formatted, hints);
-    let caption = preview_plain_text(shown_plain_text(caption?, hints), html.as_deref());
+    let (caption, html) = shown_text(caption?, formatted, hints);
+    let caption = preview_plain_text(caption, html.as_deref());
     let caption = collapse_whitespace(room_preview_body(caption.trim(), is_edited));
     (!caption.is_empty()).then_some(caption)
 }
 
-fn shown_html(formatted: Option<&FormattedBody>, hints: &MediaPreviewHints) -> Option<String> {
-    let reply_fallback = if hints.has_reply_fallback {
-        RemoveReplyFallback::Yes
+/// The text of a message and its HTML as a bubble shows them.
+fn shown_text(
+    body: &str,
+    formatted: Option<&FormattedBody>,
+    hints: &MediaPreviewHints,
+) -> (String, Option<String>) {
+    let (body, reply_fallback) = if hints.has_reply_fallback {
+        (remove_plain_reply_fallback(body), RemoveReplyFallback::Yes)
     } else {
-        RemoveReplyFallback::No
+        (body, RemoveReplyFallback::No)
     };
-    formatted
-        .filter(|formatted| formatted.format.as_str() == "org.matrix.custom.html")
-        .and_then(|formatted| sanitized_message_html(&formatted.body, reply_fallback))
-}
-
-fn shown_plain_text<'a>(body: &'a str, hints: &MediaPreviewHints) -> &'a str {
-    if hints.has_reply_fallback {
-        remove_plain_reply_fallback(body)
-    } else {
-        body
+    match formatted.filter(|formatted| formatted.format.as_str() == "org.matrix.custom.html") {
+        Some(formatted) => shown_body_and_html(body, &formatted.body, reply_fallback),
+        None => (body.to_owned(), None),
     }
 }
 
 /// The text of the HTML when there is any, so that formatting, which `body`
-/// may still spell out in Markdown, never shows.
-fn preview_plain_text(body: &str, html: Option<&str>) -> String {
-    html.and_then(formatted_plain_text)
-        .filter(|text| !text.is_empty())
-        .unwrap_or_else(|| body.to_owned())
+/// may still spell out in Markdown, never shows. The HTML is the shown one,
+/// which is within the budget, so its text can always be read; were it not,
+/// nothing would tell what it hides in spoilers and `body` may repeat.
+fn preview_plain_text(body: String, html: Option<&str>) -> String {
+    let Some(html) = html else {
+        return body;
+    };
+    match formatted_plain_text(html) {
+        Some(text) if text.is_empty() => body,
+        Some(text) => text,
+        None => spoiler_fallback(None),
+    }
 }
 
 fn room_preview_body(body: &str, is_edited: bool) -> &str {

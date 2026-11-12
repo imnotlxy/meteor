@@ -79,16 +79,27 @@ pub fn formatted_plain_text(formatted_html: &str) -> Option<String> {
     )
 }
 
+/// Whether `html` may hide text in a spoiler. It looks for the name of the
+/// attribute in any case, as the parser lowers names, and nowhere in
+/// particular, so it holds for HTML over the [`html_budget`] too.
+pub fn may_hide_spoiler(html: &str) -> bool {
+    const ATTRIBUTE: &[u8] = b"data-mx-spoiler";
+    html.as_bytes()
+        .windows(ATTRIBUTE.len())
+        .any(|name| name.eq_ignore_ascii_case(ATTRIBUTE))
+}
+
 /// Returns `body` unless it repeats text that `formatted_html` hides in a
 /// spoiler; such non-compliant bodies are rebuilt from the HTML with every
-/// spoiler replaced by its fallback. HTML over the [`html_budget`] is not
-/// shown, so it hides nothing that `body` could repeat.
+/// spoiler replaced by its fallback. Which text HTML over the
+/// [`html_budget`] hides is not known, so a body that may repeat it becomes
+/// the fallback as a whole.
 pub fn spoiler_safe_body(body: &str, formatted_html: Option<&str>) -> String {
-    let Some(html) = formatted_html.filter(|html| html.contains("data-mx-spoiler")) else {
+    let Some(html) = formatted_html.filter(|html| may_hide_spoiler(html)) else {
         return body.to_owned();
     };
     let Some(text) = SpoilerSafeText::of_html(html) else {
-        return body.to_owned();
+        return spoiler_fallback(None);
     };
     let leaks_spoiler = text
         .spoiled_texts
@@ -298,14 +309,23 @@ mod tests {
     }
 
     #[test]
-    fn html_over_budget_has_no_text_and_leaves_the_body() {
-        let html = format!(
-            "{}<span data-mx-spoiler>secret</span>",
-            "<div>".repeat(html_budget::MAX_DEPTH + 1)
-        );
+    fn html_over_budget_has_no_text_and_hides_a_body_it_may_spoil() {
+        let too_deep = "<div>".repeat(html_budget::MAX_DEPTH + 1);
+        let html = format!("{too_deep}<span data-mx-spoiler>secret</span>");
 
         assert_eq!(formatted_plain_text(&html), None);
-        assert_eq!(spoiler_safe_body("secret", Some(&html)), "secret");
+        assert_eq!(spoiler_safe_body("secret", Some(&html)), "[Spoiler]");
+        assert_eq!(spoiler_safe_body("plain", Some(&too_deep)), "plain");
+    }
+
+    #[test]
+    fn a_spoiler_is_found_whatever_the_case_of_its_attribute() {
+        assert!(may_hide_spoiler("<span DATA-MX-Spoiler>secret</span>"));
+        assert!(!may_hide_spoiler("<span data-mx-color>plain</span>"));
+        assert_eq!(
+            spoiler_safe_body("secret", Some("<span DATA-MX-SPOILER>secret</span>")),
+            "[Spoiler]"
+        );
     }
 
     #[test]

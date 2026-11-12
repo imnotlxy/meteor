@@ -4,7 +4,7 @@
 
 use super::{Timelines, pagination::store_error};
 use meteor_dto::{HubError, HubResult, MessageEditHistoryData, MessageVersionData};
-use meteor_rules::html::{is_plain_text_html, sanitized_message_html};
+use meteor_rules::html::{is_plain_text_html, shown_body_and_html};
 use meteor_store::StoredEvent;
 use meteor_timeline::event::read_event;
 use ruma::{
@@ -274,14 +274,16 @@ fn version(
     } else {
         body
     };
+    let (body, formatted_body) =
+        match formatted.filter(|formatted| formatted.format.as_str() == "org.matrix.custom.html") {
+            Some(formatted) => shown_body_and_html(body, &formatted.body, reply_fallback),
+            None => (body.to_owned(), None),
+        };
     MessageVersionData {
         event_id: event_id.to_string(),
         timestamp_millis,
-        body: body.to_owned(),
-        formatted_body: formatted
-            .filter(|formatted| formatted.format.as_str() == "org.matrix.custom.html")
-            .and_then(|formatted| sanitized_message_html(&formatted.body, reply_fallback))
-            .filter(|html| !is_plain_text_html(html, body)),
+        formatted_body: formatted_body.filter(|html| !is_plain_text_html(html, &body)),
+        body,
         is_unable_to_decrypt: false,
         is_current: false,
     }

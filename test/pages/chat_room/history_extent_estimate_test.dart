@@ -131,25 +131,29 @@ double _adjacent(double value, int direction) {
   return bits[0];
 }
 
-ChatMessage _message(String body, {bool isEdited = false}) =>
-    ChatMessage.fromJson({
-      'id': '\$${body.hashCode}',
-      'content': {'kind': 'text'},
-      'senderId': '@tpl1:localhost',
-      'senderName': 'tpl1',
-      'body': body,
-      'timestampMillis': 1700000000000,
-      'isMe': false,
-      'isHighlighted': false,
-      'canDelete': false,
-      'canEdit': false,
-      'canForward': false,
-      'isPinned': false,
-      'canPin': false,
-      'isEdited': isEdited,
-      'reactions': <Object>[],
-      'readReceipts': <Object>[],
-    });
+ChatMessage _message(
+  String body, {
+  bool isEdited = false,
+  String? formattedBody,
+}) => ChatMessage.fromJson({
+  'formattedBody': ?formattedBody,
+  'id': '\$${body.hashCode}',
+  'content': {'kind': 'text'},
+  'senderId': '@tpl1:localhost',
+  'senderName': 'tpl1',
+  'body': body,
+  'timestampMillis': 1700000000000,
+  'isMe': false,
+  'isHighlighted': false,
+  'canDelete': false,
+  'canEdit': false,
+  'canForward': false,
+  'isPinned': false,
+  'canPin': false,
+  'isEdited': isEdited,
+  'reactions': <Object>[],
+  'readReceipts': <Object>[],
+});
 
 void main() {
   late BuildContext context;
@@ -372,5 +376,25 @@ void main() {
     );
     expect(recolored.reusedTextUnits, isTrue);
     expect(recolored.layoutFingerprint, bodyWithFeatures.layoutFingerprint);
+  });
+
+  testWidgets('measures the plain body of HTML over the parsing budget', (
+    tester,
+  ) async {
+    await pumpContext(tester);
+    final overBudget = _message(
+      'the plain body',
+      formattedBody:
+          '<span data-mx-spoiler>hidden</span>${'<blockquote>' * 5000}deep',
+    );
+
+    final estimate = estimateMessageTextForTesting(
+      context,
+      overBudget,
+      maxWidth: 300,
+      inlineFooter: true,
+    );
+
+    expect(estimate.text, 'the plain body');
   });
 }

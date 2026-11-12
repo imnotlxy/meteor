@@ -1071,17 +1071,46 @@ void richHtmlTests() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('show only their text when nested past the budget', (
+    testWidgets('show the plain body when nested past the budget', (
       tester,
     ) async {
-      await _pumpMessageText(
-        tester,
-        text: 'fallback',
-        formattedText: 'before ${'<blockquote>' * 5000}innermost',
-      );
+      final overBudget =
+          'before <span data-mx-spoiler>hidden</span> '
+          '${'<blockquote>' * 5000}innermost';
+      // Once parsed and once from the cache.
+      for (var shown = 0; shown < 2; shown++) {
+        await _pumpMessageText(
+          tester,
+          text: 'the plain body',
+          formattedText: overBudget,
+        );
 
-      expect(_richText('before innermost'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+        expect(_richText('the plain body'), findsOneWidget);
+        expect(find.textContaining('hidden', findRichText: true), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    test('have no blocks, text or images of their own past the budget', () {
+      final overBudget =
+          '<table><tr><td>${'cell ' * 40}</table>'
+          '<img data-mx-emoticon src="mxc://localhost/a" alt=":a:">'
+          '${'<blockquote>' * 5000}innermost';
+      final cache = MessageDocumentCache.instance;
+
+      expect(cache.estimatedText(overBudget), isNull);
+      expect(cache.hasBlocks(overBudget), isFalse);
+      expect(cache.additionalEstimatedHeight(overBudget), 0);
+      expect(inlineImagesOf(overBudget), isEmpty);
+
+      const withinBudget =
+          '<table><tr><td>cell</table>'
+          '<img data-mx-emoticon src="mxc://localhost/a" alt=":a:">';
+      expect(cache.estimatedText(withinBudget), isNotNull);
+      expect(cache.hasBlocks(withinBudget), isTrue);
+      expect(cache.additionalEstimatedHeight(withinBudget), greaterThan(0));
+      expect(inlineImagesOf('<p>$withinBudget</p>'), hasLength(1));
     });
 
     test('ignore quotes inside the reply fallback', () {

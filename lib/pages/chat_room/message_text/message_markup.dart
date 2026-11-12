@@ -47,15 +47,19 @@ class _MessageMarkup {
   }
 }
 
-/// An `<img>` in message HTML. Its text range holds a single
-/// [placeholder] character so offsets match the [WidgetSpan] it becomes.
-/// The inline images of the message [html], like emoticons.
+/// The inline images of the message [html], like emoticons; none when it is
+/// over the parsing budget.
 Iterable<({String url, String alt, bool isEmoticon})> inlineImagesOf(
   String html,
-) => _MessageMarkupBuilder.parse(html).inlineImages.map(
-  (image) => (url: image.url, alt: image.alt, isEmoticon: image.isEmoticon),
-);
+) => [
+  for (final image
+      in _MessageMarkupBuilder.parse(html)?.inlineImages ??
+          const <_MessageInlineImage>[])
+    (url: image.url, alt: image.alt, isEmoticon: image.isEmoticon),
+];
 
+/// An `<img>` in message HTML. Its text range holds a single
+/// [placeholder] character so offsets match the [WidgetSpan] it becomes.
 class _MessageInlineImage {
   static const String placeholder = '\uFFFC';
 
@@ -321,8 +325,15 @@ class _MessageMarkupBuilder {
     _spoilerIndex(style.spoiler);
   }
 
-  static _MessageMarkup parse(String html) =>
-      (_MessageMarkupBuilder()..visitAll(messageHtmlNodes(html))).takeMarkup();
+  /// The markup of [html], or null when it is over the parsing budget.
+  static _MessageMarkup? parse(String html) {
+    final nodes = parseHtmlWithinBudget(html);
+    return nodes == null
+        ? null
+        : (_MessageMarkupBuilder()..visitAll(nodes)).takeMarkup();
+  }
+
+  static _MessageMarkup _parseForTesting(String html) => parse(html)!;
 
   void visitAll(Iterable<dom.Node> nodes) {
     for (final node in nodes) {
@@ -941,7 +952,7 @@ class _MessageMarkupStyle {
 List<({String text, String reason})> parseMessageSpoilersForTesting(
   String html,
 ) {
-  final markup = _MessageMarkupBuilder.parse(html);
+  final markup = _MessageMarkupBuilder._parseForTesting(html);
   return [
     for (final spoiler in markup.spoilerRanges)
       (
@@ -955,18 +966,18 @@ List<({String text, String reason})> parseMessageSpoilersForTesting(
 /// painted.
 @visibleForTesting
 List<int> parseMessageHorizontalRulesForTesting(String html) {
-  return _MessageMarkupBuilder.parse(html).horizontalRules;
+  return _MessageMarkupBuilder._parseForTesting(html).horizontalRules;
 }
 
 @visibleForTesting
 String parseMessageHtmlForTesting(String html) {
-  return _MessageMarkupBuilder.parse(html).text;
+  return _MessageMarkupBuilder._parseForTesting(html).text;
 }
 
 /// The links of [html] that can be opened, as `(text, url)` records.
 @visibleForTesting
 List<(String, String)> parseMessageHtmlLinksForTesting(String html) {
-  final markup = _MessageMarkupBuilder.parse(html);
+  final markup = _MessageMarkupBuilder._parseForTesting(html);
   return [
     for (final link in markup.linkRanges)
       (markup.text.substring(link.start, link.end), link.url),
@@ -978,12 +989,12 @@ List<(String, String)> parseMessageHtmlLinksForTesting(String html) {
 List<(int, String, String, bool)> parseMessageHtmlImagesForTesting(
   String html,
 ) {
-  return _MessageMarkupBuilder.parse(html).inlineImages
+  return _MessageMarkupBuilder._parseForTesting(html).inlineImages
       .map((image) => (image.offset, image.url, image.alt, image.isEmoticon))
       .toList(growable: false);
 }
 
 @visibleForTesting
 bool isShortEmoticonOnlyHtmlForTesting(String html) {
-  return _MessageMarkupBuilder.parse(html).isShortEmoticonOnly;
+  return _MessageMarkupBuilder._parseForTesting(html).isShortEmoticonOnly;
 }

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' show parseFragment;
@@ -24,7 +26,6 @@ void main() {
         '<table><tr><td>cell</table><blockquote>quote</blockquote>tail';
 
     expect(_htmlOf(parseHtmlWithinBudget(html)), parseFragment(html).outerHtml);
-    expect(_htmlOf(messageHtmlNodes(html)), parseFragment(html).outerHtml);
   });
 
   test('nesting is allowed up to the budget', () {
@@ -73,23 +74,74 @@ void main() {
   test('parsing stops when the budget is spent', () {
     // Parsed to its end, this is more than a million elements.
     final wide = _misnestedFormatting(paragraphs: 15000);
-    expect(wide.length, lessThan(maxHtmlLength));
+    expect(isLongerInUtf8Than(wide, maxHtmlBytes), isFalse);
     expect(elementsInsertedParsing(wide), maxHtmlElements + 1);
 
     expect(elementsInsertedParsing('<div>' * 5000), maxHtmlDepth + 1);
   });
 
   test('HTML longer than an event is refused', () {
-    expect(parseHtmlWithinBudget('x' * maxHtmlLength), isNotNull);
-    expect(parseHtmlWithinBudget('x' * (maxHtmlLength + 1)), isNull);
+    expect(parseHtmlWithinBudget('x' * maxHtmlBytes), isNotNull);
+    expect(parseHtmlWithinBudget('x' * (maxHtmlBytes + 1)), isNull);
   });
 
-  test('a message over budget keeps only its text', () {
-    final nodes = messageHtmlNodes(
-      'a &amp; <b>b</b>${_nested('div', maxHtmlDepth + 1)}<!-- no --> c',
-    );
+  group('The length of HTML is counted in UTF-8 bytes', () {
+    test('three for a Chinese character', () {
+      final characters = '汉' * (maxHtmlBytes ~/ 3);
+      expect(utf8.encode('${characters}a'), hasLength(maxHtmlBytes));
 
-    expect(nodes, hasLength(1));
-    expect((nodes.single as dom.Text).data, 'a & bx c');
+      expect(parseHtmlWithinBudget('${characters}a'), isNotNull);
+      expect(parseHtmlWithinBudget('${characters}ab'), isNull);
+      expect(parseHtmlWithinBudget('a$characters汉'), isNull);
+    });
+
+    test('two for an accented letter', () {
+      final letters = 'é' * (maxHtmlBytes ~/ 2);
+      expect(utf8.encode(letters), hasLength(maxHtmlBytes));
+
+      expect(parseHtmlWithinBudget(letters), isNotNull);
+      expect(parseHtmlWithinBudget('${letters}a'), isNull);
+    });
+
+    test('four for an emoji, which is two code units', () {
+      final emoji = '😀' * (maxHtmlBytes ~/ 4);
+      expect(utf8.encode(emoji), hasLength(maxHtmlBytes));
+
+      expect(parseHtmlWithinBudget(emoji), isNotNull);
+      expect(parseHtmlWithinBudget('${emoji}a'), isNull);
+      expect(parseHtmlWithinBudget('a$emoji'), isNull);
+    });
+
+    test('three for half an emoji, which is encoded as a replacement', () {
+      const half = '\uD83D';
+      expect(utf8.encode(half), hasLength(3));
+
+      expect(isLongerInUtf8Than(half * 2, 6), isFalse);
+      expect(isLongerInUtf8Than(half * 2, 5), isTrue);
+      expect(isLongerInUtf8Than('\uDE00\uD83D', 5), isTrue);
+    });
+
+    test('like encoding it would', () {
+      const samples = [
+        '',
+        'a',
+        'é',
+        '汉',
+        '😀',
+        'aé汉😀',
+        '😀汉éa',
+        '汉字 and 😀😀',
+      ];
+      for (final sample in samples) {
+        final bytes = utf8.encode(sample).length;
+        for (final repeats in [1, 2, 7]) {
+          final text = sample * repeats;
+          expect(isLongerInUtf8Than(text, bytes * repeats), isFalse);
+          if (bytes > 0) {
+            expect(isLongerInUtf8Than(text, bytes * repeats - 1), isTrue);
+          }
+        }
+      }
+    });
   });
 }

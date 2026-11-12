@@ -150,21 +150,24 @@ class MessageDocumentCache {
   static const int _maxEntries = 512;
   static final MessageDocumentCache instance = MessageDocumentCache._();
 
-  final LinkedHashMap<String, _MessageDocument> _documents =
-      LinkedHashMap<String, _MessageDocument>();
+  /// Holds null for HTML over the parsing budget, so that it is not parsed
+  /// up to the budget again each time it is asked for.
+  final LinkedHashMap<String, _MessageDocument?> _documents =
+      LinkedHashMap<String, _MessageDocument?>();
 
   MessageDocumentCache._();
 
   /// Whether the message [html] has tables, quotes or details, which are
   /// laid out apart from its text.
-  bool hasBlocks(String html) => _obtain(html).hasBlocks;
+  bool hasBlocks(String html) => _obtain(html)?.hasBlocks ?? false;
 
-  /// See [_MessageDocument.estimatedText].
-  String estimatedText(String html) => _obtain(html).estimatedText;
+  /// See [_MessageDocument.estimatedText]. Null when [html] is over the
+  /// parsing budget and the plain body is shown instead.
+  String? estimatedText(String html) => _obtain(html)?.estimatedText;
 
   /// See [_MessageDocument.additionalEstimatedHeight].
   double additionalEstimatedHeight(String html) =>
-      _obtain(html).additionalEstimatedHeight;
+      _obtain(html)?.additionalEstimatedHeight ?? 0;
 
   /// Parses and highlights the code blocks of [messages] that name their
   /// language. Called where messages arrive, and never from a `build()`,
@@ -176,15 +179,19 @@ class MessageDocumentCache {
           !html.contains(_MessageCodeBlockRange._languageClass)) {
         continue;
       }
-      for (final highlight in _obtain(html)._codeBlockHighlights) {
+      for (final highlight
+          in _obtain(html)?._codeBlockHighlights ??
+              const <_CodeBlockHighlight>[]) {
         highlight.read();
       }
     }
   }
 
-  _MessageDocument _obtain(String html) {
-    final cached = _documents.remove(html);
-    if (cached != null) {
+  /// The document of [html], or null when it is over the parsing budget and
+  /// its message shows its plain body.
+  _MessageDocument? _obtain(String html) {
+    if (_documents.containsKey(html)) {
+      final cached = _documents.remove(html);
       _documents[html] = cached;
       return cached;
     }
@@ -206,8 +213,11 @@ class _MessageDocumentBuilder {
   /// identical `<details>` in one message.
   final Map<String, int> _detailsOccurrences = {};
 
-  _MessageDocument build(String html) {
-    final nodes = messageHtmlNodes(html);
+  _MessageDocument? build(String html) {
+    final nodes = parseHtmlWithinBudget(html);
+    if (nodes == null) {
+      return null;
+    }
     if (_needsBlocks(nodes)) {
       final blocks = _blocks(nodes, const _MessageMarkupStyle());
       if (blocks.any((block) => block.markup == null)) {

@@ -16,7 +16,7 @@ bool _shouldUseLargeEmojiMessageStyle(ChatMessage message) {
   final formattedBody = message.formattedBody;
   final markup = formattedBody == null
       ? null
-      : MessageDocumentCache.instance._obtain(formattedBody).markup;
+      : MessageDocumentCache.instance._obtain(formattedBody)?.markup;
   if (markup != null && markup.isShortEmoticonOnly) {
     return true;
   }

@@ -404,9 +404,16 @@ fn edit_with_html(event_id: &str, body: &str, html: &str, timestamp: u64) -> Val
     event
 }
 
-/// What the timeline shows for the edited [ORIGINAL_ID], next to the newest
-/// version in its edit history, for an edit with the given body and HTML.
+/// The HTML of [shown_edit] in the timeline and in the history.
 async fn shown_html(body: &str, html: &str) -> (Option<String>, Option<String>) {
+    let (shown, version) = shown_edit(body, html).await;
+    let shown = shown["formattedBody"].as_str().map(str::to_owned);
+    (shown, version.formatted_body)
+}
+
+/// The edited [ORIGINAL_ID] as the timeline shows it, next to the newest
+/// version in its edit history, for an edit with the given body and HTML.
+async fn shown_edit(body: &str, html: &str) -> (Value, MessageVersionData) {
     let original = original(json!({ "msgtype": "m.text", "body": "old" }));
     let edit = edit_with_html("$edit", body, html, 2_000);
     let chat = Chat::start("edit-html", false).await;
@@ -417,12 +424,34 @@ async fn shown_html(body: &str, html: &str) -> (Option<String>, Option<String>) 
         shown.len() == 1 && shown[0]["isEdited"] == true
     })
     .await;
-    let shown = chat.shown(&target)[0]["formattedBody"]
-        .as_str()
-        .map(str::to_owned);
+    let shown = chat.shown(&target)[0].clone();
 
-    let history = history(&chat).await;
-    (shown, history.versions[0].formatted_body.clone())
+    let mut history = history(&chat).await;
+    (shown, history.versions.swap_remove(0))
+}
+
+#[tokio::test]
+async fn an_edit_nested_too_deep_with_a_spoiler_shows_no_body_in_the_timeline_or_the_history() {
+    let html = format!(
+        "{}<span data-mx-spoiler>the butler did it</span>",
+        "<blockquote>".repeat(13_000)
+    );
+
+    let (timeline, history) = shown_edit("the butler did it", &html).await;
+
+    assert_eq!(timeline["body"], "[Spoiler]");
+    assert_eq!(timeline["formattedBody"], Value::Null);
+    assert_eq!(history.body, "[Spoiler]");
+    assert_eq!(history.formatted_body, None);
+}
+
+#[tokio::test]
+async fn an_edit_nested_too_deep_without_a_spoiler_shows_its_body() {
+    let (timeline, history) = shown_edit("plain", &"<blockquote>".repeat(13_000)).await;
+
+    assert_eq!(timeline["body"], "plain");
+    assert_eq!(history.body, "plain");
+    assert_eq!(history.formatted_body, None);
 }
 #[tokio::test]
 async fn a_plain_edit_reads_as_plain_text_in_the_timeline_and_the_history() {

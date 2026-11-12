@@ -409,13 +409,66 @@ fn a_search_result_nested_too_deep_shows_its_plain_body() {
         "msgtype": "m.text",
         "body": "plain",
         "format": "org.matrix.custom.html",
-        "formatted_body": format!(
-            "{}<span data-mx-spoiler>x</span>",
-            html_nested_as_deep_as_an_event_holds()
-        ),
+        "formatted_body": html_nested_as_deep_as_an_event_holds(),
     }));
     assert_eq!(result.body, "plain");
     assert_eq!(preview_text(&result), "plain");
+}
+
+/// HTML too deep to read which of its text a spoiler hides, with a body that
+/// repeats that text.
+fn spoiling_content(msgtype: &str) -> Value {
+    json!({
+        "msgtype": msgtype,
+        "body": "the butler did it",
+        "format": "org.matrix.custom.html",
+        "formatted_body": format!(
+            "{}<span data-mx-spoiler>the butler did it</span>",
+            html_nested_as_deep_as_an_event_holds()
+        ),
+    })
+}
+
+#[test]
+fn a_message_nested_too_deep_with_a_spoiler_shows_and_previews_no_body() {
+    let message = shown(spoiling_content("m.text"));
+    assert_eq!(message.body, "[Spoiler]");
+    assert_eq!(message.formatted_body, None);
+    assert_eq!(preview_text(&message), "[Spoiler]");
+}
+
+#[test]
+fn a_message_of_an_unknown_type_nested_too_deep_with_a_spoiler_shows_no_body() {
+    let message = shown(spoiling_content("org.example.weather"));
+    assert_eq!(message.body, "[Spoiler]");
+    assert_eq!(message.formatted_body, None);
+    assert_eq!(preview_text(&message), "[Spoiler]");
+}
+
+#[test]
+fn a_search_result_nested_too_deep_with_a_spoiler_shows_no_body() {
+    let result = found(spoiling_content("m.text"));
+    assert_eq!(result.body, "[Spoiler]");
+    assert_eq!(preview_text(&result), "[Spoiler]");
+
+    let unknown = found(spoiling_content("org.example.weather"));
+    assert_eq!(unknown.body, "[Spoiler]");
+    assert_eq!(preview_text(&unknown), "[Spoiler]");
+}
+
+#[test]
+fn a_caption_nested_too_deep_with_a_spoiler_is_not_previewed() {
+    let mut content = spoiling_content("m.image");
+    content["filename"] = json!("cat.png");
+    content["url"] = json!("mxc://localhost/cat");
+    let result = found(content);
+    assert_eq!(result.body, "[Spoiler]");
+    match &result.preview {
+        MessagePreviewData::Image { caption, .. } => {
+            assert_eq!(caption.as_deref(), Some("[Spoiler]"));
+        }
+        other => panic!("an image preview, not {other:?}"),
+    }
 }
 
 fn preview_text(message: &ChatMessageData) -> String {
