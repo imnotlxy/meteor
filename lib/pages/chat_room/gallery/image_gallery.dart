@@ -197,6 +197,13 @@ class _GalleryTransition {
 
   GalleryThumbnails? get thumbnails => route?.thumbnails;
 
+  /// Whether the gallery is on its way out or gone, which nothing brings
+  /// it back from: what it shows is settled by then.
+  bool get isClosing => switch (status.status) {
+    AnimationStatus.reverse || AnimationStatus.dismissed => true,
+    AnimationStatus.forward || AnimationStatus.completed => false,
+  };
+
   void dispose() {
     progress.dispose();
     dismissDrag.dispose();
@@ -351,6 +358,11 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
   }
 
   void _handleRouteStatus(AnimationStatus status) {
+    if (status == AnimationStatus.reverse && _pageController.hasClients) {
+      // The image leaves from where it is, so a page still on its way to
+      // its place stops there.
+      _pageController.position.hold(() {});
+    }
     if (status.isDismissed) {
       _transition?.thumbnails?.hideOnly(null);
     }
@@ -459,7 +471,8 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
 
     setState(() => end.isLoading = true);
     final page = await _fetchMediaPage(end);
-    if (!mounted) {
+    // The image on its way out is the one to arrive at its thumbnail.
+    if (!mounted || _transition!.isClosing) {
       return;
     }
     if (page == null) {
@@ -666,6 +679,10 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
               // Settings that change while the gallery is open hide what
               // they now hide, before it is fetched.
               itemBuilder: (context, index) => LayoutBuilder(
+                // A page keeps how its own image comes, goes and is zoomed,
+                // which is none of the image that takes its place when
+                // older ones are put before it.
+                key: ValueKey(_images[index].messageId),
                 builder: (context, constraints) => MediaPreviewGate(
                   roomId: widget.roomId,
                   messageId: _images[index].messageId,
@@ -976,6 +993,10 @@ class _GalleryImageViewState extends State<_GalleryImageView>
   bool _isDismissing = false;
   _GalleryFlight? _flight;
 
+  /// How the image is zoomed while the gallery is on its way out, which
+  /// starts where the image is and so has it stay as it is.
+  Matrix4? _zoomOnWayOut;
+
   KeyedSubscription? _subscription;
   String? _activeKey;
   Uint8List? _bytes;
@@ -998,6 +1019,7 @@ class _GalleryImageViewState extends State<_GalleryImageView>
     super.initState();
     _zoomAnimationController = AnimationController(vsync: this)
       ..addListener(_applyZoomAnimation);
+    _transformationController.addListener(_keepZoomOnWayOut);
     _dismissReturnController = AnimationController(vsync: this)
       ..addListener(_applyDismissReturn)
       ..addStatusListener(_handleDismissReturnStatus);
@@ -1042,21 +1064,13 @@ class _GalleryImageViewState extends State<_GalleryImageView>
             widget.image.imageThumbnailSource ||
         oldWidget.targetWidth != widget.targetWidth ||
         oldWidget.targetHeight != widget.targetHeight) {
-      if (oldWidget.image.messageId != widget.image.messageId) {
-        _dropThumbnailPicture();
-      }
       _syncImageRequest();
     }
   }
 
-  void _dropThumbnailPicture() {
-    _thumbnailPicture?.dispose();
-    _thumbnailPicture = null;
-  }
-
   @override
   void dispose() {
-    _dropThumbnailPicture();
+    _thumbnailPicture?.dispose();
     _subscription?.cancel();
     widget.transition.status.removeStatusListener(_handleRouteStatus);
     _zoomAnimationController.dispose();
@@ -1070,6 +1084,7 @@ class _GalleryImageViewState extends State<_GalleryImageView>
     final _GalleryFlight? flight;
     switch (status) {
       case AnimationStatus.reverse:
+        _stayAsShown();
         // The thumbnail may have moved since, and so may the image.
         final page = context.findRenderObject();
         flight = page is RenderBox && page.hasSize ? _flightIn(page) : null;
@@ -1080,6 +1095,22 @@ class _GalleryImageViewState extends State<_GalleryImageView>
     }
     if (flight != _flight) {
       setState(() => _flight = flight);
+    }
+  }
+
+  /// Stops what moves the image: a zoom, or its way back from a drag.
+  void _stayAsShown() {
+    _zoomAnimationController.stop();
+    _dismissReturnController.stop();
+    _zoomOnWayOut = _transformationController.value.clone();
+  }
+
+  /// The viewer moves the image by itself too, gliding on after a fling,
+  /// and takes no order to stop.
+  void _keepZoomOnWayOut() {
+    final zoom = _zoomOnWayOut;
+    if (zoom != null && _transformationController.value != zoom) {
+      _transformationController.value = zoom.clone();
     }
   }
 
@@ -1375,6 +1406,11 @@ class _GalleryImageViewState extends State<_GalleryImageView>
   }
 
   void _handleInteractionEnd(ScaleEndDetails details) {
+    // A navigator ends the gestures under way when it closes a page, which
+    // is no finger let go: the image leaves from where it is.
+    if (widget.transition.isClosing) {
+      return;
+    }
     _mayTurnPage = false;
     if (_isDismissing) {
       final pageHeight = _dismissPageSize.height;
@@ -1509,6 +1545,10 @@ class _GalleryImageViewState extends State<_GalleryImageView>
   Widget _buildZoomableImage(BuildContext context) {
     final foregroundColor = ScrimColors.of(context).onScrim;
     final bytes = _bytes;
+    final thumbnailPicture = _thumbnailPicture;
+    final standIn = thumbnailPicture == null
+        ? null
+        : RawImage(image: thumbnailPicture, fit: BoxFit.contain);
 
     final view = Listener(
       onPointerDown: _handlePointerDown,
@@ -1532,20 +1572,13 @@ class _GalleryImageViewState extends State<_GalleryImageView>
           onInteractionEnd: _handleInteractionEnd,
           child: SizedBox.expand(
             child: bytes == null
-                ? Center(child: _buildPlaceholder(foregroundColor))
+                ? standIn ?? Center(child: _buildPlaceholder(foregroundColor))
                 : Image.memory(
                     bytes,
                     fit: BoxFit.contain,
                     gaplessPlayback: true,
-                    frameBuilder: (context, child, frame, _) {
-                      final thumbnailPicture = _thumbnailPicture;
-                      return frame != null || thumbnailPicture == null
-                          ? child
-                          : RawImage(
-                              image: thumbnailPicture,
-                              fit: BoxFit.contain,
-                            );
-                    },
+                    frameBuilder: (context, child, frame, _) =>
+                        frame == null ? standIn ?? child : child,
                     errorBuilder: (context, error, stackTrace) {
                       _reportUndecodable(bytes);
                       return Icon(
