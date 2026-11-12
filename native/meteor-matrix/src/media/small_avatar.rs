@@ -11,7 +11,7 @@
 
 use super::{
     fetch::{Attempts, Copy, fetch_bytes_reserving},
-    image_metadata::clean_image,
+    image_metadata::{clean_image, is_progressive_jpeg},
     images::{CopyLimit, ImageLimits},
     memory_budget::{IMAGE_MEMORY, SHRINKING_MEMORY},
     outgoing_image::{Decoded, declared_size, decode, encode, has_transparency, matching_profile},
@@ -40,6 +40,11 @@ const EXTENSION_THUMBNAIL: CopyLimit = CopyLimit {
     bytes: 1 << 20,
     pixels: 1024 * 1024,
 };
+
+/// A picture is held twice at most: finding out whether it is an animation
+/// may copy it once without what else it carries, and the decoder of a JPEG
+/// reads all of it into a copy of its own.
+pub(super) const HELD_PER_BYTE: u64 = 2;
 
 /// The side to keep a picture at that is shown `width` by `height` physical
 /// pixels large: the smallest that is no smaller, or else the largest.
@@ -78,34 +83,66 @@ fn smaller_size((width, height): (u32, u32), side: u32) -> Option<(u32, u32)> {
     Some((scaled(width), scaled(height)))
 }
 
-/// The memory it takes to decode `bytes` for [`shrink`], read from their
-/// header alone. `None` for what stays as it is: what is small enough, and
-/// what this app cannot decode.
-pub(super) fn shrinking_cost(bytes: &[u8], side: u32) -> Option<u64> {
-    let (dimensions, size) = declared_size(bytes)?;
-    smaller_size(dimensions, side).map(|_| size)
+/// A picture that is to be drawn anew at one of the sides. Small ones, the
+/// animations, and what this app cannot decode are none.
+pub(super) struct Smaller {
+    side: u32,
+    takes: u64,
 }
 
-/// `picture` drawn anew for `side`, or as it came if it is small enough, an
-/// animation, or nothing this app decodes.
-pub(super) fn shrink(picture: Vec<u8>, side: u32, encoding: Encoding) -> Vec<u8> {
-    drawn_smaller(&picture, side, encoding).unwrap_or(picture)
+impl Smaller {
+    /// Read from the header of `picture` and, for the formats that can hold
+    /// frames, from walking its parts; nothing of it is decoded.
+    pub(super) fn of(picture: &[u8], side: u32) -> Option<Self> {
+        let format = image::guess_format(picture).ok()?;
+        let (dimensions, pixels) = declared_size(picture)?;
+        smaller_size(dimensions, side)?;
+        let may_hold_frames = matches!(
+            format,
+            ImageFormat::Gif | ImageFormat::Png | ImageFormat::WebP
+        );
+        // Unless it was read to its end, such a picture may be an animation.
+        let keeps_frames = may_hold_frames
+            && clean_image(format, picture).is_none_or(|cleaned| cleaned.is_animated);
+        if keeps_frames {
+            return None;
+        }
+        let takes = pixels.saturating_add(decoder_keeps(format, picture, dimensions, pixels));
+        Some(Self { side, takes })
+    }
+
+    /// The memory drawing it takes.
+    pub(super) fn takes(&self) -> u64 {
+        self.takes
+    }
+
+    /// `picture` drawn anew, or as it came if it fails to decode.
+    pub(super) fn drawn(&self, picture: Vec<u8>, encoding: Encoding) -> Vec<u8> {
+        drawn_smaller(&picture, self.side, encoding).unwrap_or(picture)
+    }
+}
+
+/// What the decoders hold beside the pixels they give out, at most. Only
+/// the pixels of the others are whole pictures in memory.
+fn decoder_keeps(
+    format: ImageFormat,
+    picture: &[u8],
+    (width, height): (u32, u32),
+    pixels: u64,
+) -> u64 {
+    match format {
+        // Two bytes for every sample of every pass, until the last.
+        ImageFormat::Jpeg if is_progressive_jpeg(picture) => pixels.saturating_mul(2),
+        // Four bytes a pixel of a lossless one before it is given out with
+        // or without its alpha, and less than that of a lossy one's planes.
+        ImageFormat::WebP => u64::from(width) * u64::from(height) * 4,
+        // A byte a pixel for where each one's color is in the palette.
+        ImageFormat::Gif => u64::from(width) * u64::from(height),
+        _ => 0,
+    }
 }
 
 fn drawn_smaller(picture: &[u8], side: u32, encoding: Encoding) -> Option<Vec<u8>> {
-    let format = image::guess_format(picture).ok()?;
-    let may_hold_frames = matches!(
-        format,
-        ImageFormat::Gif | ImageFormat::Png | ImageFormat::WebP
-    );
-    // Unless it was read to its end, such a picture may be an animation.
-    let keeps_frames = match clean_image(format, picture) {
-        Some(cleaned) => cleaned.is_animated,
-        None => may_hold_frames,
-    };
-    if keeps_frames {
-        return None;
-    }
     let Decoded {
         pixels,
         orientation,
@@ -113,6 +150,7 @@ fn drawn_smaller(picture: &[u8], side: u32, encoding: Encoding) -> Option<Vec<u8
         ..
     } = decode(picture)?;
     let (width, height) = smaller_size((pixels.width(), pixels.height()), side)?;
+    crate::crypto::pause::at_while_blocking(DRAWING_A_PICTURE_SMALLER);
     // Averaging brings a photo many times too large near its size much
     // faster than the filter would, which then has little left to lose.
     let nearly = if pixels.width() / 2 >= width && pixels.height() / 2 >= height {
@@ -228,13 +266,18 @@ async fn fetched_small(
         animated: false,
     };
     let within = async |copy: Copy, limit: CopyLimit| {
-        let (bytes, reservation) =
-            fetch_bytes_reserving(net, uri, copy, limit.bytes, &IMAGE_MEMORY, 1, attempts).await?;
+        let (bytes, reservation) = fetch_bytes_reserving(
+            net,
+            uri,
+            copy,
+            limit.bytes,
+            &IMAGE_MEMORY,
+            HELD_PER_BYTE,
+            attempts,
+        )
+        .await?;
         if !limit.admits(&bytes) {
-            return Err(TransferError::new(
-                TransferFailure::TooLarge,
-                "The picture has too many pixels",
-            ));
+            return Err(too_many_pixels());
         }
         Ok((bytes, reservation))
     };
@@ -244,24 +287,43 @@ async fn fetched_small(
         (Err(error), None) => return Err(error),
     };
     crate::crypto::pause::at(HOLDING_A_FETCHED_AVATAR).await;
-    let Some(cost) = shrinking_cost(&picture, side) else {
+    let (picture, smaller) = blocking(move || {
+        let smaller = Smaller::of(&picture, side);
+        (picture, smaller)
+    })
+    .await?;
+    let Some(smaller) = smaller else {
         return Ok(picture);
     };
-    let pixels = SHRINKING_MEMORY.reserve(cost).await;
-    crate::crypto::pause::at(DRAWING_AN_AVATAR_SMALLER).await;
-    let drawing = tokio::task::spawn_blocking(move || {
+    // Waited for with the bytes still counted: nothing that holds a share
+    // of this budget waits for one of the other.
+    let pixels = SHRINKING_MEMORY
+        .reserve_whole(smaller.takes())
+        .await
+        .ok_or_else(too_many_pixels)?;
+    blocking(move || {
         let _held = (reservation, pixels);
-        shrink(picture, side, Encoding::Png)
-    });
-    drawing
+        smaller.drawn(picture, Encoding::Png)
+    })
+    .await
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, TransferError> {
+    tokio::task::spawn_blocking(work)
         .await
         .map_err(|error| TransferError::new(TransferFailure::Unknown, error.to_string()))
 }
 
+fn too_many_pixels() -> TransferError {
+    TransferError::new(TransferFailure::TooLarge, "The picture has too many pixels")
+}
+
 /// Where a test finds a fetched avatar still holding its share of memory.
 pub(super) const HOLDING_A_FETCHED_AVATAR: &str = "media.avatar.fetched";
-/// Where a test finds a fetched avatar about to be drawn smaller.
-pub(super) const DRAWING_AN_AVATAR_SMALLER: &str = "media.avatar.drawing";
+/// Where a test finds a picture decoded and about to be drawn smaller.
+pub(super) const DRAWING_A_PICTURE_SMALLER: &str = "media.picture.drawing";
 
 #[cfg(test)]
 #[path = "small_avatar_tests.rs"]

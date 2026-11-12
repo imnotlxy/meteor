@@ -17,15 +17,16 @@ use meteor_net::{Net, NetError, Retry};
 use reqwest::{Response, Url};
 use ruma::{
     MxcUri,
-    api::{Metadata, client::authenticated_media::get_content},
+    api::{Metadata, client::authenticated_media::get_content, error::ErrorKind as ApiErrorKind},
     events::room::MediaSource,
 };
 use std::{
+    collections::BTreeSet,
     fs::File,
     io::{BufReader, ErrorKind, Read, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -495,6 +496,13 @@ async fn respond(
     copy: Copy,
     attempts: Attempts,
 ) -> Result<Response, TransferError> {
+    let thumbnails = matches!(copy, Copy::Thumbnail { .. }).then(|| net.homeserver());
+    if thumbnails.is_some_and(is_without_thumbnails) {
+        return Err(TransferError::new(
+            TransferFailure::Unsupported,
+            "The server has no thumbnails",
+        ));
+    }
     let url = media_url(net, uri, copy).await?;
     let response = match attempts {
         Attempts::WaitingOutRateLimits => {
@@ -508,7 +516,31 @@ async fn respond(
             .await
         }
     };
-    response.map_err(|error| TransferError::from_net("Download failed", &error))
+    response.map_err(|error| {
+        // The answer of a server to a path it does not have, and not of the
+        // endpoint about one picture.
+        if let (Some(homeserver), Some(ApiErrorKind::Unrecognized)) = (thumbnails, error.api_kind())
+        {
+            WITHOUT_THUMBNAILS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(homeserver.clone());
+        }
+        TransferError::from_net("Download failed", &error)
+    })
+}
+
+/// The servers that said they have no thumbnail endpoint. Asked again for
+/// every picture they would say so every time, before each whole picture
+/// that is fetched, or read from the cache, instead; so they are not asked
+/// again for as long as the app runs.
+static WITHOUT_THUMBNAILS: Mutex<BTreeSet<Url>> = Mutex::new(BTreeSet::new());
+
+fn is_without_thumbnails(homeserver: &Url) -> bool {
+    WITHOUT_THUMBNAILS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(homeserver)
 }
 
 fn too_large() -> TransferError {

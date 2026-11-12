@@ -10,7 +10,7 @@ use super::{
     outgoing_image::{
         DecodeBudget, MAX_DECODED_PIXELS, declares_at_most, decoded_size, decodes_within,
     },
-    small_avatar::{Encoding, shrink, shrinking_cost, side_for},
+    small_avatar::{Encoding, HELD_PER_BYTE, Smaller, side_for},
     transfers::TransferError,
 };
 use futures_util::future::{BoxFuture, FutureExt, Shared, WeakShared};
@@ -42,8 +42,6 @@ const THUMBNAIL_MAX_PIXELS: u64 = 4096 * 4096;
 
 /// Where a test finds a fetched image still holding its share of memory.
 pub(super) const HOLDING_A_FETCHED_IMAGE: &str = "media.image.fetched";
-/// Where a test finds a fetched image about to be drawn smaller, if it is.
-pub(super) const SHRINKING_A_FETCHED_IMAGE: &str = "media.image.shrinking";
 /// Where a test finds an attached thumbnail about to be decoded.
 pub(super) const CHECKING_AN_ATTACHED_THUMBNAIL: &str = "media.image.checking";
 
@@ -515,9 +513,10 @@ impl Media {
                 .map_err(|error| TransferError::new(TransferFailure::NotFound, error.to_string()));
         }
         // Decrypting makes a plaintext as long as the ciphertext beside it.
-        let held_per_byte = match request.source {
-            MediaSource::Plain(_) => 1,
-            MediaSource::Encrypted(_) => 2,
+        let held_per_byte = match (&request.source, request.shrink) {
+            (MediaSource::Plain(_), None) => 1,
+            (MediaSource::Plain(_), Some(_)) => HELD_PER_BYTE,
+            (MediaSource::Encrypted(_), _) => 2,
         };
         let uri = uri_of(&request.source);
         let (fetched, reservation) = fetch_bytes_reserving(
@@ -533,7 +532,8 @@ impl Media {
         crate::crypto::pause::at(HOLDING_A_FETCHED_IMAGE).await;
         let source = request.source.clone();
         let tasks = &self.inner.tasks;
-        let plain = tasks
+        let shrink = request.shrink;
+        let (plain, smaller) = tasks
             .run_blocking(move || {
                 let plain = match source {
                     MediaSource::Plain(_) => fetched,
@@ -546,26 +546,26 @@ impl Media {
                 if !declares_at_most(&plain, limit.pixels) {
                     return Err(too_large_for_its_kind());
                 }
-                Ok(plain)
+                let smaller = shrink.and_then(|side| Smaller::of(&plain, side));
+                Ok((plain, smaller))
             })
             .await
             .unwrap_or_else(|| Err(account_ended()))?;
         // Waited for with the bytes still counted: nothing that holds a
         // share of this budget waits for one of the other.
-        let pixels = match request.shrink {
-            Some(side) => match shrinking_cost(&plain, side) {
-                Some(cost) => Some((side, limits.shrinking.reserve(cost).await)),
-                None => None,
-            },
+        let pixels = match &smaller {
+            Some(smaller) => {
+                let fitting = limits.shrinking.reserve_whole(smaller.takes()).await;
+                Some(fitting.ok_or_else(too_large_for_its_kind)?)
+            }
             None => None,
         };
-        crate::crypto::pause::at(SHRINKING_A_FETCHED_IMAGE).await;
         let cache = self.inner.images.clone();
         tasks
             .run_blocking(move || {
-                let _reservation = reservation;
-                let kept = match pixels {
-                    Some((side, _reservation)) => shrink(plain, side, Encoding::Smallest),
+                let _held = (reservation, pixels);
+                let kept = match smaller {
+                    Some(smaller) => smaller.drawn(plain, Encoding::Smallest),
                     None => plain,
                 };
                 if kept.len() <= MAX_CACHED_IMAGE_BYTES

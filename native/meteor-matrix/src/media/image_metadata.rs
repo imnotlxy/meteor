@@ -115,6 +115,31 @@ fn clean_jpeg(bytes: &[u8]) -> Option<CleanedImage<'_>> {
     }
 }
 
+/// Whether a JPEG holds its picture in passes over all of it. A decoder then
+/// keeps every coefficient of the picture until the last pass is read.
+pub(super) fn is_progressive_jpeg(bytes: &[u8]) -> bool {
+    const START_OF_SCAN: u8 = 0xDA;
+    const TABLES_AND_ARITHMETIC: [u8; 3] = [0xC4, 0xC8, 0xCC];
+    let mut rest = bytes.get(2..).unwrap_or_default();
+    loop {
+        let [0xFF, marker, high, low, ..] = *rest else {
+            return false;
+        };
+        match marker {
+            // A fill byte before the marker.
+            0xFF => rest = &rest[1..],
+            START_OF_SCAN => return false,
+            0xC0..=0xCF if !TABLES_AND_ARITHMETIC.contains(&marker) => {
+                return matches!(marker, 0xC2 | 0xC6 | 0xCA | 0xCE);
+            }
+            _ => {
+                let length = usize::from(u16::from_be_bytes([high, low]));
+                rest = rest.get(2 + length..).unwrap_or_default();
+            }
+        }
+    }
+}
+
 /// Of the application segments only JFIF (APP0), Adobe's colour transform
 /// (APP14) and the colour profile (APP2) change how the pixels look. Vendors
 /// put anything into the others, so those are not kept on the chance that

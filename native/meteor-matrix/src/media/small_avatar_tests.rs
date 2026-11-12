@@ -6,7 +6,7 @@ use crate::{
     media::test_server::{BodyEnd, Content, HeldBody, Rig, camera_photo, write_pattern_file},
 };
 use image::{
-    Delay, Frame, GenericImageView, Rgb, RgbImage, Rgba, RgbaImage,
+    Delay, DynamicImage, Frame, GenericImageView, Rgb, RgbImage, Rgba, RgbaImage,
     codecs::{gif::GifEncoder, jpeg::JpegEncoder},
 };
 use ruma::OwnedMxcUri;
@@ -35,6 +35,34 @@ fn size_of(picture: &[u8]) -> (u32, u32) {
 
 fn format_of(picture: &[u8]) -> Option<ImageFormat> {
     image::guess_format(picture).ok()
+}
+
+fn shrink(picture: Vec<u8>, side: u32, encoding: Encoding) -> Vec<u8> {
+    match Smaller::of(&picture, side) {
+        Some(smaller) => smaller.drawn(picture, encoding),
+        None => picture,
+    }
+}
+
+fn taken_to_shrink(picture: &[u8], side: u32) -> Option<u64> {
+    Smaller::of(picture, side).map(|smaller| smaller.takes())
+}
+
+fn written(picture: &DynamicImage, format: ImageFormat) -> Vec<u8> {
+    let mut bytes = Cursor::new(Vec::new());
+    if let Err(error) = picture.write_to(&mut bytes, format) {
+        panic!("{error}");
+    }
+    bytes.into_inner()
+}
+
+/// The answer of a server that has no such endpoint.
+fn no_thumbnails_at_all(rig: &Rig) {
+    rig.server.fail_next(
+        "/thumbnail/",
+        "404 Not Found",
+        json!({ "errcode": "M_UNRECOGNIZED", "error": "Unrecognized request" }),
+    );
 }
 
 fn no_thumbnail(rig: &Rig) {
@@ -90,11 +118,11 @@ fn what_is_small_enough_or_no_picture_stays_as_it_came() {
     let small = png(128, 100);
     let text = b"no picture at all".to_vec();
 
-    assert_eq!(shrinking_cost(&small, 128), None);
+    assert_eq!(taken_to_shrink(&small, 128), None);
     assert_eq!(shrink(small.clone(), 128, Encoding::Png), small);
-    assert_eq!(shrinking_cost(&text, 128), None);
+    assert_eq!(taken_to_shrink(&text, 128), None);
     assert_eq!(shrink(text.clone(), 128, Encoding::Png), text);
-    assert_eq!(shrinking_cost(&png(300, 200), 128), Some(300 * 200 * 3));
+    assert_eq!(taken_to_shrink(&png(300, 200), 128), Some(300 * 200 * 3));
 }
 
 #[test]
@@ -299,7 +327,7 @@ async fn an_avatar_holds_its_share_of_what_images_take_until_it_is_drawn() {
     rig.server.serve("face", Content::bytes(bytes.into_inner()));
     let (free, free_for_pixels) = (IMAGE_MEMORY.available(), SHRINKING_MEMORY.available());
     let holding = pause::arm(HOLDING_A_FETCHED_AVATAR);
-    let drawing = pause::arm(DRAWING_AN_AVATAR_SMALLER);
+    let drawing = pause::arm(DRAWING_A_PICTURE_SMALLER);
 
     let looked = async {
         holding.until_arrived().await;
@@ -319,8 +347,135 @@ async fn an_avatar_holds_its_share_of_what_images_take_until_it_is_drawn() {
 
     let kibibytes = |bytes: u64| bytes.div_ceil(1024) * 1024;
     assert_eq!(fetched.as_deref().map(size_of), Ok((192, 128)));
-    assert_eq!(held_fetched, kibibytes(size));
-    assert_eq!(held_drawing, (kibibytes(size), kibibytes(300 * 200 * 3)));
+    assert_eq!(held_fetched, kibibytes(size * HELD_PER_BYTE));
+    assert_eq!(
+        held_drawing,
+        (kibibytes(size * HELD_PER_BYTE), kibibytes(300 * 200 * 3))
+    );
     assert_eq!(IMAGE_MEMORY.available(), free);
     assert_eq!(SHRINKING_MEMORY.available(), free_for_pixels);
+}
+
+/// What is reserved for drawing a picture smaller is what the test of it
+/// measures the heap against, for each decoder that holds a whole picture.
+#[cfg(target_os = "linux")]
+#[test]
+fn drawing_a_picture_smaller_holds_no_more_than_it_is_said_to_take() {
+    use crate::media::heap_peak::{peak_growth, start_measuring};
+    // The small pictures on the way, and what the encoders hold of them.
+    const NOISE: u64 = 3 << 19;
+    let photo = camera_photo();
+    let pixels = match image::load_from_memory(&photo) {
+        Ok(pixels) => pixels.thumbnail_exact(1500, 2000),
+        Err(error) => panic!("{error}"),
+    };
+    let see_through = DynamicImage::ImageRgba8(pixels.to_rgba8());
+    let pictures = [
+        ("jpeg", photo),
+        ("png", written(&pixels, ImageFormat::Png)),
+        ("webp", written(&pixels, ImageFormat::WebP)),
+        ("webp with alpha", written(&see_through, ImageFormat::WebP)),
+        ("gif", written(&pixels, ImageFormat::Gif)),
+        ("bmp", written(&pixels, ImageFormat::Bmp)),
+    ];
+    drop((pixels, see_through));
+
+    for (name, picture) in pictures {
+        let Some(smaller) = Smaller::of(&picture, 128) else {
+            panic!("{name} stays as it is");
+        };
+        let size = picture.len() as u64;
+
+        let start = start_measuring();
+        let small = smaller.drawn(picture, Encoding::Smallest);
+        let added = peak_growth(start) as u64;
+
+        assert!(small.len() < 128 << 10, "{name}: {}", small.len());
+        let said = smaller.takes() + size * (HELD_PER_BYTE - 1);
+        assert!(added <= said + NOISE, "{name}: {added} of {said}");
+    }
+}
+
+/// A JPEG that says it comes in passes, which is all its header has to say
+/// for what decoding it would take.
+fn progressive(mut jpeg: Vec<u8>) -> Vec<u8> {
+    const BASELINE_FRAME: [u8; 2] = [0xFF, 0xC0];
+    const PROGRESSIVE_FRAME: [u8; 2] = [0xFF, 0xC2];
+    let frame = jpeg.windows(2).position(|marker| marker == BASELINE_FRAME);
+    let Some(frame) = frame else {
+        panic!("no frame");
+    };
+    jpeg[frame..frame + 2].copy_from_slice(&PROGRESSIVE_FRAME);
+    jpeg
+}
+
+#[test]
+fn a_photo_that_comes_in_passes_takes_what_its_decoder_keeps_of_them() {
+    let photo = RgbImage::from_pixel(600, 400, Rgb([10, 200, 90]));
+    let baseline = written(&DynamicImage::ImageRgb8(photo), ImageFormat::Jpeg);
+    let in_passes = progressive(baseline.clone());
+
+    assert_eq!(taken_to_shrink(&baseline, 128), Some(600 * 400 * 3));
+    assert_eq!(taken_to_shrink(&in_passes, 128), Some(600 * 400 * 3 * 3));
+}
+
+/// Nothing reads a picture at a part of its size, so one whose pixels take
+/// more than all the memory there is for them goes undrawn, and unshown.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_avatar_whose_pixels_take_more_than_there_is_for_them_is_not_decoded() {
+    use crate::media::heap_peak::{peak_growth, start_measuring};
+    let rig = Rig::start("avatar-beyond-pixels").await;
+    let flat = RgbaImage::from_pixel(6000, 6000, Rgba([40, 90, 200, 255]));
+    let picture = written(&DynamicImage::ImageRgba8(flat), ImageFormat::Png);
+    let size = picture.len();
+    assert_eq!(taken_to_shrink(&picture, 128), Some(6000 * 6000 * 4));
+    rig.server.serve("face", Content::bytes(picture));
+    let free = SHRINKING_MEMORY.available();
+    assert!(free < 6000 * 6000 * 4);
+
+    let start = start_measuring();
+    let fetched = small_avatar(rig.net(), &face(), 128, AvatarReach::Picture).await;
+    let once = small_avatar_once(rig.net(), &face(), 128).await;
+    let added = peak_growth(start);
+
+    assert_eq!(fetched, None);
+    assert!(once.is_err());
+    assert_eq!(rig.server.count("/download/"), 2);
+    assert!(added < size * 3 + (8 << 20), "{added}");
+    assert_eq!(SHRINKING_MEMORY.available(), free);
+    assert_eq!(IMAGE_MEMORY.available(), 256 << 20);
+}
+
+#[tokio::test]
+async fn a_server_that_says_it_has_no_thumbnails_is_not_asked_for_one_again() {
+    let rig = Rig::start("avatar-no-thumbnails-at-all").await;
+    rig.server.serve("face", Content::bytes(png(300, 200)));
+    rig.server.serve("other", Content::bytes(png(200, 300)));
+    let other = OwnedMxcUri::from("mxc://localhost/other");
+    no_thumbnails_at_all(&rig);
+
+    let first = small_avatar(rig.net(), &face(), 128, AvatarReach::Picture).await;
+    let second = small_avatar(rig.net(), &other, 128, AvatarReach::Picture).await;
+    let beside = small_avatar(rig.net(), &other, 128, AvatarReach::SmallThumbnail).await;
+
+    assert_eq!(first.as_deref().map(size_of), Some((192, 128)));
+    assert_eq!(second.as_deref().map(size_of), Some((128, 192)));
+    assert_eq!(beside, None);
+    assert_eq!(rig.server.count("/thumbnail/"), 1);
+    assert_eq!(rig.server.count("/download/"), 2);
+}
+
+#[tokio::test]
+async fn a_server_without_the_thumbnail_of_one_picture_is_asked_for_the_next() {
+    let rig = Rig::start("avatar-no-thumbnail-of-one").await;
+    rig.server.serve("face", Content::bytes(png(300, 200)));
+    no_thumbnail(&rig);
+
+    let first = small_avatar(rig.net(), &face(), 128, AvatarReach::Picture).await;
+    let second = small_avatar(rig.net(), &face(), 128, AvatarReach::Picture).await;
+
+    assert!(first.is_some() && second.is_some());
+    assert_eq!(rig.server.count("/thumbnail/"), 2);
+    assert_eq!(rig.server.count("/download/"), 1);
 }

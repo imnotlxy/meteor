@@ -5,6 +5,7 @@
 use super::{
     super::{
         memory_budget::MemoryBudget,
+        small_avatar::DRAWING_A_PICTURE_SMALLER,
         test_server::{BodyEnd, Content, HeldBody, Rig, camera_photo, write_pattern_file},
     },
     *,
@@ -32,6 +33,10 @@ fn plain(id: &str) -> MediaSource {
 
 fn budget(bytes: u64) -> &'static MemoryBudget {
     Box::leak(Box::new(MemoryBudget::new(bytes)))
+}
+
+fn limits_of(bytes: u64) -> ImageLimits {
+    limits(bytes, budget(64 * MEBIBYTE))
 }
 
 /// Every kind of copy held to `bytes`, sharing `memory`.
@@ -355,6 +360,59 @@ async fn an_avatar_larger_in_bytes_than_an_original_may_be_is_refused() {
     );
 }
 
+/// A picture is only ever decoded whole, so there is no drawing one whose
+/// pixels are more than all the memory that pixels may take.
+#[tokio::test]
+async fn an_avatar_whose_pixels_take_more_than_there_is_for_them_is_refused() {
+    let mut limits = limits_of(64 * MEBIBYTE);
+    // The pixels of the picture make 175.8 KiB.
+    let (fits, lacks_a_unit) = (budget(176 << 10), budget(175 << 10));
+    limits.shrinking = lacks_a_unit;
+    let rig = rig_within("image-avatar-beyond-pixels", limits).await;
+    rig.server.serve("face", Content::bytes(png(300, 200)));
+
+    let refused = rig.media.avatar_image("mxc://localhost/face", 64, 64).await;
+
+    assert_eq!(
+        refused.err().map(|error| error.code),
+        Some(ErrorCode::TooLarge)
+    );
+    assert_eq!(kept_images(&rig), Vec::<Vec<u8>>::new());
+    assert_eq!(lacks_a_unit.available(), 175 << 10);
+
+    let mut limits = limits_of(64 * MEBIBYTE);
+    limits.shrinking = fits;
+    let rig = rig_within("image-avatar-within-pixels", limits).await;
+    rig.server.serve("face", Content::bytes(png(300, 200)));
+    let shown = rig.media.avatar_image("mxc://localhost/face", 64, 64).await;
+    assert_eq!(shown.ok().flatten().as_deref().map(size_of), Some((96, 64)));
+}
+
+#[tokio::test]
+async fn a_server_that_says_it_has_no_thumbnails_is_asked_for_whole_images_from_then_on() {
+    let rig = Rig::start("image-no-thumbnails-at-all").await;
+    rig.server.serve("face", Content::bytes(png(300, 200)));
+    rig.server.serve("other", Content::bytes(png(200, 300)));
+    rig.server.fail_next(
+        "/thumbnail/",
+        "404 Not Found",
+        serde_json::json!({ "errcode": "M_UNRECOGNIZED", "error": "Unrecognized request" }),
+    );
+
+    let first = rig.media.avatar_image("mxc://localhost/face", 64, 64).await;
+    let again = rig.media.avatar_image("mxc://localhost/face", 64, 64).await;
+    let other = rig
+        .media
+        .avatar_image("mxc://localhost/other", 64, 64)
+        .await;
+
+    assert_eq!(first.ok().flatten().as_deref().map(size_of), Some((96, 64)));
+    assert_eq!(again.ok().flatten().as_deref().map(size_of), Some((96, 64)));
+    assert_eq!(other.ok().flatten().as_deref().map(size_of), Some((64, 96)));
+    assert_eq!(rig.server.count("/thumbnail/"), 1);
+    assert_eq!(rig.server.count("/download/"), 2);
+}
+
 #[tokio::test]
 async fn an_avatar_being_drawn_smaller_holds_its_bytes_and_its_pixels() {
     let memory = budget(64 * MEBIBYTE);
@@ -373,7 +431,7 @@ async fn an_avatar_being_drawn_smaller_holds_its_bytes_and_its_pixels() {
     let size = picture.len() as u64;
     assert!(size > 1024, "{size}");
     rig.server.serve("face", Content::bytes(picture));
-    let drawing = pause::arm(SHRINKING_A_FETCHED_IMAGE);
+    let drawing = pause::arm(DRAWING_A_PICTURE_SMALLER);
 
     let looked = async {
         drawing.until_arrived().await;
@@ -392,7 +450,10 @@ async fn an_avatar_being_drawn_smaller_holds_its_bytes_and_its_pixels() {
         shown.ok().flatten().as_deref().map(size_of),
         Some((192, 128))
     );
-    assert_eq!(held, (kibibytes(size), kibibytes(300 * 200 * 3)));
+    assert_eq!(
+        held,
+        (kibibytes(size * HELD_PER_BYTE), kibibytes(300 * 200 * 3))
+    );
     assert_eq!(memory.available(), 64 * MEBIBYTE);
     assert_eq!(shrinking.available(), 64 * MEBIBYTE);
 }

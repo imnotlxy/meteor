@@ -17,8 +17,8 @@ pub(super) static IMAGE_MEMORY: MemoryBudget = MemoryBudget::new(IMAGE_MEMORY_BY
 /// What the pixels of pictures being made smaller may hold beside that. It
 /// is a budget of its own because a picture waits for its share of it while
 /// still holding what it took for its bytes: taken from the same one, a few
-/// of them holding their bytes could wait for each other's forever. Pixels
-/// that take more than all of it wait for all of it, and are decoded alone.
+/// of them holding their bytes could wait for each other's forever. A picture
+/// whose pixels take more than all of it is not decoded at all.
 const SHRINKING_MEMORY_BYTES: u64 = 128 << 20;
 
 pub(super) static SHRINKING_MEMORY: MemoryBudget = MemoryBudget::new(SHRINKING_MEMORY_BYTES);
@@ -49,6 +49,15 @@ impl MemoryBudget {
         Reservation {
             _permit: self.units.acquire_many(units).await.ok(),
         }
+    }
+
+    /// [`MemoryBudget::reserve`] for what has to fit whole: `None` for more
+    /// than the whole budget, which no wait would make room for.
+    pub(super) async fn reserve_whole(&'static self, bytes: u64) -> Option<Reservation> {
+        if bytes.div_ceil(UNIT) > u64::from(self.capacity) {
+            return None;
+        }
+        Some(self.reserve(bytes).await)
     }
 
     #[cfg(test)]
@@ -86,5 +95,14 @@ mod tests {
         drop(all);
         let _byte = BUDGET.reserve(1).await;
         assert_eq!(BUDGET.available(), 9 * KIBIBYTE);
+    }
+
+    #[tokio::test]
+    async fn what_has_to_fit_whole_is_refused_when_it_is_more_than_the_whole_budget() {
+        static BUDGET: MemoryBudget = MemoryBudget::new(10 * KIBIBYTE);
+        let all = BUDGET.reserve_whole(10 * KIBIBYTE).await;
+        assert!(all.is_some());
+        assert_eq!(BUDGET.available(), 0);
+        assert!(BUDGET.reserve_whole(10 * KIBIBYTE + 1).await.is_none());
     }
 }

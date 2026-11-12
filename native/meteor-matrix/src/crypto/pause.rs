@@ -9,6 +9,18 @@ pub(crate) async fn at(_point: &'static str) {}
 #[cfg(not(test))]
 pub(crate) async fn at_of(_point: &'static str, _of: impl FnOnce() -> String) {}
 
+/// [`at`] for work on a blocking thread.
+#[cfg(not(test))]
+pub(crate) fn at_while_blocking(_point: &'static str) {}
+
+#[cfg(test)]
+pub(crate) fn at_while_blocking(point: &'static str) {
+    // What is tried without a runtime has no one to stop it.
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.block_on(at(point));
+    }
+}
+
 #[cfg(not(test))]
 pub(crate) fn fails(_point: &'static str) -> bool {
     false
