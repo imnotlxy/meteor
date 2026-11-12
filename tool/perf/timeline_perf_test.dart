@@ -19,6 +19,7 @@ import 'package:meteor/pages/chat_room/media/message_media.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/native_timeline.dart';
+import 'package:meteor/widgets/message_image_preview.dart';
 
 import 'perf_app.dart';
 
@@ -136,8 +137,15 @@ void main() {
     Future<Offset> imageInView() async {
       while (true) {
         final list = tester.getRect(chatScrollable()).deflate(48);
-        for (final image in find.byType(ImageMessageContent).evaluate()) {
-          final box = image.renderObject! as RenderBox;
+        final pictures = find.descendant(
+          of: find.byWidgetPredicate(
+            (widget) =>
+                widget is ImageMessageContent && !widget.message.isSticker,
+          ),
+          matching: find.byType(MessageImagePreview),
+        );
+        for (final picture in pictures.evaluate()) {
+          final box = picture.renderObject! as RenderBox;
           final middle = box.localToGlobal(box.size.center(Offset.zero));
           if (list.contains(middle)) {
             return middle;
