@@ -260,6 +260,13 @@ class MeteorApp {
   /// Comes in the way the window's events do, because the binding marks the
   /// test's own touches with a crosshair, which would end up in [shot].
   Future<void> _touch(PointerEvent event) async {
+    _send(event);
+    await _tester.pump();
+  }
+
+  /// Hands [event] to the app without a frame after it, so that the next
+  /// event meets the screen as this one found it.
+  void _send(PointerEvent event) {
     final binding = _tester.binding;
     binding.shouldPropagateDevicePointerEvents = true;
     binding.handlePointerEventForSource(
@@ -267,7 +274,6 @@ class MeteorApp {
       source: TestBindingEventSource.device,
     );
     binding.shouldPropagateDevicePointerEvents = false;
-    await _tester.pump();
   }
 
   /// Right-clicks [finder] with a mouse that comes and goes with the click,
@@ -282,8 +288,15 @@ class MeteorApp {
       null,
       kSecondaryButton,
     );
+    await _touch(mouse.addPointer(location: _tester.getCenter(finder)));
+    // The frame the mouse arrived with may have moved what it aims at, as a
+    // message moves while the composer closes over what it replied to. The
+    // button goes down where the target is on the screen now, with no frame
+    // in between: a hand follows what it sees.
     final position = _tester.getCenter(finder);
-    await _touch(mouse.addPointer(location: position));
+    if (position != mouse.location) {
+      _send(mouse.hover(position));
+    }
     await _touch(mouse.down(position));
     await _touch(mouse.up());
     await _touch(mouse.removePointer());

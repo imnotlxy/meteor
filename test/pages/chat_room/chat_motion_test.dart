@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -617,6 +618,83 @@ void main() {
         _chipColor(tester, '❤️'),
         Theme.of(tester.element(_chip('❤️'))).colorScheme.primaryContainer,
       );
+    });
+  });
+
+  testWidgets('a message that eases in is where it is painted for a pointer '
+      'and for a screen reader', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final timeline = await openRoom(tester, messages: [_first, _second]);
+    final body = find.textContaining('Body of third');
+    Rect readRect() {
+      var node = tester.getSemantics(body);
+      var rect = node.rect;
+      for (; node.parent != null; node = node.parent!) {
+        final transform = node.transform;
+        if (transform != null) {
+          rect = MatrixUtils.transformRect(transform, rect);
+        }
+      }
+      return rect;
+    }
+
+    await deliver(tester, timeline, [_first, _second, _third]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 30));
+    final rise = _riseLeft(tester, 'third');
+    expect(rise, greaterThan(2));
+    final painted = tester.getRect(body);
+    final read = readRect();
+    final belowItsPlace = painted.bottomCenter - const Offset(0, 1);
+    final hit = tester.hitTestOnBinding(belowItsPlace);
+
+    await tester.pumpAndSettle();
+    final settled = tester.getRect(body);
+    expect(painted, settled.shift(Offset(0, rise)));
+    expect(settled.contains(belowItsPlace), isFalse);
+    expect(
+      hit.path.map((entry) => entry.target),
+      contains(tester.renderObject(body)),
+    );
+    expect(read.top, moreOrLessEquals(readRect().top + rise, epsilon: 0.01));
+    semantics.dispose();
+  });
+
+  group('a right-click opens the menu of a message', () {
+    Future<void> rightClick(WidgetTester tester, String id) async {
+      await tester.tap(
+        find.textContaining('Body of $id').first,
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('that is easing in', (tester) async {
+      final timeline = await openRoom(tester, messages: [_first, _second]);
+      await deliver(tester, timeline, [_first, _second, _third]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(_entrance(tester, 'third')!.opacity.value, lessThan(1));
+
+      await rightClick(tester, 'third');
+
+      expect(find.text('Reply'), findsOneWidget);
+    });
+
+    testWidgets('above a preview that is closing', (tester) async {
+      await openRoom(tester, messages: [_first, _second]);
+      await replyTo(tester, 'first');
+      await tester.pumpAndSettle();
+      final open = _previewStripHeight(tester);
+      await tester.tap(find.byTooltip('Cancel reply'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 75));
+      expect(_previewStripHeight(tester), inExclusiveRange(0, open));
+
+      await rightClick(tester, 'second');
+
+      expect(find.text('Reply'), findsOneWidget);
     });
   });
 
