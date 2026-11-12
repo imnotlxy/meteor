@@ -11,23 +11,47 @@ import 'package:meteor/widgets/veil_transition.dart';
 /// placeholder. [onHistoryChanged] tells, whenever pages open or close in the
 /// pane, whether the pane wants to handle back: to close a page, or because
 /// the shown page asks for it.
-class DetailPaneNavigator extends StatelessWidget {
+///
+/// While [hasFocusableContent] is false and no page is open, the pane takes
+/// no keyboard focus: a route is given the focus when it comes to the top,
+/// and one with nothing in it to focus keeps Tab from ever leaving it.
+class DetailPaneNavigator extends StatefulWidget {
   const DetailPaneNavigator({
     required this.navigatorKey,
     required this.onHistoryChanged,
+    required this.hasFocusableContent,
     required this.child,
     super.key,
   });
 
   final GlobalKey<NavigatorState> navigatorKey;
   final ValueChanged<bool> onHistoryChanged;
+  final bool hasFocusableContent;
   final Widget child;
+
+  @override
+  State<DetailPaneNavigator> createState() => _DetailPaneNavigatorState();
+}
+
+class _DetailPaneNavigatorState extends State<DetailPaneNavigator> {
+  // The navigator goes along from one layout to another with the pages open
+  // in it, while this state starts anew.
+  late final _hasPages = ValueNotifier(
+    widget.navigatorKey.currentState?.canPop() ?? false,
+  );
+  late final _pages = _PagesObserver(_hasPages);
+
+  @override
+  void dispose() {
+    _hasPages.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return EnclosingRouteScope(
       child: _DetailPaneRootContent(
-        content: child,
+        content: widget.child,
         // The app learns about back handling from the route holding the
         // pane, whose pop scope follows these notifications; one from the
         // pane telling it there is nothing to pop would override that.
@@ -35,8 +59,8 @@ class DetailPaneNavigator extends StatelessWidget {
           onNotification: (notification) {
             // A page's own pop scope tells only about that page, even while
             // there are pages to close under it.
-            final canPop = navigatorKey.currentState?.canPop() ?? false;
-            onHistoryChanged(notification.canHandlePop || canPop);
+            final canPop = widget.navigatorKey.currentState?.canPop() ?? false;
+            widget.onHistoryChanged(notification.canHandlePop || canPop);
             return true;
           },
           // A route's barrier hides from assistive technology whatever was
@@ -44,22 +68,57 @@ class DetailPaneNavigator extends StatelessWidget {
           // is the list beside the pane.
           child: Semantics(
             container: true,
-            child: Navigator(
-              key: navigatorKey,
-              onGenerateInitialRoutes: (navigator, initialRoute) => [
-                PageRouteBuilder<void>(
-                  transitionDuration: Duration.zero,
-                  reverseTransitionDuration: Duration.zero,
-                  pageBuilder: (context, animation, secondaryAnimation) =>
-                      const _DetailPaneRoot(),
-                ),
-              ],
+            // A page asks for the focus when it is first built, so the pane
+            // has to accept it by then: the history tells of the page as it
+            // is pushed, [onHistoryChanged] only a frame later.
+            child: ValueListenableBuilder(
+              valueListenable: _hasPages,
+              builder: (context, hasPages, navigator) => ExcludeFocus(
+                excluding: !widget.hasFocusableContent && !hasPages,
+                child: navigator!,
+              ),
+              child: Navigator(
+                key: widget.navigatorKey,
+                observers: [_pages],
+                onGenerateInitialRoutes: (navigator, initialRoute) => [
+                  PageRouteBuilder<void>(
+                    transitionDuration: Duration.zero,
+                    reverseTransitionDuration: Duration.zero,
+                    pageBuilder: (context, animation, secondaryAnimation) =>
+                        const _DetailPaneRoot(),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
       ),
     );
   }
+}
+
+/// Tells whether pages are open over the pane's root.
+class _PagesObserver extends NavigatorObserver {
+  _PagesObserver(this._hasPages);
+
+  final ValueNotifier<bool> _hasPages;
+
+  void _update() => _hasPages.value = navigator?.canPop() ?? false;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _update();
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _update();
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _update();
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) =>
+      _update();
 }
 
 /// Routes build their page once, so the root page reads its content from

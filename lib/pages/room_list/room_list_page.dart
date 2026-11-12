@@ -863,64 +863,79 @@ class _RoomListPageState extends State<RoomListPage>
       backgroundColor: colorScheme.surfaceContainer,
       body: Row(
         children: [
-          _buildNavigationRail(backgroundColor: Colors.transparent),
+          // Tab walks the panes as they are laid out, and inside the list
+          // its rows from the top; reading order over everything at once
+          // jumps between them, as the controls differ in height.
+          FocusTraversalGroup(
+            child: _buildNavigationRail(backgroundColor: Colors.transparent),
+          ),
           Expanded(
             flex: _leftPaneFlex,
-            child: Column(
-              children: [
-                Expanded(
-                  child: IndexedStack(
-                    index: _section.index,
-                    children: [
-                      Column(
-                        children: [
-                          // Lines the title up with the chat header inside the
-                          // inset detail pane.
-                          const SizedBox(height: 8),
-                          _RoomListHeader(
-                            onSearchAllMessages: () =>
-                                unawaited(_openGlobalSearch('')),
-                            onOpenSettings: _openSettings,
-                          ),
-                          if (_selectedRoom == null)
-                            const VoicePlaybackBar(inset: true),
-                          RoomSearchBar(
-                            controller: _searchController,
-                            action: _buildNewChatButton(),
-                          ),
-                          _buildFilterBar(),
-                          Expanded(child: _buildRoomListBody(isTwoPane: true)),
-                        ],
-                      ),
-                      _buildSpacesPane(isTwoPane: true, hasRail: true),
-                    ],
+            child: FocusTraversalGroup(
+              child: Column(
+                children: [
+                  Expanded(
+                    child: IndexedStack(
+                      index: _section.index,
+                      children: [
+                        Column(
+                          children: [
+                            // Lines the title up with the chat header inside the
+                            // inset detail pane.
+                            const SizedBox(height: 8),
+                            FocusTraversalGroup(
+                              child: _RoomListHeader(
+                                onSearchAllMessages: () =>
+                                    unawaited(_openGlobalSearch('')),
+                                onOpenSettings: _openSettings,
+                              ),
+                            ),
+                            if (_selectedRoom == null)
+                              const VoicePlaybackBar(inset: true),
+                            RoomSearchBar(
+                              controller: _searchController,
+                              action: _buildNewChatButton(),
+                            ),
+                            FocusTraversalGroup(child: _buildFilterBar()),
+                            Expanded(
+                              child: FocusTraversalGroup(
+                                child: _buildRoomListBody(isTwoPane: true),
+                              ),
+                            ),
+                          ],
+                        ),
+                        _buildSpacesPane(isTwoPane: true, hasRail: true),
+                      ],
+                    ),
                   ),
-                ),
-                const CallMiniBarSlot(
-                  padding: EdgeInsetsDirectional.fromSTEB(8, 4, 0, 8),
-                  bottomSafeArea: true,
-                ),
-              ],
+                  const CallMiniBarSlot(
+                    padding: EdgeInsetsDirectional.fromSTEB(8, 4, 0, 8),
+                    bottomSafeArea: true,
+                  ),
+                ],
+              ),
             ),
           ),
           Expanded(
             flex: _rightPaneFlex,
-            child: Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(0, 8, 8, 8),
-              child: Material(
-                color: colorScheme.surface,
-                clipBehavior: Clip.antiAlias,
-                shape: const RoundedRectangleBorder(
-                  borderRadius: BorderRadius.all(Radius.circular(24)),
-                ),
-                child: PopScope(
-                  canPop: !_detailPaneHandlesBack,
-                  onPopInvokedWithResult: (didPop, result) {
-                    if (!didPop) {
-                      unawaited(_detailNavigator?.maybePop());
-                    }
-                  },
-                  child: _buildDetailPaneNavigator(),
+            child: FocusTraversalGroup(
+              child: Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(0, 8, 8, 8),
+                child: Material(
+                  color: colorScheme.surface,
+                  clipBehavior: Clip.antiAlias,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(24)),
+                  ),
+                  child: PopScope(
+                    canPop: !_detailPaneHandlesBack,
+                    onPopInvokedWithResult: (didPop, result) {
+                      if (!didPop) {
+                        unawaited(_detailNavigator?.maybePop());
+                      }
+                    },
+                    child: _buildDetailPaneNavigator(),
+                  ),
                 ),
               ),
             ),
@@ -934,6 +949,7 @@ class _RoomListPageState extends State<RoomListPage>
     return DetailPaneNavigator(
       navigatorKey: _detailNavigatorKey,
       onHistoryChanged: _onDetailPaneHistoryChanged,
+      hasFocusableContent: _selectedRoom != null,
       child: _buildDetailPaneRoot(),
     );
   }
@@ -1486,6 +1502,12 @@ class _RoomListPageState extends State<RoomListPage>
       _recentRoomIds.removeLast();
     }
     final wasMarkedUnread = (_findRoom(room.id) ?? room).isMarkedUnread;
+    // Beside the list the keyboard goes on to the room it opened. Where
+    // typing brings up a keyboard on the screen, that would cover the room
+    // each time one is only looked into.
+    if (isTwoPane && isDesktopPlatform(Theme.of(context).platform)) {
+      _focusComposerOnOpenRoomId = room.id;
+    }
     setState(() {
       _selectedRoomId = room.id;
       _selectedRoomNoLongerJoined = null;
@@ -1719,9 +1741,9 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   /// Whether the page for [roomId] created now should focus its composer.
-  /// Only the page the room switcher opened does, so like
-  /// [_linkedEventIn] the request is dropped after this frame; rooms opened
-  /// later the usual way leave the focus where it is.
+  /// Only a page opened beside the list on a desktop or by the room switcher
+  /// does, so like [_linkedEventIn] the request is dropped after this frame;
+  /// rooms opened later over the list leave the focus where it is.
   bool _takeFocusComposerOnOpen(String roomId) {
     if (_focusComposerOnOpenRoomId != roomId) {
       return false;
@@ -1735,12 +1757,27 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   void _closeSinglePaneInlineRoom() {
+    final closedRoomId = _selectedRoomId;
     setState(() {
       _selectedRoomId = null;
       _showDetailPaneInSinglePane = false;
       _refilterRooms();
     });
     _notificationCoordinator?.setActiveRoom(null);
+    if (closedRoomId != null) {
+      _focusRoomTileOnceListed(closedRoomId);
+    }
+  }
+
+  /// The list takes the place of the room that held the focus, and the
+  /// keyboard goes on from that room's tile rather than from the top.
+  void _focusRoomTileOnceListed(String roomId) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _roomTileFocusNodes[roomId]?.traversalDescendants.firstOrNull
+            ?.requestFocus();
+      }
+    });
   }
 
   void _handlePendingOpenRoom() {

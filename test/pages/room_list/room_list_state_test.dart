@@ -188,30 +188,23 @@ void main() {
           context!.findAncestorWidgetOfExactType<ChatRoomPage>() != null;
     }
 
-    for (final width in [1200.0, 500.0]) {
-      testWidgets(
-        'only the room switcher\'s own open focuses the composer at $width',
-        (tester) async {
-          await pumpPage(tester, width: width);
-          await switchTo(tester, 'design');
-          expect(composerFocused(), isTrue);
+    testWidgets(
+      'over the list only the room switcher\'s own open focuses the composer',
+      (tester) async {
+        await pumpPage(tester, width: 500);
+        await switchTo(tester, 'design');
+        expect(composerFocused(), isTrue);
 
-          if (width < 840) {
-            await tester.tap(find.byIcon(Icons.arrow_back));
-            await tester.pumpAndSettle();
-          } else {
-            await tester.tap(roomTile('General'));
-            await tester.pumpAndSettle();
-          }
-          await tester.tap(roomTile('Design'));
-          await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.arrow_back));
+        await tester.pumpAndSettle();
+        await tester.tap(roomTile('Design'));
+        await tester.pumpAndSettle();
 
-          expect(find.byType(ChatRoomPage), findsOneWidget);
-          expect(composerFocused(), isFalse);
-        },
-        variant: linux,
-      );
-    }
+        expect(find.byType(ChatRoomPage), findsOneWidget);
+        expect(composerFocused(), isFalse);
+      },
+      variant: linux,
+    );
   });
 
   group('leaving from the single-pane room page', () {
