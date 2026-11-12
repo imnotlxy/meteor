@@ -136,6 +136,27 @@ async fn what_the_server_finds_elsewhere_is_left_out() {
     assert_eq!(ids(&page), [(CLEAR, "$c")]);
 }
 
+/// continuwuity gives the rooms one after the other, each newest first, so
+/// that a page is not in order as a whole.
+#[tokio::test]
+async fn a_page_the_server_did_not_order_comes_out_newest_first() {
+    let chat = in_three_rooms("global-unordered").await;
+    chat.answer(|line, _| {
+        line.contains("/search").then(|| {
+            let found = vec![
+                said_in(CLEAR, "$c2", "needle here again", 30),
+                said_in(CLEAR, "$c1", "needle here", 10),
+                said_in(OTHER, "$o", "needle there", 20),
+            ];
+            results(found, None)
+        })
+    });
+
+    let page = search(&chat, request(10, None)).await;
+
+    assert_eq!(ids(&page), [(CLEAR, "$c2"), (OTHER, "$o"), (CLEAR, "$c1")]);
+}
+
 /// The server's pages and the index's hits interleave, and a page ends in
 /// the middle of both.
 #[tokio::test]
