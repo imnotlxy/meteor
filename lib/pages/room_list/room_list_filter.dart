@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/room_list/room_folders.dart';
+import 'package:meteor/widgets/overflow_scroll_row.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
 
 /// Quick filters of the room list, applied on top of the name search.
@@ -101,7 +102,10 @@ enum RoomListFilter {
 /// edges: the quick filters, then the user's custom folders and a chip to
 /// start a new one. Quick filters combine with each other and with one
 /// folder, see [RoomListFilter]; selecting a chip again lets go of it.
-class RoomListFilterBar extends StatelessWidget {
+///
+/// In a list too narrow for the row it scrolls, see [OverflowScrollRow], and
+/// a chip that gets selected comes into view.
+class RoomListFilterBar extends StatefulWidget {
   /// The quick filters in effect, none to show every room.
   final Set<RoomListFilter> selected;
   final Map<RoomListFilter, int> counts;
@@ -128,6 +132,51 @@ class RoomListFilterBar extends StatelessWidget {
     required this.onNewFolder,
   });
 
+  @override
+  State<RoomListFilterBar> createState() => _RoomListFilterBarState();
+}
+
+class _RoomListFilterBarState extends State<RoomListFilterBar> {
+  final GlobalKey<OverflowScrollRowState> _row = GlobalKey();
+  final Map<Object, GlobalKey> _chipKeys = {};
+
+  static Object _folderId(String name) => ('folder', name);
+
+  GlobalKey _chipKey(Object id) => _chipKeys.putIfAbsent(id, GlobalKey.new);
+
+  @override
+  void initState() {
+    super.initState();
+    final folder = widget.selectedFolder;
+    final shown = folder != null
+        ? _folderId(folder)
+        : widget.selected.firstOrNull;
+    if (shown != null) {
+      _revealOnceLaidOut(shown, animate: false);
+    }
+  }
+
+  @override
+  void didUpdateWidget(RoomListFilterBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final folder = widget.selectedFolder;
+    final picked = folder != null && folder != oldWidget.selectedFolder
+        ? _folderId(folder)
+        : widget.selected.difference(oldWidget.selected).firstOrNull;
+    if (picked != null) {
+      _revealOnceLaidOut(picked);
+    }
+  }
+
+  void _revealOnceLaidOut(Object id, {bool animate = true}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final chip = _chipKeys[id]?.currentContext;
+      if (chip != null) {
+        _row.currentState?.reveal(chip, animate: animate);
+      }
+    });
+  }
+
   String _label(AppLocalizations l10n, RoomListFilter filter) =>
       switch (filter) {
         RoomListFilter.unread => l10n.roomListFilterUnread,
@@ -150,39 +199,45 @@ class RoomListFilterBar extends StatelessWidget {
       data: theme.copyWith(canvasColor: Colors.transparent),
       child: Align(
         alignment: AlignmentDirectional.centerStart,
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        child: OverflowScrollRow(
+          key: _row,
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
             spacing: 8,
             children: [
               for (final filter in RoomListFilter.values)
-                FilterChip(
-                  key: ValueKey(filter),
-                  label: Text(
-                    l10n.roomListFilterLabel(
-                      _label(l10n, filter),
-                      counts[filter] ?? 0,
+                KeyedSubtree(
+                  key: _chipKey(filter),
+                  child: FilterChip(
+                    key: ValueKey(filter),
+                    label: Text(
+                      l10n.roomListFilterLabel(
+                        _label(l10n, filter),
+                        widget.counts[filter] ?? 0,
+                      ),
                     ),
+                    selected: widget.selected.contains(filter),
+                    onSelected: (_) => widget.onToggled(filter),
                   ),
-                  selected: selected.contains(filter),
-                  onSelected: (_) => onToggled(filter),
                 ),
               const SizedBox(height: 24, child: VerticalDivider(width: 1)),
-              for (final folder in folders)
-                _FolderChip(
-                  key: ValueKey(('folder', folder.name)),
-                  folder: folder,
-                  isSelected: selectedFolder == folder.name,
-                  onSelected: onFolderSelected,
-                  onEdit: () => onEditFolder(folder.name),
-                  onDelete: () => onDeleteFolder(folder.name),
+              for (final folder in widget.folders)
+                KeyedSubtree(
+                  key: _chipKey(_folderId(folder.name)),
+                  child: _FolderChip(
+                    key: ValueKey(('folder', folder.name)),
+                    folder: folder,
+                    isSelected: widget.selectedFolder == folder.name,
+                    onSelected: widget.onFolderSelected,
+                    onEdit: () => widget.onEditFolder(folder.name),
+                    onDelete: () => widget.onDeleteFolder(folder.name),
+                  ),
                 ),
               ActionChip(
                 key: const ValueKey('newFolder'),
                 avatar: const Icon(Icons.create_new_folder_outlined),
                 label: Text(l10n.roomFolderNew),
-                onPressed: onNewFolder,
+                onPressed: widget.onNewFolder,
               ),
             ],
           ),
