@@ -82,7 +82,17 @@ fn read_markers(chat: &Chat) -> Vec<String> {
 async fn see(chat: &Chat, seen: &str, reached_latest: bool) -> meteor_dto::HubResult<()> {
     chat.session
         .timelines
-        .mark_read_up_to(room(), id(seen), reached_latest)
+        .mark_read_up_to(room(), id(seen), reached_latest, true)
+        .await
+}
+
+async fn see_the_end_without_deleted_messages(
+    chat: &Chat,
+    seen: &str,
+) -> meteor_dto::HubResult<()> {
+    chat.session
+        .timelines
+        .mark_read_up_to(room(), id(seen), true, false)
         .await
 }
 
@@ -1190,4 +1200,113 @@ async fn a_message_after_a_call_stays_unread_when_the_call_was_seen() {
     assert_eq!(read_receipts(&chat), ["$joined"]);
     let position = must(chat.session.rooms.read_position(room().to_owned()).await);
     assert_eq!(position.local_read_echo, None);
+}
+
+fn deletion_of(target: &str, ts: u64) -> Value {
+    let mut deletion = event("$deletion", BOB, ts, json!({ "redacts": target }));
+    deletion["type"] = json!("m.room.redaction");
+    deletion["redacts"] = json!(target);
+    deletion
+}
+
+/// A message, a deleted one after it, and then a call that shows nothing.
+fn a_deleted_message_before_a_legacy_call() -> Vec<Value> {
+    let mut events = messages(0..2);
+    events.push(deletion_of("$1", 5));
+    events.extend(a_legacy_call_come_and_gone(10));
+    events
+}
+
+async fn reading_past_a_hidden_deleted_message_leaves_nothing_unread(name: &str, private: bool) {
+    let chat = room_with(
+        name,
+        a_deleted_message_before_a_legacy_call(),
+        json!({}),
+        vec![],
+    )
+    .await;
+    if private {
+        chat.account.settings().set_send_read_receipts(false);
+    }
+    assert_ne!(unread(&chat).await, (0, 0, 0));
+    let target = chat.open().await;
+    assert_eq!(newest_shown(&chat, &target), "$1");
+
+    assert!(
+        see_the_end_without_deleted_messages(&chat, "$0")
+            .await
+            .is_ok()
+    );
+    assert_eq!(unread(&chat).await, (0, 0, 0), "after reading");
+
+    let receipt_type = if private { "m.read.private" } else { "m.read" };
+    assert_eq!(receipts(&chat, receipt_type), ["$hangup"]);
+    let echoed =
+        json!({ "$hangup": { receipt_type: { ALICE: { "ts": 1, "thread_id": "main" } } } });
+    chat.say_with(vec![], echoed, vec![]).await;
+    assert_eq!(unread(&chat).await, (0, 0, 0), "after the receipt");
+
+    let chat = restarted(chat).await;
+    first_sync_answers(&chat).await;
+    assert_eq!(unread(&chat).await, (0, 0, 0), "after a restart");
+}
+
+#[tokio::test]
+async fn a_call_after_a_hidden_deleted_message_is_read_from_the_message_before() {
+    reading_past_a_hidden_deleted_message_leaves_nothing_unread("deleted-then-call", false).await;
+}
+
+#[tokio::test]
+async fn a_call_after_a_hidden_deleted_message_is_read_with_private_receipts() {
+    reading_past_a_hidden_deleted_message_leaves_nothing_unread("deleted-then-call-private", true)
+        .await;
+}
+
+#[tokio::test]
+async fn a_deleted_message_that_shows_is_not_read_from_the_message_before() {
+    let events = a_deleted_message_before_a_legacy_call();
+    let chat = room_with("deleted-shown-then-call", events, json!({}), vec![]).await;
+    chat.open().await;
+
+    assert!(see(&chat, "$0", true).await.is_ok());
+
+    assert_eq!(read_receipts(&chat), ["$0"]);
+    assert_ne!(unread(&chat).await, (0, 0, 0));
+}
+
+#[tokio::test]
+async fn a_message_after_a_hidden_deleted_one_stays_unread() {
+    let mut events = a_deleted_message_before_a_legacy_call();
+    events.push(text("$after", "are you there?", 20));
+    let chat = room_with("deleted-then-message", events, json!({}), vec![]).await;
+    chat.open().await;
+
+    assert!(
+        see_the_end_without_deleted_messages(&chat, "$0")
+            .await
+            .is_ok()
+    );
+
+    assert_eq!(read_receipts(&chat), ["$0"]);
+    let position = must(chat.session.rooms.read_position(room().to_owned()).await);
+    assert_eq!(position.local_read_echo, None);
+}
+
+#[tokio::test]
+async fn a_message_arriving_after_a_hidden_deleted_one_was_read_past_stays_unread() {
+    let events = a_deleted_message_before_a_legacy_call();
+    let chat = room_with("deleted-read-then-message", events, json!({}), vec![]).await;
+    chat.open().await;
+    assert!(
+        see_the_end_without_deleted_messages(&chat, "$0")
+            .await
+            .is_ok()
+    );
+    assert_eq!(unread(&chat).await, (0, 0, 0));
+
+    chat.say(vec![text("$after", "are you there?", 20)]).await;
+    chat.all_taken().await;
+
+    assert_eq!(unread(&chat).await.0, 1);
+    assert_eq!(read_receipts(&chat), ["$hangup"]);
 }

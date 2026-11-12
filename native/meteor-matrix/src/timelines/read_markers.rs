@@ -12,6 +12,7 @@ use meteor_dto::{HubError, HubResult};
 use meteor_faults::crash_point;
 use meteor_net::NetError;
 use meteor_store::{PendingReadProgressRow, ReadTx, StoreError, StoredEvent};
+use meteor_timeline::item::ItemContent;
 use ruma::{
     EventId, OwnedEventId, RoomId, UserId,
     api::{
@@ -436,19 +437,26 @@ impl Timelines {
     /// message has come by the time the receipt is sent, the whole room
     /// counts as read. What fails stays stored, for
     /// [`Self::resume_read_progress`].
+    ///
+    /// Whether deleted messages show is the page's to say, and without
+    /// `shows_deleted` they are nothing the user has yet to see: one after
+    /// `seen` neither makes another message the newest nor holds the room's
+    /// end back.
     pub async fn mark_read_up_to(
         &self,
         room_id: &RoomId,
         seen: OwnedEventId,
         reached_latest: bool,
+        shows_deleted: bool,
     ) -> HubResult<()> {
         let progress = self.progress_of(room_id);
         // Held while sending, so that progress is sent in the order it was
         // made.
         let mut progress = progress.lock().await;
         self.restore_progress(room_id, &mut progress).await?;
-        let end = match reached_latest && self.shows_as_newest(room_id, &seen) {
-            true => self.end_of_room_after(room_id, &seen).await,
+        let is_newest_shown = reached_latest && self.shows_as_newest(room_id, &seen, shows_deleted);
+        let end = match is_newest_shown {
+            true => self.end_of_room_after(room_id, &seen, shows_deleted).await,
             false => Ok(None),
         };
         let end = end.map_err(store_error)?;
@@ -520,9 +528,9 @@ impl Timelines {
     }
 
     /// Whether the room's open timeline shows no message after `seen`.
-    fn shows_as_newest(&self, room_id: &RoomId, seen: &EventId) -> bool {
+    fn shows_as_newest(&self, room_id: &RoomId, seen: &EventId, shows_deleted: bool) -> bool {
         self.existing_core(room_id)
-            .is_some_and(|core| lock(&core).is_newest_message(seen))
+            .is_some_and(|core| lock(&core).is_newest_message(seen, shows_deleted))
     }
 
     async fn sight(
@@ -613,8 +621,10 @@ impl Timelines {
         if progress.read.pending().is_none()
             && let Some(end) = progress.settles_room_at.clone()
         {
-            // A message that arrived meanwhile is still unread.
-            let still_the_end = self.end_of_room_after(room_id, &end).await;
+            // A message that arrived meanwhile is still unread. Whether a
+            // deleted one shows is not known here, and one taken for unread
+            // is read with the page's next report.
+            let still_the_end = self.end_of_room_after(room_id, &end, true).await;
             if still_the_end.map_err(ReadFailure::store)?.is_some() {
                 match self.settle_room_read(room_id, Some(end)).await {
                     Ok(()) => progress.settles_room_at = None,
@@ -639,6 +649,7 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         read: &EventId,
+        shows_deleted: bool,
     ) -> Result<Option<OwnedEventId>, StoreError> {
         let core = self.existing_core(room_id).unwrap_or_else(|| {
             Arc::new(std::sync::Mutex::new(RoomCore::new(
@@ -658,7 +669,13 @@ impl Timelines {
                 if is_of_main_view && end.is_none() {
                     end = Some(event.event_id.clone());
                 }
-                Ok(is_of_main_view && core.take_in_stored(tx, &event.event_id)?.is_some())
+                if !is_of_main_view {
+                    return Ok(false);
+                }
+                let item = core.take_in_stored(tx, &event.event_id)?;
+                Ok(item.is_some_and(|item| {
+                    shows_deleted || !matches!(item.content, ItemContent::Redacted(_))
+                }))
             })?;
             Ok((stopped.as_ref() == Some(&read)).then(|| end.unwrap_or(read)))
         })

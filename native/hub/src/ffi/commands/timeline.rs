@@ -74,6 +74,7 @@ struct MarkRoomReadUpToArgs {
     room_id: String,
     event_id: String,
     reached_latest: bool,
+    shows_deleted_messages: bool,
 }
 
 #[derive(Deserialize)]
@@ -211,6 +212,7 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
                     &room_id(&args.room_id)?,
                     event_id(&args.event_id)?,
                     args.reached_latest,
+                    args.shows_deleted_messages,
                 )
                 .await
                 .unit()

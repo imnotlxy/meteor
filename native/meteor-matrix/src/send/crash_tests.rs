@@ -255,7 +255,7 @@ async fn send_crash_workload() {
             must(
                 session
                     .timelines
-                    .mark_read_up_to(room(), latest, false)
+                    .mark_read_up_to(room(), latest, false, true)
                     .await,
             );
         }

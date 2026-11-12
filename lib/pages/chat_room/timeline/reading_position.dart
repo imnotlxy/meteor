@@ -499,6 +499,7 @@ class _ReadingPosition {
         roomId,
         report.eventId,
         reachedLatest: report.reachedLatest,
+        showsDeletedMessages: _view._showDeletedMessages,
       );
       if (context.mounted && roomId == _view.roomId) {
         _confirmedRead = report;

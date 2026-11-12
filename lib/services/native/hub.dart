@@ -665,14 +665,18 @@ abstract base class AccountCommands {
   /// Moves the room's read marker and read receipt up to [eventId], the
   /// newest message the user has seen; with [reachedLatest] the whole room
   /// counts as read, as with [markRoomAsRead]. Neither ever moves back.
+  /// Without [showsDeletedMessages] the page hides them, so none of them is
+  /// a message the user has yet to see.
   Future<void> markRoomReadUpTo(
     String roomId,
     String eventId, {
     required bool reachedLatest,
+    required bool showsDeletedMessages,
   }) => _call('mark_room_read_up_to', {
     'roomId': roomId,
     'eventId': eventId,
     'reachedLatest': reachedLatest,
+    'showsDeletedMessages': showsDeletedMessages,
   });
 
   /// The event to load a focused timeline around to show where the room's

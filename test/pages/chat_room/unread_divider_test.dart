@@ -254,6 +254,7 @@ void main() {
       'roomId': _roomId,
       'eventId': r'$event59',
       'reachedLatest': true,
+      'showsDeletedMessages': true,
     });
     // The divider stays where the unread messages started.
     await tester.drag(find.byType(Scrollable).first, const Offset(0, 300));
@@ -276,6 +277,7 @@ void main() {
       'roomId': _roomId,
       'eventId': r'$event59',
       'reachedLatest': true,
+      'showsDeletedMessages': true,
     });
   });
 
@@ -495,6 +497,7 @@ void main() {
       'roomId': _roomId,
       'eventId': r'$event59',
       'reachedLatest': true,
+      'showsDeletedMessages': true,
     });
   });
 
@@ -584,6 +587,7 @@ void main() {
           'roomId': _roomId,
           'eventId': r'$event5',
           'reachedLatest': true,
+          'showsDeletedMessages': true,
         });
       });
     }
@@ -669,6 +673,7 @@ void main() {
         'roomId': _roomId,
         'eventId': r'$event4',
         'reachedLatest': true,
+        'showsDeletedMessages': true,
       });
     });
   });
@@ -698,6 +703,7 @@ void main() {
         'roomId': _roomId,
         'eventId': r'$event5',
         'reachedLatest': true,
+        'showsDeletedMessages': true,
       });
     }
 
@@ -841,6 +847,7 @@ void main() {
         'roomId': _roomId,
         'eventId': r'$event5',
         'reachedLatest': true,
+        'showsDeletedMessages': true,
       });
     });
 
@@ -890,11 +897,27 @@ void main() {
       'roomId': _roomId,
       'eventId': r'$event59',
       'reachedLatest': true,
+      'showsDeletedMessages': true,
     });
     expect(
       native.readPositions.where((read) => read['eventId'] == r'$event59'),
       hasLength(2),
     );
+  });
+
+  testWidgets('a room that hides deleted messages reports the newest message '
+      'it shows as the newest, and that it hides them', (tester) async {
+    final messages = [for (var i = 0; i < 5; i++) _message(i)];
+    messages[4] = _deleted(messages[4]);
+    final live = FakeTimeline(messages: messages);
+    await pumpRoom(tester, onlyLive(live), showDeletedMessages: false);
+
+    expect(native.readPositions.last, {
+      'roomId': _roomId,
+      'eventId': r'$event3',
+      'reachedLatest': true,
+      'showsDeletedMessages': false,
+    });
   });
 
   group('a room read to its end that counts something unread again', () {
@@ -918,6 +941,7 @@ void main() {
         'roomId': _roomId,
         'eventId': r'$event59',
         'reachedLatest': true,
+        'showsDeletedMessages': true,
       });
     });
 

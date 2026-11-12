@@ -1349,8 +1349,9 @@ impl RoomCore {
     }
 
     /// Whether `event_id` is the newest message of the live timeline, local
-    /// echoes aside, which are the user's own messages being sent.
-    pub(super) fn is_newest_message(&self, event_id: &EventId) -> bool {
+    /// echoes aside, which are the user's own messages being sent, and
+    /// deleted messages too unless they show.
+    pub(super) fn is_newest_message(&self, event_id: &EventId, shows_deleted: bool) -> bool {
         let Some(entry) = self.views.get(self.room_id.as_str()) else {
             return false;
         };
@@ -1361,9 +1362,11 @@ impl RoomCore {
         else {
             return false;
         };
-        messages[place + 1..]
-            .iter()
-            .all(|message| message.event_id.is_none())
+        messages[place + 1..].iter().all(|message| {
+            message.event_id.is_none()
+                || (!shows_deleted
+                    && matches!(message.content, meteor_dto::MessageContent::Redacted { .. }))
+        })
     }
 
     /// Whether the room's live timeline has loaded `event_id`, shown or not.
