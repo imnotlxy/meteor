@@ -1011,6 +1011,19 @@ async fn alice_with_everything_fetched(two: &TwoAccounts) -> Arc<Account> {
     behind
 }
 
+/// Keeps what the e2ee connection of alice asks next from her server until
+/// released, and with it the keys the server holds for her.
+fn keep_keys_from_alice(two: &TwoAccounts) -> LateRequests {
+    let requests = &two.app.server.requests;
+    requests.take_in_late(&conn_id(E2EE_CONNECTION))
+}
+
+async fn until_alice_says_the_secret(two: &TwoAccounts) {
+    let alice = two.alice.id();
+    let said = |heard: &[Heard]| says_the_secret(heard, alice);
+    two.app.heard.until(said).await;
+}
+
 #[tokio::test]
 async fn on_a_phone_the_account_behind_stops_only_with_its_messages_read_with_their_keys() {
     let two = two_accounts("phone-catch-up-timelines", SyncPolicy::ForegroundOnly).await;
@@ -1018,9 +1031,13 @@ async fn on_a_phone_the_account_behind_stops_only_with_its_messages_read_with_th
     let room = room_with_a_secret(&writer).await;
     push_rooms(&two.app.server, json!({ SECRET_ROOM: room }));
     let taking = hold_timelines_of_the_next_account(&two).await;
+    // A key that got to the timelines ahead of the commit would have them
+    // read the message before they stop at it.
+    let keys = keep_keys_from_alice(&two);
 
     two.app.manager.catch_up_behind().await;
     taking.until_arrived().await;
+    keys.release();
     let behind = alice_with_everything_fetched(&two).await;
     assert!(behind.is_running());
     assert!(!says_the_secret(&two.app.heard.all(), two.alice.id()));
@@ -1033,6 +1050,28 @@ async fn on_a_phone_the_account_behind_stops_only_with_its_messages_read_with_th
 
     assert!(!behind.is_running());
     assert!(says_the_secret(&two.app.heard.all(), two.alice.id()));
+}
+
+#[tokio::test]
+async fn on_a_phone_a_key_ahead_of_the_commit_of_its_message_has_it_read_at_once() {
+    let two = two_accounts("phone-catch-up-key-first", SyncPolicy::ForegroundOnly).await;
+    let writer = TestDevice::new(&two.app.server, BOB, "BOBDEVICE").await;
+    let room = room_with_a_secret(&writer).await;
+    push_rooms(&two.app.server, json!({ SECRET_ROOM: room }));
+    let stored = pause::arm("rooms.sync.stored");
+    let keys = keep_keys_from_alice(&two);
+
+    two.app.manager.catch_up_behind().await;
+    stored.until_arrived().await;
+    keys.release();
+
+    until_alice_says_the_secret(&two).await;
+    stored.release();
+    two.app
+        .manager
+        .background_start_finished(two.alice.dir())
+        .await;
+    assert!(two.app.manager.account(two.alice.id()).is_none());
 }
 
 #[tokio::test]
