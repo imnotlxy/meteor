@@ -27,11 +27,11 @@ class Motion {
   /// For something that changes where it is.
   static const Curve inPlace = Easing.standard;
 
-  /// One round of the dots after something ongoing, such as typing.
+  /// One round of the dots that show someone is typing.
   ///
   /// A loop keeps its pace under reduced motion: it does not run at all then
   /// and shows a still frame instead, with no ticker.
-  static const Duration ellipsisLoop = Duration(milliseconds: 1200);
+  static const Duration typingLoop = Duration(milliseconds: 1200);
 
   /// One round of the rings around the avatar of a call that is ringing.
   static const Duration ringingLoop = Duration(milliseconds: 2200);

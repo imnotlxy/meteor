@@ -1,10 +1,12 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/theme/motion.dart';
 
 /// Three dots that hop one after another, the way a chat shows that someone
-/// is writing. They only repaint themselves, hold still when animations are
-/// disabled, and stop ticking wherever a [TickerMode] turns tickers off.
+/// is writing. They only repaint themselves, hold still without a ticker
+/// under reduced motion, and stop ticking wherever a [TickerMode] turns
+/// tickers off.
 class TypingDots extends StatefulWidget {
   static const double dotDiameter = 5;
   static const double dotGap = 4;
@@ -34,27 +36,26 @@ class TypingDots extends StatefulWidget {
 
 class _TypingDotsState extends State<TypingDots>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _cycle = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1200),
-  );
-
-  bool _isStill = false;
+  // Made only once the dots hop, so still dots never have a ticker.
+  AnimationController? _cycle;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _isStill = MediaQuery.disableAnimationsOf(context);
-    if (_isStill) {
-      _cycle.stop();
-    } else if (!_cycle.isAnimating) {
-      _cycle.repeat();
+    if (Motion.of(context).isReduced) {
+      _cycle?.stop();
+      return;
     }
+    final cycle = _cycle ??= AnimationController(
+      vsync: this,
+      duration: Motion.typingLoop,
+    );
+    if (!cycle.isAnimating) cycle.repeat();
   }
 
   @override
   void dispose() {
-    _cycle.dispose();
+    _cycle?.dispose();
     super.dispose();
   }
 
@@ -66,7 +67,7 @@ class _TypingDotsState extends State<TypingDots>
           size: TypingDots.size,
           painter: _TypingDotsPainter(
             color: widget.color,
-            cycle: _isStill ? null : _cycle,
+            cycle: Motion.of(context).isReduced ? null : _cycle,
           ),
         ),
       ),

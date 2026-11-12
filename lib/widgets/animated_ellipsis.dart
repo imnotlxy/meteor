@@ -32,7 +32,7 @@ class _AnimatedEllipsisState extends State<AnimatedEllipsis>
     }
     final loop = _loop ??= AnimationController(
       vsync: this,
-      duration: Motion.ellipsisLoop,
+      duration: Motion.typingLoop,
     );
     if (!loop.isAnimating) loop.repeat();
   }

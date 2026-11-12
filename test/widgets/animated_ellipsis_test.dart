@@ -33,7 +33,7 @@ void main() {
     await tester.pump();
     expect(_shownDots(tester), 0);
 
-    final quarter = Motion.ellipsisLoop ~/ 4;
+    final quarter = Motion.typingLoop ~/ 4;
     for (final dots in [1, 2, 3, 0]) {
       await tester.pump(quarter);
       expect(_shownDots(tester), dots);

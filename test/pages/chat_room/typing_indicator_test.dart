@@ -20,8 +20,8 @@ const _viewWidth = 580.0;
 /// Long enough to take two lines beside the dots, but not without them.
 final _wrappingNames = [('ab ' * 10).trim(), ('ab ' * 10).trim()];
 
-/// Just past the 180ms the row takes to fade or to change its height.
-const _transition = Duration(milliseconds: 190);
+/// Just past the step the row takes to fade or to change its height.
+final _transition = Durations.short4 + const Duration(milliseconds: 10);
 
 List<ChatMessage> _messages(int count) => [
   for (var index = 0; index < count; index++)
@@ -157,7 +157,7 @@ void main() {
 
     await pumpList(tester, const ['alice']);
     expect(opacityOfNotice(tester), 0);
-    for (var frame = 0; frame < 6; frame++) {
+    for (var frame = 0; frame < 7; frame++) {
       await tester.pump(const Duration(milliseconds: 30));
       expect(tester.getSize(typingRow).height, _emptyRowHeight);
       expect(tester.getTopLeft(newestMessage).dy, messageTop);
@@ -171,7 +171,7 @@ void main() {
     expect(opacityOfNotice(tester), inExclusiveRange(0, 1));
     expect(tester.getTopLeft(newestMessage).dy, messageTop);
 
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 120));
     expect(find.byType(TypingDots), findsNothing);
     expect(tester.getSize(typingRow).height, _emptyRowHeight);
     expect(tester.getTopLeft(newestMessage).dy, messageTop);
@@ -192,7 +192,7 @@ void main() {
     expect(growing, inExclusiveRange(_emptyRowHeight, grown));
 
     await pumpList(tester, const []);
-    await tester.pump(const Duration(milliseconds: 170));
+    await tester.pump(const Duration(milliseconds: 190));
     expect(tester.getSize(typingRow).height, grown);
     await tester.pump(const Duration(milliseconds: 20));
     await tester.pump(const Duration(milliseconds: 60));

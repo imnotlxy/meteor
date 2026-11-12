@@ -48,7 +48,7 @@ void main() {
   });
 
   test('loops keep the pace they had', () {
-    expect(Motion.ellipsisLoop, const Duration(milliseconds: 1200));
+    expect(Motion.typingLoop, const Duration(milliseconds: 1200));
     expect(Motion.ringingLoop, const Duration(milliseconds: 2200));
   });
 

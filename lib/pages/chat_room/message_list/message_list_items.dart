@@ -236,7 +236,6 @@ class _TypingIndicator extends StatefulWidget {
   /// Wide enough that, over a background, the surface behind the names
   /// leaves the dots their own bubble.
   static const double dotsGap = ChatBackgroundLabelBackdrop.horizontalReach + 6;
-  static const Duration transition = Duration(milliseconds: 180);
 
   final List<String> typingUsers;
   final double chatFontScale;
@@ -256,24 +255,23 @@ class _TypingIndicator extends StatefulWidget {
 
 class _TypingIndicatorState extends State<_TypingIndicator>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _presence = AnimationController(
-    vsync: this,
-    duration: _TypingIndicator.transition,
-  )..addStatusListener(_handlePresenceStatus);
+  late final AnimationController _presence = AnimationController(vsync: this)
+    ..addStatusListener(_handlePresenceStatus);
   late final Animation<double> _opacity = CurvedAnimation(
     parent: _presence,
-    curve: Curves.easeOut,
-    reverseCurve: Curves.easeIn,
+    curve: Motion.enter,
+    reverseCurve: Motion.exit,
   );
 
   /// Outlives the typing itself by the fade out.
   String? _shownText;
-  bool _disableAnimations = false;
+  late Motion _motion;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _disableAnimations = MediaQuery.disableAnimationsOf(context);
+    _motion = Motion.of(context);
+    _presence.duration = _motion.short4;
     _syncPresence();
   }
 
@@ -293,13 +291,13 @@ class _TypingIndicatorState extends State<_TypingIndicator>
     final text = _formatTypingText(context.l10n, widget.typingUsers);
     if (text != null) {
       _shownText = text;
-      if (_disableAnimations) {
+      if (_motion.isReduced) {
         _presence.value = 1;
       } else {
         _presence.forward();
       }
     } else if (_shownText != null) {
-      if (_disableAnimations) {
+      if (_motion.isReduced) {
         _shownText = null;
         _presence.value = 0;
       } else {
@@ -332,14 +330,11 @@ class _TypingIndicatorState extends State<_TypingIndicator>
       alignment: Alignment.centerLeft,
       constraints: const BoxConstraints(minHeight: _TypingIndicator.minHeight),
       margin: const EdgeInsets.only(top: _TypingIndicator.topMargin),
-      child: _disableAnimations
-          ? notice
-          : AnimatedSize(
-              duration: _TypingIndicator.transition,
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topLeft,
-              child: notice,
-            ),
+      child: MotionAnimatedSize(
+        duration: _motion.short4,
+        alignment: Alignment.topLeft,
+        child: notice,
+      ),
     );
   }
 
