@@ -704,6 +704,9 @@ impl Security {
     /// One unreadable key costs that key, not the others. A write the store
     /// refused was of a turn another process ended: nothing of it is saved, so
     /// it is made again in the next turn, from what is here.
+    ///
+    /// `version` is the backup that was asked. If the device uses another one
+    /// by the time the keys are saved, the store keeps them to be uploaded.
     async fn import_backed_up_keys(
         &self,
         room_id: &RoomId,
@@ -711,6 +714,7 @@ impl Security {
         decryption_key: &Arc<BackupDecryptionKey>,
         version: &str,
     ) -> Result<ImportedKeys, SecurityError> {
+        pause::at("crypto.backup.downloaded").await;
         let imported = loop {
             let keys = opened_keys(room_id, sessions.clone(), decryption_key.clone()).await?;
             let saved = self.save_room_keys(keys, version).await;

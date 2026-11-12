@@ -8,7 +8,7 @@ use crate::{
     error::{Result, StoreError},
     fence::{Fence, LOCK_KEY},
     hold::{HOLD_KEY, HoldSpan, LeaseHold},
-    migrations,
+    migrations, pause,
 };
 use async_trait::async_trait;
 use matrix_sdk_common::cross_process_lock::CrossProcessLockGeneration;
@@ -86,7 +86,11 @@ pub(crate) fn gossip_request(value: &[u8], sent_out: bool) -> Result<GossipReque
 }
 
 /// The `backed_up` column is what counts: marking sessions as backed up doesn't
-/// touch their pickles.
+/// touch their pickles. It tells of the backup whose version the store holds
+/// and of no other, so whatever names another version sets it for no session,
+/// and it is gone from all of them once the store holds another version.
+/// A session saved without a version may be a copy read under a backup
+/// replaced since, so that save sets it for no session the file already has.
 fn inbound_session(value: &[u8], backed_up: bool) -> Result<InboundGroupSession> {
     let mut pickle: PickledInboundGroupSession = decode(value)?;
     pickle.backed_up = backed_up;
@@ -115,6 +119,13 @@ fn kv(connection: &Connection, key: &str) -> Result<Option<Vec<u8>>> {
 
 fn decoded_kv<T: DeserializeOwned>(connection: &Connection, key: &str) -> Result<Option<T>> {
     kv(connection, key)?.map(|value| decode(&value)).transpose()
+}
+
+/// A store that never held a version has no backup that `version` could have
+/// been replaced by.
+fn uses_another_backup(connection: &Connection, version: &str) -> Result<bool> {
+    let used: Option<String> = decoded_kv(connection, BACKUP_VERSION_KEY)?;
+    Ok(used.is_some_and(|used| used != version))
 }
 
 /// The rows of a query, each made into a value.
@@ -166,6 +177,10 @@ fn save_olm_and_rest(
         set_kv(transaction, RECOVERY_KEY, &encode(key)?)?;
     }
     if let Some(version) = &changes.backup_version {
+        let used: Option<String> = decoded_kv(transaction, BACKUP_VERSION_KEY)?;
+        if used.as_ref() != Some(version) {
+            transaction.execute("UPDATE inbound_group_session SET backed_up = FALSE", ())?;
+        }
         set_kv(transaction, BACKUP_VERSION_KEY, &encode(version)?)?;
     }
     if let Some(key) = &changes.dehydrated_device_pickle_key {
@@ -222,16 +237,25 @@ fn save_olm_and_rest(
              (session_id, room_id, data, backed_up, sender_key, sender_data_type)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT (session_id) DO UPDATE
-         SET data = ?3, backed_up = ?4, sender_key = ?5, sender_data_type = ?6",
+         SET data = ?3,
+             backed_up = CASE WHEN ?7 THEN ?4 ELSE backed_up AND ?4 END,
+             sender_key = ?5,
+             sender_data_type = ?6",
     )?;
+    let from_backup = prepared.from_backup.is_some();
+    let from_replaced_backup = match &prepared.from_backup {
+        Some(version) => uses_another_backup(transaction, version)?,
+        None => false,
+    };
     for (room_id, session_id, pickle, sender_key) in &prepared.inbound_sessions {
         set_inbound.execute(params![
             session_id.as_bytes(),
             room_id.as_bytes(),
             encode(pickle)?,
-            pickle.backed_up,
+            pickle.backed_up && !from_replaced_backup,
             sender_key.as_bytes(),
             pickle.sender_data.to_type() as u8,
+            from_backup,
         ])?;
     }
 
@@ -345,6 +369,9 @@ struct Prepared {
     sessions: Vec<(String, String, matrix_sdk_crypto::olm::PickledSession)>,
     inbound_sessions: Vec<(String, String, PickledInboundGroupSession, String)>,
     outbound_sessions: Vec<(String, matrix_sdk_crypto::olm::PickledOutboundGroupSession)>,
+    /// The backup version the inbound sessions were taken from, which is
+    /// compared with the one in use only where they are written.
+    from_backup: Option<String>,
 }
 
 impl Prepared {
@@ -377,6 +404,7 @@ impl Prepared {
             sessions,
             inbound_sessions,
             outbound_sessions,
+            from_backup: None,
         }
     }
 }
@@ -496,6 +524,7 @@ impl Pickled {
             sessions: self.sessions,
             inbound_sessions: Vec::new(),
             outbound_sessions: Vec::new(),
+            from_backup: None,
         };
         save_olm_and_rest(transaction, Changes::default(), sessions)?;
         for (changes, prepared) in self.changes {
@@ -863,6 +892,7 @@ impl OlmStore {
         work: impl FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let fence = self.0.fence.clone();
+        pause::before_write().await;
         self.0
             .connections
             .write(move |transaction| {
@@ -874,6 +904,27 @@ impl OlmStore {
                 }
                 Ok(value)
             })
+            .await
+    }
+
+    /// `from_backup` is the version of the backup the room keys of `changes`
+    /// were taken from, if they come from one.
+    async fn save(&self, mut changes: Changes, from_backup: Option<String>) -> Result<()> {
+        let _saving = self.0.saving.lock().await;
+        let held_whole = self
+            .stash()
+            .as_mut()
+            .is_some_and(|stash| stash.take(&mut changes));
+        let mut prepared = Prepared::of(&mut changes).await;
+        prepared.from_backup = from_backup;
+        let (changes, prepared) = match self.stash().as_mut() {
+            Some(stash) if held_whole => {
+                stash.changes.push((changes, prepared));
+                return Ok(());
+            }
+            _ => (changes, prepared),
+        };
+        self.write(move |transaction| save_olm_and_rest(transaction, changes, prepared))
             .await
     }
 
@@ -936,34 +987,21 @@ impl CryptoStore for OlmStore {
             .await
     }
 
-    async fn save_changes(&self, mut changes: Changes) -> Result<()> {
-        let _saving = self.0.saving.lock().await;
-        let held_whole = self
-            .stash()
-            .as_mut()
-            .is_some_and(|stash| stash.take(&mut changes));
-        let prepared = Prepared::of(&mut changes).await;
-        let (changes, prepared) = match self.stash().as_mut() {
-            Some(stash) if held_whole => {
-                stash.changes.push((changes, prepared));
-                return Ok(());
-            }
-            _ => (changes, prepared),
-        };
-        self.write(move |transaction| save_olm_and_rest(transaction, changes, prepared))
-            .await
+    async fn save_changes(&self, changes: Changes) -> Result<()> {
+        self.save(changes, None).await
     }
 
     async fn save_inbound_group_sessions(
         &self,
         sessions: Vec<InboundGroupSession>,
-        _backed_up_to_version: Option<&str>,
+        backed_up_to_version: Option<&str>,
     ) -> Result<()> {
-        self.save_changes(Changes {
+        let changes = Changes {
             inbound_group_sessions: sessions,
             ..Changes::default()
-        })
-        .await
+        };
+        self.save(changes, backed_up_to_version.map(str::to_owned))
+            .await
     }
 
     async fn get_sessions(&self, sender_key: &str) -> Result<Option<Vec<Session>>> {
@@ -1120,14 +1158,18 @@ impl CryptoStore for OlmStore {
 
     async fn mark_inbound_group_sessions_as_backed_up(
         &self,
-        _backup_version: &str,
+        backup_version: &str,
         session_ids: &[(&RoomId, &str)],
     ) -> Result<()> {
+        let backup_version = backup_version.to_owned();
         let session_ids: Vec<String> = session_ids
             .iter()
             .map(|(_, session_id)| (*session_id).to_owned())
             .collect();
         self.write(move |transaction| {
+            if uses_another_backup(transaction, &backup_version)? {
+                return Ok(());
+            }
             let mut mark = transaction.prepare_cached(
                 "UPDATE inbound_group_session SET backed_up = TRUE WHERE session_id = ?1",
             )?;

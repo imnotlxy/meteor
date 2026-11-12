@@ -5,12 +5,15 @@
 //! byte, so stores from earlier versions open as they are. Nothing in it is
 //! encrypted: neither the SDK's store nor this one was ever given a passphrase.
 
+#[cfg(test)]
+mod backup_switch_tests;
 mod clock;
 mod connections;
 mod error;
 mod fence;
 mod hold;
 mod migrations;
+mod pause;
 mod store;
 
 pub use clock::{Clock, SystemClock};

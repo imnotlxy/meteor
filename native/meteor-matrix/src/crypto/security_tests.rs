@@ -1443,6 +1443,65 @@ async fn a_batch_refused_after_another_process_took_over_is_saved_without_asking
     assert_eq!(copy.first_known_index().await, 0);
 }
 
+impl LaterCopy {
+    /// The second device moves on to the version that replaced its backup.
+    async fn backup_replaced(&self, server: &TestServer) {
+        let machine = self.second.device.driver.machine();
+        let keys = machine.store().load_backup_keys().await;
+        let Ok(BackupKeys {
+            decryption_key: Some(key),
+            ..
+        }) = keys
+        else {
+            panic!("the second device has no backup key: {keys:?}");
+        };
+        drop(machine);
+        server.state().backup = Some(second_version_of(&key));
+        let enabled = self
+            .second
+            .security
+            .enable_backup_with_key(&key.to_base64())
+            .await;
+        assert!(matches!(enabled, Ok(true)), "{enabled:?}");
+    }
+}
+
+fn uploaded_to_version(server: &TestServer, version: &str, session_id: &str) -> bool {
+    let version = format!("version={version}");
+    server.state().requests.iter().any(|(line, body)| {
+        line.starts_with("PUT")
+            && line.contains(ROOM_KEYS)
+            && line.contains(&version)
+            && !body["rooms"][room().as_str()]["sessions"][session_id].is_null()
+    })
+}
+
+/// The answer of the replaced backup says nothing of what the new one holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_arrives_from_a_backup_replaced_meanwhile_is_uploaded_to_the_new_one() {
+    let server = TestServer::start().await;
+    let copy = LaterCopy::new(&server).await;
+    let sessions = json!({ "sessions": { copy.session_id.as_str(): copy.backed_up } });
+    answer_room_keys(&server, Route::ok(sessions));
+    let downloaded = pause::arm("crypto.backup.downloaded");
+
+    let (taken_in, ()) = tokio::join!(
+        copy.second.security.download_room_keys(room().as_str()),
+        async {
+            downloaded.until_arrived().await;
+            copy.backup_replaced(&server).await;
+            downloaded.release();
+        }
+    );
+
+    assert!(matches!(taken_in, Ok(Some(1))), "{taken_in:?}");
+    assert_eq!(copy.first_known_index().await, 0);
+    answer_room_keys(&server, Route::ok(json!({ "count": 1, "etag": "2" })));
+    let uploaded = copy.second.security.upload_room_keys().await;
+    assert!(uploaded.is_ok(), "{uploaded:?}");
+    assert!(uploaded_to_version(&server, "2", &copy.session_id));
+}
+
 #[tokio::test]
 async fn the_keys_of_a_big_room_are_told_of_batch_by_batch() {
     let server = TestServer::start().await;
