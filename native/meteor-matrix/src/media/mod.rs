@@ -22,6 +22,7 @@ mod outgoing;
 
 pub(crate) use fetch::{thumbnail_bytes, thumbnail_once};
 mod outgoing_image;
+mod pack_copy;
 mod room_history;
 #[cfg(test)]
 mod test_server;
@@ -33,6 +34,7 @@ pub use files::FileRequest;
 pub use images::MessageImageFormat;
 pub(crate) use imported::{ImportedAttachment, stage_imported};
 pub use outbox::Recipe;
+pub use pack_copy::PackCopy;
 pub use outgoing::{
     AttachmentBytes, Destination, FileAttachment, ImageAttachment, PictureAttachment,
     VideoAttachment, VideoThumbnailFile, VoiceAttachment,

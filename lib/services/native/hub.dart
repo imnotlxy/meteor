@@ -1411,11 +1411,18 @@ abstract base class AccountCommands {
     'replyToEventId': replyToEventId,
   });
 
+  /// Adds the image of a message, whose `MediaSource` JSON is [source], to
+  /// the personal pack. One that came encrypted is uploaded again readable,
+  /// as packs cannot carry keys, and the `url` of [image] is replaced by
+  /// where it went. An image the pack already has is not added again.
+  ///
   /// Pack edits answer with the refreshed pack list for [roomId].
-  Future<List<ImagePack>> addImageToUserPack({
+  Future<List<ImagePack>> addMessageImageToUserPack({
+    required String source,
     required ImagePackImage image,
     String? roomId,
-  }) => _decodeList('add_image_to_user_pack', {
+  }) => _decodeList('add_message_image_to_user_pack', {
+    'source': source,
     'image': image.toJson(),
     'roomId': roomId,
   }, ImagePack.fromJson);

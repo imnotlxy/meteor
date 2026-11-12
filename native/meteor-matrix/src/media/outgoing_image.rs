@@ -28,7 +28,7 @@ const MAX_LONG_SIDE: u32 = 2560;
 /// Below this an image in bounds is left alone: re-encoding would cost
 /// quality and save little.
 const ALREADY_SMALL_BYTES: usize = 1 << 20;
-const JPEG_QUALITY: u8 = 87;
+pub(super) const JPEG_QUALITY: u8 = 87;
 /// Large enough for a timeline bubble on a high density screen, and the size
 /// Element's thumbnails have.
 const THUMBNAIL_LONG_SIDE: u32 = 800;
@@ -175,14 +175,14 @@ impl Prepared {
     }
 }
 
-struct Decoded {
-    format: ImageFormat,
-    pixels: DynamicImage,
-    orientation: Orientation,
-    icc_profile: Option<Vec<u8>>,
+pub(super) struct Decoded {
+    pub(super) format: ImageFormat,
+    pub(super) pixels: DynamicImage,
+    pub(super) orientation: Orientation,
+    pub(super) icc_profile: Option<Vec<u8>>,
 }
 
-fn decode(bytes: &[u8]) -> Option<Decoded> {
+pub(super) fn decode(bytes: &[u8]) -> Option<Decoded> {
     let (format, mut decoder) = decoder_within_budget(bytes)?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let icc_profile = decoder.icc_profile().ok().flatten();
@@ -314,7 +314,7 @@ fn prepare(bytes: &[u8], send_original: bool) -> Option<Prepared> {
     })
 }
 
-fn displayed_size((width, height): (u32, u32), orientation: Orientation) -> (u32, u32) {
+pub(super) fn displayed_size((width, height): (u32, u32), orientation: Orientation) -> (u32, u32) {
     match orientation {
         Orientation::Rotate90
         | Orientation::Rotate270
@@ -324,7 +324,7 @@ fn displayed_size((width, height): (u32, u32), orientation: Orientation) -> (u32
     }
 }
 
-fn has_transparency(image: &DynamicImage) -> bool {
+pub(super) fn has_transparency(image: &DynamicImage) -> bool {
     image.color().has_alpha() && image.to_rgba8().pixels().any(|pixel| pixel.0[3] < u8::MAX)
 }
 
@@ -341,7 +341,7 @@ fn matching_profile<'a>(image: &DynamicImage, icc_profile: Option<&'a [u8]>) -> 
 /// The colour profile goes along, or a wide gamut photo would look washed
 /// out. Nothing else of the source does: encoders only write what they are
 /// given, which is what removes GPS positions and the like.
-fn encode(
+pub(super) fn encode(
     image: &DynamicImage,
     lossless: bool,
     jpeg_quality: u8,

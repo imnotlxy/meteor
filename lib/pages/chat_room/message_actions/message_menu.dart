@@ -52,22 +52,25 @@ extension _MessageMenu on ChatMessageActions {
     }
   }
 
-  Future<void> _addStickerToUserPack(ChatMessage message) async {
+  /// Adds the sticker or picture of [message] to the user's own pack, from
+  /// where it can be sent as a sticker.
+  Future<void> _addImageToUserPack(ChatMessage message) async {
     final image = message.image;
-    final url = image?.plainUrl;
-    if (image == null || url == null) {
+    if (image == null) {
       return;
     }
     final messenger = ScaffoldMessenger.of(context);
     final l10n = context.l10n;
     final session = AccountSession.current;
     final roomId = this.roomId;
+    final description = packDescriptionOf(message, image);
     try {
-      final packs = await Hub.addImageToUserPack(
+      final packs = await Hub.addMessageImageToUserPack(
+        source: image.source,
         image: ImagePackImage(
-          shortcode: shortcodeSuggestion(message.body),
-          url: url,
-          body: message.body.trimmedOrNull,
+          shortcode: shortcodeSuggestion(description),
+          url: image.plainUrl ?? '',
+          body: description.trimmedOrNull,
           width: image.width,
           height: image.height,
           mimeType: image.mimeType,
@@ -445,6 +448,22 @@ FormattedText _quotableContentOf(ChatMessage message, AppLocalizations l10n) {
       FormattedText(message.body);
 }
 
+/// What a pack says its copy of the picture of [message] shows, which the
+/// shortcode is made of too: the alt text of a sticker or the caption of a
+/// picture, or else the name of the file without its extension.
+@visibleForTesting
+String packDescriptionOf(ChatMessage message, ChatImage image) {
+  final fileName = image.fileName?.trim() ?? '';
+  final body = message.body.trim();
+  if (body.isNotEmpty && body != fileName) {
+    return body;
+  }
+  final extension = fileExtension(fileName);
+  return extension.isEmpty
+      ? fileName
+      : fileName.substring(0, fileName.length - extension.length - 1);
+}
+
 /// What saving an image names the file; stickers have only a description,
 /// and some clients send a caption where the file name belongs.
 String _imageFileName(ChatMessage message, ChatImage image) {
@@ -621,7 +640,7 @@ class _ChatMessageRowActions implements MessageRowActions {
           settings: AppSettingsScope.maybeRead(_actions.context),
         );
       case MessageMenuAction.addToMyStickers:
-        await _actions._addStickerToUserPack(message);
+        await _actions._addImageToUserPack(message);
       case MessageMenuAction.viewSource:
         await _actions._showEventSource(message);
     }

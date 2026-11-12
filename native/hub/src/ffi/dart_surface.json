@@ -7,7 +7,7 @@
     "account_info",
     "account_management",
     "acknowledge_identity_change",
-    "add_image_to_user_pack",
+    "add_message_image_to_user_pack",
     "add_room_alias",
     "add_rooms_to_space",
     "all_typing_users",

@@ -35,7 +35,8 @@ class MessageMenuActions {
   /// Sticker and audio actions stay at the top level because they are the
   /// main thing to do with those messages, which have nothing to copy. Saving
   /// and copying a picture is too, for images; a sticker is mostly a
-  /// reaction, so those go behind "more" there.
+  /// reaction, so those go behind "more" there. Turning a picture into a
+  /// sticker is the rare thing to do with one, so it is behind "more" too.
   ///
   /// [canReplyPrivately] is false in direct chats, where the room already is
   /// the private one, [canCopyImages] on platforms without an image
@@ -64,9 +65,7 @@ class MessageMenuActions {
         if (hasCopyableText) MessageMenuAction.copy,
         if (!message.isSticker) ...imageActions,
         if (message.canForward) MessageMenuAction.forward,
-        if (message.content case StickerContent(:final image)
-            when image.plainUrl != null)
-          MessageMenuAction.addToMyStickers,
+        if (message.isSticker) MessageMenuAction.addToMyStickers,
         if (message.content is AudioContent && canTranscribe)
           MessageMenuAction.transcribeAudio,
         if (message.canDelete && hasEvent) MessageMenuAction.delete,
@@ -75,6 +74,8 @@ class MessageMenuActions {
         if (canReplyPrivately && isSent && !message.isMe && !message.isSystem)
           MessageMenuAction.replyPrivately,
         if (message.isSticker) ...imageActions,
+        if (hasSavableImage && !message.isSticker)
+          MessageMenuAction.addToMyStickers,
         if (hasCopyableText) MessageMenuAction.selectText,
         if (isSent) MessageMenuAction.copyLink,
         if (message.hasEditHistory) MessageMenuAction.viewEditHistory,

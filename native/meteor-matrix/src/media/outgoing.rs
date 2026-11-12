@@ -366,7 +366,7 @@ impl Media {
 
     /// A limit that can't be fetched (e.g. offline) is no reason to refuse: the
     /// server checks it again when the upload gets there.
-    async fn ensure_within_upload_limit(&self, size: u64) -> Result<(), HubError> {
+    pub(super) async fn ensure_within_upload_limit(&self, size: u64) -> Result<(), HubError> {
         match self.max_upload_size().await {
             Some(limit) if size > limit => Err(HubError::new(
                 ErrorCode::TooLarge,

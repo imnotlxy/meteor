@@ -381,7 +381,7 @@ async fn avatars_are_uploaded_then_set_and_removed() {
 const AVATAR: &str = "mxc://localhost/avatar";
 
 fn avatar_bytes() -> Vec<u8> {
-    Route::ok(json!("the picture")).body.into_bytes()
+    Route::ok(json!("the picture")).body
 }
 
 #[tokio::test]

@@ -8,6 +8,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
 import 'package:meteor/services/formatting/message_html.dart';
 import 'package:meteor/services/message_image_repository.dart';
@@ -84,6 +85,7 @@ ChatMessage _message({
   String body = 'Lunch at noon?',
   String? imageSource,
   String? imageMimeType,
+  String? imageFileName,
 }) => ChatMessage(
   id: 'target',
   eventId: r'$target',
@@ -98,6 +100,7 @@ ChatMessage _message({
             width: 200,
             height: 150,
             mimeType: imageMimeType,
+            fileName: imageFileName,
           ),
         ),
   timestamp: DateTime(2026, 1, 1, 10),
@@ -123,6 +126,7 @@ void main() {
     MeteorNative.instanceForTesting = null;
     MatrixLinkRouter.instance.detach(links);
     ImageClipboard.instanceForTesting = null;
+    ImagePackStore.instance.clear();
     MessageImageRepository.instance.fetcher = originalFetcher;
     await dataDir.delete(recursive: true);
   });
@@ -379,5 +383,94 @@ void main() {
       expect(composerText(tester).text, isEmpty);
       expect(find.text('Replying to Erin'), findsOneWidget);
     }, variant: _desktop);
+  });
+
+  group('adding a picture to my stickers', () {
+    const encryptedSource =
+        '{"file":{"url":"mxc://localhost/secret","v":"v2"}}';
+    const myPack = {
+      'id': 'user',
+      'source': 'user',
+      'displayName': 'My pack',
+      'isEnabledGlobally': false,
+      'images': [
+        {
+          'shortcode': 'holiday',
+          'url': 'mxc://localhost/readable',
+          'isSticker': true,
+          'isEmoticon': false,
+        },
+      ],
+    };
+
+    Future<Map<String, Object?>> addedFrom(
+      WidgetTester tester,
+      ChatMessage message,
+    ) async {
+      await openRoom(tester, message);
+      await openMore(tester, find.byType(MessageImagePreview));
+      await tester.tap(find.text('Add to my stickers'));
+      await tester.pump(const Duration(seconds: 1));
+      return native.argsOf('add_message_image_to_user_pack').single;
+    }
+
+    testWidgets('an encrypted picture goes with the keys that read it', (
+      tester,
+    ) async {
+      native.responses['add_message_image_to_user_pack'] = [myPack];
+
+      final added = await addedFrom(
+        tester,
+        _message(
+          body: 'holiday.final.jpg',
+          imageSource: encryptedSource,
+          imageMimeType: 'image/jpeg',
+          imageFileName: 'holiday.final.jpg',
+        ),
+      );
+
+      expect(added['source'], encryptedSource);
+      expect(added['roomId'], _roomId);
+      final image = added['image']! as Map;
+      expect(image['shortcode'], 'holiday.final');
+      expect(image['body'], 'holiday.final');
+      expect(image['url'], '');
+      expect(image['mimeType'], 'image/jpeg');
+      expect(image['isEmoticon'], isFalse);
+      expect(find.text('Added to your stickers'), findsOneWidget);
+      final packs = ImagePackStore.instance.cached(_roomId);
+      expect(packs?.single.images.single.shortcode, 'holiday');
+    });
+
+    testWidgets('a caption describes the sticker rather than the file name', (
+      tester,
+    ) async {
+      native.responses['add_message_image_to_user_pack'] = [myPack];
+
+      final added = await addedFrom(
+        tester,
+        _message(
+          body: 'Party Cat',
+          imageSource: _imageSource,
+          imageFileName: 'IMG_0001.png',
+        ),
+      );
+
+      expect(added['source'], _imageSource);
+      final image = added['image']! as Map;
+      expect(image['body'], 'Party Cat');
+      expect(image['url'], 'mxc://localhost/photo');
+    });
+
+    testWidgets('a picture that could not be added says so once', (
+      tester,
+    ) async {
+      native.responses['add_message_image_to_user_pack'] = FakeNative.notFaked;
+
+      await addedFrom(tester, _message(body: '', imageSource: _imageSource));
+
+      expect(find.text('Could not add to your stickers'), findsOneWidget);
+      expect(find.byType(SnackBar), findsOneWidget);
+    });
   });
 }

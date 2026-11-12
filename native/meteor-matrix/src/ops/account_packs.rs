@@ -15,9 +15,9 @@ use meteor_dto::{HubError, ImagePackData, ImagePackImageData, ImagePackSource};
 use meteor_store::{StateRow, Store, StoreError};
 use meteor_sync::SyncBatch;
 use ruma::{
-    EventId, OwnedMxcUri, OwnedRoomId, RoomId, UInt,
+    EventId, OwnedRoomId, RoomId, UInt,
     api::client::{media::create_content, sync::sync_events::v5 as sliding_sync},
-    events::{AnySyncStateEvent, StateEventType},
+    events::{AnySyncStateEvent, StateEventType, room::MediaSource},
     serde::Raw,
 };
 use serde_json::{Map, Value, json};
@@ -34,6 +34,10 @@ const USER_PACK_ID: &str = "user";
 const PACK_CONNECTION_ID: &str = "meteor-packs";
 const USAGE_STICKER: &str = "sticker";
 const USAGE_EMOTICON: &str = "emoticon";
+/// On a pack image that is a readable copy of encrypted media: the address
+/// of that media, which is how the same picture is known when it is added
+/// again. It gives nothing away, as the key is not with it.
+const COPY_OF: &str = "cc.lxy.meteor.copy_of";
 
 pub async fn image_packs(
     account: &Account,
@@ -76,15 +80,50 @@ pub(super) fn publish_all_packs_changed(account: &Account, session: &Session) {
     account.emit(AccountEvent::ImagePacksChanged(None));
 }
 
-pub async fn add_image_to_user_pack(
+/// Adds the picture of a message, which `image` describes and `source` is.
+/// A pack names its images by address alone, so a picture that came
+/// encrypted goes in as a readable copy of it, and one that came readable as
+/// it is. A picture the pack has already stays there once.
+pub async fn add_message_image_to_user_pack(
     account: &Account,
-    image: ImagePackImageData,
+    source: MediaSource,
+    mut image: ImagePackImageData,
     room_id: Option<&str>,
 ) -> Result<Vec<ImagePackData>, HubError> {
-    if !OwnedMxcUri::from(image.url.clone()).is_valid() {
-        return Err(HubError::invalid("Invalid image URL"));
+    let session = session_of(account)?;
+    pack_shortcode(&image)?;
+    let file = match source {
+        MediaSource::Plain(url) => {
+            if !url.is_valid() {
+                return Err(HubError::invalid("Invalid image URL"));
+            }
+            image.url = url.to_string();
+            return edit_user_pack(account, room_id, |pack| insert_image(pack, &image, None)).await;
+        }
+        MediaSource::Encrypted(file) => *file,
+    };
+    let original = file.url.to_string();
+    // Asked before anything is uploaded: a second copy would stay on the
+    // server with nothing pointing at it.
+    let user_pack = stored_account_data(&session, USER_EMOTES).await;
+    if is_in_pack(&user_pack, &original) {
+        let emote_rooms = stored_account_data(&session, EMOTE_ROOMS).await;
+        return collect_image_packs(account, &session, room_id, &user_pack, &emote_rooms).await;
     }
-    edit_user_pack(account, room_id, |pack| insert_image(pack, &image)).await
+    let copy = session.media.pack_copy(file).await?;
+    if let Some((width, height)) = copy.dimensions {
+        (image.width, image.height) = (Some(width), Some(height));
+    }
+    image.mime_type = copy.mime_type.or(image.mime_type);
+    image.size = Some(copy.bytes.len() as u64);
+    let mut request = create_content::v3::Request::new(copy.bytes);
+    request.content_type = image.mime_type.clone();
+    let response = ask(account, &session, request, "Failed to upload image").await?;
+    image.url = response.content_uri.to_string();
+    edit_user_pack(account, room_id, |pack| {
+        insert_image(pack, &image, Some(&original))
+    })
+    .await
 }
 
 /// Everything that can refuse the image is checked before it is uploaded,
@@ -111,7 +150,7 @@ pub async fn upload_image_to_user_pack(
     request.content_type = Some(mime_type.to_string());
     let response = ask(account, &session, request, "Failed to upload image").await?;
     image.url = response.content_uri.to_string();
-    edit_user_pack(account, room_id, |pack| insert_image(pack, &image)).await
+    edit_user_pack(account, room_id, |pack| insert_image(pack, &image, None)).await
 }
 
 pub async fn remove_image_from_user_pack(
@@ -121,7 +160,7 @@ pub async fn remove_image_from_user_pack(
 ) -> Result<Vec<ImagePackData>, HubError> {
     edit_user_pack(account, room_id, |pack| {
         remove_image(pack, shortcode);
-        Ok(())
+        Ok(PackEdit::Changed)
     })
     .await
 }
@@ -143,16 +182,24 @@ pub async fn set_image_pack_enabled_globally(
     collect_image_packs(account, &session, room_id, &user_pack, &emote_rooms).await
 }
 
+/// Whether an edit left the pack another one, which is then saved.
+#[derive(Debug, PartialEq, Eq)]
+enum PackEdit {
+    Changed,
+    Unchanged,
+}
+
 async fn edit_user_pack(
     account: &Account,
     room_id: Option<&str>,
-    edit: impl FnOnce(&mut Value) -> Result<(), HubError>,
+    edit: impl FnOnce(&mut Value) -> Result<PackEdit, HubError>,
 ) -> Result<Vec<ImagePackData>, HubError> {
     let session = session_of(account)?;
     let _edit = session.account.edits.lock().await;
     let mut user_pack = fetched_account_data(account, &session, USER_EMOTES).await?;
-    edit(&mut user_pack)?;
-    save_account_data(account, &session, USER_EMOTES, &user_pack).await?;
+    if edit(&mut user_pack)? == PackEdit::Changed {
+        save_account_data(account, &session, USER_EMOTES, &user_pack).await?;
+    }
     let emote_rooms = stored_account_data(&session, EMOTE_ROOMS).await;
     collect_image_packs(account, &session, room_id, &user_pack, &emote_rooms).await
 }
@@ -620,19 +667,32 @@ fn pack_shortcode(image: &ImagePackImageData) -> Result<String, HubError> {
         .ok_or_else(|| HubError::invalid("Shortcode cannot be empty"))
 }
 
-fn insert_image(pack: &mut Value, image: &ImagePackImageData) -> Result<(), HubError> {
+/// Whether the pack has the media at `url`, or a copy made of it.
+fn is_in_pack(pack: &Value, url: &str) -> bool {
+    let images = pack.get("images").and_then(Value::as_object);
+    images.into_iter().flat_map(Map::values).any(|image| {
+        [image.get("url"), image.get(COPY_OF)]
+            .into_iter()
+            .flatten()
+            .any(|known| known.as_str() == Some(url))
+    })
+}
+
+/// `copy_of` is the address of the encrypted media `image` is a copy of.
+fn insert_image(
+    pack: &mut Value,
+    image: &ImagePackImageData,
+    copy_of: Option<&str>,
+) -> Result<PackEdit, HubError> {
     let shortcode = pack_shortcode(image)?;
+    if is_in_pack(pack, &image.url) || copy_of.is_some_and(|original| is_in_pack(pack, original)) {
+        return Ok(PackEdit::Unchanged);
+    }
     let images = object_entry(
         object_entry(pack)
             .entry("images")
             .or_insert_with(|| json!({})),
     );
-    if images
-        .values()
-        .any(|existing| existing.get("url").and_then(Value::as_str) == Some(image.url.as_str()))
-    {
-        return Err(HubError::invalid("This image is already in your pack"));
-    }
     let shortcode = unique_shortcode(images, &shortcode);
 
     let mut info = Map::new();
@@ -671,8 +731,11 @@ fn insert_image(pack: &mut Value, image: &ImagePackImageData) -> Result<(), HubE
     if !usage.is_empty() {
         entry.insert("usage".to_owned(), json!(usage));
     }
+    if let Some(original) = copy_of {
+        entry.insert(COPY_OF.to_owned(), json!(original));
+    }
     images.insert(shortcode, Value::Object(entry));
-    Ok(())
+    Ok(PackEdit::Changed)
 }
 
 fn remove_image(pack: &mut Value, shortcode: &str) {

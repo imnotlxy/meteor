@@ -155,6 +155,37 @@ void main() {
     ]);
   });
 
+  test('an image can become a sticker, from behind "more"', () {
+    const encrypted = ChatImage(
+      source: '{"file":{"url":"mxc://localhost/secret"}}',
+    );
+    for (final image in [_image, encrypted]) {
+      final actions = _actionsFor(
+        _message(body: '', content: ImageContent(image)),
+      );
+
+      expect(
+        actions.primary,
+        isNot(contains(MessageMenuAction.addToMyStickers)),
+      );
+      expect(actions.more, contains(MessageMenuAction.addToMyStickers));
+    }
+  });
+
+  test('an encrypted sticker can be added to my stickers too', () {
+    final actions = _actionsFor(
+      _message(
+        body: 'cat',
+        content: const StickerContent(
+          ChatImage(source: '{"file":{"url":"mxc://localhost/secret"}}'),
+        ),
+      ),
+    );
+
+    expect(actions.primary, contains(MessageMenuAction.addToMyStickers));
+    expect(actions.more, isNot(contains(MessageMenuAction.addToMyStickers)));
+  });
+
   test('copying an image is left out where the clipboard takes no images', () {
     final actions = _actionsFor(
       _message(body: '', content: const ImageContent(_image)),
@@ -195,6 +226,7 @@ void main() {
 
     expect(_all(actions), isNot(contains(MessageMenuAction.saveImage)));
     expect(_all(actions), isNot(contains(MessageMenuAction.copyImage)));
+    expect(_all(actions), isNot(contains(MessageMenuAction.addToMyStickers)));
   });
 
   test("someone else's message in a group can be answered privately", () {

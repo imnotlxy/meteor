@@ -51,7 +51,7 @@ impl Asked {
 #[derive(Clone)]
 pub struct Route {
     pub status: &'static str,
-    pub body: String,
+    pub body: Vec<u8>,
     /// Further headers of the answer.
     pub headers: Vec<(&'static str, String)>,
     pub delay: Duration,
@@ -72,7 +72,7 @@ impl Route {
     pub fn with_status(status: &'static str, body: Value) -> Self {
         Self {
             status,
-            body: body.to_string(),
+            body: body.to_string().into_bytes(),
             headers: Vec::new(),
             delay: Duration::ZERO,
             held: None,
@@ -91,8 +91,16 @@ impl Route {
     /// An answer whose body is no JSON, like the error page of a proxy.
     pub fn page(status: &'static str, page: &str) -> Self {
         Self {
-            body: page.to_owned(),
+            body: page.as_bytes().to_vec(),
             ..Self::with_status(status, Value::Null)
+        }
+    }
+
+    /// A `200 OK` whose body is a file, as the media repository serves one.
+    pub fn file(bytes: Vec<u8>) -> Self {
+        Self {
+            body: bytes,
+            ..Self::with_status("200 OK", Value::Null)
         }
     }
 
@@ -548,13 +556,14 @@ async fn accept(
                     .iter()
                     .map(|(name, value)| format!("{name}: {value}\r\n"))
                     .collect();
-                let response = format!(
-                    "HTTP/1.1 {}\r\ncontent-type: application/json\r\n{headers}content-length: {}\r\n\r\n{}",
+                let mut response = format!(
+                    "HTTP/1.1 {}\r\ncontent-type: application/json\r\n{headers}content-length: {}\r\n\r\n",
                     route.status,
                     route.body.len(),
-                    route.body
-                );
-                if stream.write_all(response.as_bytes()).await.is_err() {
+                )
+                .into_bytes();
+                response.extend_from_slice(&route.body);
+                if stream.write_all(&response).await.is_err() {
                     return;
                 }
             }

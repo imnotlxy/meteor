@@ -152,7 +152,7 @@ fn inserting_images_preserves_unknown_fields_and_dedups_shortcodes() {
         "images": {"cat": {"url": "mxc://example.org/old", "x.extra": "keep"}}
     });
 
-    insert_image(&mut pack, &image(" :cat face: ", "mxc://example.org/new")).ok();
+    insert_image(&mut pack, &image(" :cat face: ", "mxc://example.org/new"), None).ok();
     assert_eq!(pack["pack"]["x.custom"], json!(1));
     assert_eq!(pack["images"]["cat"]["x.extra"], json!("keep"));
     assert_eq!(
@@ -165,14 +165,16 @@ fn inserting_images_preserves_unknown_fields_and_dedups_shortcodes() {
         })
     );
 
-    insert_image(&mut pack, &image("cat", "mxc://example.org/third")).ok();
+    insert_image(&mut pack, &image("cat", "mxc://example.org/third"), None).ok();
     assert_eq!(
         pack["images"]["cat_2"]["url"],
         json!("mxc://example.org/third")
     );
 
-    assert!(insert_image(&mut pack, &image("again", "mxc://example.org/new")).is_err());
-    assert!(insert_image(&mut pack, &image(" : ", "mxc://example.org/x")).is_err());
+    let again = insert_image(&mut pack, &image("again", "mxc://example.org/new"), None);
+    assert_eq!(again.ok(), Some(PackEdit::Unchanged));
+    assert!(pack["images"].get("again").is_none());
+    assert!(insert_image(&mut pack, &image(" : ", "mxc://example.org/x"), None).is_err());
 }
 
 #[test]
@@ -526,6 +528,163 @@ async fn an_image_without_a_shortcode_is_refused_before_it_is_uploaded() {
     assert!(requests(&app, "/media/v3/upload").is_empty());
 }
 
+fn plain(id: &str) -> MediaSource {
+    MediaSource::Plain(format!("mxc://localhost/{id}").into())
+}
+
+fn picture() -> Vec<u8> {
+    let pixels = image::RgbImage::from_pixel(8, 6, image::Rgb([200, 30, 30]));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    if let Err(error) = pixels.write_to(&mut bytes, image::ImageFormat::Png) {
+        panic!("{error}");
+    }
+    bytes.into_inner()
+}
+
+/// Has the server hold `picture` encrypted, as a message of an encrypted
+/// room brings it.
+fn served_encrypted(app: &App, id: &str, picture: &[u8]) -> MediaSource {
+    use std::io::Read;
+    let mut reader = picture;
+    let mut encryptor = matrix_sdk_crypto::AttachmentEncryptor::new(&mut reader);
+    let mut ciphertext = Vec::new();
+    if let Err(error) = encryptor.read_to_end(&mut ciphertext) {
+        panic!("{error}");
+    }
+    let keys = encryptor.finish();
+    let held = (format!("/download/localhost/{id}"), Route::file(ciphertext));
+    app.server.state().outages.push(held);
+    let uri = format!("mxc://localhost/{id}").into();
+    let file = ruma::events::room::EncryptedFile::new(uri, keys.encryption_info, keys.hashes);
+    MediaSource::Encrypted(Box::new(file))
+}
+
+fn saved_pack(app: &App) -> Value {
+    let saved = app.server.state().account_data.get(USER_EMOTES).cloned();
+    match saved {
+        Some(pack) => pack,
+        None => panic!("the pack was not saved"),
+    }
+}
+
+fn pack_saves(app: &App) -> usize {
+    let state = app.server.state();
+    let saves = state
+        .requests
+        .iter()
+        .filter(|(line, _)| line.starts_with("PUT") && line.contains(USER_EMOTES));
+    saves.count()
+}
+
+#[tokio::test]
+async fn an_encrypted_picture_goes_into_the_pack_as_a_readable_copy() -> Result<(), HubError> {
+    let (app, account) = signed_in("packs_encrypted_copy").await;
+    let source = served_encrypted(&app, "secret", &picture());
+    let described = ImagePackImageData {
+        mime_type: Some("image/jpeg".to_owned()),
+        ..image("cat", "")
+    };
+
+    let packs = add_message_image_to_user_pack(&account, source, described, None).await?;
+
+    assert_eq!(app.server.state().uploads, [picture()]);
+    let pack = saved_pack(&app);
+    let cat = &pack["images"]["cat"];
+    assert_eq!(cat["url"], "mxc://localhost/upload1");
+    assert_eq!(cat[COPY_OF], "mxc://localhost/secret");
+    assert_eq!(
+        cat["info"],
+        json!({"w": 8, "h": 6, "mimetype": "image/png", "size": picture().len()})
+    );
+    assert_eq!(packs[0].images[0].url, "mxc://localhost/upload1");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_encrypted_picture_added_again_is_not_uploaded_again() -> Result<(), HubError> {
+    let (app, account) = signed_in("packs_encrypted_twice").await;
+    let source = served_encrypted(&app, "secret", &picture());
+    add_message_image_to_user_pack(&account, source.clone(), image("cat", ""), None).await?;
+    let stored = json!({ "type": USER_EMOTES, "content": saved_pack(&app) });
+    super::super::account_testing::account_data_arrives(&app, vec![stored]).await;
+
+    let packs = add_message_image_to_user_pack(&account, source, image("again", ""), None).await?;
+
+    assert_eq!(app.server.state().uploads.len(), 1);
+    assert_eq!(pack_saves(&app), 1);
+    let shortcodes: Vec<&str> = packs[0]
+        .images
+        .iter()
+        .map(|image| image.shortcode.as_str())
+        .collect();
+    assert_eq!(shortcodes, ["cat"]);
+    Ok(())
+}
+
+/// What sync has not brought yet is still found before the pack is saved.
+#[tokio::test]
+async fn a_copy_made_elsewhere_meanwhile_is_not_added_twice() -> Result<(), HubError> {
+    let (app, account) = signed_in("packs_encrypted_elsewhere").await;
+    let source = served_encrypted(&app, "secret", &picture());
+    let elsewhere = json!({"images": {"cat": {
+        "url": "mxc://localhost/other-copy",
+        COPY_OF: "mxc://localhost/secret",
+    }}});
+    app.server
+        .state()
+        .account_data
+        .insert(USER_EMOTES.to_owned(), elsewhere.clone());
+
+    add_message_image_to_user_pack(&account, source, image("again", ""), None).await?;
+
+    assert_eq!(pack_saves(&app), 0);
+    assert_eq!(saved_pack(&app), elsewhere);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_readable_picture_is_added_as_it_is_and_only_once() -> Result<(), HubError> {
+    let (app, account) = signed_in("packs_plain_once").await;
+
+    add_message_image_to_user_pack(&account, plain("wave"), image("wave", ""), None).await?;
+    add_message_image_to_user_pack(&account, plain("wave"), image("hello", ""), None).await?;
+
+    assert!(app.server.state().uploads.is_empty());
+    assert_eq!(pack_saves(&app), 1);
+    let pack = saved_pack(&app);
+    assert_eq!(pack["images"]["wave"]["url"], "mxc://localhost/wave");
+    assert!(pack["images"]["wave"].get(COPY_OF).is_none());
+    assert!(pack["images"].get("hello").is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_picture_named_like_another_gets_a_shortcode_of_its_own() -> Result<(), HubError> {
+    let (app, account) = signed_in("packs_shortcode_taken").await;
+
+    for id in ["first", "second", "third"] {
+        add_message_image_to_user_pack(&account, plain(id), image("cat", ""), None).await?;
+    }
+
+    let pack = saved_pack(&app);
+    assert_eq!(pack["images"]["cat"]["url"], "mxc://localhost/first");
+    assert_eq!(pack["images"]["cat_2"]["url"], "mxc://localhost/second");
+    assert_eq!(pack["images"]["cat_3"]["url"], "mxc://localhost/third");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_picture_without_a_shortcode_is_refused_before_it_is_fetched() {
+    let (app, account) = signed_in("packs_message_no_shortcode").await;
+    let source = served_encrypted(&app, "secret", &picture());
+
+    let added = add_message_image_to_user_pack(&account, source, image(" ", ""), None).await;
+
+    assert_eq!(added.err().map(|error| error.code), Some(ErrorCode::Invalid));
+    assert!(requests(&app, "/download/").is_empty());
+    assert!(app.server.state().uploads.is_empty());
+}
+
 /// The acceptance of the account pack listener: what another device does to
 /// the account's own pack, or to which room packs count everywhere, reloads
 /// every picker.
@@ -579,7 +738,7 @@ async fn an_account_pack_edit_keeps_what_the_server_had() -> Result<(), HubError
         .account_data
         .insert(USER_EMOTES.to_owned(), content);
 
-    add_image_to_user_pack(&account, image("wave", "mxc://localhost/wave"), None).await?;
+    add_message_image_to_user_pack(&account, plain("wave"), image("wave", ""), None).await?;
     remove_image_from_user_pack(&account, "old", None).await?;
 
     let saved = app.server.state().account_data.get(USER_EMOTES).cloned();

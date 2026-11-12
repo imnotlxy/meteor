@@ -9,7 +9,10 @@ use meteor_dto::{
     ChatKindData, DefaultNotificationModeData, ImagePackImageData, MediaPreviewsData,
     NotificationSwitchData, RoomNotificationModeData,
 };
-use meteor_matrix::ops::{self, AvatarChange, NewPusher};
+use meteor_matrix::{
+    media::media_source,
+    ops::{self, AvatarChange, NewPusher},
+};
 use serde::Deserialize;
 
 pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
@@ -164,10 +167,16 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             let packs = ops::image_packs(call.account()?, a.room_id.as_deref()).await?;
             CommandOutput::json(&packs)
         })),
-        "add_image_to_user_pack" => Ok(Box::pin(async move {
-            let a: AddImageToUserPackArgs = parse(call.args)?;
-            let account = call.account()?;
-            let packs = ops::add_image_to_user_pack(account, a.image, a.room_id.as_deref()).await?;
+        "add_message_image_to_user_pack" => Ok(Box::pin(async move {
+            let a: AddMessageImageToUserPackArgs = parse(call.args)?;
+            let source = media_source(&a.source, "image source")?;
+            let packs = ops::add_message_image_to_user_pack(
+                call.account()?,
+                source,
+                a.image,
+                a.room_id.as_deref(),
+            )
+            .await?;
             CommandOutput::json(&packs)
         })),
         "upload_image_to_user_pack" => Ok(Box::pin(async move {
@@ -350,6 +359,15 @@ struct OptionalRoomArgs {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AddImageToUserPackArgs {
+    image: ImagePackImageData,
+    room_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddMessageImageToUserPackArgs {
+    /// `MediaSource` JSON of the message's image.
+    source: String,
     image: ImagePackImageData,
     room_id: Option<String>,
 }

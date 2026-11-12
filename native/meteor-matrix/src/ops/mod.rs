@@ -44,7 +44,7 @@ pub use account_emoji::{recent_emoji, record_recent_emoji};
 pub use account_ignored::{ignored_users, set_user_ignored};
 pub use account_media_previews::{media_preview_config, set_media_preview_config};
 pub use account_packs::{
-    add_image_to_user_pack, image_packs, remove_image_from_user_pack,
+    add_message_image_to_user_pack, image_packs, remove_image_from_user_pack,
     set_image_pack_enabled_globally, upload_image_to_user_pack,
 };
 #[cfg(test)]
