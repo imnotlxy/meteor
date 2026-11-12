@@ -895,6 +895,7 @@
   "loginSsoSection": "单点登录",
   "loginListSeparator": "、",
   "loginWaitingForBrowser": "正在等待浏览器…",
+  "loginNotificationChannel": "登录",
   "loginFinishing": "正在完成登录…",
   "loginContinueWithSso": "使用单点登录继续",
   "loginContinueWithProvider": "使用 {provider} 继续",

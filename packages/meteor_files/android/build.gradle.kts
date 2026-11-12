@@ -52,6 +52,7 @@ android {
 
 dependencies {
     implementation("androidx.browser:browser:1.9.0")
+    implementation("androidx.core:core:1.13.1")
     testImplementation("junit:junit:4.13.2")
 }
 

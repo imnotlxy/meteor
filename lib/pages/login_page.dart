@@ -673,7 +673,9 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
       });
     });
     _finishingSubscription = HubEvents.browserLoginFinishing.listen((attempt) {
-      if (attempt == _attempt) setState(() => _isFinishing = true);
+      if (attempt != _attempt) return;
+      setState(() => _isFinishing = true);
+      _closeSystemSession();
     });
   }
 
@@ -701,20 +703,24 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
     }
   }
 
-  /// Mobile systems bring the redirect back themselves, so the page they
-  /// open ends with either the redirect or the user closing it.
+  /// The page a mobile system opens ends with the redirect it brings back
+  /// itself, with the user closing it, or, when the redirect went to an
+  /// address Rust listens on, with [_closeSystemSession].
   Future<void> _signInWithSystemSession(BrowserLoginUrl response) async {
     final l10n = context.l10n;
     final redirectUri = response.redirectUri;
-    if (redirectUri == null) {
-      _giveUp(errorMessage: l10n.loginFailed);
-      return;
-    }
+    final redirectState = response.redirectState;
     final String? redirect;
     try {
       redirect = await BrowserSignIn.open(
         url: response.authUrl,
-        callbackScheme: Uri.parse(redirectUri).scheme,
+        callback: redirectUri != null && redirectState != null
+            ? BrowserSignInCallback(uri: redirectUri, state: redirectState)
+            : null,
+        notice: BrowserSignInNotice(
+          channel: l10n.loginNotificationChannel,
+          title: l10n.loginWaitingForBrowser,
+        ),
       );
     } on BrowserSignInException {
       if (_isWaitingFor(response)) {
@@ -727,6 +733,14 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
       unawaited(Hub.oauthRedirect(response.attempt, redirect));
     } else if (_isWaitingFor(response)) {
       _giveUp();
+    }
+  }
+
+  /// A page that came back to Rust is still in front of the app.
+  void _closeSystemSession() {
+    if (defaultTargetPlatform
+        case TargetPlatform.android || TargetPlatform.iOS) {
+      unawaited(BrowserSignIn.close().catchError((Object _) {}));
     }
   }
 

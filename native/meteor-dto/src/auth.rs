@@ -77,10 +77,15 @@ pub struct BrowserLoginUrl {
     /// event is its outcome.
     pub attempt: u64,
     pub auth_url: String,
-    /// On mobile platforms, where the system's authentication session comes
-    /// back to: it watches for this URI's scheme, and what it comes back with
-    /// goes to `oauth_redirect`.
+    /// Where the system's authentication session comes back to, if that is
+    /// how this login returns: what it comes back with goes to
+    /// `oauth_redirect`. Without it the login returns to a loopback port by
+    /// itself.
     pub redirect_uri: Option<String>,
+    /// The `state` the redirect of this attempt carries in its query, by
+    /// which whoever watches for [`Self::redirect_uri`] tells it from any
+    /// other. Given along with that.
+    pub redirect_state: Option<String>,
 }
 
 /// What the browser shows once it came back, in the language of the app.

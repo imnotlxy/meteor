@@ -5481,6 +5481,12 @@ abstract class AppLocalizations {
   /// **'Waiting for browser…'**
   String get loginWaitingForBrowser;
 
+  /// Name of the Android notification channel of the notice shown while the app waits for a sign-in page in the browser.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign-in'**
+  String get loginNotificationChannel;
+
   /// No description provided for @loginFinishing.
   ///
   /// In en, this message translates to:

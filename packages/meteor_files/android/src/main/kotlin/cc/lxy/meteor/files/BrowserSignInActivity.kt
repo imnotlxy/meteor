@@ -18,9 +18,14 @@ internal sealed interface SignInStep {
 
 /**
  * [callback] is the address the browser came back to, if this is it coming
- * back.
+ * back, and [closing] is set when the app ends the sign-in itself.
  */
-internal fun nextSignInStep(callback: String?, browserOpened: Boolean): SignInStep = when {
+internal fun nextSignInStep(
+    callback: String?,
+    browserOpened: Boolean,
+    closing: Boolean = false,
+): SignInStep = when {
+    closing -> SignInStep.GiveUp
     callback != null -> SignInStep.ComeBack(callback)
     browserOpened -> SignInStep.GiveUp
     else -> SignInStep.OpenBrowser
@@ -31,10 +36,12 @@ internal fun nextSignInStep(callback: String?, browserOpened: Boolean): SignInSt
  * an external user agent: a Custom Tab of the default browser, or the browser
  * itself if it has none.
  *
- * The sign-in page ends by redirecting to Meteor's own scheme, which
- * [BrowserSignInRedirectActivity] passes on to this one. Coming to the front
- * any other way means the user closed the tab or returned from the browser,
- * which no callback of a browser tells reliably.
+ * A sign-in page that ends by redirecting to Meteor's own scheme reaches
+ * [BrowserSignInRedirectActivity], which passes it on to this one. One that
+ * ends at an address the app listens on itself is closed by the app once the
+ * page got there. Coming to the front any other way means the user closed
+ * the tab or returned from the browser, which no callback of a browser tells
+ * reliably.
  */
 class BrowserSignInActivity : Activity() {
     private var browserOpened = false
@@ -57,7 +64,8 @@ class BrowserSignInActivity : Activity() {
     override fun onResume() {
         super.onResume()
         val callback = intent.getStringExtra(EXTRA_CALLBACK)
-        when (val step = nextSignInStep(callback, browserOpened)) {
+        val closing = intent.getBooleanExtra(EXTRA_CLOSE, false)
+        when (val step = nextSignInStep(callback, browserOpened, closing)) {
             SignInStep.OpenBrowser -> openBrowser()
             is SignInStep.ComeBack -> {
                 setResult(RESULT_OK, Intent().apply { data = Uri.parse(step.callback) })
@@ -93,6 +101,7 @@ class BrowserSignInActivity : Activity() {
     internal companion object {
         const val EXTRA_URL = "cc.lxy.meteor.files.browser_sign_in.url"
         const val EXTRA_CALLBACK = "cc.lxy.meteor.files.browser_sign_in.callback"
+        const val EXTRA_CLOSE = "cc.lxy.meteor.files.browser_sign_in.close"
         const val RESULT_NO_BROWSER = RESULT_FIRST_USER
         private const val BROWSER_OPENED = "cc.lxy.meteor.files.browser_sign_in.opened"
     }

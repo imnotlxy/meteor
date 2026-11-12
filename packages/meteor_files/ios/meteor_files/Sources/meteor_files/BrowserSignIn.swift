@@ -7,7 +7,8 @@ import meteor_plugin_support
 /// system's authentication session, as RFC 8252 asks for an external user
 /// agent. The session shares Safari's cookies, passwords and passkeys, and
 /// answers with the address the page came back to under the app's scheme, or
-/// nil when the user closed it.
+/// nil when the user closed it. The system hands a redirect to that scheme to
+/// nobody but the session that waits for it, whoever else registered it.
 final class BrowserSignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
   private var session: ASWebAuthenticationSession?
   private var anchor: ASPresentationAnchor?
@@ -24,6 +25,11 @@ final class BrowserSignIn: NSObject, ASWebAuthenticationPresentationContextProvi
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if call.method == "close" {
+      session?.cancel()
+      result(nil)
+      return
+    }
     guard call.method == "open" else {
       result(FlutterMethodNotImplemented)
       return
@@ -34,10 +40,11 @@ final class BrowserSignIn: NSObject, ASWebAuthenticationPresentationContextProvi
       let url = URL(string: address),
       let scheme = url.scheme?.lowercased(),
       scheme == "https" || scheme == "http",
-      let callbackScheme = arguments["callbackScheme"] as? String,
+      let callbackUri = arguments["callbackUri"] as? String,
+      let callbackScheme = URLComponents(string: callbackUri)?.scheme,
       !callbackScheme.isEmpty
     else {
-      result(Self.failure("Expected an http or https address and a callback scheme"))
+      result(Self.failure("Expected an http or https address and a callback address"))
       return
     }
     open(url: url, callbackScheme: callbackScheme, result: result)

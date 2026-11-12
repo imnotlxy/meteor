@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
     <application>
         <provider
             android:name="cc.lxy.meteor.files.ClipboardImageProvider"
@@ -25,5 +28,14 @@
                 <data android:scheme="com.github.imnotlxy.meteor" />
             </intent-filter>
         </activity>
+        <!-- No other type covers waiting for a browser on a loopback address. -->
+        <service
+            android:name="cc.lxy.meteor.files.BrowserSignInService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Takes the redirect of a browser sign-in on a loopback address" />
+        </service>
     </application>
 </manifest>

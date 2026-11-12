@@ -3339,6 +3339,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginWaitingForBrowser => 'Waiting for browser…';
 
   @override
+  String get loginNotificationChannel => 'Sign-in';
+
+  @override
   String get loginFinishing => 'Finishing sign-in…';
 
   @override

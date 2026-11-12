@@ -2164,6 +2164,10 @@
     "description": "Separator between the names of the identity providers."
   },
   "loginWaitingForBrowser": "Waiting for browser…",
+  "loginNotificationChannel": "Sign-in",
+  "@loginNotificationChannel": {
+    "description": "Name of the Android notification channel of the notice shown while the app waits for a sign-in page in the browser."
+  },
   "loginFinishing": "Finishing sign-in…",
   "loginContinueWithSso": "Continue with Single Sign-On",
   "loginContinueWithProvider": "Continue with {provider}",

@@ -24,7 +24,10 @@ void main() {
 
   Future<String?> open() => BrowserSignIn.open(
     url: 'https://auth.example.org/authorize?state=s',
-    callbackScheme: 'org.example.app',
+    callback: const BrowserSignInCallback(
+      uri: 'org.example.app:/callback',
+      state: 's',
+    ),
   );
 
   test('opens the page and returns where it came back to', () async {
@@ -34,8 +37,37 @@ void main() {
     expect(calls.single.method, 'open');
     expect(calls.single.arguments, {
       'url': 'https://auth.example.org/authorize?state=s',
-      'callbackScheme': 'org.example.app',
+      'callbackUri': 'org.example.app:/callback',
+      'callbackState': 's',
     });
+  });
+
+  test(
+    'a page that comes back to the app itself waits under a notice',
+    () async {
+      answer = (_) async => null;
+
+      await BrowserSignIn.open(
+        url: 'https://sso.example.org/redirect',
+        notice: const BrowserSignInNotice(channel: 'Sign-in', title: 'Waiting'),
+      );
+
+      expect(calls.single.arguments, {
+        'url': 'https://sso.example.org/redirect',
+        'callbackUri': null,
+        'callbackState': null,
+        'noticeChannel': 'Sign-in',
+        'noticeTitle': 'Waiting',
+      });
+    },
+  );
+
+  test('closes the open page', () async {
+    answer = (_) async => null;
+
+    await BrowserSignIn.close();
+
+    expect(calls.single.method, 'close');
   });
 
   test('a page the user closed is no error', () async {

@@ -27,12 +27,22 @@ Meteor opens `matrix:` links (`matrix:r/room:example.org`, `matrix:u/user:exampl
 
 ## Signing in through the browser
 
-OAuth 2.0 and SSO logins open the server's page outside the app (RFC 8252), so it shares the browser's cookies, passwords and passkeys. `BrowserLogins` in `native/meteor-net/src/auth/browser.rs` picks the way back by platform (`WayBack`).
+OAuth 2.0 and SSO logins open the server's page outside the app (RFC 8252), so it shares the browser's cookies, passwords and passkeys. `BrowserLogins` in `native/meteor-net/src/auth/browser.rs` picks the way back by system and by kind of login (`WaysBack`): a loopback listener of the attempt (`http://127.0.0.1:<port>/callback`), or the app's scheme, `com.github.imnotlxy.meteor:/login/callback` (`APP_REDIRECT_URI`). Servers such as MAS only register a private-use scheme that is the reverse of the host of the client's `client_uri` (or of a parent of it) with further labels after it, and only with a single slash, so the scheme follows `CLIENT_URI` and not the application id.
 
-- **Desktop**: the system browser, which comes back to a loopback listener (`http://127.0.0.1:<port>/callback`).
-- **Android and iOS**: `BrowserSignIn` in `packages/meteor_files`, which comes back to `com.github.imnotlxy.meteor:/login/callback` (`APP_REDIRECT_URI`). Servers such as MAS only register a private-use scheme that is the reverse of the host of the client's `client_uri` (or of a parent of it) with further labels after it, and only with a single slash, so the scheme follows `CLIENT_URI` and not the application id.
-  - **Android**: `BrowserSignInActivity` opens a Custom Tab of the default browser, which is a plain browser tab if that browser has no Custom Tabs, and stays under it; coming back to it without a redirect counts as closing the page. The manifest claims the scheme for `BrowserSignInRedirectActivity` (a Rust test holds it to `APP_REDIRECT_URI`), which shows nothing and hands the address to the waiting sign-in in the process. `MainActivity` has no task affinity, so the system could not route the redirect into its task by launch mode; it sees none of this but an activity result.
-  - **iOS**: `ASWebAuthenticationSession` with a non-ephemeral session takes the scheme for as long as it is open, so `Info.plist` does not register it.
+| | OAuth 2.0 | `m.login.sso` |
+| --- | --- | --- |
+| Desktop | loopback | loopback |
+| Android | scheme | loopback |
+| iOS | scheme | scheme |
+
+On Android any app can claim the scheme too. An OAuth code is of no use without the PKCE verifier, which never leaves Rust, but the login token of `m.login.sso` signs in whoever holds it, so it only goes to the listener (RFC 8252 section 7.1 and 8.1). On iOS the scheme is not registered in `Info.plist`: `ASWebAuthenticationSession` gives the redirect of its own page to the session that opened it and to nobody else, so both kinds use it.
+
+On Android and iOS the page is opened by `BrowserSignIn` in `packages/meteor_files`.
+
+- **Android**: `BrowserSignInActivity` opens a Custom Tab of the default browser, which is a plain browser tab if that browser has no Custom Tabs, and stays under it; coming back to it without a redirect counts as closing the page. `MainActivity` has no task affinity, so the system could not route a redirect into its task by launch mode; it sees none of this but an activity result.
+  - *Scheme*: the manifest claims it for `BrowserSignInRedirectActivity` (a Rust test holds it to `APP_REDIRECT_URI`), which shows nothing. It is exported, so before anything else happens the address is held against the one the open sign-in expects (`ExpectedRedirect`: a view of exactly the redirect address, with the `state` of the attempt once). Anything else, such as the redirect of an attempt given up or one that comes twice, is dropped there and the open sign-in goes on waiting.
+  - *Loopback*: the browser makes the request to `127.0.0.1` and the app only listens, so the network security configuration has no part in it. A process under a browser can be frozen, and a frozen one answers nobody, so `BrowserSignInService` runs in the foreground for as long as such a page is open (the "Waiting for browser" notification). Rust says when the redirect arrived (`browser_login_finishing`), and the login page closes the tab with `BrowserSignIn.close`.
+- **iOS**: `ASWebAuthenticationSession` with a non-ephemeral session.
 
 ## Clipboard on Android
 

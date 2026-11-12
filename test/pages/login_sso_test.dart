@@ -41,10 +41,18 @@ class _SignInSession {
   static const _channel = MethodChannel('cc.lxy.meteor/browser_sign_in');
 
   final opened = <Object?>[];
+  var closedByTheApp = 0;
   Completer<String?>? _answer;
 
+  bool get isOpen => _answer != null;
+
   void install(TestDefaultBinaryMessenger messenger) {
-    messenger.setMockMethodCallHandler(_channel, (call) {
+    messenger.setMockMethodCallHandler(_channel, (call) async {
+      if (call.method == 'close') {
+        closedByTheApp++;
+        if (isOpen) close();
+        return null;
+      }
       opened.add(call.arguments);
       return (_answer = Completer()).future;
     });
@@ -72,10 +80,15 @@ final _desktop = TargetPlatformVariant.only(TargetPlatform.linux);
 const _authUrl = 'https://auth.example.org/authorize';
 const _redirectUri = 'org.example.meteor:/login/callback';
 
-Map<String, Object?> _loginUrl(int attempt, {String? redirectUri}) => {
+Map<String, Object?> _loginUrl(
+  int attempt, {
+  String? redirectUri,
+  String? redirectState,
+}) => {
   'attempt': attempt,
   'authUrl': _authUrl,
   'redirectUri': redirectUri,
+  'redirectState': redirectState,
 };
 
 void main() {
@@ -433,8 +446,11 @@ void main() {
 
   group('on mobile', () {
     setUp(() {
-      native.responses['oauth_login'] = (_) =>
-          _loginUrl(nextAttempt++, redirectUri: _redirectUri);
+      native.responses['oauth_login'] = (_) => _loginUrl(
+        nextAttempt++,
+        redirectUri: _redirectUri,
+        redirectState: 's',
+      );
     });
 
     List<Map<String, Object?>> delivered() => [
@@ -447,7 +463,7 @@ void main() {
       await startLogin(tester);
 
       expect(session.opened, [
-        {'url': _authUrl, 'callbackScheme': 'org.example.meteor'},
+        {'url': _authUrl, 'callbackUri': _redirectUri, 'callbackState': 's'},
       ]);
       expect(browser.opened, isEmpty);
       expect(find.text('Waiting for browser…'), findsOneWidget);
@@ -555,15 +571,71 @@ void main() {
       expect(aborted(), [1]);
     });
 
-    testWidgets('no redirect to watch for ends the wait', (tester) async {
-      native.responses['oauth_login'] = (_) => _loginUrl(nextAttempt++);
-      await showSsoSection(tester);
-      await startLogin(tester);
-      await tester.pumpAndSettle();
+    group('with a page that comes back to an address Rust listens on', () {
+      setUp(() {
+        native.responses['oauth_login'] = (_) => _loginUrl(nextAttempt++);
+      });
 
-      expect(aborted(), [1]);
-      expect(find.text('Login failed'), findsOneWidget);
-      expect(find.text('Continue with Single Sign-On'), findsOneWidget);
+      testWidgets('the session watches for no redirect', (tester) async {
+        await showSsoSection(tester);
+        await startLogin(tester);
+
+        expect(session.opened, [
+          {
+            'url': _authUrl,
+            'callbackUri': null,
+            'callbackState': null,
+            'noticeChannel': 'Sign-in',
+            'noticeTitle': 'Waiting for browser…',
+          },
+        ]);
+        expect(browser.opened, isEmpty);
+        expect(find.text('Waiting for browser…'), findsOneWidget);
+        expect(aborted(), isEmpty);
+      });
+
+      testWidgets('the page is closed once it came back', (tester) async {
+        await showSsoSection(tester);
+        await startLogin(tester);
+
+        native.emit('browser_login_finishing', 1);
+        await tester.pump();
+        await tester.pump();
+
+        expect(session.closedByTheApp, 1);
+        expect(session.isOpen, isFalse);
+        expect(find.text('Finishing sign-in…'), findsOneWidget);
+        expect(aborted(), isEmpty);
+        expect(delivered(), isEmpty);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+
+      testWidgets('the page of another attempt stays open', (tester) async {
+        await showSsoSection(tester);
+        await startLogin(tester);
+
+        native.emit('browser_login_finishing', 7);
+        await tester.pump();
+        await tester.pump();
+
+        expect(session.closedByTheApp, 0);
+        expect(session.isOpen, isTrue);
+        expect(find.text('Waiting for browser…'), findsOneWidget);
+      });
+
+      testWidgets('closing the page aborts and allows another try', (
+        tester,
+      ) async {
+        await showSsoSection(tester);
+        await startLogin(tester);
+
+        session.close();
+        await tester.pumpAndSettle();
+
+        expect(aborted(), [1]);
+        expect(find.text('Login failed'), findsNothing);
+        expect(find.text('Continue with Single Sign-On'), findsOneWidget);
+      });
     });
   });
 }

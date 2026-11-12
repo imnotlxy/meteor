@@ -68,10 +68,15 @@ class BrowserLoginUrl {
   /// for the scheme of it.
   final String? redirectUri;
 
+  /// The `state` the page brings back to [redirectUri], which tells the
+  /// redirect of this login from any other.
+  final String? redirectState;
+
   const BrowserLoginUrl({
     required this.attempt,
     required this.authUrl,
     this.redirectUri,
+    this.redirectState,
   });
 
   factory BrowserLoginUrl.fromJson(JsonMap json) {
@@ -79,6 +84,7 @@ class BrowserLoginUrl {
       attempt: json.integer('attempt'),
       authUrl: json.string('authUrl'),
       redirectUri: json.stringOrNull('redirectUri'),
+      redirectState: json.stringOrNull('redirectState'),
     );
   }
 }

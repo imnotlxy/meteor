@@ -3339,6 +3339,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loginWaitingForBrowser => 'Waiting for browser…';
 
   @override
+  String get loginNotificationChannel => 'Sign-in';
+
+  @override
   String get loginFinishing => 'Finishing sign-in…';
 
   @override
@@ -10136,6 +10139,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get loginWaitingForBrowser => '正在等待浏览器…';
+
+  @override
+  String get loginNotificationChannel => '登录';
 
   @override
   String get loginFinishing => '正在完成登录…';

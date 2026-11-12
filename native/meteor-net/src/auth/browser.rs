@@ -1,8 +1,8 @@
 //! Logins that finish in a browser, through OAuth 2.0 or, on servers without
 //! it, the older `m.login.sso` redirect. An attempt waits here until the
-//! browser comes back, on desktop through the loopback server of
-//! [`super::callback`] and on mobile through the system's authentication
-//! session, which hands the redirect to the app's own URI scheme back to Dart.
+//! browser comes back: through the loopback server of [`super::callback`], or
+//! through the system's authentication session, which hands the redirect to
+//! the app's own URI scheme back to Dart. [`WaysBack`] tells which.
 //! Each attempt has an ID: Dart aborts or completes only the attempt it means,
 //! and an answer for one that was replaced in the meantime reaches nothing.
 //!
@@ -48,15 +48,58 @@ pub enum WayBack {
     AppScheme,
 }
 
-impl WayBack {
-    /// A phone's browser can't be counted on to reach a port of an app in the
-    /// background, and a desktop has no authentication session to claim a
-    /// scheme for the length of a login.
-    pub const fn of_platform() -> Self {
-        if cfg!(any(target_os = "android", target_os = "ios")) {
-            Self::AppScheme
+/// The systems that differ in how a browser gets back to an app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum System {
+    Android,
+    Ios,
+    Desktop,
+}
+
+impl System {
+    const fn this() -> Self {
+        if cfg!(target_os = "android") {
+            Self::Android
+        } else if cfg!(target_os = "ios") {
+            Self::Ios
         } else {
-            Self::Loopback
+            Self::Desktop
+        }
+    }
+}
+
+/// The way back of each kind of login.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaysBack {
+    pub oauth: WayBack,
+    pub legacy_sso: WayBack,
+}
+
+impl WaysBack {
+    /// A desktop has no authentication session to claim a scheme for the
+    /// length of a login, and a phone has one that closes itself only for a
+    /// scheme.
+    ///
+    /// Android hands a scheme to whichever app claims it, though, and not
+    /// only to the one that opened the browser (RFC 8252 §8.1). An OAuth code
+    /// is worthless without the verifier that never left this process, but
+    /// the token of `m.login.sso` is all it takes to log in, so there it
+    /// comes back to a port only this attempt listens on. On iOS a session
+    /// gives the redirect to nobody but the app that started it.
+    pub const fn of(system: System) -> Self {
+        match system {
+            System::Android => Self {
+                oauth: WayBack::AppScheme,
+                legacy_sso: WayBack::Loopback,
+            },
+            System::Ios => Self {
+                oauth: WayBack::AppScheme,
+                legacy_sso: WayBack::AppScheme,
+            },
+            System::Desktop => Self {
+                oauth: WayBack::Loopback,
+                legacy_sso: WayBack::Loopback,
+            },
         }
     }
 }
@@ -122,19 +165,19 @@ struct Attempts {
 /// The attempts of one app.
 pub struct BrowserLogins {
     host: Arc<dyn BrowserLoginHost>,
-    way_back: WayBack,
+    ways_back: WaysBack,
     attempts: Mutex<Attempts>,
 }
 
 impl BrowserLogins {
     pub fn new(host: Arc<dyn BrowserLoginHost>) -> Arc<Self> {
-        Self::coming_back(host, WayBack::of_platform())
+        Self::coming_back(host, WaysBack::of(System::this()))
     }
 
-    pub fn coming_back(host: Arc<dyn BrowserLoginHost>, way_back: WayBack) -> Arc<Self> {
+    pub fn coming_back(host: Arc<dyn BrowserLoginHost>, ways_back: WaysBack) -> Arc<Self> {
         Arc::new(Self {
             host,
-            way_back,
+            ways_back,
             attempts: Mutex::default(),
         })
     }
@@ -158,7 +201,7 @@ impl BrowserLogins {
         self.discard_all();
         let auth = AuthFlow::discover(server_name_or_url).await?;
         auth.ensure_sliding_sync_supported().await?;
-        let (redirect_uri, listener) = self.way_back.bind().await?;
+        let (redirect_uri, listener) = self.ways_back.oauth.bind().await?;
         let authorization = oauth::authorize(auth.net(), &redirect_uri)
             .await
             .map_err(|error| NetError::from(error).to_hub("Failed to start OAuth login"))?;
@@ -189,7 +232,7 @@ impl BrowserLogins {
         self.discard_all();
         let auth = AuthFlow::discover(server_name_or_url).await?;
         auth.ensure_sliding_sync_supported().await?;
-        let (redirect_uri, listener) = self.way_back.bind().await?;
+        let (redirect_uri, listener) = self.ways_back.legacy_sso.bind().await?;
         // The server keeps the query of the URL it redirects to, and
         // `m.login.sso` has no state of its own to tell this attempt's
         // redirect by.
@@ -256,6 +299,7 @@ impl BrowserLogins {
             id
         };
         let session_redirect = listener.is_none().then(|| redirect_uri.to_string());
+        let session_state = listener.is_none().then(|| secret.clone());
         if let Some(listener) = listener {
             self.spawn_callback_server(
                 attempt,
@@ -271,6 +315,7 @@ impl BrowserLogins {
             attempt,
             auth_url,
             redirect_uri: session_redirect,
+            redirect_state: session_state,
         }
     }
 
