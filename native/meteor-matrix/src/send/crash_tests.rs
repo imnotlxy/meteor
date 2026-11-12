@@ -11,20 +11,21 @@ use crate::{
     accounts::{AccountManager, PasswordLogin, SyncPolicy},
     crypto::{
         Holder, Round,
-        test_server::{ALICE, BOB, RoomEvent, ServerSnapshot, TestDevice, TestServer},
+        test_server::{ALICE, BOB, RoomEvent, ServerSnapshot, SyncSeen, TestDevice, TestServer},
     },
     ops::mark_room_as_read,
     runtime::{
         MatrixRuntime,
         testing::{Heards, SessionEnder, member, new_room},
     },
-    testing::{ScratchDir, copy_tree, move_server, scratch_dir},
+    testing::{ALL, ScratchDir, Share, copy_tree, move_server, nth_of, scratch_dir},
 };
 use matrix_sdk_crypto::{
     DecryptionSettings, TrustRequirement, types::events::room::encrypted::EncryptedEvent,
 };
 use meteor_faults::POINTS;
 use meteor_store::SendStage;
+use meteor_sync::ROOMS_CONNECTION;
 use ruma::{RoomId, room_id, serde::Raw};
 use serde_json::{Value, json};
 use std::{
@@ -43,6 +44,8 @@ const DIR: &str = "METEOR_SEND_CRASH_DIR";
 const URL: &str = "METEOR_SEND_CRASH_URL";
 const STAGE: &str = "METEOR_SEND_CRASH_STAGE";
 const ROOM: &str = "!room:localhost";
+const WORKING: &str = "!working:localhost";
+const RESUMED: &str = "!resumed:localhost";
 const ACCEPTED: &str = "accepted.log";
 const SIGKILL: i32 = 9;
 const MESSAGES: [&str; 3] = ["one", "two", "three"];
@@ -228,6 +231,11 @@ async fn send_crash_workload() {
     let messages = RoomMessages::new(session.clone());
     let stage = must(env::var(STAGE));
     match stage.as_str() {
+        WORK | OVERLAPPING_WORK | CHANGING_ITS_MIND => heard.until_listed(WORKING).await,
+        DRAIN => heard.until_listed(RESUMED).await,
+        _ => {}
+    }
+    match stage.as_str() {
         DRAIN | SETUP => {}
         READ => {
             let unread = || session.rooms.read_position(room().to_owned());
@@ -292,16 +300,86 @@ async fn finished(mut command: Command) -> ExitStatus {
 }
 
 fn room_arrives(server: &TestServer) {
+    rooms_arrive(server, json!({}));
+}
+
+fn rooms_arrive(server: &TestServer, mut rooms: Value) {
     let members = vec![
         member(ALICE, "join", None),
         member(BOB, "join", Some("Bob")),
     ];
-    let entry = new_room(members.clone(), true);
+    rooms[ROOM] = new_room(members.clone(), true);
     let mut state = server.state();
     state.members.insert(ROOM.to_owned(), members);
-    state
-        .room_responses
-        .push_back(json!({ "rooms": { ROOM: entry } }));
+    state.room_responses.push_back(json!({ "rooms": rooms }));
+}
+
+fn only_alice_in() -> Value {
+    new_room(vec![member(ALICE, "join", None)], false)
+}
+
+/// What the account that works gets from sync: an answer with nothing in it,
+/// of which it keeps the position alone, and then its rooms. The workload
+/// starts once the second room shows, so each run makes that commit once and
+/// at the same place, for the kills at a commit to find. And one of them
+/// comes before the commit of the rooms, where the position kept is all that
+/// says the answer was ever taken in.
+fn work_arrives(server: &TestServer) {
+    server.state().room_responses.push_back(json!({}));
+    rooms_arrive(server, json!({ WORKING: only_alice_in() }));
+}
+
+/// What the account gets that picks up the work: as its second room shows,
+/// it has asked the rooms connection from where it stands.
+fn the_resumed_arrives(server: &TestServer) {
+    rooms_arrive(server, json!({ RESUMED: only_alice_in() }));
+}
+
+/// The positions the rooms connection asked from, in turn.
+fn rooms_asked_from(syncs: &[SyncSeen]) -> impl Iterator<Item = Option<&str>> {
+    let rooms = syncs.iter();
+    let rooms = rooms.filter(|sync| sync.connection == ROOMS_CONNECTION);
+    rooms.map(|sync| sync.pos.as_deref())
+}
+
+/// The server counts its positions up.
+fn count_of(pos: &str) -> u64 {
+    must(pos.trim_start_matches("pos-").parse())
+}
+
+/// How far the server's record of syncs goes, to tell the requests of the
+/// next process from those before it.
+fn syncs_so_far(server: &TestServer) -> usize {
+    server.state().syncs.len()
+}
+
+/// The run that was not killed took the answer with nothing in it and asked
+/// on from its position, which it does once that is committed: the commit is
+/// among those the kills are counted from.
+fn assert_kept_the_quiet_position(server: &TestServer, resumed_at: usize) {
+    let state = server.state();
+    let [quiet] = state.quiet_room_responses.as_slice() else {
+        panic!("{:?}", state.quiet_room_responses);
+    };
+    let working = &state.syncs[..resumed_at];
+    let asked_on = rooms_asked_from(working).filter(|pos| *pos == Some(quiet));
+    assert_eq!(asked_on.count(), 1, "{working:?}");
+}
+
+/// A position asked from is a position kept: the process that picks up asks
+/// from there or from further on, whatever the answer it stood for brought,
+/// and be it nothing.
+fn assert_resumed_where_it_stood(server: &TestServer, resumed_at: usize, kill: Option<&str>) {
+    let syncs = server.state().syncs.clone();
+    let (before, resumed) = syncs.split_at(resumed_at);
+    let stood_at = rooms_asked_from(before).last().flatten();
+    let Some(resumed_from) = rooms_asked_from(resumed).next() else {
+        panic!("{kill:?}: the rooms connection did not ask");
+    };
+    assert!(
+        resumed_from.map(count_of) >= stood_at.map(count_of),
+        "{kill:?} resumed from {resumed_from:?} after {stood_at:?}"
+    );
 }
 
 async fn read_as(bob: &TestDevice, event: &RoomEvent) -> Value {
@@ -314,12 +392,20 @@ async fn read_as(bob: &TestDevice, event: &RoomEvent) -> Value {
     must(must(decrypted).event.deserialize_as_unchecked())
 }
 
-/// Counts what the room got, by what the user would call it.
-async fn what_bob_sees(server: &TestServer, bob: &TestDevice) -> BTreeMap<String, usize> {
+/// One round of Bob's with the account gone. The server answers it at once:
+/// with nothing sent to him, it would hold his round as it held the
+/// account's.
+async fn takes_in_what_came(server: &TestServer, bob: &TestDevice) {
+    server.state().sync_waits_as_asked = false;
     let mut sync = bob.e2ee_sync().await;
     let Round::Applied(_) = must(sync.round().await) else {
         panic!("the round failed");
     };
+}
+
+/// Counts what the room got, by what the user would call it.
+async fn what_bob_sees(server: &TestServer, bob: &TestDevice) -> BTreeMap<String, usize> {
+    takes_in_what_came(server, bob).await;
     let events = server.state().room_events.clone();
     let mut seen = BTreeMap::new();
     for event in events {
@@ -343,12 +429,12 @@ async fn what_bob_sees(server: &TestServer, bob: &TestDevice) -> BTreeMap<String
 /// `kill` is `<point>:<passing>`. Returns the transactions that came twice.
 async fn scenario(stage: &str, kill: Option<&str>, trace: Option<&Path>) -> usize {
     let server = TestServer::start().await;
-    server.state().sync_waits = true;
+    server.state().sync_waits_as_asked = true;
     let dir = scratch_dir("send-crash");
     let bob = TestDevice::new(&server, BOB, "BOB").await;
     must(bob.outgoing.send_pending().await);
 
-    room_arrives(&server);
+    work_arrives(&server);
     let mut working = child(&dir, &server.url, stage);
     if let Some(trace) = trace {
         working.env("METEOR_CRASH_TRACE", trace);
@@ -363,9 +449,14 @@ async fn scenario(stage: &str, kill: Option<&str>, trace: Option<&Path>) -> usiz
         assert!(status.success(), "{status}");
     }
 
-    room_arrives(&server);
+    let resumed_at = syncs_so_far(&server);
+    the_resumed_arrives(&server);
     let status = finished(child(&dir, &server.url, DRAIN)).await;
     assert!(status.success(), "after {kill:?}: {status}");
+    if kill.is_none() {
+        assert_kept_the_quiet_position(&server, resumed_at);
+    }
+    assert_resumed_where_it_stood(&server, resumed_at, kill);
 
     let seen = what_bob_sees(&server, &bob).await;
     let log = fs::read_to_string(dir.join(ACCEPTED)).unwrap_or_default();
@@ -474,7 +565,7 @@ struct Start {
 impl Start {
     async fn new(after_setup: bool) -> Self {
         let server = TestServer::start().await;
-        server.state().sync_waits = true;
+        server.state().sync_waits_as_asked = true;
         let bob = scratch_dir("send-crash-mind-bob");
         let device = TestDevice::at(&bob, &server.url, BOB, "BOB", Holder::MainApp).await;
         must(device.outgoing.send_pending().await);
@@ -515,7 +606,7 @@ async fn changing_its_mind_survives(start: &mut Start, kill: Option<&str>, trace
     let dir = scratch_dir("send-crash-mind");
     let (server, bob, _bob_dir) = start.again(&dir).await;
 
-    room_arrives(server);
+    work_arrives(server);
     let mut working = child(&dir, &server.url, CHANGING_ITS_MIND);
     if let Some(trace) = trace {
         working.env("METEOR_CRASH_TRACE", trace);
@@ -529,14 +620,16 @@ async fn changing_its_mind_survives(start: &mut Start, kill: Option<&str>, trace
         "{kill:?}: {status}"
     );
 
-    room_arrives(server);
+    let resumed_at = syncs_so_far(server);
+    the_resumed_arrives(server);
     let status = finished(child(&dir, &server.url, DRAIN)).await;
     assert!(status.success(), "after {kill:?}: {status}");
+    if kill.is_none() {
+        assert_kept_the_quiet_position(server, resumed_at);
+    }
+    assert_resumed_where_it_stood(server, resumed_at, kill);
 
-    let mut sync = bob.e2ee_sync().await;
-    let Round::Applied(_) = must(sync.round().await) else {
-        panic!("the round failed");
-    };
+    takes_in_what_came(server, &bob).await;
     let log = fs::read_to_string(dir.join(ACCEPTED)).unwrap_or_default();
     let bodies: Vec<String> = messages_on_server(server, &bob)
         .await
@@ -578,23 +671,6 @@ async fn changing_its_mind_survives(start: &mut Start, kill: Option<&str>, trace
     bob.close().await;
 }
 
-/// Which passings of a point one test kills at: every `of`th, from the
-/// `first` on. Each kill is two runs of the account in processes of their
-/// own, so a point passed some thirty times takes one test close to the time
-/// limit of a test on a busy machine. Shared out, each test has that limit
-/// to itself and runs alongside the others.
-#[derive(Clone, Copy)]
-struct Share {
-    first: u32,
-    of: u32,
-}
-
-const ALL: Share = nth_of(1, 1);
-
-const fn nth_of(first: u32, of: u32) -> Share {
-    Share { first, of }
-}
-
 /// Its share of the passings of `point`, with the account signed in or
 /// signing in.
 async fn every_kill_of_a_change_of_mind(point: &str, after_setup: bool, share: Share) {
@@ -603,12 +679,12 @@ async fn every_kill_of_a_change_of_mind(point: &str, after_setup: bool, share: S
     let trace = dir.join("trace");
     changing_its_mind_survives(&mut start, None, Some(&trace)).await;
     let count = passings(&trace, point);
+    let mut kills = share.of(1..=count).peekable();
     assert!(
-        count >= share.first,
-        "the workload must reach {point} {} times: {count}",
-        share.first
+        kills.peek().is_some(),
+        "the workload must reach {point} often enough for this share: {count}"
     );
-    for passing in (share.first..=count).step_by(share.of as usize) {
+    for passing in kills {
         let kill = format!("{point}:{passing}");
         changing_its_mind_survives(&mut start, Some(&kill), None).await;
     }
@@ -661,7 +737,7 @@ fn each_send_point_has_its_test() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_crash_before_the_receipt_sends_it_on_the_next_start() {
     let server = TestServer::start().await;
-    server.state().sync_waits = true;
+    server.state().sync_waits_as_asked = true;
     let dir = scratch_dir("read-crash");
     let message = json!({
         "type": "m.room.message",
@@ -696,7 +772,7 @@ async fn a_crash_before_the_receipt_sends_it_on_the_next_start() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_crash_before_read_progress_goes_out_sends_it_on_the_next_start() {
     let server = TestServer::start().await;
-    server.state().sync_waits = true;
+    server.state().sync_waits_as_asked = true;
     let dir = scratch_dir("read-progress-crash");
     let message = json!({
         "type": "m.room.message",
@@ -734,7 +810,7 @@ async fn a_crash_before_read_progress_goes_out_sends_it_on_the_next_start() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_crash_after_read_progress_went_out_sends_nothing_again() {
     let server = TestServer::start().await;
-    server.state().sync_waits = true;
+    server.state().sync_waits_as_asked = true;
     let dir = scratch_dir("read-progress-sent-crash");
     let message = json!({
         "type": "m.room.message",

@@ -13,7 +13,7 @@ use super::{
     E2eeChanges, Holder, Round,
     test_server::{ALICE, BOB, ServerSnapshot, TestDevice, TestServer},
 };
-use crate::testing::{ScratchDir, copy_tree, move_server, scratch_dir};
+use crate::testing::{ScratchDir, Share, copy_tree, move_server, nth_of, scratch_dir};
 use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
 use meteor_faults::POINTS;
 use ruma::RoomId;
@@ -171,15 +171,16 @@ async fn run_stage(dir: &Path, url: &str, stage: Stage, kill: Option<&Kill>, tra
 }
 
 /// Where each run starts: Bob's device with its keys on the server, and for
-/// kills while syncing, Alice's device as its upload left it. Every run starts
-/// from copies of these, the same moment for the dry run and each kill,
-/// instead of setting up anew, which would only repeat the same.
+/// kills while syncing, Alice's device as its upload left it and the server
+/// with Bob's room keys for her. Every run starts from copies of these, the
+/// same moment for the dry run and each kill, instead of setting up anew,
+/// which would only repeat the same.
 struct Start {
     server: TestServer,
     snapshot: ServerSnapshot,
     bob: ScratchDir,
     alice: ScratchDir,
-    uploaded: bool,
+    stage: Stage,
 }
 
 impl Start {
@@ -188,33 +189,45 @@ impl Start {
         let bob = scratch_dir("crypto-crash-bob");
         let device = TestDevice::at(&bob, &server.url, BOB, "BOB", Holder::MainApp).await;
         must(device.outgoing.send_pending().await);
-        device.close().await;
         let alice = scratch_dir("crypto-crash-alice");
-        let uploaded = stage == Stage::Sync;
-        if uploaded {
+        if stage == Stage::Sync {
             upload(&server, &alice, None, upload_trace).await;
+            send_room_keys(&server, &device).await;
         }
+        device.close().await;
         let snapshot = server.snapshot();
         Self {
             server,
             snapshot,
             bob,
             alice,
-            uploaded,
+            stage,
         }
     }
 
-    /// The server back at the start, with copies of Bob's device and of
-    /// Alice's in `dir`.
-    async fn again(&mut self, dir: &Path) -> (&TestServer, TestDevice, ScratchDir) {
+    /// The server back at the start, with a copy of Alice's device in `dir`.
+    async fn again(&mut self, dir: &Path) {
         self.server.restore(&self.snapshot).await;
         copy_tree(&self.alice, dir);
         move_server(dir, &self.snapshot.url, &self.server.url);
+    }
+
+    /// A copy of Bob's device, for the server [`Self::again`] left.
+    async fn bob(&self) -> (TestDevice, ScratchDir) {
         let bob = scratch_dir("crypto-crash-bob");
         copy_tree(&self.bob, &bob);
         move_server(&bob, &self.snapshot.url, &self.server.url);
         let device = TestDevice::at(&bob, &self.server.url, BOB, "BOB", Holder::MainApp).await;
-        (&self.server, device, bob)
+        (device, bob)
+    }
+}
+
+/// Bob's room keys for Alice, which the server gives her one at a time.
+async fn send_room_keys(server: &TestServer, bob: &TestDevice) {
+    server.state().to_device_limit = Some(1);
+    for room in 0..EVENTS {
+        let room = must(RoomId::parse(format!("!room{room}:localhost")));
+        bob.send_room_key(ALICE, &room).await;
     }
 }
 
@@ -241,22 +254,20 @@ async fn scenario(start: &mut Start, kill: Option<&Kill>, traces: (Option<&Path>
     let context = format!("{kill:?}");
     let (upload_trace, sync_trace) = traces;
     let dir = scratch_dir("crypto-crash");
-    let uploaded = start.uploaded;
-    let (server, bob, _bob_dir) = start.again(&dir).await;
+    start.again(&dir).await;
+    let server = &start.server;
 
-    if uploaded {
-        assert!(
+    match start.stage {
+        Stage::Sync => assert!(
             kill.is_none_or(|kill| kill.stage == Stage::Sync),
             "{context}"
-        );
-    } else {
-        upload(server, &dir, kill, upload_trace).await;
-    }
-
-    server.state().to_device_limit = Some(1);
-    for room in 0..EVENTS {
-        let room = must(RoomId::parse(format!("!room{room}:localhost")));
-        bob.send_room_key(ALICE, &room).await;
+        ),
+        Stage::Upload => {
+            upload(server, &dir, kill, upload_trace).await;
+            let (bob, _bob_dir) = start.bob().await;
+            send_room_keys(server, &bob).await;
+            bob.close().await;
+        }
     }
     run_stage(&dir, &server.url, Stage::Sync, kill, sync_trace).await;
 
@@ -284,7 +295,6 @@ async fn scenario(start: &mut Start, kill: Option<&Kill>, traces: (Option<&Path>
         }
     }
     alice.close().await;
-    bob.close().await;
 }
 
 fn passings(trace: &Path) -> BTreeMap<String, u32> {
@@ -333,26 +343,42 @@ async fn dry_run(stage: Stage) -> (BTreeMap<String, u32>, Start) {
     (passed, start)
 }
 
-async fn every_kill_of(stage: Stage) {
+/// Its share of the kills of `stage`: every passing of every point.
+async fn every_kill_of(stage: Stage, share: Share) {
     let (passed, mut start) = dry_run(stage).await;
-    for (point, count) in passed {
-        for passing in 1..=count {
-            let kill = Kill {
-                stage,
-                point: point.clone(),
-                passing,
-            };
-            scenario(&mut start, Some(&kill), (None, None)).await;
-        }
+    let kills = passed.into_iter().flat_map(|(point, count)| {
+        (1..=count).map(move |passing| Kill {
+            stage,
+            point: point.clone(),
+            passing,
+        })
+    });
+    let mut kills = share.of(kills).peekable();
+    assert!(
+        kills.peek().is_some(),
+        "{stage:?} has no kill for this share"
+    );
+    for kill in kills {
+        scenario(&mut start, Some(&kill), (None, None)).await;
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_crash_while_uploading_keys_loses_nothing() {
-    every_kill_of(Stage::Upload).await;
+macro_rules! every_kill_of {
+    ($($name:ident: $stage:expr, $share:expr;)+) => {
+        $(
+            #[tokio::test(flavor = "multi_thread")]
+            async fn $name() {
+                every_kill_of($stage, $share).await;
+            }
+        )+
+    };
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_crash_while_syncing_processes_each_event_exactly_once() {
-    every_kill_of(Stage::Sync).await;
+every_kill_of! {
+    a_crash_while_uploading_keys_loses_nothing_1_of_2: Stage::Upload, nth_of(1, 2);
+    a_crash_while_uploading_keys_loses_nothing_2_of_2: Stage::Upload, nth_of(2, 2);
+    a_crash_while_syncing_processes_each_event_exactly_once_1_of_4: Stage::Sync, nth_of(1, 4);
+    a_crash_while_syncing_processes_each_event_exactly_once_2_of_4: Stage::Sync, nth_of(2, 4);
+    a_crash_while_syncing_processes_each_event_exactly_once_3_of_4: Stage::Sync, nth_of(3, 4);
+    a_crash_while_syncing_processes_each_event_exactly_once_4_of_4: Stage::Sync, nth_of(4, 4);
 }

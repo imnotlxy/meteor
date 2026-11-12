@@ -175,11 +175,18 @@ pub(crate) struct ServerState {
     /// Makes sync wait a moment when it has nothing, as a real server waits
     /// for news: a running account would ask without end otherwise.
     pub(crate) sync_waits: bool,
+    /// Makes sync wait as long as it asked to when it has nothing, as a real
+    /// server does. An idle account then asks as often on a busy machine as
+    /// on a free one, which a test counting what the account passes needs.
+    pub(crate) sync_waits_as_asked: bool,
     /// Keeps the answers to long polls of the e2ee connection back, however
     /// much is waiting for them.
     pub(crate) e2ee_long_polls: Option<HeldAnswers>,
     /// What the rooms connection gets next, each entry a whole response.
     pub(crate) room_responses: VecDeque<Value>,
+    /// The positions of those of [`Self::room_responses`] that said nothing:
+    /// all the account has to keep of such an answer is its position.
+    pub(crate) quiet_room_responses: Vec<String>,
     /// What the next request for one room of a push gets, a whole response.
     pub(crate) push_room_responses: VecDeque<Value>,
     /// What the ring watch of a push process gets, in turn.
@@ -253,8 +260,10 @@ impl ServerState {
             outages: self.outages.clone(),
             uploads: self.uploads.clone(),
             sync_waits: self.sync_waits,
+            sync_waits_as_asked: self.sync_waits_as_asked,
             e2ee_long_polls: self.e2ee_long_polls.clone(),
             room_responses: self.room_responses.clone(),
+            quiet_room_responses: self.quiet_room_responses.clone(),
             push_room_responses: self.push_room_responses.clone(),
             ring_watch_responses: self.ring_watch_responses.clone(),
             listed_rooms: self.listed_rooms,
@@ -984,7 +993,7 @@ impl ServerState {
         if connection == ROOMS_CONNECTION {
             let range_end = body["lists"][ALL_ROOMS_LIST]["ranges"][0][1].as_u64();
             self.listed_up_to.extend(range_end);
-            return self.room_response(pos.as_deref(), new_pos);
+            return self.room_response(pos.as_deref(), new_pos, line);
         }
         if connection == SHARE_ROOMS_CONNECTION
             && let Some(list) = &mut self.share_list
@@ -1034,7 +1043,7 @@ impl ServerState {
         let nothing_new = events.is_empty() && changed.is_empty();
         let wait = match connection == PUSH_KEY_NEWS_CONNECTION && nothing_new {
             true => QUIET_SYNC_WAIT,
-            false => self.quiet_wait(nothing_new),
+            false => self.quiet_wait(nothing_new, line),
         };
 
         let mut response = json!({
@@ -1061,16 +1070,19 @@ impl ServerState {
         route
     }
 
-    fn room_response(&mut self, asked_from: Option<&str>, pos: String) -> Route {
+    fn room_response(&mut self, asked_from: Option<&str>, pos: String, line: &str) -> Route {
         if let Some((given, response)) = self.room_response_unconfirmed.take()
             && asked_from.is_some_and(|asked_from| asked_from != given)
         {
             self.room_responses.push_front(response);
         }
         let next = self.room_responses.pop_front();
-        let wait = self.quiet_wait(next.is_none());
+        let wait = self.quiet_wait(next.is_none(), line);
         if let Some(next) = &next {
             self.room_response_unconfirmed = Some((pos.clone(), next.clone()));
+            if *next == json!({}) {
+                self.quiet_room_responses.push(pos.clone());
+            }
         }
         let mut response = next.unwrap_or_else(|| json!({}));
         response["pos"] = json!(pos);
@@ -1082,12 +1094,24 @@ impl ServerState {
         route
     }
 
-    fn quiet_wait(&self, nothing_new: bool) -> Duration {
-        match self.sync_waits && nothing_new {
-            true => QUIET_SYNC_WAIT,
-            false => Duration::ZERO,
+    fn quiet_wait(&self, nothing_new: bool, line: &str) -> Duration {
+        match nothing_new {
+            true if self.sync_waits_as_asked => asked_to_wait(line),
+            true if self.sync_waits => QUIET_SYNC_WAIT,
+            _ => Duration::ZERO,
         }
     }
+}
+
+/// The `timeout` of a sync request, from its request line.
+fn asked_to_wait(line: &str) -> Duration {
+    let path = line.split_whitespace().nth(1).unwrap_or_default();
+    let timeout = path.split_once("timeout=").map_or("", |(_, rest)| rest);
+    let millis = timeout
+        .split('&')
+        .next()
+        .and_then(|millis| millis.parse().ok());
+    Duration::from_millis(millis.unwrap_or(0))
 }
 
 /// A running test server.

@@ -11,6 +11,42 @@ use std::{
     process::{Child, Command, Stdio},
 };
 
+/// Which of a crash test's kills one test does: every `of`th, from the
+/// `first` on. Each kill is the workload run in processes of its own, so all
+/// of them in one test come close to the time limit of a test on a busy
+/// machine. Shared out, each test has that limit to itself and runs alongside
+/// the others.
+#[derive(Clone, Copy)]
+pub(crate) struct Share {
+    first: usize,
+    of: usize,
+}
+
+pub(crate) const ALL: Share = nth_of(1, 1);
+
+pub(crate) const fn nth_of(first: usize, of: usize) -> Share {
+    assert!(first >= 1 && first <= of);
+    Share { first, of }
+}
+
+impl Share {
+    pub(crate) fn of<T>(self, kills: impl IntoIterator<Item = T>) -> impl Iterator<Item = T> {
+        kills.into_iter().skip(self.first - 1).step_by(self.of)
+    }
+}
+
+#[test]
+fn the_shares_of_a_crash_test_make_up_all_its_kills() {
+    let kills = 1..=11;
+    for of in 1..=4 {
+        let mut shared: Vec<u32> = (1..=of)
+            .flat_map(|first| nth_of(first, of).of(kills.clone()))
+            .collect();
+        shared.sort_unstable();
+        assert_eq!(shared, kills.clone().collect::<Vec<_>>());
+    }
+}
+
 /// Copies the folder `from` with all it holds to `to`.
 pub(crate) fn copy_tree(from: &Path, to: &Path) {
     let copied = (|| -> std::io::Result<()> {

@@ -3,6 +3,7 @@
 //! dry run, so a new point is covered once an import reaches it.
 
 use super::tests::{Fixture, database, import, must};
+use crate::testing::{Share, nth_of};
 use meteor_faults::POINTS;
 use meteor_store::Store;
 use std::{
@@ -104,8 +105,8 @@ fn passings(trace: &Path) -> BTreeMap<String, usize> {
     passings
 }
 
-#[tokio::test]
-async fn an_import_survives_a_crash_at_every_point() {
+/// Its share of the kills of an import: every passing of every point.
+async fn every_kill_of_an_import(share: Share) {
     let clean = Fixture::copied("import-crash-clean");
     let trace = clean.root.join("trace");
     let mut dry_run = child(&clean.root);
@@ -120,27 +121,47 @@ async fn an_import_survives_a_crash_at_every_point() {
     for point in import_points {
         assert!(reached.contains_key(*point), "nothing passes {point}");
     }
-    for (point, count) in &reached {
-        for passing in 1..=*count {
-            let fixture = Fixture::copied("import-crash");
-            let root = fixture.root.clone();
-            let (_, account) = fixture.first_account();
-            let keys = must(fs::read(account.store().join("matrix-sdk-crypto.sqlite3")));
+    let kills = reached
+        .iter()
+        .flat_map(|(point, count)| (1..=*count).map(move |passing| format!("{point}:{passing}")));
+    let mut kills = share.of(kills).peekable();
+    assert!(
+        kills.peek().is_some(),
+        "the import has no kill for this share"
+    );
+    for kill in kills {
+        let fixture = Fixture::copied("import-crash");
+        let root = fixture.root.clone();
+        let (_, account) = fixture.first_account();
+        let keys = must(fs::read(account.store().join("matrix-sdk-crypto.sqlite3")));
 
-            let kill = format!("{point}:{passing}");
-            let mut killed = child(&root);
-            killed.env("METEOR_CRASH_AT", &kill);
-            let status = finished(killed).await;
-            assert_eq!(status.signal(), Some(SIGKILL), "{kill}: {status}");
-            assert_eq!(
-                must(fs::read(account.store().join("matrix-sdk-crypto.sqlite3"))),
-                keys,
-                "{kill}"
-            );
+        let mut killed = child(&root);
+        killed.env("METEOR_CRASH_AT", &kill);
+        let status = finished(killed).await;
+        assert_eq!(status.signal(), Some(SIGKILL), "{kill}: {status}");
+        assert_eq!(
+            must(fs::read(account.store().join("matrix-sdk-crypto.sqlite3"))),
+            keys,
+            "{kill}"
+        );
 
-            let status = finished(child(&root)).await;
-            assert!(status.success(), "after {kill}: {status}");
-            assert_eq!(outcome(&fixture).await, expected, "after {kill}");
-        }
+        let status = finished(child(&root)).await;
+        assert!(status.success(), "after {kill}: {status}");
+        assert_eq!(outcome(&fixture).await, expected, "after {kill}");
     }
+}
+
+#[tokio::test]
+async fn an_import_survives_a_crash_at_every_point_1_of_3() {
+    every_kill_of_an_import(nth_of(1, 3)).await;
+}
+
+#[tokio::test]
+async fn an_import_survives_a_crash_at_every_point_2_of_3() {
+    every_kill_of_an_import(nth_of(2, 3)).await;
+}
+
+#[tokio::test]
+async fn an_import_survives_a_crash_at_every_point_3_of_3() {
+    every_kill_of_an_import(nth_of(3, 3)).await;
 }
