@@ -131,6 +131,27 @@ void main() {
       }
     }
 
+    /// The middle of an image message well inside the list, scrolling to
+    /// older messages until there is one.
+    Future<Offset> imageInView() async {
+      while (true) {
+        final list = tester.getRect(chatScrollable()).deflate(48);
+        for (final image in find.byType(ImageMessageContent).evaluate()) {
+          final box = image.renderObject! as RenderBox;
+          final middle = box.localToGlobal(box.size.center(Offset.zero));
+          if (list.contains(middle)) {
+            return middle;
+          }
+        }
+        await tester.drag(
+          chatScrollable(),
+          const Offset(0, 200),
+          warnIfMissed: false,
+        );
+        await wait(300);
+      }
+    }
+
     List<String> newestEventIds(int count, {bool own = false}) {
       final messages =
           NativeTimeline(perfMixedRoomId).readMessages() ?? const [];
@@ -283,10 +304,7 @@ void main() {
     });
     await trace('open_image', () async {
       for (var i = 0; i < 6; i++) {
-        await tester.tap(
-          find.byType(ImageMessageContent).hitTestable().first,
-          warnIfMissed: false,
-        );
+        await tester.tapAt(await imageInView());
         await waitFor(find.byType(ImageGalleryPage), what: 'the gallery');
         await wait(900);
         await tester.tap(find.byIcon(Icons.arrow_back).hitTestable().last);
