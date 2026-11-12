@@ -115,13 +115,16 @@ pub async fn probe_login_types(server_name_or_url: &str) -> HubResult<ProbeLogin
     let supports_oauth = metadata.is_ok();
     let takes_device_codes =
         metadata.is_ok_and(|metadata| metadata.device_authorization_endpoint.is_some());
-    let sessions = if takes_device_codes {
-        RendezvousSupport::of(net).await.unwrap_or_default()
+    let (supports_qr_login, qr_login_can_show) = if takes_device_codes {
+        match RendezvousSupport::of(net).await {
+            Ok(sessions) => (sessions.kept, sessions.any()),
+            // The server could not say, which rules nothing out: the entry
+            // stays, and an attempt asks again before it shows a code.
+            Err(_) => (true, true),
+        }
     } else {
-        RendezvousSupport::default()
+        (false, false)
     };
-    let supports_qr_login = sessions.kept;
-    let qr_login_can_show = sessions.any();
 
     let request = get_login_types::v3::Request::new();
     let login_types = match net.send_as(request, SendOptions::default(), None).await {

@@ -226,11 +226,13 @@ impl Account {
         {
             return Ok(QrGrantSupport::default());
         }
-        let sessions = RendezvousSupport::of(net).await.map_err(failed)?;
-        Ok(QrGrantSupport {
-            can_scan: sessions.kept,
-            can_show: sessions.any(),
-        })
+        let (can_scan, can_show) = match RendezvousSupport::of(net).await {
+            Ok(sessions) => (sessions.kept, sessions.any()),
+            // The server could not say, which rules nothing out: the entry
+            // stays, and an attempt asks again before it shows a code.
+            Err(_) => (true, true),
+        };
+        Ok(QrGrantSupport { can_scan, can_show })
     }
 }
 

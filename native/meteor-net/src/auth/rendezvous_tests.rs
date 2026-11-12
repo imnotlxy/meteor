@@ -2,6 +2,7 @@
 
 use super::{Rendezvous, RendezvousError, RendezvousKind, RendezvousSupport};
 use crate::{
+    NetError,
     testing::{Asked, FakeRendezvous, Requests, Route, headed_server},
     transport::Net,
 };
@@ -279,6 +280,74 @@ async fn a_server_says_which_sessions_it_keeps() {
     assert_eq!(support(etag_only).await, (true, false, true));
     assert_eq!(support(creating_closed).await, (false, false, true));
     assert_eq!(support(neither).await, (false, false, false));
+}
+
+/// A server that answers the question for MSC4388 sessions with `answer`.
+async fn asked_for_sequenced(with_etag_sessions: bool, answer: fn() -> Route) -> Net {
+    let (net, _) = server_answering(move |asked| {
+        let (_, path) = asked.target();
+        Some(if path.contains("msc4388/rendezvous") {
+            answer()
+        } else {
+            versions(with_etag_sessions)
+        })
+    })
+    .await;
+    net
+}
+
+fn broken() -> Route {
+    Route::with_status(
+        "500 Internal Server Error",
+        json!({ "errcode": "M_UNKNOWN", "error": "try later" }),
+    )
+}
+
+fn page_of_a_proxy() -> Route {
+    Route::page("404 Not Found", "<html>no such page</html>")
+}
+
+fn unrecognized() -> Route {
+    Route::with_status(
+        "404 Not Found",
+        json!({ "errcode": "M_UNRECOGNIZED", "error": "Unrecognized request" }),
+    )
+}
+
+#[tokio::test]
+async fn sessions_of_2024_stand_when_the_question_for_msc4388_ones_failed() {
+    for failing in [broken, page_of_a_proxy] {
+        let net = asked_for_sequenced(true, failing).await;
+
+        let support = RendezvousSupport::of(&net).await;
+
+        let etag_only = RendezvousSupport {
+            etag: true,
+            sequenced: false,
+            kept: true,
+        };
+        assert_eq!(support.ok(), Some(etag_only));
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_could_not_say_is_not_one_without_sessions() {
+    let failed = asked_for_sequenced(false, broken).await;
+    let failed = RendezvousSupport::of(&failed).await;
+    let status = failed.as_ref().err().and_then(NetError::status);
+    assert_eq!(
+        status.map(|status| status.as_u16()),
+        Some(500),
+        "{failed:?}"
+    );
+
+    let proxied = asked_for_sequenced(false, page_of_a_proxy).await;
+    let proxied = RendezvousSupport::of(&proxied).await;
+    assert!(proxied.is_err(), "{proxied:?}");
+
+    let without = asked_for_sequenced(false, unrecognized).await;
+    let without = RendezvousSupport::of(&without).await;
+    assert_eq!(without.ok(), Some(RendezvousSupport::default()));
 }
 
 #[tokio::test]

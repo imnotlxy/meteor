@@ -32,6 +32,22 @@ impl Home {
     }
 
     async fn keeping_sessions(grants: FakeDeviceGrant, kept: bool) -> Self {
+        let unrecognized = || {
+            Route::with_status(
+                "404 Not Found",
+                json!({ "errcode": "M_UNRECOGNIZED", "error": "not here" }),
+            )
+        };
+        Self::answering_for_sessions(grants, kept, unrecognized).await
+    }
+
+    /// One whose `/versions` names the 2024 sessions if `kept`, and that
+    /// answers every request for a session with `instead` if not.
+    async fn answering_for_sessions(
+        grants: FakeDeviceGrant,
+        kept: bool,
+        instead: fn() -> Route,
+    ) -> Self {
         poll_every_in_tests(Duration::from_millis(5));
         let sessions = FakeRendezvous::default();
         let grants = grants.issuing(access_token);
@@ -48,10 +64,7 @@ impl Home {
                 })));
             }
             if !kept && asked.line.contains("/rendezvous") {
-                return Some(Route::with_status(
-                    "404 Not Found",
-                    json!({ "errcode": "M_UNRECOGNIZED", "error": "not here" }),
-                ));
+                return Some(instead());
             }
             sessions.answer(asked).or_else(|| grants.answer(asked))
         })
@@ -302,4 +315,40 @@ async fn an_account_whose_homeserver_keeps_no_sessions_lets_no_device_in_by_qr_c
     let support = account.qr_grant_support().await;
 
     assert_eq!(support, Ok(QrGrantSupport::default()));
+}
+
+#[tokio::test]
+async fn an_account_whose_homeserver_could_not_say_keeps_the_way_in_by_qr_code() {
+    let home = Home::answering_for_sessions(FakeDeviceGrant::of(ALICE), false, unavailable).await;
+    let (_existing, account) = home.signed_in_app().await;
+
+    let support = account.qr_grant_support().await;
+
+    let both = QrGrantSupport {
+        can_scan: true,
+        can_show: true,
+    };
+    assert_eq!(support, Ok(both));
+}
+
+fn unavailable() -> Route {
+    Route::with_status(
+        "503 Service Unavailable",
+        json!({ "errcode": "M_UNKNOWN", "error": "try later" }),
+    )
+}
+
+#[tokio::test]
+async fn showing_a_code_tells_a_homeserver_that_could_not_say_from_one_without_sessions() {
+    let failing = Home::answering_for_sessions(FakeDeviceGrant::of(ALICE), false, unavailable);
+    let (existing, account) = failing.await.signed_in_app().await;
+    let attempt = started(existing.manager.qr_let_in(&account, GrantStart::Showing));
+    let failed = shown_at(&existing, attempt, "failed").await;
+    assert_eq!(failed["failure"], "error");
+
+    let without = Home::keeping_sessions(FakeDeviceGrant::of(ALICE), false).await;
+    let (existing, account) = without.signed_in_app().await;
+    let attempt = started(existing.manager.qr_let_in(&account, GrantStart::Showing));
+    let failed = shown_at(&existing, attempt, "failed").await;
+    assert_eq!(failed["failure"], "unsupported");
 }

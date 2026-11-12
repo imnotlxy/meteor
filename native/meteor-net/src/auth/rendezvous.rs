@@ -80,13 +80,31 @@ impl RendezvousSupport {
     }
 
     /// Asks the server, as whoever `net` is: a server may keep creating
-    /// sessions to its signed-in users.
+    /// sessions to its signed-in users. The two kinds are asked for apart,
+    /// and what the server said of one stands when the other question
+    /// failed. An error means the server could not say; one that says it has
+    /// neither kind is no error.
     pub async fn of(net: &Net) -> Result<Self, NetError> {
         let etag = net
             .supported_versions()
             .await?
             .features
             .contains(&FeatureFlag::Msc4108);
+        let sequenced = match Self::sequenced_of(net).await {
+            Ok(sequenced) => sequenced,
+            Err(_) if etag => None,
+            Err(error) => return Err(error),
+        };
+        Ok(Self {
+            etag,
+            sequenced: sequenced == Some(true),
+            kept: etag || sequenced.is_some(),
+        })
+    }
+
+    /// Whether this client may create MSC4388 sessions, or `None` where the
+    /// server says it has no such sessions.
+    async fn sequenced_of(net: &Net) -> Result<Option<bool>, NetError> {
         let asked = net
             .send_streamed(Retry::Once, |http, token| {
                 authorized(http.get(sequenced_url(net, &[])), token)
@@ -96,20 +114,15 @@ impl RendezvousSupport {
         struct Discovered {
             create_available: bool,
         }
-        let (sequenced, answered) = match asked {
+        match asked {
             Ok(response) => match answer_of::<Discovered>(response).await {
-                Ok(discovered) => (discovered.create_available, true),
-                Err(RendezvousError::Net(error)) => return Err(error),
-                Err(_) => (false, false),
+                Ok(discovered) => Ok(Some(discovered.create_available)),
+                Err(RendezvousError::Net(error)) => Err(error),
+                Err(_) => Ok(None),
             },
-            Err(NetError::Api(error)) if error.is_endpoint_not_implemented() => (false, false),
-            Err(error) => return Err(error),
-        };
-        Ok(Self {
-            etag,
-            sequenced,
-            kept: etag || answered,
-        })
+            Err(NetError::Api(error)) if error.is_endpoint_not_implemented() => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 }
 

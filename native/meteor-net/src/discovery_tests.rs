@@ -242,7 +242,24 @@ async fn qr_login_probed(
     sessions: bool,
     opened_by_anyone: bool,
 ) -> (bool, bool) {
+    qr_login_probed_at(device_codes, sessions, opened_by_anyone, false).await
+}
+
+/// The same at a server that may fail to say whether it keeps MSC4388
+/// sessions.
+async fn qr_login_probed_at(
+    device_codes: bool,
+    sessions: bool,
+    opened_by_anyone: bool,
+    sequenced_fails: bool,
+) -> (bool, bool) {
     let (homeserver, _) = scripted_server(move |line, _, _| {
+        if line.contains("msc4388/rendezvous") && sequenced_fails {
+            return Route::with_status(
+                "502 Bad Gateway",
+                json!({ "errcode": "M_UNKNOWN", "error": "try later" }),
+            );
+        }
         if line.contains("msc4388/rendezvous") && sessions {
             return Route::ok(json!({ "create_available": opened_by_anyone }));
         }
@@ -287,6 +304,15 @@ async fn a_server_whose_users_open_the_sessions_takes_only_the_qr_login_of_a_dev
 #[tokio::test]
 async fn a_server_without_sessions_takes_no_qr_login() {
     assert_eq!(qr_login_probed(true, false, false).await, (false, false));
+}
+
+#[tokio::test]
+async fn a_server_that_failed_to_say_which_sessions_it_keeps_still_offers_the_qr_login() {
+    let with_2024_sessions = qr_login_probed_at(true, true, true, true).await;
+    let nothing_known = qr_login_probed_at(true, false, false, true).await;
+
+    assert_eq!(with_2024_sessions, (true, true));
+    assert_eq!(nothing_known, (true, true));
 }
 
 #[tokio::test]
