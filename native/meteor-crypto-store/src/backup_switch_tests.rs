@@ -33,11 +33,12 @@ fn backup(version: &str) -> Changes {
     }
 }
 
-/// Two stores on one file that uses the first backup.
+/// Two stores on one file that uses the first backup, each written without a
+/// lease: they stand in for two processes, not for the lease between them.
 async fn stores() -> Result<(TempDir, OlmStore, OlmStore), Box<dyn Error>> {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "main").await?;
-    let other = OlmStore::open(dir.path(), "push").await?;
+    let store = OlmStore::open_alone(dir.path()).await?;
+    let other = OlmStore::open_alone(dir.path()).await?;
     store.save_changes(backup("1")).await?;
     Ok((dir, store, other))
 }

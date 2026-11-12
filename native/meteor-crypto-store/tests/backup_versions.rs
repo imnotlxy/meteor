@@ -35,7 +35,7 @@ async fn uses_backup(store: &OlmStore, version: &str) -> TestResult {
 
 async fn store_using_backup(version: &str) -> Result<(TempDir, OlmStore), Box<dyn Error>> {
     let dir = tempdir()?;
-    let store = OlmStore::open(dir.path(), "main").await?;
+    let store = OlmStore::open_alone(dir.path()).await?;
     uses_backup(&store, version).await?;
     Ok((dir, store))
 }
