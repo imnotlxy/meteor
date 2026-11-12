@@ -250,7 +250,7 @@ class _RoomListPageState extends State<RoomListPage>
     widget.pendingNotificationTarget?.addListener(_handlePendingOpenRoom);
     _searchController.addListener(_onSearchTextChanged);
     _roomListSubscription = HubEvents.roomList.listen(_applyServerRooms);
-    _rowMotionLifecycle = AppLifecycleListener(onShow: _rowMotion.jumpNext);
+    _rowMotionLifecycle = AppLifecycleListener(onShow: _showRowsInPlace);
     _roomSummaryUpdateSubscription = HubEvents.roomSummary.listen((room) {
       if (!mounted) {
         return;
@@ -1071,7 +1071,19 @@ class _RoomListPageState extends State<RoomListPage>
       return const DelayedProgressIndicator();
     }
 
-    if (!_rooms.any(_isListed)) {
+    final hasRooms = _rooms.any(_isListed);
+    if (!hasRooms || _filteredRooms.isEmpty) {
+      _rowMotion.follow(
+        const [],
+        query: _searchQuery,
+        motion: Motion.of(context),
+      );
+      if (_rowMotion.leavingAlone.isNotEmpty) {
+        return _buildLastRowsLeaving(isTwoPane: isTwoPane);
+      }
+    }
+
+    if (!hasRooms) {
       return StatusView(
         icon: Icons.chat_bubble_outline,
         title: context.l10n.roomListEmptyTitle,
@@ -1090,31 +1102,55 @@ class _RoomListPageState extends State<RoomListPage>
     return _buildRoomList(isTwoPane: isTwoPane);
   }
 
+  /// The last rows of the list go the way any row leaves, and what the
+  /// empty list says comes after them.
+  Widget _buildLastRowsLeaving({required bool isTwoPane}) {
+    return Align(
+      alignment: Alignment.topCenter,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: _buildLeavingRows(
+          _rowMotion.leavingAlone,
+          isTwoPane: isTwoPane,
+        ),
+      ),
+    );
+  }
+
+  Color _roomListGround({required bool isTwoPane}) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return isTwoPane ? colorScheme.surfaceContainer : colorScheme.surface;
+  }
+
+  List<Widget> _buildLeavingRows(
+    List<RoomSummary> rooms, {
+    required bool isTwoPane,
+  }) => [
+    for (final room in rooms)
+      LeavingRoomRow(
+        key: ValueKey(room.id),
+        onGone: () => _forgetLeavingRow(room.id),
+        ground: _roomListGround(isTwoPane: isTwoPane),
+        child: _buildSelectableRoomTile(room, isTwoPane: isTwoPane),
+      ),
+  ];
+
   Widget _buildRoomList({required bool isTwoPane}) {
     final sortedRooms = _roomsWhileDragging ?? _sortedRoomsOf(_filteredRooms);
     final indexByRoomId = {
       for (final (index, room) in sortedRooms.indexed) room.id: index,
     };
-    final theme = Theme.of(context);
-    final platform = theme.platform;
-    final ground = isTwoPane
-        ? theme.colorScheme.surfaceContainer
-        : theme.colorScheme.surface;
+    final platform = Theme.of(context).platform;
+    final ground = _roomListGround(isTwoPane: isTwoPane);
     _rowMotion.follow(
       sortedRooms,
       query: _searchQuery,
       motion: Motion.of(context),
     );
 
-    List<Widget> leavingRows(List<RoomSummary> rooms) => [
-      for (final room in rooms)
-        LeavingRoomRow(
-          key: ValueKey(room.id),
-          onGone: () => _forgetLeavingRow(room.id),
-          ground: ground,
-          child: _buildSelectableRoomTile(room, isTwoPane: isTwoPane),
-        ),
-    ];
+    List<Widget> leavingRows(List<RoomSummary> rooms) =>
+        _buildLeavingRows(rooms, isTwoPane: isTwoPane);
 
     Widget rowAt(int index, {int? reorderIndex}) {
       final room = sortedRooms[index];
@@ -1150,20 +1186,23 @@ class _RoomListPageState extends State<RoomListPage>
 
     // A row that moves keeps its element, and with it its focus, instead of
     // being rebuilt from scratch at its new index.
-    SliverList rowsBetween(int start, int end) => SliverList(
-      delegate: SliverChildBuilderDelegate(
-        (context, index) => rowAt(start + index),
-        childCount: end - start,
-        // Each row has one of its own, under what moves it.
-        addRepaintBoundaries: false,
-        findChildIndexCallback: (key) {
-          final index = key is ValueKey<String>
-              ? indexByRoomId[key.value]
-              : null;
-          return index != null && index >= start && index < end
-              ? index - start
-              : null;
-        },
+    Widget rowsBetween(int start, int end) => RoomRowHits(
+      motion: _rowMotion,
+      sliver: SliverList(
+        delegate: SliverChildBuilderDelegate(
+          (context, index) => rowAt(start + index),
+          childCount: end - start,
+          // Each row has one of its own, under what moves it.
+          addRepaintBoundaries: false,
+          findChildIndexCallback: (key) {
+            final index = key is ValueKey<String>
+                ? indexByRoomId[key.value]
+                : null;
+            return index != null && index >= start && index < end
+                ? index - start
+                : null;
+          },
+        ),
       ),
     );
 
@@ -1190,36 +1229,48 @@ class _RoomListPageState extends State<RoomListPage>
       physics: _roomListScrollPhysics,
       slivers: [
         rowsBetween(0, start),
-        SliverReorderableList(
-          itemCount: end - start,
-          onReorderStart: (index) => _startFavouriteDrag(sortedRooms, index),
-          onReorderEnd: (insertIndex) {
-            // The list only reports a drop that moves the row.
-            final start = _dragStartIndex;
-            if (start == null ||
-                insertIndex == start ||
-                insertIndex == start + 1) {
-              setState(_endFavouriteDrag);
-            }
-          },
-          onReorderItem: (from, to) =>
-              _dropFavourite(sortedRooms.sublist(start, end), from, to),
-          proxyDecorator: (child, index, animation) {
-            final drag = _favouriteDrag;
-            return _FavouriteDragProxy(
-              room: sortedRooms[start + index],
-              lift: animation,
-              onShown: () => _favouriteDragShown = drag,
-              onGone: () => _handleFavouriteDragProxyGone(drag),
-            );
-          },
-          itemBuilder: (context, index) =>
-              rowAt(start + index, reorderIndex: index),
+        RoomRowHits(
+          motion: _rowMotion,
+          sliver: SliverReorderableList(
+            itemCount: end - start,
+            onReorderStart: (index) => _startFavouriteDrag(sortedRooms, index),
+            onReorderEnd: (insertIndex) {
+              // The list only reports a drop that moves the row.
+              final start = _dragStartIndex;
+              if (start == null ||
+                  insertIndex == start ||
+                  insertIndex == start + 1) {
+                setState(_endFavouriteDrag);
+              }
+            },
+            onReorderItem: (from, to) =>
+                _dropFavourite(sortedRooms.sublist(start, end), from, to),
+            proxyDecorator: (child, index, animation) {
+              final drag = _favouriteDrag;
+              return _FavouriteDragProxy(
+                room: sortedRooms[start + index],
+                lift: animation,
+                onShown: () => _favouriteDragShown = drag,
+                onGone: () => _handleFavouriteDragProxyGone(drag),
+              );
+            },
+            itemBuilder: (context, index) =>
+                rowAt(start + index, reorderIndex: index),
+          ),
         ),
         rowsBetween(end, sortedRooms.length),
         fabClearance,
       ],
     );
+  }
+
+  /// What moved while the app could not be seen, or was still moving when
+  /// it went out of sight, is simply in its place when it shows again.
+  void _showRowsInPlace() {
+    _rowMotion.jumpNext();
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   void _forgetLeavingRow(String roomId) {

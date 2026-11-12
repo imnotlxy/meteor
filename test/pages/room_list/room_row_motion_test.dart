@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/pages/room_list/room_list_filter.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_row_motion.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
@@ -213,6 +214,107 @@ void main() {
     expectStill(tester);
   });
 
+  /// The room whose row takes a pointer at [position].
+  String? roomAt(WidgetTester tester, Offset position) {
+    final hit = {
+      for (final entry in tester.hitTestOnBinding(position).path) entry.target,
+    };
+    for (final element in find.byType(RoomTile).evaluate()) {
+      if (hit.contains(element.renderObject)) {
+        return (element.widget as RoomTile).room.name;
+      }
+    }
+    return null;
+  }
+
+  /// Down the whole list a pointer meets the row that is painted there,
+  /// which of two that overlap is the one further down in the list.
+  void expectHitsWhatShows(WidgetTester tester) {
+    final list = tester.getRect(find.byType(CustomScrollView));
+    final shown = {
+      for (final name in listed(tester)) name: tester.getRect(tile(name)),
+    };
+    for (var y = list.top + 2; y < list.bottom; y += 6) {
+      final position = Offset(list.center.dx, y);
+      final onTop = shown.keys
+          .where((name) => shown[name]!.contains(position))
+          .lastOrNull;
+      expect(roomAt(tester, position), onTop, reason: 'at $position');
+    }
+  }
+
+  testWidgets('a moving row takes the pointer where it shows, not in the '
+      'place it is going to', (tester) async {
+    await pumpPage(tester, _rooms(6));
+    final before = {
+      for (final name in listed(tester)) name: tester.getCenter(tile(name)),
+    };
+    expectHitsWhatShows(tester);
+
+    await emitRoom(tester, _room('Room 3', _latest + 1000));
+    await pumpChange(tester);
+
+    for (final MapEntry(key: name, value: center) in before.entries) {
+      expect(roomAt(tester, center), name);
+    }
+    expectHitsWhatShows(tester);
+
+    for (var step = 0; step < 6; step++) {
+      await tester.pump(_shift ~/ 6);
+      expectHitsWhatShows(tester);
+    }
+    expect(roomAt(tester, before['Room 0']!), 'Room 3');
+    expect(roomAt(tester, before['Room 3']!), 'Room 2');
+  });
+
+  for (final order in [
+    // The first and the last room change places over the two that stay.
+    [3, 1, 2, 0],
+    // The first room passes the second on their way down.
+    [3, 4, 5, 1, 0, 2],
+  ]) {
+    testWidgets('of rows that cross on their way to the order $order, the '
+        'one further down in the list takes the pointer', (tester) async {
+      await pumpPage(tester, _rooms(order.length));
+
+      await emitRooms(tester, [
+        for (final (place, room) in order.indexed)
+          _room('Room $room', _latest - place * 1000),
+      ]);
+      await pumpChange(tester);
+      expect(listed(tester), [for (final room in order) 'Room $room']);
+
+      for (var step = 0; step < 10; step++) {
+        expectHitsWhatShows(tester);
+        await tester.pump(_shift ~/ 10);
+      }
+      expectHitsWhatShows(tester);
+    });
+  }
+
+  testWidgets('a moving favourite takes the pointer where it shows', (
+    tester,
+  ) async {
+    await pumpPage(tester, [
+      _room('Favourite 0', _latest, isPinned: true, order: 0.1),
+      _room('Favourite 1', _latest, isPinned: true, order: 0.2),
+      _room('Favourite 2', _latest, isPinned: true, order: 0.3),
+      ..._rooms(2),
+    ]);
+    final shown = tester.getCenter(tile('Favourite 2'));
+
+    await emitRoom(
+      tester,
+      _room('Favourite 2', _latest, isPinned: true, order: 0.05),
+    );
+    await pumpChange(tester);
+
+    expect(roomAt(tester, shown), 'Favourite 2');
+    expectHitsWhatShows(tester);
+    await tester.pump(_shift ~/ 2);
+    expectHitsWhatShows(tester);
+  });
+
   testWidgets('a row that moves again mid-way goes on from where it is', (
     tester,
   ) async {
@@ -382,6 +484,84 @@ void main() {
     expect(listed(tester), ['Room 0', 'Room 1']);
   });
 
+  testWidgets('the only room leaves the same way, before the list says '
+      'that it is empty', (tester) async {
+    await pumpPage(tester, _rooms(1));
+    final before = tops(tester);
+
+    await emitRooms(tester, []);
+    await tester.pump();
+
+    expect(find.descendant(of: leaving, matching: tile('Room 0')), findsOne);
+    expect(tops(tester), before);
+    expect(find.text('No chats yet'), findsNothing);
+    expect(roomAt(tester, tester.getCenter(tile('Room 0'))), isNull);
+
+    await tester.pump(_comeOrGo ~/ 2);
+    final fade = tester.widget<VeilTransition>(
+      find.descendant(of: leaving, matching: find.byType(VeilTransition)).first,
+    );
+    expect(fade.shown.value, inExclusiveRange(0, 1));
+    expect(fade.color, ground(tester));
+    expect(tester.getSize(leaving).height, greaterThan(0));
+    expect(find.text('No chats yet'), findsNothing);
+
+    await tester.pump(_comeOrGo ~/ 2);
+    await pumpEnd(tester);
+    expect(leaving, findsNothing);
+    expect(tile('Room 0'), findsNothing);
+    expect(find.text('No chats yet'), findsOne);
+    await tester.pumpAndSettle();
+    expectStill(tester);
+  });
+
+  testWidgets('the last room a filter shows leaves the same way', (
+    tester,
+  ) async {
+    await pumpPage(tester, [
+      {..._room('Room 0', _latest), 'unreadCount': 1},
+      _room('Room 1', _latest - 1000),
+    ]);
+    await tester.tap(find.byKey(const ValueKey(RoomListFilter.unread)));
+    await tester.pumpAndSettle();
+    expect(listed(tester), ['Room 0']);
+    final before = tops(tester);
+
+    await emitRoom(tester, _room('Room 0', _latest));
+    await tester.pump();
+
+    expect(find.descendant(of: leaving, matching: tile('Room 0')), findsOne);
+    expect(tops(tester), before);
+    expect(find.text('No unread chats'), findsNothing);
+
+    await tester.pump(_comeOrGo ~/ 2);
+    expect(leaving, findsOne);
+    expect(find.text('No unread chats'), findsNothing);
+
+    await tester.pump(_comeOrGo ~/ 2);
+    await pumpEnd(tester);
+    expect(leaving, findsNothing);
+    expect(tile('Room 0'), findsNothing);
+    expect(find.text('No unread chats'), findsOne);
+  });
+
+  testWidgets('a room that arrives while the only one leaves ends its '
+      'leaving', (tester) async {
+    await pumpPage(tester, _rooms(1));
+    await emitRooms(tester, []);
+    await tester.pump();
+    await tester.pump(_comeOrGo ~/ 2);
+    expect(leaving, findsOne);
+
+    await emitRooms(tester, [_room('New', _latest)]);
+    await tester.pump();
+
+    expect(leaving, findsNothing);
+    expect(listed(tester), ['New']);
+    await tester.pumpAndSettle();
+    expect(listed(tester), ['New']);
+  });
+
   testWidgets('a room that comes back while leaving is listed only once', (
     tester,
   ) async {
@@ -517,6 +697,109 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
       await expectJump(tester, after: ['Apple', 'Banana', 'Avocado']);
       expect(tops(tester), before);
+    });
+
+    testWidgets('to rows still moving when the search changes without '
+        'changing what it finds', (tester) async {
+      await pumpPage(tester, _rooms(5));
+      await tester.enterText(find.byType(TextField), 'roo');
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      final before = tops(tester);
+
+      await tester.enterText(find.byType(TextField), 'room');
+      await tester.pump(const Duration(milliseconds: 100));
+      await emitRoom(tester, _room('Room 3', _latest + 1000));
+      await pumpChange(tester);
+      await tester.pump(const Duration(milliseconds: 140));
+      expect(
+        top(tester, 'Room 3'),
+        inExclusiveRange(before['Room 0']!, before['Room 3']!),
+        reason: 'the search has not changed yet',
+      );
+
+      // The search takes the new query, which finds the same rooms.
+      await tester.pump(const Duration(milliseconds: 10));
+
+      expect(listed(tester), [
+        'Room 3',
+        'Room 0',
+        'Room 1',
+        'Room 2',
+        'Room 4',
+      ]);
+      expect(top(tester, 'Room 3'), before['Room 0']);
+      expect(top(tester, 'Room 0'), before['Room 1']);
+      expect(top(tester, 'Room 2'), before['Room 3']);
+      await tester.pump();
+      expectStill(tester);
+    });
+
+    testWidgets('when the search leaves no room', (tester) async {
+      await pumpPage(tester, _rooms(1));
+
+      await tester.enterText(find.byType(TextField), 'x');
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(leaving, findsNothing);
+      expect(tile('Room 0'), findsNothing);
+      await tester.pump();
+      await tester.pump(_comeOrGo);
+      expect(leaving, findsNothing);
+    });
+
+    testWidgets('when the only room goes under reduced motion', (tester) async {
+      await pumpPage(tester, _rooms(1), reducedMotion: true);
+
+      await emitRooms(tester, []);
+      await tester.pump();
+
+      expect(leaving, findsNothing);
+      expect(tile('Room 0'), findsNothing);
+      expect(find.text('No chats yet'), findsOne);
+    });
+
+    testWidgets('to the only room, still leaving when the app goes out of '
+        'sight and shows again', (tester) async {
+      await pumpPage(tester, _rooms(1));
+      await emitRooms(tester, []);
+      await tester.pump();
+      await tester.pump(_comeOrGo ~/ 2);
+      expect(leaving, findsOne);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+
+      expect(leaving, findsNothing);
+      expect(find.text('No chats yet'), findsOne);
+    });
+
+    testWidgets('to rows still moving when the app goes out of sight and '
+        'shows again', (tester) async {
+      await pumpPage(tester, _rooms(5));
+      final before = tops(tester);
+      await emitRoom(tester, _room('Room 3', _latest + 1000));
+      await pumpChange(tester);
+      await tester.pump(_shift ~/ 2);
+      expect(
+        top(tester, 'Room 3'),
+        inExclusiveRange(before['Room 0']!, before['Room 3']!),
+      );
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+
+      expect(top(tester, 'Room 3'), before['Room 0']);
+      expect(top(tester, 'Room 0'), before['Room 1']);
+      expect(top(tester, 'Room 2'), before['Room 3']);
+      await tester.pump();
+      expectStill(tester);
     });
 
     testWidgets('for rows that scrolling brings in, also right after a '

@@ -16,7 +16,12 @@ import 'package:meteor/widgets/veil_transition.dart';
 ///
 /// A change of many rows at once, such as a filter or a sync after a long
 /// time away, and a change of the search query apply at once, as does
-/// whatever the list is told to [jumpNext] for.
+/// whatever the list is told to [jumpNext] for. These also end the moves
+/// that are still running, whether or not the order changed with them.
+///
+/// A row on the move is painted away from where the list lays it out, so
+/// the list's slivers are each wrapped in a [RoomRowHits], which finds the
+/// row under a pointer where it shows.
 class RoomRowMotion {
   /// More rows than this coming, going or changing their order at once are
   /// no longer something to follow with the eyes.
@@ -29,6 +34,7 @@ class RoomRowMotion {
   RoomRowChange? _change;
   final Map<String, List<RoomSummary>> _leavingAbove = {};
   final Map<String, List<RoomSummary>> _leavingBelow = {};
+  final List<RoomSummary> _leavingAlone = [];
 
   /// What the rows built or updated in this frame start from, if the order
   /// changed in it.
@@ -43,9 +49,13 @@ class RoomRowMotion {
   List<RoomSummary> leavingBelow(String roomId) =>
       _leavingBelow[roomId] ?? const [];
 
-  /// A change of order in the next frame applies at once: the rows already
-  /// are where it puts them, as after dropping a dragged row, or nobody saw
-  /// where they were last.
+  /// The rows that left the list as its last ones, which leaves them no row
+  /// to be shown with.
+  List<RoomSummary> get leavingAlone => _leavingAlone;
+
+  /// The list as built in the next frame is simply there, with nothing left
+  /// moving: the rows already are where a change puts them, as after
+  /// dropping a dragged row, or nobody saw where they were last.
   void jumpNext() {
     _jumpsNext = true;
     SchedulerBinding.instance.addPostFrameCallback((_) => _jumpsNext = false);
@@ -53,7 +63,9 @@ class RoomRowMotion {
 
   /// Whether [roomId] was still leaving.
   bool forgetLeaving(String roomId) {
-    var wasLeaving = false;
+    final alone = _leavingAlone.length;
+    _leavingAlone.removeWhere((room) => room.id == roomId);
+    var wasLeaving = _leavingAlone.length != alone;
     for (final leaving in [_leavingAbove, _leavingBelow]) {
       leaving.removeWhere((host, rooms) {
         final before = rooms.length;
@@ -65,9 +77,8 @@ class RoomRowMotion {
     return wasLeaving;
   }
 
-  /// Takes the rows as they are listed now. Called while building the list,
-  /// before its rows are updated, and does nothing unless [rooms] is a list
-  /// not seen before.
+  /// Takes the rows as they are listed now, which may be none. Called while
+  /// building the list, before its rows are updated.
   ///
   /// [query] is the search the rows are narrowed to.
   void follow(
@@ -75,26 +86,23 @@ class RoomRowMotion {
     required String query,
     required Motion motion,
   }) {
-    if (identical(rooms, _rooms)) {
-      return;
-    }
     final old = _rooms;
     final isSameSearch = query == _query;
-    final jumps = _jumpsNext;
     _rooms = rooms;
     _query = query;
-    _jumpsNext = false;
-    if (_hasSameOrder(old, rooms)) {
+    if (motion.isReduced || !isSameSearch || _jumpsNext) {
+      _jump(motion);
+      return;
+    }
+    if (identical(rooms, old) || _hasSameOrder(old, rooms)) {
       return;
     }
 
-    final animates =
-        !motion.isReduced && isSameSearch && !jumps && _rows.isNotEmpty;
-    final difference = animates ? _RowDifference.between(old, rooms) : null;
+    final difference = _rows.isEmpty
+        ? null
+        : _RowDifference.between(old, rooms);
     if (difference == null || difference.size > maxChangedRows) {
-      _leavingAbove.clear();
-      _leavingBelow.clear();
-      _announce(RoomRowChange._jump(motion));
+      _jump(motion);
       return;
     }
 
@@ -115,6 +123,13 @@ class RoomRowMotion {
         },
       ),
     );
+  }
+
+  void _jump(Motion motion) {
+    _leavingAbove.clear();
+    _leavingBelow.clear();
+    _leavingAlone.clear();
+    _announce(RoomRowChange._jump(motion));
   }
 
   static bool _hasSameOrder(List<RoomSummary> old, List<RoomSummary> rooms) {
@@ -141,7 +156,8 @@ class RoomRowMotion {
   }
 
   /// A row that was on screen leaves next to the nearest row that stays and
-  /// was on screen too: the one after it, or else the one before it.
+  /// was on screen too: the one after it, or else the one before it. When
+  /// no row stays at all, it leaves alone.
   void _hostLeavingRows(
     List<RoomSummary> old, {
     required Set<String> listed,
@@ -161,8 +177,26 @@ class RoomRowMotion {
       final before = old.take(index).where(stays).lastOrNull;
       if (before != null && built.contains(before.id)) {
         (_leavingBelow[before.id] ??= []).add(room);
+      } else if (listed.isEmpty) {
+        _leavingAlone.add(room);
       }
     }
+  }
+
+  /// The rows painted away from where the list lays them out, each with
+  /// where that is. The ones painted last, over the others, come first.
+  List<(double, _RenderRowShift)> get _rowsOnTheMove {
+    final moving = <(double, _RenderRowShift)>[];
+    for (final row in _rows.values) {
+      final shift = row._renderShift;
+      if (shift == null || !shift.attached || !shift.isOnTheMove) {
+        continue;
+      }
+      if (shift._offsetInScrollExtent case final offset?) {
+        moving.add((offset, shift));
+      }
+    }
+    return moving..sort((a, b) => b.$1.compareTo(a.$1));
   }
 
   /// A change is for the rows built or updated in the frame it was found in;
@@ -547,6 +581,8 @@ class _RenderRowShift extends RenderProxyBox {
     return offset == null ? null : offset + _shift;
   }
 
+  bool get isOnTheMove => _shift != 0;
+
   double get _shift {
     if (_distance == 0) {
       return 0;
@@ -613,6 +649,23 @@ class _RenderRowShift extends RenderProxyBox {
     transform.translateByDouble(0, _shift, 0, 1);
   }
 
+  /// The row is hit where it is painted. What lies between it and the list
+  /// would only pass on what falls into the row's place in the layout, so
+  /// [RoomRowHits] asks a row on the move directly.
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    final shift = _shift;
+    if (shift == 0) {
+      return super.hitTest(result, position: position);
+    }
+    if (!size.contains(position.translate(0, -shift)) ||
+        !hitTestChildren(result, position: position)) {
+      return false;
+    }
+    result.add(BoxHitTestEntry(this, position));
+    return true;
+  }
+
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
     return result.addWithPaintOffset(
@@ -621,6 +674,86 @@ class _RenderRowShift extends RenderProxyBox {
       hitTest: (result, transformed) =>
           super.hitTestChildren(result, position: transformed),
     );
+  }
+}
+
+/// Wraps one of the slivers of the room list, and lets the rows that
+/// [motion] moves be hit where they are painted, before the rows that are in
+/// their places.
+class RoomRowHits extends SingleChildRenderObjectWidget {
+  const RoomRowHits({required this.motion, required Widget sliver, super.key})
+    : super(child: sliver);
+
+  final RoomRowMotion motion;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderRoomRowHits(motion);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant RenderObject renderObject,
+  ) {
+    (renderObject as _RenderRoomRowHits).motion = motion;
+  }
+}
+
+class _RenderRoomRowHits extends RenderProxySliver {
+  _RenderRoomRowHits(this.motion);
+
+  RoomRowMotion motion;
+
+  /// The list paints its rows in their order, so a row laid out further
+  /// down than the pointer shows over the row that is in its place there,
+  /// and one laid out further up shows under it.
+  @override
+  bool hitTest(
+    SliverHitTestResult result, {
+    required double mainAxisPosition,
+    required double crossAxisPosition,
+  }) {
+    final moving = [
+      for (final row in motion._rowsOnTheMove)
+        if (_holds(row.$2)) row,
+    ];
+    if (moving.isEmpty) {
+      return super.hitTest(
+        result,
+        mainAxisPosition: mainAxisPosition,
+        crossAxisPosition: crossAxisPosition,
+      );
+    }
+    final pointer =
+        constraints.precedingScrollExtent +
+        constraints.scrollOffset +
+        mainAxisPosition;
+    final position = Offset(crossAxisPosition, mainAxisPosition);
+    final boxResult = BoxHitTestResult.wrap(result);
+    bool hits(Iterable<(double, _RenderRowShift)> rows) => rows.any(
+      (row) => boxResult.addWithPaintTransform(
+        transform: row.$2.getTransformTo(this),
+        position: position,
+        hitTest: (result, position) =>
+            row.$2.hitTest(result, position: position),
+      ),
+    );
+    return hits(moving.where((row) => row.$1 > pointer)) ||
+        super.hitTest(
+          result,
+          mainAxisPosition: mainAxisPosition,
+          crossAxisPosition: crossAxisPosition,
+        ) ||
+        hits(moving.where((row) => row.$1 <= pointer));
+  }
+
+  bool _holds(RenderObject row) {
+    for (var parent = row.parent; parent != null; parent = parent.parent) {
+      if (identical(parent, this)) {
+        return true;
+      }
+    }
+    return false;
   }
 }
 
