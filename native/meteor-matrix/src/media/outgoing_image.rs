@@ -156,9 +156,16 @@ const HEADER_MAX_BYTES: u64 = 4 << 20;
 /// What decoding `bytes` would take, read from their header alone; `None`
 /// for what is not an image this app decodes, or more than `budget`.
 pub(crate) fn decoded_size(bytes: &[u8], budget: DecodeBudget) -> Option<u64> {
+    let (dimensions, size) = declared_size(bytes)?;
+    fits_memory_budget(dimensions, size, budget).then_some(size)
+}
+
+/// The width and height `bytes` say they have and what decoding them would
+/// take, read from their header alone; `None` for what is not an image this
+/// app decodes.
+pub(super) fn declared_size(bytes: &[u8]) -> Option<((u32, u32), u64)> {
     let (_, decoder) = decoder_allocating(bytes, HEADER_MAX_BYTES).ok()?;
-    let size = decoder.total_bytes();
-    fits_memory_budget(decoder.dimensions(), size, budget).then_some(size)
+    Some((decoder.dimensions(), decoder.total_bytes()))
 }
 
 /// Whether the image in `bytes` says it has no more than `max_pixels`, read
@@ -384,7 +391,10 @@ pub(super) fn has_transparency(image: &DynamicImage) -> bool {
 /// A profile only means something for pixels of its colour space: decoding
 /// turns CMYK into RGB, and read as RGB a CMYK profile would ruin the colours.
 /// The space sits at a fixed place in the profile's header.
-fn matching_profile<'a>(image: &DynamicImage, icc_profile: Option<&'a [u8]>) -> Option<&'a [u8]> {
+pub(super) fn matching_profile<'a>(
+    image: &DynamicImage,
+    icc_profile: Option<&'a [u8]>,
+) -> Option<&'a [u8]> {
     const COLOUR_SPACE_RANGE: std::ops::Range<usize> = 16..20;
     icc_profile.filter(|profile| {
         image.color().has_color() && profile.get(COLOUR_SPACE_RANGE) == Some(b"RGB ".as_slice())

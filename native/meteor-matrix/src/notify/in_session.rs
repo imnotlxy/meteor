@@ -9,6 +9,7 @@ use super::{
     resolve::{Pushed, find_event, present_event, present_invite},
 };
 use crate::crypto::{Security, pause};
+use crate::media::AvatarReach;
 use crate::ops::{RingStatus, ring_status, ringing_worked_out};
 use crate::rooms::event_log::is_undecrypted;
 use crate::rtc::Silence;
@@ -62,7 +63,8 @@ pub(super) async fn resolve(
     };
     let mut data = present_event(&session.rooms, pushed, &event).await?;
     data.awaiting_key = awaiting_key;
-    attach_room_avatar(&session.net, app_dir, &mut data, &resolving.cancel).await;
+    let reach = AvatarReach::Picture;
+    attach_room_avatar(&session.net, app_dir, &mut data, &resolving.cancel, reach).await;
     Ok(data)
 }
 

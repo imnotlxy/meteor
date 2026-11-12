@@ -5,13 +5,12 @@
 use super::{
     Media,
     disk_cache::{DiskCache, digest_name},
-    fetch::{
-        AVATAR_MAX_BYTES, AVATAR_MAX_PIXELS, Copy, decrypt_bytes, fetch_bytes_reserving, uri_of,
-    },
-    memory_budget::{IMAGE_MEMORY, MemoryBudget},
+    fetch::{Attempts, Copy, decrypt_bytes, fetch_bytes_reserving, uri_of},
+    memory_budget::{IMAGE_MEMORY, MemoryBudget, SHRINKING_MEMORY},
     outgoing_image::{
         DecodeBudget, MAX_DECODED_PIXELS, declares_at_most, decoded_size, decodes_within,
     },
+    small_avatar::{Encoding, shrink, shrinking_cost, side_for},
     transfers::TransferError,
 };
 use futures_util::future::{BoxFuture, FutureExt, Shared, WeakShared};
@@ -43,6 +42,8 @@ const THUMBNAIL_MAX_PIXELS: u64 = 4096 * 4096;
 
 /// Where a test finds a fetched image still holding its share of memory.
 pub(super) const HOLDING_A_FETCHED_IMAGE: &str = "media.image.fetched";
+/// Where a test finds a fetched image about to be drawn smaller, if it is.
+pub(super) const SHRINKING_A_FETCHED_IMAGE: &str = "media.image.shrinking";
 /// Where a test finds an attached thumbnail about to be decoded.
 pub(super) const CHECKING_AN_ATTACHED_THUMBNAIL: &str = "media.image.checking";
 
@@ -60,7 +61,7 @@ pub(super) struct CopyLimit {
 }
 
 impl CopyLimit {
-    fn admits(self, bytes: &[u8]) -> bool {
+    pub(super) fn admits(self, bytes: &[u8]) -> bool {
         bytes.len() as u64 <= self.bytes && declares_at_most(bytes, self.pixels)
     }
 }
@@ -74,21 +75,18 @@ fn too_large_for_its_kind() -> TransferError {
 
 /// The limits for each [`Kind`] of copy, and the memory they share.
 pub(super) struct ImageLimits {
-    pub(super) avatar: CopyLimit,
     pub(super) thumbnail: CopyLimit,
     pub(super) original: CopyLimit,
     /// Decoding a thumbnail its sender attached, to see whether it is whole.
     pub(super) check: DecodeBudget,
     pub(super) memory: &'static MemoryBudget,
+    /// What the pixels of avatars being made smaller hold beside `memory`.
+    pub(super) shrinking: &'static MemoryBudget,
 }
 
 impl Default for ImageLimits {
     fn default() -> Self {
         Self {
-            avatar: CopyLimit {
-                bytes: AVATAR_MAX_BYTES,
-                pixels: AVATAR_MAX_PIXELS,
-            },
             thumbnail: CopyLimit {
                 bytes: THUMBNAIL_MAX_BYTES,
                 pixels: THUMBNAIL_MAX_PIXELS,
@@ -102,6 +100,7 @@ impl Default for ImageLimits {
                 bytes: THUMBNAIL_MAX_PIXELS * 4,
             },
             memory: &IMAGE_MEMORY,
+            shrinking: &SHRINKING_MEMORY,
         }
     }
 }
@@ -109,7 +108,6 @@ impl Default for ImageLimits {
 impl ImageLimits {
     fn of(&self, kind: Kind) -> CopyLimit {
         match kind {
-            Kind::Avatar => self.avatar,
             Kind::Thumbnail => self.thumbnail,
             Kind::Original => self.original,
         }
@@ -119,7 +117,6 @@ impl ImageLimits {
 /// Which limits a copy is held to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Kind {
-    Avatar,
     Thumbnail,
     Original,
 }
@@ -175,6 +172,9 @@ pub(super) struct ImageRequest {
     source: MediaSource,
     copy: Copy,
     kind: Kind,
+    /// The side to draw the copy anew at before it is kept, see
+    /// [`super::small_avatar`].
+    shrink: Option<u32>,
 }
 
 impl ImageRequest {
@@ -187,6 +187,7 @@ impl ImageRequest {
             source,
             copy: Copy::File,
             kind,
+            shrink: None,
         }
     }
 
@@ -196,14 +197,27 @@ impl ImageRequest {
             height: height.max(1),
             animated,
         };
-        Self { source, copy, kind }
+        Self {
+            source,
+            copy,
+            kind,
+            shrink: None,
+        }
     }
 
-    /// The source and format of the copy, in whatever order: there is one
-    /// file per pair, and the name is all that links them.
+    fn shrunk_to(self, shrink: Option<u32>) -> Self {
+        Self { shrink, ..self }
+    }
+
+    /// The source and format of the copy and the side it is kept at, in
+    /// whatever order: there is one file for each, and the name is all that
+    /// links them.
     fn cache_name(&self) -> Option<String> {
         let mut canonical = serde_json::to_vec(&self.source).ok()?;
         canonical.extend_from_slice(format!("{:?}", self.copy).as_bytes());
+        if let Some(side) = self.shrink {
+            canonical.extend_from_slice(format!("shrunk to {side}").as_bytes());
+        }
         Some(digest_name(&canonical))
     }
 }
@@ -283,38 +297,38 @@ impl Media {
         original: bool,
         refetch: bool,
     ) -> Result<Option<Vec<u8>>, HubError> {
-        let kinds = (Kind::Thumbnail, Kind::Original);
-        self.addressed_image(url, width, height, original, refetch, kinds)
+        self.addressed_image(url, (width, height), original, refetch, None)
             .await
     }
 
-    /// Like [`Self::mxc_image`], held to the limits of an avatar: one that is
-    /// too large leaves its place to the initials.
+    /// An avatar shown `width` by `height` physical pixels large: what
+    /// [`Self::mxc_image`] would fetch, kept only as a picture of about that
+    /// size, see [`super::small_avatar`]. One too large to fetch even whole
+    /// leaves its place to the initials.
     pub async fn avatar_image(
         &self,
         url: &str,
         width: u32,
         height: u32,
     ) -> Result<Option<Vec<u8>>, HubError> {
-        let kinds = (Kind::Avatar, Kind::Avatar);
-        self.addressed_image(url, width, height, false, false, kinds)
+        let side = side_for(width, height);
+        self.addressed_image(url, (side, side), false, false, Some(side))
             .await
     }
 
     async fn addressed_image(
         &self,
         url: &str,
-        width: u32,
-        height: u32,
+        (width, height): (u32, u32),
         original: bool,
         refetch: bool,
-        (thumbnail_kind, file_kind): (Kind, Kind),
+        shrink: Option<u32>,
     ) -> Result<Option<Vec<u8>>, HubError> {
         if url.is_empty() {
             return Ok(None);
         }
         let source = MediaSource::Plain(OwnedMxcUri::from(url.to_owned()));
-        let file = ImageRequest::whole(source.clone(), file_kind);
+        let file = ImageRequest::file(source.clone()).shrunk_to(shrink);
         if original {
             return self
                 .timed_copy(&file, refetch, MESSAGE_IMAGE_DOWNLOAD_TIMEOUT)
@@ -322,7 +336,8 @@ impl Media {
                 .map(Some)
                 .map_err(|error| failed_image(error.failure, error.message));
         }
-        let thumbnail = ImageRequest::thumbnail(source, width, height, false, thumbnail_kind);
+        let thumbnail = ImageRequest::thumbnail(source, width, height, false, Kind::Thumbnail)
+            .shrunk_to(shrink);
         if refetch {
             self.drop_stored_copy(&file).await;
         }
@@ -512,16 +527,14 @@ impl Media {
             limit.bytes,
             limits.memory,
             held_per_byte,
+            Attempts::WaitingOutRateLimits,
         )
         .await?;
         crate::crypto::pause::at(HOLDING_A_FETCHED_IMAGE).await;
         let source = request.source.clone();
-        let cache = self.inner.images.clone();
-        let plain = self
-            .inner
-            .tasks
+        let tasks = &self.inner.tasks;
+        let plain = tasks
             .run_blocking(move || {
-                let _reservation = reservation;
                 let plain = match source {
                     MediaSource::Plain(_) => fetched,
                     MediaSource::Encrypted(file) => {
@@ -533,21 +546,45 @@ impl Media {
                 if !declares_at_most(&plain, limit.pixels) {
                     return Err(too_large_for_its_kind());
                 }
-                if plain.len() <= MAX_CACHED_IMAGE_BYTES
-                    && let Err(error) = cache.store(&name, &plain)
+                Ok(plain)
+            })
+            .await
+            .unwrap_or_else(|| Err(account_ended()))?;
+        // Waited for with the bytes still counted: nothing that holds a
+        // share of this budget waits for one of the other.
+        let pixels = match request.shrink {
+            Some(side) => match shrinking_cost(&plain, side) {
+                Some(cost) => Some((side, limits.shrinking.reserve(cost).await)),
+                None => None,
+            },
+            None => None,
+        };
+        crate::crypto::pause::at(SHRINKING_A_FETCHED_IMAGE).await;
+        let cache = self.inner.images.clone();
+        tasks
+            .run_blocking(move || {
+                let _reservation = reservation;
+                let kept = match pixels {
+                    Some((side, _reservation)) => shrink(plain, side, Encoding::Smallest),
+                    None => plain,
+                };
+                if kept.len() <= MAX_CACHED_IMAGE_BYTES
+                    && let Err(error) = cache.store(&name, &kept)
                 {
                     eprintln!("meteor: storing an image failed: {error}");
                 }
-                Ok(plain)
+                kept
             })
-            .await;
-        plain.unwrap_or_else(|| {
-            Err(TransferError::from(HubError::new(
-                ErrorCode::SessionEnded,
-                "The account has ended",
-            )))
-        })
+            .await
+            .ok_or_else(account_ended)
     }
+}
+
+fn account_ended() -> TransferError {
+    TransferError::from(HubError::new(
+        ErrorCode::SessionEnded,
+        "The account has ended",
+    ))
 }
 
 /// Stores the image at `path` as what `request` would have fetched.

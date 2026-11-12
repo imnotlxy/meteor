@@ -15,7 +15,7 @@
 
 use super::support::{own_user, while_running};
 use crate::accounts::Account;
-use crate::media::thumbnail_once;
+use crate::media::small_avatar_once;
 use crate::runtime::Session;
 use meteor_dto::{HubError, SyncState};
 use meteor_net::{NetError, SendOptions};
@@ -497,7 +497,7 @@ async fn keep_avatar_copy(account: &Account, session: &Session) {
         return;
     };
     let uri = ruma::OwnedMxcUri::from(avatar_url.clone());
-    let image = thumbnail_once(&session.net, &uri, KEPT_AVATAR_SIZE);
+    let image = small_avatar_once(&session.net, &uri, KEPT_AVATAR_SIZE);
     match while_running(account, image).await {
         Ok(Ok(bytes)) => account.record_avatar(avatar_url, bytes).await,
         Ok(Err(error)) => eprintln!("meteor: keeping the account avatar failed: {error}"),

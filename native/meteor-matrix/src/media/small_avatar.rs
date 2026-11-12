@@ -1,0 +1,268 @@
+//! Avatars at the size they are shown. A server asked for a thumbnail may
+//! have none, or answer with the whole picture, and what someone made their
+//! avatar may be a photo straight from a camera: how much may arrive is one
+//! matter, and what is kept of it another. Whatever arrives is drawn anew at
+//! one of a few sizes right away, so that only its download and that one
+//! decode take the memory of the picture it was, and neither the cache nor
+//! whoever shows it ever holds more than a small one.
+//!
+//! Animations stay as they came, frames and all: drawn anew they would be a
+//! still of their first frame.
+
+use super::{
+    fetch::{Attempts, Copy, fetch_bytes_reserving},
+    image_metadata::clean_image,
+    images::{CopyLimit, ImageLimits},
+    memory_budget::{IMAGE_MEMORY, SHRINKING_MEMORY},
+    outgoing_image::{Decoded, declared_size, decode, encode, has_transparency, matching_profile},
+    transfers::TransferError,
+};
+use image::{
+    DynamicImage, ImageEncoder, ImageFormat, codecs::webp::WebPEncoder, imageops::FilterType,
+};
+use meteor_dto::TransferFailure;
+use meteor_net::Net;
+use ruma::MxcUri;
+
+/// The sides avatars are kept at, in physical pixels: one request per size
+/// a widget happens to have would keep as many copies of every avatar.
+const SIDES: [u32; 4] = [64, 128, 256, 512];
+/// A picture is shown filling a circle, so its shorter side is what has to
+/// match. The longer one of a panorama is cut off here, rather than left as
+/// long as its shape makes it.
+const LONGEST_FOR_ITS_SIDE: u32 = 4;
+
+/// What the notification extension of iOS takes of a thumbnail. iOS ends
+/// that process once it holds about 24 MB, of which reading the event
+/// already takes a good part, so the picture and its pixels have to fit in
+/// a few megabytes: these make 1 MiB of bytes and 4 MiB of pixels.
+const EXTENSION_THUMBNAIL: CopyLimit = CopyLimit {
+    bytes: 1 << 20,
+    pixels: 1024 * 1024,
+};
+
+/// The side to keep a picture at that is shown `width` by `height` physical
+/// pixels large: the smallest that is no smaller, or else the largest.
+pub(super) fn side_for(width: u32, height: u32) -> u32 {
+    let shown = width.max(height);
+    let largest = SIDES[SIDES.len() - 1];
+    SIDES
+        .into_iter()
+        .find(|side| *side >= shown)
+        .unwrap_or(largest)
+}
+
+/// What a picture drawn anew is written as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Encoding {
+    /// For the app's own widgets: PNG or lossless WebP, whichever is smaller.
+    Smallest,
+    /// For the platforms' notifications and share sheets, not all of which
+    /// read WebP.
+    Png,
+}
+
+/// The size to draw a picture of `width` by `height` at for `side`, `None`
+/// if it is no larger than that already.
+fn smaller_size((width, height): (u32, u32), side: u32) -> Option<(u32, u32)> {
+    let (shorter, longer) = (width.min(height), width.max(height));
+    if shorter == 0 {
+        return None;
+    }
+    let longest = side.saturating_mul(LONGEST_FOR_ITS_SIDE);
+    let scale = (f64::from(side) / f64::from(shorter)).min(f64::from(longest) / f64::from(longer));
+    if scale >= 1.0 {
+        return None;
+    }
+    let scaled = |length: u32| ((f64::from(length) * scale).round() as u32).max(1);
+    Some((scaled(width), scaled(height)))
+}
+
+/// The memory it takes to decode `bytes` for [`shrink`], read from their
+/// header alone. `None` for what stays as it is: what is small enough, and
+/// what this app cannot decode.
+pub(super) fn shrinking_cost(bytes: &[u8], side: u32) -> Option<u64> {
+    let (dimensions, size) = declared_size(bytes)?;
+    smaller_size(dimensions, side).map(|_| size)
+}
+
+/// `picture` drawn anew for `side`, or as it came if it is small enough, an
+/// animation, or nothing this app decodes.
+pub(super) fn shrink(picture: Vec<u8>, side: u32, encoding: Encoding) -> Vec<u8> {
+    drawn_smaller(&picture, side, encoding).unwrap_or(picture)
+}
+
+fn drawn_smaller(picture: &[u8], side: u32, encoding: Encoding) -> Option<Vec<u8>> {
+    let format = image::guess_format(picture).ok()?;
+    let may_hold_frames = matches!(
+        format,
+        ImageFormat::Gif | ImageFormat::Png | ImageFormat::WebP
+    );
+    // Unless it was read to its end, such a picture may be an animation.
+    let keeps_frames = match clean_image(format, picture) {
+        Some(cleaned) => cleaned.is_animated,
+        None => may_hold_frames,
+    };
+    if keeps_frames {
+        return None;
+    }
+    let Decoded {
+        pixels,
+        orientation,
+        icc_profile,
+        ..
+    } = decode(picture)?;
+    let (width, height) = smaller_size((pixels.width(), pixels.height()), side)?;
+    // Averaging brings a photo many times too large near its size much
+    // faster than the filter would, which then has little left to lose.
+    let nearly = if pixels.width() / 2 >= width && pixels.height() / 2 >= height {
+        pixels.thumbnail_exact(width * 2, height * 2)
+    } else {
+        pixels
+    };
+    let mut small = nearly.resize_exact(width, height, FilterType::Lanczos3);
+    drop(nearly);
+    small.apply_orientation(orientation);
+    let small = if has_transparency(&small) {
+        DynamicImage::ImageRgba8(small.to_rgba8())
+    } else {
+        DynamicImage::ImageRgb8(small.to_rgb8())
+    };
+    let icc_profile = icc_profile.as_deref();
+    let png = encode(&small, true, u8::MAX, icc_profile).map(|png| png.bytes);
+    match encoding {
+        Encoding::Png => png,
+        Encoding::Smallest => [png, webp(&small, icc_profile)]
+            .into_iter()
+            .flatten()
+            .min_by_key(Vec::len),
+    }
+}
+
+fn webp(image: &DynamicImage, icc_profile: Option<&[u8]>) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut encoder = WebPEncoder::new_lossless(&mut bytes);
+    if let Some(profile) = matching_profile(image, icc_profile) {
+        // Refused only by encoders that cannot embed one at all.
+        let _ = encoder.set_icc_profile(profile.to_vec());
+    }
+    image.write_with_encoder(encoder).ok()?;
+    Some(bytes)
+}
+
+/// How far to go for an avatar that shows outside the app's own widgets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AvatarReach {
+    /// The server's thumbnail, and the whole picture from a server that has
+    /// none, each within what the app's widgets take of them.
+    Picture,
+    /// Only a thumbnail of a few megabytes at most, see
+    /// [`EXTENSION_THUMBNAIL`]. A server without thumbnails leaves the
+    /// avatar out: the whole picture may be a photo whose pixels alone take
+    /// more than iOS lets the process have.
+    SmallThumbnail,
+}
+
+impl AvatarReach {
+    /// For the processes beside the app: the notification extension and the
+    /// share extension of iOS live within tens of megabytes, while Android's
+    /// notification process and the extensions of macOS have the room the
+    /// app has.
+    pub(crate) fn beside_the_app() -> Self {
+        if cfg!(target_os = "ios") {
+            Self::SmallThumbnail
+        } else {
+            Self::Picture
+        }
+    }
+
+    fn limits(self) -> (CopyLimit, Option<CopyLimit>) {
+        match self {
+            Self::Picture => {
+                let limits = ImageLimits::default();
+                (limits.thumbnail, Some(limits.original))
+            }
+            Self::SmallThumbnail => (EXTENSION_THUMBNAIL, None),
+        }
+    }
+}
+
+/// A PNG of the avatar at `uri`, `side` pixels on its shorter side, for
+/// what shows outside the app, where a failure only means going without it.
+pub(crate) async fn small_avatar(
+    net: &Net,
+    uri: &MxcUri,
+    side: u32,
+    reach: AvatarReach,
+) -> Option<Vec<u8>> {
+    fetched_small(net, uri, side, reach, Attempts::WaitingOutRateLimits)
+        .await
+        .ok()
+}
+
+/// Like [`small_avatar`] with one attempt at each copy, for what does
+/// without it until its next chance: a rate limit, a lost connection, and an
+/// attempt that the client's limit for one attempt ends all fail it, with
+/// what went wrong.
+pub(crate) async fn small_avatar_once(
+    net: &Net,
+    uri: &MxcUri,
+    side: u32,
+) -> Result<Vec<u8>, String> {
+    fetched_small(net, uri, side, AvatarReach::Picture, Attempts::One)
+        .await
+        .map_err(|error| error.message)
+}
+
+async fn fetched_small(
+    net: &Net,
+    uri: &MxcUri,
+    side: u32,
+    reach: AvatarReach,
+    attempts: Attempts,
+) -> Result<Vec<u8>, TransferError> {
+    let (thumbnail_limit, file_limit) = reach.limits();
+    let thumbnail = Copy::Thumbnail {
+        width: side,
+        height: side,
+        animated: false,
+    };
+    let within = async |copy: Copy, limit: CopyLimit| {
+        let (bytes, reservation) =
+            fetch_bytes_reserving(net, uri, copy, limit.bytes, &IMAGE_MEMORY, 1, attempts).await?;
+        if !limit.admits(&bytes) {
+            return Err(TransferError::new(
+                TransferFailure::TooLarge,
+                "The picture has too many pixels",
+            ));
+        }
+        Ok((bytes, reservation))
+    };
+    let (picture, reservation) = match (within(thumbnail, thumbnail_limit).await, file_limit) {
+        (Ok(fetched), _) => fetched,
+        (Err(_), Some(limit)) => within(Copy::File, limit).await?,
+        (Err(error), None) => return Err(error),
+    };
+    crate::crypto::pause::at(HOLDING_A_FETCHED_AVATAR).await;
+    let Some(cost) = shrinking_cost(&picture, side) else {
+        return Ok(picture);
+    };
+    let pixels = SHRINKING_MEMORY.reserve(cost).await;
+    crate::crypto::pause::at(DRAWING_AN_AVATAR_SMALLER).await;
+    let drawing = tokio::task::spawn_blocking(move || {
+        let _held = (reservation, pixels);
+        shrink(picture, side, Encoding::Png)
+    });
+    drawing
+        .await
+        .map_err(|error| TransferError::new(TransferFailure::Unknown, error.to_string()))
+}
+
+/// Where a test finds a fetched avatar still holding its share of memory.
+pub(super) const HOLDING_A_FETCHED_AVATAR: &str = "media.avatar.fetched";
+/// Where a test finds a fetched avatar about to be drawn smaller.
+pub(super) const DRAWING_AN_AVATAR_SMALLER: &str = "media.avatar.drawing";
+
+#[cfg(test)]
+#[path = "small_avatar_tests.rs"]
+mod tests;

@@ -39,6 +39,7 @@ use crate::crypto::{
     pause, sync_failure, take_in_waiting_keys,
 };
 use crate::import;
+use crate::media::AvatarReach;
 use crate::ops::{RingStatus, ring_status_in};
 use crate::rooms::{
     RoomRules, RoomsModel,
@@ -545,7 +546,10 @@ async fn look(
     drop(turn);
     let mut looked = looked.ok_or_else(|| Trouble::Other(CALLED_OFF.to_owned()))??;
     let net = &standalone.net;
-    attach_room_avatar(net, viewing.app_dir, &mut looked.data, cancel).await;
+    // On iOS this is the notification extension, which has no memory for a
+    // whole picture.
+    let reach = AvatarReach::beside_the_app();
+    attach_room_avatar(net, viewing.app_dir, &mut looked.data, cancel, reach).await;
     Ok(looked)
 }
 

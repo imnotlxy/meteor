@@ -385,7 +385,8 @@ fn avatar_bytes() -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn a_room_avatar_is_the_thumbnail_of_the_asked_size_and_comes_from_the_cache_after_that() {
+async fn a_room_avatar_is_the_thumbnail_of_the_side_for_its_size_and_comes_from_the_cache_after_that()
+ {
     let (app, account) = room_with("room-avatar-thumbnail", vec![]).await;
     answer(&app, "/thumbnail/", Route::ok(json!("the picture")));
 
@@ -396,7 +397,7 @@ async fn a_room_avatar_is_the_thumbnail_of_the_asked_size_and_comes_from_the_cac
     assert_eq!(again, first);
     let fetched = requests(&app, "/thumbnail/");
     assert_eq!(fetched.len(), 1, "{fetched:?}");
-    assert!(fetched[0].0.contains("width=48"), "{fetched:?}");
+    assert!(fetched[0].0.contains("width=64"), "{fetched:?}");
     assert!(fetched[0].0.contains("height=64"), "{fetched:?}");
 }
 

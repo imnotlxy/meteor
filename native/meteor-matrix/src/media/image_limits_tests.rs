@@ -5,7 +5,7 @@
 use super::{
     super::{
         memory_budget::MemoryBudget,
-        test_server::{BodyEnd, Content, HeldBody, Rig, write_pattern_file},
+        test_server::{BodyEnd, Content, HeldBody, Rig, camera_photo, write_pattern_file},
     },
     *,
 };
@@ -41,11 +41,11 @@ fn limits(bytes: u64, memory: &'static MemoryBudget) -> ImageLimits {
         pixels: u64::MAX,
     };
     ImageLimits {
-        avatar: copy,
         thumbnail: copy,
         original: copy,
         check: ImageLimits::default().check,
         memory,
+        shrinking: budget(64 * MEBIBYTE),
     }
 }
 
@@ -219,33 +219,182 @@ async fn an_image_of_too_many_pixels_is_refused_and_not_kept() {
     assert_eq!(rig.server.count("/download/"), 2);
 }
 
-#[tokio::test]
-async fn an_avatar_too_large_is_refused_by_its_thumbnail_and_its_file() {
-    let mut limits = limits(MEBIBYTE, budget(64 * MEBIBYTE));
-    limits.avatar.bytes = 16;
-    let rig = rig_within("image-avatar-too-large", limits).await;
-    rig.server.serve("face", Content::bytes(png(64, 48)));
+fn size_of(picture: &[u8]) -> (u32, u32) {
+    use image::GenericImageView;
+    match image::load_from_memory(picture) {
+        Ok(decoded) => decoded.dimensions(),
+        Err(error) => panic!("{error}"),
+    }
+}
 
-    let avatar = rig.media.avatar_image("mxc://localhost/face", 64, 64).await;
-    let sticker = rig
+/// Everything the image cache holds, whatever it is named.
+fn kept_images(rig: &Rig) -> Vec<Vec<u8>> {
+    fn files_under(folder: &Path, found: &mut Vec<Vec<u8>>) {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                files_under(&path, found);
+            } else if let Ok(bytes) = std::fs::read(&path) {
+                found.push(bytes);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    files_under(&rig.media.inner.images.path_of(""), &mut found);
+    found
+}
+
+fn no_thumbnail(rig: &Rig) {
+    rig.server.fail_next(
+        "/thumbnail/",
+        "404 Not Found",
+        serde_json::json!({ "errcode": "M_NOT_FOUND", "error": "no thumbnail" }),
+    );
+}
+
+/// Someone's avatar may be a photo as their phone took it, on a server that
+/// makes no thumbnails.
+#[tokio::test]
+async fn a_camera_photo_shows_as_an_avatar_where_the_server_has_no_thumbnail() {
+    let rig = Rig::start("image-avatar-no-thumbnail").await;
+    rig.server.serve("face", Content::bytes(camera_photo()));
+    no_thumbnail(&rig);
+
+    let shown = rig
         .media
-        .mxc_image("mxc://localhost/face", 64, 64, false, false)
+        .avatar_image("mxc://localhost/face", 120, 120)
+        .await;
+    no_thumbnail(&rig);
+    let again = rig
+        .media
+        .avatar_image("mxc://localhost/face", 100, 128)
         .await;
 
+    let Ok(Some(shown)) = shown else {
+        panic!("{shown:?}");
+    };
+    assert_eq!(size_of(&shown), (128, 171));
+    assert!(shown.len() < 64 << 10, "{}", shown.len());
+    assert!(kept_images(&rig) == [shown.clone()]);
+    assert!(again.ok().flatten() == Some(shown));
+    assert_eq!(rig.server.count("/thumbnail/"), 2);
+    assert_eq!(rig.server.count("/download/"), 1);
+}
+
+#[tokio::test]
+async fn a_whole_photo_sent_as_the_thumbnail_of_an_avatar_is_kept_small() {
+    let rig = Rig::start("image-avatar-whole-thumbnail").await;
+    let photo = camera_photo();
+    rig.server.serve("face", Content::bytes(photo.clone()));
+
+    let shown = rig
+        .media
+        .avatar_image("mxc://localhost/face", 120, 120)
+        .await;
+
+    let Ok(Some(shown)) = shown else {
+        panic!("{shown:?}");
+    };
+    assert_eq!(size_of(&shown), (128, 171));
+    assert!(kept_images(&rig) == [shown.clone()]);
+    assert_eq!(rig.server.count("/thumbnail/"), 1);
+    assert_eq!(rig.server.count("/download/"), 0);
+
+    // Each side asked for is a copy of its own, and so is the same picture
+    // shown as something else.
+    let larger = rig
+        .media
+        .avatar_image("mxc://localhost/face", 300, 300)
+        .await;
+    let sticker = rig
+        .media
+        .mxc_image("mxc://localhost/face", 128, 128, false, false)
+        .await;
     assert_eq!(
-        avatar.err().map(|error| error.code),
+        larger.ok().flatten().as_deref().map(size_of),
+        Some((512, 683))
+    );
+    assert!(sticker.ok().flatten() == Some(photo));
+    assert_eq!(rig.server.count("/thumbnail/"), 3);
+}
+
+#[tokio::test]
+async fn an_avatar_shows_up_to_what_an_original_may_be_and_no_further() {
+    let mut limits = limits(MEBIBYTE, budget(64 * MEBIBYTE));
+    limits.thumbnail.bytes = 16;
+    limits.original.pixels = 64 * 48;
+    let rig = rig_within("image-avatar-original", limits).await;
+    rig.server.serve("face", Content::bytes(png(64, 48)));
+    rig.server.serve("more", Content::bytes(png(64, 49)));
+
+    let shown = rig.media.avatar_image("mxc://localhost/face", 64, 64).await;
+    let refused = rig.media.avatar_image("mxc://localhost/more", 64, 64).await;
+
+    assert_eq!(shown.ok().flatten(), Some(png(64, 48)));
+    assert_eq!(
+        refused.err().map(|error| error.code),
         Some(ErrorCode::TooLarge)
     );
     assert_eq!(rig.server.count("/thumbnail/"), 2);
-    assert_eq!(rig.server.count("/download/"), 1);
-    assert!(matches!(sticker, Ok(Some(_))));
+    assert_eq!(rig.server.count("/download/"), 2);
+}
 
-    // What the sticker left in the cache is still no avatar.
-    let again = rig.media.avatar_image("mxc://localhost/face", 64, 64).await;
+#[tokio::test]
+async fn an_avatar_larger_in_bytes_than_an_original_may_be_is_refused() {
+    let mut limits = limits(MEBIBYTE, budget(64 * MEBIBYTE));
+    limits.original.bytes = png(64, 48).len() as u64 - 1;
+    limits.thumbnail.bytes = limits.original.bytes;
+    let rig = rig_within("image-avatar-too-large", limits).await;
+    rig.server.serve("face", Content::bytes(png(64, 48)));
+
+    let refused = rig.media.avatar_image("mxc://localhost/face", 64, 64).await;
+
     assert_eq!(
-        again.err().map(|error| error.code),
+        refused.err().map(|error| error.code),
         Some(ErrorCode::TooLarge)
     );
+}
+
+#[tokio::test]
+async fn an_avatar_being_drawn_smaller_holds_its_bytes_and_its_pixels() {
+    let memory = budget(64 * MEBIBYTE);
+    let limits = limits(MEBIBYTE, memory);
+    let shrinking = limits.shrinking;
+    let rig = rig_within("image-avatar-budget", limits).await;
+    let picture = {
+        let varied = RgbImage::from_fn(300, 200, |x, y| {
+            Rgb([(x * 37 + y * 11) as u8, (x * y) as u8, (y * 53) as u8])
+        });
+        let mut bytes = Cursor::new(Vec::new());
+        let written = varied.write_to(&mut bytes, ImageFormat::Png);
+        assert!(written.is_ok(), "{written:?}");
+        bytes.into_inner()
+    };
+    let size = picture.len() as u64;
+    assert!(size > 1024, "{size}");
+    rig.server.serve("face", Content::bytes(picture));
+    let drawing = pause::arm(SHRINKING_A_FETCHED_IMAGE);
+
+    let looked = async {
+        drawing.until_arrived().await;
+        let held = (
+            64 * MEBIBYTE - memory.available(),
+            64 * MEBIBYTE - shrinking.available(),
+        );
+        drawing.release();
+        held
+    };
+    let shown = rig.media.avatar_image("mxc://localhost/face", 128, 128);
+    let (shown, held) = tokio::join!(shown, looked);
+
+    let kibibytes = |bytes: u64| bytes.div_ceil(1024) * 1024;
+    assert_eq!(
+        shown.ok().flatten().as_deref().map(size_of),
+        Some((192, 128))
+    );
+    assert_eq!(held, (kibibytes(size), kibibytes(300 * 200 * 3)));
+    assert_eq!(memory.available(), 64 * MEBIBYTE);
+    assert_eq!(shrinking.available(), 64 * MEBIBYTE);
 }
 
 #[tokio::test]

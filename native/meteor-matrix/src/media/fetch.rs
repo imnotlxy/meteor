@@ -5,8 +5,7 @@
 
 use super::{
     disk_cache::create_private_file,
-    memory_budget::{IMAGE_MEMORY, MemoryBudget, Reservation},
-    outgoing_image::declares_at_most,
+    memory_budget::{MemoryBudget, Reservation},
     transfers::{Step, TransferError},
 };
 use crate::accounts::AccountTasks;
@@ -444,15 +443,6 @@ async fn next_chunk(response: &mut Response) -> Result<Option<bytes::Bytes>, Tra
         .map_err(|error| TransferError::from_net("Download failed", &error.into()))
 }
 
-/// The most a room or account avatar may take. What is asked for is a
-/// thumbnail of tens of kilobytes; this still lets a server that cannot make
-/// one send an ordinary photo instead.
-pub(crate) const AVATAR_MAX_BYTES: u64 = 4 << 20;
-/// Avatars show at most a few hundred pixels wide, and the platforms decode
-/// what a notification shows with them in a process of their own, some with
-/// little memory to spare.
-pub(crate) const AVATAR_MAX_PIXELS: u64 = 2048 * 2048;
-
 /// Fetches what is small enough to hand over whole, waiting out rate limits
 /// as someone is looking at the place it goes. Refuses with
 /// [`TransferFailure::TooLarge`] what is larger than `limit`: as soon as the
@@ -463,9 +453,19 @@ pub(super) async fn fetch_bytes_within(
     copy: Copy,
     limit: u64,
 ) -> Result<Vec<u8>, TransferError> {
-    let mut response = respond(net, uri, copy).await?;
+    let mut response = respond(net, uri, copy, Attempts::WaitingOutRateLimits).await?;
     refuse_declared(&response, limit)?;
     read_within(&mut response, limit).await
+}
+
+/// How long a fetch keeps at it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Attempts {
+    /// For what someone is looking at the place of.
+    WaitingOutRateLimits,
+    /// A rate limit, a lost connection, and an attempt that the client's
+    /// limit for one attempt ends all fail it.
+    One,
 }
 
 /// Like [`fetch_bytes_within`], first taking from `budget` what the body
@@ -479,8 +479,9 @@ pub(super) async fn fetch_bytes_reserving(
     limit: u64,
     budget: &'static MemoryBudget,
     per_byte: u64,
+    attempts: Attempts,
 ) -> Result<(Vec<u8>, Reservation), TransferError> {
-    let mut response = respond(net, uri, copy).await?;
+    let mut response = respond(net, uri, copy, attempts).await?;
     refuse_declared(&response, limit)?;
     let expected = response.content_length().unwrap_or(limit);
     let reservation = budget.reserve(expected.saturating_mul(per_byte)).await;
@@ -488,11 +489,26 @@ pub(super) async fn fetch_bytes_reserving(
     Ok((bytes, reservation))
 }
 
-async fn respond(net: &Net, uri: &MxcUri, copy: Copy) -> Result<Response, TransferError> {
+async fn respond(
+    net: &Net,
+    uri: &MxcUri,
+    copy: Copy,
+    attempts: Attempts,
+) -> Result<Response, TransferError> {
     let url = media_url(net, uri, copy).await?;
-    net.send_streamed(Retry::RateLimits, |client, token| get(client, &url, token))
-        .await
-        .map_err(|error| TransferError::from_net("Download failed", &error))
+    let response = match attempts {
+        Attempts::WaitingOutRateLimits => {
+            net.send_streamed(Retry::RateLimits, |client, token| get(client, &url, token))
+                .await
+        }
+        Attempts::One => {
+            net.send_streamed(Retry::Once, |client, token| {
+                get_within_client_timeout(client, &url, token)
+            })
+            .await
+        }
+    };
+    response.map_err(|error| TransferError::from_net("Download failed", &error))
 }
 
 fn too_large() -> TransferError {
@@ -524,61 +540,6 @@ async fn read_within(response: &mut Response, limit: u64) -> Result<Vec<u8>, Tra
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
-}
-
-/// Where a test finds a fetched avatar still holding its share of memory.
-pub(super) const HOLDING_A_FETCHED_AVATAR: &str = "media.avatar.fetched";
-
-/// A small picture of `uri` for what shows outside the app, where a failure
-/// only means going without it.
-pub(crate) async fn thumbnail_bytes(net: &Net, uri: &MxcUri, size: u32) -> Option<Vec<u8>> {
-    let response = respond(net, uri, avatar_copy(size)).await.ok()?;
-    avatar_within_limits(response).await.ok()
-}
-
-/// Reads an avatar within what one may be, holding its share of what images
-/// take together until its pixels are counted.
-async fn avatar_within_limits(mut response: Response) -> Result<Vec<u8>, TransferError> {
-    refuse_declared(&response, AVATAR_MAX_BYTES)?;
-    let expected = response.content_length().unwrap_or(AVATAR_MAX_BYTES);
-    let _reservation = IMAGE_MEMORY.reserve(expected).await;
-    let bytes = read_within(&mut response, AVATAR_MAX_BYTES).await?;
-    crate::crypto::pause::at(HOLDING_A_FETCHED_AVATAR).await;
-    if !declares_at_most(&bytes, AVATAR_MAX_PIXELS) {
-        return Err(TransferError::new(
-            TransferFailure::TooLarge,
-            "The picture has too many pixels",
-        ));
-    }
-    Ok(bytes)
-}
-
-fn avatar_copy(size: u32) -> Copy {
-    Copy::Thumbnail {
-        width: size,
-        height: size,
-        animated: false,
-    }
-}
-
-/// One attempt at a small picture of `uri`, for what does without it until
-/// its next chance: a rate limit, a lost connection, and an attempt that the
-/// client's limit for one attempt ends all fail it, with what went wrong.
-pub(crate) async fn thumbnail_once(net: &Net, uri: &MxcUri, size: u32) -> Result<Vec<u8>, String> {
-    one_thumbnail(net, uri, size)
-        .await
-        .map_err(|error| error.message)
-}
-
-async fn one_thumbnail(net: &Net, uri: &MxcUri, size: u32) -> Result<Vec<u8>, TransferError> {
-    let url = media_url(net, uri, avatar_copy(size)).await?;
-    let response = net
-        .send_streamed(Retry::Once, |client, token| {
-            get_within_client_timeout(client, &url, token)
-        })
-        .await
-        .map_err(|error| TransferError::from_net("Download failed", &error))?;
-    avatar_within_limits(response).await
 }
 
 fn decryption_error(error: impl std::fmt::Display) -> TransferError {

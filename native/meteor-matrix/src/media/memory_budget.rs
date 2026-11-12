@@ -14,6 +14,15 @@ const IMAGE_MEMORY_BYTES: u64 = 256 << 20;
 
 pub(super) static IMAGE_MEMORY: MemoryBudget = MemoryBudget::new(IMAGE_MEMORY_BYTES);
 
+/// What the pixels of pictures being made smaller may hold beside that. It
+/// is a budget of its own because a picture waits for its share of it while
+/// still holding what it took for its bytes: taken from the same one, a few
+/// of them holding their bytes could wait for each other's forever. Pixels
+/// that take more than all of it wait for all of it, and are decoded alone.
+const SHRINKING_MEMORY_BYTES: u64 = 128 << 20;
+
+pub(super) static SHRINKING_MEMORY: MemoryBudget = MemoryBudget::new(SHRINKING_MEMORY_BYTES);
+
 pub(super) struct MemoryBudget {
     units: Semaphore,
     capacity: u32,

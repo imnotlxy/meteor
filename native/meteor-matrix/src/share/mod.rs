@@ -27,6 +27,7 @@ use crate::accounts::{
     legacy_layout,
 };
 use crate::crypto::{CryptoDriver, CryptoError, CryptoStoreAccess, Holder};
+use crate::media::AvatarReach;
 use crate::notify::{cached_avatar, crypto_store_of, settings_of};
 use crate::rooms::RoomRules;
 use crate::send::draft_wording;
@@ -315,7 +316,8 @@ pub async fn refresh_rooms(app_dir: &Path, account_id: &str) -> HubResult<ShareR
 pub async fn avatar(app_dir: &Path, account_id: &str, url: &str) -> HubResult<Option<PathBuf>> {
     let fetching = async {
         let session = session(app_dir, account_id, &CancellationToken::new()).await?;
-        Ok(cached_avatar(&session.net, app_dir, url).await)
+        let reach = AvatarReach::beside_the_app();
+        Ok(cached_avatar(&session.net, app_dir, url, reach).await)
     };
     until_closed(fetching).await.unwrap_or(Ok(None))
 }

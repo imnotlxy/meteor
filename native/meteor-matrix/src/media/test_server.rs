@@ -565,6 +565,10 @@ impl Rig {
         self.dir.join(name)
     }
 
+    pub(crate) fn net(&self) -> &meteor_net::Net {
+        &self.media.inner.net
+    }
+
     /// Waits until the transfer `id` matches `condition`, which is looked at
     /// again whenever a transfer changes.
     pub(crate) async fn until(
@@ -590,6 +594,34 @@ impl Rig {
         self.until(id, |data| data.phase == phase).await
     }
 }
+
+/// A JPEG as a phone's camera writes it, 3000 by 4000 pixels in about six
+/// megabytes, which grain like a sensor's gives it.
+pub(crate) fn camera_photo() -> Vec<u8> {
+    use image::{ImageEncoder, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
+    let (width, height) = (3000, 4000);
+    let mut grain = 0x2545_f491_u32;
+    let picture = RgbImage::from_fn(width, height, |x, y| {
+        grain ^= grain << 13;
+        grain ^= grain >> 17;
+        grain ^= grain << 5;
+        let noise = (grain % CAMERA_GRAIN) as u8;
+        let red = (x * 190 / width) as u8 + noise;
+        let green = (y * 190 / height) as u8 + noise;
+        Rgb([red, green, 90 + noise])
+    });
+    let mut bytes = Vec::new();
+    let written = JpegEncoder::new_with_quality(&mut bytes, 90).write_image(
+        picture.as_raw(),
+        width,
+        height,
+        image::ExtendedColorType::Rgb8,
+    );
+    assert!(written.is_ok(), "{written:?}");
+    bytes
+}
+
+const CAMERA_GRAIN: u32 = 64;
 
 /// Bytes that aren't all alike, without holding them.
 pub(crate) fn write_pattern_file(path: &Path, size: usize) {

@@ -21,12 +21,13 @@ mod memory_budget;
 mod outbox;
 mod outgoing;
 
-pub(crate) use fetch::{thumbnail_bytes, thumbnail_once};
 mod outgoing_image;
 mod pack_copy;
 mod room_history;
+mod small_avatar;
+pub(crate) use small_avatar::{AvatarReach, small_avatar, small_avatar_once};
 #[cfg(test)]
-mod test_server;
+pub(crate) mod test_server;
 mod transfers;
 mod upload;
 
