@@ -34,6 +34,10 @@ final RegExp _matrixToPattern = RegExp(
   caseSensitive: false,
 );
 
+const String _languageClass = 'language-';
+
+final RegExp _asciiWhitespace = RegExp(r'[ \t\n\r\f]+');
+
 class _OpenElement {
   _OpenElement(
     this.tag,
@@ -44,6 +48,9 @@ class _OpenElement {
     this.isLiteral = false,
     this.mentionUserId,
   });
+
+  /// The language of a `pre`, known once its `code` is reached.
+  String? language;
 
   final String tag;
   final int start;
@@ -123,6 +130,10 @@ class _HtmlImporter {
         _preDepth++;
         _stack.add(_OpenElement(name, _text.length, format: TextFormat.code));
       case 'code':
+        final block = _preDepth > 0 ? _stack.lastOrNull : null;
+        if (block != null && block.tag == 'pre') {
+          block.language ??= _codeLanguage(attributes['class']);
+        }
         _stack.add(
           _OpenElement(
             name,
@@ -223,6 +234,7 @@ class _HtmlImporter {
           url: element.url,
           reason: element.reason,
           isLiteral: element.isLiteral,
+          language: element.language,
         ),
       );
     }
@@ -254,6 +266,18 @@ class _HtmlImporter {
       existing++;
     }
     _text += '\n' * (count - existing);
+  }
+
+  /// What follows `language-` in the first such class, as the timeline reads
+  /// it.
+  String? _codeLanguage(String? classes) {
+    if (classes == null) return null;
+    for (final name in classes.split(_asciiWhitespace)) {
+      if (!name.startsWith(_languageClass)) continue;
+      final language = name.substring(_languageClass.length);
+      return codeLanguagePattern.hasMatch(language) ? language : null;
+    }
+    return null;
   }
 
   String? _mentionUserId(String href) {

@@ -354,14 +354,14 @@ class _MarkdownSourceWriter {
             write(children).split('\n').map((line) => '> $line').join('\n'),
           );
           separatorAfterBlock = 2;
-        case CodeBlock(:final start, :final end):
+        case CodeBlock(:final start, :final end, :final language):
           ensureTrailingNewlines(1);
           final code = document.text.substring(start, end);
           final fence = '`' * _fenceLength(code);
           final spoiler = spoilerOverBlock(document, start, end);
           if (spoiler != null) codeBlockSpoilers.add(spoiler);
-          final info = spoiler == null ? '' : _spoileredCodeInfo;
-          buffer.write('$fence$info\n$code\n$fence');
+          final marker = spoiler == null ? '' : _spoileredCodeInfo;
+          buffer.write('$fence$marker${language ?? ''}\n$code\n$fence');
           separatorAfterBlock = 1;
         case InlineBlock(:final start, :final end):
           ensureTrailingNewlines(separatorAfterBlock);
@@ -409,6 +409,8 @@ class _MarkdownSourceWriter {
 /// typed text, which [_collidesWithPlaceholders] keeps free of this range.
 final String _spoileredCodeInfo = String.fromCharCode(_placeholderLimit);
 
+final String _spoileredCodeClass = 'language-$_spoileredCodeInfo';
+
 final RegExp _lineBreakBeforeSpoileredCode = RegExp(
   r'(<span data-mx-spoiler="[^"]*">)\n<pre>',
 );
@@ -423,10 +425,17 @@ void _wrapSpoileredCodeBlocks(
     final node = nodes[i];
     if (node is! md.Element) continue;
     final code = node.tag == 'pre' ? node.children?.firstOrNull : null;
+    final language = code is md.Element ? code.attributes['class'] : null;
     if (code is md.Element &&
-        code.attributes['class'] == 'language-$_spoileredCodeInfo' &&
+        language != null &&
+        language.startsWith(_spoileredCodeClass) &&
         spoilers.moveNext()) {
-      code.attributes.remove('class');
+      if (language == _spoileredCodeClass) {
+        code.attributes.remove('class');
+      } else {
+        code.attributes['class'] =
+            'language-${language.substring(_spoileredCodeClass.length)}';
+      }
       final reason = spoilers.current.reason?.trim() ?? '';
       nodes[i] = md.Element('span', [node])
         ..attributes['data-mx-spoiler'] = escapeHtml(reason);

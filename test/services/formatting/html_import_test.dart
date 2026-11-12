@@ -55,7 +55,63 @@ void main() {
     expect(imported.text.text, 'first\n\nsecond\nquoted\nx\ny');
     expect(imported.text.spans, [
       const FormatSpan(TextFormat.quote, 14, 20),
-      const FormatSpan(TextFormat.code, 21, 24),
+      const FormatSpan(TextFormat.code, 21, 24, language: 'dart'),
+    ]);
+  });
+
+  for (final markdown in [false, true]) {
+    test('an edited code block keeps its language '
+        '(Markdown ${markdown ? 'on' : 'off'})', () {
+      final imported = importFormattedBody(
+        '<p>see</p>\n<pre><code class="hljs language-c++">a &lt; b\nc\n</code></pre>\n'
+        '<pre><code>plain\ntext\n</code></pre>',
+      )!;
+      final edited = imported.text.replaceRange(5, 0, 'x');
+      expect(edited.text, 'see\nax < b\nc\nplain\ntext');
+      expect(
+        composeMessage(edited, markdown: markdown).formattedBody,
+        markdown
+            ? '<p>see</p>\n<pre><code class="language-c++">ax &lt; b\nc\n</code></pre>\n'
+                  '<pre><code>plain\ntext\n</code></pre>'
+            : 'see<pre><code class="language-c++">ax &lt; b\nc</code></pre>'
+                  '<pre><code>plain\ntext</code></pre>',
+      );
+    });
+
+    test('a spoilered code block keeps its language '
+        '(Markdown ${markdown ? 'on' : 'off'})', () {
+      const html =
+          '<span data-mx-spoiler="">'
+          '<pre><code class="language-rust">let a;\nlet b;</code></pre></span>';
+      final imported = importFormattedBody(html)!;
+      expect(
+        composeMessage(imported.text, markdown: markdown).formattedBody,
+        markdown
+            ? html.replaceFirst('b;<', 'b;\n<')
+            : html.replaceFirst('=""', ''),
+      );
+    });
+  }
+
+  test('a language that is more than a word is left out', () {
+    for (final language in ['a`b', 'a&quot;b', 'a\u{e000}', '']) {
+      final imported = importFormattedBody(
+        '<pre><code class="language-$language">x\ny</code></pre>',
+      )!;
+      expect(imported.text.spans, [
+        const FormatSpan(TextFormat.code, 0, 3),
+      ], reason: language);
+    }
+  });
+
+  test('neighbouring code blocks keep their own languages', () {
+    final imported = importFormattedBody(
+      '<pre><code class="language-c">a\nb</code></pre>'
+      '<pre><code class="language-go">c\nd</code></pre>',
+    )!;
+    expect(imported.text.spans, [
+      const FormatSpan(TextFormat.code, 0, 3, language: 'c'),
+      const FormatSpan(TextFormat.code, 4, 7, language: 'go'),
     ]);
   });
 

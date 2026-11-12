@@ -33,6 +33,7 @@ class FormatSpan {
     this.url,
     this.reason,
     this.isLiteral = false,
+    this.language,
   }) : assert(start <= end);
 
   final TextFormat format;
@@ -49,13 +50,18 @@ class FormatSpan {
   /// message's and is taken as is, not read as Markdown.
   final bool isLiteral;
 
+  /// The language a code block names, only set for a [TextFormat.code] that
+  /// came from a block with one.
+  final String? language;
+
   bool get isEmpty => start >= end;
 
   bool hasSameStyle(FormatSpan other) =>
       format == other.format &&
       url == other.url &&
       reason == other.reason &&
-      isLiteral == other.isLiteral;
+      isLiteral == other.isLiteral &&
+      language == other.language;
 
   FormatSpan copyWith({int? start, int? end}) => FormatSpan(
     format,
@@ -64,6 +70,7 @@ class FormatSpan {
     url: url,
     reason: reason,
     isLiteral: isLiteral,
+    language: language,
   );
 
   @override
@@ -74,16 +81,19 @@ class FormatSpan {
       other.end == end &&
       other.url == url &&
       other.reason == reason &&
-      other.isLiteral == isLiteral;
+      other.isLiteral == isLiteral &&
+      other.language == language;
 
   @override
-  int get hashCode => Object.hash(format, start, end, url, reason, isLiteral);
+  int get hashCode =>
+      Object.hash(format, start, end, url, reason, isLiteral, language);
 
   @override
   String toString() =>
       'FormatSpan(${format.name}, $start, $end'
       '${url == null ? '' : ', $url'}${reason == null ? '' : ', $reason'}'
-      '${isLiteral ? ', literal' : ''})';
+      '${isLiteral ? ', literal' : ''}'
+      '${language == null ? '' : ', $language'})';
 }
 
 /// An immutable piece of text with its formatting spans.

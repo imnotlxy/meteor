@@ -173,8 +173,15 @@ class QuoteBlock extends FormattedBlock {
 }
 
 class CodeBlock extends FormattedBlock {
-  const CodeBlock(super.start, super.end);
+  const CodeBlock(super.start, super.end, {this.language});
+
+  /// See [FormatSpan.language].
+  final String? language;
 }
+
+/// What a code block may name as its language: a single word that neither
+/// Markdown nor HTML reads as anything else.
+final RegExp codeLanguagePattern = RegExp(r'^[A-Za-z0-9_+#.-]+$');
 
 class InlineBlock extends FormattedBlock {
   const InlineBlock(super.start, super.end);
@@ -215,7 +222,7 @@ List<FormattedBlock> _splitCodeBlocks(
         : '';
     if (!code.contains('\n') || code.trim().isEmpty) continue;
     if (position < codeStart) blocks.add(InlineBlock(position, codeStart));
-    blocks.add(CodeBlock(codeStart, codeEnd));
+    blocks.add(CodeBlock(codeStart, codeEnd, language: span.language));
     position = codeEnd;
   }
   if (position < end) blocks.add(InlineBlock(position, end));
@@ -383,10 +390,14 @@ class _HtmlWriter {
           );
           writeBlocks(children);
           _buffer.write('</blockquote>');
-        case CodeBlock(:final start, :final end):
+        case CodeBlock(:final start, :final end, :final language):
           final spoiler = spoilerOverBlock(document, start, end);
           if (spoiler != null) _buffer.write(spoilerOpeningTag(spoiler));
-          _buffer.write('<pre><code>');
+          _buffer.write(
+            language == null
+                ? '<pre><code>'
+                : '<pre><code class="language-${escapeHtml(language)}">',
+          );
           _buffer.write(escapeHtml(_text.substring(start, end)));
           _buffer.write('</code></pre>');
           if (spoiler != null) _buffer.write('</span>');
