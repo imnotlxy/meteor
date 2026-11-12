@@ -62,3 +62,84 @@ async fn all_writes_are_in_when_the_download_is_stopped() {
     assert!(matches!(outcome, Err(DownloadError::Stopped)));
     assert_eq!(file.landed, b"got");
 }
+
+mod avatars {
+    use super::super::{AVATAR_MAX_BYTES, AVATAR_MAX_PIXELS, thumbnail_bytes, thumbnail_once};
+    use crate::media::test_server::{BodyEnd, Content, HeldBody, Rig, write_pattern_file};
+    use image::{ImageFormat, Rgb, RgbImage};
+    use ruma::OwnedMxcUri;
+    use std::{io::Cursor, sync::Arc};
+
+    fn face() -> OwnedMxcUri {
+        OwnedMxcUri::from("mxc://localhost/face")
+    }
+
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let picture = RgbImage::from_pixel(width, height, Rgb([200, 30, 30]));
+        let mut bytes = Cursor::new(Vec::new());
+        if let Err(error) = picture.write_to(&mut bytes, ImageFormat::Png) {
+            panic!("{error}");
+        }
+        bytes.into_inner()
+    }
+
+    #[tokio::test]
+    async fn an_avatar_said_to_be_too_large_is_not_downloaded() {
+        let rig = Rig::start("avatar-declared-too-large").await;
+        let large = rig.path("large");
+        write_pattern_file(&large, AVATAR_MAX_BYTES as usize + 1);
+        rig.server.serve("face", Content::File(large));
+        let held = Arc::new(HeldBody::default());
+        rig.server
+            .end_next_body("face", BodyEnd::HoldAt(0, held.clone()));
+
+        let fetched = thumbnail_bytes(&rig.media.inner.net, &face(), 128).await;
+
+        assert_eq!(fetched, None);
+        held.until_hung_up().await;
+    }
+
+    /// Notifications fetch avatars in a process of their own, which on some
+    /// platforms has only a few dozen megabytes to spend.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_avatar_of_unknown_length_is_cut_off_at_its_limit() {
+        use crate::media::heap_peak::{peak_growth, start_measuring};
+        const NOISE: usize = 1 << 20;
+        let rig = Rig::start("avatar-unsized").await;
+        rig.server.send_no_length();
+        let endless = rig.path("endless");
+        write_pattern_file(&endless, 64 << 20);
+        rig.server.serve("face", Content::File(endless));
+
+        let start = start_measuring();
+        let fetched = thumbnail_bytes(&rig.media.inner.net, &face(), 128).await;
+        let once = thumbnail_once(&rig.media.inner.net, &face(), 128).await;
+        let added = peak_growth(start);
+
+        assert_eq!(fetched, None);
+        assert!(once.is_err());
+        assert!(
+            added < AVATAR_MAX_BYTES as usize + NOISE,
+            "the heap grew by {added} bytes"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_avatar_of_too_many_pixels_is_dropped() {
+        let rig = Rig::start("avatar-too-many-pixels").await;
+        let side = (AVATAR_MAX_PIXELS as f64).sqrt() as u32;
+        rig.server.serve("face", Content::bytes(png(side + 1, side)));
+        rig.server.serve("small", Content::bytes(png(side, side)));
+        let net = &rig.media.inner.net;
+
+        let refused = thumbnail_bytes(net, &face(), 128).await;
+        let refused_once = thumbnail_once(net, &face(), 128).await;
+        let small = OwnedMxcUri::from("mxc://localhost/small");
+        let kept = thumbnail_bytes(net, &small, 128).await;
+
+        assert_eq!(refused, None);
+        assert!(refused_once.is_err());
+        assert_eq!(kept, Some(png(side, side)));
+    }
+}

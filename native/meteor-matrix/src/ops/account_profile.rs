@@ -51,7 +51,7 @@ pub async fn account_avatar(
     let session = session_of(account)?;
     let image = session
         .media
-        .mxc_image(avatar_url, width, height, false, false);
+        .avatar_image(avatar_url, width, height);
     let Some(bytes) = while_running(account, image).await?? else {
         return Ok(None);
     };

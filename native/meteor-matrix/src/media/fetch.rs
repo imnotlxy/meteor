@@ -5,6 +5,8 @@
 
 use super::{
     disk_cache::create_private_file,
+    memory_budget::{MemoryBudget, Reservation},
+    outgoing_image::declares_at_most,
     transfers::{Step, TransferError},
 };
 use crate::accounts::AccountTasks;
@@ -442,45 +444,82 @@ async fn next_chunk(response: &mut Response) -> Result<Option<bytes::Bytes>, Tra
         .map_err(|error| TransferError::from_net("Download failed", &error.into()))
 }
 
-/// Fetches what is small enough to hand over whole, waiting out rate limits
-/// as someone is looking at the place it goes.
-pub(super) async fn fetch_bytes(
-    net: &Net,
-    uri: &MxcUri,
-    copy: Copy,
-) -> Result<Vec<u8>, TransferError> {
-    fetch_bytes_within(net, uri, copy, u64::MAX).await
-}
+/// The most a room or account avatar may take. What is asked for is a
+/// thumbnail of tens of kilobytes; this still lets a server that cannot make
+/// one send an ordinary photo instead.
+pub(crate) const AVATAR_MAX_BYTES: u64 = 4 << 20;
+/// Avatars show at most a few hundred pixels wide, and the platforms decode
+/// what a notification shows with them in a process of their own, some with
+/// little memory to spare.
+pub(crate) const AVATAR_MAX_PIXELS: u64 = 2048 * 2048;
 
-/// Like [`fetch_bytes`], refusing with [`TransferFailure::TooLarge`] what is
-/// larger than `limit`: as soon as the server says so, or as soon as more
-/// arrived, whatever it said.
+/// Fetches what is small enough to hand over whole, waiting out rate limits
+/// as someone is looking at the place it goes. Refuses with
+/// [`TransferFailure::TooLarge`] what is larger than `limit`: as soon as the
+/// server says so, or as soon as more arrived, whatever it said.
 pub(super) async fn fetch_bytes_within(
     net: &Net,
     uri: &MxcUri,
     copy: Copy,
     limit: u64,
 ) -> Result<Vec<u8>, TransferError> {
-    let url = media_url(net, uri, copy).await?;
-    let mut response = net
-        .send_streamed(Retry::RateLimits, |client, token| get(client, &url, token))
-        .await
-        .map_err(|error| TransferError::from_net("Download failed", &error))?;
+    let mut response = respond(net, uri, copy).await?;
+    refuse_declared(&response, limit)?;
     read_within(&mut response, limit).await
 }
 
-async fn read_within(response: &mut Response, limit: u64) -> Result<Vec<u8>, TransferError> {
-    let too_large = || TransferError::new(TransferFailure::TooLarge, "The download is too large");
-    if response
-        .content_length()
-        .is_some_and(|length| length > limit)
-    {
-        return Err(too_large());
+/// Like [`fetch_bytes_within`], first taking from `budget` what the body
+/// will hold, `per_byte` times over for what the caller makes of it while
+/// it keeps the reservation. A body that says its length takes that much,
+/// one that does not all of `limit`.
+pub(super) async fn fetch_bytes_reserving(
+    net: &Net,
+    uri: &MxcUri,
+    copy: Copy,
+    limit: u64,
+    budget: &'static MemoryBudget,
+    per_byte: u64,
+) -> Result<(Vec<u8>, Reservation), TransferError> {
+    let mut response = respond(net, uri, copy).await?;
+    refuse_declared(&response, limit)?;
+    let expected = response.content_length().unwrap_or(limit);
+    let reservation = budget.reserve(expected.saturating_mul(per_byte)).await;
+    let bytes = read_within(&mut response, limit).await?;
+    Ok((bytes, reservation))
+}
+
+async fn respond(net: &Net, uri: &MxcUri, copy: Copy) -> Result<Response, TransferError> {
+    let url = media_url(net, uri, copy).await?;
+    net.send_streamed(Retry::RateLimits, |client, token| get(client, &url, token))
+        .await
+        .map_err(|error| TransferError::from_net("Download failed", &error))
+}
+
+fn too_large() -> TransferError {
+    TransferError::new(TransferFailure::TooLarge, "The download is too large")
+}
+
+fn refuse_declared(response: &Response, limit: u64) -> Result<(), TransferError> {
+    match response.content_length() {
+        Some(length) if length > limit => Err(too_large()),
+        _ => Ok(()),
     }
-    let mut bytes = Vec::new();
+}
+
+/// Holds no more than `limit` at any time, also while the buffer grows: a
+/// body of unknown length grows it the way a `Vec` would, but not past that.
+async fn read_within(response: &mut Response, limit: u64) -> Result<Vec<u8>, TransferError> {
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    let declared = response.content_length().unwrap_or(0) as usize;
+    let mut bytes = Vec::with_capacity(declared.min(limit));
     while let Some(chunk) = next_chunk(response).await? {
-        if (bytes.len() + chunk.len()) as u64 > limit {
+        let needed = bytes.len() + chunk.len();
+        if needed > limit {
             return Err(too_large());
+        }
+        if needed > bytes.capacity() {
+            let grown = bytes.capacity().saturating_mul(2).clamp(needed, limit);
+            bytes.reserve_exact(grown - bytes.len());
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -490,37 +529,43 @@ async fn read_within(response: &mut Response, limit: u64) -> Result<Vec<u8>, Tra
 /// A small picture of `uri` for what shows outside the app, where a failure
 /// only means going without it.
 pub(crate) async fn thumbnail_bytes(net: &Net, uri: &MxcUri, size: u32) -> Option<Vec<u8>> {
-    let copy = Copy::Thumbnail {
+    let bytes = fetch_bytes_within(net, uri, avatar_copy(size), AVATAR_MAX_BYTES)
+        .await
+        .ok()?;
+    declares_at_most(&bytes, AVATAR_MAX_PIXELS).then_some(bytes)
+}
+
+fn avatar_copy(size: u32) -> Copy {
+    Copy::Thumbnail {
         width: size,
         height: size,
         animated: false,
-    };
-    fetch_bytes(net, uri, copy).await.ok()
+    }
 }
 
 /// One attempt at a small picture of `uri`, for what does without it until
 /// its next chance: a rate limit, a lost connection, and an attempt that the
 /// client's limit for one attempt ends all fail it, with what went wrong.
 pub(crate) async fn thumbnail_once(net: &Net, uri: &MxcUri, size: u32) -> Result<Vec<u8>, String> {
-    one_thumbnail(net, uri, size)
+    let bytes = one_thumbnail(net, uri, size)
         .await
-        .map_err(|error| error.message)
+        .map_err(|error| error.message)?;
+    if !declares_at_most(&bytes, AVATAR_MAX_PIXELS) {
+        return Err("The picture has too many pixels".to_owned());
+    }
+    Ok(bytes)
 }
 
 async fn one_thumbnail(net: &Net, uri: &MxcUri, size: u32) -> Result<Vec<u8>, TransferError> {
-    let copy = Copy::Thumbnail {
-        width: size,
-        height: size,
-        animated: false,
-    };
-    let url = media_url(net, uri, copy).await?;
+    let url = media_url(net, uri, avatar_copy(size)).await?;
     let mut response = net
         .send_streamed(Retry::Once, |client, token| {
             get_within_client_timeout(client, &url, token)
         })
         .await
         .map_err(|error| TransferError::from_net("Download failed", &error))?;
-    read_within(&mut response, u64::MAX).await
+    refuse_declared(&response, AVATAR_MAX_BYTES)?;
+    read_within(&mut response, AVATAR_MAX_BYTES).await
 }
 
 fn decryption_error(error: impl std::fmt::Display) -> TransferError {
@@ -530,7 +575,8 @@ fn decryption_error(error: impl std::fmt::Display) -> TransferError {
     )
 }
 
-/// Decrypts what [`fetch_bytes`] got, and checks its hash.
+/// Decrypts what [`fetch_bytes_within`] got, and checks its hash. The
+/// plaintext is as long as the ciphertext.
 pub(super) fn decrypt_bytes(
     bytes: &[u8],
     info: MediaEncryptionInfo,

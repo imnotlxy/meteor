@@ -17,6 +17,7 @@ mod heap_peak;
 mod image_metadata;
 mod images;
 mod imported;
+mod memory_budget;
 mod outbox;
 mod outgoing;
 
@@ -124,6 +125,7 @@ struct Inner {
     images: Arc<DiskCache>,
     pending_files: PendingFiles,
     pending_images: PendingImages,
+    image_limits: images::ImageLimits,
     /// Holds what running downloads got so far.
     temporary: PathBuf,
     transfers: Transfers,
@@ -157,6 +159,7 @@ impl Media {
                 images: Arc::new(DiskCache::new(root.join("images"), images::MAX_CACHE_BYTES)),
                 pending_files: PendingFiles::default(),
                 pending_images: PendingImages::default(),
+                image_limits: images::ImageLimits::default(),
                 temporary: root.join("transfers"),
                 transfers: Transfers::new(emitter.clone(), tasks.clone(), root.join("outbox")),
                 outbox: Outbox::new(root.join("outbox")),
@@ -172,6 +175,17 @@ impl Media {
     /// Clears what was running when the app last quit, and brings back the
     /// transfers of the attachments the queue still holds. Needs nothing of
     /// the network, and nothing of what it removes is running yet.
+    /// Holds images to `limits`, for tests that would rather not fetch
+    /// hundreds of megabytes to reach the real ones.
+    #[cfg(test)]
+    fn with_image_limits(mut self, limits: images::ImageLimits) -> Self {
+        match Arc::get_mut(&mut self.inner) {
+            Some(inner) => inner.image_limits = limits,
+            None => panic!("the media was shared before its limits were set"),
+        }
+        self
+    }
+
     pub(crate) async fn recover_from_last_run(&self) {
         let rows = self.inner.store.read(|tx| tx.all_sends()).await.ok();
         let media = self.clone();

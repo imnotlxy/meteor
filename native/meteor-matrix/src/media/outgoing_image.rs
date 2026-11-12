@@ -37,8 +37,12 @@ const THUMBNAIL_JPEG_QUALITY: u8 = 75;
 /// What a decode may take: a 108 megapixel phone photo fits, and a file of a
 /// few bytes declaring a gigantic image does not get to ask for gigabytes.
 /// Pixels are limited on their own because gray ones triple on the way to RGB.
-const MAX_DECODED_PIXELS: u64 = 140_000_000;
+pub(crate) const MAX_DECODED_PIXELS: u64 = 140_000_000;
 const MAX_DECODED_BYTES: u64 = 420 << 20;
+const SENDING: DecodeBudget = DecodeBudget {
+    pixels: MAX_DECODED_PIXELS,
+    bytes: MAX_DECODED_BYTES,
+};
 /// The largest file that gets read to be processed, which is what bounds the
 /// memory an image can take before its pixels are looked at. Far above what
 /// cameras write. `maxProcessableImageBytes` in Dart keeps previews below it.
@@ -129,9 +133,37 @@ pub(crate) async fn prepare_outgoing_image(
     }
 }
 
-/// Whether `bytes` decode as an image, within the same limits.
-pub(crate) fn decodes(bytes: &[u8]) -> bool {
-    decode(bytes).is_some()
+/// What one decode may take.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DecodeBudget {
+    pub(crate) pixels: u64,
+    pub(crate) bytes: u64,
+}
+
+/// Whether `bytes` decode as an image within `budget`.
+pub(crate) fn decodes_within(bytes: &[u8], budget: DecodeBudget) -> bool {
+    decoder_within_budget(bytes, budget)
+        .and_then(|(_, decoder)| DynamicImage::from_decoder(decoder).ok())
+        .is_some()
+}
+
+/// What decoding `bytes` would take, read from their header alone; `None`
+/// for what is not an image this app decodes, or more than `budget`.
+pub(crate) fn decoded_size(bytes: &[u8], budget: DecodeBudget) -> Option<u64> {
+    decoder_within_budget(bytes, budget).map(|(_, decoder)| decoder.total_bytes())
+}
+
+/// Whether the image in `bytes` says it has no more than `max_pixels`, read
+/// from its header alone. What this app cannot read passes: whoever shows it
+/// decodes it on its own terms, or fails to.
+pub(crate) fn declares_at_most(bytes: &[u8], max_pixels: u64) -> bool {
+    let Ok(format) = image::guess_format(bytes) else {
+        return true;
+    };
+    match ImageReader::with_format(Cursor::new(bytes), format).into_dimensions() {
+        Ok((width, height)) => u64::from(width) * u64::from(height) <= max_pixels,
+        Err(_) => true,
+    }
 }
 
 enum Output {
@@ -183,7 +215,7 @@ pub(super) struct Decoded {
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Option<Decoded> {
-    let (format, mut decoder) = decoder_within_budget(bytes)?;
+    let (format, mut decoder) = decoder_within_budget(bytes, SENDING)?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let icc_profile = decoder.icc_profile().ok().flatten();
     Some(Decoded {
@@ -196,21 +228,29 @@ pub(super) fn decode(bytes: &[u8]) -> Option<Decoded> {
 
 /// `from_decoder` allocates what a file declares without asking the limits,
 /// so the check here is what stands between such a file and the allocation.
-fn decoder_within_budget(bytes: &[u8]) -> Option<(ImageFormat, impl ImageDecoder + '_)> {
+fn decoder_within_budget(
+    bytes: &[u8],
+    budget: DecodeBudget,
+) -> Option<(ImageFormat, impl ImageDecoder + '_)> {
     let format = image::guess_format(bytes).ok()?;
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = Limits::default();
-    limits.max_alloc = Some(MAX_DECODED_BYTES);
+    limits.max_alloc = Some(budget.bytes);
     reader.limits(limits);
     let decoder = reader.into_decoder().ok()?;
-    fits_memory_budget(decoder.dimensions(), decoder.total_bytes()).then_some((format, decoder))
+    fits_memory_budget(decoder.dimensions(), decoder.total_bytes(), budget)
+        .then_some((format, decoder))
 }
 
-fn fits_memory_budget((width, height): (u32, u32), total_bytes: u64) -> bool {
+fn fits_memory_budget(
+    (width, height): (u32, u32),
+    total_bytes: u64,
+    budget: DecodeBudget,
+) -> bool {
     u64::from(width)
         .checked_mul(u64::from(height))
-        .is_some_and(|pixels| pixels <= MAX_DECODED_PIXELS)
-        && total_bytes <= MAX_DECODED_BYTES
+        .is_some_and(|pixels| pixels <= budget.pixels)
+        && total_bytes <= budget.bytes
 }
 
 /// `None` when the image cannot be decoded, or, unless `send_original` is set,
@@ -394,7 +434,7 @@ pub(crate) fn file_name_for(file_name: &str, mime_type: &mime::Mime) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        ALREADY_SMALL_BYTES, MAX_DECODED_BYTES, MAX_LONG_SIDE, OutgoingImage, THUMBNAIL_LONG_SIDE,
+        ALREADY_SMALL_BYTES, MAX_DECODED_BYTES, MAX_LONG_SIDE, OutgoingImage, SENDING, THUMBNAIL_LONG_SIDE,
         decoder_within_budget, file_name_for, fits_memory_budget,
         prepare_outgoing_image as prepare,
     };
@@ -723,7 +763,7 @@ mod tests {
     async fn an_image_declaring_a_huge_size_is_refused_without_decoding_it() {
         let declared = oversized_jpeg();
 
-        assert!(decoder_within_budget(&declared).is_none());
+        assert!(decoder_within_budget(&declared, SENDING).is_none());
         assert!(is_refused(declared.clone()).await);
 
         let image = prepare_outgoing_image(declared.clone(), true).await;
@@ -734,10 +774,14 @@ mod tests {
     #[test]
     fn the_memory_budget_covers_pixels_and_bytes() {
         let phone_photo = (12_000, 9_000);
-        assert!(fits_memory_budget(phone_photo, 12_000 * 9_000 * 3));
-        assert!(!fits_memory_budget(phone_photo, MAX_DECODED_BYTES + 1));
-        assert!(!fits_memory_budget((50_000, 50_000), 0));
-        assert!(!fits_memory_budget((u32::MAX, u32::MAX), 0));
+        assert!(fits_memory_budget(phone_photo, 12_000 * 9_000 * 3, SENDING));
+        assert!(!fits_memory_budget(
+            phone_photo,
+            MAX_DECODED_BYTES + 1,
+            SENDING
+        ));
+        assert!(!fits_memory_budget((50_000, 50_000), 0, SENDING));
+        assert!(!fits_memory_budget((u32::MAX, u32::MAX), 0, SENDING));
     }
 
     #[tokio::test]

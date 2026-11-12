@@ -374,7 +374,7 @@ pub async fn room_avatar(
     session.known_room(room_id).await?;
     let image = session
         .media
-        .mxc_image(avatar_url, width, height, false, false);
+        .avatar_image(avatar_url, width, height);
     while_running(account, image).await?
 }
 

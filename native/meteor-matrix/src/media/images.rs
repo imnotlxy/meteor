@@ -5,8 +5,13 @@
 use super::{
     Media,
     disk_cache::{DiskCache, digest_name},
-    fetch::{Copy, decrypt_bytes, fetch_bytes, uri_of},
-    outgoing_image::decodes,
+    fetch::{
+        AVATAR_MAX_BYTES, AVATAR_MAX_PIXELS, Copy, decrypt_bytes, fetch_bytes_reserving, uri_of,
+    },
+    memory_budget::MemoryBudget,
+    outgoing_image::{
+        DecodeBudget, MAX_DECODED_PIXELS, declares_at_most, decoded_size, decodes_within,
+    },
     transfers::TransferError,
 };
 use futures_util::future::{BoxFuture, FutureExt, Shared, WeakShared};
@@ -26,10 +31,88 @@ pub(super) const MAX_CACHE_BYTES: u64 = 400 * 1024 * 1024;
 /// push out everything else.
 const MAX_CACHED_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 
+/// What a whole file shown as an image may be: more than the 50 MiB uploads
+/// Synapse takes by default, so whatever such a server took shows. Larger
+/// ones are saved instead, which streams them to disk.
+const ORIGINAL_MAX_BYTES: u64 = 64 << 20;
+/// The largest thumbnail the app asks for is 2048 pixels square, which takes
+/// 16 MiB without any compression at all.
+const THUMBNAIL_MAX_BYTES: u64 = 16 << 20;
+/// Thumbnails are drawn at most at the size of a screen.
+const THUMBNAIL_MAX_PIXELS: u64 = 4096 * 4096;
+/// What every image on its way at once may hold. An encrypted one holds its
+/// ciphertext and its plaintext, so the largest original takes half of it.
+const IMAGE_MEMORY_BYTES: u64 = 256 << 20;
+
+/// Where a test finds a fetched image still holding its share of memory.
+pub(super) const HOLDING_A_FETCHED_IMAGE: &str = "media.image.fetched";
+
+static IMAGE_MEMORY: MemoryBudget = MemoryBudget::new(IMAGE_MEMORY_BYTES);
+
 const MESSAGE_IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
 /// The gallery asks for originals directly, which can be many megabytes; they
 /// get the same budget as audio rather than the per-step thumbnail one.
 const MESSAGE_ORIGINAL_IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// What one copy of an image may be: bytes as it arrives, and pixels as
+/// whoever shows it decodes them.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CopyLimit {
+    pub(super) bytes: u64,
+    pub(super) pixels: u64,
+}
+
+/// The limits for each [`Kind`] of copy, and the memory they share.
+pub(super) struct ImageLimits {
+    pub(super) avatar: CopyLimit,
+    pub(super) thumbnail: CopyLimit,
+    pub(super) original: CopyLimit,
+    /// Decoding a thumbnail its sender attached, to see whether it is whole.
+    pub(super) check: DecodeBudget,
+    pub(super) memory: &'static MemoryBudget,
+}
+
+impl Default for ImageLimits {
+    fn default() -> Self {
+        Self {
+            avatar: CopyLimit {
+                bytes: AVATAR_MAX_BYTES,
+                pixels: AVATAR_MAX_PIXELS,
+            },
+            thumbnail: CopyLimit {
+                bytes: THUMBNAIL_MAX_BYTES,
+                pixels: THUMBNAIL_MAX_PIXELS,
+            },
+            original: CopyLimit {
+                bytes: ORIGINAL_MAX_BYTES,
+                pixels: MAX_DECODED_PIXELS,
+            },
+            check: DecodeBudget {
+                pixels: THUMBNAIL_MAX_PIXELS,
+                bytes: THUMBNAIL_MAX_PIXELS * 4,
+            },
+            memory: &IMAGE_MEMORY,
+        }
+    }
+}
+
+impl ImageLimits {
+    fn of(&self, kind: Kind) -> CopyLimit {
+        match kind {
+            Kind::Avatar => self.avatar,
+            Kind::Thumbnail => self.thumbnail,
+            Kind::Original => self.original,
+        }
+    }
+}
+
+/// Which limits a copy is held to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Kind {
+    Avatar,
+    Thumbnail,
+    Original,
+}
 
 type PendingCopy = BoxFuture<'static, Result<Arc<Vec<u8>>, TransferError>>;
 
@@ -40,7 +123,7 @@ type PendingCopy = BoxFuture<'static, Result<Arc<Vec<u8>>, TransferError>>;
 /// ends the fetch.
 #[derive(Default)]
 pub(super) struct PendingImages {
-    running: Mutex<HashMap<(String, bool), WeakShared<PendingCopy>>>,
+    running: Mutex<HashMap<(String, Kind, bool), WeakShared<PendingCopy>>>,
 }
 
 /// Which copy of a message image to fetch.
@@ -81,14 +164,29 @@ impl Label {
 pub(super) struct ImageRequest {
     source: MediaSource,
     copy: Copy,
+    kind: Kind,
 }
 
 impl ImageRequest {
     pub(super) fn file(source: MediaSource) -> Self {
+        Self::whole(source, Kind::Original)
+    }
+
+    fn whole(source: MediaSource, kind: Kind) -> Self {
         Self {
             source,
             copy: Copy::File,
+            kind,
         }
+    }
+
+    fn thumbnail(source: MediaSource, width: u32, height: u32, animated: bool, kind: Kind) -> Self {
+        let copy = Copy::Thumbnail {
+            width: width.max(1),
+            height: height.max(1),
+            animated,
+        };
+        Self { source, copy, kind }
     }
 
     /// The source and format of the copy, in whatever order: there is one
@@ -120,19 +218,11 @@ fn message_image_requests(
     // for encrypted media is the whole original, which an autoplay request
     // must never download.
     let generated = (!is_encrypted).then(|| {
-        (
-            Label::Generated,
-            ImageRequest {
-                source: source.clone(),
-                copy: Copy::Thumbnail {
-                    width: width.max(1),
-                    height: height.max(1),
-                    animated,
-                },
-            },
-        )
+        let request = ImageRequest::thumbnail(source.clone(), width, height, animated, Kind::Thumbnail);
+        (Label::Generated, request)
     });
-    let attached = thumbnail_source.map(|source| (Label::Attached, ImageRequest::file(source)));
+    let attached = thumbnail_source
+        .map(|source| (Label::Attached, ImageRequest::whole(source, Kind::Thumbnail)));
     let whole = (!animated).then(|| (Label::Original, ImageRequest::file(source)));
     // For a still image the sender's thumbnail comes first: servers ignore
     // the EXIF orientation of an original sent as it is. Only a server can
@@ -166,9 +256,10 @@ impl Media {
             .map(Some)
     }
 
-    /// An avatar, or anything else that is addressed only by its mxc URI:
-    /// the thumbnail, or else the file for servers that can't make one.
-    /// `original` skips the thumbnail so animated images keep their frames.
+    /// An emoticon or sticker, or anything else that is addressed only by
+    /// its mxc URI: the thumbnail, or else the file for servers that can't
+    /// make one. `original` skips the thumbnail so animated images keep
+    /// their frames.
     pub async fn mxc_image(
         &self,
         url: &str,
@@ -177,11 +268,38 @@ impl Media {
         original: bool,
         refetch: bool,
     ) -> Result<Option<Vec<u8>>, HubError> {
+        let kinds = (Kind::Thumbnail, Kind::Original);
+        self.addressed_image(url, width, height, original, refetch, kinds)
+            .await
+    }
+
+    /// Like [`Self::mxc_image`], held to the limits of an avatar: one that is
+    /// too large leaves its place to the initials.
+    pub async fn avatar_image(
+        &self,
+        url: &str,
+        width: u32,
+        height: u32,
+    ) -> Result<Option<Vec<u8>>, HubError> {
+        let kinds = (Kind::Avatar, Kind::Avatar);
+        self.addressed_image(url, width, height, false, false, kinds)
+            .await
+    }
+
+    async fn addressed_image(
+        &self,
+        url: &str,
+        width: u32,
+        height: u32,
+        original: bool,
+        refetch: bool,
+        (thumbnail_kind, file_kind): (Kind, Kind),
+    ) -> Result<Option<Vec<u8>>, HubError> {
         if url.is_empty() {
             return Ok(None);
         }
         let source = MediaSource::Plain(OwnedMxcUri::from(url.to_owned()));
-        let file = ImageRequest::file(source.clone());
+        let file = ImageRequest::whole(source.clone(), file_kind);
         if original {
             return self
                 .timed_copy(&file, refetch, MESSAGE_IMAGE_DOWNLOAD_TIMEOUT)
@@ -189,14 +307,7 @@ impl Media {
                 .map(Some)
                 .map_err(|error| failed_image(error.failure, error.message));
         }
-        let thumbnail = ImageRequest {
-            source,
-            copy: Copy::Thumbnail {
-                width: width.max(1),
-                height: height.max(1),
-                animated: false,
-            },
-        };
+        let thumbnail = ImageRequest::thumbnail(source, width, height, false, thumbnail_kind);
         if refetch {
             self.drop_stored_copy(&file).await;
         }
@@ -251,15 +362,26 @@ impl Media {
 
     /// What a sender attached is only as good as that sender, and a broken
     /// thumbnail would hide an original that is fine, so it has to decode
-    /// before it stands in for what comes after it.
+    /// before it stands in for what comes after it. It decodes within what a
+    /// thumbnail takes, and only once that fits beside what other images
+    /// hold.
     async fn is_usable(&self, label: Label, is_last: bool, bytes: &Arc<Vec<u8>>) -> bool {
         if label != Label::Attached || is_last {
             return true;
         }
+        let limits = &self.inner.image_limits;
+        let check = limits.check;
+        let Some(size) = decoded_size(bytes, check) else {
+            return false;
+        };
+        let reservation = limits.memory.reserve(size).await;
         let bytes = Arc::clone(bytes);
         self.inner
             .tasks
-            .run_blocking(move || decodes(&bytes))
+            .run_blocking(move || {
+                let _reservation = reservation;
+                decodes_within(&bytes, check)
+            })
             .await
             .unwrap_or(false)
     }
@@ -308,7 +430,7 @@ impl Media {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         running.retain(|_, pending| pending.upgrade().is_some());
-        let key = (name.clone(), refetch);
+        let key = (name.clone(), request.kind, refetch);
         if let Some(pending) = running.get(&key).and_then(WeakShared::upgrade) {
             return pending;
         }
@@ -351,17 +473,45 @@ impl Media {
                 .await
                 .map_err(|error| TransferError::new(TransferFailure::NotFound, error.to_string()));
         }
-        let fetched = fetch_bytes(&self.inner.net, uri_of(&request.source), request.copy).await?;
+        let limits = &self.inner.image_limits;
+        let limit = limits.of(request.kind);
+        // Decrypting makes a plaintext as long as the ciphertext beside it.
+        let held_per_byte = match request.source {
+            MediaSource::Plain(_) => 1,
+            MediaSource::Encrypted(_) => 2,
+        };
+        let uri = uri_of(&request.source);
+        let (fetched, reservation) = fetch_bytes_reserving(
+            &self.inner.net,
+            uri,
+            request.copy,
+            limit.bytes,
+            limits.memory,
+            held_per_byte,
+        )
+        .await?;
+        crate::crypto::pause::at(HOLDING_A_FETCHED_IMAGE).await;
         let source = request.source.clone();
         let cache = self.inner.images.clone();
         let plain = self
             .inner
             .tasks
             .run_blocking(move || {
+                let _reservation = reservation;
                 let plain = match source {
                     MediaSource::Plain(_) => fetched,
-                    MediaSource::Encrypted(file) => decrypt_bytes(&fetched, (*file).into())?,
+                    MediaSource::Encrypted(file) => {
+                        let plain = decrypt_bytes(&fetched, (*file).into())?;
+                        drop(fetched);
+                        plain
+                    }
                 };
+                if !declares_at_most(&plain, limit.pixels) {
+                    return Err(TransferError::new(
+                        TransferFailure::TooLarge,
+                        "The image has too many pixels",
+                    ));
+                }
                 if plain.len() <= MAX_CACHED_IMAGE_BYTES
                     && let Err(error) = cache.store(&name, &plain)
                 {
@@ -408,3 +558,7 @@ fn failed_image(failure: TransferFailure, message: String) -> HubError {
 #[cfg(test)]
 #[path = "images_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "image_limits_tests.rs"]
+mod limit_tests;
