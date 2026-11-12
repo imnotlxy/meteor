@@ -25,6 +25,10 @@ abstract interface class _SelectableRows {
 /// the pointer is to the edge or the further beyond it.
 ///
 /// Shift with the up or down arrow moves the end of the range by a message.
+/// The keyboard has no pointer to tell which list it means when several are
+/// selecting, a room beside its thread for one, so it means the one that
+/// shows and was last picked: by entering its selection mode, by a pointer
+/// coming down on it, or by the focus moving into it.
 ///
 /// The gestures are recognized here and not in the rows, as the row a drag
 /// began on is disposed of once the list has scrolled far enough from it.
@@ -58,7 +62,11 @@ class _RangeSelectionGesturesState extends State<_RangeSelectionGestures>
   /// How far beyond the edge the pointer reaches the fastest scrolling.
   static const double _autoScrollOvershoot = 48;
 
+  /// The lists that are mounted, the one picked last at the end.
+  static final List<_RangeSelectionGesturesState> _lastPicked = [];
+
   late final Ticker _autoScroll = createTicker(_handleAutoScrollTick);
+  bool _wasSelecting = false;
   Duration _lastAutoScrollTick = Duration.zero;
   Offset? _pointer;
 
@@ -67,6 +75,9 @@ class _RangeSelectionGesturesState extends State<_RangeSelectionGestures>
   @override
   void initState() {
     super.initState();
+    _lastPicked.insert(0, this);
+    _wasSelecting = _selection.isActive;
+    _selection.addListener(_handleSelectionChanged);
     HardwareKeyboard.instance.addHandler(_handleKey);
   }
 
@@ -75,14 +86,55 @@ class _RangeSelectionGesturesState extends State<_RangeSelectionGestures>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selection != widget.selection) {
       _stopDrag(oldWidget.selection);
+      oldWidget.selection.removeListener(_handleSelectionChanged);
+      _selection.addListener(_handleSelectionChanged);
+      _wasSelecting = _selection.isActive;
     }
   }
 
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleKey);
+    _selection.removeListener(_handleSelectionChanged);
+    _lastPicked.remove(this);
     _autoScroll.dispose();
     super.dispose();
+  }
+
+  void _handleSelectionChanged() {
+    final isSelecting = _selection.isActive;
+    if (isSelecting && !_wasSelecting) {
+      _pick();
+    }
+    _wasSelecting = isSelecting;
+  }
+
+  void _pick() {
+    _lastPicked
+      ..remove(this)
+      ..add(this);
+  }
+
+  /// Whether the keyboard means this list, of all that could take it.
+  bool get _takesKeys {
+    for (final list in _lastPicked.reversed) {
+      if (list._selection.isActive && list._isShown) {
+        return list == this;
+      }
+    }
+    return false;
+  }
+
+  bool get _isShown {
+    var isShown = true;
+    context.visitAncestorElements((element) {
+      final widget = element.widget;
+      if (widget is Offstage && widget.offstage) {
+        isShown = false;
+      }
+      return isShown;
+    });
+    return isShown;
   }
 
   bool _startsOnSelectableRow(PointerDownEvent event) {
@@ -207,9 +259,9 @@ class _RangeSelectionGesturesState extends State<_RangeSelectionGestures>
   bool _handleKey(KeyEvent event) {
     if (event is KeyUpEvent ||
         !HardwareKeyboard.instance.isShiftPressed ||
+        !mounted ||
         !_selection.isActive ||
-        _selection.isDragging ||
-        !mounted) {
+        _selection.isDragging) {
       return false;
     }
     final step = switch (event.logicalKey) {
@@ -217,7 +269,10 @@ class _RangeSelectionGesturesState extends State<_RangeSelectionGestures>
       LogicalKeyboardKey.arrowDown => 1,
       _ => 0,
     };
-    if (step == 0 || !isRouteOnTop(context) || _isEditingText()) {
+    if (step == 0 ||
+        !_takesKeys ||
+        !isRouteOnTop(context) ||
+        _isEditingText()) {
       return false;
     }
     final messages = widget.rows.messages;
@@ -244,6 +299,19 @@ class _RangeSelectionGesturesState extends State<_RangeSelectionGestures>
 
   @override
   Widget build(BuildContext context) {
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (hasFocus) {
+        if (hasFocus) {
+          _pick();
+        }
+      },
+      child: Listener(onPointerDown: (_) => _pick(), child: _buildGestures()),
+    );
+  }
+
+  Widget _buildGestures() {
     return RawGestureDetector(
       behavior: HitTestBehavior.translucent,
       gestures: {

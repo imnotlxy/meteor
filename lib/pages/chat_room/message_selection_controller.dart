@@ -16,6 +16,10 @@ class MessageSelectionController extends ChangeNotifier {
   bool _isActive = false;
   _RangeAnchor? _anchor;
   String? _rangeEndId;
+
+  /// The messages the range covers, from its anchor to its end, so that one
+  /// of them can stand in for an end that leaves the timeline.
+  List<String> _rangeIds = const [];
   bool _isDragging = false;
 
   bool get isActive => _isActive;
@@ -106,6 +110,7 @@ class MessageSelectionController extends ChangeNotifier {
         selectedBefore: {..._selected},
       );
       _rangeEndId = null;
+      _rangeIds = [endId];
     }
   }
 
@@ -118,15 +123,27 @@ class MessageSelectionController extends ChangeNotifier {
     final targetIndex = timeline.indexWhere((m) => m.id == target.id);
     if (targetIndex < 0) return false;
     if (anchorIndex < 0) {
-      // The anchor left the timeline, so the range begins anew here.
+      // The anchor left the timeline, so the range begins anew here, and
+      // goes on doing what it did: a drag that deselects stays one.
       if (!isSelectable(target)) return false;
+      final selects = anchor?.selects ?? true;
       final wasSelected = isSelected(target.id);
-      _selected[target.id] = target;
-      _anchorAt(target, selects: true);
-      if (!wasSelected) notifyListeners();
-      return !wasSelected;
+      if (selects) {
+        _selected[target.id] = target;
+      } else {
+        _selected.remove(target.id);
+      }
+      _anchorAt(target, selects: selects);
+      if (wasSelected == selects) return false;
+      notifyListeners();
+      return true;
     }
     _rangeEndId = target.id;
+    final step = anchorIndex <= targetIndex ? 1 : -1;
+    _rangeIds = [
+      for (var i = anchorIndex; i != targetIndex + step; i += step)
+        timeline[i].id,
+    ];
 
     final selected = {...anchor!.selectedBefore};
     final first = anchorIndex < targetIndex ? anchorIndex : targetIndex;
@@ -159,11 +176,13 @@ class MessageSelectionController extends ChangeNotifier {
       selectedBefore: {..._selected}..remove(message.id),
     );
     _rangeEndId = null;
+    _rangeIds = [message.id];
   }
 
   void _forgetRange() {
     _anchor = null;
     _rangeEndId = null;
+    _rangeIds = const [];
     _isDragging = false;
   }
 
@@ -182,6 +201,7 @@ class MessageSelectionController extends ChangeNotifier {
     if (_selected.isEmpty && (selectedBefore?.isEmpty ?? true)) return;
     final byId = {for (final message in timeline) message.id: message};
     final changed = _refresh(_selected, byId);
+    _repairRange(timeline, byId);
     if (selectedBefore != null) {
       _refresh(selectedBefore, byId);
     }
@@ -192,6 +212,43 @@ class MessageSelectionController extends ChangeNotifier {
     if (changed) {
       notifyListeners();
     }
+  }
+
+  /// Moves an anchor or an end that left the timeline to the message of the
+  /// range that is nearest to it and still there, so that the range can go
+  /// on from it. With none of them left, a range that is not being dragged
+  /// is anchored at the latest selected message.
+  void _repairRange(
+    List<ChatMessage> timeline,
+    Map<String, ChatMessage> timelineById,
+  ) {
+    final anchor = _anchor;
+    if (anchor == null) return;
+    final remaining = _rangeIds.where(timelineById.containsKey).toList();
+    if (remaining.length == _rangeIds.length) return;
+    if (remaining.isEmpty) {
+      // A drag keeps its anchor, as [extendRangeTo] takes from it whether
+      // the next range selects.
+      if (_isDragging) return;
+      for (final message in timeline.reversed) {
+        if (isSelected(message.id)) {
+          _anchorAt(message, selects: true);
+          break;
+        }
+      }
+      return;
+    }
+    if (remaining.first != anchor.messageId) {
+      _anchor = _RangeAnchor(
+        messageId: remaining.first,
+        selects: anchor.selects,
+        selectedBefore: anchor.selectedBefore,
+      );
+    }
+    _rangeEndId = remaining.length > 1 && _rangeEndId != null
+        ? remaining.last
+        : null;
+    _rangeIds = remaining;
   }
 
   static bool _refresh(

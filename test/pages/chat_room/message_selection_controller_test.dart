@@ -51,18 +51,108 @@ void main() {
       expect(notifications, 1);
     });
 
-    test('a range begins anew at its target once its anchor is gone', () {
+    test('once its anchor is gone, a range begins at the latest message '
+        'that is selected', () {
       selection
         ..start(timeline[1])
         ..toggle(timeline[4]);
       final withoutAnchor = [...timeline]..removeAt(4);
       selection.syncWith(withoutAnchor);
+      expect(selection.rangeEndId, 'b');
 
       expect(selection.extendRangeTo(timeline[2], withoutAnchor), isTrue);
       expect(selectedIds(), ['b', 'c']);
 
       selection.extendRangeTo(timeline[0], withoutAnchor);
-      expect(selectedIds(), ['a', 'b', 'c']);
+      expect(selectedIds(), ['a', 'b']);
+
+      selection.toggle(timeline[3]);
+      final withoutEither = [...withoutAnchor]..removeAt(3);
+      selection.syncWith(withoutEither);
+      expect(selection.rangeEndId, 'b');
+    });
+
+    test('a range begins anew at its target when the timeline it is given '
+        'has lost the anchor', () {
+      selection
+        ..start(timeline[1])
+        ..toggle(timeline[4]);
+      final withoutAnchor = [...timeline]..removeAt(4);
+
+      expect(selection.extendRangeTo(timeline[2], withoutAnchor), isTrue);
+      selection.extendRangeTo(timeline[0], withoutAnchor);
+      expect(selectedIds(), ['a', 'b', 'c', 'e']);
+    });
+
+    test('a drag that deselects goes on deselecting from the nearest '
+        'message of its range when its anchor is gone', () {
+      selection
+        ..start(timeline[0])
+        ..toggle(timeline[1])
+        ..toggle(timeline[2])
+        ..toggle(timeline[3])
+        ..startDrag(timeline[2])
+        ..extendRangeTo(timeline[3], timeline);
+      expect(selectedIds(), ['a', 'b']);
+
+      final withoutAnchor = [...timeline]..removeAt(2);
+      selection
+        ..syncWith(withoutAnchor)
+        ..extendRangeTo(timeline[1], withoutAnchor);
+      expect(selectedIds(), ['a']);
+
+      selection.extendRangeTo(timeline[3], withoutAnchor);
+      expect(selectedIds(), ['a', 'b']);
+    });
+
+    test('a drag that deselects goes on deselecting when its anchor is gone '
+        'and it had not moved', () {
+      selection
+        ..start(timeline[0])
+        ..toggle(timeline[1])
+        ..toggle(timeline[2])
+        ..startDrag(timeline[2]);
+      final withoutAnchor = [...timeline]..removeAt(2);
+      selection.syncWith(withoutAnchor);
+
+      expect(selection.extendRangeTo(timeline[1], withoutAnchor), isTrue);
+      expect(selectedIds(), ['a']);
+      expect(selection.extendRangeTo(timeline[0], withoutAnchor), isTrue);
+      expect(selectedIds(), isEmpty);
+      expect(selection.isActive, isTrue);
+    });
+
+    test('a range whose end is gone ends at the message before it', () {
+      selection
+        ..start(timeline[1])
+        ..extendRangeTo(timeline[4], timeline);
+      expect(selection.rangeEndId, 'e');
+
+      final withoutEnd = [...timeline]..removeAt(4);
+      selection.syncWith(withoutEnd);
+      expect(selection.rangeEndId, 'd');
+
+      selection.extendRangeTo(timeline[2], withoutEnd);
+      expect(selectedIds(), ['b', 'c']);
+
+      final onlyAnchor = [timeline[0], timeline[1], timeline[5]];
+      selection.syncWith(onlyAnchor);
+      expect(selection.rangeEndId, 'b');
+    });
+
+    test('a range whose anchor is gone keeps its end and begins at the '
+        'message after the anchor', () {
+      selection
+        ..start(timeline[1])
+        ..extendRangeTo(timeline[4], timeline);
+      final withoutAnchor = [...timeline]..removeAt(1);
+      selection.syncWith(withoutAnchor);
+      expect(selection.rangeEndId, 'e');
+
+      selection.extendRangeTo(timeline[5], withoutAnchor);
+      expect(selectedIds(), ['c', 'd', 'e', 'f']);
+      selection.extendRangeTo(timeline[0], withoutAnchor);
+      expect(selectedIds(), ['a', 'c']);
     });
 
     test('a range that shrinks does not bring back a message that left', () {

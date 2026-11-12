@@ -53,6 +53,7 @@ void main() {
   Future<void> pumpList(
     WidgetTester tester, {
     TextDirection direction = TextDirection.ltr,
+    List<ChatMessage>? messages,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -62,7 +63,7 @@ void main() {
           textDirection: direction,
           child: Scaffold(
             body: messageListForTesting(
-              messages: _messages,
+              messages: messages ?? _messages,
               scrollController: scrollController,
               selection: selection,
               onOpenThread: (_) {},
@@ -71,6 +72,58 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
+  }
+
+  /// The list of the other tests as `room`, with a second one as `thread`
+  /// that has a selection of its own.
+  Future<MessageSelectionController> pumpWithThread(
+    WidgetTester tester, {
+    required Widget Function(Widget room, Widget thread) layout,
+  }) async {
+    final threadSelection = MessageSelectionController();
+    final threadScrollController = ScrollController();
+    addTearDown(threadSelection.dispose);
+    addTearDown(threadScrollController.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: appSupportedLocales,
+        home: Scaffold(
+          body: layout(
+            KeyedSubtree(
+              key: const ValueKey('room'),
+              child: messageListForTesting(
+                messages: _messages,
+                scrollController: scrollController,
+                selection: selection,
+                onOpenThread: (_) {},
+              ),
+            ),
+            KeyedSubtree(
+              key: const ValueKey('thread'),
+              child: messageListForTesting(
+                messages: _messages,
+                scrollController: threadScrollController,
+                selection: threadSelection,
+                onOpenThread: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return threadSelection;
+  }
+
+  Future<void> pressShiftAnd(
+    WidgetTester tester,
+    LogicalKeyboardKey key,
+  ) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(key);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await tester.pumpAndSettle();
   }
 
@@ -361,6 +414,150 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await tester.pumpAndSettle();
     expect(selected(), {36, 37});
+  });
+
+  testWidgets('Shift with the arrows goes on from the message before the '
+      'end of the range when that end is deleted', (tester) async {
+    await pumpList(tester);
+    await startSelecting(tester, 36);
+    await pressShiftAnd(tester, LogicalKeyboardKey.arrowDown);
+    await pressShiftAnd(tester, LogicalKeyboardKey.arrowDown);
+    expect(selected(), {36, 37, 38});
+
+    final withoutEnd = [..._messages]..removeAt(38);
+    selection.syncWith(withoutEnd);
+    await pumpList(tester, messages: withoutEnd);
+    expect(selected(), {36, 37});
+
+    await pressShiftAnd(tester, LogicalKeyboardKey.arrowDown);
+    expect(selected(), {36, 37, 39});
+    await pressShiftAnd(tester, LogicalKeyboardKey.arrowUp);
+    await pressShiftAnd(tester, LogicalKeyboardKey.arrowUp);
+    expect(selected(), {36});
+  });
+
+  testWidgets('of a room and its thread side by side, Shift with the arrows '
+      'means the one that began selecting last or was last pressed on', (
+    tester,
+  ) async {
+    final threadSelection = await pumpWithThread(
+      tester,
+      layout: (room, thread) => Row(
+        children: [
+          Expanded(child: room),
+          Expanded(child: thread),
+        ],
+      ),
+    );
+    Set<String> inThread() => {
+      for (final message in threadSelection.selectedMessages) message.id,
+    };
+    await startSelecting(tester, 36);
+    threadSelection.start(_messages[36]);
+    await tester.pumpAndSettle();
+
+    await pressShiftAnd(tester, LogicalKeyboardKey.arrowUp);
+    expect(inThread(), {'m35', 'm36'});
+    expect(selected(), {36});
+
+    await tester.tapAt(
+      tester.getCenter(
+        find.descendant(
+          of: find.byKey(const ValueKey('room')),
+          matching: find.byKey(const ValueKey('selectable-m38')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(selected(), {36, 38});
+
+    await pressShiftAnd(tester, LogicalKeyboardKey.arrowUp);
+    expect(selected(), {36, 37, 38});
+    expect(inThread(), {'m35', 'm36'});
+  });
+
+  testWidgets('of a room and its thread side by side, Shift with the arrows '
+      'means the one the focus moved into', (tester) async {
+    final threadSelection = await pumpWithThread(
+      tester,
+      layout: (room, thread) => Row(
+        children: [
+          Expanded(child: room),
+          Expanded(child: thread),
+        ],
+      ),
+    );
+    await startSelecting(tester, 36);
+    threadSelection.start(_messages[36]);
+    await tester.pumpAndSettle();
+
+    Focus.of(
+      tester.element(
+        find
+            .descendant(
+              of: find.descendant(
+                of: find.byKey(const ValueKey('room')),
+                matching: find.byKey(const ValueKey('selectable-m38')),
+              ),
+              matching: find.byType(GestureDetector),
+            )
+            .first,
+      ),
+    ).requestFocus();
+    await tester.pumpAndSettle();
+
+    await pressShiftAnd(tester, LogicalKeyboardKey.arrowUp);
+    expect(selected(), {35, 36});
+    expect(threadSelection.count, 1);
+  });
+
+  testWidgets('Shift with the arrows means the list that is selecting, '
+      'though the other was pressed on last', (tester) async {
+    await pumpWithThread(
+      tester,
+      layout: (room, thread) => Row(
+        children: [
+          Expanded(child: room),
+          Expanded(child: thread),
+        ],
+      ),
+    );
+    await startSelecting(tester, 36);
+    await tester.tapAt(
+      tester.getCenter(
+        find.descendant(
+          of: find.byKey(const ValueKey('thread')),
+          matching: find.byKey(const ValueKey('selectable-m38')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await pressShiftAnd(tester, LogicalKeyboardKey.arrowUp);
+    expect(selected(), {35, 36});
+  });
+
+  testWidgets('Shift with the arrows leaves a room that a thread covers '
+      'alone, even when it began selecting last', (tester) async {
+    final threadSelection = await pumpWithThread(
+      tester,
+      layout: (room, thread) => Stack(
+        children: [
+          Offstage(child: room),
+          thread,
+        ],
+      ),
+    );
+    threadSelection.start(_messages[36]);
+    await tester.pumpAndSettle();
+    await startSelecting(tester, 36);
+
+    await pressShiftAnd(tester, LogicalKeyboardKey.arrowUp);
+    expect(selected(), {36});
+    expect(threadSelection.selectedMessages.map((message) => message.id), {
+      'm35',
+      'm36',
+    });
   });
 
   testWidgets('the arrows alone select nothing', (tester) async {
