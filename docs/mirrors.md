@@ -121,14 +121,15 @@ just prefetch flatpak    # one or more of the groups below
 | | the GStreamer installer on Windows, `packages/meteor_gstreamer/hook/src/windows_gstreamer.dart` | `%LOCALAPPDATA%\meteor-build\gstreamer` |
 | `flutter` | the packages the Flutter SDK on `PATH` builds its tool from on its first run, its `pubspec.lock` | the pub cache |
 | `flatpak` | the archives of `flatpak/generated-sources` for this machine: crates, packages, Flutter artifacts, libwebrtc | `.flatpak-builder/downloads` |
-| `libwebrtc`, `libwebrtc-windows` | the LLVM archives of `tool/libwebrtc/sources.json` | `~/.cache/meteor-libwebrtc/downloads` |
+| `libwebrtc` | the LLVM of `tool/libwebrtc/sources.json` for every Linux target, as a build for another architecture needs both | `~/.cache/meteor-libwebrtc/downloads` |
+| `libwebrtc-windows` | the LLVM for this machine and the Windows runtime libraries, from the same file | the same |
 | `e2e` | continuwuity, `tool/e2e/homeservers/continuwuity.sh` | `~/.cache/meteor-e2e` |
 
 Afterwards build as always: `flutter pub get` (also with `--enforce-lockfile`), `flutter build`, `just flatpak`, `just libwebrtc` and `just e2e` find these files and do not download them. Run it again after a lock file or a pin changes; what is in place is not fetched again. It needs Python 3.12 or newer; on Windows, run `python tool\prefetch.py`.
 
 pub still asks pub.dev which versions exist, to tell of newer ones, and goes on without an answer. Where that takes long to fail, `flutter pub get --offline` and `flutter build --no-pub` do not ask.
 
-The pins are the ones the builds already have, so there is nothing to keep in step. Every download is checked against its SHA-256 before it is put in place; one that differs is deleted and fails the run, and nothing is fetched from the origin instead. A mirror therefore needs no trust.
+The pins are the ones the builds already have, so there is nothing to keep in step. Every download is checked against its SHA-256 before it is put in place; one that differs is deleted and fails the run, and nothing is fetched from the origin instead. A mirror therefore needs no trust. A pin that would put a file outside the cache it belongs to fails the run before anything is fetched.
 
 Git sources are not prefetched, as git `insteadOf` covers them: with it, `just flatpak-download` after `just prefetch flatpak` only clones.
 

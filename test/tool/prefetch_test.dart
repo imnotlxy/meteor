@@ -431,6 +431,111 @@ modules:
     expect(placed.readAsBytesSync(), crate);
   });
 
+  test('a pin that leads out of its cache is refused before anything is '
+      'fetched', () async {
+    final sha256 = _sha256(tiny);
+    final lock = File(_in(_checkout, 'pubspec.lock'));
+    final packages = lock.readAsStringSync();
+    final outside = File(_in(_root, 'outside-1.0.0/kept'));
+    _write(outside.path, 'kept');
+    void flatpakSource(Map<String, Object> source) {
+      _write(_in(_checkout, 'flatpak/cc.lxy.meteor.yml'), '''
+modules:
+  - name: meteor
+    sources:
+      - generated-sources/cargo.json
+''');
+      _write(
+        _in(_checkout, 'flatpak/generated-sources/cargo.json'),
+        jsonEncode([
+          {'type': 'file', ...source},
+        ]),
+      );
+    }
+
+    void libwebrtc(String dest) => _write(
+      _in(_checkout, 'flatpak/generated-sources/libwebrtc.json'),
+      jsonEncode([
+        {
+          'type': 'file',
+          'url': 'https://github.com/webrtc/libwebrtc.zip',
+          'sha256': sha256,
+          'dest': dest,
+        },
+      ]),
+    );
+
+    final refused = <(String, List<String>, void Function())>[
+      (
+        "'../../../outside-1.0.0' is not the name of a file",
+        ['app'],
+        () => lock.writeAsStringSync(
+          _lockFile({'../../../outside': ('1.0.0', sha256)}),
+        ),
+      ),
+      (
+        "pinned to '../../../outside', which is not a SHA-256",
+        ['app'],
+        () => lock.writeAsStringSync(
+          _lockFile({'tiny': ('1.0.0', '../../../outside')}),
+        ),
+      ),
+      (
+        "'/tmp/payload' is not the name of a file",
+        ['flatpak'],
+        () => flatpakSource({
+          'url': 'https://static.crates.io/crates/%2Ftmp%2Fpayload',
+          'sha256': sha256,
+        }),
+      ),
+      (
+        "'C:payload' is not the name of a file",
+        ['flatpak'],
+        () => flatpakSource({
+          'url': 'https://static.crates.io/crates/C%3Apayload',
+          'sha256': sha256,
+        }),
+      ),
+      (
+        "'..' is not the name of a file",
+        ['flatpak'],
+        () => flatpakSource({
+          'url': 'https://static.crates.io/crates/payload',
+          'sha256': '..',
+        }),
+      ),
+      (
+        '/outside/downloads is not in a package of the pub cache',
+        ['app'],
+        () => libwebrtc('/outside/downloads'),
+      ),
+      (
+        'outside ${_in(_pubCache, 'hosted/pub.dev')}',
+        ['app'],
+        () => libwebrtc('.pub-cache/hosted/pub.dev/../../../outside-1.0.0'),
+      ),
+    ];
+    for (final (problem, groups, arrange) in refused) {
+      lock.writeAsStringSync(packages);
+      arrange();
+      for (final arguments in [
+        groups,
+        ['--list', ...groups],
+      ]) {
+        final result = await _prefetch(arguments);
+
+        expect(result.exitCode, 1, reason: problem);
+        expect(result.stderr, contains(problem));
+      }
+    }
+
+    expect(_mirror.requests, isEmpty);
+    expect(_pubCache.listSync(), isEmpty);
+    expect(Directory(_in(_checkout, '.flatpak-builder')).existsSync(), isFalse);
+    expect(outside.parent.listSync().single.path, outside.path);
+    expect(outside.readAsStringSync(), 'kept');
+  });
+
   test('the homeserver and the compilers are fetched as their scripts pin '
       'them, and without rules from where they pin them', () async {
     final server = utf8.encode('#!/bin/sh\n');
@@ -466,7 +571,7 @@ modules:
     );
 
     expect(result.exitCode, 0, reason: '${result.stderr}');
-    expect(result.stdout, contains('4 fetched, 0 already in place'));
+    expect(result.stdout, contains('5 fetched, 1 already in place'));
     expect(
       {
         for (final file in Directory(
@@ -479,7 +584,17 @@ modules:
           if (sha256 == _sha256(archive)) Uri.parse(url).pathSegments.last,
       },
     );
-    expect(pins.where((pin) => pin.$2 == _sha256(archive)), hasLength(3));
+    // A build for the other architecture takes its runtime libraries from
+    // that one's LLVM, so both are fetched whatever this machine is.
+    expect(
+      pins.map((pin) => pin.$1),
+      containsAll([
+        endsWith('-Linux-ARM64.tar.zst'),
+        endsWith('-Linux-X64.tar.zst'),
+        endsWith('-aarch64-pc-windows-msvc.tar.xz'),
+        endsWith('-x86_64-pc-windows-msvc.tar.xz'),
+      ]),
+    );
     // The script that runs the server takes it without downloading.
     expect(binary.exitCode, 0, reason: '${binary.stderr}');
     final path = (binary.stdout as String).trim();
@@ -629,6 +744,36 @@ for pin in prefetch.prebuilt_libwebrtc(host):
           ),
         ]);
       }
+    });
+
+    test('finds the pub cache of Windows where pub does', () async {
+      Future<ProcessResult> pubCache(Map<String, String> environment) =>
+          Process.run('python3', [
+            '-c',
+            '''
+import json, sys
+sys.path.insert(0, 'tool')
+import prefetch
+host = prefetch.Host('Windows', 'aarch64', prefetch.Path('/home/me'), json.loads(sys.argv[1]))
+try:
+    print(host.pub_cache.as_posix())
+except prefetch.Problem as problem:
+    sys.exit(str(problem))
+''',
+            jsonEncode(environment),
+          ]);
+
+      final moved = await pubCache({'LOCALAPPDATA': '/data/local'});
+      final chosen = await pubCache({
+        'LOCALAPPDATA': '/data/local',
+        'PUB_CACHE': '/pub',
+      });
+      final neither = await pubCache({});
+
+      expect(moved.stdout, '/data/local/Pub/Cache\n');
+      expect(chosen.stdout, '/pub\n');
+      expect(neither.exitCode, 1);
+      expect(neither.stderr, contains('neither PUB_CACHE nor LOCALAPPDATA'));
     });
 
     test('reads the GStreamer installer as the hook pins it', () async {

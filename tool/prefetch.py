@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 REPO = Path(__file__).resolve().parent.parent
 CHUNK = 1 << 20
@@ -49,6 +49,8 @@ class Pin:
     url: str
     sha256: str
     path: Path
+    # The directory of the cache `path` is in: nothing outside it is touched.
+    root: Path
     # Set for an archive that is unpacked into `path`: the file that tells
     # which archive the directory came from.
     marker: Path | None = None
@@ -80,9 +82,12 @@ class Host:
 
     @property
     def pub_cache(self):
-        if self.system == 'Windows':
-            return self.directory('PUB_CACHE', 'AppData', 'Local', 'Pub', 'Cache')
-        return self.directory('PUB_CACHE', '.pub-cache')
+        """Where pub looks, by its own rules."""
+        if self.system != 'Windows' or self.env.get('PUB_CACHE'):
+            return self.directory('PUB_CACHE', '.pub-cache')
+        if not self.env.get('LOCALAPPDATA'):
+            raise Problem('neither PUB_CACHE nor LOCALAPPDATA is set, so pub has no cache')
+        return Path(self.env['LOCALAPPDATA'], 'Pub', 'Cache')
 
     @property
     def cache(self):
@@ -138,8 +143,15 @@ class Mirrors:
         return url
 
 
+def segment(text, where):
+    """`text`, which a pin has for the name of a file, if it is one on every system."""
+    if not isinstance(text, str) or text in ('', '.', '..') or re.search(r'[/\\:\0]', text):
+        raise Problem(f'{where}: {text!r} is not the name of a file')
+    return text
+
+
 def file_name(url):
-    return urllib.parse.unquote(urllib.parse.urlsplit(url).path.rsplit('/', 1)[1])
+    return segment(urllib.parse.unquote(urllib.parse.urlsplit(url).path.rsplit('/', 1)[-1]), url)
 
 
 def read(path):
@@ -184,11 +196,12 @@ def locked_packages(lock):
 
 def pub_pins(host, lock):
     for package in locked_packages(lock):
-        name = f"{package['name']}-{package['version']}"
+        name = segment(f"{package['name']}-{package['version']}", lock)
         yield Pin(
             url=f'{PUB_DEV}/api/archives/{name}.tar.gz',
             sha256=package['sha256'],
             path=host.pub_cache / 'hosted' / 'pub.dev' / name,
+            root=host.pub_cache,
             marker=host.pub_cache / 'hosted-hashes' / 'pub.dev' / f'{name}.sha256',
             # pub takes every directory next to the packages for a package.
             staging=host.pub_cache / '_temp',
@@ -224,12 +237,14 @@ def downloads_of(sources, host):
 def flatpak_sources(host):
     """The archives of the Flatpak manifest, where flatpak-builder keeps downloads."""
     manifest = read(REPO / 'flatpak' / 'cc.lxy.meteor.yml')
+    downloads = REPO / '.flatpak-builder' / 'downloads'
     for name in re.findall(r'^\s*- generated-sources/(\S+\.json)$', manifest, re.MULTILINE):
         for source in downloads_of(generated_sources(name), host):
             yield Pin(
                 url=source['url'],
                 sha256=source['sha256'],
-                path=REPO / '.flatpak-builder' / 'downloads' / source['sha256'] / file_name(source['url']),
+                path=downloads / segment(source['sha256'], name) / file_name(source['url']),
+                root=downloads,
             )
 
 
@@ -239,11 +254,16 @@ def prebuilt_libwebrtc(host):
     if name is None:
         return
     for source in downloads_of(generated_sources(name), host):
-        downloads = host.pub_cache.joinpath(*Path(source['dest']).parts[1:])
+        # Where the Flatpak build has it, whose pub cache is `.pub-cache`.
+        dest = PurePosixPath(source['dest'])
+        if not dest.is_relative_to('.pub-cache/hosted/pub.dev'):
+            raise Problem(f"{name}: {source['dest']} is not in a package of the pub cache")
+        downloads = host.pub_cache.joinpath(*dest.parts[1:])
         yield Pin(
             url=source['url'],
             sha256=source['sha256'],
             path=downloads / file_name(source['url']),
+            root=host.pub_cache / 'hosted' / 'pub.dev',
             needs=downloads.parent,
         )
 
@@ -262,11 +282,13 @@ def gstreamer_installer(host):
     variables = {'name': release[1], '_version': only(r"_version = '([^']+)'", hook, where)[1]}
     variables['installer'] = substitute(only(r"installer = '([^']+)'", hook, where)[1], variables)
     download = only(r"Uri\.https\(\s*'([^']+)',\s*'([^']+)',\s*\)", hook, where)
-    cache = only(r"resolve\('(AppData/[^']+)'\)", hook, where)[1]
+    cache = host.directory('USERPROFILE').joinpath(
+        *only(r"resolve\('(AppData/[^']+)'\)", hook, where)[1].split('/'))
     yield Pin(
         url=f'https://{download[1]}{substitute(download[2], variables)}',
         sha256=release[2],
-        path=host.directory('USERPROFILE').joinpath(*cache.split('/'), variables['installer']),
+        path=cache / segment(variables['installer'], where),
+        root=cache,
     )
 
 
@@ -275,19 +297,28 @@ def libwebrtc_sources():
 
 
 def libwebrtc_download(host, archive):
+    downloads = host.cache / 'meteor-libwebrtc' / 'downloads'
     return Pin(
         url=archive['url'],
         sha256=archive['sha256'],
-        path=host.cache / 'meteor-libwebrtc' / 'downloads' / file_name(archive['url']),
+        path=downloads / file_name(archive['url']),
+        root=downloads,
     )
 
 
 def llvm(host):
-    """The compiler `just libwebrtc` and `just libwebrtc-windows` build with."""
+    """The compiler `just libwebrtc-windows` builds with."""
     archives = libwebrtc_sources()['llvm']['archives']
     if host.arch not in archives:
         raise Problem(f'tool/libwebrtc/sources.json pins no LLVM for {host.arch}')
     yield libwebrtc_download(host, archives[host.arch])
+
+
+def llvm_of_every_target(host):
+    """What `just libwebrtc` builds with: the compiler is in the LLVM of this
+    machine, and the runtime libraries of another target in that target's."""
+    for archive in libwebrtc_sources()['llvm']['archives'].values():
+        yield libwebrtc_download(host, archive)
 
 
 def windows_runtimes(host):
@@ -313,6 +344,7 @@ def continuwuity(host):
         url=substitute(only(r'"(https?://\S+)"', script, where)[1], variables),
         sha256=release[2],
         path=Path(substitute(only(r'^binary=(\S+)$', script, where)[1], variables)),
+        root=Path(variables['cache']),
         executable=True,
     )
 
@@ -321,7 +353,7 @@ GROUPS = {
     'app': (app_packages, prebuilt_libwebrtc, gstreamer_installer),
     'flutter': (flutter_tool_packages,),
     'flatpak': (flatpak_sources,),
-    'libwebrtc': (llvm,),
+    'libwebrtc': (llvm_of_every_target,),
     'libwebrtc-windows': (llvm, windows_runtimes),
     'e2e': (continuwuity,),
 }
@@ -417,10 +449,21 @@ def fetch(pin, mirrors, stopped):
     return True
 
 
+def checked(pin):
+    """`pin`, if it has a checksum and nothing of it leaves its cache."""
+    if not isinstance(pin.sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', pin.sha256):
+        raise Problem(f'{pin.url} is pinned to {pin.sha256!r}, which is not a SHA-256')
+    root = pin.root.resolve()
+    for path in (pin.path, pin.marker, pin.staging):
+        if path is not None and root not in path.resolve().parents:
+            raise Problem(f'{pin.url} would go to {path}, outside {pin.root}')
+    return pin
+
+
 def pins_of(source, host):
     """The pins of `source`, each path once."""
     pins = {}
-    for pin in source(host):
+    for pin in map(checked, source(host)):
         if pins.setdefault(pin.path, pin).sha256 != pin.sha256:
             raise Problem(f'{pin.path} is pinned to both {pins[pin.path].sha256} and {pin.sha256}')
     return list(pins.values())
@@ -467,9 +510,9 @@ def main():
         mirrors = Mirrors.load(path) if path.is_file() else Mirrors()
         sources = dict.fromkeys(source for group in args.groups or ['app'] for source in GROUPS[group])
         fetched = in_place_before = 0
-        # In order, as a source may put its files into what an earlier one unpacked.
-        for source in sources:
-            pins = pins_of(source, host)
+        # Every pin is read and checked before the first is fetched. Then in
+        # order, as a source may put its files into what an earlier one unpacked.
+        for pins in [pins_of(source, host) for source in sources]:
             if args.list:
                 for pin in pins:
                     print(mirrors(pin.url), pin.sha256, pin.path, sep='\t')
