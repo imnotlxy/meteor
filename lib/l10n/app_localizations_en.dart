@@ -1340,6 +1340,25 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageSearchOlderHistory => 'Search older history';
 
   @override
+  String get globalSearchTitle => 'Search all messages';
+
+  @override
+  String get globalSearchHint =>
+      'Type a keyword to search the messages of all your rooms';
+
+  @override
+  String get globalSearchIndexScope =>
+      'Encrypted rooms: only messages decrypted on this device are searched';
+
+  @override
+  String get globalSearchEncryptedSkipped =>
+      'Encrypted rooms were not searched: their index cannot look for this';
+
+  @override
+  String get globalSearchStoredScope =>
+      'Other rooms: only messages loaded on this device are searched';
+
+  @override
   String get messageSearchContinue => 'Continue searching';
 
   @override
@@ -2867,6 +2886,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String roomListNoResultsForQuery(String query) {
     return 'No rooms match “$query”';
+  }
+
+  @override
+  String roomListSearchMessages(String query) {
+    return 'Search messages for “$query”';
   }
 
   @override

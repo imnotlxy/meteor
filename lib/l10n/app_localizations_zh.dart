@@ -1340,6 +1340,25 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageSearchOlderHistory => 'Search older history';
 
   @override
+  String get globalSearchTitle => 'Search all messages';
+
+  @override
+  String get globalSearchHint =>
+      'Type a keyword to search the messages of all your rooms';
+
+  @override
+  String get globalSearchIndexScope =>
+      'Encrypted rooms: only messages decrypted on this device are searched';
+
+  @override
+  String get globalSearchEncryptedSkipped =>
+      'Encrypted rooms were not searched: their index cannot look for this';
+
+  @override
+  String get globalSearchStoredScope =>
+      'Other rooms: only messages loaded on this device are searched';
+
+  @override
   String get messageSearchContinue => 'Continue searching';
 
   @override
@@ -2867,6 +2886,11 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String roomListNoResultsForQuery(String query) {
     return 'No rooms match “$query”';
+  }
+
+  @override
+  String roomListSearchMessages(String query) {
+    return 'Search messages for “$query”';
   }
 
   @override
@@ -8528,6 +8552,21 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get messageSearchOlderHistory => '搜索更早的历史';
 
   @override
+  String get globalSearchTitle => '搜索所有消息';
+
+  @override
+  String get globalSearchHint => '输入关键词，搜索所有房间的消息';
+
+  @override
+  String get globalSearchIndexScope => '加密房间：只搜索本设备已解密的消息';
+
+  @override
+  String get globalSearchEncryptedSkipped => '未搜索加密房间：其索引无法查找这个关键词';
+
+  @override
+  String get globalSearchStoredScope => '其他房间：只搜索本设备已加载的消息';
+
+  @override
   String get messageSearchContinue => '继续搜索';
 
   @override
@@ -9984,6 +10023,11 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   @override
   String roomListNoResultsForQuery(String query) {
     return '没有与“$query”匹配的房间';
+  }
+
+  @override
+  String roomListSearchMessages(String query) {
+    return '在消息中搜索“$query”';
   }
 
   @override

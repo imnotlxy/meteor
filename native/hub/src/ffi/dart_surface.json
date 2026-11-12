@@ -51,6 +51,8 @@
     "focused_timeline_close",
     "focused_timeline_open",
     "forward_messages",
+    "global_message_search",
+    "global_message_search_cancel",
     "ignored_users",
     "image_packs",
     "incoming_calls",

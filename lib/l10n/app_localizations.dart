@@ -2181,6 +2181,36 @@ abstract class AppLocalizations {
   /// **'Search older history'**
   String get messageSearchOlderHistory;
 
+  /// No description provided for @globalSearchTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Search all messages'**
+  String get globalSearchTitle;
+
+  /// No description provided for @globalSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Type a keyword to search the messages of all your rooms'**
+  String get globalSearchHint;
+
+  /// No description provided for @globalSearchIndexScope.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted rooms: only messages decrypted on this device are searched'**
+  String get globalSearchIndexScope;
+
+  /// No description provided for @globalSearchEncryptedSkipped.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted rooms were not searched: their index cannot look for this'**
+  String get globalSearchEncryptedSkipped;
+
+  /// No description provided for @globalSearchStoredScope.
+  ///
+  /// In en, this message translates to:
+  /// **'Other rooms: only messages loaded on this device are searched'**
+  String get globalSearchStoredScope;
+
   /// No description provided for @messageSearchContinue.
   ///
   /// In en, this message translates to:
@@ -4658,6 +4688,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No rooms match “{query}”'**
   String roomListNoResultsForQuery(String query);
+
+  /// No description provided for @roomListSearchMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'Search messages for “{query}”'**
+  String roomListSearchMessages(String query);
 
   /// No description provided for @roomListNoResultsHint.
   ///

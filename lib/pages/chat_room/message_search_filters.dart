@@ -14,28 +14,34 @@ typedef RoomMembersLoader = Future<List<RoomMember>> Function(String roomId);
 /// type filters, each shown as a chip that names its current value and can
 /// be removed on its own, plus a way to clear all filters at once.
 class MessageSearchFilterBar extends StatelessWidget {
-  final String roomId;
+  /// The room whose members the sender filter offers. Without one there is
+  /// no sender filter: a search across rooms has no one list of senders.
+  final String? roomId;
   final MessageSearchFilter filter;
   final int searchBackwardsLimit;
   final List<int> searchBackwardsLimitOptions;
 
-  /// Off for a search the homeserver ran, which covers all history.
+  /// Off for a search that has no limit to how far back it looks: one the
+  /// homeserver or an index ran.
   final bool showsSearchBackwardsLimit;
-  final ValueChanged<int> onSearchBackwardsLimitSelected;
+  final ValueChanged<int>? onSearchBackwardsLimitSelected;
   final ValueChanged<MessageSearchFilter> onFilterChanged;
-  final RoomMembersLoader loadMembers;
+  final RoomMembersLoader? loadMembers;
 
   const MessageSearchFilterBar({
     super.key,
-    required this.roomId,
+    this.roomId,
     required this.filter,
-    required this.searchBackwardsLimit,
-    required this.searchBackwardsLimitOptions,
+    this.searchBackwardsLimit = 0,
+    this.searchBackwardsLimitOptions = const [],
     this.showsSearchBackwardsLimit = true,
-    required this.onSearchBackwardsLimitSelected,
+    this.onSearchBackwardsLimitSelected,
     required this.onFilterChanged,
-    required this.loadMembers,
-  });
+    this.loadMembers,
+  }) : assert((roomId == null) == (loadMembers == null)),
+       assert(
+         !showsSearchBackwardsLimit || onSearchBackwardsLimitSelected != null,
+       );
 
   @override
   Widget build(BuildContext context) {
@@ -57,25 +63,31 @@ class MessageSearchFilterBar extends StatelessWidget {
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  if (showsSearchBackwardsLimit)
+                  if (onSearchBackwardsLimitSelected case final onSelected?
+                      when showsSearchBackwardsLimit)
                     _LookBackMenu(
                       selectedLimit: searchBackwardsLimit,
                       options: searchBackwardsLimitOptions,
-                      onSelected: onSearchBackwardsLimitSelected,
+                      onSelected: onSelected,
                     ),
-                  _FilterChipButton(
-                    icon: Icons.person_outline,
-                    label: filter.senders.isEmpty
-                        ? l10n.messageSearchFilterSender
-                        : _summary(l10n, [
-                            for (final sender in filter.senders)
-                              sender.displayName,
-                          ]),
-                    isActive: filter.senders.isNotEmpty,
-                    onPressed: () => unawaited(_pickSenders(context)),
-                    onRemoved: () =>
-                        onFilterChanged(filter.copyWith(senders: [])),
-                  ),
+                  if ((roomId, loadMembers) case (
+                    final roomId?,
+                    final loadMembers?,
+                  ))
+                    _FilterChipButton(
+                      icon: Icons.person_outline,
+                      label: filter.senders.isEmpty
+                          ? l10n.messageSearchFilterSender
+                          : _summary(l10n, [
+                              for (final sender in filter.senders)
+                                sender.displayName,
+                            ]),
+                      isActive: filter.senders.isNotEmpty,
+                      onPressed: () =>
+                          unawaited(_pickSenders(context, roomId, loadMembers)),
+                      onRemoved: () =>
+                          onFilterChanged(filter.copyWith(senders: [])),
+                    ),
                   _FilterChipButton(
                     icon: Icons.calendar_today_outlined,
                     label: filter.hasDateRange
@@ -111,7 +123,11 @@ class MessageSearchFilterBar extends StatelessWidget {
     );
   }
 
-  Future<void> _pickSenders(BuildContext context) async {
+  Future<void> _pickSenders(
+    BuildContext context,
+    String roomId,
+    RoomMembersLoader loadMembers,
+  ) async {
     final senders = await showDialog<List<RoomMember>>(
       context: context,
       builder: (context) => MessageSearchSenderPicker(

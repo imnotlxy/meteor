@@ -907,6 +907,30 @@ abstract base class AccountCommands {
   Future<void> cancelMessageSearch(String roomId) =>
       _call('message_search_cancel', {'roomId': roomId});
 
+  /// Searches every room the account is in for [query], newest first: the
+  /// encrypted ones in the local index, the others on the homeserver with
+  /// [useServerSearch] and otherwise in what this device holds of them.
+  ///
+  /// Without a [cursor] this starts a search, which ends the one before;
+  /// the cursor of a page gets the next one.
+  Future<GlobalMessageSearchPage> searchAllMessages({
+    required String query,
+    MessageSearchFilter filter = MessageSearchFilter.none,
+    required int limit,
+    bool useServerSearch = false,
+    String? cursor,
+  }) => _decode('global_message_search', {
+    'query': query,
+    'filter': filter.toJson(),
+    'limit': limit,
+    'useServerSearch': useServerSearch,
+    'cursor': cursor,
+  }, GlobalMessageSearchPage.fromJson);
+
+  /// Stops the search across rooms that is in flight, if any.
+  Future<void> cancelGlobalMessageSearch() =>
+      _call('global_message_search_cancel');
+
   Future<RoomMediaPage> roomMediaPage({
     required String roomId,
     String? anchorMessageId,

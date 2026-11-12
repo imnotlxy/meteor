@@ -35,6 +35,8 @@ import 'package:meteor/pages/room_list/detail_pane_navigator.dart';
 import 'package:meteor/pages/room_list/favourite_order.dart';
 import 'package:meteor/pages/room_list/optimistic_room_field.dart';
 import 'package:meteor/pages/room_list/room_folder_editor_page.dart';
+import 'package:meteor/pages/global_search_page.dart';
+import 'package:meteor/models/room_media.dart';
 import 'package:meteor/pages/room_list/room_folders.dart';
 import 'package:meteor/pages/room_list/room_folders_dialog.dart';
 import 'package:meteor/pages/room_list/room_list_filter.dart';
@@ -932,7 +934,56 @@ class _RoomListPageState extends State<RoomListPage>
     );
   }
 
+  /// While the search bar holds a query, the list starts with the way to
+  /// look for it in the messages too. Messages are searched on their own
+  /// page rather than in the list: every keystroke here filters the rooms,
+  /// and should not go to the homeserver as a search.
   Widget _buildRoomListBody({required bool isTwoPane}) {
+    final content = _buildRoomListContent(isTwoPane: isTwoPane);
+    final query = _searchQuery.trim();
+    if (query.isEmpty || _isLoading) {
+      return content;
+    }
+    return Column(
+      children: [
+        _SearchMessagesEntry(
+          query: query,
+          onTap: () => unawaited(_openGlobalSearch(query)),
+        ),
+        Expanded(child: content),
+      ],
+    );
+  }
+
+  Future<void> _openGlobalSearch(String query) async {
+    final found = await _pageNavigator().push<GlobalMessageSearchResult>(
+      MaterialPageRoute(
+        builder: (context) => GlobalSearchPage(
+          initialQuery: query,
+          roomOf: (roomId) {
+            final room = _findRoom(roomId);
+            return room == null
+                ? null
+                : (
+                    name: room.name,
+                    avatarUrl: room.avatarUrl,
+                    isSpace: room.isSpace,
+                  );
+          },
+        ),
+      ),
+    );
+    if (!mounted || found == null) {
+      return;
+    }
+    _showLinkedRoom(
+      _findRoom(found.roomId) ??
+          RoomSummary(id: found.roomId, name: found.roomId),
+      eventId: found.message.id,
+    );
+  }
+
+  Widget _buildRoomListContent({required bool isTwoPane}) {
     if (_isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -2801,6 +2852,34 @@ class _ChatPlaceholder extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Leads from a query in the room search bar to the messages that have it.
+class _SearchMessagesEntry extends StatelessWidget {
+  final String query;
+  final VoidCallback onTap;
+
+  const _SearchMessagesEntry({required this.query, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      leading: CircleAvatar(
+        backgroundColor: colorScheme.secondaryContainer,
+        foregroundColor: colorScheme.onSecondaryContainer,
+        child: const Icon(Icons.manage_search),
+      ),
+      title: Text(
+        context.l10n.roomListSearchMessages(query),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: onTap,
     );
   }
 }

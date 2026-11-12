@@ -258,3 +258,53 @@ class MessageSearchPage {
     );
   }
 }
+
+/// A message a search across rooms found, and the room it is in.
+class GlobalMessageSearchResult {
+  final String roomId;
+  final ChatMessage message;
+
+  const GlobalMessageSearchResult({
+    required this.roomId,
+    required this.message,
+  });
+
+  factory GlobalMessageSearchResult.fromJson(JsonMap json) {
+    return GlobalMessageSearchResult(
+      roomId: json.string('roomId'),
+      message: ChatMessage.fromJson(json['message'] as JsonMap),
+    );
+  }
+}
+
+/// One page of a search across all rooms of the account, newest first.
+class GlobalMessageSearchPage {
+  final List<GlobalMessageSearchResult> results;
+
+  /// Gets the next page; null once the search has ended.
+  final String? cursor;
+
+  /// Whether unencrypted rooms were searched in what this device holds of
+  /// them rather than on the homeserver.
+  final bool searchedStoredMessages;
+
+  /// Whether the encrypted rooms were left out: their index is missing or
+  /// cannot look for this query.
+  final bool skippedEncryptedRooms;
+
+  const GlobalMessageSearchPage({
+    required this.results,
+    this.cursor,
+    this.searchedStoredMessages = false,
+    this.skippedEncryptedRooms = false,
+  });
+
+  factory GlobalMessageSearchPage.fromJson(JsonMap json) {
+    return GlobalMessageSearchPage(
+      results: json.list('results', GlobalMessageSearchResult.fromJson),
+      cursor: json.stringOrNull('cursor'),
+      searchedStoredMessages: json.boolean('searchedStoredMessages'),
+      skippedEncryptedRooms: json.boolean('skippedEncryptedRooms'),
+    );
+  }
+}

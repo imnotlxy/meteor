@@ -1033,6 +1033,11 @@
     }
   },
   "messageSearchOlderHistory": "Search older history",
+  "globalSearchTitle": "Search all messages",
+  "globalSearchHint": "Type a keyword to search the messages of all your rooms",
+  "globalSearchIndexScope": "Encrypted rooms: only messages decrypted on this device are searched",
+  "globalSearchEncryptedSkipped": "Encrypted rooms were not searched: their index cannot look for this",
+  "globalSearchStoredScope": "Other rooms: only messages loaded on this device are searched",
   "messageSearchContinue": "Continue searching",
   "messageSearchNothingYet": "Nothing found yet. The server has older messages left to search.",
   "messageSearchFilterSender": "Sender",
@@ -1910,6 +1915,14 @@
   "roomListNoResults": "No rooms found",
   "roomListNoResultsForQuery": "No rooms match “{query}”",
   "@roomListNoResultsForQuery": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "roomListSearchMessages": "Search messages for “{query}”",
+  "@roomListSearchMessages": {
     "placeholders": {
       "query": {
         "type": "String"
