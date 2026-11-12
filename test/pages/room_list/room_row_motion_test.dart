@@ -1,3 +1,5 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -318,6 +320,94 @@ void main() {
     expectHitsWhatShows(tester);
     await tester.pump(_shift ~/ 2);
     expectHitsWhatShows(tester);
+  });
+
+  /// Where the semantics tree has the node that speaks for the row of
+  /// [name], which is the one to tap.
+  Rect semanticRect(WidgetTester tester, String name) {
+    final row = tester.getSemantics(find.text(name));
+    var rect = row.rect;
+    for (SemanticsNode? node = row; node != null; node = node.parent) {
+      if (node.transform case final transform?) {
+        rect = MatrixUtils.transformRect(transform, rect);
+      }
+    }
+    return rect;
+  }
+
+  void expectSemanticsWhereRowsShow(WidgetTester tester) {
+    for (final name in listed(tester)) {
+      expect(
+        semanticRect(tester, name).top,
+        moreOrLessEquals(top(tester, name), epsilon: 0.01),
+        reason: name,
+      );
+    }
+  }
+
+  testWidgets('a moving row is where it shows to what asks for its place, '
+      'and to the semantics tree', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await pumpPage(tester, _rooms(6));
+    final before = tops(tester);
+    final names = listed(tester);
+    double inRow(String name) => tester
+        .renderObject<RenderBox>(tile(name))
+        .globalToLocal(Offset(250, top(tester, name) + 10))
+        .dy;
+    expectSemanticsWhereRowsShow(tester);
+
+    await emitRoom(tester, _room('Room 3', _latest + 1000));
+    await tester.pump();
+    expect(tops(tester), before);
+    expectSemanticsWhereRowsShow(tester);
+    await tester.pump();
+    expect(tops(tester), before);
+    expectSemanticsWhereRowsShow(tester);
+
+    for (var step = 0; step < 3; step++) {
+      await tester.pump(_shift ~/ 4);
+      expect(top(tester, 'Room 3'), lessThan(before['Room 3']!));
+      expect(top(tester, 'Room 3'), greaterThan(before['Room 0']!));
+      expect(top(tester, 'Room 0'), greaterThan(before['Room 0']!));
+      expect(top(tester, 'Room 0'), lessThan(before['Room 1']!));
+      for (final name in names) {
+        expect(inRow(name), 10, reason: name);
+      }
+      expectSemanticsWhereRowsShow(tester);
+    }
+
+    await tester.pump(_shift);
+    await pumpEnd(tester);
+    expect(top(tester, 'Room 3'), before['Room 0']);
+    expectSemanticsWhereRowsShow(tester);
+    semantics.dispose();
+  });
+
+  testWidgets('a right click on a moving row opens the menu of that row '
+      'where the pointer is', (tester) async {
+    await pumpPage(tester, _rooms(6));
+    await emitRoom(tester, _room('Room 3', _latest + 1000));
+    await pumpChange(tester);
+    await tester.pump(_shift ~/ 2);
+    final position = tester.getCenter(tile('Room 3'));
+    expect(roomAt(tester, position), 'Room 3');
+
+    await tester.tapAt(
+      position,
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryButton,
+    );
+    await tester.pumpAndSettle();
+    final menu = tester.getRect(find.byType(IntrinsicWidth));
+    // The narrow window leaves the menu no room to the pointer's right.
+    expect(menu.top, position.dy);
+    expect(menu.left, lessThan(position.dx));
+    expect(menu.right, greaterThan(position.dx));
+
+    await tester.tap(find.text('Mark as unread'));
+    await tester.pumpAndSettle();
+    expect(native.commands.last.args['roomId'], '!room-3:localhost');
   });
 
   testWidgets('a row that moves again mid-way goes on from where it is', (
@@ -765,6 +855,7 @@ void main() {
 
     testWidgets('to rows still moving when the search changes without '
         'changing what it finds', (tester) async {
+      final semantics = tester.ensureSemantics();
       await pumpPage(tester, _rooms(5));
       await tester.enterText(find.byType(TextField), 'roo');
       await tester.pump(const Duration(milliseconds: 250));
@@ -795,8 +886,10 @@ void main() {
       expect(top(tester, 'Room 3'), before['Room 0']);
       expect(top(tester, 'Room 0'), before['Room 1']);
       expect(top(tester, 'Room 2'), before['Room 3']);
+      expectSemanticsWhereRowsShow(tester);
       await tester.pump();
       expectStill(tester);
+      semantics.dispose();
     });
 
     testWidgets('when the search leaves no room', (tester) async {

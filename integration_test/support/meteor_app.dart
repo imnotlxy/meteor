@@ -280,6 +280,10 @@ class MeteorApp {
   /// which opens a message's or a room's menu on desktop. A touch with the
   /// secondary button, which no device sends, never let go of a room tile
   /// whose menu it opened, so that the tile took no second right-click.
+  ///
+  /// The click lands where the last frame showed [finder], and only once
+  /// nothing covers it there: a room list row on its way to a new place
+  /// passes under others, which would take the click instead.
   Future<void> secondaryTap(Finder finder) async {
     await waitFor(finder);
     final mouse = TestPointer(
@@ -289,7 +293,8 @@ class MeteorApp {
       kSecondaryButton,
     );
     await _touch(mouse.addPointer(location: _tester.getCenter(finder)));
-    // The frame the mouse arrived with may have moved what it aims at, as a
+    await waitFor(finder.hitTestable());
+    // The frames the mouse arrived with may have moved what it aims at, as a
     // message moves while the composer closes over what it replied to. The
     // button goes down where the target is on the screen now, with no frame
     // in between: a hand follows what it sees.

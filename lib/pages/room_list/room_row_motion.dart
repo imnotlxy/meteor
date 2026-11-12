@@ -551,8 +551,8 @@ class _RenderRowShift extends RenderProxyBox {
       return;
     }
     if (attached) {
-      _progress.removeListener(markNeedsPaint);
-      value.addListener(markNeedsPaint);
+      _progress.removeListener(_showShift);
+      value.addListener(_showShift);
     }
     _progress = value;
   }
@@ -568,6 +568,14 @@ class _RenderRowShift extends RenderProxyBox {
       _awaitsStart = false;
     }
     markNeedsPaint();
+  }
+
+  /// The semantics tree has the row where [applyPaintTransform] puts it,
+  /// and only looks again when told to. A move that begins or is given up
+  /// needs no telling, as [progress] starts or ends with it.
+  void _showShift() {
+    markNeedsPaint();
+    markNeedsSemanticsUpdate();
   }
 
   /// Whether painting found the row away from where it was, so that
@@ -627,12 +635,12 @@ class _RenderRowShift extends RenderProxyBox {
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
-    _progress.addListener(markNeedsPaint);
+    _progress.addListener(_showShift);
   }
 
   @override
   void detach() {
-    _progress.removeListener(markNeedsPaint);
+    _progress.removeListener(_showShift);
     super.detach();
   }
 
