@@ -9,7 +9,8 @@
 use super::calls_keeper::{Control, Keeper, Lease, left_before_joining};
 use super::calls_media::{MediaInput, MediaKeys};
 use super::calls_ringing::{
-    RingingCalls, answer_ringing, declines_of, publish_incoming_calls, ring_others,
+    RingingCalls, answer_ringing, answers_pushed_ring, declines_of, publish_incoming_calls,
+    ring_others,
 };
 use super::calls_view::{
     Capabilities, OwnStatus, RoomCall, intent_of, next_change, read_stored_call, ring_change,
@@ -925,7 +926,7 @@ async fn prepare(session: &Arc<Session>, room: &RoomId) -> Result<Prepared, HubE
         user_id: &own_user_id,
         device_id: &device_id,
     };
-    let starting = !call.is_ongoing(own);
+    let starting = !call.is_ongoing(own) && !answers_pushed_ring(session, room);
     let left_behind = sticky_left_behind(&call.members.members, own, None);
     if !call.slot.allows_joining(!starting) {
         return Err(HubError::new(

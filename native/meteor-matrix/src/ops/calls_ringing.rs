@@ -623,6 +623,18 @@ pub(crate) fn pushed_ring(
     Some((ring.raw.clone(), ring.expires_at))
 }
 
+/// Whether a join of `room_id` answers a ring that a push told of: the
+/// server showed the caller in the call then, whatever sync told so far.
+pub(crate) fn answers_pushed_ring(session: &Session, room_id: &RoomId) -> bool {
+    let now = now();
+    let ringing_calls = &session.calls.ringing;
+    let answered = ringing_calls.answered_now(now);
+    let pushed = ringing_calls.pushed();
+    pushed.iter().any(|(event_id, ring)| {
+        ring.room_id == room_id && ring.expires_at > now && answered.contains(event_id)
+    })
+}
+
 /// Changes each time the session works out which calls ring.
 pub(crate) fn ringing_worked_out(session: &Session) -> tokio::sync::watch::Receiver<u64> {
     session.calls.ringing.worked_out()

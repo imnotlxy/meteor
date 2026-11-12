@@ -2515,6 +2515,48 @@ async fn a_call_a_push_rang_ahead_of_sync_is_answered_and_joined() {
 }
 
 #[tokio::test]
+async fn a_call_a_push_rang_ahead_of_sync_is_joined_in_a_room_without_a_slot() {
+    let (app, account, mut heard) =
+        in_room("calls-ring-answer-no-slot", Vec::new(), STATE_ONLY, 0).await;
+    let ring = bobs_notification("$ring", "ring");
+    let state = vec![
+        member(ALICE, "join", None),
+        member(BOB, "join", None),
+        bobs_membership(),
+    ];
+    let mut room = new_room(state, false);
+    room["timeline"] = json!([ring]);
+    {
+        let mut server = app.server.state();
+        for _ in 0..2 {
+            let looked_at = json!({ "rooms": { ROOM: room } });
+            server.push_room_responses.push_back(looked_at);
+        }
+    }
+    answering(&app, move |line, _| {
+        looked_up_event(line)
+            .is_some_and(|event_id| event_id == "$ring")
+            .then(|| Route::ok(ring.clone()))
+    });
+    let scope = crate::notify::NotificationScope {
+        app_dir: app.dir.to_path_buf(),
+        account_id: account.dir().id().map(str::to_owned),
+    };
+    let running = account.clone();
+    let resolving = crate::notify::Resolving::default();
+    let pushed =
+        crate::notify::fetch(scope, ROOM, "$ring", resolving, &|_| Some(running.clone())).await;
+    assert!(pushed.ringing.is_some(), "{:?}", pushed.error);
+
+    let goes_on = answer_call(&account, ROOM, "$ring").await;
+    let joined = join_call(&account, ROOM, CallIntentData::Audio).await;
+
+    assert_eq!(goes_on.ok(), Some(true));
+    assert!(joined.is_ok(), "{:?}", joined.err());
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+}
+
+#[tokio::test]
 async fn a_call_answered_here_does_not_ring_again_when_hung_up_before_joining() {
     let mut state = open_slot();
     state.push(bobs_membership());
