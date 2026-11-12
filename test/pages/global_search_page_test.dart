@@ -664,6 +664,53 @@ void main() {
     );
   });
 
+  testWidgets('a lookup that failed is not asked again by the page', (
+    tester,
+  ) async {
+    final native = SyncEventsNative();
+    final profiles = SearchSenderProfiles();
+    addTearDown(profiles.dispose);
+    final search = await _open(
+      tester,
+      [
+        _page([_found(r'$one')]),
+      ],
+      senders: _sendersWithUnnamed(native, profiles),
+      native: native,
+    );
+    native.responses['room_member_profiles'] = const NativeCommandResult(
+      ok: false,
+      error: 'offline',
+      json: null,
+      bytes: null,
+      errorCode: 'network',
+    );
+
+    await tester.tap(find.text('Sender'));
+    await tester.pumpAndSettle();
+    expect(native.argsOf('room_member_profiles'), hasLength(1));
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(MessageSearchSenderPicker),
+        matching: find.byType(TextField),
+      ),
+      'q',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sender'));
+    await tester.pumpAndSettle();
+
+    expect(_offered('quiet'), findsOneWidget);
+    expect(
+      search.native.argsOf('room_member_profiles'),
+      hasLength(1),
+      reason: 'neither searching nor opening the picker again asks again',
+    );
+  });
+
   testWidgets('the chip names a sender picked before the lookup ended', (
     tester,
   ) async {

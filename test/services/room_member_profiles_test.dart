@@ -8,13 +8,14 @@ import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/room_member_profiles.dart';
 
 /// Answers each `room_member_profiles` lookup with the next of [answers]:
-/// the user ids to find, and those whose lookup failed.
+/// the user ids to find, and those whose lookup failed; or nothing for the
+/// whole lookup to fail.
 class _LookupNative extends MeteorNative {
   _LookupNative() : super.forTesting();
 
   final List<List<String>> lookups = [];
   final List<String> rooms = [];
-  final List<Completer<(List<String>, List<String>)>> answers = [];
+  final List<Completer<(List<String>, List<String>)?>> answers = [];
 
   @override
   Stream<NativeEvent> get events => const Stream.empty();
@@ -29,9 +30,19 @@ class _LookupNative extends MeteorNative {
     expect(name, 'room_member_profiles');
     lookups.add((args['userIds']! as List).cast<String>());
     rooms.add(args['roomId']! as String);
-    final answer = Completer<(List<String>, List<String>)>();
+    final answer = Completer<(List<String>, List<String>)?>();
     answers.add(answer);
-    final (found, failed) = await answer.future;
+    final answered = await answer.future;
+    if (answered == null) {
+      return const NativeCommandResult(
+        ok: false,
+        error: 'offline',
+        json: null,
+        bytes: null,
+        errorCode: 'network',
+      );
+    }
+    final (found, failed) = answered;
     return NativeCommandResult(
       ok: true,
       error: null,
@@ -171,4 +182,81 @@ void main() {
       expect(native.lookups, hasLength(2), reason: 'found or without one');
     },
   );
+
+  group('search senders asked for once', () {
+    MessageSender unnamed(String userId) => MessageSender(
+      profile: RoomMemberProfile(userId: userId, displayName: userId),
+      profileRoomId: '!spoke:x',
+    );
+    RoomMemberProfile shown(SearchSenderProfiles profiles, String userId) =>
+        profiles.resolve(RoomMemberProfile(userId: userId, displayName: '?'));
+
+    testWidgets('are not asked again after part of a lookup failed', (
+      tester,
+    ) async {
+      final profiles = SearchSenderProfiles()
+        ..learn([unnamed('@a:x'), unnamed('@b:x')]);
+      addTearDown(profiles.dispose);
+      var notifications = 0;
+      profiles.addListener(() => notifications++);
+
+      profiles
+        ..requestShown('@a:x')
+        ..requestShown('@b:x');
+      await tester.pump();
+      native.answers.single.complete((['@a:x'], ['@b:x']));
+      await tester.pump();
+      // The rows rebuilt in the frame after the profile found.
+      profiles
+        ..requestShown('@a:x')
+        ..requestShown('@b:x');
+      await tester.pump();
+
+      expect(notifications, 1);
+      expect(shown(profiles, '@a:x').displayName, 'N @a:x');
+      expect(native.lookups, [
+        ['@a:x', '@b:x'],
+      ]);
+    });
+
+    testWidgets('are not asked again after the whole lookup failed', (
+      tester,
+    ) async {
+      final profiles = SearchSenderProfiles()..learn([unnamed('@a:x')]);
+      addTearDown(profiles.dispose);
+
+      profiles.requestShown('@a:x');
+      await tester.pump();
+      native.answers.single.complete(null);
+      await tester.pump();
+      profiles.requestShown('@a:x');
+      await tester.pump();
+
+      expect(native.lookups, hasLength(1));
+    });
+
+    testWidgets('still show a profile the room store gets for others', (
+      tester,
+    ) async {
+      final profiles = SearchSenderProfiles()..learn([unnamed('@a:x')]);
+      addTearDown(profiles.dispose);
+      var notifications = 0;
+      profiles.addListener(() => notifications++);
+
+      profiles.requestShown('@a:x');
+      await tester.pump();
+      native.answers.single.complete((<String>[], ['@a:x']));
+      await tester.pump();
+
+      final roomPage = RoomMemberProfileStore.acquire('!spoke:x');
+      addTearDown(roomPage.release);
+      roomPage.request(['@a:x']);
+      expect(native.lookups, hasLength(2), reason: 'the store still retries');
+      native.answers.last.complete((['@a:x'], <String>[]));
+      await tester.pump();
+
+      expect(notifications, 1);
+      expect(shown(profiles, '@a:x').displayName, 'N @a:x');
+    });
+  });
 }

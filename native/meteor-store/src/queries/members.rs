@@ -28,9 +28,16 @@ pub struct RoomMate {
     pub unnamed_in: Option<OwnedRoomId>,
 }
 
-/// How many of the messages stored last tell who was in touch lately: enough
-/// to order the people one talks to, without reading all of a large store.
-const MESSAGES_TELLING_OF_CONTACT: u32 = 5000;
+/// How many of the messages sent last tell who was in touch lately: enough to
+/// order the people one talks to, without reading all of a large store. By
+/// when they were sent, as backfilled history is stored after them.
+pub(crate) const MESSAGES_TELLING_OF_CONTACT: u32 = 5000;
+
+/// The messages sent last, at most `?3` of them.
+pub(crate) const MESSAGES_SENT_LAST_SQL: &str = "
+    SELECT room_id, sender, ts FROM events
+    WHERE type IN ('m.room.message', 'm.room.encrypted', 'm.sticker')
+    ORDER BY ts DESC LIMIT ?3";
 
 const MEMBER_COLUMNS: &str = "room_id, user_id, membership, display_name, avatar, power";
 
@@ -68,20 +75,17 @@ impl ReadTx<'_> {
     }
 
     /// The people in the joined rooms whose name or user ID contains
-    /// `search`, which is lowercase, or all of them for an empty one; at
-    /// most `limit`. Lazy loading leaves members out, so whoever spoke there
+    /// `search`, in any case, or all of them for an empty one; at most
+    /// `limit`. Lazy loading leaves members out, so whoever spoke there
     /// lately is among them without a membership, and then without a name.
-    /// Those last in touch come first: whoever sent one of the events stored
-    /// last, and whoever is in a direct chat one of them was sent in. The others follow by name, those of direct chats first.
-    /// Named as in a room they have a name in, a direct chat if there is
-    /// one: SQLite reads the other columns from the row its one `MAX` picked.
+    /// Those last in touch come first: whoever sent one of the messages sent
+    /// last, and whoever is in a direct chat one of them was sent in. The
+    /// others follow by name, those of direct chats first. Named as in a
+    /// room they have a name in, a direct chat if there is one: SQLite reads
+    /// the other columns from the row its one `MAX` picked.
     pub fn room_mates(&self, search: &str, limit: u32) -> Result<Vec<RoomMate>, StoreError> {
-        let mut statement = self.connection.prepare_cached(
-            "WITH recent AS (
-                 SELECT room_id, sender, ts FROM events
-                 WHERE type IN ('m.room.message', 'm.room.encrypted', 'm.sticker')
-                 ORDER BY rowid DESC LIMIT ?3
-             ),
+        let mut statement = self.connection.prepare_cached(&format!(
+            "WITH recent AS ({MESSAGES_SENT_LAST_SQL}),
              contact AS (
                  SELECT user_id, MAX(ts) AS ts FROM (
                      SELECT recent.sender AS user_id, recent.ts
@@ -122,23 +126,25 @@ impl ReadTx<'_> {
              LEFT JOIN contact ON contact.user_id = people.user_id
              LEFT JOIN spoke ON spoke.user_id = people.user_id
              WHERE ?1 = ''
-                OR instr(lower(people.user_id), ?1) > 0
-                OR instr(lower(coalesce(people.display_name, '')), ?1) > 0
+                OR instr(unicode_lower(people.user_id), ?1) > 0
+                OR instr(unicode_lower(coalesce(people.display_name, '')), ?1) > 0
              GROUP BY people.user_id
              ORDER BY contact_ts IS NULL, contact_ts DESC, in_direct DESC,
-                      lower(coalesce(people.display_name, substr(people.user_id, 2))),
+                      unicode_lower(coalesce(people.display_name, substr(people.user_id, 2))),
                       people.user_id
-             LIMIT ?2",
-        )?;
-        let rows =
-            statement.query_map(params![search, limit, MESSAGES_TELLING_OF_CONTACT], |row| {
+             LIMIT ?2"
+        ))?;
+        let rows = statement.query_map(
+            params![search.to_lowercase(), limit, MESSAGES_TELLING_OF_CONTACT],
+            |row| {
                 Ok(RoomMate {
                     user_id: row.get::<_, Parsed<_>>(0)?.0,
                     display_name: row.get(1)?,
                     avatar: row.get::<_, Option<String>>(2)?.map(OwnedMxcUri::from),
                     unnamed_in: row.get::<_, Option<Parsed<_>>>(6)?.map(|parsed| parsed.0),
                 })
-            })?;
+            },
+        )?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 }

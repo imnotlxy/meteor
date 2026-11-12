@@ -150,13 +150,16 @@ class RoomMemberProfileStore extends ChangeNotifier {
 
 /// The names and avatars of the people a search across rooms offers whom
 /// the device knows only by user id, because lazy loading left out their
-/// membership: each is looked up when shown, in the room they spoke in,
-/// through that room's [RoomMemberProfileStore], which asks once per user.
+/// membership: each is looked up when first shown, in the room they spoke
+/// in, through that room's [RoomMemberProfileStore]. Asked once for as long
+/// as the page searches, even when the lookup failed, while a profile the
+/// store gets later, e.g. for the room's own page, still shows.
 ///
 /// Owned by the page that searches: [dispose] releases the stores.
 class SearchSenderProfiles extends ChangeNotifier {
   final Map<String, String> _roomOf = {};
   final Map<String, RoomMemberProfileStore> _stores = {};
+  final Set<String> _asked = {};
 
   /// Notes where to look up those of [senders] without a profile.
   void learn(Iterable<MessageSender> senders) {
@@ -174,10 +177,10 @@ class SearchSenderProfiles extends ChangeNotifier {
   }
 
   /// Looks [userId] up, along with the others shown in the same frame, if
-  /// they are one to look up.
+  /// they are one to look up and were not asked for before.
   void requestShown(String userId) {
     final roomId = _roomOf[userId];
-    if (roomId == null) {
+    if (roomId == null || !_asked.add(userId)) {
       return;
     }
     _stores

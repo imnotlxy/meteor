@@ -6,6 +6,7 @@ use super::{
         events_missing_session_sql, messages_newest_first_sql, related_events_sql,
         thread_events_sql,
     },
+    members::{MESSAGES_SENT_LAST_SQL, MESSAGES_TELLING_OF_CONTACT},
     rooms::{ROOMS_NEEDING_BACKFILL_SQL, ROOMS_UPGRADED_FROM_SQL, ROOMS_UPGRADED_TO_SQL},
 };
 use crate::{
@@ -498,6 +499,89 @@ async fn room_mates_come_by_last_contact_then_direct_chats_then_name() -> TestRe
     assert_eq!(ids(&named), ["@carol:server"]);
     assert_eq!(ids(&by_id), ["@adam:server"]);
     assert_eq!(ids(&few), ["@carol:server", "@me:server"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn room_mates_last_in_touch_stay_first_after_old_history_is_backfilled() -> TestResult {
+    let fixture = fixture().await?;
+    let group = room_id!("!group:server");
+    let rows = vec![RoomRow {
+        is_direct: false,
+        ..room(group.to_owned())
+    }];
+    let members = vec![
+        mate(group, "@me:server", Some("Me"))?,
+        mate(group, "@archivist:server", Some("Archivist"))?,
+    ];
+    // Today's message is stored first, then more history than is read.
+    let mut events = vec![sent(group, "$today", "@unloaded:server", 1_000_000)?];
+    for ts in 1..=MESSAGES_TELLING_OF_CONTACT + 1 {
+        events.push(sent(group, &format!("$old{ts}"), "@archivist:server", ts)?);
+    }
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            for row in &rows {
+                tx.put_room(row)?;
+            }
+            for member in &members {
+                tx.put_member(member)?;
+            }
+            for event in &events {
+                tx.put_event(event)?;
+            }
+            Ok(())
+        })
+        .await?;
+
+    let mates = fixture.store.read(|tx| tx.room_mates("", 50)).await?;
+
+    let firsts: Vec<_> = mates
+        .iter()
+        .map(|mate| (mate.user_id.as_str(), mate.unnamed_in.as_deref()))
+        .collect();
+    assert_eq!(
+        firsts,
+        [
+            ("@unloaded:server", Some(group)),
+            ("@archivist:server", None),
+            ("@me:server", None),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn room_mates_match_names_in_any_case_of_any_script() -> TestResult {
+    let fixture = fixture().await?;
+    let group = room_id!("!group:server");
+    let rows = vec![room(group.to_owned())];
+    let members = vec![
+        mate(group, "@elodie:server", Some("Élodie"))?,
+        mate(group, "@other:server", Some("Odile"))?,
+    ];
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            for row in &rows {
+                tx.put_room(row)?;
+            }
+            for member in &members {
+                tx.put_member(member)?;
+            }
+            Ok(())
+        })
+        .await?;
+
+    for search in ["élodie", "Élodie", "ÉLOD"] {
+        let found = fixture
+            .store
+            .read(move |tx| tx.room_mates(search, 1))
+            .await?;
+        let ids: Vec<_> = found.iter().map(|mate| mate.user_id.as_str()).collect();
+        assert_eq!(ids, ["@elodie:server"], "{search}");
+    }
     Ok(())
 }
 
@@ -1588,6 +1672,7 @@ async fn the_hot_lookups_use_their_index() -> TestResult {
         (related_events_sql(), "events_rel"),
         (thread_events_sql(), "events_thread"),
         (messages_newest_first_sql(), "events_messages_by_time"),
+        (MESSAGES_SENT_LAST_SQL.to_owned(), "events_contact_by_time"),
         (EVENT_POSITION_SQL.to_owned(), "chunk_events_event"),
         (last_chunk_sql(), "chunks_tail"),
         (gap_with_token_sql(), "chunks_gap"),
