@@ -8487,12 +8487,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String messageListTypingOne(String name) {
-    return '$name 正在输入…';
+    return '$name 正在输入';
   }
 
   @override
   String messageListTypingTwo(String first, String second) {
-    return '$first 和 $second 正在输入…';
+    return '$first 和 $second 正在输入';
   }
 
   @override
@@ -8500,7 +8500,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$first、$second 和另外 $count 人正在输入…',
+      other: '$first、$second 和另外 $count 人正在输入',
     );
     return '$_temp0';
   }

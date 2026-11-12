@@ -232,7 +232,10 @@ class _TypingIndicator extends StatefulWidget {
       TypingDots.dotDiameter * TypingDots.dotCount +
       TypingDots.dotGap * (TypingDots.dotCount - 1) +
       dotsBubbleHorizontalPadding * 2;
-  static const double dotsGap = 8;
+
+  /// Wide enough that, over a background, the surface behind the names
+  /// leaves the dots their own bubble.
+  static const double dotsGap = ChatBackgroundLabelBackdrop.horizontalReach + 6;
   static const Duration transition = Duration(milliseconds: 180);
 
   final List<String> typingUsers;
@@ -345,40 +348,33 @@ class _TypingIndicatorState extends State<_TypingIndicator>
     final colorScheme = theme.colorScheme;
     return Row(
       children: [
+        Container(
+          width: _TypingIndicator.dotsBubbleWidth,
+          height: _TypingIndicator.dotsBubbleHeight,
+          alignment: Alignment.center,
+          decoration: ShapeDecoration(
+            color: colorScheme.surfaceContainerHigh,
+            shape: const StadiumBorder(),
+          ),
+          child: ValueListenableBuilder<bool>(
+            valueListenable: widget.isOnScreen,
+            builder: (context, isOnScreen, dots) =>
+                TickerMode(enabled: isOnScreen, child: dots!),
+            child: TypingDots(color: colorScheme.onSurfaceVariant),
+          ),
+        ),
+        const SizedBox(width: _TypingIndicator.dotsGap),
         Flexible(
           child: ChatBackgroundLabelBackdrop(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: _TypingIndicator.dotsBubbleWidth,
-                  height: _TypingIndicator.dotsBubbleHeight,
-                  alignment: Alignment.center,
-                  decoration: ShapeDecoration(
-                    color: colorScheme.surfaceContainerHigh,
-                    shape: const StadiumBorder(),
-                  ),
-                  child: ValueListenableBuilder<bool>(
-                    valueListenable: widget.isOnScreen,
-                    builder: (context, isOnScreen, dots) =>
-                        TickerMode(enabled: isOnScreen, child: dots!),
-                    child: TypingDots(color: colorScheme.onSurfaceVariant),
-                  ),
+            child: Text(
+              text,
+              style: scaledChatTextStyleOrNull(
+                theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w500,
                 ),
-                const SizedBox(width: _TypingIndicator.dotsGap),
-                Flexible(
-                  child: Text(
-                    text,
-                    style: scaledChatTextStyleOrNull(
-                      theme.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                        fontWeight: FontWeight.w500,
-                      ),
-                      widget.chatFontScale,
-                    ),
-                  ),
-                ),
-              ],
+                widget.chatFontScale,
+              ),
             ),
           ),
         ),

@@ -191,6 +191,9 @@ Color? chatBackgroundImageScrim(
 class ChatBackgroundLabelBackdrop extends StatelessWidget {
   const ChatBackgroundLabelBackdrop({required this.child, super.key});
 
+  /// How far the surface reaches beside [child], into whatever sits next to it.
+  static const double horizontalReach = 8;
+
   final Widget child;
 
   @override
@@ -212,7 +215,6 @@ class ChatBackgroundLabelBackdrop extends StatelessWidget {
 class _LabelBackdropPainter extends CustomPainter {
   const _LabelBackdropPainter(this.color);
 
-  static const _horizontalOutset = 8.0;
   static const _verticalOutset = 2.0;
   static const _radius = Radius.circular(10);
 
@@ -223,9 +225,13 @@ class _LabelBackdropPainter extends CustomPainter {
     final box = (Offset.zero & size).inflate(_verticalOutset);
     canvas.drawRRect(
       RRect.fromLTRBR(
-        box.left - _horizontalOutset + _verticalOutset,
+        box.left -
+            ChatBackgroundLabelBackdrop.horizontalReach +
+            _verticalOutset,
         box.top,
-        box.right + _horizontalOutset - _verticalOutset,
+        box.right +
+            ChatBackgroundLabelBackdrop.horizontalReach -
+            _verticalOutset,
         box.bottom,
         _radius,
       ),

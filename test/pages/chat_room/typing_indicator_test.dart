@@ -1,10 +1,15 @@
+import 'dart:io';
+
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/chat_background.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
+import 'package:meteor/services/chat_backgrounds.dart';
+import 'package:meteor/widgets/chat_background.dart';
 import 'package:meteor/widgets/typing_dots.dart';
 
 import '../../support/silent_native.dart';
@@ -45,6 +50,8 @@ void main() {
     int messageCount = 1,
     bool disableAnimations = false,
     TextScaler textScaler = TextScaler.noScaling,
+    Locale locale = const Locale('en'),
+    bool overBackground = false,
   }) async {
     tester.view.physicalSize = const Size(_viewWidth, 800);
     tester.view.devicePixelRatio = 1;
@@ -53,6 +60,7 @@ void main() {
       MaterialApp(
         localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: appSupportedLocales,
+        locale: locale,
         home: Builder(
           builder: (context) => MediaQuery(
             data: MediaQuery.of(context).copyWith(
@@ -63,13 +71,16 @@ void main() {
               body: Builder(
                 builder: (context) {
                   listContext = context;
-                  return messageListForTesting(
+                  final list = messageListForTesting(
                     messages: _messages(messageCount),
                     scrollController: scrollController,
                     selection: _selection,
                     onOpenThread: (_) {},
                     typingUsers: typingUsers,
                   );
+                  return overBackground
+                      ? ChatBackgroundLayer(roomId: _roomId, child: list)
+                      : list;
                 },
               ),
             ),
@@ -231,6 +242,95 @@ void main() {
     expect(runningTickers(), 1);
   });
 
+  group('the names end without an ellipsis, as the dots stand for it,', () {
+    const groups = {
+      'one person': ['alice'],
+      'two people': ['alice', 'bob'],
+      'many people': ['alice', 'bob', 'carol', 'dave'],
+    };
+    for (final locale in appSupportedLocales) {
+      for (final MapEntry(key: name, value: users) in groups.entries) {
+        testWidgets('for $name in $locale', (tester) async {
+          for (final disableAnimations in [false, true]) {
+            await pumpList(
+              tester,
+              users,
+              locale: locale,
+              disableAnimations: disableAnimations,
+            );
+            await tester.pump(_transition);
+            final names = tester
+                .widget<Text>(
+                  find.descendant(of: typingRow, matching: find.byType(Text)),
+                )
+                .data!;
+            expect(names, contains(users.first));
+            expect(names.trimRight(), isNot(endsWith('…')));
+            expect(names.trimRight(), isNot(endsWith('...')));
+            expect(names.trimRight(), isNot(endsWith('.')));
+          }
+        });
+      }
+    }
+  });
+
+  group('over a background', () {
+    late Directory backgrounds;
+    final store = ChatBackgroundStore.instance;
+
+    setUp(() async {
+      backgrounds = await Directory.systemTemp.createTemp('typing_background');
+      await store.reload(directory: () async => backgrounds.path);
+      await store.setAccountBackground(
+        const PresetChatBackground(ChatBackgroundPreset.primaryToTertiary),
+      );
+    });
+    tearDown(() async {
+      store.clear();
+      await backgrounds.delete(recursive: true);
+    });
+
+    testWidgets('the dots keep a bubble of their own beside the names', (
+      tester,
+    ) async {
+      await pumpList(tester, const ['alice'], overBackground: true);
+      await tester.pump(_transition);
+
+      final names = find.text('alice is typing');
+      expect(
+        find.ancestor(
+          of: names,
+          matching: find.byType(ChatBackgroundLabelBackdrop),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.ancestor(
+          of: find.byType(TypingDots),
+          matching: find.byType(ChatBackgroundLabelBackdrop),
+        ),
+        findsNothing,
+      );
+
+      final bubble = find
+          .ancestor(
+            of: find.byType(TypingDots),
+            matching: find.byType(Container),
+          )
+          .first;
+      final decoration =
+          tester.widget<Container>(bubble).decoration! as ShapeDecoration;
+      expect(
+        decoration.color,
+        Theme.of(listContext).colorScheme.surfaceContainerHigh,
+      );
+      final backdropLeft =
+          tester.getTopLeft(names).dx -
+          ChatBackgroundLabelBackdrop.horizontalReach;
+      expect(backdropLeft - tester.getTopRight(bubble).dx, greaterThan(4));
+    });
+  });
+
   testWidgets('the dots rest where tickers are off', (tester) async {
     Widget dots({required bool enabled}) => TickerMode(
       enabled: enabled,
@@ -254,3 +354,4 @@ void main() {
 }
 
 final _selection = MessageSelectionController();
+const _roomId = '!room:localhost';
