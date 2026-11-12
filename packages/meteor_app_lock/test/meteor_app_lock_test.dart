@@ -83,7 +83,7 @@ void main() {
     ]) {
       debugDefaultTargetPlatformOverride = platform;
       expect(MeteorAppLock.coversContent, isFalse);
-      await MeteorAppLock.showContent();
+      await MeteorAppLock.showContent(covering: 1);
     }
     expect(calls, isEmpty);
 
@@ -91,8 +91,29 @@ void main() {
       debugDefaultTargetPlatformOverride = platform;
       calls.clear();
       expect(MeteorAppLock.coversContent, isTrue);
-      await MeteorAppLock.showContent();
+      await MeteorAppLock.showContent(covering: 4);
       expect(calls.single.method, 'showContent');
+      expect(calls.single.arguments, {'covering': 4});
     }
+  });
+
+  test('knows the covering the plugin began last', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    Future<void> covered(int covering) => TestDefaultBinaryMessengerBinding
+        .instance
+        .defaultBinaryMessenger
+        .handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(MethodCall('covered', covering)),
+          (_) {},
+        );
+    MeteorAppLock.forgetCovering();
+    expect(MeteorAppLock.covering, isNull);
+
+    await MeteorAppLock.hideFromAppSwitcher(true);
+    await covered(1);
+    expect(MeteorAppLock.covering, 1);
+    await covered(2);
+    expect(MeteorAppLock.covering, 2);
   });
 }

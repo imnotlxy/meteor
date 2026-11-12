@@ -20,25 +20,28 @@ func enabledCover() -> ContentCover {
 
 do {
   var cover = ContentCover()
-  cover.resignedActive()
+  let covering = cover.resignedActive()
   check("nothing is covered while the lock is off", !cover.isCovering)
+  check("and what is not a covering has no number", covering == nil)
 }
 
 do {
   var cover = enabledCover()
   check("an active app is not covered", !cover.isCovering)
-  cover.resignedActive()
+  let covering = cover.resignedActive()
   check("resigning active covers", cover.isCovering)
   cover.becameActive()
   check("becoming active alone does not uncover", cover.isCovering)
-  cover.showContent()
+  cover.showContent(covering: nil)
+  check("nor does a covering nobody numbered come off", cover.isCovering)
+  cover.showContent(covering: covering)
   check("Flutter uncovers once the app is active", !cover.isCovering)
 }
 
 do {
   var cover = enabledCover()
-  cover.resignedActive()
-  cover.showContent()
+  let covering = cover.resignedActive()
+  cover.showContent(covering: covering)
   check("what Flutter said while not active does not count", cover.isCovering)
   cover.becameActive()
   check("nor later, once the app is active", cover.isCovering)
@@ -46,17 +49,33 @@ do {
 
 do {
   var cover = enabledCover()
-  cover.resignedActive()
+  let covering = cover.resignedActive()
   cover.becameActive()
-  cover.showContent()
-  cover.resignedActive()
+  cover.showContent(covering: covering)
+  _ = cover.resignedActive()
   cover.becameActive()
   check("every time away covers anew", cover.isCovering)
 }
 
 do {
   var cover = enabledCover()
-  cover.resignedActive()
+  let earlier = cover.resignedActive()
+  cover.becameActive()
+  let latest = cover.resignedActive()
+  cover.becameActive()
+  check("every covering has a number of its own", earlier != latest)
+  cover.showContent(covering: earlier)
+  check(
+    "what Flutter says about an earlier return does not uncover this one",
+    cover.isCovering
+  )
+  cover.showContent(covering: latest)
+  check("what it says about this one does", !cover.isCovering)
+}
+
+do {
+  var cover = enabledCover()
+  _ = cover.resignedActive()
   cover.isEnabled = false
   check("turning the lock off uncovers", !cover.isCovering)
 }

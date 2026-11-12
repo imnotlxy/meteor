@@ -22,12 +22,21 @@ public final class MeteorAppLockPlugin: NSObject, FlutterPlugin {
       name: "cc.lxy.meteor/app_lock",
       binaryMessenger: messenger
     )
-    registrar.addMethodCallDelegate(MeteorAppLockPlugin(), channel: channel)
+    registrar.addMethodCallDelegate(MeteorAppLockPlugin(channel: channel), channel: channel)
   }
 
   #if os(iOS)
-  private let switcherCover = AppSwitcherCover()
+  private let switcherCover: AppSwitcherCover
   #endif
+
+  private init(channel: FlutterMethodChannel) {
+    #if os(iOS)
+    switcherCover = AppSwitcherCover { [weak channel] covering in
+      channel?.invokeMethod("covered", arguments: covering)
+    }
+    #endif
+    super.init()
+  }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let arguments = call.arguments as? [String: Any] ?? [:]
@@ -48,7 +57,7 @@ public final class MeteorAppLockPlugin: NSObject, FlutterPlugin {
       result(nil)
     case "showContent":
       #if os(iOS)
-      switcherCover.showContent()
+      switcherCover.showContent(covering: arguments["covering"] as? Int)
       #endif
       result(nil)
     default:
@@ -121,8 +130,10 @@ private final class AppSwitcherCover {
   private var state = ContentCover()
   private var covers: [UIView] = []
   private var observers: [NSObjectProtocol] = []
+  private let onCovered: (Int) -> Void
 
-  init() {
+  init(onCovered: @escaping (Int) -> Void) {
+    self.onCovered = onCovered
     let center = NotificationCenter.default
     observers = [
       center.addObserver(
@@ -130,8 +141,10 @@ private final class AppSwitcherCover {
         object: nil,
         queue: .main
       ) { [weak self] _ in
-        self?.state.resignedActive()
-        self?.apply()
+        guard let self else { return }
+        let covering = self.state.resignedActive()
+        self.apply()
+        if let covering { self.onCovered(covering) }
       },
       center.addObserver(
         forName: UIApplication.didBecomeActiveNotification,
@@ -145,8 +158,8 @@ private final class AppSwitcherCover {
     observers.forEach(NotificationCenter.default.removeObserver)
   }
 
-  func showContent() {
-    state.showContent()
+  func showContent(covering: Int?) {
+    state.showContent(covering: covering)
     apply()
   }
 

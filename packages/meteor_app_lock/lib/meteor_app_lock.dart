@@ -90,17 +90,34 @@ class MeteorAppLock {
     if (!isSupported) {
       return;
     }
+    // Before the plugin can cover anything, so that no number is missed.
+    _channel.setMethodCallHandler(_handle);
     await _channel.invokeMethod<void>('hideFromAppSwitcher', {
       'hidden': hidden,
     });
   }
 
-  /// Takes the cover off, if the app is on screen. Call once the frame that
-  /// may be seen is out.
-  static Future<void> showContent() async {
+  /// The number of the covering the plugin began last, null before the
+  /// first. The app may leave and return again while frames are awaited, so
+  /// read this when the app comes back and give it to [showContent] later.
+  static int? get covering => _covering;
+  static int? _covering;
+
+  static Future<void> _handle(MethodCall call) async {
+    if (call.method == 'covered') {
+      _covering = call.arguments as int?;
+    }
+  }
+
+  @visibleForTesting
+  static void forgetCovering() => _covering = null;
+
+  /// Takes the cover off, if the app is on screen and [covering] is still
+  /// the latest. Call once the frame that may be seen is out.
+  static Future<void> showContent({required int covering}) async {
     if (!coversContent) {
       return;
     }
-    await _channel.invokeMethod<void>('showContent');
+    await _channel.invokeMethod<void>('showContent', {'covering': covering});
   }
 }

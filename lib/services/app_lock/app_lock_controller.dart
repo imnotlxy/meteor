@@ -58,9 +58,12 @@ class AppLockSystem {
   /// cover over the app from when it left until this. Until a frame built
   /// after this call is on the surface, that still holds what the app showed
   /// when it left. The engine takes a second frame only once the first one
-  /// has gone to be drawn, so the cover stays for two.
+  /// has gone to be drawn, so the cover stays for two. By then the app may
+  /// have left and come back again, with a new cover this must not take off,
+  /// so the one meant is the one there is at the call.
   Future<void> showContent() async {
-    if (!MeteorAppLock.coversContent) {
+    final covering = MeteorAppLock.covering;
+    if (!MeteorAppLock.coversContent || covering == null) {
       return;
     }
     final binding = WidgetsBinding.instance;
@@ -68,7 +71,7 @@ class AppLockSystem {
     binding.scheduleFrame();
     await binding.endOfFrame;
     try {
-      await MeteorAppLock.showContent();
+      await MeteorAppLock.showContent(covering: covering);
     } on PlatformException {
       return;
     } on MissingPluginException {

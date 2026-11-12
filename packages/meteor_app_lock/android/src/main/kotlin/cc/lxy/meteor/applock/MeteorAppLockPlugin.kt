@@ -43,8 +43,9 @@ class MeteorAppLockPlugin :
 
         override fun onActivityStopped(stopped: Activity) {
             if (stopped === activity) {
-                cover.leftScreen()
+                val covering = cover.leftScreen()
                 applyCover()
+                if (covering != null) channel?.invokeMethod("covered", covering)
             }
         }
 
@@ -104,7 +105,7 @@ class MeteorAppLockPlugin :
                 result.success(null)
             }
             "showContent" -> {
-                cover.showContent()
+                cover.showContent(call.argument<Number>("covering")?.toInt())
                 applyCover()
                 result.success(null)
             }
