@@ -9,6 +9,7 @@
 //! cancelled.
 
 mod channel;
+mod code;
 mod flow;
 mod grant;
 mod login;

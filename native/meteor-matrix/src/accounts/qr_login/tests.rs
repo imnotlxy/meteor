@@ -4,7 +4,8 @@
 //! one misbehaving.
 
 use super::{
-    channel::{Intent, Scanned, SecureChannel},
+    channel::{Intent, SecureChannel},
+    code::Scanned,
     flow::{Flow, Input},
     grant::{self, GrantStart, Granting},
     login::{self, LoginStart},

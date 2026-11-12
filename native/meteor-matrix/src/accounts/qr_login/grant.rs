@@ -16,7 +16,8 @@ use ruma::{OwnedDeviceId, api::client::device::get_device};
 use url::Url;
 
 use super::{
-    channel::{ChannelError, Intent, Scanned, SecureChannel},
+    channel::{ChannelError, Intent, SecureChannel},
+    code::Scanned,
     flow::{Flow, FlowEnd},
     messages::{DeviceGrantRequest, Message},
     preferred_kind,
@@ -54,7 +55,7 @@ pub(super) async fn let_in(
     let homeserver = net.homeserver().to_string();
     let names_homeserver = match start {
         GrantStart::Scanned(code) => {
-            let scanned = Scanned::read(&code)?;
+            let scanned = Scanned::read(&code).map_err(ChannelError::from)?;
             if !scanned.is_from_new_device() {
                 return Err(FlowEnd::WrongKindOfCode);
             }

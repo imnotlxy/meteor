@@ -6,11 +6,8 @@
 //! A 2024 session is secured with ECIES and an MSC4388 session with HPKE,
 //! both from `vodozemac`.
 
-use matrix_sdk_crypto::types::qr_login::{
-    Msc4108IntentData, QrCodeData, QrCodeIntent, QrCodeIntentData,
-};
+use matrix_sdk_crypto::types::qr_login::{Msc4108IntentData, QrCodeData, QrCodeIntentData};
 use matrix_sdk_crypto::vodozemac::{
-    Curve25519PublicKey,
     ecies::{self, Ecies, EstablishedEcies},
     hpke::{self, EstablishedHpkeChannel, HpkeRecipientChannel, HpkeSenderChannel},
 };
@@ -20,11 +17,13 @@ use meteor_net::{
 };
 use url::Url;
 
-use super::messages::Message;
+use super::{
+    code::{CodeError, Scanned, SequencedCode},
+    messages::Message,
+};
 
 const INITIATE: &[u8] = b"MATRIX_QR_CODE_LOGIN_INITIATE";
 const OK: &[u8] = b"MATRIX_QR_CODE_LOGIN_OK";
-const MSC4388_PREFIX: &[u8] = b"IO_ELEMENT_MSC4388";
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ChannelError {
@@ -38,6 +37,9 @@ pub(super) enum ChannelError {
     WrongCheckCode,
     #[error("the QR code is not one for signing in")]
     NotALoginCode,
+    /// The session can't be put into a QR code.
+    #[error("the session does not fit into a QR code")]
+    CodeTooLong,
     /// The code leads to an address that isn't safe to talk to.
     #[error("the QR code leads to an insecure address")]
     InsecureAddress,
@@ -46,61 +48,21 @@ pub(super) enum ChannelError {
     UnexpectedMessage,
 }
 
+impl From<CodeError> for ChannelError {
+    fn from(error: CodeError) -> Self {
+        match error {
+            CodeError::NotALoginCode => Self::NotALoginCode,
+            CodeError::FieldTooLong => Self::CodeTooLong,
+        }
+    }
+}
+
 /// Which device shows the code: the new one to sign in, or the existing one
 /// to take a new one in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Intent {
     Login,
     Reciprocate { server_name: String },
-}
-
-/// A QR code that was scanned.
-pub(super) struct Scanned {
-    code: QrCodeData,
-    /// The homeserver's address as the MSC4388 code spells it, which both
-    /// devices authenticate byte for byte.
-    base_url: Option<String>,
-}
-
-impl Scanned {
-    pub(super) fn read(bytes: &[u8]) -> Result<Self, ChannelError> {
-        let code = QrCodeData::from_bytes(bytes).map_err(|_| ChannelError::NotALoginCode)?;
-        let base_url = match code.intent_data() {
-            QrCodeIntentData::Msc4388 { .. } => {
-                Some(spelled_base_url(bytes).ok_or(ChannelError::NotALoginCode)?)
-            }
-            QrCodeIntentData::Msc4108 { .. } => None,
-        };
-        Ok(Self { code, base_url })
-    }
-
-    pub(super) fn is_from_new_device(&self) -> bool {
-        self.code.intent() == QrCodeIntent::Login
-    }
-
-    /// The server a 2024 code of an existing device names.
-    pub(super) fn server_name(&self) -> Option<&str> {
-        match self.code.intent_data() {
-            QrCodeIntentData::Msc4108 {
-                data: Msc4108IntentData::Reciprocate { server_name },
-                ..
-            } => Some(server_name),
-            _ => None,
-        }
-    }
-}
-
-fn spelled_base_url(code: &[u8]) -> Option<String> {
-    const KEY_AT: usize = MSC4388_PREFIX.len() + 2;
-    let fields = code.get(KEY_AT + Curve25519PublicKey::LENGTH..)?;
-    let (_, fields) = length_prefixed(fields)?;
-    let (base_url, _) = length_prefixed(fields)?;
-    String::from_utf8(base_url.to_vec()).ok()
-}
-
-fn length_prefixed(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
-    let (length, rest) = bytes.split_first_chunk::<2>()?;
-    rest.split_at_checked(u16::from_be_bytes(*length).into())
 }
 
 enum HostKey {
@@ -151,22 +113,18 @@ impl SecureChannel {
                     }
                 };
                 let code = QrCodeData::new_msc4108(ecies.public_key(), url.clone(), intent);
-                (HostKey::Ecies(ecies), code)
+                (HostKey::Ecies(ecies), code.to_bytes())
             }
             (None, Some(id)) => {
                 let hpke = HpkeRecipientChannel::new();
-                let intent = match intent {
-                    Intent::Login => QrCodeIntent::Login,
-                    Intent::Reciprocate { .. } => QrCodeIntent::Reciprocate,
+                let code = SequencedCode {
+                    from_new_device: intent == Intent::Login,
+                    public_key: hpke.public_key(),
+                    rendezvous_id: id.to_owned(),
+                    base_url: net.homeserver().to_string(),
                 };
-                let base_url = net.homeserver().clone();
-                let code =
-                    QrCodeData::new_msc4388(hpke.public_key(), id.to_owned(), base_url, intent);
-                // Both devices authenticate the address as the code spells
-                // it, which is not how `Url` does.
-                let spelled =
-                    spelled_base_url(&code.to_bytes()).ok_or(ChannelError::NotALoginCode)?;
-                (HostKey::Hpke(hpke, spelled), code)
+                let bytes = code.to_bytes()?;
+                (HostKey::Hpke(hpke, code.base_url), bytes)
             }
             (None, None) => return Err(ChannelError::Insecure),
         };
@@ -174,7 +132,7 @@ impl SecureChannel {
             rendezvous,
             stage: Stage::Hosting(key),
         };
-        Ok((channel, code.to_bytes()))
+        Ok((channel, code))
     }
 
     /// Waits for the device that scanned the code and answers it.
@@ -236,9 +194,12 @@ impl SecureChannel {
     /// Joins the session of a scanned code, and returns the check code the
     /// user has to carry over to the device that shows it.
     pub(super) async fn join(scanned: &Scanned) -> Result<(Self, String), ChannelError> {
-        let their_key = scanned.code.public_key();
-        match scanned.code.intent_data() {
-            QrCodeIntentData::Msc4108 { rendezvous_url, .. } => {
+        match scanned {
+            Scanned::Etag(code) => {
+                let their_key = code.public_key();
+                let QrCodeIntentData::Msc4108 { rendezvous_url, .. } = code.intent_data() else {
+                    return Err(ChannelError::NotALoginCode);
+                };
                 let net = anonymous_at(rendezvous_url)?;
                 let (mut rendezvous, held) =
                     Rendezvous::join_etag(&net, rendezvous_url.clone()).await?;
@@ -264,16 +225,13 @@ impl SecureChannel {
                 };
                 Ok((channel, check_code))
             }
-            QrCodeIntentData::Msc4388 {
-                rendezvous_id,
-                base_url,
-            } => {
-                let spelled = scanned
-                    .base_url
-                    .clone()
-                    .ok_or(ChannelError::NotALoginCode)?;
-                let net = anonymous_at(base_url)?;
-                let (rendezvous, held) = Rendezvous::join_sequenced(&net, rendezvous_id).await?;
+            Scanned::Sequenced(code) => {
+                let their_key = code.public_key;
+                let spelled = code.base_url.clone();
+                let base_url = Url::parse(&spelled).map_err(|_| ChannelError::NotALoginCode)?;
+                let net = anonymous_at(&base_url)?;
+                let (rendezvous, held) =
+                    Rendezvous::join_sequenced(&net, &code.rendezvous_id).await?;
                 if !held.is_empty() {
                     return Err(ChannelError::Insecure);
                 }

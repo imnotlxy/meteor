@@ -132,6 +132,7 @@ impl FlowEnd {
                 | ChannelError::UnexpectedMessage => QrLoginFailure::Insecure,
                 ChannelError::WrongCheckCode => QrLoginFailure::WrongCheckCode,
                 ChannelError::NotALoginCode => QrLoginFailure::NotALoginCode,
+                ChannelError::CodeTooLong => QrLoginFailure::Unsupported,
             },
             Self::OtherDevice(reason) => match reason {
                 FailureReason::UserCancelled => QrLoginFailure::OtherDeviceCancelled,

@@ -2,6 +2,7 @@
 //! sessions, and what becomes of it when someone else has a hand in it.
 
 use super::{ChannelError, Intent, Scanned, SecureChannel};
+use crate::accounts::qr_login::code::CodeError;
 use crate::accounts::qr_login::messages::{FailureReason, Message};
 use matrix_sdk_crypto::{
     types::qr_login::{Msc4108IntentData, QrCodeData},
@@ -265,7 +266,7 @@ fn a_code_for_something_else_is_no_login_code() {
     for code in [&b"https://example.org/"[..], b"MATRIX", b""] {
         assert!(matches!(
             Scanned::read(code),
-            Err(ChannelError::NotALoginCode)
+            Err(CodeError::NotALoginCode)
         ));
     }
 }
@@ -288,27 +289,5 @@ async fn the_code_tells_which_device_shows_it_and_where_it_is_signed_in() {
         assert!(!scanned.is_from_new_device());
         let named = (kind == Etag).then_some("https://matrix.example.org/");
         assert_eq!(scanned.server_name(), named);
-    }
-}
-
-fn msc4388_code(base_url: &str) -> Vec<u8> {
-    let mut code = b"IO_ELEMENT_MSC4388".to_vec();
-    code.extend([0x03, 0x00]);
-    code.extend(some_key().to_bytes());
-    for field in ["session", base_url] {
-        let length = u16::try_from(field.len()).unwrap_or_default();
-        code.extend(length.to_be_bytes());
-        code.extend(field.as_bytes());
-    }
-    code
-}
-
-#[test]
-fn the_address_in_an_msc4388_code_is_kept_as_it_is_spelled() {
-    // The other device authenticates the bytes it wrote, not what a URL
-    // parser makes of them.
-    for spelled in ["https://matrix.example.org", "https://MATRIX.example.org/"] {
-        let scanned = scanned(&msc4388_code(spelled));
-        assert_eq!(scanned.base_url.as_deref(), Some(spelled));
     }
 }

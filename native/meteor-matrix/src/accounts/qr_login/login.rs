@@ -10,7 +10,8 @@ use meteor_net::{
 };
 
 use super::{
-    channel::{ChannelError, Intent, Scanned, SecureChannel},
+    channel::{ChannelError, Intent, SecureChannel},
+    code::Scanned,
     flow::{Flow, FlowEnd},
     messages::{DeviceGrantRequest, Message},
     preferred_kind,
@@ -34,7 +35,7 @@ pub struct QrSignedIn {
 pub(super) async fn sign_in(flow: &mut Flow, start: LoginStart) -> Result<QrSignedIn, FlowEnd> {
     let homeserver = match start {
         LoginStart::Scanned(code) => {
-            let scanned = Scanned::read(&code)?;
+            let scanned = Scanned::read(&code).map_err(ChannelError::from)?;
             if scanned.is_from_new_device() {
                 return Err(FlowEnd::WrongKindOfCode);
             }
