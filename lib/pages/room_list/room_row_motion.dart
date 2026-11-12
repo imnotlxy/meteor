@@ -36,6 +36,10 @@ class RoomRowMotion {
   final Map<String, List<RoomSummary>> _leavingBelow = {};
   final List<RoomSummary> _leavingAlone = [];
 
+  /// Whether the page showed that the list is empty, which it does not
+  /// while it loads the list.
+  bool _isShownEmpty = false;
+
   /// What the rows built or updated in this frame start from, if the order
   /// changed in it.
   RoomRowChange? get change => _change;
@@ -88,6 +92,8 @@ class RoomRowMotion {
   }) {
     final old = _rooms;
     final isSameSearch = query == _query;
+    final wasShown = _rows.isNotEmpty || _isShownEmpty;
+    _isShownEmpty = rooms.isEmpty;
     _rooms = rooms;
     _query = query;
     if (motion.isReduced || !isSameSearch || _jumpsNext) {
@@ -98,9 +104,7 @@ class RoomRowMotion {
       return;
     }
 
-    final difference = _rows.isEmpty
-        ? null
-        : _RowDifference.between(old, rooms);
+    final difference = wasShown ? _RowDifference.between(old, rooms) : null;
     if (difference == null || difference.size > maxChangedRows) {
       _jump(motion);
       return;

@@ -76,7 +76,7 @@ void main() {
 
   Future<void> pumpPage(
     WidgetTester tester,
-    List<Map<String, Object?>> rooms, {
+    List<Map<String, Object?>>? rooms, {
     bool reducedMotion = false,
     double width = 500,
   }) async {
@@ -115,7 +115,12 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (rooms == null) {
+      // The list goes on loading, which never settles.
+      await tester.pump(const Duration(seconds: 1));
+    } else {
+      await tester.pumpAndSettle();
+    }
   }
 
   /// Rust's events reach the page between frames, so that the next frame is
@@ -557,9 +562,68 @@ void main() {
     await tester.pump();
 
     expect(leaving, findsNothing);
-    expect(listed(tester), ['New']);
+    expect(growing('New'), findsOne);
     await tester.pumpAndSettle();
     expect(listed(tester), ['New']);
+
+    // The room that left first does not show again with the next to leave.
+    await emitRooms(tester, []);
+    await tester.pump();
+    expect(leaving, findsOne);
+    expect(find.descendant(of: leaving, matching: tile('New')), findsOne);
+  });
+
+  testWidgets('the first room of an empty list grows and fades in', (
+    tester,
+  ) async {
+    await pumpPage(tester, []);
+    expect(find.text('No chats yet'), findsOne);
+
+    await emitRoom(tester, _room('New', _latest));
+    await tester.pump();
+
+    expect(find.text('No chats yet'), findsNothing);
+    expect(growing('New'), findsOne);
+    expect(tester.getSize(growing('New')).height, 0);
+    await tester.pump(_comeOrGo ~/ 2);
+    final fade = tester.widget<VeilTransition>(
+      find.descendant(
+        of: growing('New'),
+        matching: find.byType(VeilTransition),
+      ),
+    );
+    expect(fade.shown.value, inExclusiveRange(0, 1));
+    final midWay = tester.getSize(growing('New')).height;
+    expect(midWay, greaterThan(0));
+
+    await tester.pump(_comeOrGo ~/ 2);
+    expect(tester.getSize(growing('New')).height, greaterThan(midWay));
+    await pumpEnd(tester);
+    expect(find.byType(SizeTransition), findsNothing);
+    expect(listed(tester), ['New']);
+    expectStill(tester);
+  });
+
+  testWidgets('the first room a filter finds comes in the same way', (
+    tester,
+  ) async {
+    await pumpPage(tester, _rooms(2));
+    await tester.tap(find.byKey(const ValueKey(RoomListFilter.unread)));
+    await tester.pumpAndSettle();
+    expect(find.text('No unread chats'), findsOne);
+
+    await emitRoom(tester, {
+      ..._room('Room 1', _latest - 1000),
+      'unreadCount': 1,
+    });
+    await tester.pump();
+
+    expect(find.text('No unread chats'), findsNothing);
+    expect(growing('Room 1'), findsOne);
+    expect(tester.getSize(growing('Room 1')).height, 0);
+    await tester.pump(_comeOrGo);
+    await pumpEnd(tester);
+    expect(listed(tester), ['Room 1']);
   });
 
   testWidgets('a room that comes back while leaving is listed only once', (
@@ -799,6 +863,29 @@ void main() {
       expect(top(tester, 'Room 0'), before['Room 1']);
       expect(top(tester, 'Room 2'), before['Room 3']);
       await tester.pump();
+      expectStill(tester);
+    });
+
+    testWidgets('when the first room comes under reduced motion', (
+      tester,
+    ) async {
+      await pumpPage(tester, [], reducedMotion: true);
+
+      await emitRoom(tester, _room('New', _latest));
+      await expectJump(tester, after: ['New']);
+      expectStill(tester);
+    });
+
+    testWidgets('when the first rooms come to a list that was loading', (
+      tester,
+    ) async {
+      await pumpPage(tester, null);
+      expect(find.byType(RoomTile), findsNothing);
+      expect(find.text('No chats yet'), findsNothing);
+
+      await emitRooms(tester, _rooms(2));
+      await expectJump(tester, after: ['Room 0', 'Room 1']);
+      await tester.pumpAndSettle();
       expectStill(tester);
     });
 

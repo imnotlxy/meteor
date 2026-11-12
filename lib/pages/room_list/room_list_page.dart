@@ -1072,17 +1072,18 @@ class _RoomListPageState extends State<RoomListPage>
     }
 
     final hasRooms = _rooms.any(_isListed);
-    if (!hasRooms || _filteredRooms.isEmpty) {
-      _rowMotion.follow(
-        const [],
-        query: _searchQuery,
-        motion: Motion.of(context),
-      );
-      if (_rowMotion.leavingAlone.isNotEmpty) {
-        return _buildLastRowsLeaving(isTwoPane: isTwoPane);
-      }
+    if (hasRooms && _filteredRooms.isNotEmpty) {
+      return _buildRoomList(isTwoPane: isTwoPane);
     }
 
+    _rowMotion.follow(
+      const [],
+      query: _searchQuery,
+      motion: Motion.of(context),
+    );
+    if (_rowMotion.leavingAlone.isNotEmpty) {
+      return _buildLastRowsLeaving(isTwoPane: isTwoPane);
+    }
     if (!hasRooms) {
       return StatusView(
         icon: Icons.chat_bubble_outline,
@@ -1090,16 +1091,11 @@ class _RoomListPageState extends State<RoomListPage>
         message: context.l10n.roomListEmptyMessage,
       );
     }
-
-    if (_filteredRooms.isEmpty) {
-      return _NoSearchResultsState(
-        query: _searchQuery,
-        filters: _filters,
-        folder: _shownFolder,
-      );
-    }
-
-    return _buildRoomList(isTwoPane: isTwoPane);
+    return _NoSearchResultsState(
+      query: _searchQuery,
+      filters: _filters,
+      folder: _shownFolder,
+    );
   }
 
   /// The last rows of the list go the way any row leaves, and what the
