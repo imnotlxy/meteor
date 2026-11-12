@@ -21,7 +21,7 @@ final bashGrammar = CodeGrammar(
   lineComments: const ['#'],
   commentsNeedBoundary: true,
   quotes: const [
-    _doubleQuoted,
+    QuoteRule('"', multiline: true),
     QuoteRule("'", escapes: false, multiline: true),
   ],
   sigils: const {0x24: CodeToken.property},
@@ -286,6 +286,7 @@ final pythonGrammar = CodeGrammar(
     _singleQuoted,
   ],
   quotePrefixes: const {'r', 'b', 'f', 'u', 'rb', 'br', 'fr', 'rf'},
+  rawTextEscapesQuotes: true,
   capitalizedTypes: true,
   sigils: const {0x40: CodeToken.function},
 );
@@ -300,7 +301,6 @@ final rubyGrammar = CodeGrammar(
   constants: 'true false nil self',
   builtins: 'puts print p gets format lambda proc loop',
   lineComments: const ['#'],
-  commentsNeedBoundary: true,
   quotes: const [
     QuoteRule('"', multiline: true),
     QuoteRule("'", multiline: true),

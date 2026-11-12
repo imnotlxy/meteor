@@ -37,6 +37,7 @@ class CodeGrammar {
     this.hasCharacterLiterals = false,
     this.hasLifetimes = false,
     this.hasHashedRawStrings = false,
+    this.rawTextEscapesQuotes = false,
     this.hasPreprocessor = false,
     this.hasMacros = false,
     this.capitalizedTypes = false,
@@ -75,7 +76,7 @@ class CodeGrammar {
   final List<QuoteRule> quotes;
 
   /// The lowercase words that belong to a quote that follows them directly,
-  /// like the `r` of `r"raw"`. Those with an `r` switch escapes off.
+  /// like the `r` of `r"raw"`. Those with an `r` make the text raw.
   final Set<String> quotePrefixes;
 
   /// Whether `'a'` is a single character, which leaves other apostrophes
@@ -87,6 +88,11 @@ class CodeGrammar {
 
   /// Whether `r#"…"#` quotes raw text, as in Rust.
   final bool hasHashedRawStrings;
+
+  /// Whether a backslash keeps a quote from ending raw text too, as in
+  /// Python, where `r"\""` is one string. Elsewhere raw text ends at the
+  /// first quote.
+  final bool rawTextEscapesQuotes;
 
   /// Whether a line may start with a `#directive`.
   final bool hasPreprocessor;
@@ -308,7 +314,7 @@ class _GrammarLexer {
       quote,
       quoteLength: rule.open.length,
       close: rule.close,
-      escapes: rule.escapes && !isRaw,
+      escapes: rule.escapes && (!isRaw || grammar.rawTextEscapesQuotes),
       multiline: rule.multiline,
     );
     var token = CodeToken.string;

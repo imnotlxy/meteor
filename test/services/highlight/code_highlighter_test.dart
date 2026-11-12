@@ -544,6 +544,109 @@ void main() {
       expect(_tokens('go', '/* open\nfunc'), [('/* open\nfunc', _comment)]);
     });
 
+    test('a backslash keeps a quote in raw Python text of every quote', () {
+      const tail = [
+        ('print', _function),
+        ('True', _constant),
+        ('# tail', _comment),
+      ];
+      expect(_tokens('python', r'''pattern = r"\""; print(True) # tail'''), [
+        (r'''r"\""''', _string),
+        ...tail,
+      ]);
+      expect(_tokens('python', r"""pattern = r'\''; print(True) # tail"""), [
+        (r"""r'\''""", _string),
+        ...tail,
+      ]);
+      expect(
+        _tokens('python', 'pattern = r"""a\\"""b\n"c"""; print(True) # tail'),
+        [('r"""a\\"""b\n"c"""', _string), ...tail],
+      );
+      expect(
+        _tokens('python', "pattern = rb'''a\\'''b\n'c'''; print(True) # tail"),
+        [("rb'''a\\'''b\n'c'''", _string), ...tail],
+      );
+      expect(_tokens('py', r'''p = r"\\"; print(True) # tail'''), [
+        (r'''r"\\"''', _string),
+        ...tail,
+      ]);
+    });
+
+    test('raw Dart and Rust text ends at the first quote', () {
+      expect(_tokens('dart', r'''final p = r"\"; print(true); // tail'''), [
+        ('final', _keyword),
+        (r'''r"\"''', _string),
+        ('print', _function),
+        ('true', _constant),
+        ('// tail', _comment),
+      ]);
+      expect(_tokens('dart', r"""final p = r'\'; print(true); // tail"""), [
+        ('final', _keyword),
+        (r"""r'\'""", _string),
+        ('print', _function),
+        ('true', _constant),
+        ('// tail', _comment),
+      ]);
+      expect(_tokens('dart', "final p = r'''a\\'''; return; // tail"), [
+        ('final', _keyword),
+        ("r'''a\\'''", _string),
+        ('return', _keyword),
+        ('// tail', _comment),
+      ]);
+      expect(_tokens('rust', r'''let p = r"\"; return; // tail'''), [
+        ('let', _keyword),
+        (r'''r"\"''', _string),
+        ('return', _keyword),
+        ('// tail', _comment),
+      ]);
+      expect(_tokens('rust', r'''let p = r#"\""#; return; // tail'''), [
+        ('let', _keyword),
+        (r'''r#"\""#''', _string),
+        ('return', _keyword),
+        ('// tail', _comment),
+      ]);
+    });
+
+    for (final shell in ['bash', 'sh', 'zsh', 'shell', 'console']) {
+      test('a double-quoted $shell string goes on over lines', () {
+        expect(_tokens(shell, 'echo "one\n# two \\" three\n" && exit # c'), [
+          ('echo', _function),
+          ('"one\n# two \\" three\n"', _string),
+          ('exit', _keyword),
+          ('# c', _comment),
+        ]);
+        expect(_tokens(shell, 'echo "a # b" # c\nexit'), [
+          ('echo', _function),
+          ('"a # b"', _string),
+          ('# c', _comment),
+          ('exit', _keyword),
+        ]);
+        expect(_tokens(shell, 'echo "open\n# not a comment\nexit'), [
+          ('echo', _function),
+          ('"open\n# not a comment\nexit', _string),
+        ]);
+        expect(_tokens(shell, 'echo a#b # c'), [
+          ('echo', _function),
+          ('# c', _comment),
+        ]);
+      });
+    }
+
+    test('a Ruby comment starts at any # outside of text', () {
+      expect(_tokens('ruby', 'x = 1# return true\nreturn x'), [
+        ('1', _number),
+        ('# return true', _comment),
+        ('return', _keyword),
+      ]);
+      expect(_tokens('rb', 'puts "a # b" + \'c # d\'# return\nreturn'), [
+        ('puts', _function),
+        ('"a # b"', _string),
+        ("'c # d'", _string),
+        ('# return', _comment),
+        ('return', _keyword),
+      ]);
+    });
+
     test('the other languages tell their words apart', () {
       const samples = {
         'csharp': ('public class A { string s = @"x"; } // c', 'public'),
