@@ -34,6 +34,10 @@ flatpak-sources:
 flatpak-sources-check:
     tool/flatpak_sources.py --check
 
+# Download what builds would, checked against their pins, into the caches they read, e.g. `just prefetch flatpak`; see docs/mirrors.md
+prefetch *args:
+    tool/prefetch.py {{ args }}
+
 # Build the patched libwebrtc for Linux into linux/libwebrtc, which later Linux builds bundle; see docs/libwebrtc.md
 libwebrtc cpu=arch() work=(cache_directory() / "meteor-libwebrtc"):
     #!/usr/bin/env bash

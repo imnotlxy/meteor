@@ -116,12 +116,19 @@ def locked_version(package):
     return None
 
 
+# flutter_webrtc's CMake takes the archive named after the system and the arch
+# it builds for. Only the Linux ones are sources of the manifest; the Windows
+# ones are pinned alongside for `just prefetch`.
+LIBWEBRTC_PINS = {'libwebrtc.json': 'linux', 'libwebrtc-windows.json': 'win'}
+
+
 def generate_libwebrtc(out_dir):
     """flutter_webrtc's CMake downloads a prebuilt libwebrtc while it configures,
     unless the archive is already in its third_party/downloads."""
     version = locked_version('flutter_webrtc')
     if version is None:
-        write_json(out_dir / 'libwebrtc.json', [])
+        for name in LIBWEBRTC_PINS:
+            write_json(out_dir / name, [])
         return
     package = f'flutter_webrtc-{version}'
     pub_cache = Path(os.environ.get('PUB_CACHE', Path.home() / '.pub-cache'))
@@ -129,29 +136,29 @@ def generate_libwebrtc(out_dir):
     ini.read_string((pub_cache / 'hosted' / 'pub.dev' / package / 'third_party' / 'libwebrtc_version.ini').read_text())
     base = ini['libwebrtc']['download_url'].rstrip('/')
     release = ini['libwebrtc']['binary_version']
-    try:
-        committed = {source['url']: source for source in json.loads((GENERATED / 'libwebrtc.json').read_text())}
-    except FileNotFoundError:
-        committed = {}
-    sources = []
-    for flatpak_arch, arch in (('x86_64', 'x64'), ('aarch64', 'arm64')):
-        asset = f'libwebrtc-linux-{arch}-release.zip'
-        url = f'{base}/{release}/{asset}'
-        source = {
-            'type': 'file',
-            'url': url,
-            'sha256': None,
-            'dest': f'.pub-cache/hosted/pub.dev/{package}/third_party/downloads',
-            'only-arches': [flatpak_arch],
-        }
-        # A release's archives do not change, so they are only hashed once.
-        if url in committed and committed[url]['dest'] == source['dest']:
-            source['sha256'] = committed[url]['sha256']
-        else:
-            with urllib.request.urlopen(url) as response:
-                source['sha256'] = hashlib.file_digest(response, 'sha256').hexdigest()
-        sources.append(source)
-    write_json(out_dir / 'libwebrtc.json', sources)
+    for name, system in LIBWEBRTC_PINS.items():
+        try:
+            committed = {source['url']: source for source in json.loads((GENERATED / name).read_text())}
+        except FileNotFoundError:
+            committed = {}
+        sources = []
+        for flatpak_arch, arch in (('x86_64', 'x64'), ('aarch64', 'arm64')):
+            url = f'{base}/{release}/libwebrtc-{system}-{arch}-release.zip'
+            source = {
+                'type': 'file',
+                'url': url,
+                'sha256': None,
+                'dest': f'.pub-cache/hosted/pub.dev/{package}/third_party/downloads',
+                'only-arches': [flatpak_arch],
+            }
+            # A release's archives do not change, so they are only hashed once.
+            if url in committed and committed[url]['dest'] == source['dest']:
+                source['sha256'] = committed[url]['sha256']
+            else:
+                with urllib.request.urlopen(url) as response:
+                    source['sha256'] = hashlib.file_digest(response, 'sha256').hexdigest()
+            sources.append(source)
+        write_json(out_dir / name, sources)
 
 
 def generate_cargo(out_dir):

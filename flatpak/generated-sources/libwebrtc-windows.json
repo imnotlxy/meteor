@@ -1,0 +1,20 @@
+[
+    {
+        "type": "file",
+        "url": "https://github.com/webrtc-sdk/libwebrtc/releases/download/libwebrtc.m150.7871.07/libwebrtc-win-x64-release.zip",
+        "sha256": "0cf141cd803af8f860080d94861d2d591ab9081a28f5cdead1b7c775ad5d3bf8",
+        "dest": ".pub-cache/hosted/pub.dev/flutter_webrtc-1.6.3/third_party/downloads",
+        "only-arches": [
+            "x86_64"
+        ]
+    },
+    {
+        "type": "file",
+        "url": "https://github.com/webrtc-sdk/libwebrtc/releases/download/libwebrtc.m150.7871.07/libwebrtc-win-arm64-release.zip",
+        "sha256": "2546c8cc20a4326d6b40e06a250a642733e80e03a1ba36a0b115a491d65d3f85",
+        "dest": ".pub-cache/hosted/pub.dev/flutter_webrtc-1.6.3/third_party/downloads",
+        "only-arches": [
+            "aarch64"
+        ]
+    }
+]

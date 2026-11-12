@@ -33,6 +33,8 @@ PKG_CONFIG_PATH = "/opt/gstreamer/lib/pkgconfig"
 SCCACHE_DIR = "/var/cache/sccache"
 ```
 
+A crates.io mirror goes into the same file, see [Building from mirrors](mirrors.md#cargo).
+
 ### One build for every tool
 
 `cargo nextest`, the headless binary and the app's debug builds use the same profile and target directory, so a crate is built once for all of them as long as its features are the same. Keep it that way: settings for `[profile.test]` alone, or a `--target` for the host, would build every dependency a second time. Clippy checks crates separately, but only the workspace's own after the first run.
