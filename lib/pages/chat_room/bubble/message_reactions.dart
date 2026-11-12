@@ -176,6 +176,23 @@ class _MessageReactionChipsState extends State<_MessageReactionChips>
   ];
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (Motion.of(context).isReduced) {
+      _endTransitions();
+    }
+  }
+
+  /// Puts every chip where it was going, for when motion is reduced while
+  /// some are on their way.
+  void _endTransitions() {
+    for (final shown in _shown) {
+      _settle(shown);
+    }
+    _shown.removeWhere((shown) => shown.isLeaving);
+  }
+
+  @override
   void didUpdateWidget(_MessageReactionChips oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (identical(oldWidget.reactions, widget.reactions)) {
@@ -197,7 +214,9 @@ class _MessageReactionChipsState extends State<_MessageReactionChips>
       if (!previous.containsKey(shown.reaction.key)) {
         continue;
       }
-      if (_leave(shown, motion)) {
+      // One that is leaving already goes on as it was: what else changes
+      // meanwhile gives it no more time.
+      if (shown.isLeaving || _leave(shown, motion)) {
         next.insert(math.min(index, next.length), shown);
       }
     }

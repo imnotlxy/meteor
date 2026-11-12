@@ -127,6 +127,9 @@ void main() {
     clearTimelineCaches();
   });
 
+  /// What the page is told about reduced motion, to change it while open.
+  late ValueNotifier<bool> isMotionReduced;
+
   Future<FakeTimeline> openRoom(
     WidgetTester tester, {
     required List<ChatMessage> messages,
@@ -138,16 +141,19 @@ void main() {
     final settings = createTestSettings();
     addTearDown(settings.dispose);
     final timeline = FakeTimeline(messages: messages);
+    isMotionReduced = ValueNotifier(reducedMotion);
+    addTearDown(isMotionReduced.dispose);
     await tester.pumpWidget(
       AppSettingsScope(
         controller: settings,
         child: MaterialApp(
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: appSupportedLocales,
-          home: Builder(
-            builder: (context) => MediaQuery(
+          home: ValueListenableBuilder(
+            valueListenable: isMotionReduced,
+            builder: (context, isReduced, _) => MediaQuery(
               data: MediaQuery.of(context)
-                  .copyWith(disableAnimations: reducedMotion),
+                  .copyWith(disableAnimations: isReduced),
               child: ChatRoomPage(
                 roomId: _roomId,
                 roomName: 'Room',
@@ -356,7 +362,113 @@ void main() {
     });
   });
 
+  group('a new message that eases in', () {
+    testWidgets('is in place at once when motion is reduced meanwhile', (
+      tester,
+    ) async {
+      final timeline = await openRoom(tester, messages: [_first]);
+      await deliver(tester, timeline, [_first, _second]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(_entrance(tester, 'second')!.opacity.value, lessThan(1));
+
+      isMotionReduced.value = true;
+      await tester.pump();
+      expect(_entrance(tester, 'second')!.opacity.value, 1);
+      expect(_riseLeft(tester, 'second'), 0);
+      await tester.pump();
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('does not come in again when motion is back after it was '
+        'simply there', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [_first],
+        reducedMotion: true,
+      );
+      await deliver(tester, timeline, [_first, _second]);
+      await tester.pump();
+
+      isMotionReduced.value = false;
+      await tester.pump();
+      expect(_entrance(tester, 'second')?.opacity.value ?? 1, 1);
+      expect(_riseLeft(tester, 'second'), 0);
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(_entrance(tester, 'second')?.opacity.value ?? 1, 1);
+      expect(_riseLeft(tester, 'second'), 0);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+  });
+
   group('a reaction', () {
+    testWidgets('that is leaving is gone in its time whatever else changes '
+        'meanwhile', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _message('first', reactions: const [_thumbsUp, _heart]),
+        ],
+      );
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_heart]),
+      ]);
+
+      await tester.pump(const Duration(milliseconds: 50));
+      await deliver(tester, timeline, [
+        _message(
+          'first',
+          reactions: const [ChatMessageReaction(key: '❤️', count: 3)],
+        ),
+      ]);
+      expect(_chip('👍'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 49));
+      await deliver(tester, timeline, [
+        _message(
+          'first',
+          reactions: const [ChatMessageReaction(key: '❤️', count: 4)],
+        ),
+      ]);
+      expect(_chip('👍'), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 2));
+      await tester.pump();
+      expect(_chip('👍'), findsNothing);
+      expect(
+        find.descendant(of: _chip('❤️'), matching: find.text('4')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('is where it was going at once when motion is reduced '
+        'meanwhile', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _message('first', reactions: const [_thumbsUp]),
+        ],
+      );
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_heart]),
+      ]);
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(_chip('👍'), findsOneWidget);
+      expect(_chipScale(tester, '❤️').scale.value, lessThan(1));
+
+      isMotionReduced.value = true;
+      await tester.pump();
+      expect(_chip('👍'), findsNothing);
+      expect(_chipScale(tester, '❤️').scale.value, 1);
+      expect(_chipOpacity(tester, '❤️'), 1);
+
+      isMotionReduced.value = false;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(_chip('👍'), findsNothing);
+      expect(_chipScale(tester, '❤️').scale.value, 1);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
     testWidgets('the message comes with is simply there', (tester) async {
       final timeline = await openRoom(tester, messages: [_first]);
 

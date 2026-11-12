@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
@@ -148,5 +149,135 @@ void main() {
     expect(_height(tester), 0);
     expect(tester.binding.hasScheduledFrame, isFalse);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('reducing motion while it opens shows it in full at once', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_host(isShown: false));
+    await tester.pumpWidget(_host(isShown: true));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(_height(tester), inExclusiveRange(0, 40));
+
+    await tester.pumpWidget(_host(isShown: true, reducedMotion: true));
+    expect(_height(tester), 40);
+    expect(_opacity(tester), 1);
+    await tester.pump();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('reducing motion while it closes removes it at once', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_host(isShown: true));
+    await tester.pumpWidget(_host(isShown: false));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(find.byKey(_bannerKey), findsOneWidget);
+
+    await tester.pumpWidget(_host(isShown: false, reducedMotion: true));
+    expect(find.byKey(_bannerKey), findsNothing);
+    expect(_height(tester), 0);
+    await tester.pump();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('what was shown at once stays as it is when motion is back', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_host(isShown: false, reducedMotion: true));
+    await tester.pumpWidget(_host(isShown: true, reducedMotion: true));
+
+    await tester.pumpWidget(_host(isShown: true));
+    expect(_height(tester), 40);
+    expect(_opacity(tester), 1);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  group('what goes away while it holds the focus', () {
+    late int presses;
+    late FocusNode below;
+
+    Widget page({required bool isShown}) => MaterialApp(
+      home: Column(
+        children: [
+          MotionReveal(
+            child: isShown
+                ? TextButton(
+                    onPressed: () => presses++,
+                    child: const Text('Verify again'),
+                  )
+                : null,
+          ),
+          TextButton(
+            focusNode: below,
+            onPressed: () {},
+            child: const Text('Below'),
+          ),
+        ],
+      ),
+    );
+
+    setUp(() {
+      presses = 0;
+      below = FocusNode();
+      addTearDown(below.dispose);
+    });
+
+    Future<FocusNode> focusBanner(WidgetTester tester) async {
+      await tester.pumpWidget(page(isShown: true));
+      final node = Focus.of(tester.element(find.text('Verify again')));
+      node.requestFocus();
+      await tester.pump();
+      expect(node.hasPrimaryFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(presses, 1);
+      return node;
+    }
+
+    testWidgets('gives the focus up and is not pressed by the keyboard', (
+      tester,
+    ) async {
+      final node = await focusBanner(tester);
+
+      await tester.pumpWidget(page(isShown: false));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Verify again'), findsOneWidget);
+      expect(node.hasFocus, isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(presses, 1);
+    });
+
+    testWidgets('is passed over by the tab key', (tester) async {
+      final node = await focusBanner(tester);
+
+      await tester.pumpWidget(page(isShown: false));
+      await tester.pump(const Duration(milliseconds: 50));
+      for (var step = 0; step < 3; step++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        expect(node.hasFocus, isFalse);
+        expect(below.hasPrimaryFocus, isTrue);
+      }
+    });
+
+    testWidgets('is not there for a screen reader', (tester) async {
+      final semantics = tester.ensureSemantics();
+      List<String> readLabels() => [
+        for (final node in tester.semantics.simulatedAccessibilityTraversal())
+          node.label,
+      ];
+      await focusBanner(tester);
+      expect(readLabels(), ['Verify again', 'Below']);
+
+      await tester.pumpWidget(page(isShown: false));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Verify again'), findsOneWidget);
+      expect(readLabels(), ['Below']);
+      semantics.dispose();
+    });
   });
 }

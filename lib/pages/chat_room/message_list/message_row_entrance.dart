@@ -36,13 +36,24 @@ class _MessageRowEntranceState extends State<MessageRowEntrance>
   AnimationController? _controller;
   Animation<double> _progress = kAlwaysCompleteAnimation;
 
+  /// A row enters when it is first built or not at all: one that came in at
+  /// once under reduced motion does not come in again when motion is back.
+  bool _hasStarted = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_entered || _controller != null) {
+    if (!_entered) {
       return;
     }
     final duration = Motion.of(context).short4;
+    if (_hasStarted) {
+      if (duration == Duration.zero) {
+        _controller?.value = 1;
+      }
+      return;
+    }
+    _hasStarted = true;
     if (duration == Duration.zero) {
       return;
     }

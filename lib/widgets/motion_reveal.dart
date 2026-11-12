@@ -76,6 +76,25 @@ class _MotionRevealState extends State<MotionReveal>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (Motion.of(context).isReduced && _controller.isAnimating) {
+      _endTransition();
+    }
+  }
+
+  /// Puts the child where it was going, for when motion is reduced while it
+  /// is on its way.
+  void _endTransition() {
+    if (_isLeaving) {
+      _shown = null;
+      _controller.value = 0;
+    } else {
+      _controller.value = 1;
+    }
+  }
+
+  @override
   void didUpdateWidget(MotionReveal oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.pace != widget.pace) {
@@ -137,9 +156,16 @@ class _MotionRevealState extends State<MotionReveal>
       alignment: widget.alignment,
       child: FadeTransition(
         opacity: _extent,
-        // What leaves answers to nothing anymore: its callbacks belong to a
-        // state that is gone.
-        child: IgnorePointer(ignoring: _isLeaving, child: shown),
+        // What leaves is gone for everyone but the eye: its callbacks belong
+        // to a state that is no more, so neither a pointer nor the keyboard
+        // nor a screen reader reaches it, and the focus it held is given up.
+        child: ExcludeFocus(
+          excluding: _isLeaving,
+          child: ExcludeSemantics(
+            excluding: _isLeaving,
+            child: IgnorePointer(ignoring: _isLeaving, child: shown),
+          ),
+        ),
       ),
     );
   }
