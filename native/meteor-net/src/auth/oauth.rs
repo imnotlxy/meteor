@@ -30,7 +30,7 @@ use serde_json::json;
 use std::{borrow::Cow, fmt};
 use url::Url;
 
-pub(super) const CLIENT_URI: &str = "https://github.com/meteor";
+pub(super) const CLIENT_URI: &str = "https://github.com/imnotlxy/meteor";
 const API_SCOPE: &str = "urn:matrix:org.matrix.msc2967.client:api:*";
 const DEVICE_SCOPE_PREFIX: &str = "urn:matrix:org.matrix.msc2967.client:device:";
 

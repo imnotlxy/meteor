@@ -354,6 +354,10 @@ async fn a_session_login_comes_back_to_the_scheme_of_the_app() {
     };
     assert_eq!(registration["redirect_uris"], json!([APP_REDIRECT_URI]));
     assert_eq!(registration["application_type"], "native");
+    assert_eq!(
+        registration["client_uri"],
+        "https://github.com/imnotlxy/meteor"
+    );
     let auth_url = parsed(&login.auth_url);
     assert_eq!(query_value(&auth_url, "redirect_uri"), APP_REDIRECT_URI);
 
@@ -390,10 +394,11 @@ fn the_scheme_of_the_app_is_the_reverse_of_where_the_client_lives() {
         scheme.starts_with(&reversed_host),
         "{redirect} for {client}"
     );
-    assert!(
-        scheme.len() > reversed_host.len(),
-        "{redirect} names no app"
-    );
+    let Some(page) = client.path_segments() else {
+        panic!("{client} has no path");
+    };
+    let named_by_the_page: Vec<_> = reversed_host.iter().copied().chain(page).collect();
+    assert_eq!(scheme, named_by_the_page, "{redirect} for {client}");
     // RFC 8252 §7.1 and the registration both want the form with one slash.
     assert!(!redirect.has_authority(), "{redirect}");
     assert_eq!(redirect.query(), None);
