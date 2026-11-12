@@ -230,6 +230,18 @@ pub struct RoomMemberProfileData {
     pub avatar_url: Option<String>,
 }
 
+/// Someone a search across rooms can be narrowed to. `profile_room_id`
+/// names a room to look their profile up in (`room_member_profiles`), for
+/// one the device has no membership of: their profile then is only their
+/// user id.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageSenderData {
+    #[serde(flatten)]
+    pub profile: RoomMemberProfileData,
+    pub profile_room_id: Option<String>,
+}
+
 /// The profiles found of the users asked for. A user in neither list has no
 /// member event in the room; looking up those in `failed_user_ids` failed
 /// and may be retried.

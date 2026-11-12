@@ -410,11 +410,8 @@ abstract base class AccountCommands {
   /// those last in touch first, and the user themself; for picking whose
   /// messages a search across rooms looks for. Only the first few dozen:
   /// more come with a narrower [query].
-  Future<List<RoomMemberProfile>> messageSenders(String query) => _decodeList(
-    'message_senders',
-    {'query': query},
-    RoomMemberProfile.fromJson,
-  );
+  Future<List<MessageSender>> messageSenders(String query) =>
+      _decodeList('message_senders', {'query': query}, MessageSender.fromJson);
 
   /// Each moderation command throws a [HubErrorCode.forbidden] error when
   /// the caller's power level does not allow it, checked against the latest

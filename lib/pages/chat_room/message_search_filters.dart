@@ -74,27 +74,9 @@ class MessageSearchFilterBar extends StatelessWidget {
                       options: searchBackwardsLimitOptions,
                       onSelected: onSelected,
                     ),
-                  _FilterChipButton(
-                    icon: Icons.person_outline,
-                    avatar: switch (filter.senders) {
-                      [final sender] => Avatar(
-                        name: sender.displayName,
-                        avatarUrl: sender.avatarUrl,
-                        roomId: roomId,
-                        radius: 9,
-                      ),
-                      _ => null,
-                    },
-                    label: filter.senders.isEmpty
-                        ? l10n.messageSearchFilterSender
-                        : _summary(l10n, [
-                            for (final sender in filter.senders)
-                              sender.displayName,
-                          ]),
-                    isActive: filter.senders.isNotEmpty,
-                    onPressed: () => unawaited(_pickSenders(context)),
-                    onRemoved: () =>
-                        onFilterChanged(filter.copyWith(senders: [])),
+                  ListenableBuilder(
+                    listenable: senders?.changes ?? Listenable.merge(const []),
+                    builder: (context, _) => _buildSenderChip(context, l10n),
                   ),
                   _FilterChipButton(
                     icon: Icons.calendar_today_outlined,
@@ -128,6 +110,30 @@ class MessageSearchFilterBar extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildSenderChip(BuildContext context, AppLocalizations l10n) {
+    final shown = [
+      for (final sender in filter.senders) senders?.shown(sender) ?? sender,
+    ];
+    return _FilterChipButton(
+      icon: Icons.person_outline,
+      avatar: switch (shown) {
+        [final sender] => Avatar(
+          name: sender.displayName,
+          avatarUrl: sender.avatarUrl,
+          roomId: roomId,
+          radius: 9,
+        ),
+        _ => null,
+      },
+      label: shown.isEmpty
+          ? l10n.messageSearchFilterSender
+          : _summary(l10n, [for (final sender in shown) sender.displayName]),
+      isActive: shown.isNotEmpty,
+      onPressed: () => unawaited(_pickSenders(context)),
+      onRemoved: () => onFilterChanged(filter.copyWith(senders: [])),
     );
   }
 

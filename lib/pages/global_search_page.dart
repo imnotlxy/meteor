@@ -15,6 +15,7 @@ import 'package:meteor/pages/chat_room/message_search_filters.dart';
 import 'package:meteor/pages/chat_room/message_search_result_tile.dart';
 import 'package:meteor/pages/chat_room/message_search_sender_picker.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/room_member_profiles.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/highlighted_item_reveal.dart';
 import 'package:meteor/widgets/status_view.dart';
@@ -43,7 +44,9 @@ class GlobalSearchPage extends StatefulWidget {
   /// Replaceable so widget tests can run without Rust.
   final GlobalMessageSearchLoader searchMessages;
   final Future<void> Function() cancelSearch;
-  final MessageSearchSenders senders;
+
+  /// Those of every room when null.
+  final MessageSearchSenders? senders;
 
   GlobalSearchPage({
     super.key,
@@ -51,9 +54,8 @@ class GlobalSearchPage extends StatefulWidget {
     required this.roomOf,
     GlobalMessageSearchLoader? searchMessages,
     Future<void> Function()? cancelSearch,
-    MessageSearchSenders? senders,
+    this.senders,
   }) : searchMessages = searchMessages ?? Hub.searchAllMessages,
-       senders = senders ?? MessageSearchSenders.ofAllRooms(),
        cancelSearch = cancelSearch ?? Hub.cancelGlobalMessageSearch;
 
   @override
@@ -119,9 +121,19 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   /// the new search instead.
   Future<void>? _cancellation;
 
+  /// Kept for as long as the page, so the people looked up for the picker
+  /// keep their names on the chip and in the picker opened again.
+  SearchSenderProfiles? _senderProfiles;
+  late final MessageSearchSenders _senders;
+
   @override
   void initState() {
     super.initState();
+    _senders =
+        widget.senders ??
+        MessageSearchSenders.ofAllRooms(
+          _senderProfiles = SearchSenderProfiles(),
+        );
     _scrollController.addListener(_loadMoreIfNearBottom);
     _syncRecovery = resetBackoffsOnSyncRecovery([_loadMoreBackoff]);
     if (_query.isNotEmpty) {
@@ -143,6 +155,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     _scrollController.removeListener(_loadMoreIfNearBottom);
     _scrollController.dispose();
     _searchController.dispose();
+    _senderProfiles?.dispose();
     super.dispose();
   }
 
@@ -433,7 +446,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
               filter: _filter,
               showsSearchBackwardsLimit: false,
               onFilterChanged: _setFilter,
-              senders: widget.senders,
+              senders: _senders,
             ),
             if (_hasSearched)
               _ScopeNotes(

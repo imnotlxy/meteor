@@ -801,7 +801,7 @@ async fn senders_named(account: &Arc<Account>, search: &str) -> Vec<String> {
     };
     senders
         .into_iter()
-        .map(|sender| sender.display_name)
+        .map(|sender| sender.profile.display_name)
         .collect()
 }
 
@@ -825,6 +825,44 @@ async fn the_senders_offered_are_the_people_of_the_rooms_whoever_spoke_last_firs
     assert_eq!(senders_named(&account, " MOD ").await, ["Moderator"]);
     assert_eq!(senders_named(&account, "@spam").await, ["spammer"]);
     assert!(senders_named(&account, "nobody").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_sender_without_a_membership_comes_with_the_room_to_look_them_up_in() {
+    let (app, account) = moderation_room("senders_unloaded", 0).await;
+    let said = json!({
+        "type": "m.room.message",
+        "event_id": "$said",
+        "sender": "@quiet:localhost",
+        "origin_server_ts": 10,
+        "content": { "msgtype": "m.text", "body": "hello" },
+    });
+    app.sync_rooms(json!({ ROOM: { "timeline": [said] } }))
+        .await;
+
+    let Ok(senders) = message_senders(&account, "").await else {
+        panic!("the senders should load");
+    };
+    let rooms: Vec<_> = senders
+        .iter()
+        .map(|sender| {
+            (
+                sender.profile.display_name.as_str(),
+                sender.profile_room_id.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rooms,
+        [
+            ("quiet", Some(ROOM)),
+            ("Admin", None),
+            ("Alice", None),
+            ("member", None),
+            ("Moderator", None),
+            ("spammer", None),
+        ]
+    );
 }
 
 #[tokio::test]

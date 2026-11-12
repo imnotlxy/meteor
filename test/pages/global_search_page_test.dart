@@ -16,6 +16,7 @@ import 'package:meteor/pages/global_search_page.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/room_member_profiles.dart';
 
 import '../support/silent_native.dart';
 import '../support/test_settings.dart';
@@ -88,6 +89,43 @@ final _senders = MessageSearchSenders(
   ),
 );
 
+/// The people of every room as the device answers: someone who spoke in
+/// the tea room, whose membership lazy loading left out, and Carol.
+MessageSearchSenders _sendersWithUnnamed(
+  SyncEventsNative native,
+  SearchSenderProfiles profiles,
+) {
+  native.responses['message_senders'] = (args) => [
+    {
+      'userId': '@quiet:test',
+      'displayName': 'quiet',
+      'avatarUrl': null,
+      'profileRoomId': '!tea:test',
+    },
+    {
+      'userId': '@carol:test',
+      'displayName': 'Carol',
+      'avatarUrl': null,
+      'profileRoomId': null,
+    },
+  ];
+  return MessageSearchSenders.ofAllRooms(profiles);
+}
+
+/// Holds the profile lookups back until the returned completer completes,
+/// then finds the quiet one's name.
+Completer<void> _lookUpQuiet(_Search search) {
+  search.native.responses['room_member_profiles'] = (args) => {
+    'profiles': [
+      for (final userId in args['userIds']! as List)
+        if (userId == '@quiet:test')
+          {'userId': userId, 'displayName': 'Quinn', 'avatarUrl': null},
+    ],
+    'failedUserIds': <String>[],
+  };
+  return search.native.gates['room_member_profiles'] = Completer<void>();
+}
+
 Finder _offered(String name) => find.widgetWithText(CheckboxListTile, name);
 
 Finder _chip(String label) => find.widgetWithText(FilterChip, label);
@@ -98,6 +136,9 @@ List<String> _senderIds(_Request request) => [
 
 /// What the page asked of the native side, and what came of it.
 class _Search {
+  _Search(this.native);
+
+  final SyncEventsNative native;
   final List<_Request> requests = [];
   int cancellations = 0;
   GlobalMessageSearchResult? opened;
@@ -115,18 +156,21 @@ Future<_Search> _open(
   Future<void> Function()? cancel,
   bool staysSearching = false,
   double width = 800,
+  MessageSearchSenders? senders,
+  SyncEventsNative? native,
 }) async {
   tester.view.physicalSize = Size(width, 600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  MeteorNative.instanceForTesting = SyncEventsNative();
+  native ??= SyncEventsNative();
+  MeteorNative.instanceForTesting = native;
   addTearDown(() => MeteorNative.instanceForTesting = null);
   final settings = createTestSettings();
   addTearDown(settings.dispose);
   if (!useServerSearch) {
     await tester.runAsync(() => settings.setUseServerMessageSearch(false));
   }
-  final search = _Search();
+  final search = _Search(native);
   await tester.pumpWidget(
     AppSettingsScope(
       controller: settings,
@@ -149,7 +193,7 @@ Future<_Search> _open(
                                 isSpace: false,
                               )
                             : null,
-                        senders: _senders,
+                        senders: senders ?? _senders,
                         cancelSearch:
                             cancel ?? () async => search.cancellations++,
                         searchMessages:
@@ -573,6 +617,81 @@ void main() {
       isTrue,
       reason: 'who was picked stays offered without a search',
     );
+  });
+
+  testWidgets('who is known only by user id is named once looked up', (
+    tester,
+  ) async {
+    final native = SyncEventsNative();
+    final profiles = SearchSenderProfiles();
+    addTearDown(profiles.dispose);
+    final search = await _open(
+      tester,
+      [
+        _page([_found(r'$one')]),
+        _page([_found(r'$two')]),
+      ],
+      senders: _sendersWithUnnamed(native, profiles),
+      native: native,
+    );
+    final lookup = _lookUpQuiet(search);
+
+    await tester.tap(find.text('Sender'));
+    await tester.pumpAndSettle();
+    expect(_offered('quiet'), findsOneWidget);
+    expect(search.native.argsOf('room_member_profiles'), [
+      {
+        'roomId': '!tea:test',
+        'userIds': ['@quiet:test'],
+      },
+    ], reason: 'only the one without a membership, where they spoke');
+
+    lookup.complete();
+    await tester.pumpAndSettle();
+    expect(_offered('Quinn'), findsOneWidget);
+    await tester.tap(_offered('Quinn'));
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(_chip('Quinn'), findsOneWidget);
+
+    await tester.tap(_chip('Quinn'));
+    await tester.pumpAndSettle();
+    expect(_offered('Quinn'), findsOneWidget);
+    expect(
+      search.native.argsOf('room_member_profiles'),
+      hasLength(1),
+      reason: 'the page keeps what it looked up',
+    );
+  });
+
+  testWidgets('the chip names a sender picked before the lookup ended', (
+    tester,
+  ) async {
+    final native = SyncEventsNative();
+    final profiles = SearchSenderProfiles();
+    addTearDown(profiles.dispose);
+    final search = await _open(
+      tester,
+      [
+        _page([_found(r'$one')]),
+        _page([_found(r'$two')]),
+      ],
+      senders: _sendersWithUnnamed(native, profiles),
+      native: native,
+    );
+    final lookup = _lookUpQuiet(search);
+
+    await tester.tap(find.text('Sender'));
+    await tester.pumpAndSettle();
+    await tester.tap(_offered('quiet'));
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(_chip('quiet'), findsOneWidget);
+
+    lookup.complete();
+    await tester.pumpAndSettle();
+    expect(_chip('Quinn'), findsOneWidget);
+    expect(search.requests, hasLength(2), reason: 'a name is no new search');
   });
 
   testWidgets('the senders are picked in a sheet when narrow, else a dialog', (

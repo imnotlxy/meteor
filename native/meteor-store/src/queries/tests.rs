@@ -421,6 +421,7 @@ async fn room_mates_come_by_last_contact_then_direct_chats_then_name() -> TestRe
         sent(group, "$1", "@zoe:server", 10)?,
         sent(group, "$2", "@me:server", 20)?,
         sent(group, "$3", "@bea:server", 25)?,
+        sent(direct, "$7", "@unloaded:server", 12)?,
         sent(group, "$6", "@unloaded:server", 15)?,
         sent(direct, "$4", "@me:server", 30)?,
         sent(left, "$5", "@stranger:server", 40)?,
@@ -475,6 +476,25 @@ async fn room_mates_come_by_last_contact_then_direct_chats_then_name() -> TestRe
     );
     assert_eq!(all[0].display_name.as_deref(), Some("Carol"));
     assert_eq!(all[4].display_name.as_deref(), Some("Zoe"));
+    // Only the one without a membership is to be looked up, where they spoke
+    // last.
+    let unnamed: Vec<_> = all
+        .iter()
+        .map(|mate| mate.unnamed_in.as_ref().map(|room| room.as_str()))
+        .collect();
+    assert_eq!(
+        unnamed,
+        [
+            None,
+            None,
+            None,
+            Some(group.as_str()),
+            None,
+            None,
+            None,
+            None
+        ]
+    );
     assert_eq!(ids(&named), ["@carol:server"]);
     assert_eq!(ids(&by_id), ["@adam:server"]);
     assert_eq!(ids(&few), ["@carol:server", "@me:server"]);

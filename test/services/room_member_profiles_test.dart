@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/room_member_profiles.dart';
 
@@ -12,6 +13,7 @@ class _LookupNative extends MeteorNative {
   _LookupNative() : super.forTesting();
 
   final List<List<String>> lookups = [];
+  final List<String> rooms = [];
   final List<Completer<(List<String>, List<String>)>> answers = [];
 
   @override
@@ -26,6 +28,7 @@ class _LookupNative extends MeteorNative {
   ]) async {
     expect(name, 'room_member_profiles');
     lookups.add((args['userIds']! as List).cast<String>());
+    rooms.add(args['roomId']! as String);
     final answer = Completer<(List<String>, List<String>)>();
     answers.add(answer);
     final (found, failed) = await answer.future;
@@ -114,4 +117,58 @@ void main() {
     addTearDown(reopened.release);
     expect(identical(reopened, thread), isFalse);
   });
+
+  testWidgets(
+    'search senders known only by user id are looked up where they spoke, '
+    'each once',
+    (tester) async {
+      final profiles = SearchSenderProfiles();
+      addTearDown(profiles.dispose);
+      var notifications = 0;
+      profiles.addListener(() => notifications++);
+      MessageSender sender(String userId, [String? roomId]) => MessageSender(
+        profile: RoomMemberProfile(userId: userId, displayName: userId),
+        profileRoomId: roomId,
+      );
+      profiles.learn([
+        sender('@a:x', '!spoke:x'),
+        sender('@b:x', '!other:x'),
+        sender('@named:x'),
+      ]);
+      profiles.learn([sender('@a:x', '!other:x')]);
+
+      for (final userId in ['@a:x', '@named:x', '@b:x', '@a:x']) {
+        profiles.requestShown(userId);
+      }
+      await tester.pump();
+      expect(native.rooms, ['!spoke:x', '!other:x']);
+      expect(native.lookups, [
+        ['@a:x'],
+        ['@b:x'],
+      ]);
+
+      native.answers[0].complete((['@a:x'], <String>[]));
+      native.answers[1].complete((<String>[], <String>[]));
+      await tester.pump();
+      expect(notifications, 1);
+      expect(
+        profiles
+            .resolve(const RoomMemberProfile(userId: '@a:x', displayName: 'a'))
+            .displayName,
+        'N @a:x',
+      );
+      expect(
+        profiles
+            .resolve(const RoomMemberProfile(userId: '@b:x', displayName: 'b'))
+            .displayName,
+        'b',
+      );
+
+      profiles
+        ..requestShown('@a:x')
+        ..requestShown('@b:x');
+      await tester.pump();
+      expect(native.lookups, hasLength(2), reason: 'found or without one');
+    },
+  );
 }

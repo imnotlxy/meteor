@@ -10,8 +10,9 @@ use crate::runtime::Session;
 use futures_util::{StreamExt, stream};
 use matrix_sdk_crypto::{OlmMachine, UserIdentity};
 use meteor_dto::{
-    ErrorCode, HubError, RoomMemberData, RoomMemberMembershipData, RoomMemberProfileData,
-    RoomMemberProfilesData, RoomMemberRoleData, RoomMembersData, UserVerificationStatusData,
+    ErrorCode, HubError, MessageSenderData, RoomMemberData, RoomMemberMembershipData,
+    RoomMemberProfileData, RoomMemberProfilesData, RoomMemberRoleData, RoomMembersData,
+    UserVerificationStatusData,
 };
 use meteor_net::NetError;
 use meteor_rules::text::trimmed_non_empty;
@@ -295,11 +296,12 @@ pub async fn room_member_profiles(
 /// Who a search of all rooms can be narrowed to: the people in the user's
 /// rooms the store knows of, those last in touch first, whose name or user
 /// ID contains `search`. The user is always among them. Members are loaded
-/// lazily, so the store may lack some: the user directory finds those.
+/// lazily, so the store may lack some: the user directory finds those, and
+/// of those who spoke lately it tells where to look their profiles up.
 pub async fn message_senders(
     account: &Arc<Account>,
     search: &str,
-) -> Result<Vec<RoomMemberProfileData>, HubError> {
+) -> Result<Vec<MessageSenderData>, HubError> {
     let session = session_of(account)?;
     let own_user_id = own_user(&session)?;
     let search = search.trim().to_lowercase();
@@ -311,20 +313,26 @@ pub async fn message_senders(
         .map_err(store_failure)?;
     let mut senders: Vec<_> = mates
         .into_iter()
-        .map(|mate| RoomMemberProfileData {
-            display_name: shown_name(&mate.user_id, mate.display_name.as_deref()),
-            avatar_url: mate.avatar.map(|url| url.to_string()),
-            user_id: mate.user_id.to_string(),
+        .map(|mate| MessageSenderData {
+            profile: RoomMemberProfileData {
+                display_name: shown_name(&mate.user_id, mate.display_name.as_deref()),
+                avatar_url: mate.avatar.map(|url| url.to_string()),
+                user_id: mate.user_id.to_string(),
+            },
+            profile_room_id: mate.unnamed_in.map(|room_id| room_id.to_string()),
         })
         .collect();
     let lists_user = senders
         .iter()
-        .any(|sender| sender.user_id == own_user_id.as_str());
+        .any(|sender| sender.profile.user_id == own_user_id.as_str());
     if !lists_user && own_user_id.as_str().to_lowercase().contains(&search) {
-        senders.push(RoomMemberProfileData {
-            display_name: shown_name(&own_user_id, None),
-            avatar_url: None,
-            user_id: own_user_id.to_string(),
+        senders.push(MessageSenderData {
+            profile: RoomMemberProfileData {
+                display_name: shown_name(&own_user_id, None),
+                avatar_url: None,
+                user_id: own_user_id.to_string(),
+            },
+            profile_room_id: None,
         });
     }
     Ok(senders)

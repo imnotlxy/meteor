@@ -8,6 +8,7 @@ import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/room_member_profiles.dart';
 import 'package:meteor/widgets/avatar.dart';
 
 typedef RoomMembersLoader = Future<List<RoomMember>> Function(String roomId);
@@ -26,7 +27,29 @@ class MessageSearchSenders {
   /// a room as far as it needed them.
   final UserDirectory? directory;
 
-  const MessageSearchSenders({this.roomId, required this.load, this.directory});
+  /// Names those [load] knows only by user id once they are looked up.
+  final SearchSenderProfiles? profiles;
+
+  const MessageSearchSenders({
+    this.roomId,
+    required this.load,
+    this.directory,
+    this.profiles,
+  });
+
+  /// [sender] as [profiles] has looked them up, asking for that if needed.
+  /// Call while building what shows them.
+  RoomMemberProfile shown(RoomMemberProfile sender) {
+    final profiles = this.profiles;
+    if (profiles == null) {
+      return sender;
+    }
+    profiles.requestShown(sender.userId);
+    return profiles.resolve(sender);
+  }
+
+  /// What to rebuild on for [shown] to give looked up profiles.
+  Listenable get changes => profiles ?? const _NoChanges();
 
   /// Members who left or were banned stay pickable: their messages remain.
   factory MessageSearchSenders.ofRoom(
@@ -75,14 +98,20 @@ class MessageSearchSenders {
     );
   }
 
-  factory MessageSearchSenders.ofAllRooms() => MessageSearchSenders(
-    load: Hub.messageSenders,
-    directory: (
-      search: (query, cancellation) =>
-          Hub.searchDirectChatUsers(query, cancellation: cancellation),
-      lookup: Hub.lookupDirectChatUser,
-    ),
-  );
+  factory MessageSearchSenders.ofAllRooms(SearchSenderProfiles profiles) =>
+      MessageSearchSenders(
+        load: (search) async {
+          final senders = await Hub.messageSenders(search);
+          profiles.learn(senders);
+          return [for (final sender in senders) sender.profile];
+        },
+        profiles: profiles,
+        directory: (
+          search: (query, cancellation) =>
+              Hub.searchDirectChatUsers(query, cancellation: cancellation),
+          lookup: Hub.lookupDirectChatUser,
+        ),
+      );
 
   static int _byMembershipThenName(RoomMember a, RoomMember b) {
     final byMembership = _membershipOrder(a).compareTo(_membershipOrder(b));
@@ -93,6 +122,17 @@ class MessageSearchSenders {
 
   static int _membershipOrder(RoomMember member) =>
       member.membership == RoomMemberMembership.joined ? 0 : 1;
+}
+
+/// For people of one room, whose profiles the room's member list has.
+class _NoChanges implements Listenable {
+  const _NoChanges();
+
+  @override
+  void addListener(VoidCallback listener) {}
+
+  @override
+  void removeListener(VoidCallback listener) {}
 }
 
 /// The user directory search and the lookup of an entered user ID, as
@@ -278,7 +318,7 @@ class _MessageSearchSenderPickerState extends State<MessageSearchSenderPicker> {
       ),
     );
     final list = ListenableBuilder(
-      listenable: _directory,
+      listenable: Listenable.merge([_directory, widget.senders.changes]),
       builder: (context, _) => _buildList(ofAllRooms: ofAllRooms),
     );
     final actions = [
@@ -370,7 +410,7 @@ class _MessageSearchSenderPickerState extends State<MessageSearchSenderPicker> {
           child: ListView.builder(
             itemCount: offered.length,
             itemBuilder: (context, index) {
-              final sender = offered[index];
+              final sender = widget.senders.shown(offered[index]);
               return CheckboxListTile(
                 value: _selected.containsKey(sender.userId),
                 onChanged: (_) => _toggle(sender),
