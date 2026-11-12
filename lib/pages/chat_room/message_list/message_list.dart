@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/chat_background.dart';
+import 'package:meteor/widgets/typing_dots.dart';
 import 'package:meteor/models/chat_call.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/history_slots.dart';
@@ -132,6 +133,7 @@ class MessageListState extends State<MessageList> {
   // Scroll-driven materialization changes only rebuild the viewport subtree
   // (via this notifier), never the LayoutBuilder/Scrollable above it.
   final ValueNotifier<int> _materializedRevision = ValueNotifier(0);
+  final ValueNotifier<bool> _isTypingRowOnScreen = ValueNotifier(true);
   // Bubble widgets are reused by identity across viewport rebuilds so that
   // messages which stay materialized and unchanged are not rebuilt or relaid
   // out, even when the surrounding list changes (pagination, receipts, ...).
@@ -543,6 +545,7 @@ class MessageListState extends State<MessageList> {
     _transcriptionChanges.cancel();
     _geometry.dispose();
     _materializedRevision.dispose();
+    _isTypingRowOnScreen.dispose();
     _jumpHighlight.dispose();
     super.dispose();
   }
@@ -1208,6 +1211,8 @@ class MessageListState extends State<MessageList> {
     }
 
     final pixels = _effectiveScrollPixels(viewportHeight: _viewportHeight);
+    _isTypingRowOnScreen.value =
+        _geometry.indexAtOffset(pixels) <= HistorySlots.typing;
     final visibleStart = (pixels - _preloadCacheExtent)
         .clamp(0, double.infinity)
         .toDouble();
@@ -1454,6 +1459,7 @@ class MessageListState extends State<MessageList> {
           child: _TypingIndicator(
             typingUsers: widget.typingUsers,
             chatFontScale: _rowInputs.chatFontScale,
+            isOnScreen: _isTypingRowOnScreen,
           ),
         );
       case HistorySlotKind.pagination:
@@ -1871,6 +1877,7 @@ Widget messageListForTesting({
   required MessageSelectionController selection,
   required ValueChanged<String> onOpenThread,
   String? unreadDividerMessageId,
+  List<String> typingUsers = const [],
 }) {
   return MessageList(
     unreadDividerMessageId: unreadDividerMessageId,
@@ -1879,7 +1886,7 @@ Widget messageListForTesting({
     extentRevision: 0,
     messageRevision: 0,
     readReceiptsByMessageId: const {},
-    typingUsers: const [],
+    typingUsers: typingUsers,
     scrollController: scrollController,
     history: (
       isLoading: false,

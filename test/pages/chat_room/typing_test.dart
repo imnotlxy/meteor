@@ -66,6 +66,11 @@ void main() {
     tester.view.physicalSize = const Size(600, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    // The typing dots hop for as long as someone types, so nothing would
+    // settle while they do.
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     final settings = createTestSettings();
     addTearDown(settings.dispose);
     await tester.pumpWidget(

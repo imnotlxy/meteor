@@ -18,8 +18,6 @@ class _HistoryExtentEstimator {
   static const double _senderBottomPadding = 4;
   static const double _senderMeRightPadding = 12;
   static const double _readReceiptExtent = 24;
-  static const double _typingTopMargin = 10;
-  static const double _typingMinHeight = 36;
   static const double _historyVerticalPadding = 32;
   static const double _historySpinnerExtent = 20;
   static const double _historyRetryButtonExtent = 32;
@@ -169,13 +167,22 @@ class _HistoryExtentEstimator {
 
   double typingIndicatorExtent(List<String> typingUsers) {
     final text = _formatTypingText(_l10n, typingUsers);
-    final contentHeight = text == null
+    final namesHeight = text == null
         ? 0.0
-        : _estimateTextHeight(text, _typingStyle, maxWidth: contentWidth);
-    return _typingTopMargin +
-        (_typingMinHeight > contentHeight + 16
-            ? _typingMinHeight
-            : contentHeight + 16);
+        : _estimateTextHeight(
+            text,
+            _typingStyle,
+            maxWidth:
+                contentWidth -
+                _TypingIndicator.padding.horizontal -
+                _TypingIndicator.dotsBubbleWidth -
+                _TypingIndicator.dotsGap,
+          );
+    return _TypingIndicator.topMargin +
+        math.max(
+          _TypingIndicator.minHeight,
+          namesHeight + _TypingIndicator.padding.vertical,
+        );
   }
 
   double historyPaginationExtent({
@@ -597,6 +604,25 @@ class _MessageTextUnits {
     required this.paragraphUnits,
     required this.footerWidth,
   });
+}
+
+/// Estimates the height of the typing row for [typingUsers] in a history
+/// whose rows are [contentWidth] wide.
+@visibleForTesting
+double estimateTypingIndicatorExtentForTesting(
+  BuildContext context,
+  List<String> typingUsers, {
+  required double contentWidth,
+  double chatFontScale = 1,
+}) {
+  final estimator = _HistoryExtentEstimator()
+    ..updateContext(
+      context: context,
+      contentWidth: contentWidth,
+      maxBubbleWidth: contentWidth,
+      chatFontScale: chatFontScale,
+    );
+  return estimator.typingIndicatorExtent(typingUsers);
 }
 
 /// Estimates the body text of [message] in a bubble as wide as [maxWidth],

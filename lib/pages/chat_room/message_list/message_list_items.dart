@@ -214,39 +214,175 @@ class _SystemTimelineEvent extends StatelessWidget {
   }
 }
 
-class _TypingIndicator extends StatelessWidget {
+/// The row below the newest message that tells who is typing: hopping dots
+/// in an incoming bubble next to the names. It fades in and out, and keeps
+/// the height of an empty row unless the names wrap, so the history does not
+/// move when someone starts or stops typing.
+class _TypingIndicator extends StatefulWidget {
+  static const double topMargin = 10;
+  static const double dotsBubbleHeight = 20;
+  static const double _verticalPadding = 8;
+  static const EdgeInsets padding = EdgeInsets.symmetric(
+    horizontal: 16,
+    vertical: _verticalPadding,
+  );
+  static const double minHeight = dotsBubbleHeight + _verticalPadding * 2;
+  static const double dotsBubbleHorizontalPadding = 8;
+  static const double dotsBubbleWidth =
+      TypingDots.dotDiameter * TypingDots.dotCount +
+      TypingDots.dotGap * (TypingDots.dotCount - 1) +
+      dotsBubbleHorizontalPadding * 2;
+  static const double dotsGap = 8;
+  static const Duration transition = Duration(milliseconds: 180);
+
   final List<String> typingUsers;
   final double chatFontScale;
+
+  /// Whether any of the row is inside the viewport; the dots rest otherwise.
+  final ValueListenable<bool> isOnScreen;
 
   const _TypingIndicator({
     required this.typingUsers,
     required this.chatFontScale,
+    required this.isOnScreen,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final text = _formatTypingText(context.l10n, typingUsers);
-    final colorScheme = Theme.of(context).colorScheme;
+  State<_TypingIndicator> createState() => _TypingIndicatorState();
+}
 
+class _TypingIndicatorState extends State<_TypingIndicator>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _presence = AnimationController(
+    vsync: this,
+    duration: _TypingIndicator.transition,
+  )..addStatusListener(_handlePresenceStatus);
+  late final Animation<double> _opacity = CurvedAnimation(
+    parent: _presence,
+    curve: Curves.easeOut,
+    reverseCurve: Curves.easeIn,
+  );
+
+  /// Outlives the typing itself by the fade out.
+  String? _shownText;
+  bool _disableAnimations = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _disableAnimations = MediaQuery.disableAnimationsOf(context);
+    _syncPresence();
+  }
+
+  @override
+  void didUpdateWidget(_TypingIndicator oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncPresence();
+  }
+
+  @override
+  void dispose() {
+    _presence.dispose();
+    super.dispose();
+  }
+
+  void _syncPresence() {
+    final text = _formatTypingText(context.l10n, widget.typingUsers);
+    if (text != null) {
+      _shownText = text;
+      if (_disableAnimations) {
+        _presence.value = 1;
+      } else {
+        _presence.forward();
+      }
+    } else if (_shownText != null) {
+      if (_disableAnimations) {
+        _shownText = null;
+        _presence.value = 0;
+      } else {
+        _presence.reverse();
+      }
+    }
+  }
+
+  void _handlePresenceStatus(AnimationStatus status) {
+    if (status.isDismissed && _shownText != null) {
+      setState(() => _shownText = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = _shownText;
+    final notice = Padding(
+      padding: _TypingIndicator.padding,
+      child: text == null
+          // As high as one line of the notice, so that only names that wrap
+          // change the height.
+          ? const SizedBox(
+              width: double.infinity,
+              height: _TypingIndicator.dotsBubbleHeight,
+            )
+          : FadeTransition(opacity: _opacity, child: _buildNotice(text)),
+    );
     return Container(
       alignment: Alignment.centerLeft,
-      constraints: const BoxConstraints(minHeight: 36),
-      margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: text == null
-          ? const SizedBox.shrink()
-          : ChatBackgroundLabelBackdrop(
-              child: Text(
-                text,
-                style: scaledChatTextStyleOrNull(
-                  Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  chatFontScale,
-                ),
-              ),
+      constraints: const BoxConstraints(minHeight: _TypingIndicator.minHeight),
+      margin: const EdgeInsets.only(top: _TypingIndicator.topMargin),
+      child: _disableAnimations
+          ? notice
+          : AnimatedSize(
+              duration: _TypingIndicator.transition,
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topLeft,
+              child: notice,
             ),
+    );
+  }
+
+  Widget _buildNotice(String text) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Row(
+      children: [
+        Flexible(
+          child: ChatBackgroundLabelBackdrop(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: _TypingIndicator.dotsBubbleWidth,
+                  height: _TypingIndicator.dotsBubbleHeight,
+                  alignment: Alignment.center,
+                  decoration: ShapeDecoration(
+                    color: colorScheme.surfaceContainerHigh,
+                    shape: const StadiumBorder(),
+                  ),
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: widget.isOnScreen,
+                    builder: (context, isOnScreen, dots) =>
+                        TickerMode(enabled: isOnScreen, child: dots!),
+                    child: TypingDots(color: colorScheme.onSurfaceVariant),
+                  ),
+                ),
+                const SizedBox(width: _TypingIndicator.dotsGap),
+                Flexible(
+                  child: Text(
+                    text,
+                    style: scaledChatTextStyleOrNull(
+                      theme.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w500,
+                      ),
+                      widget.chatFontScale,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
